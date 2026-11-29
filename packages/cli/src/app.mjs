@@ -20,10 +20,10 @@ import { ago, bad, clean, header, hint, linkLine, note, proBox, PROMPT, typed, v
 
 /** The views a Free app does not have (the server sends their data to Pro only), and what the Pro box says about each. */
 const PRO_VIEWS = {
-  problems: "Every problem, the pages it happens on and what GenClass did come with Pro.",
-  events: "The latest events, one per line, come with Pro.",
-  report: "The period as Markdown comes with Pro.",
-  fix: "Handing problems to your coding agent, with a fix prompt for each, comes with Pro.",
+  problems: "Every problem, the pages it happens on and what GenClass did come with Solo Dev.",
+  events: "The latest events, one per line, come with Solo Dev.",
+  report: "The period as Markdown comes with Solo Dev.",
+  fix: "Handing problems to your coding agent, with a fix prompt for each, comes with Solo Dev.",
 };
 
 /** "Dec 1" for an ISO time (UTC). */
@@ -133,7 +133,7 @@ export function render(app, state, o = {}) {
     out(`  ${c.green(sym.ok)} No problems found in this period.`);
   }
   // Free: the totals above, and the way to the rest
-  if (app.problemsPlan) proBox("The problems, the pages they happen on and a fix prompt for each come with Pro. Free shows the totals.", app.problemsPlan);
+  if (app.problemsPlan) proBox("The problems, the pages they happen on and a fix prompt for each come with Solo Dev. Free shows the totals.", app.problemsPlan);
   else table("Problems", rows(app.problems), all ? 200 : 5, KINDS, all);
   if (all) table("Possible problems (lower confidence)", rows(app.possible), 200, KINDS, all);
   table("Visual checks", rows(app.checks), all ? 200 : 3, null, all);
@@ -155,7 +155,7 @@ export function render(app, state, o = {}) {
     const bounce = v.visits ? ` · ${Math.round((v.bounces / v.visits) * 100)}% left after one page` : "";
     part("Visitors", v.visits ? `${plural(v.visits, "visit")} · ${plural(v.pages, "page view")}${bounce}` : c.gray(!state.app ? "none counted in this period" : state.app.analytics ? "none counted in this period (the deployed site only)" : "off in this app: npx genclass analytics on"));
     if (v.visits && v.entry.length) for (const l of wrap(`came in on ${v.entry.slice(0, all ? 10 : 3).map((e) => `${clean(e.key, 30)} (${n(e.count)})`).join(", ")}`, width() - 4 - 15)) out(`  ${" ".repeat(15)}${c.gray(l)}`);
-  } else if (app.visitorsPlan) part("Visitors", c.gray(`visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Pro", 20)} plan${app.visitorsPlan.upgradeUrl ? `: ${app.visitorsPlan.upgradeUrl}` : ""}`));
+  } else if (app.visitorsPlan) part("Visitors", c.gray(`visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Solo Dev", 20)} plan${app.visitorsPlan.upgradeUrl ? `: ${app.visitorsPlan.upgradeUrl}` : ""}`));
   if (u && u.limit !== null) part("Live fixes", u.observeOnly ? c.yellow(`${n(u.used)} of ${n(u.limit)} this month · observing only`) : `${n(u.used)} of ${n(u.limit)} this month`);
   else if (u?.used) part("Live fixes", `${n(u.used)} this month · no limit`);
   const a = app.agent;

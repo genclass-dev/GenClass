@@ -41,7 +41,7 @@ describe("AppSumo codes: redeeming (POST /api/account/appsumo, /account/appsumo)
     const [a, b] = await makeCodes(SECRET, 2);
     const r1 = await redeem(env, me.cookie, a);
     expect(r1.status).toBe(200);
-    expect(await r1.json()).toMatchObject({ ok: true, plan: "Pro", codes: 1, already: false });
+    expect(await r1.json()).toMatchObject({ ok: true, plan: "Solo Dev", codes: 1, already: false });
     expect(grant(sql, me.account.id)).toEqual({ comp_plan: "team", comp_until: LIFETIME_UNTIL });
     const access = accessOf({ plan: null, stripe_mode: null, ...grant(sql, me.account.id) }, null, now());
     expect(access).toMatchObject({ source: "comp", lifetime: true, seats: 1 });
@@ -61,13 +61,13 @@ describe("AppSumo codes: redeeming (POST /api/account/appsumo, /account/appsumo)
     const code = await makeCode(SECRET);
     expect((await redeem(env, me.cookie, code)).status).toBe(200);
     const html = await (await call(env, "GET", "/account/billing", { cookie: me.cookie })).text();
-    expect(html).toContain("<b>Pro for life</b> from AppSumo");
+    expect(html).toContain("<b>Solo Dev for life</b> from AppSumo");
     expect(html).toContain(`<code>${code}</code>`);
     expect(html).toContain("up to 3 apps and one developer");
     expect(html).toContain("nothing is ever billed");
     expect(html).toContain("Lifetime, from AppSumo");
     // the usage tiles on top say the same: the plan for life, its apps against Pro's 3, no trial anywhere
-    expect(html).toContain('<p class="ut-v name">Pro</p>');
+    expect(html).toContain('<p class="ut-v name">Solo Dev</p>');
     expect(html).toContain("For life, from AppSumo<br>90 days of history");
     for (const sold of ["$25", "$79", "days free", "Upgrade to", "billed monthly", "set up by GenClass"]) expect(html).not.toContain(sold);
     const s = fakeStripe();
@@ -76,7 +76,7 @@ describe("AppSumo codes: redeeming (POST /api/account/appsumo, /account/appsumo)
     expect(((await r.json()) as any).error).toContain("for life, from AppSumo");
     expect(s.calls).toEqual([]);
     const g = (await (await call(env, "GET", "/api/account/glance", { cookie: me.cookie })).json()) as any;
-    expect(g).toMatchObject({ plan: "Pro", status: "for life", apps: { used: 0, of: 3 }, note: "0 of 3 apps" });
+    expect(g).toMatchObject({ plan: "Solo Dev", status: "for life", apps: { used: 0, of: 3 }, note: "0 of 3 apps" });
   });
 
   it("a code works once: the same account again is told it has it, another account is refused", async () => {

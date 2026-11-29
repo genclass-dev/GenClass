@@ -73,7 +73,7 @@ export function cliOf(v, host) {
   const days = Number(v.trial_days);
   return {
     paid: false,
-    plan: str(v.plan, 40) ?? "Pro",
+    plan: str(v.plan, 40) ?? "Solo Dev",
     price: str(v.price, 60),
     trialDays: Number.isInteger(days) && days > 0 && days <= 730 ? days : null,
     checkoutUrl: sameOrigin(v.checkout_url, host) ?? `${host}/account/billing`,

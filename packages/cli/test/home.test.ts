@@ -244,7 +244,7 @@ describe("genclass: the home (src/home.mjs)", () => {
     const free = await at58(async () => expect(await home({ free: true }, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest })).toBe(0));
     expect(ran[1]).toEqual(["upgrade"]);
     const freeFlat = plainLines(free).join(" ").replace(/\s+/g, " ");
-    expect(freeFlat).toContain("You are on Free: the other commands come with Pro.");
+    expect(freeFlat).toContain("You are on Free: the other commands come with Solo Dev.");
     expect(freeFlat).not.toContain("what GenClass found on your live site");
     expect(tooWide(free)).toEqual([]);
     // signed out: the same short list, which leads to the setup and the page's free commands; fix picked by its
@@ -270,7 +270,7 @@ describe("genclass: the home (src/home.mjs)", () => {
     const unset = plainLines(await at58(() => opening({ ...base, app: { name: "shop", token: null }, signedIn: true, sessionProblem: null } as never))).join(" ");
     expect(unset).toContain("GenClass is not set up in this folder yet.");
     // on Free the setup comes first and Pro after it (the owner's call, 2026-11-24): not set up here, setup is next
-    const cli = { paid: false, plan: "Pro", trialDays: 7 };
+    const cli = { paid: false, plan: "Solo Dev", trialDays: 7 };
     const free = plainLines(await at58(() => opening({ ...base, app: { name: "shop", token: null }, signedIn: true, sessionProblem: null, account: { cli } } as never))).join(" ").replace(/\s+/g, " ");
     expect(free).toContain("GenClass is not set up in this folder yet. Type setup");
     expect(free).not.toContain("Type upgrade");
@@ -279,15 +279,15 @@ describe("genclass: the home (src/home.mjs)", () => {
       { id: "account", title: "Account", state: "done" },
       { id: "runtime", title: "Runtime", state: "done" },
       { id: "agent", title: "Coding agent", state: "todo" },
-      { id: "plan", title: "Pro", state: "todo" },
+      { id: "plan", title: "Solo Dev", state: "todo" },
       { id: "suggestions", title: "Suggestions", state: "todo" },
     ];
     const some = plainLines(await at58(() => opening({ ...base, steps, signedIn: true, sessionProblem: null, account: { cli } } as never))).join(" ").replace(/\s+/g, " ");
-    expect(some).toContain("Set up. 1 more step you can add (Coding agent): type setup. Then your 7-day free trial of Pro.");
+    expect(some).toContain("Set up. 1 more step you can add (Coding agent): type setup. Then your 7-day free trial of Solo Dev.");
     // everything before Pro's step done: the trial is next
     const done = steps.map((x) => (x.id === "agent" ? { ...x, state: "done" } : x));
     const all = plainLines(await at58(() => opening({ ...base, steps: done, signedIn: true, sessionProblem: null, account: { cli } } as never))).join(" ").replace(/\s+/g, " ");
-    expect(all).toContain("Your app is set up. Type upgrade to start your 7-day free trial of Pro");
+    expect(all).toContain("Your app is set up. Type upgrade to start your 7-day free trial of Solo Dev");
     // with Pro, a step after Pro's still counts as one left
     const pro = done.map((x) => (x.id === "plan" ? { ...x, state: "done" } : x));
     const paid = plainLines(await at58(() => opening({ ...base, steps: pro, signedIn: true, sessionProblem: null, account: { cli: { paid: true } } } as never))).join(" ").replace(/\s+/g, " ");

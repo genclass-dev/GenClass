@@ -67,10 +67,10 @@ export function noteAccount(who) {
 export function needsProJson(cli, signedIn = true, from = null) {
   return {
     ok: false,
-    error: "the genclass command comes with Pro",
+    error: "the genclass command comes with Solo Dev",
     needs_pro: true,
     signed_in: signedIn,
-    plan: cli?.plan ?? "Pro",
+    plan: cli?.plan ?? "Solo Dev",
     price: cli?.price ?? null,
     trial_days: cli?.trialDays ?? null,
     checkout_url: cli?.checkoutUrl ?? null,
@@ -225,12 +225,12 @@ export async function requirePro(o = {}, deps = {}) {
       if (o.json) out(JSON.stringify(needsProJson(null, false)));
       else {
         out();
-        warn("Sign in first: npx genclass login. The genclass command comes with Pro; its free trial starts right after the sign-in.");
+        warn("Sign in first: npx genclass login. The genclass command comes with Solo Dev; its free trial starts right after the sign-in.");
       }
       return 1;
     }
     out();
-    note("Sign in to genclass.dev first. Pro, with its free trial, comes right after.");
+    note("Sign in to genclass.dev first. Solo Dev, with its free trial, comes right after.");
     const signIn = deps.signIn ?? (await import("./actions.mjs")).signIn;
     if ((await signIn(o)) !== "done") return 1;
     creds = readCredentials();
@@ -266,7 +266,7 @@ export async function afterLogin(o = {}, deps = {}) {
   if (!me.ok || !me.cli) return true;
   if (me.cli.paid) {
     seen = true;
-    if (!o.json) note(`${clean(me.plan && me.plan.id !== "free" ? me.plan.name : "Pro", 20)} is on: every genclass command works.`);
+    if (!o.json) note(`${clean(me.plan && me.plan.id !== "free" ? me.plan.name : "Solo Dev", 20)} is on: every genclass command works.`);
     return true;
   }
   if (!o.json) {

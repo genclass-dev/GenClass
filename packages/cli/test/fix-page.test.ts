@@ -70,7 +70,7 @@ describe("genclass fix <address> on a page of this machine or its network (the 2
       expect(s.seen, address).toEqual([]);
       expect(said).toContain("which genclass.dev's page check cannot reach");
       expect(said).toContain(`npx genclass scan ${address} --local`);
-      expect(said).not.toMatch(/Pro|Sign in/);
+      expect(said).not.toMatch(/Solo Dev|Sign in/);
     }
     const j = JSON.parse(await printed(async () => fixPage({ what: "localhost:5173", json: true }, { creds: null })));
     expect(j).toMatchObject({ ok: false, local: true });
@@ -152,7 +152,7 @@ describe("genclass fix <address> on the screen and piped", () => {
     const flatText = text.replace(/\s+/g, " ");
     expect(flatText).toContain("14 problems: 3 serious, 7 moderate, 4 minor");
     expect(flatText).toContain("The 2 worst, free:");
-    expect(flatText).toContain("The other 12 come with Pro, its free trial first: npx genclass upgrade");
+    expect(flatText).toContain("The other 12 come with Solo Dev, its free trial first: npx genclass upgrade");
     expect(started).toHaveLength(1);
     expect(started[0]).toContain("found 14 problems (3 serious, 7 moderate, 4 minor). Below are the 2 worst, in full.");
     expect(started[0]).toContain("Button text is too faint");
@@ -169,7 +169,7 @@ describe("genclass fix <address> on the screen and piped", () => {
     let code: unknown;
     const text = await printed(async () => (code = await fixPage({ what: "shop.example.com" }, { creds: CREDS, fetchFn: s.fetchFn, start: async () => (started.push(1), 0) })));
     expect(code).toBe(1);
-    expect(text.replace(/\s+/g, " ")).toContain("the free view: 14 problems (3 serious, 7 moderate, 4 minor). The findings come with Pro: npx genclass upgrade");
+    expect(text.replace(/\s+/g, " ")).toContain("the free view: 14 problems (3 serious, 7 moderate, 4 minor). The findings come with Solo Dev: npx genclass upgrade");
     expect(started).toEqual([]);
   });
   it("signed out: the page check is asked with no sign-in, on genclass.dev, and its free view is handed off", async () => {

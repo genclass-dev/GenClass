@@ -134,7 +134,7 @@ export function closing(state) {
   if (free) {
     out(`    ${c.cyan("npx genclass fix <url>".padEnd(25))}${c.gray("your agent fixes a page's 3 worst problems")}`);
     out(`    ${c.cyan("npx genclass scan <url>".padEnd(25))}${c.gray("a page's score")}`);
-    out(`    ${c.cyan("npx genclass upgrade".padEnd(25))}${c.gray("Pro: every problem, dashboard, suggestions")}`);
+    out(`    ${c.cyan("npx genclass upgrade".padEnd(25))}${c.gray("Solo Dev: every problem, dashboard, suggestions")}`);
   } else {
     out(`    ${c.cyan("npx genclass suggest".padEnd(25))}${c.gray("what your app is missing")}`);
     if (state.app.token) out(`    ${c.cyan("npx genclass dashboard".padEnd(25))}${c.gray("what it found on your site")}`);

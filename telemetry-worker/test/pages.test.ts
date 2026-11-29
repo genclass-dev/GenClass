@@ -360,7 +360,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
   it("the plan card and Get started's count are filled from GET /api/account/glance, 400 ms after the page's own requests", async () => {
     const acct = { apps: [{ id: "0123456789abcdef", name: "Shop" }], current: "0123456789abcdef", email: "dev@example.com" };
     const glance = glanceOf({
-      plan: "Pro trial",
+      plan: "Solo Dev trial",
       status: "2 days left",
       trial: true,
       apps: { used: 1, of: 3 },
@@ -380,7 +380,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     await new Promise((res) => setTimeout(res, 450));
     expect(r.urls).toContain("/api/account/glance");
     expect(r.urls.indexOf("/api/account/glance")).toBeGreaterThan(r.urls.indexOf("/api/account/projects/0123456789abcdef/stats?range=7d"));
-    expect(r.text("#sbp-n")).toBe("Pro trial");
+    expect(r.text("#sbp-n")).toBe("Solo Dev trial");
     expect(r.text("#sbp-s")).toBe("2 days left");
     expect(r.doc.getElementById("sb-plan")!.hasAttribute("data-trial")).toBe(true);
     expect((r.doc.getElementById("sbp-m") as unknown as { hidden: boolean }).hidden).toBe(false);
@@ -484,11 +484,11 @@ function glanceOf(over: Partial<Glance> = {}): Glance {
       { key: "workflow", title: "Test workflow", state: "auto", detail: "the command adds it when your app has Playwright tests", link: null },
       { key: "github", title: "GitHub App", state: "auto", detail: "comments on a pull request when a page ends up wrong", link: null },
       { key: "agent", title: "Coding agent", state: "auto", detail: "the command adds GenClass's tools to Claude Code, Cursor and others in your project", link: null },
-      { key: "plan", title: "Pro", state: "later", detail: "$25 / month, 7 days free, after the setup", link: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1" } },
+      { key: "plan", title: "Solo Dev", state: "later", detail: "$25 / month, 7 days free, after the setup", link: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1" } },
       { key: "suggestions", title: "Suggestions", state: "later", detail: "npx genclass suggest: what your app is missing, most important first", link: null },
     ],
     first: null,
-    sold: { name: "Pro", price: "$25 / month", days: 3, start: "/account/billing?plan=pro&start=1" },
+    sold: { name: "Solo Dev", price: "$25 / month", days: 3, start: "/account/billing?plan=pro&start=1" },
     ...over,
   };
 }
@@ -836,7 +836,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     const { doc, text, hidden, close } = await render(st);
     expect(hidden("prolock")).toBe(false);
     expect(text("#prolock b")).toBe("Free shows the totals");
-    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Pro. 7 days free, then $25 / month. Cancel any time.");
+    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
     expect(doc.getElementById("prolocka")!.getAttribute("href")).toBe("https://genclass.dev/account/billing?project=p1");
     expect(text("#prolocka")).toBe("Start your 7-day free trial");
     // the lists give way to the banner, so an empty list never reads as "no problems"
@@ -844,7 +844,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     expect(doc.getElementById("advn")!.parentElement!.classList.contains("hidden")).toBe(true);
     // the totals stay; the pages a problem was on come with Pro
     expect(text("#tiles > div:nth-child(1) .v")).toBe(nf.format(problems(st)));
-    expect(text("#tiles > div:nth-child(2) .v")).toBe("Pro");
+    expect(text("#tiles > div:nth-child(2) .v")).toBe("Solo Dev");
     // the rail's counts of the views Free does not have are left blank, never 0
     expect([doc.getElementById("c-found"), doc.getElementById("c-pages")].every(Boolean)).toBe(true);
     expect([text("#c-found"), text("#c-pages")]).toEqual(["", ""]);
@@ -852,7 +852,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     // a plans address that is not an https URL stays out of the link; without a trial the button names the plan
     const odd = await render(stripProblems(sampleStats("7d", NOW), { ...lock, upgrade_url: "javascript:alert(1)", trial_days: null }));
     expect(odd.doc.getElementById("prolocka")!.getAttribute("href")).toBe("/account/billing");
-    expect(odd.text("#prolocka")).toBe("Upgrade to Pro");
+    expect(odd.text("#prolocka")).toBe("Upgrade to Solo Dev");
     expect(odd.text("#prolockmsg")).not.toContain("days free");
     await odd.close();
     // the whole stats: no banner, the sections there
@@ -877,8 +877,8 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     for (const [i, b] of out.typeSeries.entries()) expect(b.counts).toEqual({ problems: Object.values(st.typeSeries[i]!.counts).reduce((x, y) => x + y, 0) });
     expect(out.locked!.problems).toEqual(lock);
     // with analytics left out too, both locks are there; the input is not changed
-    const both = stripProblems(stripAnalytics(st, { plan: "Pro", upgrade_url: "https://genclass.dev/account/billing" }), lock);
-    expect(both.locked).toEqual({ analytics: { plan: "Pro", upgrade_url: "https://genclass.dev/account/billing" }, problems: lock });
+    const both = stripProblems(stripAnalytics(st, { plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" }), lock);
+    expect(both.locked).toEqual({ analytics: { plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" }, problems: lock });
     expect(both.breakdowns).toEqual({});
     expect(st.recent.length).toBeGreaterThan(0);
     expect(st.locked).toBeUndefined();

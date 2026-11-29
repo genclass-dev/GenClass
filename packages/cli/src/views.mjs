@@ -117,7 +117,7 @@ export function renderAnalytics(app, o = {}) {
   period(app, o.now);
   if (app.visitorsPlan) {
     out();
-    out(`  ${c.bold(`Visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Pro", 20)} plan.`)}`);
+    out(`  ${c.bold(`Visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Solo Dev", 20)} plan.`)}`);
     // "already counted" only when the app sends visitor events (page views in the totals); else it is the app's switch
     const counted = (t?.ix_views ?? 0) > 0 || (app.totals?.pageViews ?? 0) > 0;
     note(counted ? "What your visitors do is already being counted, so it shows from the day you switch: visits, pages, time on a page, where people come from, what they click, funnels." : `Visits, pages, time on a page, where people come from, what they click, funnels. ${o.here?.analytics ? "This app counts them already, with no cookies." : "Your app turns it on with one line, no cookies:"}`);

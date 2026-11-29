@@ -117,7 +117,7 @@ export async function choosePlan(state, o = {}, deps = {}) {
   // the app has GenClass and is in the account: that is said first, above the card
   const setUp = state.steps.find((s) => s.id === "runtime")?.state === "done";
   // seen once already in this process (the prompt): one line, not the card again
-  const opts = { ...o, ...(setUp ? { lead: "Your app is set up." } : {}), again: setUp ? "Your app is set up. The rest comes with Pro." : "The rest comes with Pro." };
+  const opts = { ...o, ...(setUp ? { lead: "Your app is set up." } : {}), again: setUp ? "Your app is set up. The rest comes with Solo Dev." : "The rest comes with Solo Dev." };
   return (await (await import("./paywall.mjs")).startPro(cli, state.account?.offer ?? null, opts, deps)) ? "done" : "quit";
 }
 

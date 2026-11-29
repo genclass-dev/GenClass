@@ -99,16 +99,16 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     expect(f).toContain("Apps 1 of 1");
     expect(f).toContain("History 7 days");
     // without Pro neither suggest nor ask runs: their model runs are not shown as Free's
-    expect(f).toContain("Model runs come with Pro (suggest and ask)");
+    expect(f).toContain("Model runs come with Solo Dev (suggest and ask)");
     expect(f).not.toContain("0 of 3 used today");
     expect(f).toContain("Not included visitor analytics, alerts to Slack, Sentry and others, the stored events as a file, private repositories");
     // the paid plan's card, in the server's words, and (nobody at a terminal) where it starts: the genclass command is
     // Pro's, so the account's own checkout, its trial first
-    expect(f).toContain("P R O");
+    expect(f).toMatch(/S O L O\s+D E V/);
     expect(f).toContain("$25 / month");
-    expect(f).toContain(`The genclass command comes with Pro ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=pro&start=1`);
+    expect(f).toContain(`The genclass command comes with Solo Dev ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=solo-dev&start=1`);
     expect(f).toContain("Apps and their plans Shop no plan chosen");
-    expect(JSON.parse((await said(() => plan({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: true, plan: { id: "free" }, limits: { apps: 1 }, offer: { plan: { id: "team" } }, cli: { paid: false, checkout_url: `${HOST}/account/billing?plan=pro&start=1`, trial_days: 7 } });
+    expect(JSON.parse((await said(() => plan({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: true, plan: { id: "free" }, limits: { apps: 1 }, offer: { plan: { id: "team" } }, cli: { paid: false, checkout_url: `${HOST}/account/billing?plan=solo-dev&start=1`, trial_days: 7 } });
   });
 
   it("Free says so after a command, with the way up; profile and upgrade name the app on Free and its plan page", async () => {
@@ -117,7 +117,7 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     const line = await said(async () => ((await freeLine(me.o, me.deps)) ? 0 : 1));
     expect(line.code).toBe(0);
     expect(tooWide(line.text)).toEqual([]);
-    expect(flat(line.text)).toContain("You are on Free (1 app, 100 live fixes a month, 7 days of history), on the website. Setting up is free; the rest of genclass comes with Pro, 7 days free: npx genclass upgrade");
+    expect(flat(line.text)).toContain("You are on Free (1 app, 100 live fixes a month, 7 days of history), on the website. Setting up is free; the rest of genclass comes with Solo Dev, 7 days free: npx genclass upgrade");
     // profile: who, the plan, each app's plan, and the choices (nobody at a terminal: as commands)
     const p = await said(() => profile(me.o, me.deps));
     expect(p.code).toBe(0);
@@ -125,21 +125,21 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     const f = flat(p.text);
     expect(f).toContain("Profile");
     expect(f).toContain("Signed in as ada@example.com");
-    expect(f).toContain("Plan Free (website only: the genclass command comes with Pro)");
+    expect(f).toContain("Plan Free (website only: the genclass command comes with Solo Dev)");
     expect(f).toContain("Apps and their plans Shop no plan chosen");
     expect(f).toContain("Start the 7-day free trial $25 / month npx genclass upgrade");
     expect(f).toContain("Sign out npx genclass logout");
-    expect(JSON.parse((await said(() => profile({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: true, plan: { id: "free" }, apps: [{ name: "Shop", plan: { id: "free" } }], upgrade_url: `${HOST}/account/billing?plan=pro&start=1`, cli: { paid: false } });
+    expect(JSON.parse((await said(() => profile({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: true, plan: { id: "free" }, apps: [{ name: "Shop", plan: { id: "free" } }], upgrade_url: `${HOST}/account/billing?plan=solo-dev&start=1`, cli: { paid: false } });
     // upgrade: Pro's card and its checkout, for the account (the genclass command is Pro's)
     // nobody at a terminal, nothing started: it ends as every gated command does (exit 1, and --json says needs_pro)
     const u = await said(() => upgrade(me.o, me.deps));
     expect(u.code).toBe(1);
     const uj = await said(() => upgrade({ ...me.o, json: true }, me.deps));
     expect(uj.code).toBe(1);
-    expect(JSON.parse(uj.text)).toMatchObject({ ok: false, needs_pro: true, signed_in: true, plan: "Pro", trial_days: 7, checkout_url: expect.stringContaining(`${HOST}/account/billing?plan=`), run: null, next: "open checkout_url in a browser to start the trial" });
+    expect(JSON.parse(uj.text)).toMatchObject({ ok: false, needs_pro: true, signed_in: true, plan: "Solo Dev", trial_days: 7, checkout_url: expect.stringContaining(`${HOST}/account/billing?plan=`), run: null, next: "open checkout_url in a browser to start the trial" });
     expect(tooWide(u.text)).toEqual([]);
     expect(flat(u.text)).toContain("Start your 7-day free trial");
-    expect(flat(u.text)).toContain(`start your 7-day free trial at ${HOST}/account/billing?plan=pro&start=1`);
+    expect(flat(u.text)).toContain(`start your 7-day free trial at ${HOST}/account/billing?plan=solo-dev&start=1`);
     // on Team: no line, nothing to upgrade
     sql.db.prepare("UPDATE projects SET plan = 'team', stripe_mode = 'live', subscription_id = 'sub_s', subscription_status = 'active' WHERE id = ?").run(me.app.id);
     expect(await freeLine(me.o, me.deps)).toBe(false);
@@ -151,19 +151,19 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     const me = await account(env);
     team3(sql, me.account.id);
     const f = flat((await said(() => plan(me.o, me.deps))).text);
-    expect(f).toContain("Plan Pro $25 / month");
+    expect(f).toContain("Plan Solo Dev $25 / month");
     expect(f).toContain("Renews 2026-12-13");
     // Pro is per developer (3 seats paid here) and covers up to 3 apps
     expect(f).toContain("People 1 of 3");
-    expect(f).toContain("Apps and their plans Shop Pro");
+    expect(f).toContain("Apps and their plans Shop Solo Dev");
     expect(f).toContain("Apps 1 of 3");
     expect(f).toContain("Includes visitor analytics, alerts to Slack, Sentry and others, the stored events as a file, private repositories");
-    expect(f).not.toContain("P R O");
+    expect(f).not.toMatch(/S O L O\s+D E V/);
     // a sign-in the real server calls current is left alone by `genclass login`
     expect(await signInAgain({}, { ...me.deps, signIn: async () => "done" })).toBeNull();
     older(sql);
     const old = flat((await said(() => plan(me.o, me.deps))).text);
-    expect(old).toContain("Plan Pro");
+    expect(old).toContain("Plan Solo Dev");
     expect(old).toContain("npx genclass login");
     // and the command that line names does sign in again, instead of answering "already signed in"
     let signed = 0;
@@ -181,7 +181,7 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     const no = await said(() => team({ ...me.o, args: ["invite"] }, me.deps));
     expect(no.code).toBe(1);
     // the genclass command is Pro's: the invite, like every command, says where Pro starts
-    expect(flat(no.text)).toContain(`The genclass command comes with Pro ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=pro&start=1`);
+    expect(flat(no.text)).toContain(`The genclass command comes with Solo Dev ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=solo-dev&start=1`);
     expect(flat(no.text)).toContain("npx genclass upgrade");
     team3(sql, me.account.id);
     const made = await said(() => team({ ...me.o, args: ["invite"] }, me.deps));
@@ -208,20 +208,20 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     expect(t).toContain("Your plan has one seat, yours.");
     expect(t).toContain("Add seats in Manage billing, then invite your team: npx genclass team invite");
     expect(t).not.toContain("is for one person");
-    expect(t).not.toContain("A team comes with Pro");
+    expect(t).not.toContain("A team comes with Solo Dev");
     // the invite the server refuses says the same, and upgrade says there is nothing to upgrade, with the seats
     const no = await said(() => team({ ...me.o, args: ["invite"] }, me.deps));
     expect(no.code).toBe(1);
     // genclass.dev's own words since #231 ("add a seat for each member in Manage billing"), or the command's
     expect(flat(no.text)).toMatch(/add (seats|a seat for each member) in Manage billing/i);
     expect(flat(no.text)).toContain(`${HOST}/account/billing`);
-    expect(flat(no.text)).not.toContain("A team comes with Pro");
+    expect(flat(no.text)).not.toContain("A team comes with Solo Dev");
     const nj = JSON.parse((await said(() => team({ ...me.o, args: ["invite"], json: true }, me.deps))).text);
     expect(nj).toMatchObject({ ok: false });
     expect(nj.error).toMatch(/Manage billing/);
     expect(nj.needs_pro).toBeUndefined();
     const u = flat((await said(() => upgrade(me.o, me.deps))).text);
-    expect(u).toContain("You are on Pro: there is nothing to upgrade.");
+    expect(u).toContain("You are on Solo Dev: there is nothing to upgrade.");
     expect(u).toContain("More people on it: add seats in Manage billing");
     // in its trial, plan says it is a trial and when the first charge is
     sql.db.prepare("UPDATE accounts SET subscription_status = 'trialing' WHERE id = ?").run(me.account.id);
@@ -245,7 +245,7 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     const over = await said(() => apps({ cwd: me.dir, args: ["new", "Fourth"] }, me.deps));
     // a second app (and a fourth) is made, and needs Pro: Free covers one
     expect(over.code).toBe(0);
-    expect(flat(over.text)).toContain("Free covers one app: this one needs Pro.");
+    expect(flat(over.text)).toContain("Free covers one app: this one needs Solo Dev.");
     expect(over.text).toMatch(/account\/billing\?project=[0-9a-f]+/);
     expect((await said(() => apps({ cwd: me.dir, args: ["new"] }, me.deps))).code).toBe(2);
     expect(JSON.parse((await said(() => apps({ cwd: me.dir, json: true }, me.deps))).text).apps.map((a: any) => a.name)).toEqual(["Blog two", "Fourth", "Shop", "Third"]);
@@ -259,11 +259,11 @@ describe("genclass is Pro's: a view the server refuses with 402 says where Pro s
     const v = await said(() => analytics(me.o, me.deps));
     expect(v.code).toBe(1);
     expect(tooWide(v.text)).toEqual([]);
-    expect(flat(v.text)).toContain(`The genclass command comes with Pro ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=pro&start=1`);
+    expect(flat(v.text)).toContain(`The genclass command comes with Solo Dev ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=solo-dev&start=1`);
     expect(flat(v.text)).toContain("npx genclass upgrade");
     expect(v.text).not.toContain("Could not read the dashboard");
     // the same needs_pro shape as the gate's (src/paywall.mjs needsProJson)
-    expect(JSON.parse((await said(() => analytics({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: false, error: "the genclass command comes with Pro", needs_pro: true, signed_in: true, plan: "Pro", checkout_url: `${HOST}/account/billing?plan=pro&start=1`, trial_days: 7, run: "npx genclass upgrade" });
+    expect(JSON.parse((await said(() => analytics({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: false, error: "the genclass command comes with Solo Dev", needs_pro: true, signed_in: true, plan: "Solo Dev", checkout_url: `${HOST}/account/billing?plan=solo-dev&start=1`, trial_days: 7, run: "npx genclass upgrade" });
   });
 });
 
@@ -292,7 +292,7 @@ describe("genclass: the setup needs no Pro, and Pro's trial comes at its end (sr
       // the setup ran to its end without Pro: exit code 0, and the trial's line last
       expect(code).toBe(0);
       expect(walked).toContain("Your app is set up.");
-      expect(walked).toContain(`start your 7-day free trial at ${HOST}/account/billing?plan=pro&start=1`);
+      expect(walked).toContain(`start your 7-day free trial at ${HOST}/account/billing?plan=solo-dev&start=1`);
       expect(walked.indexOf("Your app is set up.")).toBeGreaterThan(walked.indexOf("Connect your coding agent"));
       // what it set up: GenClass in the code, the app in the account (its plan page was not opened), the agent's files
       expect(readFileSync(join(dir, "src/main.jsx"), "utf8")).toContain("genclass:init");
@@ -303,12 +303,12 @@ describe("genclass: the setup needs no Pro, and Pro's trial comes at its end (sr
       expect(existsSync(join(dir, ".claude/skills/genclass/SKILL.md"))).toBe(true);
       // where it stands: Pro is next, for a person to start, and the suggestions wait for it
       const st = JSON.parse(await printed(async () => expect(await run(["status", "--json", "--cwd", dir])).toBe(0)));
-      expect(st.next).toMatchObject({ id: "plan", run: "npx genclass upgrade", human: `start Pro in your browser: ${HOST}/account/billing?plan=pro&start=1` });
+      expect(st.next).toMatchObject({ id: "plan", run: "npx genclass upgrade", human: `start Solo Dev in your browser: ${HOST}/account/billing?plan=solo-dev&start=1` });
       expect(st.steps.find((x: { id: string }) => x.id === "suggestions").state).toBe("todo");
       // a command that is Pro's still asks for it
       forgetPro();
       const dash = flat(await printed(async () => expect(await run(["dashboard", "--yes", "--cwd", dir])).toBe(1)));
-      expect(dash).toContain(`start your 7-day free trial at ${HOST}/account/billing?plan=pro&start=1`);
+      expect(dash).toContain(`start your 7-day free trial at ${HOST}/account/billing?plan=solo-dev&start=1`);
     } finally {
       vi.unstubAllGlobals();
       if (tags === undefined) delete process.env.GENCLASS_TEST_DIST_TAGS;
@@ -342,16 +342,16 @@ describe("genclass connections (src/manage.mjs connections)", () => {
     expect(code).toBe(1);
     expect(tooWide(text)).toEqual([]);
     const f = flat(text);
-    expect(f).toContain(`The genclass command comes with Pro ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=pro&start=1`);
+    expect(f).toContain(`The genclass command comes with Solo Dev ($25 / month): start your 7-day free trial at ${HOST}/account/billing?plan=solo-dev&start=1`);
     expect(f).toContain("npx genclass upgrade");
     expect(f).not.toContain("not set up");
     // setting one up on Free: the same, said before anything is asked for
     const no = await typing([], () => said(() => connections({ ...me.o, args: ["add", "slack"] }, me.deps)));
     expect(no.code).toBe(1);
-    expect(flat(no.text)).toContain("The genclass command comes with Pro");
+    expect(flat(no.text)).toContain("The genclass command comes with Solo Dev");
     expect(flat(no.text)).toContain("npx genclass upgrade");
     expect(no.text).not.toContain("Slack incoming webhook URL");
-    expect(JSON.parse((await said(() => connections({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: false, needs_pro: true, checkout_url: `${HOST}/account/billing?plan=pro&start=1`, run: "npx genclass upgrade" });
+    expect(JSON.parse((await said(() => connections({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: false, needs_pro: true, checkout_url: `${HOST}/account/billing?plan=solo-dev&start=1`, run: "npx genclass upgrade" });
   });
 
   it("Team: add one (what is typed is never shown), test it, turn it off, remove it", async () => {
@@ -404,7 +404,7 @@ describe("genclass export and funnels (src/manage.mjs)", () => {
     const me = await account(env);
     const no = await said(() => exportEvents(me.o, me.deps));
     expect(no.code).toBe(1);
-    expect(flat(no.text)).toContain("The genclass command comes with Pro");
+    expect(flat(no.text)).toContain("The genclass command comes with Solo Dev");
     expect(flat(no.text)).toContain("npx genclass upgrade");
     team3(sql, me.account.id);
     resetOwnerCache();
@@ -436,7 +436,7 @@ describe("genclass export and funnels (src/manage.mjs)", () => {
     const me = await account(env);
     const no = await said(() => funnels({ ...me.o, args: ["add", "Checkout", "/cart", "/checkout"] }, me.deps));
     expect(no.code).toBe(1);
-    expect(flat(no.text)).toContain("The genclass command comes with Pro");
+    expect(flat(no.text)).toContain("The genclass command comes with Solo Dev");
     expect(flat(no.text)).toContain("npx genclass upgrade");
     team3(sql, me.account.id);
     expect(flat((await said(() => funnels(me.o, me.deps))).text)).toContain("No funnel yet.");
@@ -557,11 +557,11 @@ describe("genclass ask (src/ask.mjs)", () => {
     const free = await account(env);
     const deps = { ...free.deps, readPrefs: () => ({ askTold: true }) };
     // on Free, asking is Pro's: the answer says which plan, its trial and price, and the command that starts it
-    expect(await askModel(free.creds, { id: free.app.id, question: "How is it?" }, free.deps)).toMatchObject({ ok: false, status: 403, lock: { plan: "Pro", trialDays: 7, price: "$25 / month" } });
+    expect(await askModel(free.creds, { id: free.app.id, question: "How is it?" }, free.deps)).toMatchObject({ ok: false, status: 403, lock: { plan: "Solo Dev", trialDays: 7, price: "$25 / month" } });
     const locked = await said(() => ask({ ...free.o, question: "How is it?" }, deps));
     expect(locked.code).toBe(1);
     expect(tooWide(locked.text)).toEqual([]);
-    expect(flat(locked.text)).toContain("A question to the model comes with Pro. 7 days free, then $25 / month. Cancel any time. Start: npx genclass upgrade");
+    expect(flat(locked.text)).toContain("A question to the model comes with Solo Dev. 7 days free, then $25 / month. Cancel any time. Start: npx genclass upgrade");
     const me = await pro(sql, free);
     expect(await askModel(me.creds, { id: me.app.id, question: "How is it?" }, me.deps)).toMatchObject({ ok: true, answer: null, why: "no-model" });
     const none = await said(() => ask({ ...me.o, question: "How is it?" }, deps));
@@ -591,22 +591,22 @@ describe("a team's member (the 0.3.7 walk): the team's Pro, a seat its owner pay
     const p = await said(() => plan(o, ada.deps));
     expect(p.code).toBe(0);
     expect(tooWide(p.text)).toEqual([]);
-    expect(flat(p.text)).toContain("Pro on ada@example.com's team");
+    expect(flat(p.text)).toContain("Solo Dev on ada@example.com's team");
     expect(flat(p.text)).toContain("Seat paid for by the team's owner");
     expect(flat(p.text)).toContain("Team apps 1 of 3");
     expect(flat(p.text)).toContain("History 90 days");
     expect(flat(p.text)).not.toMatch(/Plan Free|History 7 days|Not included/);
     const pj = JSON.parse((await said(() => plan({ ...o, json: true }, ada.deps))).text);
-    expect(pj.team_plan).toMatchObject({ id: "team", name: "Pro", owner: "ada@example.com", apps: 3, usedApps: 1, historyDays: 90 });
+    expect(pj.team_plan).toMatchObject({ id: "team", name: "Solo Dev", owner: "ada@example.com", apps: 3, usedApps: 1, historyDays: 90 });
     expect(pj.cli).toMatchObject({ paid: true, via: "team" });
     const pr = await said(() => profile({ ...o, yes: true }, ada.deps));
-    expect(flat(pr.text)).toContain("Pro on your team: a seat its owner pays for");
+    expect(flat(pr.text)).toContain("Solo Dev on your team: a seat its owner pays for");
     expect(flat(pr.text)).not.toContain("Plan Free");
     const t = await said(() => team(o, ada.deps));
     expect(tooWide(t.text)).toEqual([]);
-    expect(flat(t.text)).toContain("Pro, on ada@example.com's team");
+    expect(flat(t.text)).toContain("Solo Dev, on ada@example.com's team");
     expect(flat(t.text)).toContain("a seat the owner pays for");
-    expect(flat(t.text)).not.toMatch(/is for one person|A team comes with Pro/);
+    expect(flat(t.text)).not.toMatch(/is for one person|A team comes with Solo Dev/);
     const i = await said(() => team({ ...o, args: ["invite"] }, ada.deps));
     expect(i.code).toBe(1);
     expect(flat(i.text)).toContain("Invites come from the team's owner: ask them for a link.");
