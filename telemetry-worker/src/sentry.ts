@@ -19,11 +19,15 @@
 //   local variables (`vars`), source lines and `abs_path`, breadcrumbs, the user, the request, tags, extra data,
 //   contexts, the server's name, the installed modules.
 // - What is kept is text the app wrote, so the forms that most often hold something private are taken out of it on a
-//   best effort (scrub, scrubName, filePath): addresses, query strings, what a secret-named setting is set to, e-mail
-//   addresses, and the name in a home directory's path; a frame's file loses its host, its volume and the folders
-//   above the app. No pattern finds everything: a message can still hold a name or a value the app put into it.
-// - The work per event is bounded whatever the SDK sent: TEXT_MAX characters of a string are looked at, and every
-//   pattern's repeats have a limit, so no input makes a pattern slow (an SDK does not cut an exception's text).
+//   best effort (scrub, scrubName, filePath): addresses, query strings, what a secret-named setting is set to, signed
+//   tokens, e-mail addresses, and the name in a home directory's path; a frame's file loses its host, its home
+//   directory, and its drive, volume or mount with the folder under it. No pattern finds everything: a message can
+//   still hold a name or a value the app put into it, and a pattern can take out more than it should (a word after
+//   "token:"), which costs that message a word and nothing else.
+// - The work per event is bounded whatever the SDK sent: TEXT_MAX characters of a string are looked at, every
+//   pattern's repeats have a limit (a run of slashes too), and a pattern starts once in a run of the characters it
+//   reads, so no input makes a pattern slow (an SDK does not cut an exception's text). test/sentry.test.ts times
+//   whole envelopes of the worst strings found; a new pattern goes through that test.
 // - Nothing is stored for a key that is no app's (collector.ts answers 403), and nothing reaches R2: an error is
 //   counted for its app's dashboard only (dashboard.ts aggregate: the error_* counters and the `errors` table,
 //   migration 0026). Only this route's batches are read for errors: an `error` event in a batch posted to /v1/events
@@ -236,43 +240,91 @@ export function readEvents(e: Envelope): { events: Obj[]; id: string | null; bad
 
 // --------------------------------------------------------------------------------------------- what is kept
 
-/** A setting whose value is a secret, by its name (`token=`, `api_key:`, `Authorization: Bearer`), and its value. */
-const SECRET = /\b((?:[a-z0-9]{1,20}[_-]){0,3}(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|authorization|signature|credentials?))(\s{0,3}[=:]\s{0,3}["'`]?)(?:(?:bearer|basic)\s{1,3})?[^\s'"`<>&,;]{1,200}/gi;
-/** `C:\Users\<name>\` and its older form, with the backslashes single or doubled (a quoted string); a name may hold spaces. */
-const HOME_WINDOWS = /(?<![a-z0-9._~-])(?:[a-z]:)?\\+(?:users|documents and settings)\\+[^\\/'"`<>:|*?]{1,64}(?=\\)/gi;
-/** `/Users/<name>` and `/home/<name>` with what stands in front of them (a drive, /mnt/c, /var, /export). */
-const HOME = /(?<![a-z0-9._~-])(?:[a-z]:)?(?:[\\/]+[^\\/\s'"`<>:]{1,64}){0,6}?[\\/]+(?:users|home)[\\/]+[^\\/\s'"`<>:]{1,64}/gi;
+/** What a secret-named setting is called: the word that makes it one. */
+const SECRET_WORD = "(?:password|passwd|pwd|secret|token|apikey|(?:api|private|access|signing|encryption|master|license)[_-]?key|authorization|signature|credentials?|cookie|session[_-]?id)";
+/**
+ * A setting whose value is a secret, by its name, and its value: `token=`, `api_key:`, `Authorization: Bearer`, a name
+ * written together or with parts around the word (`accessToken=`, `AWS_SECRET_ACCESS_KEY=`), and a quoted name
+ * (`"password": "..."`). The value is taken whole, whatever its length (the text is at most TEXT_MAX long).
+ */
+const SECRET = new RegExp(
+  `(?<![a-z0-9_-])([a-z0-9_-]{0,40}${SECRET_WORD}(?:[_-]?[a-z0-9]{1,12}){0,2})(["'\`]?\\s{0,3}[=:]\\s{0,3}["'\`]?)(?:(?:bearer|basic)\\s{1,3})?[^\\s'"\`<>&,;]{1,${TEXT_MAX}}`,
+  "gi",
+);
+/** A signed token (a JWT) wherever it stands, with no name in front of it: three parts, the first two always `eyJ…`. */
+const JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,1000}\.eyJ[A-Za-z0-9_-]{8,1000}(?:\.[A-Za-z0-9_-]{0,1000})?/g;
+/**
+ * A Windows home directory up to the user's name: `C:\Users\<name>` and its older form, with the backslashes single
+ * or doubled (a quoted string), or with forward slashes after the drive (Qt, CMake). A name may hold spaces when a
+ * folder or the closing quote follows it. Any case, as Windows reads it.
+ */
+const HOME_WINDOWS =
+  /(?<![a-z0-9._~\\/-])(?:(?:[a-z]:)?\\{1,4}(?:users|documents and settings)\\{1,4}|[a-z]:\/{1,4}(?:users|documents and settings)\/{1,4})(?:[^\\/'"`<>:|*?]{1,64}(?=[\\/'"`])|[^\\/\s'"`<>:|*?]{1,64})/gi;
+/**
+ * A home directory elsewhere up to the user's name: `/Users/<name>` and `/home/<name>` at the root, or under what a
+ * home is mounted under (/mnt/c, /Volumes/<name>, /var, /usr, /export, /data, /System/Volumes/Data). As these are
+ * written, capitals included, and only from a path's root: a route such as /users/123 or a folder such as
+ * /app/users/views.py is not one.
+ */
+const HOME =
+  /(?<![A-Za-z0-9._~\\/-])\/{1,4}(?:(?:mnt\/{1,4}[a-z]|Volumes\/{1,4}[^\\/\s'"`<>:]{1,64}|var|usr|export|data|System\/{1,4}Volumes\/{1,4}Data)\/{1,4})?(?:Users|home)\/{1,4}[^\\/\s'"`<>:]{1,64}/g;
 /** An address with a scheme, wherever it starts (also after a word, as in callback_https://…), and blob: and data: URLs. */
 const URL_SCHEME = /(?:[a-z][a-z0-9+.-]{0,30}:\/\/|(?:blob|data):[a-z])[^\s'"`<>]*/gi;
+/**
+ * A host with a path and no scheme (api.example.com/v1/users), unless it is a part of a file's path or what looks
+ * like its last label is a file's ending (chart.js/auto, utils.py/…).
+ */
+const HOST_PATH =
+  /(?<![a-z0-9@._/\\-])(?:[a-z0-9-]{1,63}\.){1,8}(?!(?:js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|php|java|kt|cs|cpp|hpp|swift|vue|svelte|json|html?|css|md|txt|log|ya?ml|xml|sh|db|sql|so|dll|exe|map|lock)\/)[a-z]{2,24}\/[^\s'"`<>]*/gi;
+/** An e-mail address, also with the @ written as %40; not a package with its version (react@18.2.0). */
+const EMAIL = /[^\s'"`<>()@,;:=&?/\\%]{1,64}(?:@|%40)(?!\d{1,6}\.\d)[^\s'"`<>()@,;:=&?/\\%]{1,255}\.[a-z]{2,24}/gi;
+
+/** Passes a text is given at most before it is kept (settle). */
+const PASSES = 6;
+/**
+ * `once` applied until a pass changes nothing: what one replacement leaves can complete another pattern (a home
+ * directory's `~` in front of a folder), and a text that has settled is the same when it is scrubbed again, which
+ * dashboard.ts does to what errorEvent made. At most PASSES passes; ordinary text settles in one.
+ */
+const settle = (once: (s: string) => string, s: string): string => {
+  for (let i = 0; i < PASSES; i++) {
+    const next = once(s);
+    if (next === s) break;
+    s = next;
+  }
+  return s;
+};
+
+const nameOnce = (s: string): string => s.replace(URL_SCHEME, "<url>").replace(HOME_WINDOWS, "~").replace(HOME, "~");
+const textOnce = (s: string): string =>
+  s
+    .replace(URL_SCHEME, "<url>")
+    .replace(HOST_PATH, "<url>")
+    // a query string wherever it stands (requests: "... with url: /v1/chat?key=...&user=...")
+    .replace(/\?[^\s'"`<>?=]{1,100}=[^\s'"`<>]*/g, "?<query>")
+    .replace(SECRET, "$1$2[redacted]")
+    .replace(JWT, "[redacted]")
+    .replace(EMAIL, "<email>")
+    .replace(HOME_WINDOWS, "~")
+    .replace(HOME, "~");
 
 /**
  * A name as it is kept (an exception's type, a function, a release, an environment): addresses and the name in a home
  * directory's path are taken out, nothing else, so a version such as app@2.1.0.dev stays what it is.
  */
 export function scrubName(s: string): string {
-  return s.replace(URL_SCHEME, "<url>").replace(HOME_WINDOWS, "~").replace(HOME, "~");
+  return settle(nameOnce, s);
 }
 
 /**
  * A message as it is kept, on a best effort: an exception's text often quotes the address, the file or the setting
  * it failed on. Taken out: addresses (with a scheme, or a host with a path), query strings, what a secret-named
- * setting is set to, e-mail addresses, and the name in a home directory's path. Every repeat in these patterns has a
- * limit and the text is at most TEXT_MAX long (line), so the time is bounded. Applying it twice changes nothing.
+ * setting is set to, signed tokens, e-mail addresses, and the name in a home directory's path. Every repeat in these
+ * patterns has a limit, a pattern starts once in a run of the characters it reads, and the text is at most TEXT_MAX
+ * long (line), so the time is bounded. A text that settled within PASSES passes is the same when scrubbed again.
  */
 export function scrub(s: string): string {
-  return (
-    s
-      .replace(URL_SCHEME, "<url>")
-      // a host with a path and no scheme (api.example.com/v1/users), unless it is a part of a file's path
-      .replace(/(?<![a-z0-9@._/\\-])(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}\/[^\s'"`<>]*/gi, "<url>")
-      // a query string wherever it stands (requests: "... with url: /v1/chat?key=...&user=...")
-      .replace(/\?[^\s'"`<>?=]{1,100}=[^\s'"`<>]*/g, "?<query>")
-      .replace(SECRET, "$1$2[redacted]")
-      // e-mail addresses, also with the @ written as %40
-      .replace(/[^\s'"`<>()@,;:=&?/\\%]{1,64}(?:@|%40)[^\s'"`<>()@,;:=&?/\\%]{1,255}\.[a-z]{2,24}/gi, "<email>")
-      .replace(HOME_WINDOWS, "~")
-      .replace(HOME, "~")
-  );
+  return settle(textOnce, s);
 }
 
 /** One stack frame as it is kept. */
@@ -287,21 +339,47 @@ export interface Frame {
 /** A part of a page's path that names one thing, not a kind of thing (a number, an id, a token, an address). */
 const ID_PART = /^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{32,}|[a-z0-9_-]{20,}|.*(?:@|%40).*)$/i;
 
+/** Folders at a path's root that hold a volume or a mount, and how many parts name it (the folder and what is under it). */
+const MOUNTS: Record<string, number> = { volumes: 2, mnt: 2, media: 3 };
+
+/** One pass of filePath's rules over a path with no scheme (its parts, and whether it starts at a root). */
+function pathParts(s: string): string[] {
+  s = s.replace(/[\\/]+/g, "/").replace(/\?.*$/, "");
+  const parts = s
+    .split("/")
+    .map((p) => p.trim())
+    .filter((p) => p && p !== ".");
+  const drive = /^[a-z]:$/i.test(parts[0] ?? "");
+  if (!drive && !s.startsWith("/")) return parts.slice(-6);
+  // what stands in front of the folders: a drive, a volume or a mount (and, under /var, /usr, /export and /data, a home)
+  const first = (parts[0] ?? "").toLowerCase();
+  let skip = drive ? 1 : (MOUNTS[first] ?? 0);
+  if (!skip && first === "system" && /^volumes$/i.test(parts[1] ?? "") && /^data$/i.test(parts[2] ?? "")) skip = 3;
+  const under = !skip && /^(?:var|usr|export|data)$/.test(first) ? 1 : skip;
+  // a home directory at the root or under one of those, with a file under it: ~ for it and the user's name
+  if (parts.length - under >= 3 && (drive ? /^(?:users|documents and settings)$/i : /^(?:Users|home)$/).test(parts[under]!)) return ["~", ...parts.slice(under + 2)].slice(-4);
+  // else without the drive, volume or mount and the folder under it; a path on the system's own disk is kept as it is
+  const cutAt = drive ? 2 : skip ? Math.max(skip, 2) : 0;
+  return parts.slice(Math.min(cutAt, parts.length - 1)).slice(-4);
+}
+
 /**
  * A frame's file as it is kept, at most 120 characters.
- * - A script's URL (a JavaScript frame): its path only, never the host, the query or the fragment, with the folders
- *   that name one thing as `:id`; the last four parts. An inline script's "file" is the page's own address, which can
- *   hold anything (a reset link's token): of an address that does not end in a file's name, only "(page)" is kept.
- * - An absolute path (a file: URL too): `~` for the home directory it is under, else without its first two parts (the
- *   volume or drive and the folder under it); the last four parts of the rest.
+ * - A script's URL (http or https, a blob: of one too): its path only, never the host, the query or the fragment,
+ *   with the folders that name one thing as `:id`; the last four parts. An inline script's "file" is the page's own
+ *   address, which can hold anything (a reset link's token): of an address that does not end in a file's name, only
+ *   "(page)" is kept.
+ * - Another scheme (file:, a bundler's webpack:): its path, read as a path below.
+ * - An absolute path: `~` for the home directory it is under (/Users/<name>, /home/<name>, C:\Users\<name>, also under
+ *   a mount); else without its drive, volume or mount and the folder under that (D:\Marco\app → app); a path on the
+ *   system's own disk (/app/routes/index.js) is kept as it is. The last four parts.
  * - A relative path, which is what an SDK normally sends (diario/ui/bubble.py): its last six parts, as they are.
- * Applying it twice changes nothing.
+ * The path's rules are applied until they change nothing, so a file that was kept is the same when it is read again.
  */
 function filePath(v: unknown): string | undefined {
   let s = line(v);
   if (!s) return undefined;
-  let web = false;
-  let absolute = false;
+  s = s.replace(/^blob:/i, "");
   const scheme = /^([a-z][a-z0-9+.-]{0,30}):\/\//i.exec(s);
   if (scheme) {
     try {
@@ -312,30 +390,30 @@ function filePath(v: unknown): string | undefined {
         s = p; // not valid percent-encoding: the path as it is, still without host and query
       }
     } catch {
-      s = s.slice(scheme[0].length).replace(/^[^/\\?#]*/, ""); // not a URL the parser takes: drop the scheme and host by hand
+      s = s.slice(scheme[0].length).replace(/^[^/\\?#]*/, "").replace(/[?#].*$/, ""); // not a URL the parser takes: drop the scheme, host and query by hand
     }
-    if (scheme[1]!.toLowerCase() === "file") absolute = true;
-    else web = true;
-  }
-  s = s.replace(/[\\/]+/g, "/").replace(/[?#].*$/, "");
-  if (!web && /^(?:[a-z]:)?\//i.test(s)) absolute = true;
-  let parts = s.split("/").filter(Boolean);
-  if (web) {
-    const last = parts.length - 1;
-    if (last < 0 || !/\.[a-z0-9]{1,8}$/i.test(parts[last]!)) return "(page)";
-    parts = parts.map((p, i) => (ID_PART.test(p) || (i < last && p.length >= 8 && /\d/.test(p)) ? ":id" : p));
-  } else if (absolute) {
-    // a home directory near the root, with a file under it: /Users/<name>/..., /mnt/c/Users/<name>/..., C:/Users/<name>/...
-    let home = -1;
-    for (let i = Math.min(3, parts.length - 3); i >= 0; i--) {
-      if (/^(?:users|home|documents and settings)$/i.test(parts[i]!)) {
-        home = i;
-        break;
-      }
+    // a dev server's own form for a file outside the project (Vite's /@fs/Users/<name>/...): that file's path
+    const fs = /^https?$/i.test(scheme[1]!) && /^\/@fs\//.test(s);
+    if (fs) s = s.slice(4);
+    else if (/^https?$/i.test(scheme[1]!)) {
+      const parts = s.replace(/[\\/]+/g, "/").split("/").filter(Boolean);
+      const last = parts.length - 1;
+      if (last < 0 || !/\.[a-z0-9]{1,8}$/i.test(parts[last]!)) return "(page)";
+      s = parts
+        .map((p, i) => (ID_PART.test(p) || (i < last && p.length >= 8 && /\d/.test(p)) ? ":id" : p))
+        .slice(-4)
+        .join("/");
+    } else if (!/^\/[a-z]:\//i.test(s) && scheme[1]!.toLowerCase() !== "file") {
+      s = s.replace(/^[\\/]+/, ""); // a bundler's path is the project's own (webpack:///src/app.js), unless it names a drive
     }
-    parts = home >= 0 ? ["~", ...parts.slice(home + 2)] : parts.slice(Math.min(2, parts.length - 1));
   }
-  return cut(parts.slice(web || absolute ? -4 : -6).join("/"), 120) || undefined;
+  // the path's rules until they change nothing: what is left of a path can itself start like a drive or a home
+  for (let i = 0; i < PASSES; i++) {
+    const next = pathParts(s).join("/");
+    if (next === s) break;
+    s = next;
+  }
+  return cut(s, 120).replace(/\/+$/, "") || undefined;
 }
 
 /** Frames as they are kept, the caller first and the one that raised last (Sentry's order): the last ERROR_FRAMES. */
@@ -384,10 +462,11 @@ const name = (v: unknown, n: number): string | null => {
 };
 
 /**
- * One `error` event as the dashboard keeps it: every field checked, scrubbed and cut, so applying it twice changes
- * nothing (dashboard.ts applies it again to what errorEvent made). The place is only cut here: errorEvent builds it
- * from a frame's function and file, which are scrubbed as a name and as a path, or from a message's scrubbed text.
- * null without a type.
+ * One `error` event as the dashboard keeps it: every field checked, scrubbed until it settles (settle) and cut.
+ * dashboard.ts applies it again to what errorEvent made, and both the counters and the row come from that second
+ * application, so they always agree; for text that settled it changes nothing. The place is only cut here:
+ * errorEvent builds it from a frame's function and file, which are scrubbed as a name and as a path, or from a
+ * message's scrubbed text. null without a type.
  */
 export function errorRow(e: Obj): ErrorRow | null {
   const type = name(e.type, ERROR_TYPE_MAX);

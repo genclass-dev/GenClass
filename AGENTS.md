@@ -183,13 +183,16 @@ Azure, `git push`, `npm publish`.
    file, line), the level, whether it was caught, and the names of the platform, SDK, release and environment are
    kept: never the frames' local variables, source lines or `abs_path`, breadcrumbs, the user, the request, tags,
    extra data, contexts, the server's name or the modules, and no other item of an envelope. What is kept is text the
-   app wrote, so addresses, query strings, secret-named settings, e-mail addresses and home directories' names are
-   taken out of it on a best effort (`scrub`, `scrubName`, `filePath`; say "best effort", never "never", about what a
+   app wrote, so addresses, query strings, secret-named settings, signed tokens, e-mail addresses and home
+   directories' names are taken out of it on a best effort (`scrub`, `scrubName`, `filePath`; say "best effort", never "never", about what a
    pattern finds), and the work per event is bounded whatever the SDK sent (2,000 characters of a string, limits on
-   every pattern's repeats: a pattern that can go back and forth over its input must not be added). They are kept in
+   every pattern's repeats, a run of slashes included, and one start in a run of the characters a pattern reads: a
+   pattern that can go back and forth over its input must not be added, and a new one goes through the test that
+   times whole envelopes of the worst strings found). They are kept in
    D1 only (never R2, so never the export, forwarding or the model's evaluation), for the app whose key it is; a key
    that is no app's keeps nothing, and only this route's batches are read for errors, never one posted to
-   `/v1/events`. A kind of error is deleted 90 days after it was last seen, on every plan. They are a fact the app
+   `/v1/events`. A kind of error is deleted 90 days after it was last seen, and the counters keyed
+   by its type and place 90 days after their day, on every plan (a plan's longer history keeps the plain count only). They are a fact the app
    reported: never a detection, never counted as a problem, and their list comes with the `problems` entitlement like
    every problem list. Keeping more of an event, reading another kind of item, keeping errors longer or writing them
    anywhere else needs the owner's OK and a change to PRIVACY.md, like rule 8.

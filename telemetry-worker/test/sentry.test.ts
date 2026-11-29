@@ -15,6 +15,10 @@ import { d1 } from "./d1.js";
 const NOW = new Date("2026-11-29T12:00:00Z");
 const EVENT_ID = "9ec79c33ec9942ab8353589fcb2e04dc";
 const enc = new TextEncoder();
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+/** A signed token as an identity provider issues it: three parts, the first two JSON. */
+const JWT = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ sub: "user-17", exp: 1900000000 })}.c2lnbmF0dXJl`;
+const LONG_JWT = `${b64({ alg: "RS256", typ: "JWT", kid: "k".repeat(40) })}.${b64({ sub: "user-17", email: "marco@example.com", groups: ["a".repeat(60), "b".repeat(60)], exp: 1900000000 })}.${"s".repeat(86)}`;
 
 function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
@@ -318,6 +322,18 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
     expect(errorEvent({ event_id: "4".repeat(32), level: "error", extra: { a: 1 } }, 0)).toBeNull();
   });
 
+  it("a logged line with a different long token each time is one kind of error, and nothing of a token is in its place, its message or the counters", async () => {
+    const w = await world();
+    for (const [i, sub] of ["user-1", "user-2", "user-3"].entries()) {
+      const token = `${b64({ alg: "RS256", typ: "JWT", kid: "k".repeat(40) })}.${b64({ sub, email: `${sub}@example.com`, groups: ["a".repeat(60), "b".repeat(60)], exp: 1900000000 + i })}.${String(i).repeat(86)}`;
+      const id = String(i + 1).repeat(32);
+      expect((await w.gz(oneError({ event_id: id, level: "error", logentry: { message: `refresh failed id_token=${token}` } }, { event_id: id }))).status).toBe(200);
+    }
+    expect(w.errors().map((r) => [r.type, r.place, r.message])).toEqual([["Message", "refresh failed id_token=[redacted]", "refresh failed id_token=[redacted]"]]);
+    expect(w.counters()["error_issue|Message\trefresh failed id_token=[redacted]"]).toBe(3);
+    expect(w.everything()).not.toMatch(/eyJ|kkkk|ssss|0000000000/);
+  });
+
   it("the place: the app's own innermost frame; the last frame when the SDK marked none; (unknown) without frames; a flat exception list is read too", async () => {
     const frame = (fn: string, file: string, app?: boolean) => ({ function: fn, filename: file, lineno: 7, ...(app === undefined ? {} : { in_app: app }) });
     const ev = (frames: unknown[] | null, exception?: unknown) => errorEvent({ exception: exception ?? { values: [{ type: "TypeError", value: "x is not a function", ...(frames ? { stacktrace: { frames } } : {}) }] } }, 0)!;
@@ -438,10 +454,35 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
       ["cannot open c:\\users\\marco rossi\\notes.db and /home/ana/.config/diario.toml", "cannot open ~\\notes.db and ~/.config/diario.toml"],
       // a home directory that is not at the root: WSL, and the systems that keep it under /var or /export
       ["open /mnt/c/Users/Marco/proj/a.txt failed; also /var/home/marco/x and /export/home/ana/y", "open ~/proj/a.txt failed; also ~/x and ~/y"],
+      // forward slashes after a drive (Qt, CMake), a name with a space in it
+      ["cannot open 'C:/Users/Marco Rossi/AppData/Local/Diario/db.sqlite'", "cannot open '~/AppData/Local/Diario/db.sqlite'"],
+      // a secret's name written together, with parts around the word, or quoted as JSON and Python write it
+      ["refresh failed: accessToken=abc123 clientSecret=def456 dbPassword=ghi789", "refresh failed: accessToken=[redacted] clientSecret=[redacted] dbPassword=[redacted]"],
+      ["boto: AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI private_key=MIIEvQ secret_key=s3 signing_key=k9", "boto: AWS_SECRET_ACCESS_KEY=[redacted] private_key=[redacted] secret_key=[redacted] signing_key=[redacted]"],
+      ["cwd is 'C:\\Users\\Marco Rossi'", "cwd is '~'"],
+      ['bad body {"user": "x", "password": "hunter2"}', 'bad body {"user": "x", "password": "[redacted]"}'],
+      ["bad body {'api_key': 'k-123'}", "bad body {'api_key': '[redacted]'}"],
+      ["rejected Cookie: sessionid=abc123def", "rejected Cookie: [redacted]"],
+      // a signed token with no name in front of it, and one far longer than any other value
+      [`got 401 with Bearer ${JWT}`, "got 401 with Bearer [redacted]"],
+      [`refresh failed id_token=${LONG_JWT}`, "refresh failed id_token=[redacted]"],
     ];
+    expect(LONG_JWT.length).toBeGreaterThan(380);
     for (const [sent, kept] of cases) expect(scrub(sent), sent).toBe(kept);
     // left as they are: a version, a time, a relative path with a folder called users, a parser's word
     for (const same of ["division by zero in package foo@1.2.3 at 10:42", "cannot import docs/users/guide.md", "Unexpected token o in JSON at position 1", "'NoneType' object has no attribute 'title'"]) {
+      expect(scrub(same), same).toBe(same);
+    }
+    // nor these: a route or a folder called users is not a home directory, a file's name with a folder after it is
+    // not a host, and a package with its version is not an e-mail address
+    for (const same of [
+      "Cannot GET /users/123",
+      'No route matches [GET] "/users/sign_in"',
+      "Cannot find module '/app/dist/users/users.service'",
+      "Cannot find module 'chart.js/auto'",
+      "Module not found: react@18.2.0-rc.next/jsx-runtime",
+      "include path -Isrc/home/widgets missing",
+    ]) {
       expect(scrub(same), same).toBe(same);
     }
     // a name (a type, a function, a release) loses addresses and home directories only: a version stays a version
@@ -464,7 +505,27 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
       ["file:///C:/Users/Marco/proj/index.mjs", "~/proj/index.mjs"],
       ["/mnt/c/Users/Marco/proj/app.py", "~/proj/app.py"],
       ["/var/home/marco/proj/app.py", "~/proj/app.py"],
-      ["/srv/app/users/models.py", "users/models.py"],
+      // a path on the system's own disk is the app's own layout: kept, a folder called users or home included
+      ["/srv/app/users/models.py", "srv/app/users/models.py"],
+      ["/app/routes/index.js", "app/routes/index.js"],
+      ["/app/models/index.js", "app/models/index.js"],
+      ["/app/dist/users/guards/index.js", "dist/users/guards/index.js"],
+      ["/srv/app/home/controllers/feed.js", "app/home/controllers/feed.js"],
+      ["/app/Jobs/Send.php", "app/Jobs/Send.php"],
+      // a mount with the user's name in it, and a volume with a home directory on it
+      ["/media/marco/USB/proj/a.py", "proj/a.py"],
+      ["/Volumes/Backup/Users/marco/proj/a.py", "~/proj/a.py"],
+      ["C:/Users/Marco Rossi/AppData/Local/Diario/main.py", "AppData/Local/Diario/main.py"],
+      // a folder's name may hold a # (a query is cut from a path, a fragment is not)
+      ["C#/src/Program.cs", "C#/src/Program.cs"],
+      ["src/app.js?v=SECRETTOKEN", "src/app.js"],
+      // a bundler's path is the project's own, unless it names a drive
+      ["webpack:///./src/app.js", "src/app.js"],
+      ["webpack:///C:/Users/Marco/app.js", "~/app.js"],
+      ["http://localhost:5173/@fs/Users/marco/proj/src/x.ts", "~/proj/src/x.ts"],
+      ["app:///main.js", "main.js"],
+      // a path that starts like a drive again once it is cut settles before it is kept
+      ["/a/b/c:/d/e:/g.js", "g.js"],
       ["/opt/venv/lib/python3.12/site-packages/PySide6/QtCore.py", "python3.12/site-packages/PySide6/QtCore.py"],
       // a script: never the host or the query; a folder that names one thing is :id
       ["http://localhost:3000/static/js/main.4f2a.js?token=SECRET", "static/js/main.4f2a.js"],
@@ -473,7 +534,16 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
       // an inline script's "file" is the page's address, which can hold a reset link's token
       ["https://app.example.com/reset-password/SECRETTOKEN/confirm", "(page)"],
       ["https://app.example.com/", "(page)"],
+      ["blob:https://app.example.com/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "(page)"],
     ];
+    // two files with the same name are two places (and so two kinds of error)
+    expect(frame("/app/routes/index.js").file).not.toBe(frame("/app/models/index.js").file);
+    // the place and the stack name the file the same way
+    const bundled = errorEvent({ exception: { values: [{ type: "E", value: "x", stacktrace: { frames: [{ function: "f", filename: "webpack:///C:/Users/Marco/app.js", in_app: true }] } }] } }, 0)!;
+    expect([bundled.place, (bundled.stack as Frame[])[0]!.file]).toEqual(["f (~/app.js)", "~/app.js"]);
+    // a path cut at its limit never ends in a slash, so it reads the same the second time
+    const long = frame(`${"d".repeat(59)}/${"e".repeat(59)}/${"f".repeat(30)}.py`).file!;
+    expect(long).toBe(`${"d".repeat(59)}/${"e".repeat(59)}`);
     for (const [sent, kept] of cases) {
       expect(frame(sent).file, sent).toBe(kept);
       // and once more, as the dashboard applies it
@@ -503,12 +573,31 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
     expect(performance.now() - started).toBeLessThan(3000);
   });
 
+  it("a whole envelope of the worst strings found is quick: runs of slashes and backslashes, and the slowest of a search over repeated pieces, in every field of 10 events with 30 frames each", () => {
+    // found by timing every pair and 6,000 random repeats of the pieces the patterns read, then climbing from the worst
+    const units = ["\\", "/", "\\\\", "//", "/Users/tokenaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacomaaaaaaaaaaaaaaavaraaaaaaa", "varpassword", "UserseyJ", "Use.usersa-", "Users1.a-", "@" + "a".repeat(65), "a-", "eyJa-", "token-", "/home/" + "a".repeat(64), "a.", "?a", "C:\\Users\\", "a@a."];
+    let slowest = 0;
+    for (const unit of units) {
+      const v = unit.repeat(Math.ceil(2000 / unit.length)).slice(0, 2000);
+      const ev = { release: v, environment: v, platform: v, sdk: { name: v, version: v }, logentry: { message: v, formatted: v }, exception: { values: [{ type: v, value: v, stacktrace: { frames: Array.from({ length: 30 }, () => ({ function: v, filename: v, in_app: true })) } }] } };
+      const one = () => {
+        const started = performance.now();
+        // the route makes the events, the dashboard applies errorRow to each again
+        for (let i = 0; i < 10; i++) errorRow(errorEvent(ev, i)!);
+        return performance.now() - started;
+      };
+      slowest = Math.max(slowest, Math.min(one(), one(), one()));
+    }
+    // about 80 ms for the slowest on a 2021 laptop (2 s before the runs of slashes had a limit); loose for a slow machine
+    expect(slowest).toBeLessThan(1000);
+  });
+
   it("scrubbing twice changes nothing, for messages, names and whole events put together from awkward pieces", () => {
-    const bits = ["https://a.example/x?y=1", "api.example.com/v1", "?token=abc&x=1", "marco@example.com", "marco%40example.com", "/Users/marco/x", "C:\\Users\\Marco Rossi\\x", "C:\\\\Users\\\\Marco\\\\n.db", "/mnt/c/Users/m/x", "/var/home/ana", "password='hunter2'", "Authorization: Bearer abc.def", "token=", "api_key: k1", "~", "<url>", "?<query>", "[redacted]", "<email>", "a.b.c/d", "foo@1.2.3", "x:y", "//", "\\", "'", " ", "(", ")", "=", ":", "home", "users", "file:///C:/Users/M/p.js", "data:text/plain,hi", "callback_https://h.example/t"];
+    const bits = ["https://a.example/x?y=1", "api.example.com/v1", "?token=abc&x=1", "marco@example.com", "marco%40example.com", "/Users/marco/x", "C:\\Users\\Marco Rossi\\x", "C:\\\\Users\\\\Marco\\\\n.db", "/mnt/c/Users/m/x", "/var/home/ana", "password='hunter2'", "Authorization: Bearer abc.def", "token=", "api_key: k1", "~", "<url>", "?<query>", "[redacted]", "<email>", "a.b.c/d", "foo@1.2.3", "x:y", "//", "\\", "'", " ", "(", ")", "=", ":", "home", "users", "file:///C:/Users/M/p.js", "data:text/plain,hi", "callback_https://h.example/t", "token=" + "t".repeat(300), "id_token=", JWT, LONG_JWT, "\\Users\\ ", "/home/bob\\x", "c:/d", "e:/g.js", "/a/b", "C:/Users/Marco Rossi/", '"password": "', "accessToken=", "Cookie: ", "chart.js/auto", "react@18.2.0", "/users/42", "/Volumes/Disk", "/mnt/c", "webpack:///", "blob:", "#", "?v=1", "./", "x".repeat(70), "/".repeat(9), "\\".repeat(9)];
     let seed = 7;
     const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     const pick = () => bits[Math.floor(rnd() * bits.length)]!;
-    for (let i = 0; i < 3000; i++) {
+    for (let i = 0; i < 20000; i++) {
       const text = Array.from({ length: 1 + Math.floor(rnd() * 7) }, pick).join(rnd() < 0.5 ? " " : "");
       expect(scrub(scrub(text)), text).toBe(scrub(text));
       expect(scrubName(scrubName(text)), text).toBe(scrubName(text));
@@ -555,6 +644,32 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
     const plain = await handle(new Request("https://genclass.dev/api/1/envelope/", { method: "POST", body: oneError(pythonEvent(), { ...sdkHeader, dsn: `https://${w.p.token}@genclass.dev/1` }) }), { ...w.env, DB: db }, { now: () => NOW });
     expect(plain.status).toBe(503);
     expect(w.errors()).toEqual([]);
+  });
+
+  it("the same for an app's extra key: a lookup that fails answers 503 and is not remembered as \"no such app\"", async () => {
+    const w = await world();
+    const extra = "gc_ExtraKeyOfTheSameApp01";
+    w.sql.db.prepare("INSERT INTO app_keys (token, project_token, created) VALUES (?, ?, ?)").run(extra, w.p.token, NOW.toISOString());
+    resetTokenCache();
+    let down = true;
+    const db = {
+      ...w.sql.api,
+      prepare: (sql: string) => {
+        if (down && sql.includes("FROM app_keys")) throw new Error("D1 is down");
+        return w.sql.api.prepare(sql);
+      },
+    };
+    const post = () => handle(new Request("https://genclass.dev/api/1/envelope/", { method: "POST", body: oneError(), headers: sdkHeaders(extra) }), { ...w.env, DB: db }, { now: () => NOW });
+    const res = await post();
+    expect([res.status, res.headers.get("retry-after")]).toEqual([503, "60"]);
+    // the database is back: the same isolate, the same second, and the error is kept for the extra key's app
+    down = false;
+    expect((await post()).status).toBe(200);
+    expect(w.errors().map((r) => r.token)).toEqual([w.p.token]);
+    // a database without the extra keys' table (before migration 0022) still reads as "no extra key"
+    resetTokenCache();
+    w.sql.db.exec("DROP TABLE app_keys");
+    expect((await post()).status).toBe(403);
   });
 });
 
@@ -611,12 +726,19 @@ describe("errors on the app's dashboard: stats, plans, retention, deletion (src/
 
     // as production runs the sweep: with the plans that keep their counters longer (here every app, for a year)
     const longer = { tokens: "SELECT token FROM projects", params: [], days: 365 };
+    const keyed = () => w.sql.rows("SELECT COUNT(*) AS n FROM daily WHERE metric IN ('error_type', 'error_issue')")[0]!.n as number;
     await retention(w.sql.api, new Date(NOW.getTime() + 89 * 86_400_000), longer);
     expect(w.errors()).toHaveLength(ERROR_KINDS);
+    expect(keyed()).toBeGreaterThan(0);
     // 90 days on every plan: a longer history is for the counters, never for text an app wrote
     await retention(w.sql.api, new Date(NOW.getTime() + 91 * 86_400_000), longer);
     expect(w.errors()).toEqual([]);
+    // the counters keyed by that text (the type, the type and place) go with it; how many errors there were stays
+    expect(keyed()).toBe(0);
     expect(w.sql.rows("SELECT COUNT(*) AS n FROM daily WHERE metric = 'errors'")[0]!.n).toBe(1);
+    expect(w.everything()).not.toMatch(/Error\d/);
+    const st = await stats(w.sql.api, await w.project(), "1y", new Date(NOW.getTime() + 91 * 86_400_000));
+    expect([st.totals.errors, st.breakdowns.error_issue, st.breakdowns.error_type, st.errors]).toEqual([ERROR_KINDS + 5, undefined, undefined, []]);
   });
 
   it("the daily sweep deletes the errors of an app that is gone (a key stays known for a few minutes after its app is deleted)", async () => {
@@ -624,8 +746,21 @@ describe("errors on the app's dashboard: stats, plans, retention, deletion (src/
     await w.gz(oneError());
     w.sql.db.prepare("INSERT INTO errors (token, type, place, message, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)").run("gc_AnAppThatIsGone0123456", "RuntimeError", "(unknown)", "sent after its app was deleted", NOW.toISOString(), NOW.toISOString());
     expect(w.errors()).toHaveLength(2);
+    // its counters, which hold the same text as keys
+    const gone = "gc_AnAppThatIsGone0123456";
+    for (const [table, col, at] of [["daily", "day", "2026-11-29"], ["hourly", "hour", "2026-11-29T12"]] as const) {
+      for (const [metric, key] of [["errors", ""], ["error_type", "RuntimeError"], ["error_issue", "RuntimeError\tsent after its app was deleted"], ["sessions", ""]] as const) {
+        w.sql.db.prepare(`INSERT INTO ${table} (token, ${col}, metric, key, count) VALUES (?, ?, ?, ?, 1)`).run(gone, at, metric, key);
+      }
+    }
     await retention(w.sql.api, new Date(NOW.getTime() + 3_600_000));
     expect(w.errors().map((r) => r.token)).toEqual([w.p.token]);
+    expect(w.everything()).not.toContain("sent after its app was deleted");
+    // only the errors' counters: the sweep leaves every other row of the table as it found it
+    expect(w.sql.rows("SELECT metric FROM daily WHERE token = ? UNION ALL SELECT metric FROM hourly WHERE token = ?", gone, gone).map((r) => r.metric)).toEqual(["sessions", "sessions"]);
+    // and the app that is still there keeps its own
+    expect(w.counters()["errors|"]).toBe(1);
+    expect(w.counters()["error_type|RuntimeError"]).toBe(1);
   });
 
   it("a database without migration 0026 (no `errors` table): batches, stats, the sweep and an envelope's answer all still work", async () => {

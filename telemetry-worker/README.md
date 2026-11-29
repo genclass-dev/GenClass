@@ -1360,30 +1360,50 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
 - **Scrubbed, on a best effort:** what is kept is text the app wrote, so the forms that most often hold something
   private are taken out of it.
   - A message (`scrub`): an address with a scheme, or a host with a path, becomes `<url>`; a query string
-    `?<query>`; what a secret-named setting is set to (`token=`, `api_key:`, `Authorization: Bearer`) `[redacted]`;
-    an e-mail address (also with `%40`) `<email>`; the path up to the name in a home directory (`/Users/<name>`,
-    `/home/<name>` under any root, `C:\Users\<name>` with single or doubled backslashes) `~`.
+    `?<query>`; what a secret-named setting is set to `[redacted]`, whole, whatever its length (`token=`,
+    `api_key:`, `Authorization: Bearer`, `accessToken=`, `AWS_SECRET_ACCESS_KEY=`, `"password": "..."`, `Cookie:`);
+    a signed token (a JWT) with no name in front of it `[redacted]`; an e-mail address (also with `%40`) `<email>`;
+    the path up to the name in a home directory `~`: `/Users/<name>` and `/home/<name>` at a path's root or under a
+    mount (`/mnt/c`, `/Volumes/<name>`, `/var`, `/usr`, `/export`, `/data`), written as these are, and
+    `C:\Users\<name>` in any case, with single or doubled backslashes or forward slashes. A route such as
+    `/users/123` and a folder such as `/app/users/` are not home directories and stay.
   - A name (`scrubName`: the type, a function, the release, the environment, the platform, the SDK): addresses and
     home directories only, so a version such as `app@2.1.0.dev1` stays what it is.
   - A frame's file (`filePath`): a relative path, which is what an SDK normally sends, keeps its last six parts. An
-    absolute one loses its home directory (`~`), or else its first two parts (the volume or drive and the folder
-    under it), and keeps its last four. A script's address keeps its path only (never the host or the query), with
-    the folders that name one thing as `:id`; a page's own address (an inline script) is kept as `(page)`.
-  - No pattern finds everything: a message can still hold a name or a value the app put into it. Whoever holds a
-    project key can also write anything into these fields on purpose; nothing kept is shown outside that app's own
-    dashboard.
+    absolute one keeps its last four: with `~` for its home directory; else without its drive, volume or mount
+    (`D:`, `/Volumes/<name>`, `/mnt/<name>`, `/media/<user>/<name>`) and the folder under that; a path on the
+    system's own disk (`/app/routes/index.js`, what Node sends) as it is, so two files with one name stay two
+    places. A script's address (http, https, a `blob:` of one) keeps its path only (never the host or the query),
+    with the folders that name one thing as `:id`; a page's own address (an inline script) is kept as `(page)`. A
+    bundler's path (`webpack:///src/app.js`) is read as the project's own, and a dev server's path to a file
+    outside the project (Vite's `/@fs/Users/<name>/...`) as that file's path.
+  - Each of the three is applied until a pass changes nothing (six passes at most; ordinary text takes one), so
+    what the route made reads the same when the dashboard's code checks it again, and the place always names the
+    file as the stack does.
+  - No pattern finds everything, and some take out more than they should. Known misses: a secret with a comma, a
+    semicolon or an ampersand in it keeps what follows that character; a home directory written in another case
+    than its system's (`/users/marco`), behind a compiler's flag (`-I/Users/marco`) or under a mount not listed
+    above; a host with a path whose last label is a file's ending. Known overreach: the word after `token:` or
+    `password:` in an ordinary sentence ("Unexpected token: punc"), a route under `/home/`, a name shaped like a
+    host with a path (`com.example.app/...`, a Go package's path), which costs that message a word or the place of a
+    logged message some detail, nothing else. Whoever holds a project key can also write anything into these
+    fields on purpose; nothing kept is shown outside that app's own dashboard.
 - **Bounded work:** an SDK does not cut an exception's text, so the first 2,000 characters of any string are looked
-  at, every pattern's repeats have a limit, an event's JSON is parsed only up to 1 MB (Sentry's own limit; a larger
-  one is passed over) and one event at a time, and only header lines are parsed before the key is known to be an
-  app's.
+  at, every pattern's repeats have a limit (a run of slashes too) and a pattern starts once in a run of the
+  characters it reads, an event's JSON is parsed only up to 1 MB (Sentry's own limit; a larger one is passed over:
+  an SDK that sends a very large local variable loses that error, though it gets its 200) and one event at a time,
+  and only header lines are parsed before the key is known to be an app's. Measured on the development Mac (Node
+  25): the slowest string found by a search over repeated pieces takes about 0.6 ms, and an envelope of 10 events
+  with 30 frames each, every field that string, about 80 ms for the route and the dashboard's code together (a run
+  of 2,000 slashes: 6 ms; 2 s before the runs had a limit). `test/sentry.test.ts` times those envelopes.
 - **Where:** D1 only (`dashboard.ts` `aggregate`): the counters `errors`, `error_type` and `error_issue`, and one row
   per kind of error (its type and place) in `errors` with the latest one's message and frames. Nothing is written to
   R2, so errors are not in the export, are never forwarded, and are never read for the model's evaluation. Only this
   route's batches are read for errors: an `error` event in a batch posted to `/v1/events` is passed over like any
   event the dashboard does not know (that batch goes to R2 as sent, as every batch does).
 - **Whose:** the app whose project key the DSN names (an [extra key](#extra-keys-two-apps-merged-into-one) counts as
-  its app's). A key that is no app's gets 403 and nothing is kept. A database that fails during that lookup gets 503
-  with `Retry-After`, never 403.
+  its app's). A key that is no app's gets 403 and nothing is kept. A database that fails during that lookup, for
+  the app's own key or an extra one, gets 503 with `Retry-After`, never 403, and the failure is not remembered.
 - **Twice:** an envelope sent again is counted once (the event's id is the batch's page-load id). Two copies handled
   at the same moment can both be counted, as with any batch's plain counters.
 - **Limits:** 1 MB as sent, 4 MB decoded (checked while decoding), 100 items and 10 events an envelope; `LIMIT` per
@@ -1391,9 +1411,11 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
   `Retry-After: 60`, which an SDK obeys, so an app stuck in an error loop stops sending for a minute at a time.
   Envelopes that are skipped (transactions, sessions) count toward the address's ceiling too: an app that sends more
   than 20 a second from one address is told to back off, errors included, so keep tracing off or sampled.
-- **How long:** a kind of error 90 days after it was last seen, on every plan (a plan's longer history is for the
-  counters), and with its app or account. A key stays known to other isolates for up to 5 minutes after its app is
-  deleted; what arrives then is deleted by the next daily sweep. An app keeps its latest 200 kinds, and a project key
+- **How long:** a kind of error 90 days after it was last seen, on every plan, and with its app or account. The
+  counters keyed by its text (`error_type`, `error_issue`) are deleted 90 days after their day on every plan too:
+  a plan's longer history keeps only the plain count of errors a day, which holds no text. A key stays known to
+  other isolates for up to 5 minutes after its app is deleted; what arrives then, counters included, is deleted by
+  the next daily sweep (the state that tells a resend apart holds the event's hashed id and no text). An app keeps its latest 200 kinds, and a project key
   is public, so someone who has it can push real ones out with made-up ones (as with the latest detections).
 - **Compression:** `gzip`, `deflate` and `br` are decoded with `DecompressionStream` (sentry-python sends Brotli when
   that package is installed, gzip otherwise; workerd 1.20261127.1 decodes both). `zstd` is refused with 415.

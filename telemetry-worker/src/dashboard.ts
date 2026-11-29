@@ -40,7 +40,8 @@
 //   and stack (`errors`, migration 0026; at most ERROR_KINDS per app). Read only from the Sentry route's batches
 //   (AggBatch.errors), never from one posted to /v1/events.
 // - Retention (daily cron): daily counters and recent rows 90 days, hourly counters 48 hours, summary state 2 days,
-//   visits 90 days (on every plan); a kind of error 90 days after it was last seen, on every plan.
+//   visits 90 days (on every plan); a kind of error 90 days after it was last seen and the counters keyed by its
+//   text (error_type, error_issue) 90 days after their day, on every plan.
 
 import { applyDemo, demoData } from "./demo.js";
 import { json, readCapped } from "./http.js";
@@ -210,12 +211,16 @@ export async function canonicalToken(db: D1Like, token: string, nowMs: number): 
   const own = await db.prepare("SELECT token FROM projects WHERE token = ?").bind(token).first<{ token: string }>();
   let found = own?.token ?? null;
   if (!found) {
-    // before migration 0022 the table is missing: that reads as "no extra key"
+    // before migration 0022 the table is missing: that reads as "no extra key". Any other failure is thrown, like the
+    // lookup above: the database being down is not "no such app", and must not be remembered as one
     const extra = await db
       .prepare("SELECT k.project_token AS token FROM app_keys k JOIN projects p ON p.token = k.project_token WHERE k.token = ?")
       .bind(token)
       .first<{ token: string }>()
-      .catch(() => null);
+      .catch((e: unknown) => {
+        if (/no such table/i.test(String((e as { message?: unknown } | null)?.message ?? e))) return null;
+        throw e;
+      });
     found = extra?.token ?? null;
   }
   if (tokenCache.size > 5000) tokenCache.clear();
@@ -1654,4 +1659,12 @@ export async function retention(db: D1Like, now: Date, longer?: { tokens: string
   // (no such table) still has the sweep above.
   await db.prepare("DELETE FROM errors WHERE last_seen < ?").bind(cutoff.toISOString()).run().catch(() => undefined);
   await db.prepare("DELETE FROM errors WHERE token NOT IN (SELECT token FROM projects)").run().catch(() => undefined);
+  // The counters of errors are keyed by the same text (error_type: the type; error_issue: the type and place), so
+  // those go at RETENTION_DAYS on every plan too, and with an app that is gone; a plan's longer history keeps the
+  // plain count (`errors`), which holds no text. The hourly ones are 48 hours old at most (above).
+  await db.batch([
+    db.prepare("DELETE FROM daily WHERE metric IN ('error_type', 'error_issue') AND day < ?").bind(dayKey(cutoff)),
+    db.prepare("DELETE FROM daily WHERE metric IN ('errors', 'error_type', 'error_issue') AND token NOT IN (SELECT token FROM projects)"),
+    db.prepare("DELETE FROM hourly WHERE metric IN ('errors', 'error_type', 'error_issue') AND token NOT IN (SELECT token FROM projects)"),
+  ]);
 }
