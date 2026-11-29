@@ -525,7 +525,7 @@ export function htmlOf(r: Report): string {
   // the date (the subject says which report); the hour too when reports come hourly or this is an alert
   const when = `${r.kind === "alert" ? "Alert · " : r.kind === "test" ? "Test · " : ""}${day(r.generated)}${r.kind === "alert" || r.every === "hourly" ? `, ${clock(r.generated)}` : ""}`;
   const head = `<table ${TABLE}><tr>
-<td style="vertical-align:middle;white-space:nowrap"><a class="gc-i1" href="${esc(r.links.origin)}" style="text-decoration:none;color:${C.ink};font-size:16px;line-height:24px;font-weight:700"><img src="https://genclass.dev/brand/mark-64.png?v=10" width="24" height="24" alt="" style="vertical-align:-6px;border:0;margin-right:8px">GenClass</a></td>
+<td style="vertical-align:middle;white-space:nowrap"><a class="gc-i1" href="${esc(r.links.origin)}" style="text-decoration:none;color:${C.ink};font-size:16px;line-height:24px;font-weight:700"><img src="https://genclass.dev/brand/mark-64.png?v=11" width="24" height="24" alt="" style="vertical-align:-6px;border:0;margin-right:8px">GenClass</a></td>
 <td class="gc-i3" style="vertical-align:middle;text-align:right;font-size:13px;line-height:19px;color:${C.ink3}">${esc(when)}</td></tr></table>`;
   // a new account's first step is to connect its app: that section comes before the empty numbers
   const setupFirst = !measured(r).length || r.items.some((i) => i.section === "setup" && i.p === 0);
