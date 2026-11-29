@@ -78,7 +78,7 @@ describe("invite links: who can make one, and how many", () => {
     team(sql, account.id, 1);
     const one = await call(env, "POST", "/api/team/invites", { body: {}, cookie });
     expect(one.status).toBe(409);
-    expect((await one.json()).error).toBe("your Team plan has one seat, yours: add a seat for each member in Manage billing ($15 / developer / month)");
+    expect((await one.json()).error).toBe("your Team plan has one seat, yours: add a seat for each member in Manage billing ($15 / seat / month)");
   });
 
   it("only the browser session with our Origin: a CLI session and a cross-origin post are refused, a signed-out one is 401", async () => {

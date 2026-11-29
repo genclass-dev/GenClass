@@ -68,20 +68,19 @@ async function withApps(names: string[], over: Record<string, unknown> = {}) {
   return { ...t, ...a, apps };
 }
 
-describe("plans.json version 7: Pro and Business for the account, each flat; Pro up to 3 apps, Business up to 10", () => {
-  it("Pro is $25 a month for one developer and up to 3 apps, Business $79 for the whole team and up to 10, neither sold by seats; Free covers one app and 100 live fixes a month", () => {
+describe("plans.json version 8: Pro and Business for the account; Pro flat, up to 3 apps; Business per seat, up to 10", () => {
+  it("Pro is $25 a month for one developer and up to 3 apps, Business $79 a seat (5 to 200) and up to 10; Free covers one app and 100 live fixes a month", () => {
     const [free, team, business, enterprise] = PLANS;
     expect(priceText(team!)).toBe("$25 / month");
-    expect(priceText(business!)).toBe("$79 / month");
+    expect(priceText(business!)).toBe("$79 / seat / month");
     for (const p of [team!, business!]) {
       expect(p.per_project, p.id).toBeUndefined();
-      expect(p.per_seat, p.id).toBe(false);
       expect(p.apps_per_unit, p.id).toBeUndefined();
-      expect(byQuantity(p), p.id).toBe(false);
       expect(p.limits.live_fixes_per_month, p.id).toBeNull();
     }
+    expect([team!.per_seat, byQuantity(team!), business!.per_seat, byQuantity(business!)]).toEqual([false, false, true, true]);
     expect(team!.limits).toMatchObject({ apps: 3, seats: 1 });
-    expect(business!.limits).toMatchObject({ apps: 10, seats: null });
+    expect(business!.limits).toMatchObject({ apps: 10, seats: null, min_seats: 5 });
     expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 100 });
     expect(enterprise!.limits).toMatchObject({ apps: null, live_fixes_per_month: null });
     expect(team!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Up to 3 apps", "Unlimited live fixes"]));
@@ -299,15 +298,18 @@ describe("checkout for the account (POST /api/billing/checkout { plan, seats?, p
     expect(again.status).toBe(409);
     expect((await again.json() as any).error).toBe("you are already on the Pro plan");
     expect(sessionsOf(b.s)).toEqual([]);
-    // Business is a switch: a Checkout that replaces the Pro subscription once it is paid, with no days free
+    // Business is a switch: a Checkout that replaces the Pro subscription once it is paid, with no days free, for the
+    // seats asked for (5 at least, the plan's minimum when none are sent)
     const up = await call(b.env, "POST", "/api/billing/checkout", { body: { plan: "business" }, cookie: b.cookie, fetch: b.s.fetch });
     expect(up.status).toBe(200);
     expect(await up.json()).toEqual({ url: expect.stringMatching(/^https:\/\/checkout\.stripe\.com\//), switch: true });
     const [form] = sessionsOf(b.s);
     expect(Object.fromEntries(form!)).toMatchObject({
       "line_items[0][price]": "price_busi000001",
-      "line_items[0][quantity]": "1",
+      "line_items[0][quantity]": "5",
+      "line_items[0][adjustable_quantity][minimum]": "5",
       "metadata[genclass_plan]": "business",
+      "metadata[genclass_seats]": "5",
       "metadata[genclass_switch_from]": "sub_ada0000001",
       success_url: "https://genclass.dev/account/billing?done=1&to=business",
     });
@@ -397,9 +399,10 @@ describe("the trial of Pro and Business: 7 days free at Checkout, once per accou
     expect(sessionsOf(b.s)).toHaveLength(1);
     // Pro is flat: seats sent change nothing, the same page again
     expect(await (await checkout(b, b.blog.id, { seats: 2 })).json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000001", trial_days: 7 });
-    // Business instead: the open page is closed and one new page opened, still the account's one trial
+    // Business instead: the open page is closed and one new page opened, with no days free (Business has no trial
+    // since version 8), so the account keeps its one trial for Pro
     const more = await checkout(b, b.blog.id, { plan: "business" });
-    expect(await more.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000002", trial_days: 7 });
+    expect(await more.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000002", trial_days: null });
     expect(b.s.sessions.get("cs_test_000001")!.status).toBe("expired");
     expect([...b.s.sessions.values()].filter((x) => x.status === "open").map((x) => x.id)).toEqual(["cs_test_000002"]);
   });
@@ -701,8 +704,8 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     const page = await text(call(t.env, "GET", "/account/billing", { cookie: t.cookie }));
     expect(page).toContain("$25<small> a month</small>");
     expect(page).toContain('data-plan="team" aria-label="Start Pro with 7 days free"><span>Start 7 days free</span>');
-    expect(page).toContain("$79<small> a month</small>");
-    expect(page).toContain('data-plan="business" aria-label="Start Business with 7 days free"><span>Start 7 days free</span>');
+    expect(page).toContain("$79<small> a seat a month</small>");
+    expect(page).toContain('data-plan="business"><span>Upgrade to Business</span>');
     expect(page).not.toContain("Choose a project");
     expect(page).toContain('id="projects"');
     expect(page).toContain("<tr><td>Shop</td><td>Free</td>");

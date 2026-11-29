@@ -14,7 +14,7 @@ dashboard at genclass.dev. The key is public: it ships in your page and can only
 dashboards in a GenClass account, or use one private link per app without an account. The dashboard is free for every
 app: what GenClass found, on which pages and what it did, for the last 7 days and up to 3 apps in an account. Pro
 (US$25 a month, one developer, up to 3 apps) adds visitor analytics, forwarding, export and 90 days of history; Business
-(US$79 a month) adds members, up to 10 apps and 180 days. Members open your apps' dashboards with their own sign-in (Plan and billing, Team: make an invite link and send
+(US$79 a seat a month, 5 seats or more) adds members, up to 10 apps and 180 days. Members open your apps' dashboards with their own sign-in (Plan and billing, Team: make an invite link and send
 it; it works once, for 7 days). Enterprise adds a year of history and your own classifier, which a person from
 GenClass trains on your app's traffic, bug reports or labelled examples ([pricing](https://genclass.dev/pricing)).
 Data is kept 90 days on every plan, and visitor analytics are counted while a plan leaves them out, so an upgrade

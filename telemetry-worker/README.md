@@ -7,8 +7,8 @@ password, or GitHub, with passkeys as extra security) which keep several apps in
 ([Accounts](#accounts)). There are four plans (`billing/plans.json` version 7, since 2026-11-24), each flat for the account: Free, one app
 with its totals, on the website; Pro (plan id `team`), US$25 a month for one developer and up to 3 apps, with the
 genclass command, every problem, visitor analytics, forwarding, export, 90 days of history and private repositories
-for the GitHub App; Business (id `business`), US$79 a month for the whole team ([Teams](#teams)), up to 10 apps and
-180 days; Pro and Business start with 7 days free at the first Checkout (3 until 2026-11-24); and Enterprise, by agreement, with more
+for the GitHub App; Business (id `business`), US$79 a seat a month or US$790 a seat a year, 5 to 200 seats ([Teams](#teams)),
+up to 10 apps and 180 days, with no trial since version 8; Pro starts with 7 days free at the first Checkout (3 until 2026-11-24); and Enterprise, by agreement, with more
 apps and your own classifier, which GenClass trains ([Paid plans](#paid-plans)). What was bought before 13 November
 2026 keeps covering what it covered (migration 0021).
 
@@ -552,6 +552,19 @@ with 7 days free (3 until 2026-11-24), once per account. Existing subscriptions 
 more than one developer keeps those seats (`seatsOf`, `accounts.seats`). A grant has no seat limit, and an app's own
 subscription from version 4 still holds the whole team.
 
+**Version 8 (2026-11-29, the owner's call: "remove the 7 day free trial from business, and have seat pricing that goes
+to 4 figures").** Business is sold per seat (`per_seat` true): US$79 a seat a month (`genclass_business_monthly`, the
+same Stripe price as version 7, now bought by quantity) or US$790 a seat a year (`genclass_business_yearly`, two months
+free; `yearly_saving_percent` 17 is what the pricing page says). The buyer picks 5 to 200 seats (`limits.min_seats`,
+`src/plans.ts` MAX_SEATS) on genclass.dev/pricing or the billing page, and Checkout and the Billing Portal keep the
+quantity in that range (13 seats pass US$1,000 a month). Business has no trial (`trial_days` left out); Pro keeps its 7
+days. The billing page reads `?plan=business&seats=N&interval=yearly` from the pricing page and keeps it through the
+sign-in. A Business subscription bought flat before version 8 is quantity 1 on the monthly price and reads as one
+seat: GenClass tells the buyer, then sets its quantity to 5 by hand. At deploy time, before the collector: create the
+yearly price (`scripts/stripe-setup.mjs`, or the same price by hand: product `genclass_business`, US$790 a year,
+lookup key `genclass_business_yearly`, metadata genclass=1 and genclass_plan=business) and allow quantity changes of
+both Business prices (5 to 200) in GenClass's portal configuration.
+
 **Version 5 (2026-11-13, the owner's calls; what follows below is the history it replaces where they differ).**
 Pro (id `team`) is bought for the account again, not per app, and per developer: `per_seat` true, the
 subscription's quantity is how many developers (US$15 each a month then, US$50 since 2026-11-16), and it covers up to 3 apps (`limits.apps`)
@@ -700,7 +713,7 @@ their link opens the dashboard (24 hours, 7 and 30 days).
 `src/team.ts` (data) and `src/team-routes.ts` (routes); tables `team_members` and `team_invites` (migration 0014).
 
 - **Who is in.** A team is an account and the accounts it added as members. How many people an account holds comes
-  from its plan (`src/plans.ts` accessOf, `seats`): Free 1; Pro 1 since version 7 (Business: no limit); before it, Pro (per developer since version 5) the seats its
+  from its plan (`src/plans.ts` accessOf, `seats`): Free 1; Pro 1 since version 7; Business the seats it pays for since version 8 (no limit in version 7); before it, Pro (per developer since version 5) the seats its
   subscription pays for (`accounts.seats`, the subscription item's quantity, written by the webhook with the plan;
   `test/team.test.ts` runs it on `test/fixtures/plans-v3-seats.json`), and no limit while they are not known (a
   subscription bought per project under version 4 included the whole team; a row whose seats the webhook has not

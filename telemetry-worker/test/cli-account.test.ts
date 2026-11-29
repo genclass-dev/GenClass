@@ -151,11 +151,13 @@ describe("genclass command: GET /api/cli/account and POST /api/cli/team/invite",
     // a Pro subscription bought per developer under version 5 keeps its seats
     team(sql, me.account.id, 3);
     expect((await json(get(env, "/api/cli/account", me.bearer))).limits.seats).toBe(3);
-    // Business: the whole team, up to 10 apps, 180 days
+    // Business: per seat since version 8 (the seats paid for), up to 10 apps, 180 days; seats not written yet: no limit
     setPlan(sql, me.account.id, "business", { seats: null });
     const k = await json(get(env, "/api/cli/account", me.bearer));
-    expect(k.plan).toMatchObject({ id: "business", name: "Business", price: "$79 / month" });
+    expect(k.plan).toMatchObject({ id: "business", name: "Business", price: "$79 / seat / month" });
     expect([k.access, k.limits.seats, k.limits.apps, k.limits.history_days]).toEqual(["paid", null, 10, 180]);
+    setPlan(sql, me.account.id, "business", { seats: 12 });
+    expect((await json(get(env, "/api/cli/account", me.bearer))).limits.seats).toBe(12);
     const made = await send(env, "POST", "/api/cli/team/invite", me.bearer, {});
     expect(made.status).toBe(201);
     const inv = await made.json() as any;
