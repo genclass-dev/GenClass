@@ -23,8 +23,10 @@ import {
   entitled,
   GRACE_DAYS,
   keepDays,
+  hasYearly,
   LIVE_STATUSES,
   MAX_SEATS,
+  minSeats,
   PAID_PLANS,
   PAST_DUE_GRACE_DAYS,
   RETIRED_PLAN_IDS,
@@ -38,6 +40,7 @@ import {
   viewRanges,
   type Access,
   type Billing,
+  type Interval,
   type Entitlement,
   type Plan,
 } from "./plans.js";
@@ -78,6 +81,10 @@ export interface BillingView {
   picked: string | null;
   /** With a picked plan: open its checkout at once (?start=1, from the genclass command's plan step). */
   go?: boolean;
+  /** The seats asked for on the pricing page (?seats=), for a per_seat plan's picker; left out: its minimum or the team's size. */
+  seats?: number | null;
+  /** The billing asked for on the pricing page (?interval=yearly), for a plan with a yearly price; left out: monthly. */
+  interval?: Interval;
   /** Back from a switch's Checkout (?to=<plan>): the plan it bought. */
   switchTo?: string | null;
   /** Started from a page check (?next=/scan?url=..., billing.ts scanNext): the checkout and this page go back there after. */
@@ -126,6 +133,7 @@ const BILLING_CSS = `
 .status b{color:var(--ink);font-weight:500}
 .status a{color:var(--ink)}
 .plan .seats{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);margin-bottom:8px}
+.plan .seats select{min-height:32px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);font:13px var(--sans,inherit)}
 .plan .seats input{width:72px;min-height:32px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);font:13px var(--mono)}
 .team .intro{font-size:14.5px;color:var(--ink2);margin-top:10px;max-width:72ch;line-height:1.55}
 .team .intro a{color:var(--ink)}
@@ -368,9 +376,9 @@ function statusLine(v: BillingView, plan: Plan): string {
     return `You are on the ${name} plan, in a trial until ${day(b.current_period_end)}. When it ends your card is charged for the first month (${esc(priceText(plan, v.country ?? null))}). Cancel before then and nothing is charged; ${esc(plan.name)} then ends at once.`;
   }
   if (plan.per_seat === true && v.access.seats !== null) {
+    // no total: the account row does not say whether the subscription is monthly or yearly (Business, version 8)
     const n = v.access.seats;
-    const total = (priceFor(plan, v.country ?? null).price_usd_cents.monthly ?? 0) * n;
-    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>, ${esc(priceText(plan, v.country ?? null))} (${dollars(total)} a month). It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
+    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>. It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
   }
   return `You are on the ${name} plan, ${esc(priceText(plan, v.country ?? null))}. It renews on ${day(b.current_period_end)}. If you cancel, it ends that day.`;
 }
@@ -386,11 +394,19 @@ function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pic
   const pick = !cur && v.picked === p.id && v.live && !waiting;
   // the days free this plan starts with for this account: said on the button while the account has them (never on a switch)
   const days = !subscribed ? (v.trialDays?.[p.id] ?? 0) : 0;
-  const price = priceText(p, v.country ?? null).replace(" / month", " a month").replace(/ \/ (developer|project)/, " a $1");
-  // a plan sold per seat asks how many people first (the owner is one); Stripe's page shows it and lets them change it
+  const price = priceText(p, v.country ?? null).replace(" / month", " a month").replace(/ \/ (seat|project)/, " a $1");
+  // a plan sold per seat asks how many people first (the owner is one; at least the plan's minimum), and monthly or
+  // yearly when it has a yearly price; Stripe's page shows the seats and lets them change it
+  const min = minSeats(p);
+  const asked = v.picked === p.id && typeof v.seats === "number" ? v.seats : null;
+  const start = Math.min(MAX_SEATS, Math.max(min, asked ?? v.team?.used ?? min));
+  const yearly = hasYearly(p) && v.picked === p.id && v.interval === "yearly";
+  const billed = hasYearly(p)
+    ? ` <select id="interval-${esc(p.id)}" aria-label="Billed" data-interval="${esc(p.id)}"><option value="monthly"${yearly ? "" : " selected"}>Monthly</option><option value="yearly"${yearly ? " selected" : ""}>Yearly, ${esc(dollars(p.price_usd_cents.yearly!))} a seat</option></select>`
+    : "";
   const seats =
     p.per_seat === true
-      ? `<label class="seats" for="seats-${esc(p.id)}">Seats <input id="seats-${esc(p.id)}" type="number" inputmode="numeric" min="1" max="${MAX_SEATS}" step="1" value="${Math.max(1, v.team?.used ?? 1)}" data-seats="${esc(p.id)}"></label>`
+      ? `<div class="seats"><label for="seats-${esc(p.id)}">Seats</label> <input id="seats-${esc(p.id)}" type="number" inputmode="numeric" min="${min}" max="${MAX_SEATS}" step="1" value="${start}" data-seats="${esc(p.id)}" data-min="${min}">${billed}</div>`
       : "";
   // the first paid plan's button is the strong one, unless another was picked on the pricing page
   const label = subscribed ? `Switch to ${esc(p.name)}` : days ? `Start ${days} days free` : `Upgrade to ${esc(p.name)}`;
@@ -430,7 +446,7 @@ const utcDay = (iso: string): string => {
 const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
   ["Apps", (p) => (p.limits.apps === null ? "Any number" : count(p.limits.apps))],
   ["History kept", (p) => historyWords(p.limits.history_days)],
-  ["People", (p) => (p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
+  ["People", (p) => (p.per_seat === true ? `${count(minSeats(p))} to ${count(MAX_SEATS)} seats` : p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
   ["Live fixes a month", (p) => (p.limits.live_fixes_per_month === null || p.limits.live_fixes_per_month === undefined ? "Unlimited" : `${count(p.limits.live_fixes_per_month)} per app`)],
   ["Suggestions a day", (p) => count(suggestionLimits(p).per_day)],
 ];
@@ -440,7 +456,7 @@ const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
  * that is no feature: "Everything in ..." and the trial's own line (the button says that). Exported for the test that
  * every line of billing/plans.json is either a row of the table or one of these.
  */
-export const LIMIT_LINE = /^Everything in |days free|^(?:one|up to \d+|any number of) apps?$|history$|last \d+ days|seat limit|suggestions a day|live fixes/i;
+export const LIMIT_LINE = /^Everything in |days free|^(?:one|up to \d+|any number of) apps?$|history$|last \d+ days|seat limit|^\d+ to \d+ seats$|suggestions a day|live fixes/i;
 
 /** Whether `p` includes the feature `text`: its own line, or a plan it has "Everything in" (followed, never in a loop). */
 function includes(p: Plan, text: string, seen: Set<string> = new Set()): { available: boolean } | null {
@@ -469,7 +485,7 @@ function plansTable(v: BillingView, current: Plan): string {
   const head = acts
     .map(({ p, cur, pick, act, note }) => {
       const c = priceFor(p, v.country ?? null).price_usd_cents.monthly;
-      const per = p.per_project === true ? " a project" : p.per_seat === true ? " a developer" : "";
+      const per = p.per_project === true ? " a project" : p.per_seat === true ? " a seat" : "";
       const price = c === null ? '<div class="cmp-pr words">By agreement</div>' : `<div class="cmp-pr">${esc(dollars(c ?? 0))}<small>${c ? `${per} a month` : "forever"}</small></div>`;
       const tag = cur ? ` <span class="tag">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "This server" : "Your plan"}</span>` : "";
       return `<th scope="col" class="${[cur ? "cur" : "", pick ? "pick" : ""].filter(Boolean).join(" ")}" data-col="${esc(p.id)}"><div class="cmp-n">${esc(p.name)}${tag}</div>${price}<div class="cmp-sum">${esc(p.summary)}</div><div class="cmp-act">${act}</div>${note ? `<div class="cmp-note">${note}</div>` : ""}</th>`;
@@ -917,7 +933,7 @@ export function billingPage(nonce: string, v: BillingView): string {
   <p class="intro">Need more apps or a team? Write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>
 </section>`
     : `<section class="blk" id="plans">
-  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly</span>` : ""}</div>
+  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly${PAID_PLANS.some(hasYearly) ? ` (${PAID_PLANS.filter(hasYearly).map((p) => esc(p.name)).join(" and ")} also yearly)` : ""}</span>` : ""}</div>
   ${plansTable(v, plan)}
   <p class="err" id="planerr" role="alert"></p>
   ${switchNote}${managed}
@@ -959,10 +975,12 @@ ${teamSection(v)}
       var body = { plan: b.getAttribute("data-plan") }, seats = document.querySelector('[data-seats="' + body.plan + '"]');
       if (cfg.next) body.next = cfg.next;
       if (seats) {
-        var n = Number(seats.value);
-        if (!(n >= 1 && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from 1 to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
+        var n = Number(seats.value), min = Number(seats.getAttribute("data-min")) || 1;
+        if (!(n >= min && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from " + min + " to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
         body.seats = n;
       }
+      var interval = document.querySelector('[data-interval="' + body.plan + '"]');
+      if (interval && interval.value === "yearly") body.interval = "yearly";
       gcBusy(b, true, "Opening Stripe...");
       gcPost("/api/billing/checkout", body).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
     });

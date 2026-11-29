@@ -111,7 +111,7 @@ async function run(a: ReturnType<typeof account>) {
 }
 
 describe("scripts/stripe-setup.mjs: private prices (GENCLASS_PLANS_PRIVATE)", () => {
-  it("the plan's own price on the product the secret names, the country price on the main product; Business on its own; no seat changes, every plan being flat", async () => {
+  it("the plan's own price on the product the secret names, the country price on the main product; Business on its own, monthly and yearly; seat changes for Business only", async () => {
     const a = account();
     await run(a);
     expect([...a.products.values()].map((x) => [x.id, x.name, x.metadata.genclass_plan, x.tax_code])).toEqual([
@@ -123,14 +123,18 @@ describe("scripts/stripe-setup.mjs: private prices (GENCLASS_PLANS_PRIVATE)", ()
       ["genclass_team_monthly", "genclass_team_alt", 2500, "usd", "month", "Pro monthly"],
       ["genclass_team_zz_monthly", "genclass_team", 2000, "usd", "month", "Pro monthly (Zedland)"],
       ["genclass_business_monthly", "genclass_business", 7900, "usd", "month", "Business monthly"],
+      ["genclass_business_yearly", "genclass_business", 79000, "usd", "year", "Business yearly"],
     ]);
     for (const x of a.prices.values()) expect(planForPrice({ ...x, product: a.products.get(x.product) })?.id).toBe(x.lookup_key.startsWith("genclass_business") ? "business" : "team");
     const ours = [...a.portal.values()].find((c) => c.metadata.genclass === "1")!;
     const form = new URLSearchParams(Object.entries(ours.form as Obj).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]])) as [string, string][]);
     const products = [...form.entries()].filter(([k]) => /^features\[subscription_update\]\[products\]\[\d+\]\[product\]$/.test(k)).map(([, v]) => v);
-    // no plan is sold per seat since version 7: the portal changes no quantity
-    expect(products).toEqual([]);
-    expect(form.get("features[subscription_update][enabled]")).toBe("false");
+    // Business is sold per seat (version 8): the portal changes its quantity (seats) on its own prices, and nothing else
+    expect(products).toEqual(["genclass_business"]);
+    expect(form.get("features[subscription_update][enabled]")).toBe("true");
+    expect(form.getAll("features[subscription_update][default_allowed_updates][0]")).toEqual(["quantity"]);
+    const ids = [...a.prices.values()].filter((x) => x.product === "genclass_business").map((x) => x.id);
+    expect([...form.entries()].filter(([k]) => /^features\[subscription_update\]\[products\]\[0\]\[prices\]/.test(k)).map(([, v]) => v).sort()).toEqual(ids.sort());
   });
 
   it("a second run changes no product or price", async () => {
@@ -151,6 +155,7 @@ describe("scripts/stripe-setup.mjs: private prices (GENCLASS_PLANS_PRIVATE)", ()
       ["genclass_team_zz_monthly", "prod_earlier00001"],
       ["genclass_team_monthly", "genclass_team_alt"],
       ["genclass_business_monthly", "genclass_business"],
+      ["genclass_business_yearly", "genclass_business"],
     ]);
   });
 });

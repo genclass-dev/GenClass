@@ -75,8 +75,9 @@
 //   NOTIFY_WEBHOOK) only once Stripe reports that plan's price paid: the subscription's latest invoice (fetched with it)
 //   is paid and has a positive line on that price (a first invoice, which a switch from another plan is too), seen on
 //   invoice.paid or on the subscription's own events.
-// - A plan sold per seat (billing/plans.json per_seat: Team) is one subscription item whose quantity is the seats: the
-//   buyer picks it on GenClass's billing page (1 to MAX_SEATS), Checkout shows it and lets them change it there, and
+// - A plan sold per seat (billing/plans.json per_seat: Business since version 8) is one subscription item whose quantity
+//   is the seats: the buyer picks it on GenClass's billing page (the plan's min_seats to MAX_SEATS), monthly or yearly
+//   when the plan has a yearly price, Checkout shows it and lets them change it there within the same range, and
 //   afterwards they change it in the Billing Portal (GenClass's configuration allows a quantity update for those
 //   products only, never a switch of price; scripts/stripe-setup.mjs). The webhook writes the quantity Stripe has now
 //   to accounts.seats with the plan, so seats follow the subscription like the plan does; src/team.ts reads them.
@@ -85,7 +86,7 @@
 import type { Env } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
-import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, ownedPrice, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Plan, type PlanId } from "./plans.js";
+import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
 
 export const STRIPE_API = "https://api.stripe.com";
@@ -415,16 +416,19 @@ export function managedPayments(env: Env, plan: Plan): boolean {
 export async function checkoutSession(
   env: Env,
   f: Fetch,
-  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null },
+  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; interval?: Interval; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null },
 ): Promise<string> {
   // free days only on a first subscription (the caller decides), never on a switch, and only what Stripe allows (1 to 730)
   const trialDays = !o.switchFrom && Number.isInteger(o.trialDays) && o.trialDays! >= 1 && o.trialDays! <= 730 ? o.trialDays! : 0;
-  // the price for the buyer's country (src/plans.ts priceFor), else the plan's own
-  const lookup = priceFor(o.plan, o.country).stripe_lookup_keys.monthly;
-  if (!lookup) throw new StripeError(`the ${o.plan.name} plan has no monthly price`, 400);
-  // a plan sold per seat: the quantity is the seats asked for, and the buyer can still change it on Stripe's page
+  // yearly: the plan's own yearly price (country prices are monthly only); monthly: the price for the buyer's country
+  // (src/plans.ts priceFor), else the plan's own
+  const yearly = o.interval === "yearly";
+  const lookup = yearly ? o.plan.stripe_lookup_keys.yearly : priceFor(o.plan, o.country).stripe_lookup_keys.monthly;
+  if (!lookup) throw new StripeError(`the ${o.plan.name} plan has no ${yearly ? "yearly" : "monthly"} price`, 400);
+  // a plan sold per seat: the quantity is the seats asked for (its minimum when none or too few), and the buyer can
+  // still change it on Stripe's page within the same range
   const perSeat = byQuantity(o.plan);
-  const seats = perSeat ? (cleanSeats(o.seats ?? 1) ?? 1) : 1;
+  const seats = perSeat ? (seatsToBuy(o.plan, o.seats ?? minSeats(o.plan)) ?? minSeats(o.plan)) : 1;
   if (o.switchFrom !== undefined && !idOf(o.switchFrom)) throw new StripeError("not a subscription id", 400);
   const closed: string[] = [];
   if (!o.fresh) {
@@ -473,7 +477,7 @@ export async function checkoutSession(
         mode: "subscription",
         customer: o.customer,
         client_reference_id: o.account.id,
-        line_items: [perSeat ? { price, quantity: seats, adjustable_quantity: { enabled: true, minimum: 1, maximum: MAX_SEATS } } : { price, quantity: 1 }],
+        line_items: [perSeat ? { price, quantity: seats, adjustable_quantity: { enabled: true, minimum: minSeats(o.plan), maximum: MAX_SEATS } } : { price, quantity: 1 }],
         // back from a switch, the page waits for the new plan
         success_url: backId ? `${back}&done=1` : `${o.origin}/account/billing?done=1${o.switchFrom ? `&to=${o.plan.id}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
         cancel_url: next ? `${o.origin}${next}` : back,

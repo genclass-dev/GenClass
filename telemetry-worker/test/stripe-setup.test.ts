@@ -199,15 +199,21 @@ describe("scripts/stripe-setup.mjs on the shared Stripe account (shared with ano
     expect(again.calls.filter((c) => c.method === "POST" && c.url.pathname === "/v1/billing_portal/configurations")).toEqual([]);
   });
 
-  it("seatUpdate: the portal lets a buyer change the quantity of a per-seat plan's own prices, and nothing else", () => {
+  it("seatUpdate: the portal lets a buyer change the quantity of a per-seat plan's own prices, and nothing else, within the plan's seats", () => {
     const team = { id: "team", per_seat: true };
     const made = { team: { product: "genclass_team", planned: false, prices: ["price_team000001"] }, individual: { product: "genclass_individual", planned: false, prices: ["price_indiv00001"] } };
+    expect(setup.MAX_SEATS).toBe(200);
     expect(setup.seatUpdate([{ id: "free" }, team, { id: "individual", per_seat: false }], made)).toEqual({
       enabled: true,
       default_allowed_updates: ["quantity"],
       proration_behavior: "always_invoice",
-      products: [{ product: "genclass_team", prices: ["price_team000001"] }],
+      products: [{ product: "genclass_team", prices: ["price_team000001"], adjustable_quantity: { enabled: true, minimum: 1, maximum: 200 } }],
     });
+    // a plan with a seat minimum (Business, version 8: 5) keeps it in the portal, monthly and yearly prices alike
+    const business = { id: "business", per_seat: true, limits: { min_seats: 5 } };
+    expect(setup.seatUpdate([business], { business: { product: "genclass_business", planned: false, prices: ["price_busi000001", "price_busi000002"] } }).products).toEqual([
+      { product: "genclass_business", prices: ["price_busi000001", "price_busi000002"], adjustable_quantity: { enabled: true, minimum: 5, maximum: 200 } },
+    ]);
     // no per-seat plan, a product only planned in a dry run, or one with no price yet: the feature stays off
     expect(setup.seatUpdate([{ id: "individual", per_seat: false }], made)).toEqual({ enabled: false });
     expect(setup.seatUpdate([team], { team: { product: "genclass_team", planned: true, prices: [] } })).toEqual({ enabled: false });

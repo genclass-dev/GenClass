@@ -167,8 +167,8 @@ genclass.dev service are defined in `billing/plans.json`, which the collector an
 defines three (since 2026-11-11). Free is what finds, shows and fixes the problems: the dashboard's problems for one
 person, 3 apps and the last 7 days, the coding-agent loop on your machine, and the GitHub App on public repositories.
 Pro, US$25 a month for one developer and up to 3 apps, adds the GitHub App on private repositories, visitor
-analytics, forwarding, data export and 90 days of history; Business, US$79 a month, adds your whole team, up to 10 apps
-and 180 days. Enterprise, agreed by email, adds your own classifier, which GenClass trains,
+analytics, forwarding, data export and 90 days of history; Business, US$79 a seat a month (5 to 200 seats, or US$790
+a seat a year), adds your team, up to 10 apps and 180 days. Enterprise, agreed by email, adds your own classifier, which GenClass trains,
 GenClass's models in its cloud, a year of history and contract terms. Your data is kept 90 days on every plan, so an
 upgrade shows what was counted before it. A collector you host yourself locks nothing. The pricing page shows the
 plans in force.
