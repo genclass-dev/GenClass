@@ -34,11 +34,16 @@
 // - Funnels: up to MAX_FUNNELS per app (projects.funnels), each 2 to MAX_STEPS routes; a step is counted for the visits
 //   whose routes include every step up to it in order (GLOB on the visit's route list), so a funnel defined today
 //   counts the visits already stored.
+// - Errors from an app with no web page (`error` events, src/sentry.ts: what its Sentry SDK sent, cut down there): a
+//   fact the app reported, never a model finding, so never in detections. Their own counters (errors, error_type,
+//   error_issue: type TAB place) and, per kind of error (its type and place), one row with the latest one's message
+//   and stack (`errors`, migration 0026; at most ERROR_KINDS per app).
 // - Retention (daily cron): daily counters and recent rows 90 days, hourly counters 48 hours, summary state 2 days,
-//   visits 90 days (on every plan).
+//   visits 90 days (on every plan); a kind of error 90 days after it was last seen.
 
 import { applyDemo, demoData } from "./demo.js";
 import { json, readCapped } from "./http.js";
+import { errorRow, type ErrorRow, type Frame } from "./sentry.js";
 
 export const TOKEN_RE = /^gc_[A-Za-z0-9]{22}$/;
 export const SECRET_RE = /^[A-Za-z0-9]{32}$/;
@@ -52,6 +57,10 @@ export const MAX_COUNTERS = 300;
 export const MAX_IX_COUNTERS = 200;
 /** Page-load state is kept this long after its last batch (retention); a page load quiet for longer starts a baseline. */
 export const SESSION_KEEP_MS = 2 * 86_400_000;
+/** Kinds of error (a type and a place) kept per app: the ones seen last. */
+export const ERROR_KINDS = 200;
+/** Kinds of error one batch may write a row for (bounds D1 writes per batch; every error is still counted). */
+const ERROR_ROWS = 20;
 const KEY_MAX = 120;
 const ROWS_PER_STMT = 16; // 5 bound params per row; D1 allows 100 per statement
 
@@ -563,10 +572,13 @@ export function summarize(batch: AggBatch): {
   seqs: number[];
   summary?: SummaryValues;
   visits: Map<string, VisitPart>;
+  errors: ErrorRow[];
 } {
   const c = new Counters();
   const ix = new Counters(MAX_IX_COUNTERS);
   const visits = new Map<string, VisitPart>();
+  // per kind of error (type TAB place) the batch's latest one
+  const errors = new Map<string, ErrorRow>();
   const recent: RecentRow[] = [];
   const exact: Contribution[] = [];
   const seqs: number[] = [];
@@ -688,6 +700,18 @@ export function summarize(batch: AggBatch): {
       case "interactions":
         interactions(ix, e, visits, batch.country);
         break;
+      case "error": {
+        // an app with no web page, through its Sentry SDK (src/sentry.ts): its own metrics, never a detection
+        const r = errorRow(e);
+        if (!r) break;
+        const kind = `${r.type}\t${r.place}`;
+        c.add("errors");
+        c.add("error_type", r.type);
+        c.add("error_issue", kind);
+        errors.delete(kind);
+        errors.set(kind, r);
+        break;
+      }
     }
   }
 
@@ -709,7 +733,7 @@ export function summarize(batch: AggBatch): {
       acted,
     });
   }
-  return { counters: c, ix, recent: recent.slice(-100), exact, seqs, summary: summary ? summaryValues(summary) : undefined, visits };
+  return { counters: c, ix, recent: recent.slice(-100), exact, seqs, summary: summary ? summaryValues(summary) : undefined, visits, errors: [...errors.values()].slice(-ERROR_ROWS) };
 }
 
 /**
@@ -883,7 +907,7 @@ function upserts(db: D1Like, table: "daily" | "hourly", col: "day" | "hour", tok
  * nothing: read the state again and retry that part alone (the event counters are never written twice).
  */
 export async function aggregate(db: D1Like, token: string, batch: AggBatch, now: Date): Promise<void> {
-  const { counters, ix, recent, exact, seqs, summary, visits } = summarize(batch);
+  const { counters, ix, recent, exact, seqs, summary, visits, errors } = summarize(batch);
   const iso = now.toISOString();
   const day = dayKey(now);
   const hour = hourKey(now);
@@ -929,6 +953,26 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
           part.routes.map((r) => `\t${r}\t`).join(""),
           VISIT_ROUTES,
         ),
+    );
+  }
+
+  // each kind of error's row (src/sentry.ts): created by its first one, then its latest one's message and stack
+  for (const r of errors) {
+    plain.push(
+      db
+        .prepare(
+          "INSERT INTO errors (token, type, place, message, level, handled, stack, platform, sdk, release, environment, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT (token, type, place) DO UPDATE SET message = excluded.message, level = excluded.level, handled = excluded.handled, stack = excluded.stack, " +
+            "platform = excluded.platform, sdk = excluded.sdk, release = excluded.release, environment = excluded.environment, last_seen = excluded.last_seen",
+        )
+        .bind(token, r.type, r.place, r.message, r.level, r.handled === null ? null : r.handled ? 1 : 0, JSON.stringify(r.stack), r.platform, r.sdk, r.release, r.environment, iso, iso),
+    );
+  }
+  if (errors.length) {
+    plain.push(
+      db
+        .prepare("DELETE FROM errors WHERE token = ?1 AND rowid IN (SELECT rowid FROM errors WHERE token = ?1 ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET ?2)")
+        .bind(token, ERROR_KINDS),
     );
   }
 
@@ -997,10 +1041,22 @@ export interface Stats {
   funnels: FunnelStats[];
   /** What the developer's coding agent reported through @genclass/mcp in the period (agentStats); off unless the developer turned reporting on. */
   agent: AgentStats;
+  /**
+   * The kinds of error an app with no web page reported through its Sentry SDK and that were seen in the period
+   * (src/sentry.ts), the latest first, at most 50; `totals.errors` counts every one. Absent from the sample's stats.
+   */
+  errors?: ErrorKind[];
   /** The recorded demo's estimate stands in for the measured counts (src/demo.ts). */
   demo?: boolean;
   /** What the app's plan leaves out of this answer (stripAnalytics); absent when it leaves nothing out. */
   locked?: StatsLock;
+}
+
+/** One kind of error (its type and place) with the latest one's message and stack, and how many in the period. */
+export interface ErrorKind extends ErrorRow {
+  first: string;
+  last: string;
+  count: number;
 }
 
 /** Why a part of the stats is missing: the first plan that includes it (null: none does) and where the plans are. */
@@ -1034,8 +1090,9 @@ export function stripAnalytics(s: Stats, lock: StatsLock["analytics"]): Stats {
 /**
  * The stats as a plan without the `problems` entitlement sees them (Free since 2026-11-12, the owner's "limit free
  * fully"): the totals, the previous period's totals and the series stay; every breakdown but visitor analytics' (which
- * its own entitlement decides), the latest events and the agent's log are left out, and `locked.problems` says which
- * plan shows them. Nothing is deleted: the same request answers in full once the app's plan includes them. Pure.
+ * its own entitlement decides), the latest events, the list of errors and the agent's log are left out, and
+ * `locked.problems` says which plan shows them. Nothing is deleted: the same request answers in full once the app's
+ * plan includes them. Pure.
  */
 export function stripProblems(s: Stats, lock: NonNullable<StatsLock["problems"]>): Stats {
   return {
@@ -1047,6 +1104,8 @@ export function stripProblems(s: Stats, lock: NonNullable<StatsLock["problems"]>
     // the agent's counts stay; what it found and its log (kinds and pages) are Pro's
     agent: { ...s.agent, findings: [], log: [] },
     recent: [],
+    // how many errors stays (totals.errors); which, where and their stacks are Pro's
+    ...(s.errors ? { errors: [] } : {}),
     locked: { ...(s.locked ?? { analytics: undefined as never }), problems: lock } as StatsLock,
   };
 }
@@ -1442,12 +1501,15 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
 
   const totals: Record<string, number> = {};
   const breakdowns: Record<string, { key: string; count: number }[]> = {};
+  /** The period's count per kind of error (type TAB place), before its breakdown is cut to its top keys. */
+  const errorCounts = new Map<string, number>();
   for (const r of rows(agg)) {
     const metric = String(r.metric);
     const key = String(r.key ?? "");
     const c = Number(r.c) || 0;
     if (key === "") totals[metric] = (totals[metric] ?? 0) + c;
     else (breakdowns[metric] ??= []).push({ key, count: c });
+    if (metric === "error_issue") errorCounts.set(key, c);
   }
   const distinct: Record<string, number> = {};
   const sums: Record<string, number> = {};
@@ -1455,7 +1517,7 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
     distinct[metric] = list.length;
     sums[metric] = list.reduce((s, x) => s + x.count, 0);
     list.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-    list.splice(metric === "detect_issue" || metric === "possible_issue" || metric === "check_issue" || metric.startsWith("ix_") ? 200 : 25);
+    list.splice(metric === "detect_issue" || metric === "possible_issue" || metric === "check_issue" || metric === "error_issue" || metric.startsWith("ix_") ? 200 : 25);
   }
   const sumOf = (m: string) => sums[m] ?? 0;
   totals.latencyAvgMs = totals.latency_ms_n ? Math.round(totals.latency_ms_sum! / totals.latency_ms_n) : 0;
@@ -1496,6 +1558,36 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
 
   const fromIso = hourly ? `${from}:00:00.000Z` : `${from}T00:00:00.000Z`;
   const vs = await visitStats(db, p.token, fromIso, parseFunnels(rows(fun)[0]?.funnels));
+  // the kinds of error seen in the period (src/sentry.ts); before migration 0026 the table is missing: no errors
+  const errs = await db
+    .prepare("SELECT type, place, message, level, handled, stack, platform, sdk, release, environment, first_seen, last_seen FROM errors WHERE token = ? AND last_seen >= ? ORDER BY last_seen DESC, rowid DESC LIMIT 50")
+    .bind(p.token, fromIso)
+    .all()
+    .catch(() => ({ results: [] }));
+  const frames = (v: unknown): Frame[] => {
+    try {
+      const a: unknown = JSON.parse(String(v ?? "[]"));
+      return Array.isArray(a) ? (a as Frame[]) : [];
+    } catch {
+      return [];
+    }
+  };
+  const text = (v: unknown): string | null => (v == null ? null : String(v));
+  const errors: ErrorKind[] = rows(errs).map((r) => ({
+    type: String(r.type),
+    place: String(r.place),
+    message: text(r.message),
+    level: String(r.level ?? "error"),
+    handled: r.handled == null ? null : !!r.handled,
+    stack: frames(r.stack),
+    platform: text(r.platform),
+    sdk: text(r.sdk),
+    release: text(r.release),
+    environment: text(r.environment),
+    first: String(r.first_seen),
+    last: String(r.last_seen),
+    count: errorCounts.get(`${String(r.type)}\t${String(r.place)}`) ?? 0,
+  }));
   const out: Stats = {
     name: p.name,
     token: p.token,
@@ -1515,6 +1607,7 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
     agent: await agentStats(db, p.token, fromIso),
     visits: vs.visits,
     funnels: vs.funnels,
+    errors,
   };
   // the recorded demo's estimate for its project (src/demo.ts), until that project's first page load with measured
   // checks arrives (runtime 0.3.0-beta.5 on the live site): from then on, in every period, its measured counts
@@ -1548,4 +1641,11 @@ export async function retention(db: D1Like, now: Date, longer?: { tokens: string
     stmts.push(db.prepare("DELETE FROM daily WHERE day < ?").bind(dayKey(far)), db.prepare("DELETE FROM recent WHERE t < ?").bind(far.toISOString()));
   }
   await db.batch(stmts);
+  // kinds of error not seen since then, kept as long as the recent rows; on their own, so that a database without
+  // migration 0026 (no such table) still has the sweep above
+  await db.prepare(`DELETE FROM errors WHERE last_seen < ?${keep}`).bind(cutoff.toISOString(), ...p).run().catch(() => undefined);
+  if (longer) {
+    const far = new Date(now.getTime() - Math.max(longer.days, RETENTION_DAYS) * 86_400_000);
+    await db.prepare("DELETE FROM errors WHERE last_seen < ?").bind(far.toISOString()).run().catch(() => undefined);
+  }
 }

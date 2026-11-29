@@ -1,0 +1,593 @@
+// Errors from apps with no web page, through their Sentry SDK (src/sentry.ts; POST /api/<number>/envelope/): what an
+// SDK sends is accepted as it sends it, only errors and messages are read, only their type, message, place and frames
+// are kept, they are counted for the app whose project key the DSN names, and its dashboard lists them.
+import { beforeEach, describe, expect, it } from "vitest";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
+import { Window } from "happy-dom";
+import { handle, type Env } from "../src/collector.js";
+import { createProject, ERROR_KINDS, projectBySecret, resetTokenCache, retention, stats, stripProblems, type Stats } from "../src/dashboard.js";
+import { dashboardPage, type DashboardOptions } from "../src/pages.js";
+import { problemsLock } from "../src/plans.js";
+import { ERROR_MESSAGE_MAX, ERROR_PLACE_MAX, ERROR_TYPE_MAX, errorEvent, errorRow, inflate, parseEnvelope, scrub, SENTRY_MAX_BODY, SENTRY_MAX_DECODED } from "../src/sentry.js";
+import { call, createApp, signedIn } from "./account-helpers.js";
+import { d1 } from "./d1.js";
+
+const NOW = new Date("2026-11-29T12:00:00Z");
+const EVENT_ID = "9ec79c33ec9942ab8353589fcb2e04dc";
+const enc = new TextEncoder();
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.byteLength;
+  }
+  return out;
+}
+
+/** An envelope as sentry-python writes it (envelope.py): a header line, then per item a header with `length`, the payload, a line break. */
+function envelope(header: Record<string, unknown>, items: [Record<string, unknown>, Uint8Array | Record<string, unknown>][]): Uint8Array {
+  const parts = [enc.encode(JSON.stringify(header) + "\n")];
+  for (const [h, p] of items) {
+    const bytes = p instanceof Uint8Array ? p : enc.encode(JSON.stringify(p));
+    parts.push(enc.encode(JSON.stringify({ ...h, length: bytes.byteLength }) + "\n"), bytes, enc.encode("\n"));
+  }
+  return concat(parts);
+}
+
+/**
+ * An uncaught error in a desktop app as sentry-python 2.x reports it: a chain of two exceptions (the cause first), with
+ * everything an SDK adds by default that must never be kept (local variables, source lines, absolute paths, the user,
+ * the request, breadcrumbs, the machine's name, tags, extra data, contexts, installed modules).
+ */
+function pythonEvent(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    event_id: EVENT_ID,
+    timestamp: "2026-11-29T11:59:58.120000Z",
+    platform: "python",
+    level: "error",
+    server_name: "Marcos-MacBook-Pro.local",
+    release: "diario@0.3.1",
+    environment: "production",
+    sdk: { name: "sentry.python", version: "2.19.0", packages: [{ name: "pypi:sentry-sdk", version: "2.19.0" }], integrations: ["excepthook", "logging", "threading"] },
+    user: { id: "user-17", email: "marco@example.com", ip_address: "203.0.113.7" },
+    request: { url: "https://mail.example.com/inbox/42?token=SECRETTOKEN", headers: { Cookie: "session=SECRETCOOKIE" } },
+    breadcrumbs: { values: [{ category: "ui", message: "SECRET breadcrumb: opened the note about salary", timestamp: 1 }] },
+    extra: { note_text: "SECRET NOTE TEXT" },
+    tags: { plan: "SECRETTAG" },
+    contexts: { runtime: { name: "CPython", version: "3.12.4" }, os: { name: "macOS", version: "26.1" } },
+    modules: { pyside6: "6.8.0", "sentry-sdk": "2.19.0" },
+    exception: {
+      values: [
+        {
+          type: "KeyError",
+          value: "'summary'",
+          module: null,
+          mechanism: { type: "chained", handled: false, source: "__context__" },
+          stacktrace: {
+            frames: [{ filename: "diario/ai/client.py", abs_path: "/Users/marco/dev/diario/diario/ai/client.py", function: "parse", module: "diario.ai.client", lineno: 88, in_app: true, vars: { reply: "'SECRET MODEL REPLY'" } }],
+          },
+        },
+        {
+          type: "RuntimeError",
+          value: "could not summarize /Users/marco/Notes/taxes.md for marco@example.com via https://api.example.com/v1/chat?key=SECRETKEY",
+          module: "diario.ai",
+          mechanism: { type: "excepthook", handled: false },
+          stacktrace: {
+            frames: [
+              { filename: "PySide6/QtCore.py", abs_path: "/Users/marco/dev/diario/.venv/lib/python3.12/site-packages/PySide6/QtCore.py", function: "exec", module: "PySide6.QtCore", lineno: 12, in_app: false },
+              {
+                filename: "diario/ui/bubble.py",
+                abs_path: "/Users/marco/dev/diario/diario/ui/bubble.py",
+                function: "on_click",
+                module: "diario.ui.bubble",
+                lineno: 41,
+                in_app: true,
+                context_line: "    text = SECRET_SOURCE_LINE()",
+                pre_context: ["SECRET PRE LINE"],
+                post_context: ["SECRET POST LINE"],
+                vars: { email_body: "'SECRET EMAIL BODY'" },
+              },
+              { filename: "diario/ai/summarize.py", abs_path: "/Users/marco/dev/diario/diario/ai/summarize.py", function: "summarize", module: "diario.ai.summarize", lineno: 17, in_app: true, vars: { api_key: "'SECRETKEY'" } },
+            ],
+          },
+        },
+      ],
+    },
+    ...over,
+  };
+}
+
+const sdkHeader = { event_id: EVENT_ID, sent_at: "2026-11-29T11:59:58.130000Z", sdk: { name: "sentry.python", version: "2.19.0" }, trace: { trace_id: "0".repeat(32) } };
+/** One error in an envelope, as the SDK sends it. */
+const oneError = (event: Record<string, unknown> = pythonEvent(), header: Record<string, unknown> = sdkHeader) => envelope(header, [[{ type: "event", content_type: "application/json" }, event]]);
+
+/** The headers sentry-python sends (transport.py): its auth header names the DSN's key. */
+const sdkHeaders = (key: string, more: Record<string, string> = {}): Record<string, string> => ({
+  "content-type": "application/x-sentry-envelope",
+  "user-agent": "sentry.python/2.19.0",
+  "x-sentry-auth": `Sentry sentry_key=${key}, sentry_version=7, sentry_client=sentry.python/2.19.0`,
+  ...more,
+});
+
+async function world(over: Partial<Env> = {}) {
+  const sql = d1();
+  const puts: string[] = [];
+  const env: Env = { BUCKET: { async put(key: string) { puts.push(key); } }, DB: sql.api, ...over };
+  const p = await createProject(sql.api, "Diario", new Date("2026-11-20T00:00:00Z"));
+  let n = 0;
+  /** POST as an SDK does; `gz` compresses the body and says so. */
+  const send = (body: Uint8Array | string, headers: Record<string, string> = sdkHeaders(p.token), o: { path?: string; now?: Date; ip?: string } = {}) => {
+    const r = new Request(`https://genclass.dev${o.path ?? "/api/1/envelope/"}`, { method: "POST", body, headers });
+    if (o.ip) r.headers.set("cf-connecting-ip", o.ip);
+    return handle(r, env, { now: () => o.now ?? NOW, uuid: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}` });
+  };
+  const gz = (body: Uint8Array, headers: Record<string, string> = sdkHeaders(p.token)) => send(gzipSync(body), { ...headers, "content-encoding": "gzip" });
+  const errors = () => sql.rows("SELECT * FROM errors ORDER BY last_seen, type, place");
+  const counters = () => Object.fromEntries(sql.rows("SELECT metric, key, count FROM daily WHERE token = ? ORDER BY metric, key", p.token).map((r) => [`${r.metric}|${r.key}`, r.count]));
+  const project = async () => (await projectBySecret(sql.api, p.secret))!;
+  /** Every row of every table, as text: what the database holds. */
+  const everything = () =>
+    sql
+      .rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .map((t) => JSON.stringify(sql.rows(`SELECT * FROM "${String(t.name)}"`)))
+      .join("\n");
+  return { sql, env, p, puts, send, gz, errors, counters, project, everything };
+}
+
+beforeEach(() => resetTokenCache());
+
+describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.ts)", () => {
+  it("what sentry-python sends (gzip, X-Sentry-Auth) is answered as an SDK expects and kept as one kind of error: type, message, place, frames", async () => {
+    const w = await world();
+    const res = await w.gz(oneError());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: EVENT_ID });
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    expect(w.errors()).toEqual([
+      {
+        token: w.p.token,
+        // the last of the chain is the error the app ended with; the place is the app's own innermost frame
+        type: "RuntimeError",
+        place: "summarize (diario/ai/summarize.py)",
+        message: "could not summarize ~/Notes/taxes.md for <email> via <url>",
+        level: "error",
+        handled: 0,
+        stack: JSON.stringify([
+          { fn: "exec", file: "PySide6/QtCore.py", line: 12 },
+          { fn: "on_click", file: "diario/ui/bubble.py", line: 41, app: true },
+          { fn: "summarize", file: "diario/ai/summarize.py", line: 17, app: true },
+        ]),
+        platform: "python",
+        sdk: "sentry.python/2.19.0",
+        release: "diario@0.3.1",
+        environment: "production",
+        first_seen: NOW.toISOString(),
+        last_seen: NOW.toISOString(),
+      },
+    ]);
+    expect(w.counters()).toEqual({ "error_issue|RuntimeError\tsummarize (diario/ai/summarize.py)": 1, "error_type|RuntimeError": 1, "errors|": 1 });
+    // the app's dashboard is live from its first error
+    expect((await w.project()).last_event).toBe(NOW.toISOString());
+  });
+
+  it("never kept, whatever the SDK sent: local variables, source lines, absolute paths, the user, the request, breadcrumbs, tags, extra, contexts, modules, the machine's name; and nothing reaches R2", async () => {
+    const w = await world();
+    expect((await w.gz(oneError())).status).toBe(200);
+    const all = w.everything();
+    expect(all).toContain("RuntimeError");
+    for (const gone of ["SECRET", "marco", "Marcos-MacBook", "203.0.113.7", "user-17", "mail.example.com", "api.example.com", "CPython", "pyside6", "/Users/", "site-packages", "KeyError"]) {
+      expect(all, gone).not.toContain(gone);
+    }
+    expect(w.puts).toEqual([]);
+  });
+
+  it("the body is read as the SDK compressed it: gzip, Brotli (sentry-python's choice when that package is installed), deflate or not at all", async () => {
+    const body = oneError();
+    const brotli = (() => {
+      try {
+        new DecompressionStream("brotli" as "gzip");
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    for (const [encoding, bytes] of [
+      ["gzip", gzipSync(body)],
+      ["deflate", deflateSync(body)],
+      ...(brotli ? [["br", brotliCompressSync(body)] as const] : []),
+      [null, body],
+    ] as const) {
+      const w = await world();
+      const res = await w.send(bytes, sdkHeaders(w.p.token, encoding ? { "content-encoding": encoding } : {}));
+      expect(res.status, String(encoding)).toBe(200);
+      expect(w.errors().map((r) => r.type), String(encoding)).toEqual(["RuntimeError"]);
+    }
+    // an encoding this runtime cannot read is said so, never stored as noise
+    const w = await world();
+    const zstd = await w.send(body, sdkHeaders(w.p.token, { "content-encoding": "zstd" }));
+    expect(zstd.status).toBe(415);
+    expect(((await zstd.json()) as { error: string }).error).toContain("gzip, deflate or br");
+    const garbage = await w.send(enc.encode("not gzip at all"), sdkHeaders(w.p.token, { "content-encoding": "gzip" }));
+    expect(garbage.status).toBe(400);
+    expect(w.errors()).toEqual([]);
+  });
+
+  it("limits: a body over the cap, or one that unpacks past the decoded cap, is refused with 413 and nothing is kept", async () => {
+    const w = await world();
+    expect((await w.send(new Uint8Array(SENTRY_MAX_BODY + 1))).status).toBe(413);
+    // a few kilobytes that unpack into more than the decoded cap
+    const bomb = gzipSync(new Uint8Array(SENTRY_MAX_DECODED + 1024));
+    expect(bomb.byteLength).toBeLessThan(SENTRY_MAX_BODY);
+    expect((await w.send(bomb, sdkHeaders(w.p.token, { "content-encoding": "gzip" }))).status).toBe(413);
+    expect(await inflate(bomb, "gzip", SENTRY_MAX_DECODED)).toBe("too large");
+    expect((await w.send("this is not an envelope")).status).toBe(400);
+    expect(w.errors()).toEqual([]);
+    expect(w.counters()).toEqual({});
+  });
+
+  it("the key: the DSN's key must be an app's project key (X-Sentry-Auth, ?sentry_key= or the envelope's own dsn); any other is refused and nothing is kept", async () => {
+    const w = await world();
+    const plain = { "content-type": "text/plain;charset=UTF-8" };
+    // a browser SDK names the key in the query string, with a content type that needs no preflight
+    expect((await w.send(oneError(), plain, { path: `/api/1/envelope/?sentry_key=${w.p.token}&sentry_version=7&sentry_client=sentry.javascript.browser%2F9.0.0` })).status).toBe(200);
+    // the envelope's own header may carry the whole DSN
+    const second = pythonEvent({ event_id: "a".repeat(32) });
+    expect((await w.send(oneError(second, { event_id: "a".repeat(32), dsn: `https://${w.p.token}@genclass.dev/1` }), plain)).status).toBe(200);
+    expect(w.counters()["errors|"]).toBe(2);
+    // any number where Sentry's project id goes: SDKs want one, the collector does not read it
+    expect((await w.send(oneError(pythonEvent({ event_id: "b".repeat(32) }), { event_id: "b".repeat(32) }), sdkHeaders(w.p.token), { path: "/api/4509812345/envelope/" })).status).toBe(200);
+    expect(w.counters()["errors|"]).toBe(3);
+
+    for (const key of ["gc_NotAProject0123456789a", "0123456789abcdef0123456789abcdef", ""]) {
+      const res = await w.send(oneError(pythonEvent({ event_id: "c".repeat(32) }), { event_id: "c".repeat(32) }), key ? sdkHeaders(key) : plain);
+      expect(res.status, key).toBe(403);
+      expect(((await res.json()) as { error: string }).error).toContain("project key");
+    }
+    expect(w.counters()["errors|"]).toBe(3);
+    // without the dashboards' database there is no app to count for
+    const bare = await handle(new Request("https://genclass.dev/api/1/envelope/", { method: "POST", body: oneError(), headers: sdkHeaders(w.p.token) }), { BUCKET: w.env.BUCKET }, { now: () => NOW });
+    expect(bare.status).toBe(503);
+  });
+
+  it("only errors are read: transactions, sessions, attachments (binary, with line breaks and a forged item inside), client reports and events of another type are skipped", async () => {
+    const w = await world();
+    // an attachment whose bytes hold a line break and what looks like an event item: `length` keeps it one payload
+    const forged = enc.encode(`\n{"type":"event"}\n${JSON.stringify(pythonEvent({ event_id: "d".repeat(32) }))}\n`);
+    const quiet = envelope(sdkHeader, [
+      [{ type: "transaction" }, { type: "transaction", transaction: "/SECRET/route", spans: [], contexts: { trace: {} } }],
+      [{ type: "sessions" }, { aggregates: [{ started: "2026-11-29T11:00:00Z", exited: 3 }] }],
+      [{ type: "attachment", filename: "screenshot.png", content_type: "image/png" }, forged],
+      [{ type: "client_report" }, { timestamp: 1, discarded_events: [] }],
+      // an `event` item that is a transaction by its own type
+      [{ type: "event" }, { type: "transaction", message: "SECRET not an error" }],
+    ]);
+    const res = await w.gz(quiet);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: EVENT_ID });
+    expect(w.errors()).toEqual([]);
+    expect(w.counters()).toEqual({});
+    expect((await w.project()).last_event).toBeNull();
+    expect(w.everything()).not.toContain("SECRET");
+    // the same items around a real error: the error is the one thing read
+    const mixed = envelope(sdkHeader, [
+      [{ type: "attachment", filename: "a.bin" }, forged],
+      [{ type: "event", content_type: "application/json" }, pythonEvent()],
+      [{ type: "transaction" }, { type: "transaction", transaction: "/x" }],
+    ]);
+    expect((await w.gz(mixed)).status).toBe(200);
+    expect(w.counters()["errors|"]).toBe(1);
+    expect(parseEnvelope(mixed)!.events).toHaveLength(1);
+  });
+
+  it("an envelope sent twice is counted once; the same kind of error again is counted again and its row holds the latest one", async () => {
+    const w = await world();
+    expect((await w.gz(oneError())).status).toBe(200);
+    expect((await w.gz(oneError())).status).toBe(200);
+    expect(w.counters()["errors|"]).toBe(1);
+    const later = new Date(NOW.getTime() + 3_600_000);
+    const again = pythonEvent({ event_id: "e".repeat(32), release: "diario@0.3.2" });
+    (again.exception as { values: { value: string }[] }).values[1]!.value = "could not summarize: the model answered nothing";
+    expect((await w.send(oneError(again, { ...sdkHeader, event_id: "e".repeat(32) }), sdkHeaders(w.p.token), { now: later })).status).toBe(200);
+    expect(w.counters()["errors|"]).toBe(2);
+    expect(w.errors()).toHaveLength(1);
+    expect(w.errors()[0]).toMatchObject({ message: "could not summarize: the model answered nothing", release: "diario@0.3.2", first_seen: NOW.toISOString(), last_seen: later.toISOString() });
+  });
+
+  it("a message with no exception (logging's logger.error, capture_message) is kept as a Message, told apart by its text before values were filled in", async () => {
+    const w = await world();
+    const logged = (id: string, n: number) => ({
+      event_id: id.repeat(32),
+      level: "error",
+      logger: "diario.sync",
+      platform: "python",
+      logentry: { message: "sync failed for note %s after %d tries", params: [`note-${n}`, n], formatted: `sync failed for note note-${n} after ${n} tries` },
+      sdk: { name: "sentry.python", version: "2.19.0" },
+    });
+    expect((await w.gz(oneError(logged("1", 3), { event_id: "1".repeat(32) }))).status).toBe(200);
+    expect((await w.gz(oneError(logged("2", 5), { event_id: "2".repeat(32) }))).status).toBe(200);
+    // capture_message("...") with its default level, and the older shape with `message` as a string
+    expect((await w.gz(oneError({ event_id: "3".repeat(32), level: "info", message: "started in 1200 ms" }, { event_id: "3".repeat(32) }))).status).toBe(200);
+    expect(w.errors().map((r) => [r.type, r.place, r.message, r.level])).toEqual([
+      ["Message", "started in 0 ms", "started in 1200 ms", "info"],
+      ["Message", "sync failed for note %s after %d tries", "sync failed for note note-5 after 5 tries", "error"],
+    ]);
+    expect(w.counters()).toMatchObject({ "errors|": 3, "error_type|Message": 3, "error_issue|Message\tsync failed for note %s after %d tries": 2 });
+    // an event that carries neither an exception nor a message is not an error
+    expect(errorEvent({ event_id: "4".repeat(32), level: "error", extra: { a: 1 } }, 0)).toBeNull();
+  });
+
+  it("the place: the app's own innermost frame; the last frame when the SDK marked none; (unknown) without frames; a flat exception list is read too", async () => {
+    const frame = (fn: string, file: string, app?: boolean) => ({ function: fn, filename: file, lineno: 7, ...(app === undefined ? {} : { in_app: app }) });
+    const ev = (frames: unknown[] | null, exception?: unknown) => errorEvent({ exception: exception ?? { values: [{ type: "TypeError", value: "x is not a function", ...(frames ? { stacktrace: { frames } } : {}) }] } }, 0)!;
+    // raised inside a library the app called: the place is the app's frame, the stack still ends in the library's
+    expect(ev([frame("main", "app.py", true), frame("load", "app/io.py", true), frame("loads", "json/__init__.py", false)]).place).toBe("load (app/io.py)");
+    expect(ev([frame("a", "one.js"), frame("b", "two.js")]).place).toBe("b (two.js)");
+    expect(ev(null).place).toBe("(unknown)");
+    expect(ev(null, [{ type: "ValueError", value: "flat" }])).toMatchObject({ t: "error", type: "ValueError", message: "flat", level: "error", handled: null });
+    // a file as a URL keeps its path only; an absolute path loses the home directory's name and keeps its last parts
+    const js = ev([{ function: "onClick", filename: "http://localhost:3000/static/js/main.4f2a.js?token=SECRET", lineno: 1, colno: 99 }, { function: "render", filename: "C:\\Users\\Marco\\AppData\\Local\\Diario\\app\\ui\\view.py", lineno: 3 }]);
+    expect(js.stack).toEqual([{ fn: "onClick", file: "static/js/main.4f2a.js", line: 1 }, { fn: "render", file: "Diario/app/ui/view.py", line: 3 }]);
+    expect(JSON.stringify(js)).not.toMatch(/SECRET|Marco|localhost/);
+  });
+
+  it("an app in an error loop is told to back off: 429 with Retry-After, per client address first, then per app and address (a hash, never the address)", async () => {
+    const keys: string[] = [];
+    const limiter = (name: string, success: () => boolean) => ({ async limit({ key }: { key: string }) { keys.push(`${name}:${key}`); return { success: success() }; } });
+    let appBudget = true;
+    const w = await world({ LIMIT: limiter("ip", () => true), SESSION_LIMIT: limiter("app", () => appBudget) });
+    expect((await w.send(oneError(), sdkHeaders(w.p.token), { ip: "198.51.100.7" })).status).toBe(200);
+    appBudget = false;
+    const res = await w.send(oneError(pythonEvent({ event_id: "f".repeat(32) }), { event_id: "f".repeat(32) }), sdkHeaders(w.p.token), { ip: "198.51.100.7" });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("60");
+    expect(w.counters()["errors|"]).toBe(1);
+    expect(keys[0]).toBe("ip:198.51.100.7");
+    expect(keys[1]).toMatch(/^app:err:[0-9a-f]{32}$/);
+    expect(keys[1]).not.toContain("198.51.100.7");
+    expect(keys[1]).not.toContain(w.p.token);
+    // the per-address ceiling is asked before the body is read
+    const shut = await world({ LIMIT: limiter("ip", () => false) });
+    const refused = await shut.send(oneError(), sdkHeaders(shut.p.token), { ip: "198.51.100.8" });
+    expect([refused.status, refused.headers.get("retry-after")]).toEqual([429, "60"]);
+    expect(shut.errors()).toEqual([]);
+  });
+
+  it("an older SDK's /api/<number>/store/ (one event as JSON) is read the same; a browser's preflight is answered; other methods are not allowed", async () => {
+    const w = await world();
+    const res = await w.send(gzipSync(enc.encode(JSON.stringify(pythonEvent()))), sdkHeaders(w.p.token, { "content-type": "application/json", "content-encoding": "gzip" }), { path: "/api/1/store/" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: EVENT_ID });
+    expect(w.errors().map((r) => r.type)).toEqual(["RuntimeError"]);
+    expect((await w.send("[1, 2]", sdkHeaders(w.p.token), { path: "/api/1/store/" })).status).toBe(400);
+    const pre = await handle(new Request("https://genclass.dev/api/1/envelope/", { method: "OPTIONS" }), w.env, { now: () => NOW });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get("access-control-allow-origin")).toBe("*");
+    expect(pre.headers.get("access-control-allow-headers")).toContain("x-sentry-auth");
+    expect((await handle(new Request("https://genclass.dev/api/1/envelope/"), w.env, { now: () => NOW })).status).toBe(405);
+    // an envelope with no event at all is still answered with an id (one of the collector's own)
+    const empty = await w.send(JSON.stringify({ sent_at: "2026-11-29T12:00:00Z" }) + "\n");
+    expect(empty.status).toBe(200);
+    expect(((await empty.json()) as { id: string }).id).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("an `error` event posted to /v1/events by hand (a project key is public) is cut by the same rules", async () => {
+    const w = await world();
+    const event = {
+      t: "error",
+      seq: 0,
+      type: `Boom\tTab\n${"T".repeat(200)}`,
+      place: `/Users/eve/secret/${"p".repeat(200)}`,
+      message: `mail eve@example.com at https://evil.example/x ${"m".repeat(500)}`,
+      level: "catastrophic",
+      handled: "no",
+      stack: Array.from({ length: 80 }, (_, i) => ({ fn: `f${i}`, file: "/home/eve/project/src/deep/dir/mod.py", line: i + 1, vars: { leak: "SECRET" }, app: i % 2 === 0 })),
+      platform: "p".repeat(100),
+      vars: "SECRET",
+    };
+    const body = JSON.stringify({ schema: "genclass-telemetry/1", sid: "handmade-sid-0001", sent: 1, runtime: "x", model: null, token: w.p.token, events: [event] });
+    expect((await w.send(body, { "content-type": "text/plain" }, { path: "/v1/events" })).status).toBe(202);
+    const [row] = w.errors();
+    expect(String(row!.type)).toHaveLength(ERROR_TYPE_MAX);
+    expect(String(row!.type).startsWith("Boom Tab T")).toBe(true);
+    expect(String(row!.place).length).toBeLessThanOrEqual(ERROR_PLACE_MAX);
+    expect(String(row!.place).startsWith("~/secret/")).toBe(true);
+    expect(String(row!.message).length).toBeLessThanOrEqual(ERROR_MESSAGE_MAX);
+    expect(String(row!.message).startsWith("mail <email> at <url> mmm")).toBe(true);
+    expect([row!.level, row!.handled, String(row!.platform).length]).toEqual(["error", null, 24]);
+    const stack = JSON.parse(String(row!.stack)) as Record<string, unknown>[];
+    expect(stack).toHaveLength(30);
+    expect(stack[29]).toEqual({ fn: "f79", file: "src/deep/dir/mod.py", line: 80 });
+    expect(stack[28]).toEqual({ fn: "f78", file: "src/deep/dir/mod.py", line: 79, app: true });
+    expect(JSON.stringify(w.errors())).not.toMatch(/SECRET|eve@|\/eve\/|evil/);
+    // the counter's key is the row's own type and place, so the dashboard can match them
+    expect(w.counters()[`error_issue|${String(row!.type)}\t${String(row!.place)}`]).toBe(1);
+    // cutting twice changes nothing
+    const once = errorRow(event)!;
+    expect(errorRow({ ...once })).toEqual(once);
+  });
+
+  it("scrub: URLs, e-mail addresses and the name in a home directory's path are taken out of a message; the rest is left", () => {
+    expect(scrub("GET https://api.example.com/v1/notes?user=7 failed")).toBe("GET <url> failed");
+    expect(scrub("no such user: ana.maria+test@mail.example.org (id 7)")).toBe("no such user: <email> (id 7)");
+    expect(scrub("[Errno 2] No such file or directory: '/Users/marco/Library/Application Support/Diario/db.sqlite'")).toBe("[Errno 2] No such file or directory: '~/Library/Application Support/Diario/db.sqlite'");
+    expect(scrub("cannot open C:\\Users\\Marco\\notes.db and /home/ana/.config/diario.toml")).toBe("cannot open ~\\notes.db and ~/.config/diario.toml");
+    expect(scrub("division by zero in package foo@1.2.3 at 10:42")).toBe("division by zero in package foo@1.2.3 at 10:42");
+  });
+});
+
+describe("errors on the app's dashboard: stats, plans, retention, deletion (src/dashboard.ts)", () => {
+  it("stats: the kinds of error seen in the period with their counts, the latest first; never part of detections", async () => {
+    const w = await world();
+    await w.gz(oneError());
+    const other = { event_id: "a".repeat(32), platform: "python", exception: { values: [{ type: "ValueError", value: "bad date", mechanism: { type: "generic", handled: true }, stacktrace: { frames: [{ function: "parse_date", filename: "diario/dates.py", lineno: 9, in_app: true }] } }] } };
+    for (const [i, id] of ["a", "b", "c"].entries()) {
+      await w.send(oneError({ ...other, event_id: id.repeat(32) }, { event_id: id.repeat(32) }), sdkHeaders(w.p.token), { now: new Date(NOW.getTime() + (i + 1) * 60_000) });
+    }
+    const st = await stats(w.sql.api, await w.project(), "7d", new Date(NOW.getTime() + 600_000));
+    expect(st.totals.errors).toBe(4);
+    expect(st.totals.detections ?? 0).toBe(0);
+    expect(st.totals.sessions ?? 0).toBe(0);
+    expect(st.breakdowns.error_type).toEqual([{ key: "ValueError", count: 3 }, { key: "RuntimeError", count: 1 }]);
+    expect(st.errors!.map((e) => [e.type, e.place, e.count, e.handled, e.first, e.last])).toEqual([
+      ["ValueError", "parse_date (diario/dates.py)", 3, true, new Date(NOW.getTime() + 60_000).toISOString(), new Date(NOW.getTime() + 180_000).toISOString()],
+      ["RuntimeError", "summarize (diario/ai/summarize.py)", 1, false, NOW.toISOString(), NOW.toISOString()],
+    ]);
+    expect(st.errors![1]!.stack).toHaveLength(3);
+    expect(st.recent).toEqual([]);
+    // a kind last seen before the period is not listed in it
+    const later = await stats(w.sql.api, await w.project(), "24h", new Date(NOW.getTime() + 3 * 86_400_000));
+    expect(later.errors).toEqual([]);
+    expect(later.totals.errors ?? 0).toBe(0);
+  });
+
+  it("Free (no `problems` entitlement) keeps how many errors there were; which, where and their stacks are left out", async () => {
+    const w = await world();
+    await w.gz(oneError());
+    const st = await stats(w.sql.api, await w.project(), "7d", NOW);
+    const free = stripProblems(st, problemsLock("https://genclass.dev/account/billing"));
+    expect(free.totals.errors).toBe(1);
+    expect(free.errors).toEqual([]);
+    expect(free.breakdowns.error_issue).toBeUndefined();
+    expect(free.breakdowns.error_type).toBeUndefined();
+    expect(JSON.stringify(free)).not.toContain("summarize");
+  });
+
+  it("an app keeps its latest ERROR_KINDS kinds of error; a kind not seen for 90 days is deleted by the daily sweep", async () => {
+    const w = await world();
+    for (let i = 0; i < ERROR_KINDS + 5; i++) {
+      const id = i.toString(16).padStart(32, "0");
+      const ev = { event_id: id, exception: { values: [{ type: `Error${i}`, value: "x" }] } };
+      expect((await w.send(oneError(ev, { event_id: id }), sdkHeaders(w.p.token), { now: new Date(NOW.getTime() + i * 1000) })).status).toBe(200);
+    }
+    const kept = w.errors().map((r) => String(r.type));
+    expect(kept).toHaveLength(ERROR_KINDS);
+    expect(kept).not.toContain("Error0");
+    expect(kept).toContain(`Error${ERROR_KINDS + 4}`);
+    // every one is still counted
+    expect(w.counters()["errors|"]).toBe(ERROR_KINDS + 5);
+
+    await retention(w.sql.api, new Date(NOW.getTime() + 89 * 86_400_000));
+    expect(w.errors()).toHaveLength(ERROR_KINDS);
+    await retention(w.sql.api, new Date(NOW.getTime() + 91 * 86_400_000));
+    expect(w.errors()).toEqual([]);
+  });
+
+  it("a database without migration 0026 (no `errors` table): batches, stats, the sweep and an envelope's answer all still work", async () => {
+    const w = await world();
+    w.sql.db.exec("DROP TABLE errors");
+    // an ordinary batch is counted as before
+    const batch = JSON.stringify({ schema: "genclass-telemetry/1", sid: "page-load-000001", sent: 1, runtime: "0.3.0", model: null, token: w.p.token, events: [{ t: "session", seq: 0, host: "shop.example", route: "/" }] });
+    expect((await w.send(batch, { "content-type": "text/plain" }, { path: "/v1/events" })).status).toBe(202);
+    const st = await stats(w.sql.api, await w.project(), "7d", NOW);
+    expect(st.totals.sessions).toBe(1);
+    expect(st.errors).toEqual([]);
+    await expect(retention(w.sql.api, NOW)).resolves.toBeUndefined();
+    // the SDK is told the error was not kept, so it is not silently lost as "sent"
+    const res = await w.gz(oneError());
+    expect([res.status, res.headers.get("retry-after")]).toEqual([503, "60"]);
+  });
+
+  it("deleting an app, or its account, deletes the errors it reported", async () => {
+    const sql = d1();
+    const env: Env = { BUCKET: { async put() {} }, DB: sql.api };
+    const { cookie } = await signedIn(env);
+    const a = await createApp(env, cookie, "Diario");
+    const b = await createApp(env, cookie, "Other");
+    for (const [app, id] of [[a, "1"], [b, "2"]] as const) {
+      const r = new Request("https://genclass.dev/api/1/envelope/", { method: "POST", body: oneError(pythonEvent({ event_id: id.repeat(32) }), { event_id: id.repeat(32) }), headers: sdkHeaders(app.token) });
+      expect((await handle(r, env, { now: () => NOW })).status).toBe(200);
+    }
+    const tokens = () => sql.rows("SELECT token FROM errors ORDER BY token").map((r) => r.token);
+    expect(tokens()).toEqual([a.token, b.token].sort());
+    expect((await call(env, "DELETE", `/api/account/projects/${a.id}`, { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(tokens()).toEqual([b.token]);
+    expect((await call(env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(sql.rows("SELECT id FROM accounts")).toEqual([]);
+    expect(tokens()).toEqual([]);
+  });
+});
+
+describe("dashboard page: errors from an app with no web page", () => {
+  /** The dashboard for `st` in happy-dom with its own script run (as test/pages.test.ts renders it). */
+  async function render(st: Stats, opts: DashboardOptions = {}) {
+    const html = dashboardPage("NONCE", { name: st.name, token: st.token, created: st.created, lastEvent: st.lastEvent }, opts);
+    const inBody = /<body[^>]*>([\s\S]*)<\/body>/.exec(html)![1]!;
+    const script = /<script nonce="NONCE">([\s\S]*?)<\/script>/.exec(inBody)![1]!;
+    const win = new Window({ url: "https://genclass.dev/dashboard/sample" });
+    const doc = win.document;
+    doc.body.innerHTML = inBody.replace(/<script nonce="NONCE">[\s\S]*?<\/script>/, "");
+    const fetch = async (u: string) => (u === "/api/account/glance" ? { ok: false, status: 401, json: async () => ({ ok: false }) } : { ok: true, status: 200, json: async () => st });
+    const run = new Function("window", "document", "location", "localStorage", "fetch", "setInterval", "navigator", "IntersectionObserver", script);
+    run(win, doc, win.location, win.localStorage, fetch, () => 0, win.navigator, class { observe() {} });
+    win.dispatchEvent(new win.Event("pageshow"));
+    await new Promise((r) => setTimeout(r, 20));
+    const text = (sel: string) => (doc.querySelector(sel)?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const hidden = (id: string) => doc.getElementById(id)!.classList.contains("hidden");
+    return { doc, text, hidden, html, close: () => win.happyDOM.close() };
+  }
+
+  async function reported(): Promise<Stats> {
+    const w = await world();
+    await w.gz(oneError());
+    return stats(w.sql.api, await w.project(), "7d", NOW);
+  }
+
+  it("each kind of error is a card: its type, how many, the message, the place and the stack with the frame that raised first", async () => {
+    const st = await reported();
+    const p = await render(st);
+    expect(p.hidden("errors-s")).toBe(false);
+    expect(p.text("#errorsn")).toBe("1 error in the last 7 days");
+    expect(p.doc.querySelectorAll("#errors article")).toHaveLength(1);
+    expect(p.text("#errors h3")).toBe("RuntimeErrorNot caught");
+    expect(p.text("#errors .n")).toBe("1");
+    expect(p.text("#errors article > p")).toBe("could not summarize ~/Notes/taxes.md for <email> via <url>");
+    expect(p.text("#errors .where code")).toBe("summarize (diario/ai/summarize.py)");
+    expect(p.text("#errors p.mono")).toBe("python, release diario@0.3.1, production");
+    expect((p.doc.querySelector("#errors pre")!.textContent ?? "").split("\n")).toEqual([
+      "summarize  diario/ai/summarize.py:17",
+      "on_click  diario/ui/bubble.py:41",
+      "exec  PySide6/QtCore.py:12  (library)",
+    ]);
+    expect(p.hidden("errors0")).toBe(true);
+    // an app with errors is not called healthy, and the overview does not say nothing broke
+    expect(p.text("#verdictt")).toBe("Needs attention");
+    expect(p.text("#verdicts")).toBe("1 error in the last 7 days");
+    expect(p.text("#advn")).toBe("Needs attention");
+    expect(p.text("#advisor")).toBe("1 error in the last 7 days, listed under Errors.");
+    // errors are never counted as problems
+    expect(p.text("#c-trend")).toBe("0");
+    p.close();
+  });
+
+  it("Free sees how many errors there were and which plan lists them; an app with none has no Errors section and is still Healthy", async () => {
+    const st = await reported();
+    const free = await render(stripProblems(st, problemsLock("https://genclass.dev/account/billing")));
+    expect(free.hidden("errors-s")).toBe(false);
+    expect(free.text("#errorsn")).toBe("1 error in the last 7 days");
+    expect(free.doc.querySelectorAll("#errors article")).toHaveLength(0);
+    expect(free.hidden("errors0")).toBe(false);
+    expect(free.text("#errors0")).toMatch(/^Each error's message, place and stack trace come with \w+\.$/);
+    free.close();
+
+    const none = await render({ ...st, totals: { ...st.totals, errors: 0 }, errors: [] });
+    expect(none.hidden("errors-s")).toBe(true);
+    expect(none.text("#verdictt")).toBe("Healthy");
+    expect(none.text("#advisor")).toBe("Nothing broke in the last 7 days.");
+    none.close();
+  });
+
+  it("the DSN: Settings shows it with the project key where Sentry's public key goes, on this collector's own origin; the first screen points there", async () => {
+    const st = await reported();
+    const p = await render({ ...st, lastEvent: null });
+    expect(p.text("#sdsn")).toBe(`https://${st.token}@genclass.dev/1`);
+    expect(p.doc.querySelector('[data-target="sdsn"]')!.getAttribute("data-copy")).toBe(`https://${st.token}@genclass.dev/1`);
+    expect(p.text("#nodata .fine")).toContain("Give its Sentry SDK this project's DSN");
+    expect(p.doc.querySelector('#nodata .fine a[data-goto="keys"]')).not.toBeNull();
+    p.close();
+    // a self-hosted collector names itself
+    const own = dashboardPage("n", { name: "a", token: st.token, created: "", lastEvent: null }, { endpoint: "http://localhost:8787/v1/events" });
+    expect(own).toContain(`<code id="sdsn">http://${st.token}@localhost:8787/1</code>`);
+  });
+});

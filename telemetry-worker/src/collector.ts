@@ -10,6 +10,11 @@
 // Routes: POST /v1/events (application/json or text/plain, so navigator.sendBeacon needs no CORS preflight),
 // OPTIONS /v1/events (CORS preflight), GET /v1/health.
 //
+// Errors from apps with no web page (src/sentry.ts): POST /api/<number>/envelope/ and /api/<number>/store/ take what a
+// Sentry SDK sends when its DSN names an app's project key (https://<key>@genclass.dev/1). Only its errors and
+// messages are read, cut down to their type, message, place and stack frames, and counted for that app's dashboard
+// (D1). Nothing else of the envelope is read, nothing of it reaches R2, and a key that is no app's is refused.
+//
 // Per-app tokens and dashboards (src/dashboard.ts, src/pages.ts; also routed on genclass.dev/{api/*,start*,dashboard*}):
 // POST /api/projects, GET /api/projects/<secret>, POST and GET /start, GET /start/<secret>, GET /start/open-source (no account; no token to paste, init makes one unless the quiet choice is ticked), GET
 // /dashboard/<secret>. A batch with a known top-level `token` is also aggregated into D1 for that app's dashboard;
@@ -60,6 +65,7 @@ import { routeGithub } from "./github/http.js";
 import { routeCli } from "./cli.js";
 import { json, readCapped } from "./http.js";
 import { afterBatch } from "./paid.js";
+import { errorEvent, eventId, inflate, parseEnvelope, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
 import { applyLock, linkSession, linkUnlocked, lockKind, lockedJson, readBody, readLock, routeLink, startPasskeyOptions, unlockPage } from "./link-lock.js";
@@ -256,6 +262,13 @@ export async function handle(request: Request, env: Env, opts: HandleOptions = {
     opts.waitUntil?.(res.catch(() => undefined));
     return res;
   }
+  // what a Sentry SDK sends, for an app with no web page (src/sentry.ts): /api/<number>/envelope and /store
+  const sentry = SENTRY_PATH.exec(path);
+  if (sentry) {
+    const res = sentryIngest(request, url, sentry[1] === "store", env, opts);
+    opts.waitUntil?.(res.catch(() => undefined));
+    return res;
+  }
   // the site's Contact sales form (src/sales.ts): /api/sales
   const sales = await routeSales(request, path, env, opts);
   if (sales) return sales;
@@ -375,6 +388,59 @@ async function ingest(request: Request, env: Env, opts: HandleOptions): Promise<
     else await task;
   }
   return reply(202, { ok: true, accepted: batch.events.length }, observe ? { [OBSERVE_HEADER]: OBSERVE_REASON } : undefined);
+}
+
+/**
+ * POST /api/<number>/envelope/ (and the older /api/<number>/store/): what a Sentry SDK sends, for an app with no web
+ * page for the runtime to run in (src/sentry.ts). The DSN's key must be an app's project key. The envelope's errors
+ * and messages are cut down to errorRow's fields and counted for that app's dashboard; nothing else of it is read,
+ * and nothing is written to R2. Answers what an SDK expects: 200 with the event's id, 429 with Retry-After.
+ */
+async function sentryIngest(request: Request, url: URL, store: boolean, env: Env, opts: HandleOptions): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: { ...CORS, "access-control-allow-headers": "content-type, content-encoding, x-sentry-auth" } });
+  }
+  if (request.method !== "POST") return reply(405, { ok: false, error: "method not allowed" });
+  const slow = (): Response => reply(429, { ok: false, error: "too many events; slow down" }, { "retry-after": "60" });
+  // the same ceiling per client address as batches (the address is the counter's key only, never stored)
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  if (!(await allowed(env.LIMIT, ip))) return slow();
+  const db = env.DB;
+  if (!db) return reply(503, { ok: false, error: "dashboards unavailable" });
+  const now = (opts.now ?? (() => new Date()))();
+  // the app a key belongs to (an app's extra key counts as that app's own, as for batches); none: nothing is kept
+  const appOf = async (key: string | null): Promise<string | null> => (key ? canonicalToken(db, key, now.getTime()).catch(() => null) : null);
+  const refused = (): Response => reply(403, { ok: false, error: "the DSN's key is not a GenClass project key (gc_...)" });
+  // an SDK names its key on the request itself (the header, or the query): that one is checked before the body is read
+  const named = sentryKey(request, url, {});
+  let token = await appOf(named);
+  if (named && !token) return refused();
+
+  const raw = await readCapped(request, SENTRY_MAX_BODY);
+  if (raw === null) return reply(413, { ok: false, error: `body over ${SENTRY_MAX_BODY} bytes` });
+  const body = await inflate(raw, request.headers.get("content-encoding"), SENTRY_MAX_DECODED);
+  if (body === "too large") return reply(413, { ok: false, error: `body over ${SENTRY_MAX_DECODED} bytes once decoded` });
+  if (body === "unsupported") return reply(415, { ok: false, error: "content-encoding must be gzip, deflate or br" });
+  if (body === "invalid") return reply(400, { ok: false, error: "the body is not what its content-encoding says" });
+  const envelope = store ? storeEnvelope(body) : parseEnvelope(body);
+  if (!envelope) return reply(400, { ok: false, error: store ? "invalid JSON" : "not a Sentry envelope" });
+  // else the envelope's own header may carry the DSN
+  token ??= await appOf(sentryKey(request, url, envelope.header));
+  if (!token) return refused();
+
+  const events = envelope.events.map((p, i) => errorEvent(p, i)).filter((e): e is Record<string, unknown> => e !== null);
+  // the SDK's own id for its event: its answer, and what tells a repeated send apart (the page-load id of a batch)
+  const id = eventId(envelope) ?? (opts.uuid ?? (() => crypto.randomUUID()))().replace(/-/g, "");
+  if (events.length) {
+    // per app and client address: an app stuck in an error loop is told to back off (the SDK reads Retry-After)
+    if (!(await allowed(env.SESSION_LIMIT, `err:${(await sha256Hex(`${token}:${ip}`)).slice(0, 32)}`))) return slow();
+    try {
+      await aggregate(db, token, { sid: id, runtime: "sentry", model: null, events }, now);
+    } catch {
+      return reply(503, { ok: false, error: "storage unavailable" }, { "retry-after": "60" });
+    }
+  }
+  return reply(200, { id });
 }
 
 // ------------------------------------------------------------------------------------------ tokens and dashboards
