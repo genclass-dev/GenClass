@@ -37,9 +37,10 @@
 // - Errors from an app with no web page (`error` events, src/sentry.ts: what its Sentry SDK sent, cut down there): a
 //   fact the app reported, never a model finding, so never in detections. Their own counters (errors, error_type,
 //   error_issue: type TAB place) and, per kind of error (its type and place), one row with the latest one's message
-//   and stack (`errors`, migration 0026; at most ERROR_KINDS per app).
+//   and stack (`errors`, migration 0026; at most ERROR_KINDS per app). Read only from the Sentry route's batches
+//   (AggBatch.errors), never from one posted to /v1/events.
 // - Retention (daily cron): daily counters and recent rows 90 days, hourly counters 48 hours, summary state 2 days,
-//   visits 90 days (on every plan); a kind of error 90 days after it was last seen.
+//   visits 90 days (on every plan); a kind of error 90 days after it was last seen, on every plan.
 
 import { applyDemo, demoData } from "./demo.js";
 import { json, readCapped } from "./http.js";
@@ -237,6 +238,12 @@ export interface AggBatch {
   events: Ev[];
   /** The collector's coarse country for this request (request.cf.country), counted once per visit. */
   country?: string | null;
+  /**
+   * The batch is what the Sentry route made of an SDK's envelope (collector.ts sentryIngest): only then are its
+   * `error` events read. In a batch a client posted to /v1/events they are passed over like any event the
+   * dashboard does not know, so that route does what it did before and nothing a client wrote reaches `errors`.
+   */
+  errors?: boolean;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? [...v.trim()].slice(0, KEY_MAX).join("") : undefined);
@@ -702,7 +709,7 @@ export function summarize(batch: AggBatch): {
         break;
       case "error": {
         // an app with no web page, through its Sentry SDK (src/sentry.ts): its own metrics, never a detection
-        const r = errorRow(e);
+        const r = batch.errors === true ? errorRow(e) : null;
         if (!r) break;
         const kind = `${r.type}\t${r.place}`;
         c.add("errors");
@@ -1641,11 +1648,10 @@ export async function retention(db: D1Like, now: Date, longer?: { tokens: string
     stmts.push(db.prepare("DELETE FROM daily WHERE day < ?").bind(dayKey(far)), db.prepare("DELETE FROM recent WHERE t < ?").bind(far.toISOString()));
   }
   await db.batch(stmts);
-  // kinds of error not seen since then, kept as long as the recent rows; on their own, so that a database without
-  // migration 0026 (no such table) still has the sweep above
-  await db.prepare(`DELETE FROM errors WHERE last_seen < ?${keep}`).bind(cutoff.toISOString(), ...p).run().catch(() => undefined);
-  if (longer) {
-    const far = new Date(now.getTime() - Math.max(longer.days, RETENTION_DAYS) * 86_400_000);
-    await db.prepare("DELETE FROM errors WHERE last_seen < ?").bind(far.toISOString()).run().catch(() => undefined);
-  }
+  // kinds of error not seen for RETENTION_DAYS, on every plan (they hold text an app wrote: a plan's longer history
+  // is for the counters), and those of an app that is gone (a key stays known to other isolates for a few minutes
+  // after its app is deleted, dashboard.ts canonicalToken). On their own, so that a database without migration 0026
+  // (no such table) still has the sweep above.
+  await db.prepare("DELETE FROM errors WHERE last_seen < ?").bind(cutoff.toISOString()).run().catch(() => undefined);
+  await db.prepare("DELETE FROM errors WHERE token NOT IN (SELECT token FROM projects)").run().catch(() => undefined);
 }

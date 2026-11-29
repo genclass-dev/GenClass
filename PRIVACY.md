@@ -103,21 +103,25 @@ instead point the Sentry SDK in that app at GenClass, by giving it an address th
 Nothing is sent this way unless the developer set that up. The SDK is Sentry's software, not ours, and it decides
 what it sends. Of what arrives, we keep only this:
 
-- **For each error or logged message:** its type (for example `ValueError`), its message (at most 200 characters;
-  we replace web addresses, e-mail addresses and the user name in a home folder's path, but the rest is kept as the
-  app wrote it, so a message can still hold a name or another value the app put into it), the function and file where
-  it happened, up to 30 lines of its stack (function, file and line number), its level, whether the app caught it, and
-  the names of the platform, the SDK, and the app's release and environment.
-- **We do not keep**, even when the SDK sends them: the values of the app's variables, lines of its source code, full
-  file paths, the trail of earlier actions ("breadcrumbs"), anything about the person using the app (IDs, e-mail,
-  IP address), request data (addresses, headers, cookies, bodies), tags and extra data, the computer's name, device
-  and system details, the list of installed packages, performance traces, recordings, attachments and screenshots.
-  These are dropped before anything is stored.
+- **For each error or logged message:** its type (for example `ValueError`), its message (at most 200 characters),
+  the function and file where it happened, up to 30 lines of its stack (function, file and line number), its level,
+  whether the app caught it, and the names of the platform, the SDK, and the app's release and environment.
+- **What we take out of that text, where we recognise it:** web addresses, the part of an address after a `?`, what a
+  setting with a name like "token" or "password" is set to, e-mail addresses, and the user name in a home folder's
+  path. Of a file we keep its last few folders, without the home folder's, the drive's or the volume's name. This is
+  a best effort, not a guarantee: the rest of a message is kept as the app wrote it, so it can still hold a name or
+  another value the app put into it.
+- **We do not keep**, even when the SDK sends them: the values of the app's variables, lines of its source code, the
+  stack's full file paths, the trail of earlier actions ("breadcrumbs"), anything about the person using the app
+  (IDs, e-mail, IP address), request data (addresses, headers, cookies, bodies), tags and extra data, the computer's
+  name, device and system details, the list of installed packages, performance traces, recordings, attachments and
+  screenshots. These are dropped before anything is stored.
 
 We keep one record per kind of error (its type and place) with the latest message and stack, and counts per day. We
-show them only on that app's dashboard. We delete a record 90 days after that kind of error was last seen, and all of
-an app's records when the app or its account is deleted. We do not use them to train or evaluate the model, and we do
-not send them to anyone else. We do not store the address the error was sent from.
+show them only on that app's dashboard. We delete a record 90 days after that kind of error was last seen, on every
+plan, and all of an app's records when the app or its account is deleted (an error that arrives in the minutes after
+that is deleted within a day). We do not use them to train or evaluate the model, and we do not send them to anyone
+else. We do not store the address the error was sent from.
 
 To stop: remove the address from the app's Sentry setup. A developer who sets this up is responsible for telling the
 app's users, as with any error reporting.

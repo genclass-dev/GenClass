@@ -6,9 +6,10 @@
   changes in the runtime, which still needs a web page). A desktop app, a server or a script gives the Sentry SDK it
   already uses the project's DSN, `https://<project key>@genclass.dev/1` (on the dashboard under Project Settings, API
   keys), and its errors and logged messages are listed under Errors: per kind of error its type, how many, the latest
-  message, the place and the stack. Of what the SDK sends, only that is kept: no local variables, source lines, full
-  paths, breadcrumbs, user or request data, traces, replays or attachments. The list comes with Pro, like every list
-  of problems; Free sees how many there were. What is kept and for how long is in
+  message, the place and the stack. Of what the SDK sends, only that is kept: no local variables, source lines, the
+  stack's full paths, breadcrumbs, user or request data, traces, replays or attachments; addresses, e-mail addresses
+  and home folders' names are taken out of the text that is kept, on a best effort. The list comes with Pro, like
+  every list of problems; Free sees how many there were. What is kept and for how long (90 days) is in
   [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) ("Errors from apps with no web page")
   and `telemetry-worker/README.md`.
 

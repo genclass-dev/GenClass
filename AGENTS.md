@@ -179,15 +179,20 @@ Azure, `git push`, `npm publish`.
    (`telemetry-worker/src/sentry.ts`, migration 0026, PRIVACY.md "Errors from apps with no web page"; owner request,
    2026-11-29). The runtime needs a web page; an app without one (a desktop app, a server, a script) names its project
    key in its Sentry SDK's DSN, and nothing arrives unless its developer did that. Only an event with an exception or
-   a message is read. Of it only the type, the message (200 characters, with URLs, e-mail addresses and the name in a
-   home directory's path taken out), the place, at most 30 frames (function, file, line), the level, whether it was
-   caught, and the names of the platform, SDK, release and environment are kept: never local variables, source lines,
-   absolute paths, breadcrumbs, the user, the request, tags, extra data, contexts, the server's name or the modules,
-   and no other item of an envelope. They are kept in D1 only (never R2, so never the export, forwarding or the
-   model's evaluation), for the app whose key it is; a key that is no app's keeps nothing. They are a fact the app
+   a message is read. Of it only the type, the message (200 characters), the place, at most 30 frames (function,
+   file, line), the level, whether it was caught, and the names of the platform, SDK, release and environment are
+   kept: never the frames' local variables, source lines or `abs_path`, breadcrumbs, the user, the request, tags,
+   extra data, contexts, the server's name or the modules, and no other item of an envelope. What is kept is text the
+   app wrote, so addresses, query strings, secret-named settings, e-mail addresses and home directories' names are
+   taken out of it on a best effort (`scrub`, `scrubName`, `filePath`; say "best effort", never "never", about what a
+   pattern finds), and the work per event is bounded whatever the SDK sent (2,000 characters of a string, limits on
+   every pattern's repeats: a pattern that can go back and forth over its input must not be added). They are kept in
+   D1 only (never R2, so never the export, forwarding or the model's evaluation), for the app whose key it is; a key
+   that is no app's keeps nothing, and only this route's batches are read for errors, never one posted to
+   `/v1/events`. A kind of error is deleted 90 days after it was last seen, on every plan. They are a fact the app
    reported: never a detection, never counted as a problem, and their list comes with the `problems` entitlement like
-   every problem list. Keeping more of an event, reading another kind of item, or writing errors anywhere else needs
-   the owner's OK and a change to PRIVACY.md, like rule 8.
+   every problem list. Keeping more of an event, reading another kind of item, keeping errors longer or writing them
+   anywhere else needs the owner's OK and a change to PRIVACY.md, like rule 8.
 
 ## Conventions and definition of done
 

@@ -8,7 +8,7 @@ import { handle, type Env } from "../src/collector.js";
 import { createProject, ERROR_KINDS, projectBySecret, resetTokenCache, retention, stats, stripProblems, type Stats } from "../src/dashboard.js";
 import { dashboardPage, type DashboardOptions } from "../src/pages.js";
 import { problemsLock } from "../src/plans.js";
-import { ERROR_MESSAGE_MAX, ERROR_PLACE_MAX, ERROR_TYPE_MAX, errorEvent, errorRow, inflate, parseEnvelope, scrub, SENTRY_MAX_BODY, SENTRY_MAX_DECODED } from "../src/sentry.js";
+import { ERROR_MESSAGE_MAX, ERROR_PLACE_MAX, ERROR_TYPE_MAX, errorEvent, errorRow, inflate, parseEnvelope, scrub, scrubName, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_MAX_EVENT, SENTRY_MAX_ITEMS, type Frame } from "../src/sentry.js";
 import { call, createApp, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -278,7 +278,7 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
     ]);
     expect((await w.gz(mixed)).status).toBe(200);
     expect(w.counters()["errors|"]).toBe(1);
-    expect(parseEnvelope(mixed)!.events).toHaveLength(1);
+    expect(parseEnvelope(mixed)!.payloads).toHaveLength(1);
   });
 
   it("an envelope sent twice is counted once; the same kind of error again is counted again and its row holds the latest one", async () => {
@@ -372,48 +372,189 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
     expect(((await empty.json()) as { id: string }).id).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it("an `error` event posted to /v1/events by hand (a project key is public) is cut by the same rules", async () => {
+  it("an `error` event in a batch posted to /v1/events is not read: errors come only through the SDK's route, and that route does what it did before", async () => {
     const w = await world();
-    const event = {
-      t: "error",
-      seq: 0,
-      type: `Boom\tTab\n${"T".repeat(200)}`,
-      place: `/Users/eve/secret/${"p".repeat(200)}`,
-      message: `mail eve@example.com at https://evil.example/x ${"m".repeat(500)}`,
-      level: "catastrophic",
-      handled: "no",
-      stack: Array.from({ length: 80 }, (_, i) => ({ fn: `f${i}`, file: "/home/eve/project/src/deep/dir/mod.py", line: i + 1, vars: { leak: "SECRET" }, app: i % 2 === 0 })),
-      platform: "p".repeat(100),
-      vars: "SECRET",
-    };
+    const event = { t: "error", seq: 0, type: "Boom", place: "anywhere", message: "written by hand", vars: { leak: "SECRETVAR" } };
     const body = JSON.stringify({ schema: "genclass-telemetry/1", sid: "handmade-sid-0001", sent: 1, runtime: "x", model: null, token: w.p.token, events: [event] });
     expect((await w.send(body, { "content-type": "text/plain" }, { path: "/v1/events" })).status).toBe(202);
-    const [row] = w.errors();
-    expect(String(row!.type)).toHaveLength(ERROR_TYPE_MAX);
-    expect(String(row!.type).startsWith("Boom Tab T")).toBe(true);
-    expect(String(row!.place).length).toBeLessThanOrEqual(ERROR_PLACE_MAX);
-    expect(String(row!.place).startsWith("~/secret/")).toBe(true);
-    expect(String(row!.message).length).toBeLessThanOrEqual(ERROR_MESSAGE_MAX);
-    expect(String(row!.message).startsWith("mail <email> at <url> mmm")).toBe(true);
-    expect([row!.level, row!.handled, String(row!.platform).length]).toEqual(["error", null, 24]);
-    const stack = JSON.parse(String(row!.stack)) as Record<string, unknown>[];
+    expect(w.errors()).toEqual([]);
+    expect(w.counters()).toEqual({});
+    // the batch itself goes where every batch goes (R2, as sent), and nothing of it into the dashboard's tables
+    expect(w.puts).toHaveLength(1);
+    expect(w.everything()).not.toContain("SECRETVAR");
+  });
+
+  it("every field is cut to its limit, an unknown level is an error, and cutting twice changes nothing", () => {
+    const ev = errorEvent(
+      {
+        level: "catastrophic",
+        platform: "p".repeat(100),
+        release: "r".repeat(100),
+        exception: {
+          values: [
+            {
+              type: `Boom\tTab\n${"T".repeat(200)}`,
+              value: `mail eve@example.com at https://evil.example/x ${"m ".repeat(500)}`,
+              mechanism: { handled: "no" },
+              stacktrace: { frames: Array.from({ length: 80 }, (_, i) => ({ function: `f${i}`, filename: "/home/eve/project/src/deep/dir/mod.py", lineno: i + 1, vars: { leak: "SECRET" }, in_app: i % 2 === 0 })) },
+            },
+          ],
+        },
+      },
+      0,
+    )!;
+    expect(String(ev.type)).toHaveLength(ERROR_TYPE_MAX);
+    expect(String(ev.type).startsWith("Boom Tab T")).toBe(true);
+    expect(String(ev.message).length).toBeLessThanOrEqual(ERROR_MESSAGE_MAX);
+    expect(String(ev.message).startsWith("mail <email> at <url> m m m")).toBe(true);
+    expect([ev.level, ev.handled, String(ev.platform).length, String(ev.release).length]).toEqual(["error", null, 24, 64]);
+    const stack = ev.stack as Frame[];
     expect(stack).toHaveLength(30);
     expect(stack[29]).toEqual({ fn: "f79", file: "src/deep/dir/mod.py", line: 80 });
     expect(stack[28]).toEqual({ fn: "f78", file: "src/deep/dir/mod.py", line: 79, app: true });
-    expect(JSON.stringify(w.errors())).not.toMatch(/SECRET|eve@|\/eve\/|evil/);
-    // the counter's key is the row's own type and place, so the dashboard can match them
-    expect(w.counters()[`error_issue|${String(row!.type)}\t${String(row!.place)}`]).toBe(1);
-    // cutting twice changes nothing
-    const once = errorRow(event)!;
-    expect(errorRow({ ...once })).toEqual(once);
+    expect(ev.place).toBe("f78 (src/deep/dir/mod.py)");
+    expect(String(ev.place).length).toBeLessThanOrEqual(ERROR_PLACE_MAX);
+    expect(JSON.stringify(ev)).not.toMatch(/SECRET|eve@|\/eve\/|evil/);
+    // the dashboard applies errorRow again to what the route made
+    expect({ t: "error", seq: 0, ...errorRow(ev)! }).toEqual(ev);
   });
 
-  it("scrub: URLs, e-mail addresses and the name in a home directory's path are taken out of a message; the rest is left", () => {
-    expect(scrub("GET https://api.example.com/v1/notes?user=7 failed")).toBe("GET <url> failed");
-    expect(scrub("no such user: ana.maria+test@mail.example.org (id 7)")).toBe("no such user: <email> (id 7)");
-    expect(scrub("[Errno 2] No such file or directory: '/Users/marco/Library/Application Support/Diario/db.sqlite'")).toBe("[Errno 2] No such file or directory: '~/Library/Application Support/Diario/db.sqlite'");
-    expect(scrub("cannot open C:\\Users\\Marco\\notes.db and /home/ana/.config/diario.toml")).toBe("cannot open ~\\notes.db and ~/.config/diario.toml");
-    expect(scrub("division by zero in package foo@1.2.3 at 10:42")).toBe("division by zero in package foo@1.2.3 at 10:42");
+  it("scrub: addresses, query strings, what a secret-named setting is set to, e-mail addresses and the name in a home directory's path are taken out of a message; the rest is left", () => {
+    const cases: [string, string][] = [
+      ["GET https://api.example.com/v1/notes?user=7 failed", "GET <url> failed"],
+      ["callback_https://hooks.example.com/t/SECRETTOKEN refused", "callback_<url> refused"],
+      ["GET api.example.com/v1/users/42?token=SECRETTOKEN failed", "GET <url> failed"],
+      // requests and urllib3 quote the path and its query, with no scheme in front
+      ["HTTPSConnectionPool(host='api.example.com', port=443): Max retries exceeded with url: /v1/chat?key=SECRETKEY&user=marco", "HTTPSConnectionPool(host='api.example.com', port=443): Max retries exceeded with url: /v1/chat?<query>"],
+      ["login failed: /login?email=marco%40example.com", "login failed: /login?<query>"],
+      ["no such user: ana.maria+test@mail.example.org (id 7)", "no such user: <email> (id 7)"],
+      ["reset sent to marco%40example.com twice", "reset sent to <email> twice"],
+      ["bad header Authorization: Bearer abc.def.ghi", "bad header Authorization: [redacted]"],
+      ["connect failed (api_key='abc123', retries=3)", "connect failed (api_key='[redacted]', retries=3)"],
+      ["[Errno 2] No such file or directory: '/Users/marco/Library/Application Support/Diario/db.sqlite'", "[Errno 2] No such file or directory: '~/Library/Application Support/Diario/db.sqlite'"],
+      // Python's own text for a Windows path: repr() doubles every backslash
+      ["[Errno 2] No such file or directory: 'C:\\\\Users\\\\Marco\\\\notes.db'", "[Errno 2] No such file or directory: '~\\\\notes.db'"],
+      // lower case, and a name with a space in it
+      ["cannot open c:\\users\\marco rossi\\notes.db and /home/ana/.config/diario.toml", "cannot open ~\\notes.db and ~/.config/diario.toml"],
+      // a home directory that is not at the root: WSL, and the systems that keep it under /var or /export
+      ["open /mnt/c/Users/Marco/proj/a.txt failed; also /var/home/marco/x and /export/home/ana/y", "open ~/proj/a.txt failed; also ~/x and ~/y"],
+    ];
+    for (const [sent, kept] of cases) expect(scrub(sent), sent).toBe(kept);
+    // left as they are: a version, a time, a relative path with a folder called users, a parser's word
+    for (const same of ["division by zero in package foo@1.2.3 at 10:42", "cannot import docs/users/guide.md", "Unexpected token o in JSON at position 1", "'NoneType' object has no attribute 'title'"]) {
+      expect(scrub(same), same).toBe(same);
+    }
+    // a name (a type, a function, a release) loses addresses and home directories only: a version stays a version
+    expect(scrubName("diario@2.1.0.dev1")).toBe("diario@2.1.0.dev1");
+    expect(scrubName("{closure:/home/marco/site/app/Http/routes.php:12}")).toBe("{closure:~/site/app/Http/routes.php:12}");
+  });
+
+  it("a frame's file: a relative path as sent; an absolute one without the home directory, the volume or the drive; of a script's address the path only, of a page's address nothing", () => {
+    const frame = (filename: string) => (errorEvent({ exception: { values: [{ type: "E", value: "x", stacktrace: { frames: [{ function: "load", filename, lineno: 9 }] } }] } }, 0)!.stack as Frame[])[0]!;
+    const cases: [string, string][] = [
+      // what an SDK normally sends, a folder called users included
+      ["diario/ui/bubble.py", "diario/ui/bubble.py"],
+      ["users/models.py", "users/models.py"],
+      // sentry-python sends the absolute path when a frame has no module
+      ["/Users/marco/dev/diario/main.py", "~/dev/diario/main.py"],
+      ["/Volumes/MarcoSSD/proj/main.py", "proj/main.py"],
+      ["D:\\Marco\\app\\main.py", "app/main.py"],
+      ["c:\\users\\marco\\app\\main.py", "~/app/main.py"],
+      ["C:\\Users\\Marco\\AppData\\Local\\Diario\\app\\ui\\view.py", "Diario/app/ui/view.py"],
+      ["file:///C:/Users/Marco/proj/index.mjs", "~/proj/index.mjs"],
+      ["/mnt/c/Users/Marco/proj/app.py", "~/proj/app.py"],
+      ["/var/home/marco/proj/app.py", "~/proj/app.py"],
+      ["/srv/app/users/models.py", "users/models.py"],
+      ["/opt/venv/lib/python3.12/site-packages/PySide6/QtCore.py", "python3.12/site-packages/PySide6/QtCore.py"],
+      // a script: never the host or the query; a folder that names one thing is :id
+      ["http://localhost:3000/static/js/main.4f2a.js?token=SECRET", "static/js/main.4f2a.js"],
+      ["https://app.example.com/users/42/assets/app.3f9c2b1a.js", "users/:id/assets/app.3f9c2b1a.js"],
+      ["https://app.example.com/100%/main.js?token=SECRETTOKEN", "100%/main.js"],
+      // an inline script's "file" is the page's address, which can hold a reset link's token
+      ["https://app.example.com/reset-password/SECRETTOKEN/confirm", "(page)"],
+      ["https://app.example.com/", "(page)"],
+    ];
+    for (const [sent, kept] of cases) {
+      expect(frame(sent).file, sent).toBe(kept);
+      // and once more, as the dashboard applies it
+      expect(frame(kept).file, kept).toBe(kept);
+    }
+    // a function's name can hold a path (PHP's closures), a type and a release an address
+    const odd = errorEvent(
+      {
+        release: "https://ci.example.com/job/42?token=SECRET",
+        environment: "/Users/marco/dev",
+        exception: { values: [{ type: "Boom https://a.example/b?t=SECRET", value: "x", stacktrace: { frames: [{ function: "{closure:/home/marco/site/app/Http/routes.php:12}", filename: "routes.php" }] } }] },
+      },
+      0,
+    )!;
+    expect([odd.type, odd.release, odd.environment, (odd.stack as Frame[])[0]!.fn]).toEqual(["Boom <url>", "<url>", "~/dev", "{closure:~/site/app/Http/routes.php:12}"]);
+    expect(JSON.stringify(odd)).not.toMatch(/SECRET|marco/);
+  });
+
+  it("the work per event is bounded whatever the SDK sent: megabytes with nothing to split on are cut before any pattern runs (an SDK does not cut an exception's text)", () => {
+    const started = performance.now();
+    for (const value of ["a".repeat(2_000_000), "a.".repeat(1_000_000), "a@".repeat(1_000_000), "/home/".repeat(300_000), "\\Users\\".repeat(250_000), "?a=".repeat(600_000), "x ".repeat(1_000_000)]) {
+      const ev = errorEvent({ release: value, logentry: { message: value }, exception: { values: [{ type: value, value, stacktrace: { frames: [{ function: value, filename: value }] } }] } }, 0)!;
+      expect(String(ev.message ?? "").length).toBeLessThanOrEqual(ERROR_MESSAGE_MAX);
+      expect(JSON.stringify(ev).length).toBeLessThan(2000);
+    }
+    // a pattern that goes back and forth over its input needs minutes for these; the limit is loose for a slow machine
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
+  it("scrubbing twice changes nothing, for messages, names and whole events put together from awkward pieces", () => {
+    const bits = ["https://a.example/x?y=1", "api.example.com/v1", "?token=abc&x=1", "marco@example.com", "marco%40example.com", "/Users/marco/x", "C:\\Users\\Marco Rossi\\x", "C:\\\\Users\\\\Marco\\\\n.db", "/mnt/c/Users/m/x", "/var/home/ana", "password='hunter2'", "Authorization: Bearer abc.def", "token=", "api_key: k1", "~", "<url>", "?<query>", "[redacted]", "<email>", "a.b.c/d", "foo@1.2.3", "x:y", "//", "\\", "'", " ", "(", ")", "=", ":", "home", "users", "file:///C:/Users/M/p.js", "data:text/plain,hi", "callback_https://h.example/t"];
+    let seed = 7;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const pick = () => bits[Math.floor(rnd() * bits.length)]!;
+    for (let i = 0; i < 3000; i++) {
+      const text = Array.from({ length: 1 + Math.floor(rnd() * 7) }, pick).join(rnd() < 0.5 ? " " : "");
+      expect(scrub(scrub(text)), text).toBe(scrub(text));
+      expect(scrubName(scrubName(text)), text).toBe(scrubName(text));
+      const ev = errorEvent({ release: pick(), environment: pick(), exception: { values: [{ type: text, value: text, stacktrace: { frames: [{ function: text, filename: `${pick()}/${pick()}`, lineno: 3, in_app: true }, { function: pick(), filename: text }] } }] } }, 0);
+      if (ev) expect({ t: "error", seq: 0, ...errorRow(ev)! }, text).toEqual(ev);
+      const msg = errorEvent({ logentry: { message: text, formatted: text } }, 0);
+      if (msg) expect({ t: "error", seq: 0, ...errorRow(msg)! }, text).toEqual(msg);
+    }
+  });
+
+  it("an event over Sentry's own size limit is passed over unparsed, and items past the hundredth are not looked at", async () => {
+    const w = await world();
+    const big = pythonEvent({ event_id: "9".repeat(32), extra: { blob: "x".repeat(SENTRY_MAX_EVENT) } });
+    const both = envelope(sdkHeader, [
+      [{ type: "event" }, big],
+      [{ type: "event" }, pythonEvent()],
+    ]);
+    expect(parseEnvelope(both)!.payloads).toHaveLength(1);
+    expect((await w.gz(both)).status).toBe(200);
+    expect(w.counters()["errors|"]).toBe(1);
+    const report: [Record<string, unknown>, Record<string, unknown>] = [{ type: "client_report" }, { discarded_events: [] }];
+    const many = envelope(sdkHeader, [...Array.from({ length: SENTRY_MAX_ITEMS }, () => report), [{ type: "event" }, pythonEvent({ event_id: "8".repeat(32) })]]);
+    expect(parseEnvelope(many)!.payloads).toHaveLength(0);
+    // the older endpoint's one event has the same limit
+    expect((await w.send(JSON.stringify(big), sdkHeaders(w.p.token), { path: "/api/1/store/" })).status).toBe(413);
+    expect(w.counters()["errors|"]).toBe(1);
+  });
+
+  it("a database that fails while the key is looked up answers 503 with Retry-After, never that the DSN is wrong", async () => {
+    const w = await world();
+    resetTokenCache();
+    const db = {
+      ...w.sql.api,
+      prepare: (sql: string) => {
+        if (sql.includes("FROM projects WHERE token")) throw new Error("D1 is down");
+        return w.sql.api.prepare(sql);
+      },
+    };
+    const res = await handle(new Request("https://genclass.dev/api/1/envelope/", { method: "POST", body: oneError(), headers: sdkHeaders(w.p.token) }), { ...w.env, DB: db }, { now: () => NOW });
+    expect([res.status, res.headers.get("retry-after")]).toEqual([503, "60"]);
+    expect(((await res.json()) as { error: string }).error).toBe("storage unavailable");
+    // the same when the key is only in the envelope's own header
+    resetTokenCache();
+    const plain = await handle(new Request("https://genclass.dev/api/1/envelope/", { method: "POST", body: oneError(pythonEvent(), { ...sdkHeader, dsn: `https://${w.p.token}@genclass.dev/1` }) }), { ...w.env, DB: db }, { now: () => NOW });
+    expect(plain.status).toBe(503);
+    expect(w.errors()).toEqual([]);
   });
 });
 
@@ -468,10 +609,23 @@ describe("errors on the app's dashboard: stats, plans, retention, deletion (src/
     // every one is still counted
     expect(w.counters()["errors|"]).toBe(ERROR_KINDS + 5);
 
-    await retention(w.sql.api, new Date(NOW.getTime() + 89 * 86_400_000));
+    // as production runs the sweep: with the plans that keep their counters longer (here every app, for a year)
+    const longer = { tokens: "SELECT token FROM projects", params: [], days: 365 };
+    await retention(w.sql.api, new Date(NOW.getTime() + 89 * 86_400_000), longer);
     expect(w.errors()).toHaveLength(ERROR_KINDS);
-    await retention(w.sql.api, new Date(NOW.getTime() + 91 * 86_400_000));
+    // 90 days on every plan: a longer history is for the counters, never for text an app wrote
+    await retention(w.sql.api, new Date(NOW.getTime() + 91 * 86_400_000), longer);
     expect(w.errors()).toEqual([]);
+    expect(w.sql.rows("SELECT COUNT(*) AS n FROM daily WHERE metric = 'errors'")[0]!.n).toBe(1);
+  });
+
+  it("the daily sweep deletes the errors of an app that is gone (a key stays known for a few minutes after its app is deleted)", async () => {
+    const w = await world();
+    await w.gz(oneError());
+    w.sql.db.prepare("INSERT INTO errors (token, type, place, message, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)").run("gc_AnAppThatIsGone0123456", "RuntimeError", "(unknown)", "sent after its app was deleted", NOW.toISOString(), NOW.toISOString());
+    expect(w.errors()).toHaveLength(2);
+    await retention(w.sql.api, new Date(NOW.getTime() + 3_600_000));
+    expect(w.errors().map((r) => r.token)).toEqual([w.p.token]);
   });
 
   it("a database without migration 0026 (no `errors` table): batches, stats, the sweep and an envelope's answer all still work", async () => {

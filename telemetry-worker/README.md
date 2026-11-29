@@ -199,11 +199,12 @@ session ids (only a hash, for 2 days) or the dashboard secret (only its hash). W
 in `wrangler.toml`. Tests assert that headers, the city and the situation text never reach the stores.
 
 One part of the dashboard store holds text an app wrote: the errors an app with no web page sends through a Sentry
-SDK ([below](#errors-from-apps-with-no-web-page-sentry-sdks)). Of each, only the type, the message (200 characters,
-with URLs, e-mail addresses and the name in a home directory's path taken out), the place and at most 30 stack frames
-are kept, in D1 only; local variables, source lines, absolute paths, the user, the request, breadcrumbs, tags, extra
-data, contexts, the server's name and the module list are dropped before anything is stored, and
-`test/sentry.test.ts` asserts that none of them reaches a table.
+SDK ([below](#errors-from-apps-with-no-web-page-sentry-sdks)). Of each, only the type, the message (200
+characters), the place and at most 30 stack frames are kept, in D1 only, with addresses, query strings, secret-named
+settings, e-mail addresses and home directories' names taken out on a best effort. The frames' local variables,
+source lines and `abs_path`, the user, the request, breadcrumbs, tags, extra data, contexts, the server's name and the
+module list are dropped before anything is stored, and `test/sentry.test.ts` asserts that none of them reaches a
+table.
 
 Accounts add only what [Accounts](#accounts) lists: an email (as typed, or as Google returned it) and whether Google
 verified it, a password's PBKDF2 hash string and its wrong-password counter, hashes of the device cookies of browsers
@@ -1350,24 +1351,50 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
   Everything else in an envelope is skipped without being parsed: transactions and spans, sessions, replays,
   profiles, attachments, logs (sentry-python 3's `log` items too), check-ins, client reports. The SDK still gets
   its 200.
-- **Kept, per error:** the exception's type (the last of a chain of causes), its message (200 characters; URLs,
-  e-mail addresses and the name in a home directory's path are replaced by `<url>`, `<email>` and `~`), the place
+- **Kept, per error:** the exception's type (the last of a chain of causes), its message (200 characters), the place
   (the app's own innermost frame, `function (file)`; for a message, its text before values were filled in), at most
   30 frames (function, file, line, whether the SDK marked it as the app's own), the level, whether it was caught, and
-  the names of the platform, SDK, release and environment. A frame's file is the SDK's relative `filename`; an
-  absolute one loses the home directory's name and keeps its last four parts.
+  the names of the platform, SDK, release and environment.
 - **Never kept, whatever the SDK sent:** `vars` (local variables), `context_line` / `pre_context` / `post_context`
   (source lines), `abs_path`, `breadcrumbs`, `user`, `request`, `tags`, `extra`, `contexts`, `server_name`, `modules`.
-- **Where:** D1 only. An error is one `error` event of an ordinary batch and is counted by the same code as a page's
-  batches (`dashboard.ts` `aggregate`): the counters `errors`, `error_type` and `error_issue`, and one row per kind
-  of error (its type and place) in `errors` with the latest one's message and frames. Nothing is written to R2, so
-  errors are not in the export, are never forwarded, and are never read for the model's evaluation.
+- **Scrubbed, on a best effort:** what is kept is text the app wrote, so the forms that most often hold something
+  private are taken out of it.
+  - A message (`scrub`): an address with a scheme, or a host with a path, becomes `<url>`; a query string
+    `?<query>`; what a secret-named setting is set to (`token=`, `api_key:`, `Authorization: Bearer`) `[redacted]`;
+    an e-mail address (also with `%40`) `<email>`; the path up to the name in a home directory (`/Users/<name>`,
+    `/home/<name>` under any root, `C:\Users\<name>` with single or doubled backslashes) `~`.
+  - A name (`scrubName`: the type, a function, the release, the environment, the platform, the SDK): addresses and
+    home directories only, so a version such as `app@2.1.0.dev1` stays what it is.
+  - A frame's file (`filePath`): a relative path, which is what an SDK normally sends, keeps its last six parts. An
+    absolute one loses its home directory (`~`), or else its first two parts (the volume or drive and the folder
+    under it), and keeps its last four. A script's address keeps its path only (never the host or the query), with
+    the folders that name one thing as `:id`; a page's own address (an inline script) is kept as `(page)`.
+  - No pattern finds everything: a message can still hold a name or a value the app put into it. Whoever holds a
+    project key can also write anything into these fields on purpose; nothing kept is shown outside that app's own
+    dashboard.
+- **Bounded work:** an SDK does not cut an exception's text, so the first 2,000 characters of any string are looked
+  at, every pattern's repeats have a limit, an event's JSON is parsed only up to 1 MB (Sentry's own limit; a larger
+  one is passed over) and one event at a time, and only header lines are parsed before the key is known to be an
+  app's.
+- **Where:** D1 only (`dashboard.ts` `aggregate`): the counters `errors`, `error_type` and `error_issue`, and one row
+  per kind of error (its type and place) in `errors` with the latest one's message and frames. Nothing is written to
+  R2, so errors are not in the export, are never forwarded, and are never read for the model's evaluation. Only this
+  route's batches are read for errors: an `error` event in a batch posted to `/v1/events` is passed over like any
+  event the dashboard does not know (that batch goes to R2 as sent, as every batch does).
 - **Whose:** the app whose project key the DSN names (an [extra key](#extra-keys-two-apps-merged-into-one) counts as
-  its app's). A key that is no app's gets 403 and nothing is kept.
-- **Twice:** an envelope sent twice is counted once (the event's id is the batch's page-load id).
-- **Limits:** 1 MB as sent, 4 MB decoded (checked while decoding), 10 events an envelope; `LIMIT` per client address,
-  then `SESSION_LIMIT` (30 per 60 s) per app and address, keyed by a hash. Over either: 429 with `Retry-After: 60`,
-  which an SDK obeys, so an app stuck in an error loop stops sending for a minute at a time.
+  its app's). A key that is no app's gets 403 and nothing is kept. A database that fails during that lookup gets 503
+  with `Retry-After`, never 403.
+- **Twice:** an envelope sent again is counted once (the event's id is the batch's page-load id). Two copies handled
+  at the same moment can both be counted, as with any batch's plain counters.
+- **Limits:** 1 MB as sent, 4 MB decoded (checked while decoding), 100 items and 10 events an envelope; `LIMIT` per
+  client address, then `SESSION_LIMIT` (30 per 60 s) per app and address, keyed by a hash. Over either: 429 with
+  `Retry-After: 60`, which an SDK obeys, so an app stuck in an error loop stops sending for a minute at a time.
+  Envelopes that are skipped (transactions, sessions) count toward the address's ceiling too: an app that sends more
+  than 20 a second from one address is told to back off, errors included, so keep tracing off or sampled.
+- **How long:** a kind of error 90 days after it was last seen, on every plan (a plan's longer history is for the
+  counters), and with its app or account. A key stays known to other isolates for up to 5 minutes after its app is
+  deleted; what arrives then is deleted by the next daily sweep. An app keeps its latest 200 kinds, and a project key
+  is public, so someone who has it can push real ones out with made-up ones (as with the latest detections).
 - **Compression:** `gzip`, `deflate` and `br` are decoded with `DecompressionStream` (sentry-python sends Brotli when
   that package is installed, gzip otherwise; workerd 1.20261127.1 decodes both). `zstd` is refused with 415.
 
@@ -1389,6 +1416,9 @@ set, two `logger.error` lines as one kind and a `logger.exception`; the eighth u
 The SDK had attached local variables, source lines, absolute paths, the machine's name, `sys.argv` and the module
 list; none of them was in the local database afterwards, nor any object in R2. Not run: the SDK with the `brotli`
 package installed (Brotli bodies were checked with Node's encoder), an SDK for another language, and a Qt event loop.
+An independent review before the merge found the first version's patterns slow on long text and its scrubbing
+missing common forms (Windows paths as Python quotes them, home directories off the root, hosts without a scheme);
+`test/sentry.test.ts` now holds each of those cases, a time bound, and the check that scrubbing twice changes nothing.
 
 ## Reports by email
 
@@ -1546,6 +1576,7 @@ T=gc_XXXXXXXXXXXXXXXXXXXXXX
 npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "
   DELETE FROM daily WHERE token = '$T'; DELETE FROM hourly WHERE token = '$T';
   DELETE FROM recent WHERE token = '$T'; DELETE FROM sessions WHERE token = '$T';
+  DELETE FROM errors WHERE token = '$T';
   DELETE FROM integrations WHERE project_id = (SELECT id FROM projects WHERE token = '$T');
   DELETE FROM event_batches WHERE token = '$T';
   DELETE FROM projects WHERE token = '$T';"
