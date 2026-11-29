@@ -39,7 +39,7 @@ export const COMMANDS = [
   ["site <url>", "check your whole site, signed in too", false],
   ["apps", "the apps in your account", false],
   ["plan", "your plan and what it includes", false],
-  ["upgrade", "start Pro, or see what your plan has", false],
+  ["upgrade", "start Solo Dev, or see your plan", false],
   ["team", "the people on your plan", false],
   ["status", "where the setup stands", false],
   ["setup", "walk the setup again", false],
@@ -51,7 +51,7 @@ const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "logout", "whoami", "v
 
 /** The short list on Free (the account has no Pro): the commands that work there, numbered on their own. */
 export const FREE_MENU = [
-  ["upgrade", "start Pro: its free trial first"],
+  ["upgrade", "start Solo Dev: its free trial first"],
   ["setup", "set this app up (free)"],
   ["fix <url>", "fix a page's 3 worst problems (free)"],
   ["scan <url>", "check a page's score (free)"],
@@ -111,13 +111,13 @@ export function menu(all = false, free = false) {
     if (all) {
       const names = COMMANDS.map(([n]) => n);
       for (let i = 0; i < names.length; i += 4) out(`    ${c.cyan(names.slice(i, i + 4).map((n) => n.padEnd(13)).join(""))}`);
-      note("All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Pro.");
+      note("All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
       return;
     }
     const pad = Math.max(...FREE_MENU.map(([n]) => n.length)) + 2;
     FREE_MENU.forEach(([name, what], i) => out(`  ${c.gray(String(i + 1).padStart(2))}  ${c.cyan(name.padEnd(pad))}${c.gray(what)}`));
     out(`      ${c.cyan("help".padEnd(pad))}${c.gray("every command")}   ${c.cyan("q")} ${c.gray("leave")}`);
-    note(free === "out" ? "Not signed in: setup signs you in. fix <url> and scan <url> need no account." : "You are on Free: the other commands come with Pro.");
+    note(free === "out" ? "Not signed in: setup signs you in. fix <url> and scan <url> need no account." : "You are on Free: the other commands come with Solo Dev.");
     return;
   }
   out(`  ${c.bold("What next?")} ${c.gray("A number, a command, or a question.")}`);

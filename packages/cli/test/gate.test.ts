@@ -20,8 +20,8 @@ isolate();
 
 const flat = (t: string) => plainLines(t).join(" ").replace(/\s+/g, " ");
 const signIn = () => saveCredentials({ host: HOST, access_token: SESSION, account: ACCOUNT });
-const CHECKOUT = `${HOST}/account/billing?plan=pro&start=1`;
-const LOCKED = { paid: false, plan: "Pro", price: "$15 / developer / month", trial_days: 7, checkout_url: CHECKOUT };
+const CHECKOUT = `${HOST}/account/billing?plan=solo-dev&start=1`;
+const LOCKED = { paid: false, plan: "Solo Dev", price: "$15 / developer / month", trial_days: 7, checkout_url: CHECKOUT };
 /** stderr, quiet for a call (usage errors go there). */
 async function quietErr<T>(fn: () => Promise<T>): Promise<{ value: T; err: string }> {
   let err = "";
@@ -166,7 +166,7 @@ describe("genclass login: the sign-in only, no card, and the folder's app offere
       vi.stubGlobal("fetch", locked.fetchFn);
       forgetPro();
       const no = flat(await printed(async () => expect(await run(["login", "--cwd", dir])).toBe(0)));
-      expect(no).toContain("Set up your app first, for free. Pro's 7-day free trial comes after that.");
+      expect(no).toContain("Set up your app first, for free. Solo Dev's 7-day free trial comes after that.");
       // no card and no checkout before the setup
       expect(no).not.toContain(CHECKOUT);
       expect(no).not.toContain("Start your 7-day free trial");
@@ -176,14 +176,14 @@ describe("genclass login: the sign-in only, no card, and the folder's app offere
       expect(readFileSync(join(dir, "src/main.jsx"), "utf8")).toBe(before);
       expect(locked.calls.some((x) => x.method === "POST")).toBe(false);
       // Pro: said in one line, then the same offer
-      const paid = fakeServer({ "GET /api/me": me, "GET /api/cli/overview": { json: overview({ plan: { id: "team", name: "Pro" }, cli: { paid: true, via: "plan" } }) } });
+      const paid = fakeServer({ "GET /api/me": me, "GET /api/cli/overview": { json: overview({ plan: { id: "team", name: "Solo Dev" }, cli: { paid: true, via: "plan" } }) } });
       vi.stubGlobal("fetch", paid.fetchFn);
       forgetPro();
       const yes = flat(await printed(async () => expect(await run(["login", "--cwd", dir])).toBe(0)));
-      expect(yes).toContain("Pro is on: every genclass command works.");
+      expect(yes).toContain("Solo Dev is on: every genclass command works.");
       expect(yes).not.toContain("Set up your app first");
       expect(yes).toMatch(/Not a terminal: run \S+( \S+)? connect --yes here to connect this app\./);
-      expect(yes.indexOf("Pro is on")).toBeLessThan(yes.indexOf("Not a terminal"));
+      expect(yes.indexOf("Solo Dev is on")).toBeLessThan(yes.indexOf("Not a terminal"));
     } finally {
       vi.unstubAllGlobals();
       if (saved === undefined) delete process.env.GENCLASS_TEST_DIST_TAGS;
@@ -195,19 +195,19 @@ describe("genclass login: the sign-in only, no card, and the folder's app offere
 describe("genclass: a team member's new app goes into the team's account (src/paywall.mjs noteAccount, runtime init.mjs accountWhere)", () => {
   it("the overview's team_plan and via say so, and the runtime's lines are told; the runtime alone says your account", async () => {
     signIn();
-    const fetchFn = fakeServer({ "GET /api/cli/overview": { json: overview({ account: { ...ACCOUNT, team_plan: { id: "pro", name: "Pro" } }, cli: { paid: true, via: "team" } }) } }).fetchFn;
+    const fetchFn = fakeServer({ "GET /api/cli/overview": { json: overview({ account: { ...ACCOUNT, team_plan: { id: "pro", name: "Solo Dev" } }, cli: { paid: true, via: "team" } }) } }).fetchFn;
     const me = await fetchOverview({ host: HOST, access_token: SESSION, account: ACCOUNT }, { fetchFn });
-    expect(me.ok && me.account.teamPlan).toEqual({ id: "pro", name: "Pro" });
+    expect(me.ok && me.account.teamPlan).toEqual({ id: "pro", name: "Solo Dev" });
     const saved = (globalThis as { __GENCLASS_CLI__?: unknown }).__GENCLASS_CLI__;
     const host: { into?: string | null } = {};
     (globalThis as { __GENCLASS_CLI__?: unknown }).__GENCLASS_CLI__ = host;
     try {
-      noteAccount({ plan: { id: "free", name: "Free" }, cli: { paid: true, via: "team" }, teamPlan: { id: "pro", name: "Pro" } });
+      noteAccount({ plan: { id: "free", name: "Free" }, cli: { paid: true, via: "team" }, teamPlan: { id: "pro", name: "Solo Dev" } });
       expect(host.into).toBe("your team's account");
-      noteAccount({ plan: { id: "free", name: "Free" }, cli: null, teamPlan: { id: "pro", name: "Pro" } });
+      noteAccount({ plan: { id: "free", name: "Free" }, cli: null, teamPlan: { id: "pro", name: "Solo Dev" } });
       expect(host.into).toBe("your team's account");
       // their own plan: their own account
-      noteAccount({ plan: { id: "pro", name: "Pro" }, cli: { paid: true, via: "plan" }, teamPlan: { id: "pro", name: "Pro" } });
+      noteAccount({ plan: { id: "pro", name: "Solo Dev" }, cli: { paid: true, via: "plan" }, teamPlan: { id: "pro", name: "Solo Dev" } });
       expect(host.into).toBeNull();
     } finally {
       (globalThis as { __GENCLASS_CLI__?: unknown }).__GENCLASS_CLI__ = saved;
@@ -220,8 +220,8 @@ describe("genclass: a team member's new app goes into the team's account (src/pa
 describe("genclass: the plan's card and its answers (src/paywall.mjs, src/suggest/index.mjs layOut)", () => {
   it("a used trial is not promised in the card; a Pro account with no plan from the server sees every suggestion", () => {
     const features = ["7 days free to start", "Up to 3 apps", "Visitor analytics"];
-    expect(proOffer({ plan: "Pro", price: "$15", trialDays: null, checkoutUrl: CHECKOUT }, { features } as never).features).toEqual(["Up to 3 apps", "Visitor analytics"]);
-    expect(proOffer({ plan: "Pro", price: "$15", trialDays: 7, checkoutUrl: CHECKOUT }, { features } as never).features).toEqual(features);
+    expect(proOffer({ plan: "Solo Dev", price: "$15", trialDays: null, checkoutUrl: CHECKOUT }, { features } as never).features).toEqual(["Up to 3 apps", "Visitor analytics"]);
+    expect(proOffer({ plan: "Solo Dev", price: "$15", trialDays: 7, checkoutUrl: CHECKOUT }, { features } as never).features).toEqual(features);
     const results = [1, 2, 3].map((i) => ({ id: `c${i}`, status: "fail", weight: i, title: `t${i}`, why: "w", fix: "f", prompt: "p" }));
     expect(layOut(results as never, null).filter((i) => i.open)).toHaveLength(1);
     expect(layOut(results as never, null, true).filter((i) => i.open)).toHaveLength(3);
@@ -230,7 +230,7 @@ describe("genclass: the plan's card and its answers (src/paywall.mjs, src/sugges
 
 describe("genclass at 58 columns: commands stay whole, a spinner never wraps (src/tui.mjs)", () => {
   it("wrap never breaks a command, and warnings are wrapped like every other line", async () => {
-    const text = "Sign in first: npx genclass login. The genclass command comes with Pro. Off: npx genclass init --no-telemetry and more: npx genclass --cwd <folder> or npx genclass apps new \"My shop\" or npm install -g genclass by hand.";
+    const text = "Sign in first: npx genclass login. The genclass command comes with Solo Dev. Off: npx genclass init --no-telemetry and more: npx genclass --cwd <folder> or npx genclass apps new \"My shop\" or npm install -g genclass by hand.";
     for (const cols of [32, 40, 54]) {
       const lines = wrap(text, cols);
       const joined = lines.join("\n");
@@ -239,7 +239,7 @@ describe("genclass at 58 columns: commands stay whole, a spinner never wraps (sr
       for (const l of lines) if (!/genclass/.test(l)) expect(l.length, l).toBeLessThanOrEqual(cols);
     }
     // a sentence is still a sentence: "the genclass command" is prose, not a command to keep whole
-    expect(wrap("the genclass command comes with Pro", 12)).toEqual(["the genclass", "command", "comes with", "Pro"]);
+    expect(wrap("the genclass command comes with Solo Dev", 12)).toEqual(["the genclass", "command", "comes with", "Solo Dev"]);
     const cols = process.stdout.columns;
     process.stdout.columns = 58;
     try {
@@ -281,7 +281,7 @@ describe("genclass at a terminal: the paywall's question, the plan page's wait, 
   beforeAll(() => Object.defineProperty(process, "stdin", { value: input, configurable: true }));
   afterAll(() => Object.defineProperty(process, "stdin", real));
   const type = (...lines: string[]) => lines.forEach((l, i) => setTimeout(() => input.write(`${l}\n`), 30 * (i + 1)));
-  const cli = { paid: false, plan: "Pro", price: "$15 / developer / month", trialDays: 7, checkoutUrl: CHECKOUT };
+  const cli = { paid: false, plan: "Solo Dev", price: "$15 / developer / month", trialDays: 7, checkoutUrl: CHECKOUT };
 
   it("n, no, s and exit at Pro's card stop as q does; the card says which account it is for", async () => {
     for (const answer of ["n", "no", "s", "exit", "q"]) {
@@ -298,13 +298,13 @@ describe("genclass at a terminal: the paywall's question, the plan page's wait, 
     // the card once per process: a later command that needs Pro gets one line (the gate), upgrade and plan the card
     type("q");
     const again = await printed(async () => expect(await startPro(cli, null, { short: true }, { waitMs: 50, everyMs: 10 })).toBe(false));
-    expect(flat(again).trim()).toBe("That comes with Pro. Run npx genclass upgrade to start your 7-day free trial.");
+    expect(flat(again).trim()).toBe("That comes with Solo Dev. Run npx genclass upgrade to start your 7-day free trial.");
   });
 
   it("the plan page's wait: a Free choice made before it is not its answer; a stopped wait says it once", async () => {
     signIn();
     const app = project({ id: "p1", plan: { id: "free", name: "Free", source: null }, needs_plan: false, plan_chosen: true, plan_url: `${HOST}/account/billing?project=p1` });
-    const state = { account: { offer: { plan: { id: "team", name: "Pro" }, price: "$15", features: [], free: { name: "Free", apps: 1 }, checkoutUrl: CHECKOUT }, cli: null, plan: { id: "free", name: "Free" } }, projects: [{ ...app, needsPlan: false, planChosen: true, planUrl: app.plan_url, plan: app.plan }], app: { token: TOKEN } };
+    const state = { account: { offer: { plan: { id: "team", name: "Solo Dev" }, price: "$15", features: [], free: { name: "Free", apps: 1 }, checkoutUrl: CHECKOUT }, cli: null, plan: { id: "free", name: "Free" } }, projects: [{ ...app, needsPlan: false, planChosen: true, planUrl: app.plan_url, plan: app.plan }], app: { token: TOKEN } };
     const offer = upgradeOffer(state as never)!;
     expect(offer).toMatchObject({ chosen: true, needs: false });
     const fetchFn = fakeServer({ "GET /api/cli/overview": { json: overview({ projects: [app] }) } }).fetchFn;
@@ -365,7 +365,7 @@ describe("genclass at a terminal: Pro's step at the end of the walk (src/actions
   beforeAll(() => Object.defineProperty(process, "stdin", { value: input, configurable: true }));
   afterAll(() => Object.defineProperty(process, "stdin", real));
   const type = (...lines: string[]) => lines.forEach((l, i) => setTimeout(() => input.write(`${l}\n`), 30 * (i + 1)));
-  const cli = { paid: false, plan: "Pro", price: "$15 / developer / month", trialDays: 7, checkoutUrl: CHECKOUT };
+  const cli = { paid: false, plan: "Solo Dev", price: "$15 / developer / month", trialDays: 7, checkoutUrl: CHECKOUT };
 
   it("the walk's Pro step comes after the setup: the card says the app is set up, and q stops with the way back", async () => {
     const { choosePlan } = await import("../src/actions.mjs");
@@ -376,11 +376,11 @@ describe("genclass at a terminal: Pro's step at the end of the walk (src/actions
     expect(said).toContain("Your app is set up.");
     expect(said).toContain("Start your 7-day free trial");
     expect(said.indexOf("Your app is set up.")).toBeLessThan(said.indexOf("Start your 7-day free trial"));
-    expect(said).toContain("Setting up is free; the rest of genclass comes with Pro.");
+    expect(said).toContain("Setting up is free; the rest of genclass comes with Solo Dev.");
     expect(said).toContain("Not started. Run npx genclass upgrade any time to start your 7-day free trial.");
     // the card seen once in this process (the prompt): one line, and nothing is asked
     const again = flat(await printed(async () => expect(await choosePlan(state as never, {}, { waitMs: 50, everyMs: 10 })).toBe("quit")));
-    expect(again.trim()).toBe("Your app is set up. The rest comes with Pro. Run npx genclass upgrade to start your 7-day free trial.");
+    expect(again.trim()).toBe("Your app is set up. The rest comes with Solo Dev. Run npx genclass upgrade to start your 7-day free trial.");
     forgetPro();
   });
 });

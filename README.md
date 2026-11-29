@@ -251,7 +251,7 @@ export const submitOrder = protect("checkout submit", (cart) => fetch("/api/orde
   private dashboard link (`https://genclass.dev/dashboard/...`). On Free the dashboard shows an app's totals for the
   last 7 days, for one app in an account. Pro (US$25 a month, one developer, up to 3 apps in an account) adds every
   problem with its pages and a fix prompt, visitor analytics, forwarding, export and 90 days of history; Business
-  (US$79 a month) adds your whole team, up to 10 apps and 180 days; more apps come with Enterprise ([pricing](https://genclass.dev/pricing)). Plans bought before 13 November 2026 keep
+  (US$79 a seat a month, 5 seats or more) adds your team, up to 10 apps and 180 days; more apps come with Enterprise ([pricing](https://genclass.dev/pricing)). Plans bought before 13 November 2026 keep
   every app they cover (an app paid for on its own does not count toward Pro's 3); Free covers an account's oldest app
   and locks the others. The runtime itself is never limited by a plan. Get a token at [genclass.dev/start](https://genclass.dev/start), or let `init` create it after you
   approve its diff. To keep dashboards in an optional genclass.dev account, `npx @genclass/runtime@beta login` signs in

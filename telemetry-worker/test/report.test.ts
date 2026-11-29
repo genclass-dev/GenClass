@@ -315,7 +315,7 @@ describe("reports: one account's report", () => {
     const shown = r.items.filter((i) => i.section === "problems");
     expect(shown.map((i) => i.rule)).toEqual(["money:failing"]);
     expect(r.problemsHidden).toEqual([{ appId: app.id, app: "Blog", counts: { 0: 0, 1: 1, 2: 0 } }]);
-    expect(r.upgrade).toMatchObject({ plan: "Pro", trialDays: 7 });
+    expect(r.upgrade).toMatchObject({ plan: "Solo Dev", trialDays: 7 });
     const mail = renderReport(r);
     expect(mail.html).toContain("/api/pay");
     expect(mail.html).not.toContain("/secret-admin");

@@ -252,7 +252,7 @@ export async function fixPage(o, deps = {}) {
     const sev = r.gate.severities ?? {};
     const parts = SEV_ORDER.filter((s) => sev[s]).map((s) => `${sev[s]} ${s}`).join(", ");
     const total = Math.max(Number.isInteger(r.gate.total) ? r.gate.total : 0, list.length);
-    if (!list.length) return fail(`genclass.dev showed ${creds ? "this sign-in" : "you"} the free view: ${total} problems${parts ? ` (${parts})` : ""}. The findings come with Pro: npx genclass upgrade`);
+    if (!list.length) return fail(`genclass.dev showed ${creds ? "this sign-in" : "you"} the free view: ${total} problems${parts ? ` (${parts})` : ""}. The findings come with Solo Dev: npx genclass upgrade`);
     free = { shown: list.length, total, line: parts || sevLine(list) };
   }
   const score = Number.isFinite(r?.score?.value) ? r.score.value : null;
@@ -287,7 +287,7 @@ export async function fixPage(o, deps = {}) {
   if (list.length > shown) out(`    ${c.gray(`and ${list.length - shown} more: add --all`)}`);
   if (free && free.total > free.shown) {
     out();
-    note(`The other ${free.total - free.shown} come with Pro, its free trial first: npx genclass upgrade`);
+    note(`The other ${free.total - free.shown} come with Solo Dev, its free trial first: npx genclass upgrade`);
   }
   out();
   return handOff(prompt, list.length, o, deps, { check: "the page check", again: "check the page again", command: `npx genclass scan ${clean(address, 80)}` });

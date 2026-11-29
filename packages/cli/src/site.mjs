@@ -128,7 +128,7 @@ export async function siteVerified(address, creds, o = {}) {
       };
     }
     if (status === 401) return { ok: false, error: "genclass.dev did not accept this sign-in. Sign in again: npx genclass login" };
-    if (status === 402) return { ok: false, error: "The site check comes with Pro: npx genclass upgrade" };
+    if (status === 402) return { ok: false, error: "The site check comes with Solo Dev: npx genclass upgrade" };
     return { ok: false, error: flat(body?.message || `the site check answered HTTP ${status}`, 200) };
   } catch (e) {
     return { ok: false, error: `could not reach the site check on ${base.replace(/^https:\/\//, "")}: ${flat(e?.cause?.code || e?.message || e, 120)}` };
@@ -180,7 +180,7 @@ export async function runSiteCheck(address, creds, signin, o = {}) {
       const j = await res.json().catch(() => null);
       if (j?.ok && j.report) return { report: j.report };
       if (res.status === 401) return { error: "genclass.dev did not accept this sign-in. Sign in again: npx genclass login" };
-      if (res.status === 402) return { error: "The site check comes with Pro: npx genclass upgrade" };
+      if (res.status === 402) return { error: "The site check comes with Solo Dev: npx genclass upgrade" };
       if (j?.code === "unverified") return { error: flat(j.message, 200), code: "unverified", meta: flat(j.meta, 200), file: { path: flat(j.file?.path, 100), body: flat(j.file?.body, 100) } };
       const retry = Number(res.headers.get("retry-after")) || 0;
       if (WAIT_CODES.has(j?.code) && retry > 0 && retry <= 60 && Date.now() + retry * 1000 < until) {
@@ -319,7 +319,7 @@ export async function site(o, deps = {}) {
     return fail(got.error);
   }
   const r = got.report;
-  if (r?.gate?.locked) return fail("genclass.dev showed this sign-in the free view of the site check. It comes with Pro: npx genclass upgrade");
+  if (r?.gate?.locked) return fail("genclass.dev showed this sign-in the free view of the site check. It comes with Solo Dev: npx genclass upgrade");
   const list = siteFindings(r);
   const score = Number.isFinite(r?.score?.value) ? r.score.value : null;
   const prompt = list.length ? sitePrompt(r, list, address) : null;

@@ -10,6 +10,7 @@
 
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
+import { markSvg } from "./mark.js";
 import { COPY_JS, icon, ICON_LINKS, LOCK_JS, STUDIO_FONTS, studioPage, THEME_COLOR_METAS, THEME_HEAD_JS, THEME_JS, themeButton, type ProductMenu, type RailItem } from "./studio.js";
 
 export { embed, esc };
@@ -59,7 +60,7 @@ export function securityHeaders(nonce: string, extra: Record<string, string> = {
 
 /** The header logo, as on genclass.dev: the mark and the name set in type. */
 export const LOGO =
-  '<a class="logo" href="https://genclass.dev/"><img src="https://genclass.dev/brand/mark.svg?v=9" alt="" width="24" height="24">GenClass</a>';
+  `<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`;
 
 /** The MCP server for coding agents, pinned as its own install blocks pin it (packages/mcp/src/clients.ts). */
 export const MCP_PKG = "@genclass/mcp@0.2.2";
@@ -145,7 +146,7 @@ header.top{position:sticky;top:0;z-index:20;background:var(--head);backdrop-filt
 header.top .wrap{display:flex;align-items:center;gap:22px;height:64px}
 body:has(.app) header.top .wrap{max-width:1360px}
 .logo{display:flex;align-items:center;gap:10px;flex:none;font:700 17px var(--sans);letter-spacing:-.02em;color:var(--ink);text-decoration:none}
-.logo img{width:24px;height:24px;display:block}
+.logo img,.logo svg{width:24px;height:24px;display:block}
 header.top nav{margin-left:auto;display:flex;gap:22px;font-size:14px;color:var(--ink2);align-items:center}
 header.top nav a{text-decoration:none;white-space:nowrap}
 header.top nav a:not(.btn):hover,header.top nav .so button:hover,header.top nav a[aria-current=page]{color:var(--ink)}
@@ -1235,7 +1236,7 @@ const DASH_JS = `
     var d = delta(problemsOf(S), (prev.detections || 0) + (prev.checks || 0));
     host.appendChild(stat("Problems found", fmt(problemsOf(S)) + (S.demo ? "+" : ""), S.demo ? "detected in production" : d));
     var seenPages = count(S, "page_route");
-    host.appendChild(stat("Pages affected", S.locked && S.locked.problems ? "Pro" : fmt(problemPages(S)), seenPages ? "of " + plural(seenPages, "page", "pages") : ""));
+    host.appendChild(stat("Pages affected", S.locked && S.locked.problems ? (S.locked.problems.plan || "Locked") : fmt(problemPages(S)), seenPages ? "of " + plural(seenPages, "page", "pages") : ""));
     if (S.demo) host.appendChild(stat("Fixed live", fmt(T0.interventions), ""));
     else host.appendChild(stat("Stopped by GenClass", fmt((T0.interventions || 0) + fixed), acting ? (applied ? Math.round(100 * undone / applied) + "% undone" : "") : "Observe mode"));
     host.appendChild(stat("Model loaded", share(ready, ready + failed), ready ? "average " + (T0.modelLoadAvgMs >= 1000 ? (T0.modelLoadAvgMs / 1000).toFixed(1) + " s" : fmt(T0.modelLoadAvgMs) + " ms") : ""));
@@ -1839,7 +1840,7 @@ const DASH_JS = `
     if (!lock) return;
     ["found", "possible-s", "where", "recent-s", "advisor", "adv-s", "fixall2"].forEach(function(id){ var e = document.getElementById(id); if (e) e.classList.add("hidden"); });
     var h = document.getElementById("advn"); if (h && h.parentNode) h.parentNode.classList.add("hidden");
-    var m = document.getElementById("prolockmsg"), a = document.getElementById("prolocka"), plan = lock.plan || "Pro";
+    var m = document.getElementById("prolockmsg"), a = document.getElementById("prolocka"), plan = lock.plan || "a paid plan";
     if (m) m.textContent = "Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with " + plan + "." + (lock.trial_days ? " " + lock.trial_days + " days free, then " + (lock.price || "the monthly price") + ". Cancel any time." : "");
     if (a) {
       if (typeof lock.upgrade_url === "string" && lock.upgrade_url.indexOf("https://") === 0) a.href = lock.upgrade_url;

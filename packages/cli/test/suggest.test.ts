@@ -124,7 +124,7 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(out).toContain("Ask your agent");
     expect(out.match(/^ {6}Ask your agent$/gm)).toHaveLength(1);
     expect(out).not.toContain('"Vite + React"');
-    expect(out.replace(/\s+/g, " ")).toMatch(/ PRO \d+ more suggestions for this app: \d+ from your checks, each with a prompt for your coding agent\. Start: npx genclass upgrade/);
+    expect(out.replace(/\s+/g, " ")).toMatch(/ SOLO DEV \d+ more suggestions for this app: \d+ from your checks, each with a prompt for your coding agent\. Start: npx genclass upgrade/);
     // the last run is remembered outside the project, and the status shows it
     const notes = readNotes(dir);
     expect(notes.site).toBe("https://shop.example");
@@ -143,7 +143,7 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     const text = await printed(async () => (code = await suggest({ cwd: dir, url: "https://shop.example", yes: true, json: true }, deps(w))));
     expect(code).toBe(0);
     const j = JSON.parse(text);
-    expect(j).toMatchObject({ site: "https://shop.example", source: "checks", plan: { id: "free", name: "Free" }, upgrade_url: `${HOST}/account/billing?plan=pro&from=cli`, ideas: [], designs: [] });
+    expect(j).toMatchObject({ site: "https://shop.example", source: "checks", plan: { id: "free", name: "Free" }, upgrade_url: `${HOST}/account/billing?plan=solo-dev&from=cli`, ideas: [], designs: [] });
     // Free: the first one in full, the rest counted and not listed
     expect(j.failed).toHaveLength(1);
     expect(j.failed[0]).toMatchObject({ n: 1, why: expect.any(String), do: expect.any(String), prompt: expect.any(String) });
@@ -185,13 +185,13 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     const w = world(env, model);
     // Free: the first suggestion, and the rest counted, ideas and designs included, with Pro's trial
     const free = (await printed(async () => suggest({ cwd: dir, url: "https://shop.example", yes: true }, deps(w)))).replace(/\s+/g, " ");
-    expect(free).toMatch(/ PRO \d+ more suggestions for this app: \d+ from your checks, 2 ideas from the model, 1 website design inspired by sites like yours, each with a prompt for your coding agent\. 7 days free, then \$25 \/ month\. Cancel any time\. Start: npx genclass upgrade/);
+    expect(free).toMatch(/ SOLO DEV \d+ more suggestions for this app: \d+ from your checks, 2 ideas from the model, 1 website design inspired by sites like yours, each with a prompt for your coding agent\. 7 days free, then \$25 \/ month\. Cancel any time\. Start: npx genclass upgrade/);
     expect(free).not.toContain("A size guide for sleds");
     expect(free).not.toContain("patagonia");
     expect(runs).toBe(1);
     // Free again: the plan from the first run, said so, and no new model run
     const again = (await printed(async () => suggest({ cwd: dir, url: "https://shop.example", yes: true }, deps(w)))).replace(/\s+/g, " ");
-    expect(again).toMatch(/This is your plan from \w+ \d+: on Free it stays this one\. Pro writes it again every time you run this\./);
+    expect(again).toMatch(/This is your plan from \w+ \d+: on Free it stays this one\. Solo Dev writes it again every time you run this\./);
     expect(runs).toBe(1);
     // Pro (here GenClass's grant): every item, the ideas marked as not measured, the design with its site and its whole prompt
     setPlan(sql, me.account.id, "free", { comp_until: new Date(now().getTime() + 86_400_000).toISOString(), comp_plan: "team" });
@@ -229,7 +229,7 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     };
     const w = world(env, model);
     const j = JSON.parse(await printed(async () => suggest({ cwd: dir, url: "https://shop.example", yes: true, json: true }, deps(w))));
-    expect(j).toMatchObject({ source: "model", plan: { id: "team", name: "Pro" }, upgrade_url: null, more: { checks: 0, ideas: 0, designs: 0 } });
+    expect(j).toMatchObject({ source: "model", plan: { id: "team", name: "Solo Dev" }, upgrade_url: null, more: { checks: 0, ideas: 0, designs: 0 } });
     expect(j.failed.every((f: any) => !f.locked && f.why === `For this shop: ${f.id}.` && f.do === `First: ${f.id}.` && f.prompt === `Agent: ${f.id}.`)).toBe(true);
     // the model's order, which was the reverse of what was sent
     const sentIds = w.toGenclass()[0]!.body.checks.map((c: any) => c.id);

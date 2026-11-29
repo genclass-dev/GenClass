@@ -79,15 +79,16 @@ export interface Plan {
   per_seat?: boolean;
   /** Sold per project (version 4): one subscription of quantity 1 for each app, its metadata naming the app. */
   per_project?: boolean;
-  /** Days free at Checkout before the first payment (Pro: 3), once per account; left out: no trial. */
+  /** Days free at Checkout before the first payment (Pro: 7), once per account; left out: no trial (Business since version 8). */
   trial_days?: number;
   /**
    * `seats`: the people a plan that is not per_seat holds, the owner included (null or left out: no limit). `apps`
    * on Free: how many of an account's projects it covers (a later one is locked until it has a plan).
    * `live_fixes_per_month`: what the runtime may fix on visitors' screens a month for one project (interventions and
    * visual fixes); past it the runtime is told to observe only until the month ends (null or left out: no limit).
+   * `min_seats` on a per_seat plan: the fewest seats one Checkout sells (Business: 5, version 8; left out: 1).
    */
-  limits: { apps: number | null; history_days: number; seats?: number | null; live_fixes_per_month?: number | null };
+  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null };
   /**
    * `genclass suggest` (src/suggest.ts): `per_day`, model runs an account has a day; `shown`, how many items of the
    * plan it is shown (null: all). Left out: 3 and 3.
@@ -277,14 +278,29 @@ export function canBuy(env: Env, account: { id: string; email: string | null }):
 export const dollars = (cents: number): string => `$${cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)}`;
 
 /**
- * "$29 / month", "$50 / developer / month" (a per_seat plan), "$0", or "By agreement" for a plan agreed by email, for
+ * "$29 / month", "$79 / seat / month" (a per_seat plan), "$0", or "By agreement" for a plan agreed by email, for
  * the visitor's country (priceFor); with no country (an email, a message read later), the plan's own price.
  */
 export function priceText(plan: Plan, country?: string | null): string {
   const c = priceFor(plan, country).price_usd_cents.monthly;
   if (c === null) return "By agreement";
   if (!c) return "$0";
-  return `${dollars(c)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / developer" : ""} / month`;
+  return `${dollars(c)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / seat" : ""} / month`;
+}
+
+/** How a plan is billed: each month (every paid plan) or once a year (a plan with a yearly price: Business, version 8). */
+export type Interval = "monthly" | "yearly";
+
+/** The interval a request or a link names ("yearly"), when `plan` sells it; anything else is monthly. */
+export const intervalOf = (plan: Plan, v: unknown): Interval => (v === "yearly" && hasYearly(plan) ? "yearly" : "monthly");
+
+/** `plan` has a yearly price on Stripe (its own price and lookup key; country prices are monthly only). */
+export const hasYearly = (plan: Plan): boolean => (plan.price_usd_cents.yearly ?? 0) > 0 && !!plan.stripe_lookup_keys.yearly;
+
+/** "$790 / seat / year": a plan's yearly price, or null when it has none. */
+export function yearlyText(plan: Plan): string | null {
+  if (!hasYearly(plan)) return null;
+  return `${dollars(plan.price_usd_cents.yearly!)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / seat" : ""} / year`;
 }
 
 /**
@@ -300,8 +316,14 @@ export function pitchLines(plan: Plan): string[] {
  * with the plan's id (`?plan=team`, the links sent before 2026-11-13) still works (planFromParam).
  */
 export const planParam = (plan: Plan): string => plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-/** The plan sold under a link's `plan` (its planParam or its id), or null. */
-export const planFromParam = (v: string | null): Plan | null => (v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? null) : null);
+/**
+ * The names plans had before, as links name them (planParam): Pro is Solo Dev and Business is Startup since 2026-11-29
+ * (the owner), so `?plan=pro` and `?plan=business` in links already sent still reach the same plan.
+ */
+const FORMER_PARAMS: Readonly<Record<string, PlanId>> = { pro: "team", business: "business" };
+/** The plan sold under a link's `plan` (its planParam, its id, or a name it had before), or null. */
+export const planFromParam = (v: string | null): Plan | null =>
+  v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? PAID_PLANS.find((p) => p.id === FORMER_PARAMS[v.toLowerCase()]) ?? null) : null;
 
 /** The most seats one Checkout sells and one account holds on a per_seat plan; a larger team is agreed by email. */
 export const MAX_SEATS = 200;
@@ -309,6 +331,18 @@ export const MAX_SEATS = 200;
 /** A seat count as asked for (Checkout) or as Stripe reports it (a subscription item's quantity): 1 to MAX_SEATS. */
 export function cleanSeats(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_SEATS ? v : null;
+}
+
+/** The fewest seats one Checkout of a per_seat plan sells: its limits.min_seats (Business: 5), else 1. */
+export function minSeats(plan: Plan): number {
+  const m = plan.limits.min_seats;
+  return plan.per_seat === true && typeof m === "number" && Number.isInteger(m) && m >= 1 && m <= MAX_SEATS ? m : 1;
+}
+
+/** A seat count a buyer may buy of `plan`: a whole number from minSeats(plan) to MAX_SEATS, else null. */
+export function seatsToBuy(plan: Plan, v: unknown): number | null {
+  const n = cleanSeats(v);
+  return n !== null && n >= minSeats(plan) ? n : null;
 }
 
 /** PLAN_GATES = "open": this server gives every account the grant plan (a self-hosted collector). */

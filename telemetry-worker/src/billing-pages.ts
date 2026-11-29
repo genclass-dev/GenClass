@@ -23,8 +23,10 @@ import {
   entitled,
   GRACE_DAYS,
   keepDays,
+  hasYearly,
   LIVE_STATUSES,
   MAX_SEATS,
+  minSeats,
   PAID_PLANS,
   PAST_DUE_GRACE_DAYS,
   RETIRED_PLAN_IDS,
@@ -38,6 +40,7 @@ import {
   viewRanges,
   type Access,
   type Billing,
+  type Interval,
   type Entitlement,
   type Plan,
 } from "./plans.js";
@@ -78,6 +81,10 @@ export interface BillingView {
   picked: string | null;
   /** With a picked plan: open its checkout at once (?start=1, from the genclass command's plan step). */
   go?: boolean;
+  /** The seats asked for on the pricing page (?seats=), for a per_seat plan's picker; left out: its minimum or the team's size. */
+  seats?: number | null;
+  /** The billing asked for on the pricing page (?interval=yearly), for a plan with a yearly price; left out: monthly. */
+  interval?: Interval;
   /** Back from a switch's Checkout (?to=<plan>): the plan it bought. */
   switchTo?: string | null;
   /** Started from a page check (?next=/scan?url=..., billing.ts scanNext): the checkout and this page go back there after. */
@@ -196,6 +203,25 @@ table.cmp tr.cmp-g th{padding:16px 18px 8px;font:500 11px/1 var(--mono);text-tra
 .nope{display:inline-block;width:10px;height:1px;background:var(--ink3);opacity:.5;vertical-align:middle}
 .soon{color:var(--ink3);font-size:12.5px}
 #plans .seats{margin:0 0 8px}
+/* a plan sold per seat (Startup): Monthly or Yearly, the seats, the total, then the button, one under the other */
+.seatbuy{display:flex;flex-direction:column;gap:10px;width:100%}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line)}
+.seg button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:36px;padding:4px 6px;white-space:nowrap;font:500 12.5px/1.1 var(--sans);color:var(--ink2);text-align:center}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.seg em{font:500 10.5px/1 var(--mono);font-style:normal;color:var(--accent)}
+.seg button[aria-pressed="true"] em{color:inherit;opacity:.75}
+.seatrow{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+.seatrow label{font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--ink3)}
+.stepper{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;border:1px solid var(--line);background:var(--paper)}
+.stepper button{all:unset;box-sizing:border-box;cursor:pointer;min-height:34px;display:grid;place-items:center;font:500 15px/1 var(--mono);color:var(--ink)}
+.stepper button:hover{background:var(--accent-t)}
+.stepper input{width:100%;min-width:0;min-height:34px;padding:0;border:0;border-left:1px solid var(--line);border-right:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);text-align:center;font:500 14px var(--mono);-moz-appearance:textfield;appearance:textfield}
+.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.stepper button:focus-visible,.stepper input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.seattotal{margin:0;font:500 15px/1.2 var(--mono);color:var(--ink)}
 @media (max-width:600px){table.cmp{min-width:728px}table.cmp col.k{width:108px}table.cmp th,table.cmp td{padding:10px 12px;font-size:13px}table.cmp thead th{padding:16px 12px 14px}.cmp-pr{font-size:22px}.cmp-sum{min-height:0}table.cmp tr.cmp-g th{padding:14px 12px 8px}}
 `;
 
@@ -368,12 +394,15 @@ function statusLine(v: BillingView, plan: Plan): string {
     return `You are on the ${name} plan, in a trial until ${day(b.current_period_end)}. When it ends your card is charged for the first month (${esc(priceText(plan, v.country ?? null))}). Cancel before then and nothing is charged; ${esc(plan.name)} then ends at once.`;
   }
   if (plan.per_seat === true && v.access.seats !== null) {
+    // no total: the account row does not say whether the subscription is monthly or yearly (Business, version 8)
     const n = v.access.seats;
-    const total = (priceFor(plan, v.country ?? null).price_usd_cents.monthly ?? 0) * n;
-    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>, ${esc(priceText(plan, v.country ?? null))} (${dollars(total)} a month). It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
+    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>. It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
   }
   return `You are on the ${name} plan, ${esc(priceText(plan, v.country ?? null))}. It renews on ${day(b.current_period_end)}. If you cancel, it ends that day.`;
 }
+
+/** A seat total in US cents as the page's script writes it: "$395", "$10,270", "$1,027.50". */
+const total = (c: number): string => `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 /** The button (or tag) under a plan's name, and the line under it: what this account can do with that plan now. */
 function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pick: boolean; act: string; note: string } {
@@ -386,11 +415,24 @@ function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pic
   const pick = !cur && v.picked === p.id && v.live && !waiting;
   // the days free this plan starts with for this account: said on the button while the account has them (never on a switch)
   const days = !subscribed ? (v.trialDays?.[p.id] ?? 0) : 0;
-  const price = priceText(p, v.country ?? null).replace(" / month", " a month").replace(/ \/ (developer|project)/, " a $1");
-  // a plan sold per seat asks how many people first (the owner is one); Stripe's page shows it and lets them change it
+  const price = priceText(p, v.country ?? null).replace(" / month", " a month").replace(/ \/ (seat|project)/, " a $1");
+  // a plan sold per seat asks how many people first (the owner is one; at least the plan's minimum), and monthly or
+  // yearly when it has a yearly price; Stripe's page shows the seats and lets them change it
+  const min = minSeats(p);
+  const asked = v.picked === p.id && typeof v.seats === "number" ? v.seats : null;
+  const start = Math.min(MAX_SEATS, Math.max(min, asked ?? v.team?.used ?? min));
+  const yearly = hasYearly(p) && v.picked === p.id && v.interval === "yearly";
+  const id = esc(p.id);
+  // the total for the seats shown, a month (the visitor's country's price) or a year; the page's script keeps it in step
+  const m = priceFor(p, v.country ?? null).price_usd_cents.monthly ?? 0;
+  const y = hasYearly(p) ? p.price_usd_cents.yearly! : 0;
+  const save = (PLANS_FILE as { yearly_saving_percent?: number }).yearly_saving_percent;
+  const billed = hasYearly(p)
+    ? `<div class="seg" role="group" aria-label="Billed" data-interval="${id}" data-value="${yearly ? "yearly" : "monthly"}"><button type="button" data-set="monthly" aria-pressed="${!yearly}">Monthly</button><button type="button" data-set="yearly" aria-pressed="${yearly}">Yearly${save ? ` <em>&minus;${save}%</em>` : ""}</button></div>`
+    : "";
   const seats =
     p.per_seat === true
-      ? `<label class="seats" for="seats-${esc(p.id)}">Seats <input id="seats-${esc(p.id)}" type="number" inputmode="numeric" min="1" max="${MAX_SEATS}" step="1" value="${Math.max(1, v.team?.used ?? 1)}" data-seats="${esc(p.id)}"></label>`
+      ? `<div class="seatbox" data-seatbox="${id}" data-m="${m}" data-y="${y}">${billed}<div class="seatrow"><label for="seats-${id}">Seats</label><span class="stepper"><button type="button" data-step="-1" aria-label="One seat fewer">-</button><input id="seats-${id}" type="number" inputmode="numeric" min="${min}" max="${MAX_SEATS}" step="1" value="${start}" data-seats="${id}" data-min="${min}"><button type="button" data-step="1" aria-label="One seat more">+</button></span></div><p class="seattotal" aria-live="polite">${yearly ? `${total(y * start)} a year` : `${total(m * start)} a month`}</p></div>`
       : "";
   // the first paid plan's button is the strong one, unless another was picked on the pricing page
   const label = subscribed ? `Switch to ${esc(p.name)}` : days ? `Start ${days} days free` : `Upgrade to ${esc(p.name)}`;
@@ -399,7 +441,7 @@ function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pic
     ? v.projects?.length
       ? `<a class="btn" href="#projects"><span>Choose a project</span></a>`
       : '<span class="muted">Add a project first: run npx genclass in your app.</span>'
-    : `${seats}<button class="btn${p !== PAID_PLANS[0] && !pick ? " ghost" : ""}" type="button" data-plan="${esc(p.id)}"${pick ? " data-pick" : ""}${days ? ` aria-label="Start ${esc(p.name)} with ${days} days free"` : ""}><span>${label}</span></button>`;
+    : `${seats ? '<div class="seatbuy">' + seats : ""}<button class="btn${p !== PAID_PLANS[0] && !pick ? " ghost" : ""}" type="button" data-plan="${esc(p.id)}"${pick ? " data-pick" : ""}${days ? ` aria-label="Start ${esc(p.name)} with ${days} days free"` : ""}><span>${label}</span></button>${seats ? "</div>" : ""}`;
   // genclass.dev's Contact sales form (the site's /enterprise#contact, posting to /api/sales here)
   const talk = `<a class="btn ghost" href="https://genclass.dev/enterprise#contact"><span>Contact sales</span></a>`;
   let act = "";
@@ -430,7 +472,7 @@ const utcDay = (iso: string): string => {
 const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
   ["Apps", (p) => (p.limits.apps === null ? "Any number" : count(p.limits.apps))],
   ["History kept", (p) => historyWords(p.limits.history_days)],
-  ["People", (p) => (p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
+  ["People", (p) => (p.per_seat === true ? `${count(minSeats(p))} to ${count(MAX_SEATS)} seats` : p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
   ["Live fixes a month", (p) => (p.limits.live_fixes_per_month === null || p.limits.live_fixes_per_month === undefined ? "Unlimited" : `${count(p.limits.live_fixes_per_month)} per app`)],
   ["Suggestions a day", (p) => count(suggestionLimits(p).per_day)],
 ];
@@ -440,7 +482,7 @@ const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
  * that is no feature: "Everything in ..." and the trial's own line (the button says that). Exported for the test that
  * every line of billing/plans.json is either a row of the table or one of these.
  */
-export const LIMIT_LINE = /^Everything in |days free|^(?:one|up to \d+|any number of) apps?$|history$|last \d+ days|seat limit|suggestions a day|live fixes/i;
+export const LIMIT_LINE = /^Everything in |days free|^(?:one|up to \d+|any number of) apps?$|history$|last \d+ days|seat limit|^\d+ to \d+ seats$|suggestions a day|live fixes/i;
 
 /** Whether `p` includes the feature `text`: its own line, or a plan it has "Everything in" (followed, never in a loop). */
 function includes(p: Plan, text: string, seen: Set<string> = new Set()): { available: boolean } | null {
@@ -469,7 +511,7 @@ function plansTable(v: BillingView, current: Plan): string {
   const head = acts
     .map(({ p, cur, pick, act, note }) => {
       const c = priceFor(p, v.country ?? null).price_usd_cents.monthly;
-      const per = p.per_project === true ? " a project" : p.per_seat === true ? " a developer" : "";
+      const per = p.per_project === true ? " a project" : p.per_seat === true ? " a seat" : "";
       const price = c === null ? '<div class="cmp-pr words">By agreement</div>' : `<div class="cmp-pr">${esc(dollars(c ?? 0))}<small>${c ? `${per} a month` : "forever"}</small></div>`;
       const tag = cur ? ` <span class="tag">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "This server" : "Your plan"}</span>` : "";
       return `<th scope="col" class="${[cur ? "cur" : "", pick ? "pick" : ""].filter(Boolean).join(" ")}" data-col="${esc(p.id)}"><div class="cmp-n">${esc(p.name)}${tag}</div>${price}<div class="cmp-sum">${esc(p.summary)}</div><div class="cmp-act">${act}</div>${note ? `<div class="cmp-note">${note}</div>` : ""}</th>`;
@@ -917,7 +959,7 @@ export function billingPage(nonce: string, v: BillingView): string {
   <p class="intro">Need more apps or a team? Write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>
 </section>`
     : `<section class="blk" id="plans">
-  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly</span>` : ""}</div>
+  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly${PAID_PLANS.some(hasYearly) ? ` (${PAID_PLANS.filter(hasYearly).map((p) => esc(p.name)).join(" and ")} also yearly)` : ""}</span>` : ""}</div>
   ${plansTable(v, plan)}
   <p class="err" id="planerr" role="alert"></p>
   ${switchNote}${managed}
@@ -959,12 +1001,35 @@ ${teamSection(v)}
       var body = { plan: b.getAttribute("data-plan") }, seats = document.querySelector('[data-seats="' + body.plan + '"]');
       if (cfg.next) body.next = cfg.next;
       if (seats) {
-        var n = Number(seats.value);
-        if (!(n >= 1 && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from 1 to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
+        var n = Number(seats.value), min = Number(seats.getAttribute("data-min")) || 1;
+        if (!(n >= min && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from " + min + " to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
         body.seats = n;
       }
+      var interval = document.querySelector('[data-interval="' + body.plan + '"]');
+      if (interval && interval.getAttribute("data-value") === "yearly") body.interval = "yearly";
       gcBusy(b, true, "Opening Stripe...");
       gcPost("/api/billing/checkout", body).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    });
+  });
+  // a plan sold per seat: Monthly or Yearly, the - and + buttons, and the total for the seats, kept in step
+  document.querySelectorAll("[data-seatbox]").forEach(function(box){
+    var input = box.querySelector("input"), out = box.querySelector(".seattotal"), seg = box.querySelector(".seg");
+    var min = Number(input.getAttribute("data-min")) || 1, max = Number(input.getAttribute("max")) || ${MAX_SEATS};
+    var m = Number(box.getAttribute("data-m")), y = Number(box.getAttribute("data-y"));
+    function money(c){ return "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 }); }
+    function seatsNow(){ return Math.min(max, Math.max(min, Math.round(Number(input.value)) || min)); }
+    function show(){ var n = seatsNow(), yr = seg && seg.getAttribute("data-value") === "yearly"; out.textContent = yr ? money(y * n) + " a year" : money(m * n) + " a month"; }
+    box.querySelectorAll("[data-step]").forEach(function(b){
+      b.addEventListener("click", function(){ input.value = String(Math.min(max, Math.max(min, seatsNow() + Number(b.getAttribute("data-step"))))); show(); });
+    });
+    input.addEventListener("input", show);
+    input.addEventListener("change", function(){ input.value = String(seatsNow()); show(); });
+    if (seg) seg.querySelectorAll("[data-set]").forEach(function(b){
+      b.addEventListener("click", function(){
+        seg.setAttribute("data-value", b.getAttribute("data-set"));
+        seg.querySelectorAll("[data-set]").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); });
+        show();
+      });
     });
   });
   // the team: an invite link is shown once; removing, revoking and leaving take two clicks (gcArm)

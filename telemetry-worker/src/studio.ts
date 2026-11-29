@@ -17,6 +17,7 @@
 // Imports only escape.ts, so pages.ts, account-pages.ts and billing-pages.ts can all use it without an import cycle.
 
 import { esc } from "./escape.js";
+import { markSvg } from "./mark.js";
 
 // --------------------------------------------------------------------------------------------- icons
 
@@ -83,15 +84,15 @@ const DIVIDER =
 /** genclass.dev's fonts: Geist for text, Geist Mono for code and night headlines, Newsreader for page titles by day. */
 export const STUDIO_FONTS = "https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&family=Newsreader:opsz,wght@6..72,500&display=swap";
 
-/** genclass.dev's mark, at the top of the sidebar (and in the header on a phone). */
-const MARK = '<img src="https://genclass.dev/brand/mark.svg?v=9" alt="" width="24" height="24">';
+/** genclass.dev's mark, at the top of the sidebar (and in the header on a phone), in the page's ink. */
+const MARK = markSvg(24);
 
 /** The site's own icons (site/public/brand, apple-touch-icon.png), so every genclass.dev page shows the same one. */
 export const ICON_LINKS =
-  '<link rel="icon" href="https://genclass.dev/brand/mark.svg?v=9" type="image/svg+xml">' +
-  '<link rel="icon" href="https://genclass.dev/brand/mark-32.png?v=9" sizes="32x32" type="image/png">' +
-  '<link rel="icon" href="https://genclass.dev/brand/mark-64.png?v=9" sizes="64x64" type="image/png">' +
-  '<link rel="apple-touch-icon" href="https://genclass.dev/apple-touch-icon.png">';
+  '<link rel="icon" href="https://genclass.dev/brand/icon.svg?v=11" type="image/svg+xml">' +
+  '<link rel="icon" href="https://genclass.dev/brand/mark-32.png?v=11" sizes="32x32" type="image/png">' +
+  '<link rel="icon" href="https://genclass.dev/brand/mark-64.png?v=11" sizes="64x64" type="image/png">' +
+  '<link rel="apple-touch-icon" href="https://genclass.dev/apple-touch-icon.png?v=10">';
 
 // --------------------------------------------------------------------------------------------- theme
 

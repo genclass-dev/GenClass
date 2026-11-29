@@ -84,12 +84,12 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     const deps = { runGit: () => null, fetchFn: through(env), now: now().getTime() };
     // Free: the totals, and the way to the rest (the problems, their pages and the fix prompts are Pro's)
     const data = await fetchApp(me.creds, app.id, "7d", deps);
-    expect(data).toMatchObject({ ok: true, name: "shop", range: "7d", totals: { found: 2, checks: 0 }, problems: [], visitors: null, visitorsPlan: { plan: "Pro", upgradeUrl: `${HOST}/account/billing` }, problemsPlan: { plan: "Pro", trialDays: 7, price: "$25 / month", upgradeUrl: `${HOST}/account/billing?project=${app.id}` }, dashboardUrl: `${HOST}/account/apps/${app.id}` });
+    expect(data).toMatchObject({ ok: true, name: "shop", range: "7d", totals: { found: 2, checks: 0 }, problems: [], visitors: null, visitorsPlan: { plan: "Solo Dev", upgradeUrl: `${HOST}/account/billing` }, problemsPlan: { plan: "Solo Dev", trialDays: 7, price: "$25 / month", upgradeUrl: `${HOST}/account/billing?project=${app.id}` }, dashboardUrl: `${HOST}/account/apps/${app.id}` });
     let code = -1;
     const freeView = await printed(async () => (code = await dashboard({ cwd: dir }, deps)));
     expect(code).toBe(0);
     expect(freeView).toMatch(/Problems found\s+2/);
-    expect(freeView.replace(/\s+/g, " ")).toContain("The problems, the pages they happen on and a fix prompt for each come with Pro. Free shows the totals.");
+    expect(freeView.replace(/\s+/g, " ")).toContain("The problems, the pages they happen on and a fix prompt for each come with Solo Dev. Free shows the totals.");
     expect(freeView.replace(/\s+/g, " ")).toContain("7 days free, then $25 / month. Cancel any time. Start: npx genclass upgrade");
     expect(freeView).not.toContain("the same request went out twice");
     // on Pro (here GenClass's grant for this app): every problem
@@ -149,8 +149,8 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
       designs: [],
       ideasLocked: 2,
       designsLocked: 1,
-      upgradeUrl: `${HOST}/account/billing?plan=pro&from=cli`,
-      upgradePlan: { plan: "Pro", price: "$25 / month", trialDays: 7 },
+      upgradeUrl: `${HOST}/account/billing?plan=solo-dev&from=cli`,
+      upgradePlan: { plan: "Solo Dev", price: "$25 / month", trialDays: 7 },
       limited: false,
     };
     expect(free).toMatchObject({ ...shut, cachedAt: null, remainingToday: 2 });
@@ -163,7 +163,7 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     // with Pro: all of it, a new run, the ideas and the design with the site it is inspired by
     setPlan(sql, me.account.id, "free", { comp_until: new Date(now().getTime() + 86_400_000).toISOString(), comp_plan: "team" });
     const team = await requestPlan(me.creds, DIGEST, { fetchFn: through(env, model) });
-    expect(team).toMatchObject({ ok: true, source: "model", plan: { id: "team", name: "Pro" }, total: 5, locked: 0, lockedIds: [], upgradeUrl: null, ideasLocked: 0, designsLocked: 0, cachedAt: null });
+    expect(team).toMatchObject({ ok: true, source: "model", plan: { id: "team", name: "Solo Dev" }, total: 5, locked: 0, lockedIds: [], upgradeUrl: null, ideasLocked: 0, designsLocked: 0, cachedAt: null });
     expect((team as any).items).toHaveLength(5);
     expect((team as any).ideas.map((i: any) => i.title)).toEqual(["idea 1", "idea 2"]);
     expect((team as any).designs).toEqual([{ title: "Calm product pages", inspiredBy: "https://linear.app", why: "why linear", prompt: design.prompt.trim() }]);

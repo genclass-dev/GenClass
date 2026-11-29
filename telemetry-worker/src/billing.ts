@@ -50,11 +50,14 @@ import {
   accountBilling,
   accountPlan,
   canBuy,
-  cleanSeats,
   countryOf,
   entitled,
+  hasYearly,
+  intervalOf,
   isLifetime,
   MAX_SEATS,
+  minSeats,
+  seatsToBuy,
   FREE,
   PAID_PLANS,
   PLANS,
@@ -292,7 +295,11 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       const next = scanNext(url.searchParams.get("next"));
       const a = await webSession(c);
       // the plan picked on the pricing page (and where to go after) survives the sign-in
-      if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
+      // ... with the seats and the billing picked there (a per_seat plan, a plan with a yearly price)
+      const seatsAsked = picked?.per_seat === true ? seatsToBuy(picked, Number(url.searchParams.get("seats"))) : null;
+      const yearlyAsked = !!picked && intervalOf(picked, url.searchParams.get("interval")) === "yearly";
+      const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${yearlyAsked ? "&interval=yearly" : ""}`;
+      if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${asked}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
       // already on Pro (its own, a grant, a team's seat): no second checkout, straight back to the report
       if (next && (await proVia(c, a.account)) !== null) return redirect(next);
       // a plan sold per project, picked on the pricing page or started from an older genclass command: the plan page
@@ -335,6 +342,9 @@ export async function routeBilling(request: Request, url: URL, path: string, env
           done: url.searchParams.get("done") === "1",
           picked: picked?.id ?? null,
           go,
+          // the pricing page's seat picker and Monthly/Yearly toggle (Business, version 8): kept only when they fit the plan
+          ...(picked && picked.per_seat === true ? { seats: seatsToBuy(picked, Number(url.searchParams.get("seats"))) } : {}),
+          ...(picked ? { interval: intervalOf(picked, url.searchParams.get("interval")) } : {}),
           next,
           switchTo: pickedPlan(url.searchParams.get("to"))?.id ?? null,
           managedPlans: PAID_PLANS.filter((p) => managedPayments(env, p)).map((p) => p.name),
@@ -405,7 +415,7 @@ async function chooseFree(c: C, f: Fetch, id: string): Promise<Response> {
   const p = await ownedProject(c, a.account.id, id);
   if (!p || !p.id) return fail(404, "not found");
   const access = await projectAccess(c.db, p, c.env, c.now);
-  if (access.locked) return fail(409, access.locked === "pro_apps" ? "your plan covers no more apps: more apps come with Business or Enterprise" : `Free covers ${FREE.limits.apps === 1 ? "one app" : `${FREE.limits.apps ?? 1} apps`}, and this one is past it: it needs a paid plan`);
+  if (access.locked) return fail(409, access.locked === "pro_apps" ? `your plan covers no more apps: more apps come with ${planById("business").name} or ${planById("enterprise").name}` : `Free covers ${FREE.limits.apps === 1 ? "one app" : `${FREE.limits.apps ?? 1} apps`}, and this one is past it: it needs a paid plan`);
   const at = c.now.toISOString();
   await c.db.batch([
     c.db.prepare("INSERT INTO plan_feedback (account_id, project_id, reason, note, created) VALUES (?, ?, ?, ?, ?)").bind(a.account.id, p.id, reason[0], note || null, at),
@@ -465,13 +475,19 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
     if (typeof body.project_id !== "string" || !body.project_id) return fail(400, `the ${plan.name} plan is bought for one project: send project_id`);
     return checkoutProject(c, f, a, plan, body.project_id);
   }
-  // a plan sold per seat (Pro since version 5): how many developers (the owner included); one when the page sends none
-  let seats = 1;
+  // a plan sold per seat (Business since version 8): how many people (the owner included); the plan's minimum when the
+  // page sends none
+  let seats = minSeats(plan);
   if (plan.per_seat === true && body.seats !== undefined) {
-    const n = cleanSeats(body.seats);
-    if (n === null) return fail(400, `seats is a whole number from 1 to ${MAX_SEATS}; for a larger team email ${PLANS_FILE.contact}`);
+    const n = seatsToBuy(plan, body.seats);
+    if (n === null) return fail(400, `seats is a whole number from ${minSeats(plan)} to ${MAX_SEATS}; for a larger team email ${PLANS_FILE.contact}`);
     seats = n;
   }
+  // monthly, or yearly for a plan with a yearly price (Business since version 8)
+  if (body.interval !== undefined && body.interval !== "monthly" && intervalOf(plan, body.interval) !== "yearly") {
+    return fail(400, `the ${plan.name} plan is billed monthly${hasYearly(plan) ? " or yearly" : ""}`);
+  }
+  const interval = intervalOf(plan, body.interval);
   // started from an app's plan page: Stripe returns there; from a page check (next): Stripe and the plan page return to it
   const backTo = typeof body.project_id === "string" && (await ownedProject(c, a.account.id, body.project_id))?.id ? body.project_id : undefined;
   const next = backTo ? null : scanNext(typeof body.next === "string" ? body.next : null);
@@ -512,13 +528,13 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
         if (await foreignInvoice(c.env, f, customer.id, subs)) return refuseShared(c, f, account.id, customer.id, SHARED_INVOICE);
         // once the new subscription's first payment clears, the webhook refunds `held`'s unused time to its card and
         // cancels it; until then it stays
-        const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats, country: countryOf(c.req) });
+        const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats, interval, country: countryOf(c.req) });
         return json(200, { url, switch: true });
       }
     }
     // the first subscription starts with the plan's trial (trialFor), once per account
     const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0) : 0;
-    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, trialDays, backTo, country: countryOf(c.req), ...(next ? { next } : {}) });
+    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, interval, trialDays, backTo, country: countryOf(c.req), ...(next ? { next } : {}) });
     return json(200, { url, trial_days: trialDays || null });
   } catch (e) {
     return stripeFail(e);

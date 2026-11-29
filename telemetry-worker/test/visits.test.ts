@@ -184,7 +184,7 @@ describe("funnels (stored per app, counted from the visits' routes)", () => {
     expect(await link.json()).toEqual({
       ok: false,
       // the paid plan's display name is Pro since 2026-11-12 (its id stays team)
-      error: "funnels are part of visitor analytics, which comes with the Pro plan; see the plans at https://genclass.dev/account/billing",
+      error: "funnels are part of visitor analytics, which comes with the Solo Dev plan; see the plans at https://genclass.dev/account/billing",
       upgrade_url: "https://genclass.dev/account/billing",
     });
     const { cookie } = await signedIn(env);

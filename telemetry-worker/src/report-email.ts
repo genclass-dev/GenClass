@@ -333,7 +333,7 @@ function appsSection(r: Report): string {
   const th = (t: string, right = true) => `<th class="gc-i3 gc-rule" style="padding:0 0 8px 8px;font-size:12px;line-height:16px;font-weight:600;color:${C.ink3};text-align:${right ? "right" : "left"};${border};white-space:nowrap">${esc(t)}</th>`;
   const td = (h: string, right = true) => `<td class="gc-i1 gc-rule" style="padding:10px 0 10px 8px;font-size:14px;line-height:20px;color:${C.ink};text-align:${right ? "right" : "left"};${border};vertical-align:top${right ? ";white-space:nowrap" : ""}">${h}</td>`;
   const sub = (t: string) => (t ? `<br><span class="gc-i3" style="font-size:12px;line-height:16px;color:${C.ink3}">${esc(t)}</span>` : "");
-  const name = (x: AppReport, status: string) => `<td class="gc-rule" style="padding:10px 0;font-size:14px;line-height:20px;text-align:left;${border};vertical-align:top">${a(x.dashboard, x.name)}${sub(`${x.pro ? "Pro" : "Free"} · ${status}`)}</td>`;
+  const name = (x: AppReport, status: string) => `<td class="gc-rule" style="padding:10px 0;font-size:14px;line-height:20px;text-align:left;${border};vertical-align:top">${a(x.dashboard, x.name)}${sub(`${x.plan ?? (x.pro ? "Paid" : "Free")} · ${status}`)}</td>`;
   const demo = r.apps.filter((x) => x.demo);
   if (!measured(r).length) {
     // nothing measured yet: the lead names one app; several get a row each with their state
@@ -525,7 +525,7 @@ export function htmlOf(r: Report): string {
   // the date (the subject says which report); the hour too when reports come hourly or this is an alert
   const when = `${r.kind === "alert" ? "Alert · " : r.kind === "test" ? "Test · " : ""}${day(r.generated)}${r.kind === "alert" || r.every === "hourly" ? `, ${clock(r.generated)}` : ""}`;
   const head = `<table ${TABLE}><tr>
-<td style="vertical-align:middle;white-space:nowrap"><a class="gc-i1" href="${esc(r.links.origin)}" style="text-decoration:none;color:${C.ink};font-size:16px;line-height:24px;font-weight:700"><img src="https://genclass.dev/brand/mark-64.png?v=9" width="24" height="24" alt="" style="vertical-align:-6px;border:0;margin-right:8px">GenClass</a></td>
+<td style="vertical-align:middle;white-space:nowrap"><a class="gc-i1" href="${esc(r.links.origin)}" style="text-decoration:none;color:${C.ink};font-size:16px;line-height:24px;font-weight:700"><img src="https://genclass.dev/brand/mark-64.png?v=11" width="24" height="24" alt="" style="vertical-align:-6px;border:0;margin-right:8px">GenClass</a></td>
 <td class="gc-i3" style="vertical-align:middle;text-align:right;font-size:13px;line-height:19px;color:${C.ink3}">${esc(when)}</td></tr></table>`;
   // a new account's first step is to connect its app: that section comes before the empty numbers
   const setupFirst = !measured(r).length || r.items.some((i) => i.section === "setup" && i.p === 0);
@@ -583,7 +583,7 @@ export function textOf(r: Report): string {
   if (l.text) out.push(l.text, "");
   if (cl) out.push(cl, "");
   l.steps.forEach((x, k) => out.push(`${k + 1}. ${x.title}${x.why ? `. ${x.why}` : ""}`, ...(x.prompt ? [`   Prompt: ${x.prompt}`] : []), ""));
-  if (l.model && r.actionsHidden) out.push(`${plural(r.actionsHidden, "next step", "next steps")} with prompts: in the other half, with ${r.upgrade?.plan ?? "Pro"}.`, "");
+  if (l.model && r.actionsHidden) out.push(`${plural(r.actionsHidden, "next step", "next steps")} with prompts: in the other half, with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   // a prompt's link is long and its text is printed in full below
   if (l.button && !l.button.prompt) out.push(`${l.button.label}: ${l.button.href}`, "");
   if (r.upgrade && r.apps.length && r.kind !== "alert") {
@@ -593,16 +593,16 @@ export function textOf(r: Report): string {
   out.push("----", "");
   const now = problemItems(r).filter((i) => i.p <= 1);
   if (now.length) out.push("FIX THESE FIRST", "", ...now.flatMap(textItem));
-  for (const x of r.problemsHidden) out.push(`Locked: ${plural(x.counts[0] + x.counts[1] + x.counts[2], "more problem", "more problems")} on ${x.app} (${byP(x.counts)}): in the other half, with ${r.upgrade?.plan ?? "Pro"}.`, "");
+  for (const x of r.problemsHidden) out.push(`Locked: ${plural(x.counts[0] + x.counts[1] + x.counts[2], "more problem", "more problems")} on ${x.app} (${byP(x.counts)}): in the other half, with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   const setup = setupItems(r);
   if (r.kind !== "alert") {
     if (r.apps.length) {
       out.push("YOUR APPS");
       for (const x of r.apps) {
         const t = x.totals;
-        if (x.demo) { out.push(`- ${x.name} (${x.pro ? "Pro" : "Free"}): sample data until real visits arrive. ${x.dashboard}`); continue; }
-        if (!x.lastEvent) { out.push(`- ${x.name} (${x.pro ? "Pro" : "Free"}): not connected yet. ${x.dashboard}`); continue; }
-        out.push(`- ${x.name} (${x.pro ? "Pro" : "Free"}): ${fmt(t.loads)} page loads, ${fmt(t.problems)} problems, ${fmt(t.checks)} checks, ${fmt(t.fixed)} fixed live. ${x.dashboard}`);
+        if (x.demo) { out.push(`- ${x.name} (${x.plan ?? (x.pro ? "Paid" : "Free")}): sample data until real visits arrive. ${x.dashboard}`); continue; }
+        if (!x.lastEvent) { out.push(`- ${x.name} (${x.plan ?? (x.pro ? "Paid" : "Free")}): not connected yet. ${x.dashboard}`); continue; }
+        out.push(`- ${x.name} (${x.plan ?? (x.pro ? "Paid" : "Free")}): ${fmt(t.loads)} page loads, ${fmt(t.problems)} problems, ${fmt(t.checks)} checks, ${fmt(t.fixed)} fixed live. ${x.dashboard}`);
       }
       out.push("");
     }
