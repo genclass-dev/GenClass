@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import { ANALYTICS_RUNTIME, analyticsPrompt, CDN_SCRIPT, DASH_CSS, dashboardPage, DEFAULT_CHOICES, esc, installPrompt, KEY_RUNTIME, MCP_PKG, MESH_SCRIPT, notFoundPage, openSourcePage, openSourcePrompt, orgName, RUNTIME_PKG, securityHeaders, SNIPPET_RUNTIME, setupPage, startPage, type DashboardOptions } from "../src/pages.js";
 import { FRAME_SCALE, scaleCss, STUDIO_FONTS, THEME_HEAD_JS } from "../src/studio.js";
+import { markSvg } from "../src/mark.js";
 
 const setupOf = (o: Record<string, unknown> = {}) => setupPage("n", { token: "gc_TestToken0123456789abc", secret: "a".repeat(32), lastEvent: null, ...o });
 import { accountPage, devicePage, forgotPage, getStartedPage, lockedLinkPage, loginPage, messagePage, newProjectPage, ORG_CSS, passkeyStepPage, pendingPage, signupPage, SITE_CHECKED_JS } from "../src/account-pages.js";
@@ -622,7 +623,7 @@ describe("pages: genclass.dev's palette, buttons, header and focus ring on /star
       expect(html).not.toMatch(/border-radius:[1-9]\d*px/);
     }
     expect(startPage("n")).toMatch(/header\.top\{position:sticky;top:0;/);
-    expect(startPage("n")).toContain('<a class="logo" href="https://genclass.dev/"><img src="https://genclass.dev/brand/mark.svg?v=9" alt="" width="24" height="24">GenClass</a>');
+    expect(startPage("n")).toContain(`<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`);
     // the frame: the same tokens, square buttons (primary in ink), the 56px sticky header
     const dash = dashboardPage("n", project);
     for (const t of tokens) expect(dash).toContain(t);
@@ -632,7 +633,7 @@ describe("pages: genclass.dev's palette, buttons, header and focus ring on /star
     expect(dash).toContain(".sb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:61.6px;");
     expect(dash).toContain(scaleCss(".btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 14px;border-radius:0;"));
     expect(dash).toContain("border:1px solid var(--brand-b);background:var(--accent-f);color:var(--on-green);");
-    expect(dash).toContain('<img src="https://genclass.dev/brand/mark.svg?v=9" alt="" width="24" height="24">');
+    expect(dash).toContain(markSvg(24));
   });
 
   it("the frame is drawn 1.1 times larger than written from 768px wide: px lengths scale, hairlines and breakpoints stay", () => {

@@ -10,6 +10,7 @@
 
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
+import { markSvg } from "./mark.js";
 import { COPY_JS, icon, ICON_LINKS, LOCK_JS, STUDIO_FONTS, studioPage, THEME_COLOR_METAS, THEME_HEAD_JS, THEME_JS, themeButton, type ProductMenu, type RailItem } from "./studio.js";
 
 export { embed, esc };
@@ -59,7 +60,7 @@ export function securityHeaders(nonce: string, extra: Record<string, string> = {
 
 /** The header logo, as on genclass.dev: the mark and the name set in type. */
 export const LOGO =
-  '<a class="logo" href="https://genclass.dev/"><img src="https://genclass.dev/brand/mark.svg?v=9" alt="" width="24" height="24">GenClass</a>';
+  `<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`;
 
 /** The MCP server for coding agents, pinned as its own install blocks pin it (packages/mcp/src/clients.ts). */
 export const MCP_PKG = "@genclass/mcp@0.2.2";
@@ -145,7 +146,7 @@ header.top{position:sticky;top:0;z-index:20;background:var(--head);backdrop-filt
 header.top .wrap{display:flex;align-items:center;gap:22px;height:64px}
 body:has(.app) header.top .wrap{max-width:1360px}
 .logo{display:flex;align-items:center;gap:10px;flex:none;font:700 17px var(--sans);letter-spacing:-.02em;color:var(--ink);text-decoration:none}
-.logo img{width:24px;height:24px;display:block}
+.logo img,.logo svg{width:24px;height:24px;display:block}
 header.top nav{margin-left:auto;display:flex;gap:22px;font-size:14px;color:var(--ink2);align-items:center}
 header.top nav a{text-decoration:none;white-space:nowrap}
 header.top nav a:not(.btn):hover,header.top nav .so button:hover,header.top nav a[aria-current=page]{color:var(--ink)}
