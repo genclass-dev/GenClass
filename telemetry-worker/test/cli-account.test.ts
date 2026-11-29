@@ -41,7 +41,7 @@ const LIVE = { STRIPE_SECRET_KEY: "sk_live_fake", INTEGRATIONS_KEY: SEAL };
 /** A server that sells nothing (no Stripe key): the genclass command is not locked there, so Free meets its plan's own rules. */
 const NOT_SOLD = { INTEGRATIONS_KEY: SEAL };
 /** The 402 a Free CLI session gets where Pro is on sale (src/cli.ts cliPaid, the owner's call of 2026-11-13). */
-const NEEDS_PRO = { ok: false, needs_pro: true, paid: false, plan: "Pro", checkout_url: "https://genclass.dev/account/billing?plan=pro&start=1" };
+const NEEDS_PRO = { ok: false, needs_pro: true, paid: false, plan: "Solo Dev", checkout_url: "https://genclass.dev/account/billing?plan=solo-dev&start=1" };
 const get = (env: E, path: string, bearer: string) => call(env, "GET", path, { bearer, origin: null });
 const send = (env: E, method: string, path: string, bearer: string, body?: unknown, fetch?: Fetch) => call(env, method, path, { bearer, origin: null, body, fetch });
 const json = async (r: Promise<Response> | Response) => (await (await r).json()) as any;
@@ -115,13 +115,13 @@ describe("genclass command: GET /api/cli/account and POST /api/cli/team/invite",
     expect(j.includes).toEqual({ analytics: false, forwarding: false, export: false, private_repositories: false });
     expect(j.team).toEqual({ seats: 1, used: 1, members: [], invites: [], memberships: [] });
     // the plan id stays team; its name is Pro, and an account that never had a subscription starts with 7 days free
-    expect(j.offer.plan).toEqual({ id: "team", name: "Pro" });
+    expect(j.offer.plan).toEqual({ id: "team", name: "Solo Dev" });
     expect(j.offer.trial_days).toBe(7);
     expect(j.billing_url).toBe("https://genclass.dev/account/billing");
     // nothing of how the account signs in or pays
     expect(JSON.stringify(j)).not.toMatch(/stripe|customer|password|passkey/i);
     // the genclass command is Pro's where Pro is sold: the account says so, and every other route answers 402
-    expect(j.cli).toEqual({ paid: false, plan: "Pro", price: "$25 / month", trial_days: 7, checkout_url: "https://genclass.dev/account/billing?plan=pro&start=1" });
+    expect(j.cli).toEqual({ paid: false, plan: "Solo Dev", price: "$25 / month", trial_days: 7, checkout_url: "https://genclass.dev/account/billing?plan=solo-dev&start=1" });
     const no = await send(env, "POST", "/api/cli/team/invite", me.bearer, {});
     expect(no.status).toBe(402);
     expect(await no.json()).toMatchObject(NEEDS_PRO);
@@ -138,7 +138,7 @@ describe("genclass command: GET /api/cli/account and POST /api/cli/team/invite",
     const me = await cliUser(env);
     team(sql, me.account.id);
     const j = await json(get(env, "/api/cli/account", me.bearer));
-    expect(j.plan).toMatchObject({ id: "team", name: "Pro", price: "$25 / month" });
+    expect(j.plan).toMatchObject({ id: "team", name: "Solo Dev", price: "$25 / month" });
     // Pro is one developer since plans.json version 7, for up to 3 apps
     expect([j.access, j.limits.seats, j.limits.apps, j.limits.history_days]).toEqual(["paid", 1, 3, 90]);
     expect(j.includes).toEqual({ analytics: true, forwarding: true, export: true, private_repositories: true });
@@ -147,14 +147,14 @@ describe("genclass command: GET /api/cli/account and POST /api/cli/team/invite",
     // no seat for a member on Pro: the team comes with Business
     const one = await send(env, "POST", "/api/cli/team/invite", me.bearer, {});
     expect(one.status).toBe(403);
-    expect(await one.json()).toMatchObject({ ok: false, error: expect.stringContaining("the Pro plan is for one person; members come with Business") });
+    expect(await one.json()).toMatchObject({ ok: false, error: expect.stringContaining("the Solo Dev plan is for one person; members come with Startup") });
     // a Pro subscription bought per developer under version 5 keeps its seats
     team(sql, me.account.id, 3);
     expect((await json(get(env, "/api/cli/account", me.bearer))).limits.seats).toBe(3);
     // Business: per seat since version 8 (the seats paid for), up to 10 apps, 180 days; seats not written yet: no limit
     setPlan(sql, me.account.id, "business", { seats: null });
     const k = await json(get(env, "/api/cli/account", me.bearer));
-    expect(k.plan).toMatchObject({ id: "business", name: "Business", price: "$79 / seat / month" });
+    expect(k.plan).toMatchObject({ id: "business", name: "Startup", price: "$79 / seat / month" });
     expect([k.access, k.limits.seats, k.limits.apps, k.limits.history_days]).toEqual(["paid", null, 10, 180]);
     setPlan(sql, me.account.id, "business", { seats: 12 });
     expect((await json(get(env, "/api/cli/account", me.bearer))).limits.seats).toBe(12);
@@ -190,7 +190,7 @@ describe("genclass command: /api/cli/connections (forwarding, src/billing.ts int
       kinds: ["sentry", "posthog", "datadog", "slack", "webhook"],
       private_link: false,
       upgrade_url: "https://genclass.dev/account/billing",
-      plan: "Pro",
+      plan: "Solo Dev",
     });
     const r = await send(env, "PUT", `/api/cli/connections/slack?id=${app.id}`, me.bearer, { url: SLACK });
     expect(r.status).toBe(403);
@@ -323,10 +323,10 @@ describe("genclass command: POST /api/cli/ask (src/ask.ts)", () => {
     expect(r.status).toBe(403);
     expect(await r.json()).toEqual({
       ok: false,
-      error: "asking about your app comes with Pro",
+      error: "asking about your app comes with Solo Dev",
       locked: true,
       needs_plan: true,
-      plan: "Pro",
+      plan: "Solo Dev",
       upgrade_url: `https://genclass.dev/account/billing?project=${app.id}`,
       trial_days: 7,
       price: "$25 / month",
@@ -470,14 +470,14 @@ describe("genclass command: POST /api/cli/ask (src/ask.ts)", () => {
 });
 
 describe("the genclass command is Pro's, its setup is not (src/cli.ts cliPaid, PRO_ROUTE_RE; the owner's calls of 2026-11-13, 'make the entire CLI paid', and 2026-11-24, setup first and the trial after)", () => {
-  const CHECKOUT = "https://genclass.dev/account/billing?plan=pro&start=1";
+  const CHECKOUT = "https://genclass.dev/account/billing?plan=solo-dev&start=1";
   /** What every gated route answers a Free CLI session where Pro is on sale. */
   const LOCKED = {
     ok: false,
-    error: `the genclass command comes with Pro, 7 days free: ${CHECKOUT}`,
+    error: `the genclass command comes with Solo Dev, 7 days free: ${CHECKOUT}`,
     needs_pro: true,
     paid: false,
-    plan: "Pro",
+    plan: "Solo Dev",
     price: "$25 / month",
     trial_days: 7,
     checkout_url: CHECKOUT,
@@ -552,9 +552,9 @@ describe("the genclass command is Pro's, its setup is not (src/cli.ts cliPaid, P
     const { env, sql: db, me } = await freeUser();
     setPlan(db, me.account.id, "free", { subscription_id: "sub_old0000001", subscription_status: "canceled" });
     const r = await get(env, "/api/cli/overview", me.bearer);
-    expect((await r.json() as any).cli).toEqual({ paid: false, plan: "Pro", price: "$25 / month", trial_days: null, checkout_url: CHECKOUT });
+    expect((await r.json() as any).cli).toEqual({ paid: false, plan: "Solo Dev", price: "$25 / month", trial_days: null, checkout_url: CHECKOUT });
     const no = await send(env, "POST", "/api/cli/suggest", me.bearer, {});
-    expect(await no.json()).toMatchObject({ error: `the genclass command comes with Pro: ${CHECKOUT}`, trial_days: null });
+    expect(await no.json()).toMatchObject({ error: `the genclass command comes with Solo Dev: ${CHECKOUT}`, trial_days: null });
   });
 
   it("the same account's browser session is never gated: the website keeps Free", async () => {
@@ -612,12 +612,12 @@ describe("the genclass command is Pro's, its setup is not (src/cli.ts cliPaid, P
     // and he works under the team's plan: its name, its suggestions, no offer of a second Pro (cli.ts workingAccess)
     const seen = await json(get(t.env, "/api/cli/overview", bob.bearer));
     // the plan the member works under: the team's, paid (`source`), through the team (`via`)
-    expect(seen.plan).toEqual({ id: "team", name: "Pro", source: "paid", via: "team" });
+    expect(seen.plan).toEqual({ id: "team", name: "Solo Dev", source: "paid", via: "team" });
     expect(seen.suggestions).toMatchObject({ per_day: 30, shown: null });
     expect(seen.offer).toBeNull();
     const acct = await json(get(t.env, "/api/cli/account", bob.bearer));
     // the team's plan as the member's screens show it: whose team, its apps, its history, what it includes
-    expect(acct.team_plan).toEqual({ id: "team", name: "Pro", source: "paid", owner: "ada@example.com", apps: 3, used_apps: 1, history_days: 90, includes: { analytics: true, forwarding: true, export: true, private_repositories: true } });
+    expect(acct.team_plan).toEqual({ id: "team", name: "Solo Dev", source: "paid", owner: "ada@example.com", apps: 3, used_apps: 1, history_days: 90, includes: { analytics: true, forwarding: true, export: true, private_repositories: true } });
     expect(acct.limits).toMatchObject({ suggestions_per_day: 30, suggestions_shown: null });
     expect(acct.offer).toBeNull();
     // the owner down to one seat: bob is past it, and so gated again; Pro of version 7 is one developer too

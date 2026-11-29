@@ -249,7 +249,7 @@ export function card(h = {}) {
  * the server said ({ plan, trialDays, price, upgradeUrl }); every part of it is cleaned before it is printed.
  */
 export function proBox(what, lock = {}) {
-  const plan = clean(lock.plan ?? "Pro", 20);
+  const plan = clean(lock.plan ?? "Solo Dev", 20);
   out();
   out(`  ${badge(plan.toUpperCase())}`);
   for (const l of wrap(clean(what, 300), width() - 6)) out(`    ${c.bold(l)}`);

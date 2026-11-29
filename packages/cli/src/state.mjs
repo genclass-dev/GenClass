@@ -78,7 +78,7 @@ export function hasPlaywright(cwd, project) {
  * seat or plan count is written here (plans.json changes them): once signed in, the server says them in its own
  * words (`cli.price`, the 402 needs_pro body).
  */
-export const PRO_TERMS = "After the setup, Pro: 7 days free, card on Stripe. Prices: genclass.dev/pricing.";
+export const PRO_TERMS = "After the setup, Solo Dev: 7 days free, card on Stripe. Prices: genclass.dev/pricing.";
 
 /** Free's limits as a few words ("3 apps, 7 days of history, your top 3 suggestions"), from the numbers the server sent. */
 export function freeLimits(free) {
@@ -210,7 +210,7 @@ export async function readState(o = {}, deps = {}) {
     // Pro: the price is said only to someone new (the 0.3.9 user stories: it was quoted to a payer after logout)
     why: creds || st.token
       ? `Opens ${host.overridden && !host.error ? new URL(host.host).host : "genclass.dev"} to sign you in again.`
-      : `Opens ${host.overridden && !host.error ? new URL(host.host).host : "genclass.dev"}. The setup is free; Pro's 7-day free trial comes after it.`,
+      : `Opens ${host.overridden && !host.error ? new URL(host.host).host : "genclass.dev"}. The setup is free; Solo Dev's 7-day free trial comes after it.`,
     more: `Your account is where your apps, their dashboards and your plan live. New here? It is made on that page. Nothing is typed in the terminal. ${PRO_TERMS} Free stays on the website: one app and its totals.`,
     run: "npx genclass login",
     human: "approve the sign-in in your browser",
@@ -340,7 +340,7 @@ export async function readState(o = {}, deps = {}) {
   else if (!repo || !repo.ok) Object.assign(gh, repo?.missing ? { state: "waiting", detail: "check it at genclass.dev/account/github", run: null } : { detail: `could not check${repo ? ` (${repo.reason})` : ""}` });
   else if (!repo.known) Object.assign(gh, { detail: "continue with GitHub to check", human: "install the GitHub App and continue with GitHub in your browser" });
   else if (!repo.installed) Object.assign(gh, { detail: `not on ${git.github} yet`, human: "install the GitHub App on this repository" });
-  else if (repo.needsPlan) Object.assign(gh, { state: "waiting", detail: "private repository: reviews come with Pro", run: null });
+  else if (repo.needsPlan) Object.assign(gh, { state: "waiting", detail: "private repository: reviews come with Solo Dev", run: null });
   else if (repo.paused) Object.assign(gh, { state: "waiting", detail: "paused on your GitHub page at genclass.dev", run: null });
   else if (repo.evidence) Object.assign(gh, { state: "done", detail: repo.prs ? `reviewing · ${repo.prs} pull request${repo.prs === 1 ? "" : "s"} so far` : "reviewing" });
   else Object.assign(gh, { state: "waiting", detail: "installed · open a pull request and the first review appears", run: null, human: workflows.length ? "commit the workflow file and open a pull request" : "open a pull request" });
@@ -386,8 +386,8 @@ export async function readState(o = {}, deps = {}) {
   // server that does not say (`cli`), or sells nothing here, has no step.
   steps.push({
     id: "plan",
-    title: "Pro",
-    doing: cli && !cli.paid ? (cli.trialDays ? `Start your ${cli.trialDays}-day free trial` : `Start ${cli.plan}`) : "Pro",
+    title: "Solo Dev",
+    doing: cli && !cli.paid ? (cli.trialDays ? `Start your ${cli.trialDays}-day free trial` : `Start ${cli.plan}`) : "Solo Dev",
     state: !me ? (creds && offline !== "expired" ? "optional" : "todo") : !cli ? "optional" : cli.paid ? "done" : "todo",
     detail: !me
       ? creds || st.token
@@ -399,11 +399,11 @@ export async function readState(o = {}, deps = {}) {
           ? "through your team's plan"
           : cli?.paid && cli.via === "open"
             ? "open on this genclass.dev"
-            : me.plan && me.plan.id !== "free" && me.plan.name !== "Pro"
+            : me.plan && me.plan.id !== "free" && me.plan.name !== "Solo Dev"
               ? me.plan.name
               : "",
-    why: cli && !cli.paid ? `The dashboard, problems, fixes and suggestions come with ${cli.plan}${cli.trialDays ? `, ${cli.trialDays} days free to start` : ""}.` : me ? "The dashboard, problems, fixes and suggestions come with Pro." : PRO_TERMS,
-    more: `${cli && !cli.paid && cli.trialDays ? `The trial opens in your browser and the card is asked for there, on Stripe: nothing is charged if you cancel before the ${cli.trialDays} days end. ` : "Pro opens in your browser and is paid there, on Stripe. "}Free stays on the website: one app and its totals. Plans and prices: genclass.dev/pricing.`,
+    why: cli && !cli.paid ? `The dashboard, problems, fixes and suggestions come with ${cli.plan}${cli.trialDays ? `, ${cli.trialDays} days free to start` : ""}.` : me ? "The dashboard, problems, fixes and suggestions come with Solo Dev." : PRO_TERMS,
+    more: `${cli && !cli.paid && cli.trialDays ? `The trial opens in your browser and the card is asked for there, on Stripe: nothing is charged if you cancel before the ${cli.trialDays} days end. ` : "Solo Dev opens in your browser and is paid there, on Stripe. "}Free stays on the website: one app and its totals. Plans and prices: genclass.dev/pricing.`,
     run: "npx genclass upgrade",
     human: cli && !cli.paid ? `start ${cli.plan} in your browser: ${cli.checkoutUrl}` : null,
     ...(cli ? { cli } : {}),
@@ -470,7 +470,7 @@ export function appPlanOffer(app, accountOffer, paying) {
   if (!app || app.shared || !app.plan || !app.planUrl || (app.planChosen && !app.needsPlan)) return null;
   const covered = !!app.plan.source && !app.needsPlan;
   if (!covered && !accountOffer && !paying) return null;
-  const base = accountOffer ?? { plan: { name: "Pro" }, price: "", summary: null, features: [], free: { name: "Free", apps: null } };
+  const base = accountOffer ?? { plan: { name: "Solo Dev" }, price: "", summary: null, features: [], free: { name: "Free", apps: null } };
   return { ...base, checkoutUrl: `${app.planUrl}&from=cli`, project: { id: app.id, name: app.name, token: app.token }, needs: app.needsPlan === true, current: covered ? app.plan.name : null, paying: !!paying, chosen: app.planChosen === true };
 }
 

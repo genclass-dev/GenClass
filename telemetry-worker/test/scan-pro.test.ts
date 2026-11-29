@@ -75,7 +75,7 @@ describe("back to the report after Pro's checkout (?next=)", () => {
   });
   it("keeps it through the sign-in, sends a Pro account straight back, and puts it on Stripe's success and cancel addresses", async () => {
     const t = setup(LIVE);
-    const start = `/account/billing?plan=pro&start=1&next=${encodeURIComponent(NEXT)}`;
+    const start = `/account/billing?plan=solo-dev&start=1&next=${encodeURIComponent(NEXT)}`;
     const out = await call(t.env, "GET", start, { origin: null });
     expect(out.status).toBe(302);
     const login = new URL(out.headers.get("location")!, "https://genclass.dev");

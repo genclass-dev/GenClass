@@ -316,8 +316,14 @@ export function pitchLines(plan: Plan): string[] {
  * with the plan's id (`?plan=team`, the links sent before 2026-11-13) still works (planFromParam).
  */
 export const planParam = (plan: Plan): string => plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-/** The plan sold under a link's `plan` (its planParam or its id), or null. */
-export const planFromParam = (v: string | null): Plan | null => (v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? null) : null);
+/**
+ * The names plans had before, as links name them (planParam): Pro is Solo Dev and Business is Startup since 2026-11-29
+ * (the owner), so `?plan=pro` and `?plan=business` in links already sent still reach the same plan.
+ */
+const FORMER_PARAMS: Readonly<Record<string, PlanId>> = { pro: "team", business: "business" };
+/** The plan sold under a link's `plan` (its planParam, its id, or a name it had before), or null. */
+export const planFromParam = (v: string | null): Plan | null =>
+  v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? PAID_PLANS.find((p) => p.id === FORMER_PARAMS[v.toLowerCase()]) ?? null) : null;
 
 /** The most seats one Checkout sells and one account holds on a per_seat plan; a larger team is agreed by email. */
 export const MAX_SEATS = 200;

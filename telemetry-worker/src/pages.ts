@@ -1235,7 +1235,7 @@ const DASH_JS = `
     var d = delta(problemsOf(S), (prev.detections || 0) + (prev.checks || 0));
     host.appendChild(stat("Problems found", fmt(problemsOf(S)) + (S.demo ? "+" : ""), S.demo ? "detected in production" : d));
     var seenPages = count(S, "page_route");
-    host.appendChild(stat("Pages affected", S.locked && S.locked.problems ? "Pro" : fmt(problemPages(S)), seenPages ? "of " + plural(seenPages, "page", "pages") : ""));
+    host.appendChild(stat("Pages affected", S.locked && S.locked.problems ? (S.locked.problems.plan || "Locked") : fmt(problemPages(S)), seenPages ? "of " + plural(seenPages, "page", "pages") : ""));
     if (S.demo) host.appendChild(stat("Fixed live", fmt(T0.interventions), ""));
     else host.appendChild(stat("Stopped by GenClass", fmt((T0.interventions || 0) + fixed), acting ? (applied ? Math.round(100 * undone / applied) + "% undone" : "") : "Observe mode"));
     host.appendChild(stat("Model loaded", share(ready, ready + failed), ready ? "average " + (T0.modelLoadAvgMs >= 1000 ? (T0.modelLoadAvgMs / 1000).toFixed(1) + " s" : fmt(T0.modelLoadAvgMs) + " ms") : ""));
@@ -1807,7 +1807,7 @@ const DASH_JS = `
     if (!lock) return;
     ["found", "possible-s", "where", "recent-s", "advisor", "adv-s", "fixall2"].forEach(function(id){ var e = document.getElementById(id); if (e) e.classList.add("hidden"); });
     var h = document.getElementById("advn"); if (h && h.parentNode) h.parentNode.classList.add("hidden");
-    var m = document.getElementById("prolockmsg"), a = document.getElementById("prolocka"), plan = lock.plan || "Pro";
+    var m = document.getElementById("prolockmsg"), a = document.getElementById("prolocka"), plan = lock.plan || "a paid plan";
     if (m) m.textContent = "Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with " + plan + "." + (lock.trial_days ? " " + lock.trial_days + " days free, then " + (lock.price || "the monthly price") + ". Cancel any time." : "");
     if (a) {
       if (typeof lock.upgrade_url === "string" && lock.upgrade_url.indexOf("https://") === 0) a.href = lock.upgrade_url;

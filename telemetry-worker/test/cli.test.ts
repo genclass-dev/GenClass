@@ -68,7 +68,7 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     const teamPlan = PLANS.find((p) => p.id === "team")!;
     expect(offered.offer).toEqual({
       // the plan id stays team; its name is Pro since 2026-11-12
-      plan: { id: "team", name: "Pro" },
+      plan: { id: "team", name: "Solo Dev" },
       price: "$25 / month",
       summary: teamPlan.summary,
       features: teamPlan.features.filter((f) => f.available && !/^Everything in /.test(f.text)).map((f) => f.text).slice(0, 12),
@@ -90,7 +90,7 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     expect(((await (await call(selling, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any).offer).toBeNull();
     // its subscription ends: the app is on Free again and offered Pro, without a second trial (one per account)
     sql.db.prepare("UPDATE projects SET plan = NULL, stripe_mode = NULL, subscription_status = 'canceled' WHERE id = ?").run(app.id);
-    expect(((await (await call(selling, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any).offer).toMatchObject({ plan: { name: "Pro" }, trial_days: null });
+    expect(((await (await call(selling, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any).offer).toMatchObject({ plan: { name: "Solo Dev" }, trial_days: null });
     sql.db.prepare("UPDATE projects SET plan = NULL, stripe_mode = NULL, subscription_id = NULL, subscription_status = NULL WHERE id = ?").run(app.id);
     expect(offered.offer.features).toContain("Visitor analytics");
     expect(offered.offer.features).toContain("7 days free to start");
@@ -105,7 +105,7 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     // a plan with more, and a server that has a model
     setPlan(sql, me.account.id, "free", { comp_until: FUTURE(), comp_plan: "team" });
     const team = (await (await call({ ...env, OPENAI_API_KEY: KEY }, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any;
-    expect(team.plan).toEqual({ id: "team", name: "Pro", source: "comp" });
+    expect(team.plan).toEqual({ id: "team", name: "Solo Dev", source: "comp" });
     expect(team.suggestions).toEqual({ per_day: 30, shown: null, used_today: 0, model: true });
     // an account with GenClass's grant is offered none, whatever the server sells: since version 5 a grant covers
     // every app of the account, the account's own or one copied onto an app (migration 0016)
@@ -247,8 +247,8 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
       designs_locked: 0,
       cached_at: null,
       // the plan page that starts Pro from the command, and what Pro is
-      upgrade_url: "https://genclass.dev/account/billing?plan=pro&from=cli",
-      upgrade_plan: { name: "Pro", price: "$25 / month", trial_days: 7 },
+      upgrade_url: "https://genclass.dev/account/billing?plan=solo-dev&from=cli",
+      upgrade_plan: { name: "Solo Dev", price: "$25 / month", trial_days: 7 },
       remaining_today: 3,
       limited: false,
     });
@@ -341,7 +341,7 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
       expect([j.source, j.remaining_today, j.limited, j.items.length, j.locked, j.cached_at]).toEqual(["model", left, false, 1, 4, null]);
     }
     const over = (await (await post(s.env, me.bearer, at(4), model.fetch)).json()) as any;
-    expect([over.source, over.remaining_today, over.limited, over.upgrade_url, over.cached_at]).toEqual(["checks", 0, true, "https://genclass.dev/account/billing?plan=pro&from=cli", null]);
+    expect([over.source, over.remaining_today, over.limited, over.upgrade_url, over.cached_at]).toEqual(["checks", 0, true, "https://genclass.dev/account/billing?plan=solo-dev&from=cli", null]);
     expect(over.items.map((i: any) => i.id)).toEqual(["text-without-js"]);
     expect(model.calls).toHaveLength(3);
     expect(s.sql.rows("SELECT runs FROM suggest_usage")).toEqual([{ runs: 3 }]);
@@ -399,8 +399,8 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
       ideas_locked: 3,
       designs_locked: 2,
       cached_at: null,
-      upgrade_url: "https://genclass.dev/account/billing?plan=pro&from=cli",
-      upgrade_plan: { name: "Pro", price: "$25 / month", trial_days: 7 },
+      upgrade_url: "https://genclass.dev/account/billing?plan=solo-dev&from=cli",
+      upgrade_plan: { name: "Solo Dev", price: "$25 / month", trial_days: 7 },
       remaining_today: 2,
       limited: false,
     });
@@ -425,7 +425,7 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     const app = await createApp(s.env, me.cookie, "Shop");
     s.sql.db.prepare("UPDATE projects SET plan = 'team', stripe_mode = 'live', subscription_id = 'sub_p', subscription_status = 'active' WHERE id = ?").run(app.id);
     const pro = (await (await post(s.env, me.bearer, DIGEST, f)).json()) as any;
-    expect(pro).toMatchObject({ source: "model", plan: { id: "team", name: "Pro" }, total: 5, locked: 0, locked_ids: [], ideas_locked: 0, designs_locked: 0, cached_at: null, upgrade_url: null, remaining_today: 27 });
+    expect(pro).toMatchObject({ source: "model", plan: { id: "team", name: "Solo Dev" }, total: 5, locked: 0, locked_ids: [], ideas_locked: 0, designs_locked: 0, cached_at: null, upgrade_url: null, remaining_today: 27 });
     expect(pro.items.map((i: any) => i.id)).toEqual(ids);
     expect(pro.items[0].why).toBe("why test-keys-live 3");
     expect(pro.ideas).toEqual([1, 2, 3].map((i) => ({ title: `Idea ${i} of run 3`, why: "w", step: "s", prompt: "p" })));
@@ -445,7 +445,7 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     const about = "Polar Parts sells spare parts for snow machines. " + "x".repeat(400);
     for (const app of [{ name: "with-about", about }, { name: "with-site", site: "https://withsite.example" }]) {
       const j = (await (await post(s.env, me.bearer, { app, checks: [], passed: 20 }, model.fetch)).json()) as any;
-      expect([j.source, j.total, j.items, j.locked, j.ideas, j.ideas_locked, j.upgrade_url], app.name).toEqual(["model", 0, [], 0, [], 1, "https://genclass.dev/account/billing?plan=pro&from=cli"]);
+      expect([j.source, j.total, j.items, j.locked, j.ideas, j.ideas_locked, j.upgrade_url], app.name).toEqual(["model", 0, [], 0, [], 1, "https://genclass.dev/account/billing?plan=solo-dev&from=cli"]);
     }
     expect(model.calls).toHaveLength(2);
     // what the site says it is about goes to the model cut to 300 characters
@@ -544,13 +544,13 @@ describe("genclass command: GET /api/cli/app (src/cli.ts)", () => {
     expect(j.recent).toEqual([]);
     expect(j.typeSeries.every((b: any) => Object.keys(b.counts).join() === "problems")).toBe(true);
     expect(j.typeSeries.reduce((n: number, b: any) => n + b.counts.problems, 0)).toBe(1);
-    expect(j.locked.problems).toEqual({ plan: "Pro", upgrade_url: `https://genclass.dev/account/billing?project=${app.id}`, trial_days: 7, price: "$25 / month" });
+    expect(j.locked.problems).toEqual({ plan: "Solo Dev", upgrade_url: `https://genclass.dev/account/billing?project=${app.id}`, trial_days: 7, price: "$25 / month" });
     expect(JSON.stringify(j)).not.toContain("/checkout");
     // nothing a page typed, and no session of the account
     expect(JSON.stringify(j)).not.toContain("SECRET PAGE TEXT");
     expect(JSON.stringify(j)).not.toContain(me.bearer);
     // the Free plan has no visitor analytics: left out here as on the dashboard, with the plan that shows them
-    expect(j.locked.analytics).toEqual({ plan: "Pro", upgrade_url: "https://genclass.dev/account/billing" });
+    expect(j.locked.analytics).toEqual({ plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" });
     expect(j.visits).toEqual({ sessions: 0, pages: 0, bounces: 0, entry: [], exit: [] });
     // the app on Pro: the same request answers in full
     sql.db.prepare("UPDATE projects SET plan = 'team', stripe_mode = 'live', subscription_id = 'sub_p', subscription_status = 'active' WHERE id = ?").run(app.id);
@@ -560,7 +560,7 @@ describe("genclass command: GET /api/cli/app (src/cli.ts)", () => {
     expect(full.recent.length).toBeGreaterThan(0);
     expect(full.recent.length).toBeLessThanOrEqual(50);
     expect(full.typeSeries.some((b: any) => b.counts.duplicate === 1)).toBe(true);
-    expect(full.plan).toEqual({ id: "team", name: "Pro", source: "paid" });
+    expect(full.plan).toEqual({ id: "team", name: "Solo Dev", source: "paid" });
     sql.db.prepare("UPDATE projects SET plan = NULL, stripe_mode = NULL, subscription_id = NULL, subscription_status = NULL WHERE id = ?").run(app.id);
     // a range the plan does not show is answered with one it does
     expect(((await (await call(env, "GET", `/api/cli/app?id=${app.id}&range=1y`, { bearer: me.bearer, origin: null })).json()) as any).range).not.toBe("1y");

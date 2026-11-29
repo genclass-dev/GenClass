@@ -48,7 +48,7 @@ const HELP = [
   ]],
   ["Act", [
     ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini)"],
-    ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: free, no account, the three worst in full (Pro: all of them)"],
+    ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: free, no account, the three worst in full (Solo Dev: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
     ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all)"],
     ["npx genclass scan <url>", "check one page on genclass.dev's page check: its score and the three worst problems, free, no account (--local: on this machine)"],
@@ -62,7 +62,7 @@ const HELP = [
   ["Account", [
     ["npx genclass apps", 'your apps (apps new "Name")'],
     ["npx genclass plan", "your plan, its limits and what is used (--open: billing in the browser)"],
-    ["npx genclass upgrade", "start Pro (its free trial first), in the browser"],
+    ["npx genclass upgrade", "start Solo Dev (its free trial first), in the browser"],
     ["npx genclass profile", "your account and plan, as numbered choices"],
     ["npx genclass team", "who is on the plan (team invite)"],
     ["npx genclass login", "sign in (logout, whoami)"],
@@ -82,7 +82,7 @@ export function usage(cols = width()) {
   };
   text("genclass: GenClass in your terminal. Set it up, see what it finds, have it fixed.");
   lines.push("");
-  text("Free, with no account: scan <url> and fix <url> (a page's score, and its three worst problems handed to your coding agent). Free with an account: setting your app up (setup, init, connect, apps, analytics on | off) and login, logout, whoami, status, plan, upgrade, profile, remove, help. The rest comes with Pro, once the setup is done, its free trial first. Prices: https://genclass.dev/pricing.", "  ");
+  text("Free, with no account: scan <url> and fix <url> (a page's score, and its three worst problems handed to your coding agent). Free with an account: setting your app up (setup, init, connect, apps, analytics on | off) and login, logout, whoami, status, plan, upgrade, profile, remove, help. The rest comes with Solo Dev, once the setup is done, its free trial first. Prices: https://genclass.dev/pricing.", "  ");
   const side = w >= 78;
   const col = 30;
   for (const [head, rows] of HELP) {
@@ -218,7 +218,7 @@ export async function run(argv, ctx = {}) {
       // check is free
       if (!po.json && gate === 1) {
         const { REPORT_PAGE } = await import("../../runtime/bin/lib/scan.mjs");
-        out(`  ${c.gray("Free, without Pro: the page check on the website")}`);
+        out(`  ${c.gray("Free, without Solo Dev: the page check on the website")}`);
         out(`    ${c.cyan(REPORT_PAGE)}`);
         out();
       }

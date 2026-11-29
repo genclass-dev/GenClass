@@ -11,7 +11,7 @@
 
 import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, shell, SIGNED_IN_NAV } from "./pages.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
-import { entitled, FREE } from "./plans.js";
+import { entitled, FREE, planById } from "./plans.js";
 
 /** How many feature lines a pitch shows before "N more" (the owner, 2026-11-13: less written on the plan). */
 export const PITCH_SHOWN = 5;
@@ -518,7 +518,7 @@ export function appsumoPage(nonce: string, o: { me: string; code: string; codes:
   const full = o.codes >= o.max;
   const have = o.codes
     ? `<p class="lead">Your AppSumo code is on this account: you have <b>${esc(o.plan ?? "")}</b> for life. There is no subscription, so nothing is ever billed.</p>`
-    : `<p class="lead">Signed in as <b>${esc(o.me)}</b>. Paste the code from your AppSumo purchase: it gives you Pro for life, with nothing ever billed.</p>`;
+    : `<p class="lead">Signed in as <b>${esc(o.me)}</b>. Paste the code from your AppSumo purchase: it gives you ${esc(planById("team").name)} for life, with nothing ever billed.</p>`;
   const form = full
     ? `<div class="acts"><a class="btn green" href="/account/get-started">Set up your app</a> <a class="btn ghost" href="/account">Your apps</a></div>`
     : `<form id="f" novalidate><label for="code">Your AppSumo code</label><input id="code" name="code" autocomplete="off" spellcheck="false" placeholder="GC-XXXXXXXXXXXX-XXXXXXXX" value="${esc(o.code)}" required><div class="acts"><button class="btn green" id="go" type="submit"><span>Redeem</span></button> <a class="btn ghost" href="/account">Not now</a></div></form>`;

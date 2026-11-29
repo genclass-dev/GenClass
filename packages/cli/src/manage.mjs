@@ -98,7 +98,7 @@ export async function apps(o = {}, deps = {}) {
         const full = !!made?.needsPlan && accountPaid(me);
         if (made?.needsPlan && made.planUrl) {
           // past the apps a paying account's plan covers: nothing to pay for, so nothing is opened or waited for
-          warn(full ? "Your plan covers no more apps: more come with Enterprise, by email." : "Free covers one app: this one needs Pro.");
+          warn(full ? "Your plan covers no more apps: more come with Enterprise, by email." : "Free covers one app: this one needs Solo Dev.");
           out(`  ${c.gray(full ? "The address, on its plan page:" : "Its plan:")}`);
           out(`    ${c.cyan(made.planUrl)}`);
         } else if (made?.plan?.id === "free" && made.planUrl) {
@@ -206,7 +206,7 @@ export async function plan(o = {}, deps = {}) {
     row("History", a.limits.historyDays === null ? "" : `${n(a.limits.historyDays)} days`);
     row("People", a.limits.seats === null ? `${n(a.used.seats)} ${sym.dot} no limit` : `${n(a.used.seats)} of ${n(a.limits.seats)}`);
     // without Pro neither suggest nor ask runs here: their model runs are Pro's
-    if (pro) row("Model runs", "come with Pro (suggest and ask)");
+    if (pro) row("Model runs", "come with Solo Dev (suggest and ask)");
     else if (a.limits.suggestionsPerDay !== null) row("Model runs", `${n(a.used.suggestionsToday)} of ${n(a.limits.suggestionsPerDay)} used today ${sym.dot} suggest and ask share them`);
     const has = [a.includes.analytics && "visitor analytics", a.includes.forwarding && "alerts to Slack, Sentry and others", a.includes.export && "the stored events as a file", a.includes.privateRepositories && "private repositories"].filter(Boolean);
     const lacks = [!a.includes.analytics && "visitor analytics", !a.includes.forwarding && "alerts to Slack, Sentry and others", !a.includes.export && "the stored events as a file", !a.includes.privateRepositories && "private repositories"].filter(Boolean);
@@ -340,7 +340,7 @@ export async function upgrade(o = {}, deps = {}) {
   }
   if (!offer) {
     if (paying) {
-      good(viaTeam ? "You are on your team's Pro: there is nothing to upgrade." : `You are on ${clean(state.account?.plan?.id !== "free" ? (state.account?.plan?.name ?? "Pro") : "Pro", 20)}: there is nothing to upgrade.`);
+      good(viaTeam ? "You are on your team's Solo Dev: there is nothing to upgrade." : `You are on ${clean(state.account?.plan?.id !== "free" ? (state.account?.plan?.name ?? "Solo Dev") : "Solo Dev", 20)}: there is nothing to upgrade.`);
       // a grant has no subscription and no seat count; a paid plan adds people as seats in Manage billing
       if (state.account?.plan?.source === "comp") note("Set up by GenClass: it covers every app, with no seats to add.");
       else if (!viaTeam) note("More people on it: add seats in Manage billing, on the billing page.");
@@ -384,7 +384,7 @@ export async function profile(o = {}, deps = {}) {
   top(state);
   out(`  ${c.bold("Profile")}`);
   row("Signed in as", clean(state.account?.label ?? "", 60));
-  row("Plan", onFree ? `Free ${c.gray(pro ? "(website only: the genclass command comes with Pro)" : "(limited)")}` : `${c.bold(clean(state.account?.plan?.name ?? "", 20))}${viaTeam ? c.gray(state.account?.plan?.source === "comp" ? "  on your team: set up by GenClass" : "  on your team: a seat its owner pays for") : state.account?.plan?.source === "comp" ? c.gray("  set up by GenClass") : ""}`);
+  row("Plan", onFree ? `Free ${c.gray(pro ? "(website only: the genclass command comes with Solo Dev)" : "(limited)")}` : `${c.bold(clean(state.account?.plan?.name ?? "", 20))}${viaTeam ? c.gray(state.account?.plan?.source === "comp" ? "  on your team: set up by GenClass" : "  on your team: a seat its owner pays for") : state.account?.plan?.source === "comp" ? c.gray("  set up by GenClass") : ""}`);
   if (mine.length) {
     out();
     out(`  ${c.bold("Apps and their plans")}`);
@@ -496,7 +496,7 @@ export async function team(o = {}, deps = {}) {
   if (t.seats !== null && t.seats <= t.used && (a.access === "paid" || a.plan.id !== "free")) seatsFull(billing, t.seats);
   else if (t.seats !== null && t.seats <= 1) {
     out(`  ${c.bold(`${clean(a.plan.name, 20)} is for one person.`)}`);
-    note("A team comes with Pro: everyone you invite opens the same dashboards.");
+    note("A team comes with Solo Dev: everyone you invite opens the same dashboards.");
     out(`    ${c.cyan("npx genclass upgrade")}`);
   } else {
     out(`  ${c.gray("Invite someone:")} ${c.cyan("npx genclass team invite")}`);
@@ -653,7 +653,7 @@ export async function connections(o = {}, deps = {}) {
     }
     if (!r.forwarding) {
       out();
-      out(`  ${c.bold(`Alerts come with the ${clean(r.plan ?? "Pro", 20)} plan.`)}  ${c.cyan("npx genclass plan")}`);
+      out(`  ${c.bold(`Alerts come with the ${clean(r.plan ?? "Solo Dev", 20)} plan.`)}  ${c.cyan("npx genclass plan")}`);
     } else {
       out();
       out(`  ${c.gray("Set one up:")} ${c.cyan("npx genclass connections add slack")}`);
@@ -712,7 +712,7 @@ export async function exportEvents(o = {}, deps = {}) {
     if (!r.ok) {
       sp?.stop(null);
       if (toStd && !o.json) {
-        process.stderr.write(`genclass export: ${r.reauth ? "sign in again: npx genclass login" : r.upgradeUrl ? "the stored events as a file come with Pro: npx genclass plan" : (r.reason ?? "it did not work")}\n`);
+        process.stderr.write(`genclass export: ${r.reauth ? "sign in again: npx genclass login" : r.upgradeUrl ? "the stored events as a file come with Solo Dev: npx genclass plan" : (r.reason ?? "it did not work")}\n`);
         return 1;
       }
       return refused(r, { what: "The stored events as a file", command: ["export", o.from ? `--from ${o.from}` : "", o.to ? `--to ${o.to}` : "", o.format ? `--format ${o.format}` : "", o.out ? `--out ${o.out}` : ""].filter(Boolean).join(" "), browserUrl: target.dashboard_url, json: o.json });

@@ -84,7 +84,7 @@ describe("plans.json version 8: Pro and Business for the account; Pro flat, up t
     expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 100 });
     expect(enterprise!.limits).toMatchObject({ apps: null, live_fixes_per_month: null });
     expect(team!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Up to 3 apps", "Unlimited live fixes"]));
-    expect(business!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Everything in Pro", "Up to 10 apps"]));
+    expect(business!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Everything in Solo Dev", "Up to 10 apps"]));
     expect(enterprise!.features.map((f) => f.text)).toContain("Any number of apps");
   });
 });
@@ -296,7 +296,7 @@ describe("checkout for the account (POST /api/billing/checkout { plan, seats?, p
     expect(b.sql.rows("SELECT plan, seats, subscription_id FROM accounts")[0]).toEqual({ plan: "team", seats: null, subscription_id: "sub_ada0000001" });
     const again = await call(b.env, "POST", "/api/billing/checkout", { body: { plan: "team", project_id: b.shop.id }, cookie: b.cookie, fetch: b.s.fetch });
     expect(again.status).toBe(409);
-    expect((await again.json() as any).error).toBe("you are already on the Pro plan");
+    expect((await again.json() as any).error).toBe("you are already on the Solo Dev plan");
     expect(sessionsOf(b.s)).toEqual([]);
     // Business is a switch: a Checkout that replaces the Pro subscription once it is paid, with no days free, for the
     // seats asked for (5 at least, the plan's minimum when none are sent)
@@ -345,7 +345,7 @@ describe("the trial of Pro and Business: 7 days free at Checkout, once per accou
     b.s.subs.set(trialing.id, trialing);
     expect(await json(deliver(b.env, stripeEvent("customer.subscription.created", trialing), b.s.fetch))).toEqual({ received: true, result: "applied" });
     expect(b.sql.rows("SELECT plan, subscription_status FROM accounts")[0]).toEqual({ plan: "team", subscription_status: "trialing" });
-    expect(await text(call(b.env, "GET", `/account/billing?project=${b.blog.id}`, { cookie: b.cookie }))).toContain("<span>Continue with Pro</span>");
+    expect(await text(call(b.env, "GET", `/account/billing?project=${b.blog.id}`, { cookie: b.cookie }))).toContain("<span>Continue with Solo Dev</span>");
     // it is cancelled: the account is on Free again, and no purchase starts another trial
     const ended = accountSub("sub_ada0000001", b.account.id, "cus_ada0000001", "canceled");
     b.s.subs.set(ended.id, ended);
@@ -362,7 +362,7 @@ describe("the trial of Pro and Business: 7 days free at Checkout, once per accou
     expect(sessionsOf(b.s)[2]!.has("subscription_data[trial_period_days]")).toBe(false);
     // the plan page offers Pro, not a trial
     const page = await text(call(b.env, "GET", `/account/billing?project=${b.shop.id}`, { cookie: b.cookie }));
-    expect(page).toContain('data-plan="team" data-pick><span>Start Pro</span>');
+    expect(page).toContain('data-plan="team" data-pick><span>Start Solo Dev</span>');
     expect(page).not.toContain("free trial");
     expect(page).not.toContain('class="trialnote"');
     log.mockRestore();
@@ -485,7 +485,7 @@ describe("Pro's trial: a cancel during the 7 free days ends the trial and Pro at
     const t = await inTrial();
     const page = await text(call(t.env, "GET", "/account/billing", { cookie: t.cookie }));
     expect(page).toContain("in a trial until");
-    expect(page).toContain("Cancel before then and nothing is charged; Pro then ends at once.");
+    expect(page).toContain("Cancel before then and nothing is charged; Solo Dev then ends at once.");
   });
 
   it("cancelled in Stripe's portal (flexible billing: cancel_at at the trial's end): Stripe cancels it now, the account is on Free, and no second trial", async () => {
@@ -631,7 +631,7 @@ describe("the webhook still writes a version-4 project's subscription to that pr
     // the account has Pro: 90 days of history, visitor analytics
     const st = await json(call(b.env, "GET", `/api/account/projects/${b.shop.id}/stats?range=90d`, { cookie: b.cookie }));
     expect(st.range).toBe("90d");
-    expect(st.plan).toEqual({ id: "team", name: "Pro", source: "paid" });
+    expect(st.plan).toEqual({ id: "team", name: "Solo Dev", source: "paid" });
     expect(st.locked).toBeUndefined();
     // one subscription ends: the other still gives the account Pro; both ended, Free again
     expect(await apply(projectSub("sub_shop000001", b.account.id, "cus_ada0000001", b.shop.id!, "canceled"), "customer.subscription.deleted")).toEqual({ received: true, result: "applied" });
@@ -693,7 +693,7 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     // past Pro's 3: the app's plan page, which says more apps are Enterprise's
     const pj = await past.json();
     expect(pj).toMatchObject({ ok: false, locked: true, needs_plan: true, upgrade_url: `https://genclass.dev/account/billing?project=${t.apps[3]!.id}` });
-    expect(pj.error).toContain("your plan covers 3 apps, and this one is past them: more apps come with Business or Enterprise");
+    expect(pj.error).toContain("your plan covers 3 apps, and this one is past them: more apps come with Startup or Enterprise");
     // the page polling for a payment reads the lock
     expect(await json(call(t.env, "GET", `/api/billing?project=${t.apps[3]!.id}`, { cookie: t.cookie }))).toEqual({ project: { id: t.apps[3]!.id, plan: "free", source: null, locked: "pro_apps" } });
     expect(await json(call(t.env, "GET", `/api/billing?project=${t.apps[0]!.id}`, { cookie: t.cookie }))).toEqual({ project: { id: t.apps[0]!.id, plan: "team", source: "paid", locked: null } });
@@ -703,16 +703,16 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     const t = await withApps(["Shop", "Blog"]);
     const page = await text(call(t.env, "GET", "/account/billing", { cookie: t.cookie }));
     expect(page).toContain("$25<small> a month</small>");
-    expect(page).toContain('data-plan="team" aria-label="Start Pro with 7 days free"><span>Start 7 days free</span>');
+    expect(page).toContain('data-plan="team" aria-label="Start Solo Dev with 7 days free"><span>Start 7 days free</span>');
     expect(page).toContain("$79<small> a seat a month</small>");
-    expect(page).toContain('data-plan="business"><span>Upgrade to Business</span>');
+    expect(page).toContain('data-plan="business"><span>Upgrade to Startup</span>');
     expect(page).not.toContain("Choose a project");
     expect(page).toContain('id="projects"');
     expect(page).toContain("<tr><td>Shop</td><td>Free</td>");
     expect(page).toContain("<tr><td>Blog</td><td><span class=\"tag\" style=\"color:var(--warn);border-color:var(--warn)\">Needs a plan</span>");
     paidPro(t.sql, t.account.id);
     const paid = await text(call(t.env, "GET", "/account/billing", { cookie: t.cookie }));
-    expect(paid).toContain("<tr><td>Blog</td><td><b>Pro</b></td>");
+    expect(paid).toContain("<tr><td>Blog</td><td><b>Solo Dev</b></td>");
   });
 
   it("the plan page, Free and covered: Pro large with the trial, Free small with the reason popup", async () => {
@@ -724,7 +724,7 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     expect(one).not.toContain("Choose its plan to go on");
     expect(one).not.toContain("Problems fixed live this month");
     // the card: the name, the price, the first 5 lines, the rest folded under "N more"; no summary repeating the price
-    expect(one).toContain('<div class="plan pick big"><h3>Pro</h3><p class="price">$25 / month</p><ul><li>Up to 3 apps</li><li>The genclass command in your terminal</li>');
+    expect(one).toContain('<div class="plan pick big"><h3>Solo Dev</h3><p class="price">$25 / month</p><ul><li>Up to 3 apps</li><li>The genclass command in your terminal</li>');
     const lines = pitchLines(PLANS[1]!);
     expect(one).toContain(`<details class="pmore"><summary>${lines.length - 5} more</summary><ul>${lines.slice(5).map((l) => `<li>${l.replace(/'/g, "&#39;")}</li>`).join("")}</ul></details>`);
     expect(one).not.toContain("<li>Everything in Free</li>");
@@ -741,7 +741,7 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     expect(one).toContain('<h2 id="whyh">What\'s stopping you from paying?</h2>');
     for (const [val, words] of FREE_REASONS) expect(one).toContain(`<label><input type="radio" name="why" value="${val}"> ${words.replace(/'/g, "&#39;")}</label>`);
     expect(one).toContain('<button class="btn ghost" type="submit" id="whygo" disabled><span>Continue with Free (limited)</span></button>');
-    expect(one).toContain("<span>Start Pro instead</span>");
+    expect(one).toContain("<span>Start Solo Dev instead</span>");
     // the Checkout is bought for the account, from this page (it comes back here)
     expect(one).toContain('gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project })');
     // it never sends anyone back to a terminal: the choice is made here (Pro's card lists the command as a feature)
@@ -762,7 +762,7 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     const page = await text(call(t.env, "GET", `/account/billing?project=${t.apps[1]!.id}`, { cookie: t.cookie }));
     expect(page).toContain("<h1>Choose a plan for Blog</h1>");
     // why it is locked: Free covered 3 apps before version 5 (the owner kept Free at one app)
-    expect(page).toContain("Since 13 November 2026 Free covers one app, your oldest, and <b>Blog</b> is past it: it needs Pro.");
+    expect(page).toContain("Since 13 November 2026 Free covers one app, your oldest, and <b>Blog</b> is past it: it needs Solo Dev.");
     expect(page).toContain('data-plan="team" data-pick><span>Start your 7-day free trial</span>');
     expect(page).not.toContain("Try for free");
     expect(page).not.toContain('id="why"');
@@ -775,9 +775,9 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     const page = await text(call(t.env, "GET", `/account/billing?project=${t.apps[1]!.id}&new=1`, { cookie: t.cookie }));
     // every new app sees its plan page, a paying account's too
     expect(page).toContain("<h1>Choose a plan for Blog</h1>");
-    expect(page).toContain("Your <b>Pro</b> plan covers <b>Blog</b>");
-    expect(page).toContain('<div class="plan pick big"><h3>Pro <span class="tag">Your plan</span></h3>');
-    expect(page).toContain('<button class="btn" type="button" data-continue><span>Continue with Pro</span></button>');
+    expect(page).toContain("Your <b>Solo Dev</b> plan covers <b>Blog</b>");
+    expect(page).toContain('<div class="plan pick big"><h3>Solo Dev <span class="tag">Your plan</span></h3>');
+    expect(page).toContain('<button class="btn" type="button" data-continue><span>Continue with Solo Dev</span></button>');
     expect(page).toContain('<a href="#" id="portal">Manage billing</a>');
     expect(page).not.toContain("data-pick");
     expect(page).not.toContain("free trial");
@@ -803,8 +803,8 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     paidPro(t.sql, t.account.id);
     const page = await text(call(t.env, "GET", `/account/billing?project=${t.apps[3]!.id}&start=1`, { cookie: t.cookie }));
     expect(page).toContain("<h1>Choose a plan for Extra</h1>");
-    expect(page).toContain("Your <b>Pro</b> plan covers up to 3 apps, and <b>Extra</b> is one more. <b>Business</b> covers up to 10 apps.");
-    expect(page).toContain('<button class="btn" type="button" data-plan="business" data-pick><span>Switch to Business</span></button>');
+    expect(page).toContain("Your <b>Solo Dev</b> plan covers up to 3 apps, and <b>Extra</b> is one more. <b>Startup</b> covers up to 10 apps.");
+    expect(page).toContain('<button class="btn" type="button" data-plan="business" data-pick><span>Switch to Startup</span></button>');
     expect(page).toContain("Or remove an app you no longer use, and this one takes its place.");
     expect(page).not.toContain("Email us about Enterprise");
     expect(page).not.toContain('type="button" data-addapps>');
@@ -819,7 +819,7 @@ describe("an app past what the plan covers waits on its plan page (Free: one app
     const t = await withApps(names);
     setPlan(t.sql, t.account.id, "business", { stripe_mode: "live", seats: null, subscription_id: "sub_acct000001", subscription_status: "active", current_period_end: "2026-11-13T12:00:00.000Z" });
     const page = await text(call(t.env, "GET", `/account/billing?project=${t.apps[10]!.id}&start=1`, { cookie: t.cookie }));
-    expect(page).toContain("Your <b>Business</b> plan covers up to 10 apps, and <b>App 11</b> is one more. More apps come with <b>Enterprise</b>, agreed by email.");
+    expect(page).toContain("Your <b>Startup</b> plan covers up to 10 apps, and <b>App 11</b> is one more. More apps come with <b>Enterprise</b>, agreed by email.");
     expect(page).toContain(`<a class="btn" href="mailto:mehar@genclass.dev?subject=${encodeURIComponent("GenClass Enterprise: more than 10 apps")}"><span>Email us about Enterprise</span></a>`);
     expect(page).not.toContain("data-pick");
   });
@@ -997,11 +997,11 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
       ["workflow", "auto", "→", "Test workflow"],
       ["github", "auto", "→", "GitHub App"],
       ["agent", "auto", "→", "Coding agent"],
-      ["plan", "later", "○", "Pro"],
+      ["plan", "later", "○", "Solo Dev"],
       ["suggestions", "later", "○", "Suggestions"],
     ]);
     // the trial is in Pro's row, after the setup
-    expect(fresh).toContain('<span class="ob-d">$25 / month, 7 days free, after the setup</span><a class="ob-a" href="/account/billing?plan=pro&#38;start=1">Start 7-day free trial</a>');
+    expect(fresh).toContain('<span class="ob-d">$25 / month, 7 days free, after the setup</span><a class="ob-a" href="/account/billing?plan=solo-dev&#38;start=1">Start 7-day free trial</a>');
     // without a terminal: create the app here (the site script names it after a site this browser checked)
     expect(fresh).toContain('<details class="gs-other" open><summary>No terminal? Two other ways</summary>');
     expect(fresh).toMatch(/<a class="btn" id="gs-new" href="\/account\/new">.*<span>Create your app<\/span><\/a>/);
@@ -1045,7 +1045,7 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
 
   it("a new account on Free: no step done, Start 7-day free trial to the start URL; the app and its first event mark theirs", async () => {
     const t = await withApps([]);
-    const start = "/account/billing?plan=pro&start=1";
+    const start = "/account/billing?plan=solo-dev&start=1";
     expect(await glance(t.env, t.cookie)).toEqual({
       ok: true,
       plan: "Free",
@@ -1062,7 +1062,7 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
       ],
       setup: expect.any(Array),
       first: null,
-      sold: { name: "Pro", price: "$25 / month", days: 7, start },
+      sold: { name: "Solo Dev", price: "$25 / month", days: 7, start },
     });
     // the genclass command's setup, as this server sees it (the test workflow and the coding agent are the command's)
     const states = (g: any) => g.setup.map((x: any) => [x.key, x.state]);
@@ -1107,7 +1107,7 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     const inv = await json(call(t.env, "POST", "/api/team/invites", { body: {}, cookie: t.cookie }));
     expect((await call(t.env, "POST", "/api/team/join", { body: { code: inv.url.split("/").pop() }, cookie: bob.cookie })).status).toBe(200);
     const g = await glance(t.env, bob.cookie);
-    expect(g).toMatchObject({ plan: "Business", status: "with your team", note: null, action: { label: "Plans and billing", href: "/account/billing", primary: false } });
+    expect(g).toMatchObject({ plan: "Startup", status: "with your team", note: null, action: { label: "Plans and billing", href: "/account/billing", primary: false } });
     expect(g.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }, { key: "plan", done: true }]);
     expect(g.setup.find((x: any) => x.key === "plan")).toMatchObject({ state: "done", detail: "with your team", link: null });
     expect(g.first).toMatchObject({ id: t.apps[0]!.id, name: "Shop", live: true });
@@ -1117,10 +1117,10 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     const t = await withApps(["Shop"]);
     paidPro(t.sql, t.account.id);
     const pro = await glance(t.env, t.cookie);
-    expect(pro).toMatchObject({ plan: "Pro", status: "plan", trial: false, apps: { used: 1, of: 3 }, note: "1 of 3 apps", action: { label: "Plans and billing", href: "/account/billing", primary: false } });
+    expect(pro).toMatchObject({ plan: "Solo Dev", status: "plan", trial: false, apps: { used: 1, of: 3 }, note: "1 of 3 apps", action: { label: "Plans and billing", href: "/account/billing", primary: false } });
     expect(pro.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: true }]);
     setPlan(t.sql, t.account.id, "team", { subscription_status: "trialing", current_period_end: "2026-10-15T12:00:00.000Z" });
-    expect(await glance(t.env, t.cookie)).toMatchObject({ plan: "Pro trial", status: "2 days left", trial: true });
+    expect(await glance(t.env, t.cookie)).toMatchObject({ plan: "Solo Dev trial", status: "2 days left", trial: true });
     const g = await withApps(["Shop"]);
     setPlan(g.sql, g.account.id, "free", { comp_until: "9999-12-31T00:00:00.000Z" });
     const comp = await glance(g.env, g.cookie);
@@ -1184,14 +1184,15 @@ describe("the website: an own app opens its dashboard at once (set up first, 202
     expect(none.status).toBe(200);
     const html = await none.text();
     expect(html).toContain('"go":true');
-    expect(html).toContain('data-plan="team" data-pick aria-label="Start Pro with 7 days free"><span>Start 7 days free</span>');
+    expect(html).toContain('data-plan="team" data-pick aria-label="Start Solo Dev with 7 days free"><span>Start 7 days free</span>');
     await createApp(t.env, a.cookie, "Shop");
     expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: a.cookie })).status).toBe(200);
     // a plain link shows the page, and starts nothing
     const plain = await text(call(t.env, "GET", "/account/billing?plan=pro", { cookie: a.cookie }));
     expect(plain).not.toContain('"go"');
     // signed out: the plan survives the sign-in
-    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", {})).headers.get("location")).toBe("/login?next=%2Faccount%2Fbilling%3Fplan%3Dpro%26start%3D1");
+    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", {})).headers.get("location")).toBe("/login?next=%2Faccount%2Fbilling%3Fplan%3Dsolo-dev%26start%3D1");
+    // (an old link, ?plan=pro, still reaches Solo Dev, and the sign-in comes back with its name now)
   });
 });
 
@@ -1281,7 +1282,7 @@ describe("what was bought before version 5 keeps what it covered, and a paying t
       const bearer = await cliToken(t.env, m.cookie);
       const seen = await json(call(t.env, "GET", "/api/cli/overview", { bearer, origin: null }));
       expect(seen.cli).toEqual({ paid: true, via: "team" });
-      expect(seen.plan).toEqual({ id: "team", name: "Pro", source: "paid", via: "team" });
+      expect(seen.plan).toEqual({ id: "team", name: "Solo Dev", source: "paid", via: "team" });
     }
   });
 

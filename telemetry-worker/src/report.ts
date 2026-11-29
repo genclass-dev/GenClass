@@ -172,6 +172,8 @@ export interface AppReport {
   token: string;
   /** The app's plan shows every problem (entitlement `problems`), and visitor analytics. */
   pro: boolean;
+  /** The app's plan by name ("Free", "Solo Dev"); left out (an older report): Free, or "Paid" for a paid one. */
+  plan?: string;
   analytics: boolean;
   /** Free past its apps: no dashboard until it has a plan. */
   locked: boolean;
@@ -769,6 +771,7 @@ export function appReport(p: Project, access: Access, s: Stats, origin: string, 
     name: line(p.name, 80) ?? "Your app",
     token: p.token,
     pro,
+    plan: access.plan.name,
     analytics: hasAnalytics(access),
     locked: access.locked === "free_projects",
     demo: !!s.demo,
