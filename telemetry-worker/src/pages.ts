@@ -1221,7 +1221,8 @@ const DASH_JS = `
     // the measured checks count as problems too; a check fix still in place counts as fixed live
     var T0 = S.totals, n = problemsOf(S), open = Math.max(0, n - (T0.interventions || 0) - checkFixed(S)), loads = T0.sessions || 0;
     var host = document.getElementById("verdict"); if (!host) return;
-    var v = !n ? ["ok", "Healthy", "No problems " + lower(RANGE[S.range])]
+    var errs = T0.errors || 0;
+    var v = !n ? (errs ? ["warn", "Needs attention", plural(errs, "error", "errors") + " " + lower(RANGE[S.range])] : ["ok", "Healthy", "No problems " + lower(RANGE[S.range])])
       : open >= 100 || (loads && open / loads >= 0.05) ? ["bad", "Critical", plural(open, "problem", "problems") + " not fixed live"]
       : ["warn", "Needs attention", open ? plural(open, "problem", "problems") + " not fixed live" : "All fixed live, not yet in the code"];
     host.classList.remove("ok", "warn", "bad"); host.classList.add(v[0]);
@@ -1531,8 +1532,9 @@ const DASH_JS = `
     var host = document.getElementById("advisor"); if (!host) return; host.textContent = "";
     var list = problemList(S);
     var lead = document.getElementById("advn");
-    if (lead) lead.textContent = list.length ? "Needs attention" : "No problems";
-    if (!list.length) { var none = el("div", "none"); none.appendChild(el("p", null, "Nothing broke " + lower(RANGE[range]) + ".")); host.appendChild(none); return; }
+    var errs = S.totals.errors || 0;
+    if (lead) lead.textContent = list.length || errs ? "Needs attention" : "No problems";
+    if (!list.length) { var none = el("div", "none"); none.appendChild(el("p", null, errs ? plural(errs, "error", "errors") + " " + lower(RANGE[range]) + ", listed under Errors." : "Nothing broke " + lower(RANGE[range]) + ".")); host.appendChild(none); return; }
     list.slice(0, 3).forEach(function(x){
       var t = infoOf(x), a = el("article"), top = el("div", "top"), h = el("h3");
       h.appendChild(keyOf(x)); h.appendChild(document.createTextNode(t.name)); if (x.check) h.appendChild(badge()); top.appendChild(h);
@@ -1569,6 +1571,37 @@ const DASH_JS = `
       card.appendChild(g);
       var ax = el("div", "ax"); ax.appendChild(el("span", null, rows.length ? label(rows[0].bucket, hourly) : "")); ax.appendChild(el("span", null, rows.length ? label(rows[rows.length - 1].bucket, hourly) : "")); card.appendChild(ax);
       host.appendChild(card);
+    });
+  }
+  // ---------- errors from an app with no web page, sent through its Sentry SDK (src/sentry.ts): a fact the app
+  // reported, never a model finding or a measured check, so their own section and cards, never counted as problems.
+  // One card per kind of error (its type and place) with the latest one's message and stack.
+  function errorCards(S){
+    var sec = document.getElementById("errors-s"), host = document.getElementById("errors"); if (!sec || !host) return;
+    var n = S.totals.errors || 0, list = S.errors || [], lock = S.locked && S.locked.problems;
+    host.textContent = ""; sec.classList.toggle("hidden", !n);
+    var an = document.getElementById("errorsn"); if (an) an.textContent = n ? plural(n, "error", "errors") + " " + lower(RANGE[range]) : "";
+    var note = document.getElementById("errors0");
+    if (note) { note.classList.toggle("hidden", list.length > 0 || !n); note.textContent = lock ? "Each error's message, place and stack trace come with " + (lock.plan || "Pro") + "." : "The errors of this period are no longer listed."; }
+    list.forEach(function(e){
+      var c = el("article", "find"), top = el("div", "top"), h = el("h3"); h.appendChild(document.createTextNode(e.type));
+      if (e.handled === false) h.appendChild(el("span", "bdg destructive", "Not caught"));
+      else if (e.level && e.level !== "error") h.appendChild(el("span", "bdg" + (e.level === "fatal" ? " destructive" : ""), e.level));
+      top.appendChild(h);
+      var nw = el("div", "nw"); nw.appendChild(el("span", "n", fmt(e.count))); top.appendChild(nw); c.appendChild(top);
+      if (e.message) c.appendChild(el("p", null, e.message));
+      var ul = el("ul", "where"), li = el("li"); li.appendChild(el("code", null, e.place)); li.appendChild(el("span", null, ago(e.last))); ul.appendChild(li); c.appendChild(ul);
+      var about = [e.platform, e.release ? "release " + e.release : "", e.environment].filter(function(x){ return x; }).join(", ");
+      if (about) c.appendChild(el("p", "mono", about));
+      if (e.stack && e.stack.length) {
+        // the frame that raised first, as a traceback is read from its end; a library's frame is marked when the SDK
+        // told the app's own frames apart
+        var d = el("details", "more"), pre = el("pre", "code"), own = e.stack.some(function(f){ return f.app; });
+        d.appendChild(el("summary", null, "Stack trace"));
+        pre.textContent = e.stack.slice().reverse().map(function(f){ return (f.fn || "?") + (f.file ? "  " + f.file + (f.line ? ":" + f.line : "") : "") + (own && !f.app ? "  (library)" : ""); }).join("\\n");
+        d.appendChild(pre); c.appendChild(d);
+      }
+      host.appendChild(c);
     });
   }
   // the lower-confidence tier: its own cards (ring keys), never merged into the ones above
@@ -2418,7 +2451,7 @@ const DASH_JS = `
     ["period", "mdcopy", "verdict"].forEach(function(id){ var n = document.getElementById(id); if (n) n.classList.toggle("hidden", !live); });
     // no data: the sidebar's counts are emptied too, so a sample the tour showed leaves none of its numbers behind
     if (!live) { ["c-trend", "c-found", "c-pages", "c-did"].forEach(function(id){ var n = document.getElementById(id); if (n) n.textContent = ""; }); return; }
-    verdict(S); tiles(S); usage(S); advisor(S); fixAll(S); trend(S); possibleTrend(S); cards(S); possibleCards(S); pages(S); acted(S); health(S); stages(S); agentLog(S); loop(S); recent(S); visits(S); advanced(S); proLock(S);
+    verdict(S); tiles(S); usage(S); advisor(S); fixAll(S); trend(S); possibleTrend(S); cards(S); errorCards(S); possibleCards(S); pages(S); acted(S); health(S); stages(S); agentLog(S); loop(S); recent(S); visits(S); advanced(S); proLock(S);
     var B2 = S.breakdowns, T2 = S.totals;
     function put(id, t){ var n = document.getElementById(id); if (n) n.textContent = t; }
     put("c-trend", fmt(problemsOf(S)));
@@ -2946,6 +2979,9 @@ export function dashboardPage(
   // the recorded demo's project (src/demo.ts): its stats come with the estimate; the page needs the kinds' names
   const data = demo ? { ...base, demo: { types: demo.types, actions: demo.actions, slots: demo.slots } } : base;
   const t = esc(project.token);
+  // what an app with no web page gives its Sentry SDK (src/sentry.ts): this collector's origin with the project key
+  // where Sentry's public key goes, and a number, which SDKs want there and the collector does not read
+  const dsn = esc(`${opts.endpoint ? opts.endpoint.replace(/\/v1\/events$/, "") : "https://genclass.dev"}/1`.replace("://", `://${project.token}@`));
   const keep = opts.keepDays ?? 90;
   const where = acct && opts.id ? `this app's GenClass dashboard, under Visitors (${ORIGIN_OF(opts)}/account/apps/${opts.id}#visits)` : "this app's GenClass dashboard (the private link I opened it from), under Visitors";
   // what a new app's dashboard says first: the same one command as /start/<secret> (a self-hosted collector has no CLI)
@@ -2973,6 +3009,8 @@ export function dashboardPage(
   <div class="blk-h"><h2>API keys</h2></div>
   <div class="keyrow"><div class="k">Project key</div><div class="kval"><code id="skey">${t}</code><button class="btn sm ghost" type="button" data-copy="${t}" data-target="skey" aria-label="Copy the project key">Copy</button></div>
   <p class="kn">Safe to use in front-end code. <button class="lnk" type="button" data-open="m-connect" data-tab="fw">How to add it</button></p></div>
+  <div class="keyrow"><div class="k">Sentry DSN</div><div class="kval"><code id="sdsn">${dsn}</code><button class="btn sm ghost" type="button" data-copy="${dsn}" data-target="sdsn" aria-label="Copy the DSN">Copy</button></div>
+  <p class="kn">For an app with no web page (a desktop app, a server, a script): give this DSN to its Sentry SDK and its errors are listed on the overview, under Errors. Only each error's type, message, place and stack frames are kept.</p></div>
 </section>
 <section class="blk">
   <div class="blk-h"><h2>Agent access</h2><span class="aside">For @genclass/mcp</span></div>
@@ -3066,6 +3104,7 @@ ${connect}
     <li><span class="no">3</span><div><b>Connect your agent</b></div><a class="btn sm ghost" href="#mcp" data-goto="mcp">Set up MCP</a></li>
     <li><span class="no">4</span><div><b>Turn on analytics</b></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="ana">Copy prompt</button></li>
   </ol>
+  <p class="fine">No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>
 </section>
 <div id="content" class="hidden">
 <div class="prolock hidden" id="prolock"><div class="minw0"><b>Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
@@ -3100,6 +3139,11 @@ ${connect}
   <div class="blk-h"><h2>Problems found</h2><button class="btn sm hidden" type="button" id="fixall" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button></div>
   <div class="finds" id="issues"></div>
   <p class="quiet hidden" id="issuesempty">No problems in this period.</p>
+</section>
+<section class="blk hidden" id="errors-s" data-v="overview problems">
+  <div class="blk-h"><h2>Errors</h2><span class="aside" id="errorsn"></span></div>
+  <div class="finds" id="errors"></div>
+  <p class="quiet hidden" id="errors0"></p>
 </section>
 <section class="blk hidden" id="possible-s" data-v="problems">
   <div class="blk-h"><h2>Possible issues</h2><span class="aside">Lower confidence</span></div>
