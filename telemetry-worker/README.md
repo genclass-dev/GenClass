@@ -515,8 +515,8 @@ Live Watch (docs/runtime/LIVE-WATCH.md) needs, in this order, before or with the
 3. An R2 lifecycle rule that expires `watch/` after 30 days, next to the daily sweep:
    `npx --yes wrangler@4 r2 bucket lifecycle add genclass-telemetry watch-30d watch/ --expire-days 30`.
 
-Without the binding, recordings work and Live Watch says it is not set up. The runtime that records is the next
-release after 0.3.0-beta.7.
+Without the binding, recordings work and Live Watch says it is not set up. The runtime that records is
+0.3.0-beta.8 and later.
 
 ### Migration 0010 (`migrations/0010_visits_funnels.sql`)
 

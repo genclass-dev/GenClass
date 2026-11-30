@@ -378,8 +378,8 @@ observing with no download and no worker.
 - **With a token** (`0.3.0`), each batch also carries your app's public token, so the same diagnostics show on your
   app's private dashboard, and decisions about `protect()`ed functions carry the function's name. Without a token
   neither is sent; without telemetry, a token does nothing.
-- **Live Watch (beta) is off unless you turn it on** (`GenClass.init({ token, watch: true })`; 0.3.0-beta.8, not
-  released yet): **it sends page text**, the page's layout and text, then its changes, the pointer, clicks and
+- **Live Watch (beta) is off unless you turn it on** (`GenClass.init({ token, watch: true })`; from
+  0.3.0-beta.8): **it sends page text**, the page's layout and text, then its changes, the pointer, clicks and
   scrolling, with typed text as dots and password, card and one-time-code fields never read, so your dashboard can
   replay visits and show every screen live, with each visit's city and country (never the IP address). A console line
   says so on each recorded page; every opt-out turns it off
@@ -484,7 +484,7 @@ npx @genclass/runtime@beta remove             # undo exactly what init added
 ```
 
 Other flags: `--yes`, `--no-telemetry` (`--telemetry` undoes it on a later run and writes no telemetry option, so
-the default applies: on, but off on local hosts), `--analytics` (from the release after `0.3.0-beta.7`: turns on
+the default applies: on, but off on local hosts), `--analytics` (from `0.3.0-beta.8`: turns on
 [interaction analytics](TELEMETRY.md#interaction-analytics) for the app's dashboard, which are off by default and need
 the app's token; `--no-analytics` takes the option out again), `--no-token`, `--token gc_...`, `--sink`, `--model-url`, `--no-install`,
 `--devtools`, and from `0.3.0-beta.2` `--no-network` and `--sync` (plain HTML). `init` of 0.3.0-beta.6 and earlier
@@ -652,7 +652,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.7"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.8"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
