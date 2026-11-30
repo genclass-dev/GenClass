@@ -226,9 +226,52 @@ function watchClient(): void {
   const BAD_ATTR = /^(on|srcdoc$|nonce$|integrity$)/i;
   const BAD_URL = /^\s*(javascript|vbscript|data:text\/html)/i;
   const KEEP_LINK = /(^|\s)(stylesheet|icon|shortcut|apple-touch-icon)(\s|$)/i;
+  // attributes that hold one address, and the ones that hold a list (srcset)
+  const URL_ATTR = /^(href|src|action|formaction|xlink:href|poster|data|background)$/i;
+  const SET_ATTR = /^(srcset|imagesrcset)$/i;
   class Mirror {
     frame: HTMLIFrameElement;
     nodes = new Map<number, Node>();
+    /** The recorded page's address: every relative address in it is resolved against this before the node is in the
+     *  frame (a stylesheet starts loading when it is connected, against the frame's own address, whatever <base> comes
+     *  later; Live Watch on a Next.js store showed no CSS until this, 2026-11-30). */
+    url: string = "";
+    abs(v: string, base?: string): string {
+      const t = v.trim();
+      const b = base || this.url;
+      if (!b || !t || /^(data:|blob:|#|mailto:|tel:|about:|javascript:)/i.test(t)) return v;
+      try {
+        return new URL(t, b).href;
+      } catch (e) {
+        return v;
+      }
+    }
+    absSet(v: string): string {
+      if (/data:/i.test(v)) return v;
+      return v
+        .split(",")
+        .map((part) => {
+          const bits = part.trim().split(/\s+/);
+          if (!bits[0]) return part;
+          bits[0] = this.abs(bits[0]);
+          return bits.join(" ");
+        })
+        .join(", ");
+    }
+    /** CSS text with every url(...) and @import "..." resolved, against `base` (a sheet's own address) or the page. */
+    css(t: string, base?: string): string {
+      if (!(base || this.url) || !t) return t;
+      return t
+        .replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (m: string, q: string, u: string) => "url(" + q + this.abs(u, base) + q + ")")
+        .replace(/@import\s+(['"])([^'"]+)\1/gi, (m: string, q: string, u: string) => "@import " + q + this.abs(u, base) + q);
+    }
+    /** An attribute's value as the frame gets it: addresses resolved, and the CSS of a style attribute. */
+    value(k: string, v: string): string {
+      if (URL_ATTR.test(k)) return this.abs(v);
+      if (SET_ATTR.test(k)) return this.absSet(v);
+      if (/^style$/i.test(k)) return this.css(v);
+      return v;
+    }
     ready: boolean = false;
     queue: (() => void)[] = [];
     constructor(frame: HTMLIFrameElement) {
@@ -237,7 +280,13 @@ function watchClient(): void {
         this.ready = true;
         const q = this.queue;
         this.queue = [];
-        for (const f of q) f();
+        for (const f of q) {
+          try {
+            f();
+          } catch (e) {
+            /* one bad op never stops the screen */
+          }
+        }
       });
     }
     run(f: () => void): void {
@@ -272,7 +321,7 @@ function watchClient(): void {
         if (tag === "link" && k === "rel" && !KEEP_LINK.test(v)) continue;
         if ((tag === "video" || tag === "audio" || tag === "source") && /^(src|autoplay)$/i.test(k)) continue;
         try {
-          el.setAttribute(k, v);
+          el.setAttribute(k, this.value(k, v));
         } catch (e) {
           /* an attribute name the DOM refuses */
         }
@@ -294,7 +343,7 @@ function watchClient(): void {
         if (":sel" in a) n.selectedIndex = a[":sel"];
         if (a[":rules"] && n.sheet) for (const rule of a[":rules"]) {
           try {
-            n.sheet.insertRule(rule, n.sheet.cssRules.length);
+            n.sheet.insertRule(this.css(String(rule)), n.sheet.cssRules.length);
           } catch (e) {
             /* a rule this browser does not take */
           }
@@ -316,7 +365,11 @@ function watchClient(): void {
         if (!root) root = n;
         else {
           const p = this.nodes.get(r[1]);
-          if (p) p.appendChild(n);
+          if (p) {
+            // a <style>'s text: its url(...) resolved before the sheet is parsed
+            if (r[2] === 3 && (p as Element).localName === "style") n.nodeValue = this.css(n.nodeValue || "");
+            p.appendChild(n);
+          }
         }
         if (r[2] !== 3 && r[4]) late.push([n, r[4]]);
       }
@@ -328,21 +381,24 @@ function watchClient(): void {
         const d = this.doc;
         if (!d) return;
         this.nodes.clear();
+        this.url = meta && typeof meta.url === "string" && /^https?:\/\//.test(meta.url) ? meta.url : "";
         const root = this.build(d, recs, false) as Element | null;
         if (!root || root.nodeType !== 1) return;
-        if (d.documentElement) d.replaceChild(root, d.documentElement);
-        else d.appendChild(root);
-        let head = d.head;
+        // the base and our own style go into the recorded head while it is still detached, so nothing in the page
+        // loads before them
+        let head = root.querySelector ? (root.querySelector("head") as HTMLHeadElement | null) : null;
         if (!head) {
           head = d.createElement("head");
           root.insertBefore(head, root.firstChild);
         }
         const base = d.createElement("base");
-        if (meta && typeof meta.url === "string" && /^https?:\/\//.test(meta.url)) base.setAttribute("href", meta.url);
+        if (this.url) base.setAttribute("href", this.url);
         head.insertBefore(base, head.firstChild);
         const st = d.createElement("style");
         st.textContent = "[data-gc-frame],[data-gc-canvas],[data-gc-block]{background:#E6E8EC!important;outline:1px dashed #9AA1AE;outline-offset:-1px}html{scroll-behavior:auto!important}";
         head.appendChild(st);
+        if (d.documentElement) d.removeChild(d.documentElement);
+        d.appendChild(root);
         // values, selections and CSS-in-JS rules need the element in the document
         for (const r of recs) if (r[2] !== 3 && r[4]) {
           const n = this.nodes.get(r[0]);
@@ -373,10 +429,10 @@ function watchClient(): void {
               if (!n || n.nodeType !== 1) continue;
               const k = String(op[2]);
               if (op[3] === null) n.removeAttribute(k);
-              else if (!BAD_ATTR.test(k) && !(/^(href|src|action|formaction|xlink:href)$/i.test(k) && BAD_URL.test(String(op[3])))) n.setAttribute(k, String(op[3]));
+              else if (!BAD_ATTR.test(k) && !(/^(href|src|action|formaction|xlink:href)$/i.test(k) && BAD_URL.test(String(op[3])))) n.setAttribute(k, this.value(k, String(op[3])));
             } else if (op[0] === "t") {
               const n = this.nodes.get(op[1]);
-              if (n) n.nodeValue = String(op[2]);
+              if (n) n.nodeValue = n.parentNode && (n.parentNode as Element).localName === "style" ? this.css(String(op[2])) : String(op[2]);
             }
           } catch (e) {
             /* keep going */
@@ -416,7 +472,7 @@ function watchClient(): void {
         if (!n || !n.sheet) return;
         try {
           if (text === null) n.sheet.deleteRule(index);
-          else n.sheet.insertRule(text, Math.min(index, n.sheet.cssRules.length));
+          else n.sheet.insertRule(this.css(text), Math.min(index, n.sheet.cssRules.length));
         } catch (e) {
           /* ignore */
         }
