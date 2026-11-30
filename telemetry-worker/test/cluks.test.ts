@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import { call, createApp, cliToken, detection, sendBatch, setup, signedIn, type Fetch } from "./account-helpers.js";
 import { CLUKS_PER_DAY, cleanReply, MAX_QUESTION, OFF_TOPIC, readCluks, searchDocs, terms, TOOLS } from "../src/cluks.js";
-import { MODEL_URL } from "../src/suggest.js";
+import { RESPONSES_URL } from "../src/suggest.js";
 import { dashboardPage } from "../src/pages.js";
 import { sampleStats } from "../src/sample.js";
 // @ts-expect-error a plain ESM script, no types
@@ -16,14 +16,20 @@ const KEY = { OPENAI_API_KEY: "sk-test-not-a-real-key" };
 const EMAIL = { send: async () => undefined };
 
 type Call = { name: string; arguments: unknown };
-/** A stand-in for the model's API: answers `reply` and keeps every request body it was sent. */
+/** A stand-in for the model's Responses API: answers `reply` and keeps every request body it was sent. */
 function model(reply: { content?: string | null; tool_calls?: Call[] } = { content: "Here is the answer." }) {
   const sent: any[] = [];
   const f: Fetch = async (url, init) => {
-    if (String(url) !== MODEL_URL) throw new Error(`unexpected request to ${url}`);
+    if (String(url) !== RESPONSES_URL) throw new Error(`unexpected request to ${url}`);
     sent.push(JSON.parse(String(init!.body)));
-    const tool_calls = (reply.tool_calls ?? []).map((t, i) => ({ id: `call_${i}`, type: "function", function: { name: t.name, arguments: typeof t.arguments === "string" ? t.arguments : JSON.stringify(t.arguments) } }));
-    return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: reply.content ?? null, ...(tool_calls.length ? { tool_calls } : {}) } }], usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290 } }), {
+    const calls = (reply.tool_calls ?? []).map((t, i) => ({ id: `fc_${i}`, type: "function_call", call_id: `call_${i}`, name: t.name, arguments: typeof t.arguments === "string" ? t.arguments : JSON.stringify(t.arguments), status: "completed" }));
+    // as the API answers: a reasoning item first, then the message (when there is text), then the function calls
+    const output = [
+      { id: "rs_0", type: "reasoning", summary: [] },
+      ...(reply.content ? [{ id: "msg_0", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: reply.content, annotations: [] }] }] : []),
+      ...calls,
+    ];
+    return new Response(JSON.stringify({ id: "resp_0", object: "response", status: "completed", output, usage: { input_tokens: 1234, output_tokens: 56, total_tokens: 1290 } }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -86,7 +92,7 @@ describe("Cluks: what the model is given", () => {
     expect(sent).not.toContain('"open_app"');
     // on her own app's page, its dashboard's numbers come along (the problem on /checkout), under its plan's rules
     await ask(env, ada.cookie, { question: "How is my app doing?", page: { path: `/account/apps/${shop.id}`, view: "top" } }, m.f);
-    const facts = JSON.parse(String(m.sent[1].messages[1].content).split("\n")[1]);
+    const facts = JSON.parse(String(m.sent[1].input[1].content).split("\n")[1]);
     expect(facts.open_app.app_id).toBe(shop.id);
     expect(facts.open_app.totals.problems_found).toBe(1);
     expect(facts.apps).toHaveLength(1);
@@ -103,7 +109,7 @@ describe("Cluks: what the model is given", () => {
     await ask(env, bob.cookie, { question: "What is on this page?", page: { path: `/account/move/${"C".repeat(32)}`, view: null } }, m.f);
     const sent = JSON.stringify(m.sent[0]);
     expect(sent).not.toContain("C".repeat(32));
-    const facts = JSON.parse(String(m.sent[0].messages[1].content).split("\n")[1]);
+    const facts = JSON.parse(String(m.sent[0].input[1].content).split("\n")[1]);
     expect(facts.page.path).toBe("/account");
     expect(facts.apps.map((a: any) => a.name)).toEqual(["Bob Bakery"]);
   });
@@ -113,14 +119,14 @@ describe("Cluks: what the model is given", () => {
     expect((await call(env, "POST", `/api/account/projects/${shop.id}/move`, { cookie: ada.cookie, body: { to: bob.account.id } })).status).toBe(201);
     const m = model();
     await ask(env, ada.cookie, { question: "How do I turn telemetry off?" }, m.f);
-    const data = String(m.sent[0].messages[1].content);
+    const data = String(m.sent[0].input[1].content);
     const facts = JSON.parse(data.split("\n")[1]);
     expect(facts.move_requests).toEqual([expect.objectContaining({ app_id: shop.id, to: "b***@example.com" })]);
     expect(data).toContain("Excerpts from GenClass's docs");
     expect(data).toMatch(/TELEMETRY\.md|PRIVACY\.md/);
     // and Bob sees the request to him, from a masked address
     await ask(env, bob.cookie, { question: "Is anyone sending me an app?" }, m.f);
-    const bobs = JSON.parse(String(m.sent[1].messages[1].content).split("\n")[1]);
+    const bobs = JSON.parse(String(m.sent[1].input[1].content).split("\n")[1]);
     expect(bobs.move_requests).toEqual([expect.objectContaining({ app: "Ada Shop", from: "a***@example.com" })]);
   });
 
@@ -128,13 +134,16 @@ describe("Cluks: what the model is given", () => {
     const { env, ada } = await twoAccounts();
     const m = model();
     await ask(env, ada.cookie, { question: "What does Live Watch do?" }, m.f);
-    const sys = String(m.sent[0].messages[0].content);
+    const sys = String(m.sent[0].input[0].content);
     expect(sys).toContain("Only GenClass.");
     expect(sys).toContain("nothing happens until the person clicks Approve");
-    expect(m.sent[0].tools.map((t: any) => t.function.name)).toEqual(["create_app", "rename_app", "make_agent_link", "start_move", "set_email_reports", "open_page", "not_about_genclass"]);
-    // tools on /v1/chat/completions need reasoning off (OpenAI's 400 for a reasoning model otherwise, 2026-11-30)
-    expect(m.sent[0].reasoning_effort).toBe("none");
-    expect(TOOLS.map((t) => t.function.name).join(" ")).not.toMatch(/delete|plan|billing|checkout|pay|cancel|invite|remove/);
+    expect(m.sent[0].tools.map((t: any) => t.name)).toEqual(["create_app", "rename_app", "make_agent_link", "start_move", "set_email_reports", "open_page", "not_about_genclass"]);
+    // the Responses API (a reasoning model takes tools only there; 2026-11-30), a short think, one output budget
+    expect(m.sent[0].reasoning).toEqual({ effort: "low" });
+    expect(m.sent[0].reasoning_effort).toBeUndefined();
+    expect(m.sent[0].max_output_tokens).toBe(4000);
+    expect(m.sent[0].messages).toBeUndefined();
+    expect(TOOLS.map((t) => t.name).join(" ")).not.toMatch(/delete|plan|billing|checkout|pay|cancel|invite|remove/);
   });
 });
 

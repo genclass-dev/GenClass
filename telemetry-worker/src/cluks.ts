@@ -23,7 +23,7 @@
 // - Limits: AUTH_LIMIT's budget per account (overBudget "cluks"), CLUKS_PER_DAY questions per account and UTC day (the
 //   count suggest_usage keeps, under "cluks:<account id>": a number, nothing of what was asked), and the sizes below.
 //   Token counts and costs are never stored or shown (the owner's rule).
-// - Nothing asked or answered is stored or logged here. The key is read in src/suggest.ts (modelMessage) and nowhere
+// - Nothing asked or answered is stored or logged here. The key is read in src/suggest.ts (modelResponse) and nowhere
 //   else; without it the panel says Cluks is not set up on this server.
 // - Never throws into the request: every failure is a JSON answer.
 
@@ -36,7 +36,7 @@ import { json } from "./http.js";
 import { ACCOUNT_ID_RE, maskEmail } from "./move.js";
 import { accountBilling, countryOf, hasAnalytics, hasDashboard, hasProblems, PAID_PLANS, pitchLines, priceText, problemsLock, projectAccess, type Access } from "./plans.js";
 import { EVERY, EVERY_WORDS, everyOf, type Every } from "./report.js";
-import { claimRun, hasModel, line, modelMessage, usedToday, type ModelToolCall } from "./suggest.js";
+import { claimRun, hasModel, line, modelResponse, usedToday, type ModelToolCall } from "./suggest.js";
 import { membershipsOf, teamOf } from "./team.js";
 
 /** The largest request body read. */
@@ -398,9 +398,15 @@ const SYSTEM = [
 ].join(" ");
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra });
+// the Responses API's function tools: flat, not under `function` as on /v1/chat/completions
 const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => ({
   type: "function",
-  function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } },
+  name,
+  description,
+  parameters: { type: "object", properties, required, additionalProperties: false },
+  // not strict: some arguments are optional (open_page's app_id), which strict schemas do not allow; every call is
+  // checked here before it becomes a card anyway
+  strict: false,
 });
 
 /** The functions the model may call. None runs anything: each becomes a card the person approves or cancels. */
@@ -563,23 +569,23 @@ async function ask(c: C, f: Fetch): Promise<Response> {
   const lastUser = [...q.history].reverse().find((t) => t.role === "user")?.content ?? "";
   const excerpts = d ? searchDocs(d, `${q.question}\n${lastUser}`) : [];
   const docText = excerpts.length ? excerpts.map((x, i) => `[${i + 1}] ${x.source} > ${x.heading}\n${x.text}`).join("\n\n") : "(no excerpts matched)";
-  const msg = await modelMessage(
+  const msg = await modelResponse(
     c.env,
     f,
     "cluks",
     (model) => ({
       model,
-      messages: [
+      input: [
         { role: "system", content: `${SYSTEM}\n\nThe dashboard map (open_page places):\n${DASHBOARD_MAP}` },
         { role: "user", content: `The account's facts (data):\n${JSON.stringify(ctx.facts)}\n\nExcerpts from GenClass's docs (data):\n${docText}` },
         ...q.history.map((t) => ({ role: t.role, content: t.content })),
         { role: "user", content: q.question },
       ],
       tools: TOOLS,
-      // function tools on /v1/chat/completions need reasoning off for a reasoning model (OpenAI answered 400
-      // "Function tools with reasoning_effort are not supported ... set reasoning_effort to 'none'", 2026-11-30)
-      reasoning_effort: "none",
-      max_completion_tokens: 3000,
+      // a short think is enough to pick an answer and the right card; it keeps the panel quick
+      reasoning: { effort: "low" },
+      // the answer and the thinking before it share this budget
+      max_output_tokens: 4000,
     }),
     CLUKS_TIMEOUT_MS,
   );
