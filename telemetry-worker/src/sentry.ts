@@ -26,8 +26,9 @@
 //   "token:"), which costs that message a word and nothing else.
 // - The work per event is bounded whatever the SDK sent: TEXT_MAX characters of a string are looked at, every
 //   pattern's repeats have a limit (a run of slashes too), and a pattern starts once in a run of the characters it
-//   reads, so no input makes a pattern slow (an SDK does not cut an exception's text). test/sentry.test.ts times
-//   whole envelopes of the worst strings found; a new pattern goes through that test.
+//   reads, so no input makes a pattern slow (an SDK does not cut an exception's text). A frame's address is taken
+//   apart by hand, never by the URL parser (its time grows with the square of a long host's length).
+//   test/sentry.test.ts times whole envelopes of the worst strings found; a new pattern goes through that test.
 // - Nothing is stored for a key that is no app's (collector.ts answers 403), and nothing reaches R2: an error is
 //   counted for its app's dashboard only (dashboard.ts aggregate: the error_* counters and the `errors` table,
 //   migration 0026). Only this route's batches are read for errors: an `error` event in a batch posted to /v1/events
@@ -244,30 +245,36 @@ export function readEvents(e: Envelope): { events: Obj[]; id: string | null; bad
 const SECRET_WORD = "(?:password|passwd|pwd|secret|token|apikey|(?:api|private|access|signing|encryption|master|license)[_-]?key|authorization|signature|credentials?|cookie|session[_-]?id)";
 /**
  * A setting whose value is a secret, by its name, and its value: `token=`, `api_key:`, `Authorization: Bearer`, a name
- * written together or with parts around the word (`accessToken=`, `AWS_SECRET_ACCESS_KEY=`), and a quoted name
- * (`"password": "..."`). The value is taken whole, whatever its length (the text is at most TEXT_MAX long).
+ * written together or with parts around the word (`accessToken=`, `AWS_SECRET_ACCESS_KEY=`, `request-id-…-token=`),
+ * and a quoted name (`"password": "..."`). The name starts where a run of its characters starts, or at the word
+ * itself after a `-` or `_`. The value is taken whole, whatever its length (the text is at most TEXT_MAX long).
  */
 const SECRET = new RegExp(
-  `(?<![a-z0-9_-])([a-z0-9_-]{0,40}${SECRET_WORD}(?:[_-]?[a-z0-9]{1,12}){0,2})(["'\`]?\\s{0,3}[=:]\\s{0,3}["'\`]?)(?:(?:bearer|basic)\\s{1,3})?[^\\s'"\`<>&,;]{1,${TEXT_MAX}}`,
+  `((?:(?<![a-z0-9_-])[a-z0-9_-]{0,40}|(?<=[_-]))${SECRET_WORD}(?:[_-]?[a-z0-9]{1,12}){0,2})(["'\`]?\\s{0,3}[=:]\\s{0,3}["'\`]?)(?:(?:bearer|basic)\\s{1,3})?[^\\s'"\`<>&,;]{1,${TEXT_MAX}}`,
   "gi",
 );
-/** A signed token (a JWT) wherever it stands, with no name in front of it: three parts, the first two always `eyJ…`. */
-const JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,1000}\.eyJ[A-Za-z0-9_-]{8,1000}(?:\.[A-Za-z0-9_-]{0,1000})?/g;
+/** A signed token (a JWT) wherever it stands, with no name in front of it: three parts, the first two always `eyJ…`; whole, whatever its length. */
+const JWT = new RegExp(`(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,${TEXT_MAX}}\\.eyJ[A-Za-z0-9_-]{8,${TEXT_MAX}}(?:\\.[A-Za-z0-9_-]{0,${TEXT_MAX}})?`, "g");
 /**
- * A Windows home directory up to the user's name: `C:\Users\<name>` and its older form, with the backslashes single
- * or doubled (a quoted string), or with forward slashes after the drive (Qt, CMake). A name may hold spaces when a
- * folder or the closing quote follows it. Any case, as Windows reads it.
+ * A Windows home directory up to the user's name: `C:\Users\<name>`, its older form and `D:\home\<name>`, with the
+ * backslashes single or doubled (a quoted string), with forward or mixed slashes after the drive (Qt, CMake), or on
+ * a network share (`\\server\Users\<name>`). A name may hold spaces when a folder or the closing quote follows it.
+ * Any case, as Windows reads it.
  */
 const HOME_WINDOWS =
-  /(?<![a-z0-9._~\\/-])(?:(?:[a-z]:)?\\{1,4}(?:users|documents and settings)\\{1,4}|[a-z]:\/{1,4}(?:users|documents and settings)\/{1,4})(?:[^\\/'"`<>:|*?]{1,64}(?=[\\/'"`])|[^\\/\s'"`<>:|*?]{1,64})/gi;
+  /(?<![a-z0-9._~\\/-])(?:[a-z]:[\\/]{1,4}|(?:\\{2,4}[^\\/\s'"`<>:|*?]{1,64})?\\{1,4})(?:users|home|documents and settings)[\\/]{1,4}(?:[^\\/'"`<>:|*?]{1,64}(?=[\\/'"`])|[^\\/\s'"`<>:|*?]{1,64})/gi;
+/** A slash as a path is written, also escaped as JSON may write it (PHP: `\/home\/<name>`), one to four of them. */
+const SEP = "(?:\\\\?\\/){1,4}";
 /**
  * A home directory elsewhere up to the user's name: `/Users/<name>` and `/home/<name>` at the root, or under what a
  * home is mounted under (/mnt/c, /Volumes/<name>, /var, /usr, /export, /data, /System/Volumes/Data). As these are
  * written, capitals included, and only from a path's root: a route such as /users/123 or a folder such as
  * /app/users/views.py is not one.
  */
-const HOME =
-  /(?<![A-Za-z0-9._~\\/-])\/{1,4}(?:(?:mnt\/{1,4}[a-z]|Volumes\/{1,4}[^\\/\s'"`<>:]{1,64}|var|usr|export|data|System\/{1,4}Volumes\/{1,4}Data)\/{1,4})?(?:Users|home)\/{1,4}[^\\/\s'"`<>:]{1,64}/g;
+const HOME = new RegExp(
+  `(?<![A-Za-z0-9._~\\\\/-])${SEP}(?:(?:mnt${SEP}[a-z]|Volumes${SEP}[^\\\\/\\s'"\`<>:]{1,64}|var|usr|export|data|System${SEP}Volumes${SEP}Data)${SEP})?(?:Users|home)${SEP}[^\\\\/\\s'"\`<>:]{1,64}`,
+  "g",
+);
 /** An address with a scheme, wherever it starts (also after a word, as in callback_https://…), and blob: and data: URLs. */
 const URL_SCHEME = /(?:[a-z][a-z0-9+.-]{0,30}:\/\/|(?:blob|data):[a-z])[^\s'"`<>]*/gi;
 /**
@@ -277,7 +284,7 @@ const URL_SCHEME = /(?:[a-z][a-z0-9+.-]{0,30}:\/\/|(?:blob|data):[a-z])[^\s'"`<>
 const HOST_PATH =
   /(?<![a-z0-9@._/\\-])(?:[a-z0-9-]{1,63}\.){1,8}(?!(?:js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|php|java|kt|cs|cpp|hpp|swift|vue|svelte|json|html?|css|md|txt|log|ya?ml|xml|sh|db|sql|so|dll|exe|map|lock)\/)[a-z]{2,24}\/[^\s'"`<>]*/gi;
 /** An e-mail address, also with the @ written as %40; not a package with its version (react@18.2.0). */
-const EMAIL = /[^\s'"`<>()@,;:=&?/\\%]{1,64}(?:@|%40)(?!\d{1,6}\.\d)[^\s'"`<>()@,;:=&?/\\%]{1,255}\.[a-z]{2,24}/gi;
+const EMAIL = /[^\s'"`<>()@,;:=&?/\\%]{1,64}(?:@|%40)(?!\d{1,6}\.\d{1,6}\.\d)[^\s'"`<>()@,;:=&?/\\%]{1,255}\.[a-z]{2,24}/gi;
 
 /** Passes a text is given at most before it is kept (settle). */
 const PASSES = 6;
@@ -342,69 +349,78 @@ const ID_PART = /^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{32,}|[a-z0-9_-]{20,}|.*(?:@|%40)
 /** Folders at a path's root that hold a volume or a mount, and how many parts name it (the folder and what is under it). */
 const MOUNTS: Record<string, number> = { volumes: 2, mnt: 2, media: 3 };
 
-/** One pass of filePath's rules over a path with no scheme (its parts, and whether it starts at a root). */
-function pathParts(s: string): string[] {
-  s = s.replace(/[\\/]+/g, "/").replace(/\?.*$/, "");
-  const parts = s
-    .split("/")
+/** A path as its parts: slashes of either kind, each part trimmed, empty ones and `.` left out. */
+const partsOf = (s: string): string[] =>
+  s
+    .split(/[\\/]+/)
     .map((p) => p.trim())
     .filter((p) => p && p !== ".");
+
+/** One pass of filePath's rules over a path with no scheme: what is kept of it, as parts. */
+function pathParts(s: string): string[] {
+  // a network share (\\server\share\...) is read as a drive is
+  const share = /^\\\\[^\\/]/.test(s);
+  // a query is cut, and a fragment after a file's ending (a folder may be called C#)
+  s = s.replace(/\?.*$/, "").replace(/(\.[a-z0-9]{1,8})#.*$/i, "$1");
+  const parts = partsOf(s);
   const drive = /^[a-z]:$/i.test(parts[0] ?? "");
-  if (!drive && !s.startsWith("/")) return parts.slice(-6);
-  // what stands in front of the folders: a drive, a volume or a mount (and, under /var, /usr, /export and /data, a home)
+  const windows = drive || share;
+  if (!windows && !/^[\\/]/.test(s)) return parts.slice(-6);
+  // what stands in front of the folders: a drive or a share, a volume or a mount (and, under /var, /usr, /export and /data, a home)
   const first = (parts[0] ?? "").toLowerCase();
-  let skip = drive ? 1 : (MOUNTS[first] ?? 0);
+  let skip = windows ? 1 : (MOUNTS[first] ?? 0);
   if (!skip && first === "system" && /^volumes$/i.test(parts[1] ?? "") && /^data$/i.test(parts[2] ?? "")) skip = 3;
   const under = !skip && /^(?:var|usr|export|data)$/.test(first) ? 1 : skip;
   // a home directory at the root or under one of those, with a file under it: ~ for it and the user's name
-  if (parts.length - under >= 3 && (drive ? /^(?:users|documents and settings)$/i : /^(?:Users|home)$/).test(parts[under]!)) return ["~", ...parts.slice(under + 2)].slice(-4);
-  // else without the drive, volume or mount and the folder under it; a path on the system's own disk is kept as it is
-  const cutAt = drive ? 2 : skip ? Math.max(skip, 2) : 0;
+  const home = windows ? /^(?:users|home|documents and settings)$/i : /^(?:Users|home)$/;
+  for (const at of share ? [1, 2] : [under]) {
+    if (parts.length - at >= 3 && home.test(parts[at]!)) return ["~", ...parts.slice(at + 2)].slice(-4);
+  }
+  // else without the drive or share and the folder under it, or without the volume's or mount's name; a path on the
+  // system's own disk is kept as it is
+  const cutAt = windows ? 2 : skip ? Math.max(skip, 2) : 0;
   return parts.slice(Math.min(cutAt, parts.length - 1)).slice(-4);
 }
 
 /**
  * A frame's file as it is kept, at most 120 characters.
- * - A script's URL (http or https, a blob: of one too): its path only, never the host, the query or the fragment,
- *   with the folders that name one thing as `:id`; the last four parts. An inline script's "file" is the page's own
- *   address, which can hold anything (a reset link's token): of an address that does not end in a file's name, only
- *   "(page)" is kept.
- * - Another scheme (file:, a bundler's webpack:): its path, read as a path below.
- * - An absolute path: `~` for the home directory it is under (/Users/<name>, /home/<name>, C:\Users\<name>, also under
- *   a mount); else without its drive, volume or mount and the folder under that (D:\Marco\app → app); a path on the
+ * - An address (any scheme but file:; a blob: of one and one that starts with // too): its path only, never the host,
+ *   the query or the fragment, with the folders that name one thing as `:id`; the last four parts. An inline
+ *   script's "file" is the page's own address, which can hold anything (a reset link's token): of an address that
+ *   does not end in a file's name, only "(page)" is kept. A path that names a drive (webpack:///C:/Users/<name>/...)
+ *   and a dev server's path to a file outside the project (Vite's /@fs/...) are read as the paths below.
+ * - An absolute path (a file: URL too): `~` for the home directory it is under (/Users/<name>, /home/<name>,
+ *   C:\Users\<name>, also under a mount or on a network share); else without its drive or share and the folder
+ *   under it (D:\Marco\app → app), or without its volume's or mount's name (/Volumes/<name>/app → app); a path on the
  *   system's own disk (/app/routes/index.js) is kept as it is. The last four parts.
  * - A relative path, which is what an SDK normally sends (diario/ui/bubble.py): its last six parts, as they are.
  * The path's rules are applied until they change nothing, so a file that was kept is the same when it is read again.
+ * An address is taken apart by hand: the URL parser's time grows with the square of a long host's length.
  */
 function filePath(v: unknown): string | undefined {
   let s = line(v);
   if (!s) return undefined;
-  s = s.replace(/^blob:/i, "");
+  s = s.replace(/^(?:blob:){1,8}(?=[a-z][a-z0-9+.-]{0,30}:\/\/)/i, "");
+  if (/^\/\/[^\\/]/.test(s)) s = `https:${s}`;
   const scheme = /^([a-z][a-z0-9+.-]{0,30}):\/\//i.exec(s);
   if (scheme) {
+    // without the scheme, the host (with a port or a user in it), the query and the fragment
+    s = s.slice(scheme[0].length).replace(/^[^\\/?#]*/, "").replace(/[?#].*$/, "");
     try {
-      const p = new URL(s).pathname;
-      try {
-        s = decodeURI(p);
-      } catch {
-        s = p; // not valid percent-encoding: the path as it is, still without host and query
-      }
+      // percent-encoding read as text; what that brings in (a line break, a tab) is made a space again
+      s = line(decodeURI(s)) ?? "";
     } catch {
-      s = s.slice(scheme[0].length).replace(/^[^/\\?#]*/, "").replace(/[?#].*$/, ""); // not a URL the parser takes: drop the scheme, host and query by hand
+      // not valid percent-encoding: the path as it is
     }
-    // a dev server's own form for a file outside the project (Vite's /@fs/Users/<name>/...): that file's path
-    const fs = /^https?$/i.test(scheme[1]!) && /^\/@fs\//.test(s);
-    if (fs) s = s.slice(4);
-    else if (/^https?$/i.test(scheme[1]!)) {
-      const parts = s.replace(/[\\/]+/g, "/").split("/").filter(Boolean);
+    const name = scheme[1]!.toLowerCase();
+    if ((name === "http" || name === "https") && s.startsWith("/@fs/")) s = s.slice(4);
+    else if (name !== "file") {
+      const parts = partsOf(s);
       const last = parts.length - 1;
       if (last < 0 || !/\.[a-z0-9]{1,8}$/i.test(parts[last]!)) return "(page)";
-      s = parts
-        .map((p, i) => (ID_PART.test(p) || (i < last && p.length >= 8 && /\d/.test(p)) ? ":id" : p))
-        .slice(-4)
-        .join("/");
-    } else if (!/^\/[a-z]:\//i.test(s) && scheme[1]!.toLowerCase() !== "file") {
-      s = s.replace(/^[\\/]+/, ""); // a bundler's path is the project's own (webpack:///src/app.js), unless it names a drive
+      const kept = parts.map((p, i) => (ID_PART.test(p) || (i < last && p.length >= 8 && /\d/.test(p)) ? ":id" : p));
+      // a path that names a drive is that file's own path; any other is the site's or the project's
+      s = /^[a-z]:$/i.test(kept[0]!) ? `/${kept.join("/")}` : kept.slice(-4).join("/");
     }
   }
   // the path's rules until they change nothing: what is left of a path can itself start like a drive or a home

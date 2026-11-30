@@ -1375,28 +1375,36 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
   - A message (`scrub`): an address with a scheme, or a host with a path, becomes `<url>`; a query string
     `?<query>`; what a secret-named setting is set to `[redacted]`, whole, whatever its length (`token=`,
     `api_key:`, `Authorization: Bearer`, `accessToken=`, `AWS_SECRET_ACCESS_KEY=`, `"password": "..."`, `Cookie:`);
-    a signed token (a JWT) with no name in front of it `[redacted]`; an e-mail address (also with `%40`) `<email>`;
-    the path up to the name in a home directory `~`: `/Users/<name>` and `/home/<name>` at a path's root or under a
-    mount (`/mnt/c`, `/Volumes/<name>`, `/var`, `/usr`, `/export`, `/data`), written as these are, and
-    `C:\Users\<name>` in any case, with single or doubled backslashes or forward slashes. A route such as
-    `/users/123` and a folder such as `/app/users/` are not home directories and stay.
+    a signed token (a JWT) with no name in front of it `[redacted]`, whole; an e-mail address (also with `%40`)
+    `<email>`; the path up to the name in a home directory `~`: `/Users/<name>` and `/home/<name>` at a path's root
+    or under a mount (`/mnt/c`, `/Volumes/<name>`, `/var`, `/usr`, `/export`, `/data`), written as these are (also
+    with the slashes escaped as JSON may write them, `\/home\/<name>`), and `C:\Users\<name>` or `D:\home\<name>`
+    in any case, with single or doubled backslashes, forward or mixed slashes, or on a network share
+    (`\\server\Users\<name>`). A route such as `/users/123` and a folder such as `/app/users/` are not home
+    directories and stay.
   - A name (`scrubName`: the type, a function, the release, the environment, the platform, the SDK): addresses and
     home directories only, so a version such as `app@2.1.0.dev1` stays what it is.
   - A frame's file (`filePath`): a relative path, which is what an SDK normally sends, keeps its last six parts. An
-    absolute one keeps its last four: with `~` for its home directory; else without its drive, volume or mount
-    (`D:`, `/Volumes/<name>`, `/mnt/<name>`, `/media/<user>/<name>`) and the folder under that; a path on the
+    absolute one keeps its last four: with `~` for its home directory; else without its drive or network share
+    and the folder under it (`D:\Marco\app` is kept as `app`), or without its volume's or mount's name
+    (`/Volumes/<name>`, `/mnt/<name>`, `/media/<user>/<name>`; the folder under that is kept); a path on the
     system's own disk (`/app/routes/index.js`, what Node sends) as it is, so two files with one name stay two
-    places. A script's address (http, https, a `blob:` of one) keeps its path only (never the host or the query),
-    with the folders that name one thing as `:id`; a page's own address (an inline script) is kept as `(page)`. A
-    bundler's path (`webpack:///src/app.js`) is read as the project's own, and a dev server's path to a file
-    outside the project (Vite's `/@fs/Users/<name>/...`) as that file's path.
+    places. A query is cut from any path, and a fragment after a file's ending. An address (any scheme but `file:`,
+    a `blob:` of one, and one that starts with `//`) keeps its path only (never the host, the query or the
+    fragment), with the folders that name one thing as `:id`; a page's own address (an inline script, a web view's
+    `capacitor://` page) is kept as `(page)`. An address is taken apart by hand, never by the URL parser, whose time
+    grows with the square of a long host's length. A bundler's path (`webpack:///src/app.js`) is read as the
+    project's own unless it names a drive, and a dev server's path to a file outside the project (Vite's
+    `/@fs/Users/<name>/...`) as that file's path.
   - Each of the three is applied until a pass changes nothing (six passes at most; ordinary text takes one), so
     what the route made reads the same when the dashboard's code checks it again, and the place always names the
     file as the stack does.
   - No pattern finds everything, and some take out more than they should. Known misses: a secret with a comma, a
     semicolon or an ampersand in it keeps what follows that character; a home directory written in another case
-    than its system's (`/users/marco`), behind a compiler's flag (`-I/Users/marco`) or under a mount not listed
-    above; a host with a path whose last label is a file's ending. Known overreach: the word after `token:` or
+    than its system's (`/users/marco`), behind a compiler's flag (`-I/Users/marco`), under a mount not listed
+    above (`/nfs/home`, `/cygdrive/c/Users`) or on a share written with forward slashes (`//server/home/<name>`); a
+    name in a folder on the system's own disk (`/data/marco/x.py`) or under a volume (`/Volumes/Ext/Marco/`); a host
+    with a path whose last label is a file's ending. Known overreach: the word after `token:` or
     `password:` in an ordinary sentence ("Unexpected token: punc"), a route under `/home/`, a name shaped like a
     host with a path (`com.example.app/...`, a Go package's path), which costs that message a word or the place of a
     logged message some detail, nothing else. Whoever holds a project key can also write anything into these
@@ -1406,9 +1414,11 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
   characters it reads, an event's JSON is parsed only up to 1 MB (Sentry's own limit; a larger one is passed over:
   an SDK that sends a very large local variable loses that error, though it gets its 200) and one event at a time,
   and only header lines are parsed before the key is known to be an app's. Measured on the development Mac (Node
-  25): the slowest string found by a search over repeated pieces takes about 0.6 ms, and an envelope of 10 events
-  with 30 frames each, every field that string, about 80 ms for the route and the dashboard's code together (a run
-  of 2,000 slashes: 6 ms; 2 s before the runs had a limit). `test/sentry.test.ts` times those envelopes.
+  25): the slowest string found by three searches over repeated pieces (two of them a reviewer's) takes under 2 ms,
+  and an envelope of 10 events with 30 frames each, every field that string, 80 to 130 ms for the route and the
+  dashboard's code together. Two inputs took 2 s before they were fixed: a run of 2,000 slashes (now 15 ms) and a
+  web address whose host is 2,000 characters that are not ASCII (now 2 ms). `test/sentry.test.ts` times those
+  envelopes.
 - **Where:** D1 only (`dashboard.ts` `aggregate`): the counters `errors`, `error_type` and `error_issue`, and one row
   per kind of error (its type and place) in `errors` with the latest one's message and frames. Nothing is written to
   R2, so errors are not in the export, are never forwarded, and are never read for the model's evaluation. Only this

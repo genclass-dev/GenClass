@@ -18,6 +18,9 @@ const enc = new TextEncoder();
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 /** A signed token as an identity provider issues it: three parts, the first two JSON. */
 const JWT = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ sub: "user-17", exp: 1900000000 })}.c2lnbmF0dXJl`;
+const HUGE_JWT = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ sub: "user-17", groups: Array.from({ length: 40 }, (_, i) => `group-${i}-${"g".repeat(12)}`) })}.${"s".repeat(342)}`;
+/** A frame's file whose host is 2,000 characters long and not ASCII. */
+const IDN_FILE = `http://${Array.from({ length: 1200 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("")}${"㌖".repeat(788)}/a.js`;
 const LONG_JWT = `${b64({ alg: "RS256", typ: "JWT", kid: "k".repeat(40) })}.${b64({ sub: "user-17", email: "marco@example.com", groups: ["a".repeat(60), "b".repeat(60)], exp: 1900000000 })}.${"s".repeat(86)}`;
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -466,7 +469,18 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
       // a signed token with no name in front of it, and one far longer than any other value
       [`got 401 with Bearer ${JWT}`, "got 401 with Bearer [redacted]"],
       [`refresh failed id_token=${LONG_JWT}`, "refresh failed id_token=[redacted]"],
+      // an identity provider's token with many claims, with no name in front of it: whole, not up to a length
+      [`Invalid access token ${HUGE_JWT}`, "Invalid access token [redacted]"],
+      // a name after a long run of name characters (a request id in front of it)
+      ["failed request-id-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed-1b9d6bcd-token=SECRETVALUE", "failed request-id-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed-1b9d6bcd-token=[redacted]"],
+      // slashes escaped as JSON may write them (PHP), mixed after a drive, a network share, a home on another drive
+      ['bad row {"file":"\\/home\\/marco\\/public_html\\/app.php"}', 'bad row {"file":"~\\/public_html\\/app.php"}'],
+      ["open C:\\Users/marco/x and C:/Users\\marco\\y failed", "open ~/x and ~\\y failed"],
+      ["open \\\\corp-fs\\Users\\marco\\x failed; D:\\home\\ana\\y too", "open ~\\x failed; ~\\y too"],
+      // an address whose host starts with numbers is still an e-mail address
+      ["mail to marco@1.2.example.com and ana@8.8.dev bounced", "mail to <email> and <email> bounced"],
     ];
+    expect(HUGE_JWT.split(".")[1]!.length).toBeGreaterThan(1000);
     expect(LONG_JWT.length).toBeGreaterThan(380);
     for (const [sent, kept] of cases) expect(scrub(sent), sent).toBe(kept);
     // left as they are: a version, a time, a relative path with a folder called users, a parser's word
@@ -535,7 +549,32 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
       ["https://app.example.com/reset-password/SECRETTOKEN/confirm", "(page)"],
       ["https://app.example.com/", "(page)"],
       ["blob:https://app.example.com/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "(page)"],
+      // any scheme's page address, not only http: an app in a web view, an extension
+      ["capacitor://localhost/users/marco@example.com/reset/SECRETVALUE0123456789abcdef", "(page)"],
+      ["tauri://localhost/settings/SECRETVALUE0123456789abcdef", "(page)"],
+      ["custom://h/a/marco@example.com/b.js", "a/:id/b.js"],
+      ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/content.js", "content.js"],
+      // an address taken apart by hand: a user and a port in the host, a host that is not ASCII, no scheme at all
+      ["https://user:SECRET@app.example.com:8443/static/app.js?x=1#y", "static/app.js"],
+      ["http://例え.テスト/static/main.js", "static/main.js"],
+      ["//intranet.example.com/lib/app.js", "lib/app.js"],
+      ["webpack:///C:/Users/Marco/src/app.js", "~/src/app.js"],
+      // a fragment after a file's ending is cut from a path too
+      ["a/b.js#SECRETVALUE", "a/b.js"],
+      // a network share is read as a drive is; a home on another drive
+      ["\\\\corp-fs\\Users\\marco\\app\\main.py", "~/app/main.py"],
+      ["\\\\corp-fs\\builds\\out\\app\\main.py", "out/app/main.py"],
+      ["D:\\home\\marco\\app\\main.py", "~/app/main.py"],
+      // a volume's or a mount's name is dropped, the folder under it is kept (a drive's is not)
+      ["/Volumes/Ext/proj/app/x.py", "proj/app/x.py"],
+      ["/mnt/d/proj/app/x.py", "proj/app/x.py"],
     ];
+    // the place and the stack name a file the same way, whatever it starts with
+    for (const filename of ["/blob:blob:a.js", "webpack:///blob:src/a.js", "blob:blob:https://app.example.com/static/a.js", "webpack:///C:/Users/Marco/app.js"]) {
+      const ev = errorEvent({ exception: { values: [{ type: "E", value: "x", stacktrace: { frames: [{ function: "f", filename, in_app: true }] } }] } }, 0)!;
+      expect(ev.place, filename).toBe(`f (${(ev.stack as Frame[])[0]!.file})`);
+      expect({ t: "error", seq: 0, ...errorRow(ev)! }, filename).toEqual(ev);
+    }
     // two files with the same name are two places (and so two kinds of error)
     expect(frame("/app/routes/index.js").file).not.toBe(frame("/app/models/index.js").file);
     // the place and the stack name the file the same way
@@ -574,8 +613,11 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
   });
 
   it("a whole envelope of the worst strings found is quick: runs of slashes and backslashes, and the slowest of a search over repeated pieces, in every field of 10 events with 30 frames each", () => {
-    // found by timing every pair and 6,000 random repeats of the pieces the patterns read, then climbing from the worst
-    const units = ["\\", "/", "\\\\", "//", "/Users/tokenaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacomaaaaaaaaaaaaaaavaraaaaaaa", "varpassword", "UserseyJ", "Use.usersa-", "Users1.a-", "@" + "a".repeat(65), "a-", "eyJa-", "token-", "/home/" + "a".repeat(64), "a.", "?a", "C:\\Users\\", "a@a."];
+    // found by timing every pair and 6,000 random repeats of the pieces the patterns read, then climbing from the worst,
+    // and by a review: an address whose host is 2,000 characters that are not ASCII (the URL parser took 7 ms for
+    // one, so 2 s for an envelope; the address is taken apart by hand now)
+    expect(IDN_FILE).toHaveLength(2000);
+    const units = ["\\", "/", "\\\\", "//", "/Users/tokenaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacomaaaaaaaaaaaaaaavaraaaaaaa", "varpassword", "UserseyJ", "Use.usersa-", "Users1.a-", "@" + "a".repeat(65), "a-", "eyJa-", "token-", "/home/" + "a".repeat(64), "a.", "?a", "C:\\Users\\", "a@a.", IDN_FILE, "é /home/x x@b." + "c".repeat(24) + "d".repeat(17) + " token=v "];
     let slowest = 0;
     for (const unit of units) {
       const v = unit.repeat(Math.ceil(2000 / unit.length)).slice(0, 2000);
@@ -594,7 +636,7 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
   }, 60_000);
 
   it("scrubbing twice changes nothing, for messages, names and whole events put together from awkward pieces", () => {
-    const bits = ["https://a.example/x?y=1", "api.example.com/v1", "?token=abc&x=1", "marco@example.com", "marco%40example.com", "/Users/marco/x", "C:\\Users\\Marco Rossi\\x", "C:\\\\Users\\\\Marco\\\\n.db", "/mnt/c/Users/m/x", "/var/home/ana", "password='hunter2'", "Authorization: Bearer abc.def", "token=", "api_key: k1", "~", "<url>", "?<query>", "[redacted]", "<email>", "a.b.c/d", "foo@1.2.3", "x:y", "//", "\\", "'", " ", "(", ")", "=", ":", "home", "users", "file:///C:/Users/M/p.js", "data:text/plain,hi", "callback_https://h.example/t", "token=" + "t".repeat(300), "id_token=", JWT, LONG_JWT, "\\Users\\ ", "/home/bob\\x", "c:/d", "e:/g.js", "/a/b", "C:/Users/Marco Rossi/", '"password": "', "accessToken=", "Cookie: ", "chart.js/auto", "react@18.2.0", "/users/42", "/Volumes/Disk", "/mnt/c", "webpack:///", "blob:", "#", "?v=1", "./", "x".repeat(70), "/".repeat(9), "\\".repeat(9)];
+    const bits = ["https://a.example/x?y=1", "api.example.com/v1", "?token=abc&x=1", "marco@example.com", "marco%40example.com", "/Users/marco/x", "C:\\Users\\Marco Rossi\\x", "C:\\\\Users\\\\Marco\\\\n.db", "/mnt/c/Users/m/x", "/var/home/ana", "password='hunter2'", "Authorization: Bearer abc.def", "token=", "api_key: k1", "~", "<url>", "?<query>", "[redacted]", "<email>", "a.b.c/d", "foo@1.2.3", "x:y", "//", "\\", "'", " ", "(", ")", "=", ":", "home", "users", "file:///C:/Users/M/p.js", "data:text/plain,hi", "callback_https://h.example/t", "token=" + "t".repeat(300), "id_token=", JWT, LONG_JWT, "\\Users\\ ", "/home/bob\\x", "c:/d", "e:/g.js", "/a/b", "C:/Users/Marco Rossi/", '"password": "', "accessToken=", "Cookie: ", "chart.js/auto", "react@18.2.0", "/users/42", "/Volumes/Disk", "/mnt/c", "webpack:///", "blob:", "#", "?v=1", "capacitor://localhost/", "//host.example/", "\\\\server\\", "\\/home\\/x", "C:\\Users/", "D:\\home\\", ".js#x", "例え.テスト", "%0A", "%09", "%2F", "@fs/", "./", "x".repeat(70), "/".repeat(9), "\\".repeat(9)];
     let seed = 7;
     const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     const pick = () => bits[Math.floor(rnd() * bits.length)]!;

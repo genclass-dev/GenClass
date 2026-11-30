@@ -186,7 +186,8 @@ Azure, `git push`, `npm publish`.
    app wrote, so addresses, query strings, secret-named settings, signed tokens, e-mail addresses and home
    directories' names are taken out of it on a best effort (`scrub`, `scrubName`, `filePath`; say "best effort", never "never", about what a
    pattern finds), and the work per event is bounded whatever the SDK sent (2,000 characters of a string, limits on
-   every pattern's repeats, a run of slashes included, and one start in a run of the characters a pattern reads: a
+   every pattern's repeats, a run of slashes included, one start in a run of the characters a pattern reads, and no URL parser on a
+   frame's address: a
    pattern that can go back and forth over its input must not be added, and a new one goes through the test that
    times whole envelopes of the worst strings found). They are kept in
    D1 only (never R2, so never the export, forwarding or the model's evaluation), for the app whose key it is; a key
