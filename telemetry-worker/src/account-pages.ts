@@ -508,6 +508,54 @@ export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } 
 }
 
 /**
+ * /account/move/<code> opened by another account than the one the request names: who is signed in, the address it went
+ * to (masked), and one button that signs out and comes back to the link for the sign-in.
+ */
+export function moveOtherAccountPage(nonce: string, o: { code: string; me: string; to: string }): string {
+  const back = `/account/move/${o.code}`;
+  const inner = `
+<h1>This request is for another GenClass account</h1>
+<p class="lead">You are signed in as <b>${esc(o.me)}</b>, but the email went to <b>${esc(o.to)}</b>. Sign in as that account to accept or decline.</p>
+<form method="post" action="/logout?next=${encodeURIComponent(back)}" class="acts"><button class="btn green" type="submit"><span>Sign out and switch accounts</span></button> <a class="btn ghost" href="/account">Your apps</a></form>`;
+  return authPage(nonce, "This request is for another account | GenClass", inner, "");
+}
+
+/**
+ * /account/move/<code>, the link a move request emails (src/move.ts): the signed-in account the request names is asked
+ * to take `project` from `from`. `lockedAt`: the projects its plan covers when this one would be past them (locked
+ * until an upgrade or a removal), else null.
+ */
+export function movePage(nonce: string, o: { code: string; project: string; from: string; me: string; lockedAt: number | null }): string {
+  const lock =
+    o.lockedAt === null
+      ? ""
+      : `<p class="notice n-bad">Your plan covers ${o.lockedAt} project${o.lockedAt === 1 ? "" : "s"}, and you have that many already. ${esc(o.project)} would be locked until you upgrade or remove a project.</p>`;
+  const inner = `
+<h1>Move ${esc(o.project)} into your account?</h1>
+<p class="lead"><b>${esc(o.from)}</b> wants to give you the project <b>${esc(o.project)}</b>. You are signed in as <b>${esc(o.me)}</b>.</p>
+<ul class="lead">
+<li>Its key, dashboards, data and settings come with it, so nothing changes on the site.</li>
+<li>Its old private dashboard link stops working, and its alert integrations and a linked GitHub repository are removed: set up your own after.</li>
+<li>It leaves ${esc(o.from)}'s account.</li>
+</ul>
+${lock}
+<div class="acts"><button class="btn green" id="accept" type="button"><span>Accept the project</span></button> <button class="btn ghost" id="decline" type="button"><span>Decline</span></button></div>
+<p class="err" id="err" role="alert"></p>
+<script type="application/json" id="cfg">${JSON.stringify({ code: o.code }).replace(/</g, "\\u003c")}</script>`;
+  const script = `
+(function(){
+  var ok = document.getElementById("accept"), no = document.getElementById("decline"), err = document.getElementById("err"), cfg = JSON.parse(document.getElementById("cfg").textContent);
+  function go(b, what, busy){
+    err.textContent = ""; gcBusy(b, true, busy); (b === ok ? no : ok).disabled = true;
+    gcPost("/api/account/moves/" + what, { code: cfg.code }).then(function(j){ location.href = j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); (b === ok ? no : ok).disabled = false; });
+  }
+  ok.addEventListener("click", function(){ go(ok, "accept", "Moving..."); });
+  no.addEventListener("click", function(){ go(no, "decline", "Declining..."); });
+})();`;
+  return authPage(nonce, "Accept a project | GenClass", inner, script);
+}
+
+/**
  * /account/appsumo, where an AppSumo buyer redeems a code (src/appsumo.ts): signed in as `me`, the code from ?code=
  * filled in, and what the account holds already (`codes`, `plan`). `ready`: the codes secret is set on this server.
  */
@@ -828,6 +876,7 @@ const SETTINGS_MENU: ProductMenu = {
   title: "Account settings",
   view: "settings",
   groups: [
+    { label: "Account", items: [{ href: "#account-id", label: "Account ID", icon: "user" }] },
     { label: "Security", items: [{ href: "#security", label: "Ways in", icon: "shield" }, { href: "#password", label: "Password", icon: "key" }, { href: "#passkeys", label: "Passkeys", icon: "key" }] },
     { label: "Access", items: [{ href: "#sessions", label: "Sessions", icon: "monitor" }, { href: "#cli", label: "Terminals", icon: "terminal" }] },
     { label: "Notifications", items: [{ href: "/account/report", label: "Email reports", icon: "message" }] },
@@ -958,6 +1007,11 @@ ${planBlock}
 </div>
 <div id="settings" data-v="settings">
 <header class="sb-ph"><div><h1>Account settings</h1><p class="who">${who} · since ${time(a.created)}</p></div></header>
+<section class="blk" id="account-id">
+  <div class="blk-h"><h2>Account ID</h2></div>
+  <div class="acct-form"><code id="acid">${esc(a.id)}</code><button class="btn sm ghost" type="button" data-copy="${esc(a.id)}" aria-label="Copy your account ID">Copy</button></div>
+  <p class="intro">To receive a project from another GenClass account, give its owner this ID. You get an email and accept it before anything moves.</p>
+</section>
 <section class="blk" id="security">
   <div class="blk-h"><h2>Security</h2></div>
   <div class="tablewrap"><table class="dt rows"><thead><tr><th>Method</th><th>Details</th><th>Added</th><th>Last used</th><th></th></tr></thead><tbody>

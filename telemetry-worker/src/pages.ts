@@ -195,6 +195,7 @@ pre.code{background:var(--code);color:var(--codeink);border-radius:0;padding:12p
 .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--ink3)}
 .pill.live .dot{background:var(--accent-f)}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mv-form input{flex:1 1 220px;max-width:340px;font-family:var(--mono)}
 .tabs{display:inline-flex;border:1px solid var(--rule2);border-radius:0;overflow:hidden}
 .tabs button{border:0;background:transparent;color:var(--ink2);padding:7px 12px;font:500 13px var(--sans);cursor:pointer}
 .tabs button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
@@ -2368,6 +2369,37 @@ const DASH_JS = `
       if (b) { b.disabled = false; b.textContent = "New agent link"; b.setAttribute("data-on", "1"); b.removeAttribute("data-armed"); }
     });
   }
+  // Move project (src/move.ts): the open request, a new one, cancelling it
+  (function(){
+    var f = document.querySelector("[data-mvform]"); if (!f || !P.account || !P.id) return;
+    var wait = document.getElementById("mv-wait"), who = document.getElementById("mv-who"), until = document.getElementById("mv-until"), err = document.getElementById("mv-err"), send = f.querySelector("[data-mvsend]");
+    var url = "/api/account/projects/" + encodeURIComponent(P.id) + "/move";
+    function call(m, body){
+      return fetch(url, { method: m, credentials: "same-origin", headers: { accept: "application/json", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
+        .then(function(r){ if (r.status === 204) return {}; return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) throw new Error((j && j.error) || "HTTP " + r.status); return j; }); });
+    }
+    function show(p){
+      f.classList.toggle("hidden", !!p); wait.classList.toggle("hidden", !p);
+      if (p) { who.textContent = p.to; until.textContent = new Date(p.expires).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
+    }
+    // the open request is read once the settings view is on screen, not with every dashboard load
+    var loaded = false;
+    function load(){ if (loaded || f.offsetParent === null) return; loaded = true; call("GET").then(function(j){ show(j.pending); }, function(){ loaded = false; }); }
+    window.addEventListener("hashchange", function(){ setTimeout(load, 0); });
+    setTimeout(load, 0);
+    f.addEventListener("submit", function(e){
+      e.preventDefault(); err.textContent = "";
+      var to = (f.elements.to.value || "").trim(); if (!to) { err.textContent = "Enter the other account's ID."; f.elements.to.focus(); return; }
+      send.disabled = true; send.textContent = "Sending...";
+      call("POST", { to: to }).then(function(j){ f.elements.to.value = ""; show(j.pending); }, function(x){ err.textContent = x.message.charAt(0).toUpperCase() + x.message.slice(1) + "."; })
+        .then(function(){ send.disabled = false; send.textContent = "Send request"; });
+    });
+    document.addEventListener("click", function(e){
+      var b = e.target && e.target.closest ? e.target.closest("[data-mvcancel]") : null; if (!b) return;
+      b.disabled = true; err.textContent = "";
+      call("DELETE").then(function(){ show(null); }, function(x){ err.textContent = x.message + "."; }).then(function(){ b.disabled = false; });
+    });
+  })();
   document.addEventListener("click", function(e){
     var b = e.target && e.target.closest ? e.target.closest("[data-delproj]") : null; if (!b || !P.account) return;
     var err = b.parentNode && b.parentNode.nextElementSibling;
@@ -2473,13 +2505,13 @@ const DASH_JS = `
   (function(){
     var VIEW = { top: "overview", trend: "overview", usage: "overview", advisor: "overview", getc: "overview", found: "problems", "possible-s": "problems", where: "pages", did: "pages",
       "recent-s": "activity", visits: "visitors", "ix-sources": "visitors", "ix-devices": "visitors", "ix-sessions": "visitors", "ix-entry": "visitors", "ix-funnels": "visitors", clicks: "visitors", moves: "visitors",
-      "health-s": "health", adv: "health", loop: "loop", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
+      "health-s": "health", adv: "health", loop: "loop", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
     // each view's title; a second entry would be a one-line description under it (none today)
     var TITLE = {
       problems: ["Problems"], pages: ["Pages and actions"], activity: ["Activity"], visitors: ["Visitors"], health: ["Health"],
       loop: ["Closed loop"], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
     };
-    var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, delproj: 1 };
+    var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
     var parts = [].slice.call(document.querySelectorAll("[data-v]"));
     var current = null;
@@ -3017,6 +3049,17 @@ export function dashboardPage(
   ${agentAccess(!!acct, !!opts.privateLink, member)}
 </section>
 ${
+  owner && acct
+    ? `<section class="blk" id="moveproj">
+  <div class="blk-h"><h2>Move project</h2><span class="aside">To another account</span></div>
+  <p class="poss-note">Give ${esc(project.name)} to another GenClass account. Its key, data and settings go with it, so nothing changes on your site. Ask the other person for the account ID on their Account settings: they get an email, and the project moves when they accept.</p>
+  <form class="row mt-s mv-form" data-mvform novalidate><input type="text" name="to" id="mv-to" placeholder="Their account ID" autocomplete="off" spellcheck="false" maxlength="40" aria-label="The other account's ID"><button class="btn" type="submit" data-mvsend>Send request</button></form>
+  <div class="row mt-s hidden" id="mv-wait" role="status"><span>Waiting for <b id="mv-who"></b> to accept, until <span id="mv-until"></span>.</span><button class="btn sm ghost" type="button" data-mvcancel>Cancel request</button></div>
+  <p class="err" id="mv-err" role="alert"></p>
+</section>`
+    : ""
+}
+${
   owner
     ? `<section class="blk" id="delproj">
   <div class="blk-h"><h2>Delete project</h2><span class="aside">Cannot be undone</span></div>
@@ -3078,7 +3121,7 @@ ${
       groups: [
         { label: "Configuration", items: [{ href: "#settings", label: "General" }, { href: "#keys", label: "API keys" }] },
         ...(opts.extra ? [{ label: "Data", items: [{ href: "#forwarding", label: "Integrations" }, { href: "#export", label: "Export" }] }] : []),
-        ...(owner ? [{ label: "Danger zone", items: [{ href: "#delproj", label: "Delete project" }] }] : []),
+        ...(owner ? [{ label: "Danger zone", items: [...(acct ? [{ href: "#moveproj", label: "Move project" }] : []), { href: "#delproj", label: "Delete project" }] }] : []),
       ],
     },
   ];

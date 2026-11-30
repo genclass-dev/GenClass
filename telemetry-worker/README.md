@@ -761,6 +761,26 @@ their link opens the dashboard (24 hours, 7 and 30 days).
 
 A CLI token is refused on all of them. Making an invite and joining take `AUTH_LIMIT`'s budget per account.
 
+### Moving a project to another account (`src/move.ts`, migration 0027)
+
+The owner names the other account by its ID (Account settings, "Account ID"); GenClass emails that account's
+address a single-use link (7 days, only its SHA-256 stored, `project_moves`), and the project moves when that
+account, signed in, accepts. The asker sees the address masked (`m***@daybot.ca`). What moves is the project's
+`account_id`, so its key, data, dashboards and settings come along and the site changes nothing; its private link
+is turned off, its integrations removed and a linked GitHub repository unlinked; the old owner gets an email. A
+project with its own subscription does not move. Without the `EMAIL` binding a request answers 503.
+
+| route | behaviour |
+|---|---|
+| `GET /api/account/projects/<id>/move` | browser session, the project's owner: `{ pending: { to, expires } \| null }` |
+| `POST /api/account/projects/<id>/move` | `{ to: "<account id>" }`, browser session and `Origin`, the owner: 201 `{ pending }` and the email; 400 for a malformed or own ID, 404 for an unknown account or one without an address, 409 for a project paying for itself, 502 when the email fails (nothing kept), 503 without `EMAIL` |
+| `DELETE /api/account/projects/<id>/move` | browser session and `Origin`, the owner: cancel the request |
+| `GET /account/move/<code>` | the emailed link: sign-in first, then the page with Accept and Decline (403 for another account, with one button that posts `/logout?next=/account/move/<code>` so the sign-in comes back to the link; 404 for a used, cancelled or expired link) |
+| `POST /api/account/moves/accept` | `{ code }`, browser session and `Origin`, the account named: the move; 200 `{ next }`, 409 when the project changed hands |
+| `POST /api/account/moves/decline` | `{ code }`, browser session and `Origin`, the account named |
+
+A CLI token is refused on all of them. Asking and answering take `AUTH_LIMIT`'s budget per account.
+
 ### Grants (Team, Enterprise) and no trial
 
 - **Grant** (`comp_until`): the plan `accounts.comp_plan` names (`team` or `enterprise`; empty: `billing/plans.json`

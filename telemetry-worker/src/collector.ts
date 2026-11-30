@@ -56,6 +56,7 @@ import {
 } from "./dashboard.js";
 import { routeBilling } from "./billing.js";
 import { routeTeam } from "./team-routes.js";
+import { routeMove } from "./move.js";
 import { routeAppsumo } from "./appsumo.js";
 import { routeReport } from "./report-routes.js";
 import { routeUnsubscribe } from "./unsubscribe.js";
@@ -283,6 +284,9 @@ export async function handle(request: Request, env: Env, opts: HandleOptions = {
   // teams (src/team-routes.ts): /api/team and the invite page /account/join/<code>, before the account routes
   const team = await routeTeam(request, url, path, env, opts);
   if (team) return team;
+  // moving a project to another account (src/move.ts), before the account routes take /api/account/projects/<id>
+  const move = await routeMove(request, url, path, env, opts);
+  if (move) return move;
   // AppSumo codes (src/appsumo.ts): the redeem page /account/appsumo and /api/account/appsumo, before the account routes
   const appsumo = await routeAppsumo(request, url, path, env, opts);
   if (appsumo) return appsumo;
