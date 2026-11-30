@@ -448,6 +448,53 @@ describe("Live Watch: a screen joined late keeps its copy of the page (2026-11-3
   });
 });
 
+describe("Live Watch: a stylesheet the recording carries is played from its text (2026-11-30)", () => {
+  it("the text on the first page, the key on the next: both become a <style> with url()s against the sheet's own address", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#recordings", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    const rec = "00000000000000bb";
+    const css = '.hero { background: url("img/hero.png"); }\n@font-face { font-family: Inter; src: url("../media/inter.woff2"); }';
+    const base = "https://shop.example/_next/static/chunks/a.css";
+    const page = (n: number, a: Record<string, unknown>) => [
+      [1, 0, 1, "html", {}],
+      [2, 1, 1, "head", {}],
+      [3, 2, 1, "link", { rel: "stylesheet", href: "/_next/static/chunks/a.css", ":cssbase": base, ...a }],
+      [4, 1, 1, "body", {}],
+      [5, 4, 1, "p", { id: `page${n}` }],
+    ];
+    const meta = (path: string) => ({ url: `https://shop.example${path}`, w: 1280, h: 800, route: path, dev: "desktop", load: 1 });
+    const ev = [
+      ["S", 0, meta("/"), page(1, { ":css": css, ":csskey": "k1" }), [0, 0]],
+      ["S", 300, meta("/products"), page(2, { ":cssref": "k1" }), [0, 0]],
+    ];
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Toronto", entry: "/", dur_ms: 3000, pages: 2, clicks: 0, flags: 0, chunks: 1, ended: 1 }], live: [], runtime: "0.3.0-beta.9" };
+    const fetchStub = async (u: string) => new win.Response(JSON.stringify(String(u).includes(`/watch/${rec}`) ? { chunks: [{ s: 0, ev }], next: null } : answer), { status: 200 });
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+    await new Promise((r) => setTimeout(r, 60));
+    (doc.querySelector("#rc-body tr.rc-r") as any).click();
+    await new Promise((r) => setTimeout(r, 30));
+    const frame = doc.querySelector("#rc-stage iframe") as any;
+    const blank = win.document.implementation.createHTMLDocument("");
+    Object.defineProperty(frame, "contentDocument", { value: blank, configurable: true });
+    frame.dispatchEvent(new win.Event("load"));
+    for (let i = 0; i < 50 && !blank.getElementById("page1"); i++) await new Promise((r) => setTimeout(r, 10));
+    const want = '.hero { background: url("https://shop.example/_next/static/chunks/img/hero.png"); }\n@font-face { font-family: Inter; src: url("https://shop.example/_next/static/media/inter.woff2"); }';
+    const sheet1 = blank.querySelector("style[data-gc-sheet]")!;
+    expect(sheet1.textContent).toBe(want);
+    expect(sheet1.getAttribute("data-gc-sheet")).toBe("https://shop.example/_next/static/chunks/a.css");
+    expect(blank.querySelector("link")).toBeNull();
+    // the next page names it by key
+    for (let i = 0; i < 60 && !blank.getElementById("page2"); i++) await new Promise((r) => setTimeout(r, 25));
+    expect(blank.getElementById("page2")).not.toBeNull();
+    expect(blank.querySelector("style[data-gc-sheet]")!.textContent).toBe(want);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
 describe("Live Watch: turning it on from the dashboard (LIVE-WATCH.md section 7)", () => {
   it("an app with no recordings gets the one line and a prompt for its coding agent, with its own key", async () => {
     const { Window } = await import("happy-dom");

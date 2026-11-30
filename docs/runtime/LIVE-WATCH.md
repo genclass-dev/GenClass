@@ -22,7 +22,11 @@ locks nothing.)
 What the screen shows, as structure, not video:
 
 - a copy of the page: its elements, attributes, text and styles (`<style>` text, rules inserted through the CSSOM by
-  CSS-in-JS), image and stylesheet addresses, the window size and the page's address without its query;
+  CSS-in-JS, and the text of each linked stylesheet the page can read, with its address for the url()s in it, sent
+  once per recording and named by its key on later pages), image and stylesheet addresses, the window size and the
+  page's address without its query. The player resolves every recorded address against that page address before
+  the node is in its frame, and plays a carried stylesheet from its text, so a replay does not depend on loading the
+  app's CSS again (2026-11-30: Live Watch on a Next.js store showed no CSS until both);
 - then its changes (inserted and removed nodes, attributes, text), the pointer (sampled every 50 ms), clicks,
   scrolling (every 100 ms per scroller), the window size, typing as dots, checkbox and select state, page changes,
   whether the tab is visible, and flags: rage clicks (3 clicks within 1 s and 40 px), errors and GenClass findings.
@@ -184,7 +188,8 @@ Not yet:
 - Fidelity on real apps: record and replay the demos, templates and `realapps/` in Chromium and compare screenshots
   pixel by pixel; that number goes to RESULTS.md before the beta is announced.
 - Shadow DOM, same-origin iframes, `adoptedStyleSheets`, canvas and video content (shown as boxes).
-- Fonts and stylesheets on hosts without CORS or behind a login (a proxy through the collector would fix both).
+- Fonts on hosts that send no CORS header (a font from another origin needs one; a proxy through the collector would
+  fix it), and another site's stylesheets the page cannot read and that are behind a login.
 - The R2 lifecycle rule, migration 0028 on production D1, the Durable Object migration (applied by `wrangler deploy`),
   a runtime release, the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
   setup step.

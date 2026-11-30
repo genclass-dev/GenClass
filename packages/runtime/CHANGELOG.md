@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Live Watch plays every app's own styles.** A linked stylesheet the page can read (its own, or another site's that
+  allows it) is recorded as its text, with its address for the url()s in it, once per recording: later pages send
+  only its key. A replay then never depends on loading the CSS again from the app: a private or local app, a deploy
+  that removed old CSS files, or a header that keeps them from other sites. Another site's sheet the page cannot read
+  is played from its address, as before. At most 400 KB a sheet and 1.5 MB a page; bigger ones play from their
+  address.
+
 ## 0.3.0-beta.8 (2026-11-30)
 
 - **An app with no web page can list its errors on its GenClass dashboard** (the collector on genclass.dev; nothing
