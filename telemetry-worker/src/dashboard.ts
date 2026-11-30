@@ -1077,6 +1077,11 @@ export interface StatsLock {
   /** The problem lists, pages, activity and fix prompts (plans.json entitlement `problems`): no plan on sale leaves them out since version 9. */
   problems?: { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null };
   /**
+   * How to fix each problem (plans.json entitlement `prompts`; Free leaves it out since 2026-11-30): the page shows the
+   * problems without their "Fix:" advice and coding-agent prompts, and names the plan that has them.
+   */
+  prompts?: { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null };
+  /**
    * Past the plan's monthly problems limit (plans.json limits.problems_per_month; Free: 5,000): the lists hold the
    * month's problems found before `from` (a UTC day); the `held` ones found since are in the totals and charts only,
    * and the plan named here lists them. `used` is the month's problems so far, `resets` when the next month starts.
@@ -1126,6 +1131,16 @@ export function stripProblems(s: Stats, lock: NonNullable<StatsLock["problems"]>
     ...(s.errors ? { errors: [] } : {}),
     locked: { ...(s.locked ?? { analytics: undefined as never }), problems: lock } as StatsLock,
   };
+}
+
+/**
+ * The stats as a plan without the `prompts` entitlement sees them (Free since 2026-11-30, the owner: "free doesn't get
+ * problem fixes with prompts, they just get the problem"): nothing is left out of the numbers, since the page script
+ * builds the "Fix:" advice and the coding-agent prompts from its own text; `locked.prompts` tells it to leave them out
+ * and which plan has them. Pure.
+ */
+export function lockPrompts(s: Stats, lock: NonNullable<StatsLock["prompts"]>): Stats {
+  return { ...s, locked: { ...(s.locked ?? { analytics: undefined as never }), prompts: lock } as StatsLock };
 }
 
 /** What the problem lists, their pages and kinds are drawn from (the breakdowns a monthly problems limit holds). */

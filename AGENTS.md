@@ -163,7 +163,9 @@ Azure, `git push`, `npm publish`.
    (2026-11-29), when it got every problem (entitlement `problems`: the problem lists, pages, activity and fix prompts;
    a plan without it goes through `src/dashboard.ts` stripProblems) and 50 live fixes a month; since 2026-11-30 its
    lists show up to 5,000 problems a month per app (`limits.problems_per_month`, `src/usage.ts` limitProblems: past it
-   they stop at the day that took the month past, the totals count every one). `genclass fix` builds
+   they stop at the day that took the month past, the totals count every one). Free gets each problem, never how to
+   fix it (entitlement `prompts`, 2026-11-30: no "Fix:" advice, Copy prompt, Fix all, email fix prompt or `genclass
+   fix`; stats answers carry `locked.prompts`; setup prompts stay free). `genclass fix` builds
    its prompt on the person's machine and starts their own agent on a key press: nothing in this repository fixes
    code by itself. Sending the model more than the digest holds, storing a question or an answer, or letting a
    terminal do something the approval page does not list needs the owner's OK and a change to PRIVACY.md.

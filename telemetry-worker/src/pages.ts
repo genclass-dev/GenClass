@@ -1406,8 +1406,18 @@ const DASH_JS = `
       "", MCP_OPTIONAL);
     return out.join("\\n");
   }
+  // A plan without the fix prompts (entitlement "prompts"; Free since 2026-11-30): each problem shows what it is,
+  // where and how often, never how to fix it; its button opens the plan that has the fix instead
+  var FIXLOCK = null;
+  function fixLink(cls){
+    var a = el("a", cls || "btn sm ghost", "Unlock the fix"), plan = FIXLOCK.plan || "a paid plan";
+    a.href = typeof FIXLOCK.upgrade_url === "string" && FIXLOCK.upgrade_url.indexOf("https://") === 0 ? FIXLOCK.upgrade_url : "/account/billing";
+    a.title = "How to fix it, with a prompt for your coding agent, comes with " + plan;
+    a.setAttribute("aria-label", "How to fix it comes with " + plan);
+    return a;
+  }
   function fixAll(S){
-    var any = problemList(S).length > 0;
+    var any = !FIXLOCK && problemList(S).length > 0;
     ["fixall", "fixall2"].forEach(function(id){ var b = document.getElementById(id); if (!b) return; b.classList.toggle("hidden", !any); b.setAttribute("data-copy", any ? fixAllPrompt(S) : ""); });
   }
   function promptBtn(k, n, where, cls){
@@ -1506,7 +1516,7 @@ const DASH_JS = `
     b.setAttribute("data-copy", checkPrompt(k, n, where)); b.setAttribute("aria-label", "Copy a prompt to fix " + lower(CK(k).name));
     return b;
   }
-  function problemBtn(x, where, cls){ return x.check ? checkBtn(x.key, x.count, where, cls) : promptBtn(x.key, x.count, where, cls); }
+  function problemBtn(x, where, cls){ return FIXLOCK ? fixLink(cls) : x.check ? checkBtn(x.key, x.count, where, cls) : promptBtn(x.key, x.count, where, cls); }
   function cards(S){
     var host = document.getElementById("issues"); host.textContent = "";
     var list = problemList(S);
@@ -1522,7 +1532,9 @@ const DASH_JS = `
         where.slice(0, 4).forEach(function(w){ var li = el("li"); li.appendChild(el("code", null, w.route)); li.appendChild(el("span", null, fmt(w.count))); ul.appendChild(li); });
         c.appendChild(ul);
       }
-      if (t.fix) { var f = el("p", "fix"); f.appendChild(el("b", null, "Fix: ")); f.appendChild(document.createTextNode(first(t.fix))); c.appendChild(f); }
+      if (t.fix && !FIXLOCK) { var f = el("p", "fix"); f.appendChild(el("b", null, "Fix: ")); f.appendChild(document.createTextNode(first(t.fix))); c.appendChild(f); }
+      // without the fix prompts: what the problem is, in place of how to fix it
+      else if (FIXLOCK && t.what) c.appendChild(el("p", "fix", first(t.what)));
       var acts = el("div", "acts"); acts.appendChild(problemBtn(x, where)); c.appendChild(acts);
       host.appendChild(c);
     });
@@ -1850,10 +1862,23 @@ const DASH_JS = `
     }
     return true;
   }
+  // a plan without the fix prompts: the same banner says the problems are all here, and how to fix them is the paid plan's
+  function promptsLock(S, b){
+    var L = S.locked && S.locked.prompts; if (!L) return false;
+    if (b) b.classList.remove("hidden");
+    var plan = L.plan || "a paid plan", t = document.getElementById("prolockt"), m = document.getElementById("prolockmsg"), a = document.getElementById("prolocka");
+    if (t) t.textContent = "Free shows the problems. " + plan + " shows how to fix them";
+    if (m) m.textContent = "How to fix each one, with a prompt for your coding agent, comes with " + plan + "." + (L.trial_days ? " " + L.trial_days + " days free, then " + (L.price || "the monthly price") + ". Cancel any time." : "");
+    if (a) {
+      if (typeof L.upgrade_url === "string" && L.upgrade_url.indexOf("https://") === 0) a.href = L.upgrade_url;
+      var x = a.querySelector("span"); if (x) x.textContent = L.trial_days ? "Start your " + L.trial_days + "-day free trial" : "Upgrade to " + plan;
+    }
+    return true;
+  }
   function proLock(S){
     var lock = S.locked && S.locked.problems, b = document.getElementById("prolock");
     if (b) b.classList.toggle("hidden", !lock);
-    if (!lock) { limitLock(S, b); return; }
+    if (!lock) { if (!limitLock(S, b)) promptsLock(S, b); return; }
     var tt = document.getElementById("prolockt"); if (tt) tt.textContent = "Free shows the totals";
     ["found", "possible-s", "where", "recent-s", "advisor", "adv-s", "fixall2"].forEach(function(id){ var e = document.getElementById(id); if (e) e.classList.add("hidden"); });
     var h = document.getElementById("advn"); if (h && h.parentNode) h.parentNode.classList.add("hidden");
@@ -2153,7 +2178,8 @@ const DASH_JS = `
       if (af) wrapText(agentLine(af), 46).slice(0, 2).forEach(function(l){ lines.push(l); });
       node(g, 0, y, 300, NH, af ? "agent" : null, t.name + ": " + fmt(x.count), lines, color, { s: "problem", k: x.key, agent: af ? af.id : "" });
       var top = where.length ? where[0].route : "the page";
-      node(g, 370, y, 300, NH, null, "Reproduce, then write the test", wrapText(stepFor(x.key, top), 46).slice(0, 4), null, { s: "agent", k: x.key });
+      // a plan without the fix prompts gets the reproduce step without the per-kind hints (some name the fix)
+      node(g, 370, y, 300, NH, null, "Reproduce, then write the test", wrapText(FIXLOCK ? "genclass_explain on the finding from " + top + ", then genclass_replay of the recorded order." : stepFor(x.key, top), 46).slice(0, 4), null, { s: "agent", k: x.key });
       edge(g, "M300 " + (y + 51) + " H370");
       edge(g, "M670 " + (y + 51) + " C 705 " + (y + 51) + ", 705 75, 740 75");
     });
@@ -2269,7 +2295,7 @@ const DASH_JS = `
       out.push("### " + t.name + ": " + fmt(x.count), "");
       if (t.what) out.push(t.what, "");
       if (w.length) out.push("Pages: " + w.map(function(p){ return "\`" + p.route + "\` (" + fmt(p.count) + ")"; }).join(", "), "");
-      if (t.fix) out.push("Fix: " + t.fix, "");
+      if (t.fix && !FIXLOCK) out.push("Fix: " + t.fix, "");
     });
     var cl = checkList(S);
     if (cl.length) out.push("## Measured checks by kind", "", "Measurements with fixed thresholds, not model findings: genclass_scan on the page lists each one with its element and a suggested CSS change.", "");
@@ -2278,7 +2304,7 @@ const DASH_JS = `
       out.push("### " + t.name + " (" + x.key + "): " + fmt(x.count), "");
       if (t.what) out.push(t.what, "");
       if (w.length) out.push("Pages: " + w.map(function(p){ return "\`" + p.route + "\` (" + fmt(p.count) + ")"; }).join(", "), "");
-      if (t.fix) out.push("Fix: " + t.fix, "");
+      if (t.fix && !FIXLOCK) out.push("Fix: " + t.fix, "");
     });
     var acts = (B.intervention || []).slice();
     if (cf.applied) acts.push({ key: "check_fix", count: cf.applied });
@@ -2446,6 +2472,11 @@ const DASH_JS = `
 
   function render(S){
     shownS = S;
+    // the fix prompts' lock: this answer's, or the app's own while the tour shows the sample (which has none)
+    FIXLOCK = (S.locked && S.locked.prompts) || (sampling && realS && realS.locked && realS.locked.prompts) || null;
+    var advT = document.getElementById("advisor"), fndT = document.getElementById("found");
+    if (advT) advT.setAttribute("data-tour", FIXLOCK ? "60|Needs attention|The problems to look at first, most often first." : "60|Needs attention|The problems to fix first, each with a prompt for your coding agent.");
+    if (fndT) fndT.setAttribute("data-tour", FIXLOCK ? "62|Problems|Every kind of problem, what it means, where it happened and how often." : "62|Problems|Every kind of problem, where it happened, and how to fix it.");
     // the recorded demo's kinds get the chart's slots while its estimate is shown (src/demo.ts), else the model's five
     SLOTS = S.demo && P.demo ? P.demo.slots : BASE_SLOTS;
     var live = !!S.lastEvent, st = document.getElementById("status"), stt = document.getElementById("statust"), hs = document.getElementById("hstatus");

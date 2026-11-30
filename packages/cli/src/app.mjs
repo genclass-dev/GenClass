@@ -25,6 +25,8 @@ const PRO_VIEWS = {
   report: "The period as Markdown comes with Solo Dev.",
   fix: "Handing problems to your coding agent, with a fix prompt for each, comes with Solo Dev.",
 };
+/** The views that are the fix prompts themselves: a plan without them (entitlement prompts, not Free's) gets the Pro box. */
+const PROMPT_VIEWS = new Set(["fix"]);
 
 /** "Dec 1" for an ISO time (UTC). */
 const monthDay = (iso) => {
@@ -334,18 +336,21 @@ export async function appView(o = {}, deps = {}, view) {
     }
     return 1;
   }
+  // the plan that this view needs: the problem lists' (a plan without them), or the fix prompts' for genclass fix (Free
+  // since 2026-11-30: the problems, never how to fix them)
+  const needs = app.problemsPlan && PRO_VIEWS[view.name] ? app.problemsPlan : app.promptsPlan && PROMPT_VIEWS.has(view.name) ? app.promptsPlan : null;
   if (o.json) {
-    if (app.problemsPlan && PRO_VIEWS[view.name]) {
-      out(JSON.stringify({ ok: false, locked: true, error: `${PRO_VIEWS[view.name]}`, plan: app.problemsPlan.plan, trial_days: app.problemsPlan.trialDays, upgrade_url: app.problemsPlan.upgradeUrl, run: "npx genclass upgrade" }, null, 2));
+    if (needs) {
+      out(JSON.stringify({ ok: false, locked: true, error: `${PRO_VIEWS[view.name]}`, plan: needs.plan, trial_days: needs.trialDays, upgrade_url: needs.upgradeUrl, run: "npx genclass upgrade" }, null, 2));
       return 0;
     }
     out(JSON.stringify((view.json ?? ((a, st, t) => ({ ok: true, app: t.name, ...a })))(app, state, target), null, 2));
     return 0;
   }
   // Free sees the totals only (the server left the rest out): these views are Pro's, and say so with the way to it
-  if (app.problemsPlan && PRO_VIEWS[view.name]) {
+  if (needs) {
     header({ app: target.name, framework: state.app.token === target.token ? state.app.framework : null, account: state.account?.label, plan: planName(state, target.token), host: state.host });
-    proBox(PRO_VIEWS[view.name], app.problemsPlan);
+    proBox(PRO_VIEWS[view.name], needs);
     out();
     return 0;
   }

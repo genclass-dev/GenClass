@@ -55,12 +55,12 @@ import { answer, appDigest, MAX_ASK_BYTES, readQuestion } from "./ask.js";
 import { accountContext, accountJson, accountProjects, authenticate, fail, lockedJson, makeLinkFor, ownedProject, projectJson, readableProject, readJson, upgradeJson, type Auth, type C } from "./auth.js";
 import { exportFor, integrationsFor, overBudget, tooMany, trialFor } from "./billing.js";
 import type { Env, HandleOptions } from "./collector.js";
-import { putFunnels, stats, stripAnalytics, stripProblems } from "./dashboard.js";
+import { putFunnels, stats, stripAnalytics, lockPrompts, stripProblems } from "./dashboard.js";
 import { isKind, KINDS } from "./forward.js";
 import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
-import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasDashboard, hasProblems, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
+import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
@@ -246,7 +246,9 @@ async function app(c: C): Promise<Response> {
   const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${c.cfg.origin}/account/billing` });
   // the browser's rules: the lists up to the plan's problems a month (Free: 5,000), or the totals on a plan without them
   const lock = problemsLock(planUrl, countryOf(c.req));
-  const view = hasProblems(access) ? await limitProblems(c.db, seen, p.token, access.plan, c.now, lock) : stripProblems(seen, lock);
+  const listed = hasProblems(access) ? await limitProblems(c.db, seen, p.token, access.plan, c.now, lock) : stripProblems(seen, lock);
+  // how to fix each problem comes with a paid plan (entitlement `prompts`): the command prints the problems without it
+  const view = hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(planUrl, countryOf(c.req), "prompts"));
   const usage = await liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null);
   return json(200, { ...view, recent: view.recent.slice(0, APP_RECENT), dashboard_url: projectJson(c, p).dashboard_url, usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
 }

@@ -270,6 +270,8 @@ export async function fetchApp(creds, id, range = "7d", opts = {}) {
     dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
     /** Free sees the totals only: the plan that shows the problems, its trial and price, and its page */
     problemsPlan: lockOf(j.locked?.problems, creds.host),
+    /** how to fix each problem comes with this plan (Free since 2026-11-30: the problems, never their fixes or prompts) */
+    promptsPlan: lockOf(j.locked?.prompts, creds.host),
     /** past the plan's problems a month (Free: 5,000): how many the lists hold back since which day, and the plan that lists them */
     problemsLimit: limitOf(j.locked?.limit, creds.host),
     /** the problems fixed live this month against the app's plan: past its limit GenClass observes only */

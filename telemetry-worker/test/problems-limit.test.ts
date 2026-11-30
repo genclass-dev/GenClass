@@ -143,9 +143,17 @@ describe("Free's 5,000 problems a month (plans.json limits.problems_per_month; s
     expect(mail.html).toContain(esc("Free lists up to 5,000 problems a month. 2,000 more problems on Shop since Oct 12, 2026 are counted, not listed: their pages and fix prompts come with Solo Dev."));
     expect(mail.html).toContain("Unlock with Solo Dev");
     expect(mail.html).toContain(esc("Part of this report comes with Solo Dev"));
-    expect(mail.html).toContain(esc("Solo Dev adds every problem past Free's 5,000 a month"));
+    expect(mail.html).toContain(esc("Solo Dev adds how to fix each problem with a prompt for your coding agent, every problem past Free's 5,000 a month"));
+    // Free gets the problem, never how to fix it (the owner, 2026-11-30): no fix prompt, no prompt link, no prompt text
+    expect(r.items.filter((i) => i.section !== "setup" && i.prompt)).toEqual([]);
+    expect(r.promptsHidden).toBeGreaterThan(0);
+    expect(mail.html).not.toContain("Copy the fix prompt");
+    expect(mail.html).not.toContain("/account/report/prompt");
+    expect(mail.text).not.toContain("Prompt for your coding agent:");
+    expect(mail.html).toContain(esc("How to fix each of these, with a prompt for your coding agent, comes with Solo Dev."));
+    expect(mail.text).toContain("Locked: How to fix each of these, with a prompt for your coding agent, comes with Solo Dev.");
     expect(mail.html).not.toContain("other half");
     expect(mail.text).toContain("Locked: Free lists up to 5,000 problems a month. 2,000 more problems on Shop since Oct 12, 2026 are counted, not listed. Their pages and fix prompts: with Solo Dev.");
-    expect(mail.text).toContain("Part of this report comes with Solo Dev. It adds every problem past Free's 5,000 a month");
+    expect(mail.text).toContain("Part of this report comes with Solo Dev. It adds how to fix each problem with a prompt for your coding agent, every problem past Free's 5,000 a month");
   });
 });

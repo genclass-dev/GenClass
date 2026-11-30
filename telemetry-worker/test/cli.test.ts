@@ -543,6 +543,8 @@ describe("genclass command: GET /api/cli/app (src/cli.ts)", () => {
     expect(j.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 1 }]);
     expect(j.recent.length).toBeGreaterThan(0);
     expect(j.locked.problems).toBeUndefined();
+    // ...without how to fix them (the owner, 2026-11-30): the command is told which plan has the fix prompts
+    expect(j.locked.prompts).toMatchObject({ plan: "Solo Dev", trial_days: 7 });
     // nothing a page typed, and no session of the account
     expect(JSON.stringify(j)).not.toContain("SECRET PAGE TEXT");
     expect(JSON.stringify(j)).not.toContain(me.bearer);

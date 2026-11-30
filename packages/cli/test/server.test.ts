@@ -9,6 +9,8 @@ import { saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { run as runInit } from "../../runtime/bin/lib/init.mjs";
 import { fetchApp, fetchOverview, fetchRepoStatus, requestPlan } from "../src/api.mjs";
 import { dashboard } from "../src/app.mjs";
+import { fix } from "../src/fix.mjs";
+import { markdown } from "../src/kinds.mjs";
 import { readState } from "../src/state.mjs";
 import { HOST, isolate, printed, tempDir, viteApp } from "./helpers.js";
 
@@ -93,10 +95,20 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     expect(freeView).toMatch(/Problems found\s+2/);
     expect(freeView).toMatch(/1\s+the same request went out twice\s+\/checkout/);
     expect(freeView.replace(/\s+/g, " ")).not.toContain("Free shows the totals.");
+    // Free gets the problem, never how to fix it (the owner, 2026-11-30): genclass fix is Solo Dev's, the Markdown has no Fix: line
+    expect(data).toMatchObject({ promptsPlan: { plan: "Solo Dev", trialDays: 7 } });
+    const fixed = JSON.parse(await printed(async () => expect(await fix({ cwd: dir, json: true }, deps)).toBe(0)));
+    expect(fixed).toMatchObject({ ok: false, locked: true, plan: "Solo Dev", trial_days: 7, run: "npx genclass upgrade" });
+    expect(JSON.stringify(fixed)).not.toContain("Fix a problem");
+    const freeFix = await printed(async () => expect(await fix({ cwd: dir }, deps)).toBe(0));
+    expect(freeFix.replace(/\s+/g, " ")).toContain("Handing problems to your coding agent, with a fix prompt for each, comes with Solo Dev.");
+    expect(markdown("shop", data, now().toISOString())).not.toMatch(/^Fix: /m);
     // on Pro (here GenClass's grant for this app): every problem
     sql.db.prepare("UPDATE projects SET comp_until = '2027-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
     const paid = await fetchApp(me.creds, app.id, "7d", deps);
     expect((paid as any).problemsPlan).toBeNull();
+    expect((paid as any).promptsPlan).toBeNull();
+    expect(markdown("shop", paid, now().toISOString())).toMatch(/^Fix: /m);
     expect((paid as any).problems.map((p: any) => p.key).sort()).toEqual(["duplicate\t/checkout", "stale\t/orders/:id"]);
     const view = await printed(async () => (code = await dashboard({ cwd: dir }, deps)));
     expect(code).toBe(0);

@@ -95,6 +95,7 @@ const heldLine = (x: AppReport): string => `${x.plan ?? "Free"} lists up to ${fm
 function leftOut(r: Report): string[] {
   const hp = hiddenProblems(r);
   return [
+    r.items.some((i) => i.fixLocked) ? "how to fix each problem with a prompt for your coding agent" : "",
     hp ? `${plural(hp, "more problem", "more problems")} with ${hp === 1 ? "its" : "their"} pages and fix prompts` : "",
     limited(r).length ? `every problem past ${limited(r)[0]!.plan ?? "Free"}'s ${fmt(limited(r)[0]!.limit!.limit)} a month` : "",
     r.actionsHidden ? `${plural(r.actionsHidden, "next step", "next steps")} from the summary, each with a prompt` : "",
@@ -119,12 +120,21 @@ function headlineOf(r: Report): string {
   return `All clear on ${appsName(r)}`;
 }
 
-/** The item to do first: the most urgent one at critical or important. */
+/** A setup step, or the check that GenClass still reaches the live site ("silent"): its prompt is a setup prompt. */
+const setupLike = (i: Item): boolean => i.section === "setup" || i.rule === "silent";
+/** The listed items whose fix prompt the app's plan leaves out, and the line that says so (none: ""). */
+function fixLockedLine(r: Report, listed: Item[]): string {
+  const lost = listed.filter((i) => i.fixLocked);
+  if (!lost.length) return "";
+  const apps = [...new Set(lost.map((i) => i.app))];
+  const which = lost.length === listed.length ? (listed.length === 1 ? "it" : "each of these") : `the problems on ${andList(apps)}`;
+  return `How to fix ${which}, with a prompt for your coding agent, comes with ${r.upgrade?.plan ?? "a paid plan"}.`;
+}
 const firstItem = (r: Report): Item | undefined => r.items.find((i) => i.p <= 1 && i.rule !== "setup:first-app") ?? r.items.find((i) => i.rule === "setup:first-app");
 /** An item's main action: its signed prompt, else its link. */
 function itemAction(r: Report, i: Item): { href: string; label: string; prompt?: boolean } | null {
   const href = i.prompt ? r.promptLinks[i.prompt] : undefined;
-  if (href) return { href, label: i.section === "setup" ? "Copy the setup prompt" : "Copy the fix prompt", prompt: true };
+  if (href) return { href, label: setupLike(i) ? "Copy the setup prompt" : "Copy the fix prompt", prompt: true };
   return i.link ? { href: i.link.href, label: i.link.label } : null;
 }
 
@@ -175,7 +185,7 @@ function leadOf(r: Report): Lead {
     return { headline: headlineOf(r), text, steps: [], button, model: false, pages: one && i ? i.pages : [], link };
   }
   const none = { pages: [], link: null };
-  if (!r.apps.length) return { headline: headlineOf(r), text: "Your GenClass account has no app yet. Add one and GenClass watches it for you: what breaks for your visitors, on which pages, and a prompt to fix each.", steps: [], button, model: false, ...none };
+  if (!r.apps.length) return { headline: headlineOf(r), text: "Your GenClass account has no app yet. Add one and GenClass watches it for you: what breaks for your visitors and on which pages.", steps: [], button, model: false, ...none };
   if (!measured(r).length) {
     const one = r.apps.length === 1;
     const names = andList(r.apps.map((x) => x.name));
@@ -254,7 +264,7 @@ function lockedLine(r: Report, html: string): string {
 
 function itemRow(r: Report, i: Item, actions: boolean): string {
   const pages = i.pages.length ? `<p class="gc-i2" style="margin:6px 0 0;font-family:${MONO};font-size:12px;line-height:18px;color:${C.ink2}">${i.pages.map(esc).join(" &nbsp;·&nbsp; ")}</p>` : "";
-  const pr = actions && i.prompt ? promptBits(r, i.prompt, i.section === "setup" ? "Copy the setup prompt" : "Copy the fix prompt") : { link: "", block: "" };
+  const pr = actions && i.prompt ? promptBits(r, i.prompt, setupLike(i) ? "Copy the setup prompt" : "Copy the fix prompt") : { link: "", block: "" };
   const acts = links([pr.link, i.link ? a(i.link.href, i.link.label) : ""].filter(Boolean)) + pr.block;
   return barred(i.p, `${title(i.title)}${meta(r, i.p, i.app)}${p(esc(i.detail))}${pages}${acts}`);
 }
@@ -269,7 +279,7 @@ function groupRow(r: Report, g: Item[]): string {
     })
     .join(GAP);
   const linked = g.every((i) => i.prompt && r.promptLinks[i.prompt]);
-  const what = linked ? "Copy the setup prompt for" : first.link ? `${first.link.label}:` : "";
+  const what = linked ? (setupLike(first) ? "Copy the setup prompt for" : "Copy the fix prompt for") : first.link ? `${first.link.label}:` : "";
   const missing = !linked && g.some((i) => i.prompt) ? note("The prompts are in the plain-text part of this email.", "margin-top:6px") : "";
   return barred(first.p, `${title(first.title)}${meta(r, first.p, plural(g.length, "app", "apps"))}${p(esc(`On ${andList(g.map((i) => i.app))}. ${first.detail}`))}<p class="gc-i2" style="margin:10px 0 0;font-size:14px;line-height:21px;color:${C.ink2}">${esc(what)}${GAP}${per}</p>${missing}`);
 }
@@ -326,7 +336,10 @@ function needsSection(r: Report): string {
   // Free's half: the problems it leaves out, counted per app, never named
   const locked = r.problemsHidden.map((x) => lockedLine(r, `${plural(x.counts[0] + x.counts[1] + x.counts[2], "more problem", "more problems")} on ${strong(x.app)} (${esc(byP(x.counts))}), with ${x.counts[0] + x.counts[1] + x.counts[2] === 1 ? "its" : "their"} pages and fix prompts.`)).join("");
   const held = limited(r).map((x) => lockedLine(r, `${esc(heldLine(x))}: their pages and fix prompts come with ${esc(r.upgrade?.plan ?? "a paid plan")}.`)).join("");
-  if (now.length) return section(now.some((i) => i.p === 0) ? "Fix these first" : "Worth fixing", itemRows(r, now, true) + locked + held, plural(now.length, "item", "items"));
+  // a plan without the fix prompts (Free since 2026-11-30): the problems are all here, how to fix them is not
+  const fl = fixLockedLine(r, now);
+  const fix = fl ? lockedLine(r, esc(fl)) : "";
+  if (now.length) return section(now.some((i) => i.p === 0) ? "Fix these first" : "Worth fixing", itemRows(r, now, true) + fix + locked + held, plural(now.length, "item", "items"));
   return locked || held ? section("More problems", locked + held) : "";
 }
 
@@ -598,6 +611,8 @@ export function textOf(r: Report): string {
   out.push("----", "");
   const now = problemItems(r).filter((i) => i.p <= 1);
   if (now.length) out.push("FIX THESE FIRST", "", ...now.flatMap(textItem));
+  const fl = fixLockedLine(r, now);
+  if (fl) out.push(`Locked: ${fl}${r.upgrade ? ` ${r.upgrade.url}` : ""}`, "");
   for (const x of r.problemsHidden) out.push(`Locked: ${plural(x.counts[0] + x.counts[1] + x.counts[2], "more problem", "more problems")} on ${x.app} (${byP(x.counts)}): with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   for (const x of limited(r)) out.push(`Locked: ${heldLine(x)}. Their pages and fix prompts: with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   const setup = setupItems(r);
