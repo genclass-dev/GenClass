@@ -388,6 +388,61 @@ describe("Live Watch: the player rebuilds a page with its own styles and images 
   });
 });
 
+describe("Live Watch: a screen joined late keeps its copy of the page (2026-11-30)", () => {
+  it("a live chunk that arrives while the store is read waits, then plays after the copy; the screen is never blank", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#live", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    const rec = "00000000000000aa";
+    const meta = { url: "https://shop.example/products/radar", w: 1280, h: 800, route: "/products/:id", dev: "desktop", load: 1 };
+    const nodes = [[1, 0, 1, "html", {}], [2, 1, 1, "head", {}], [3, 1, 1, "body", {}], [4, 3, 1, "p", { id: "price" }], [5, 4, 3, "$22.68"]];
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Waterloo", entry: "/products/:id", dur_ms: 3000, pages: 1, clicks: 0, flags: 0, chunks: 2, ended: 0 }], live: [rec], runtime: "0.3.0-beta.8" };
+    // the store has the copy (chunk 0) and one change (chunk 1), and answers slowly
+    const store = { chunks: [{ s: 0, ev: [["S", 0, meta, nodes, [0, 0]]] }, { s: 1, ev: [["M", 100, [["t", 5, "$19.02"]]]] }], next: null };
+    let releaseStore: () => void = () => undefined;
+    const slow = new Promise<void>((r) => (releaseStore = r));
+    const fetchStub = async (u: string) => {
+      if (String(u).includes(`/watch/${rec}`)) await slow;
+      return new win.Response(JSON.stringify(String(u).includes(`/watch/${rec}`) ? store : answer), { status: 200 });
+    };
+    // a socket the test drives
+    let socket: any = null;
+    class FakeSocket {
+      onopen: any;
+      onmessage: any;
+      onclose: any;
+      onerror: any;
+      readyState = 1;
+      constructor() {
+        socket = this;
+        setTimeout(() => this.onopen && this.onopen(), 0);
+      }
+      send() {}
+      close() {}
+    }
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), FakeSocket);
+    for (let i = 0; i < 50 && !doc.querySelector(".lw-tile iframe"); i++) await new Promise((r) => setTimeout(r, 10));
+    const frame = doc.querySelector(".lw-tile iframe") as any;
+    expect(frame).not.toBeNull();
+    const blank = win.document.implementation.createHTMLDocument("");
+    Object.defineProperty(frame, "contentDocument", { value: blank, configurable: true });
+    frame.dispatchEvent(new win.Event("load"));
+    // a live chunk (2) arrives over the socket while the store is still being read
+    for (let i = 0; i < 50 && !socket; i++) await new Promise((r) => setTimeout(r, 10));
+    socket.onmessage({ data: JSON.stringify({ t: "chunk", r: rec, s: 2, dev: "desktop", country: "CA", u: "/products/:id", ev: [["M", 200, [["t", 5, "$23.17"]]]] }) });
+    await new Promise((r) => setTimeout(r, 20));
+    releaseStore();
+    for (let i = 0; i < 50 && !blank.getElementById("price"); i++) await new Promise((r) => setTimeout(r, 10));
+    // the copy is there, and the live change played after the store's change
+    expect(blank.getElementById("price")!.textContent).toBe("$23.17");
+    expect(doc.querySelector(".lw-tile")!.classList.contains("nosnap")).toBe(false);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
 describe("Live Watch: turning it on from the dashboard (LIVE-WATCH.md section 7)", () => {
   it("an app with no recordings gets the one line and a prompt for its coding agent, with its own key", async () => {
     const { Window } = await import("happy-dom");

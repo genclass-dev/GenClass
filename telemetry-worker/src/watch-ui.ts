@@ -114,7 +114,7 @@ tr.rc-r:hover .rc-play-l{color:var(--ink)}
 .rc-setup p{color:var(--ink2);font-size:14px;margin-top:6px;max-width:70ch}
 .rc-setup .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 .rc-setup pre{margin-top:14px;padding:12px 14px;background:var(--code);color:var(--codeink);font:13px/1.55 var(--mono);overflow:auto}
-.rc-player{position:fixed;inset:0;z-index:60;background:#0B0D11;display:none;flex-direction:column;color:#E9EBF1}
+.rc-player{position:fixed;inset:0;z-index:80;background:#0B0D11;display:none;flex-direction:column;color:#E9EBF1}
 .rc-player.on{display:flex}
 .rc-top{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #1C2028;font-size:13px;color:#8B92A2}
 .rc-top b{color:#E9EBF1;font:600 14px/1.2 var(--mono)}
@@ -745,6 +745,9 @@ function watchClient(): void {
     state: string;
     width: number;
     sample?: (t: number) => any[][];
+    /** reading the earlier chunks from the store; live chunks wait in `pending` until it is done */
+    catching?: Promise<void>;
+    pending?: any[];
   }
   const void_ = $("lw-void");
   const world = $("lw-world");
@@ -889,21 +892,44 @@ function watchClient(): void {
       else setTimeout(() => tiles.has(t.rec) && applyEvent(t, e, false), d);
     }
   }
-  async function catchUp(rec: string, meta: any): Promise<void> {
+  /**
+   * A screen's past from the store: from the last copy of the page on, what is on the screen now. Live chunks that
+   * arrive meanwhile wait and play after it, in order (a live chunk played first would move the screen past the copy
+   * and leave it blank: seen on genclass.dev, 2026-11-30). A screen with no copy yet reads from the first chunk.
+   */
+  function catchUp(rec: string, meta: any): Promise<void> {
     const t = tiles.get(rec) || makeTile(rec, (meta && meta.device) || "desktop", placeOf(meta), (meta && meta.entry) || "/");
-    const chunks = await loadChunks(rec, t.seq + 1);
-    // from the last copy of the page on: what is on the screen now
-    let from = 0;
-    for (let i = chunks.length - 1; i >= 0 && !from; i--) if (chunks[i]!.ev.some((e) => e[0] === "S")) from = i;
-    for (let i = from; i < chunks.length; i++) {
-      const c = chunks[i]!;
-      if (c.s <= t.seq) continue;
-      let start = 0;
-      if (i === from) for (let j = c.ev.length - 1; j >= 0; j--) if (c.ev[j]![0] === "S") { start = j; break; }
-      play(t, c.ev.slice(start), true);
-      t.seq = c.s;
-    }
-    for (const c of chunks) for (const e of c.ev) if (e[0] === "C") t.clicks++;
+    if (t.catching) return t.catching;
+    t.pending = t.pending || [];
+    t.catching = (async () => {
+      const fresh = t.el.classList.contains("nosnap");
+      const chunks = await loadChunks(rec, fresh ? 0 : t.seq + 1);
+      let from = -1;
+      for (let i = chunks.length - 1; i >= 0 && from < 0; i--) if (chunks[i]!.ev.some((e) => e[0] === "S")) from = i;
+      if (from < 0) from = fresh ? chunks.length : 0;
+      for (let i = from; i < chunks.length; i++) {
+        const c = chunks[i]!;
+        if (!fresh && c.s <= t.seq) continue;
+        let start = 0;
+        if (i === from) for (let j = c.ev.length - 1; j >= 0; j--) if (c.ev[j]![0] === "S") { start = j; break; }
+        play(t, c.ev.slice(start), true);
+        t.seq = Math.max(t.seq, c.s);
+      }
+      if (fresh) for (const c of chunks) for (const e of c.ev) if (e[0] === "C") t.clicks++;
+    })()
+      .catch(() => undefined)
+      .then(() => {
+        t.catching = undefined;
+        // what came live meanwhile, in order, after what the store had
+        const waiting = (t.pending || []).sort((a: any, b: any) => a.s - b.s);
+        t.pending = [];
+        for (const m of waiting) if (m.s > t.seq) {
+          t.seq = m.s;
+          play(t, m.ev, false);
+        }
+        count();
+      });
+    return t.catching;
   }
   let refit: any = null;
   function autoFit(): void {
@@ -917,20 +943,17 @@ function watchClient(): void {
     if (!t) {
       t = makeTile(m.r, m.dev || "desktop", placeOf(m), m.u || "/");
       autoFit();
-      if (m.s > 0) {
-        // joined late: read what came before from the store, then follow
-        void catchUp(m.r, null).then(() => {
-          const tt = tiles.get(m.r);
-          if (tt && m.s > tt.seq) {
-            play(tt, m.ev, false);
-            tt.seq = m.s;
-          }
-        });
-        return;
-      }
+    }
+    // reading the store: this one waits its turn
+    if (t.catching) {
+      (t.pending = t.pending || []).push(m);
+      return;
     }
     if (m.s <= t.seq) return;
-    if (m.s > t.seq + 1 && t.seq >= 0) {
+    const hasCopy = m.ev && m.ev.some((e: any) => e && e[0] === "S");
+    // joined late, a gap, or no copy of the page yet: read what came before from the store, then follow
+    if (!hasCopy && (t.el.classList.contains("nosnap") || (m.s > t.seq + 1 && t.seq >= 0))) {
+      (t.pending = t.pending || []).push(m);
       void catchUp(m.r, null);
       return;
     }
