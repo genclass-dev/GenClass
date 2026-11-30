@@ -297,6 +297,22 @@ export const resetStandIns = (): void => standIns.clear();
  * that gains it starts using it without a change here. The key is never logged, nor is anything sent or answered.
  */
 export async function modelText(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<string | null> {
+  const m = await modelMessage(env, f, tag, body, timeoutMs);
+  return m && typeof m.content === "string" ? m.content : null;
+}
+
+/** One function call the model asked for: its name and its arguments as the JSON text it wrote (unchecked). */
+export interface ModelToolCall {
+  name: string;
+  arguments: string;
+}
+
+/**
+ * modelText for a request that offers the model tools (Cluks, src/cluks.ts): the answer's text, which may be null when
+ * it only calls tools, and the function calls it asked for, as written (at most 8; the caller checks every one).
+ * Null as modelText is. The calls are only returned: nothing here runs them.
+ */
+export async function modelMessage(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<{ content: string | null; tool_calls: ModelToolCall[] } | null> {
   const key = (env.OPENAI_API_KEY ?? "").trim();
   if (!key) return null;
   const wanted = modelName(env);
@@ -326,9 +342,16 @@ export async function modelText(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL
       }
       standIns.set(wanted, other);
     }
-    const j = (await res.json().catch(() => null)) as { choices?: { message?: { content?: unknown } }[] } | null;
-    const text = j?.choices?.[0]?.message?.content;
-    return typeof text === "string" ? text : null;
+    const j = (await res.json().catch(() => null)) as { choices?: { message?: { content?: unknown; tool_calls?: unknown } }[] } | null;
+    const msg = j?.choices?.[0]?.message;
+    const text = msg?.content;
+    const calls: ModelToolCall[] = [];
+    for (const raw of (Array.isArray(msg?.tool_calls) ? msg!.tool_calls : []).slice(0, 8)) {
+      const fn = (raw && typeof raw === "object" ? (raw as { function?: unknown }).function : null) as { name?: unknown; arguments?: unknown } | null;
+      if (fn && typeof fn.name === "string" && fn.name.length <= 64) calls.push({ name: fn.name, arguments: typeof fn.arguments === "string" ? fn.arguments.slice(0, 8000) : "{}" });
+    }
+    if (typeof text !== "string" && !calls.length) return null;
+    return { content: typeof text === "string" ? text : null, tool_calls: calls };
   } catch (e) {
     console.log(`${tag}: the model request failed: ${e instanceof Error && e.name === "TimeoutError" ? "timeout" : "error"}`);
     return null;

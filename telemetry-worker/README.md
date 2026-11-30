@@ -54,6 +54,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/collector.ts` | ingest (`POST /v1/events`), envelope validation (incl. optional `token`), routing for `/api/*`, `/start`, `/start/open-source`, `/dashboard*`; hands account paths to `src/auth.ts` |
 | `src/dashboard.ts` | ids and hashing, project creation and lookup, token cache, aggregation of a batch into counters, stats for the dashboard, retention |
 | `src/pages.ts` | HTML/CSS/JS for `/start`, `/start/open-source` and `/dashboard/<secret>`, and the shell and dashboard the account pages reuse (`/account/apps/<id>` is the dashboard in its account mode); the dashboard's views, its Connect dialog (Framework, API Keys, MCP, Analytics), the MCP view and the agent link box, Copy prompt and Copy as Markdown; inline, per-response CSP nonce, fonts from Google Fonts only |
+| `src/cluks.ts`, `src/cluks-ui.ts`, `scripts/cluks-docs.mjs` | Cluks, the dashboard's helper ([Cluks](#cluks-the-dashboards-helper)): its route, the account's facts, the docs search and the checks on its actions; its button and panel on every signed-in Studio page; the docs cut into sections at build time (`generated/cluks-docs.ts`, not committed) |
 | `src/studio.ts` | the Supabase Studio frame the dashboards and the organization pages use: the 48px header (organization and project switchers, Connect, Feedback, search, help, the account menu), the icon rail that widens on hover, product menus, the dialog and tabs, the command menu (Ctrl/Cmd K), Studio's dark tokens and icons; the copy helpers every page shares |
 | `src/escape.ts` | `esc` and `embed`, for every page module |
 | `src/auth.ts` | accounts: Google, email and password, GitHub, passkeys (sign-in, the passkey step, fresh confirmations), sessions, CSRF, the device flow, owned apps, their routes and their retention |
@@ -408,6 +409,7 @@ minutes in a single-use row named by the `gc_pending` cookie).
 | `GET /api/account/projects/<id>/stats?range=` | cookie | the dashboard stats (same shape as `/api/projects/<secret>`), owned apps only; 402 `{ locked: true, upgrade_url }` for a plan without the dashboard (none today); 403 for a bearer token |
 | `POST /api/account/projects/<id>/link` | cookie + Origin | a new private dashboard link for an owned app, the MCP view's agent link (what @genclass/mcp reads as `GENCLASS_DASHBOARD`): 201 `{ dashboardUrl }`, shown once (only its hash is stored, so any earlier link stops working); 403 for a bearer token, 404 for an app of another account |
 | `DELETE /api/account/projects/<id>/link` | cookie + Origin | turn off the app's private dashboard link (its hash is replaced by one nobody holds); 204 |
+| `PATCH /api/account/projects/<id>` | cookie + Origin | `{ name }`: rename an owned app (what Cluks proposes, below); only the name changes; 200 `{ project }`, 400 without a name, 404 for an app of another account (a team's member included), 403 for a bearer token |
 | `DELETE /api/account/projects/<id>` | cookie + Origin | `{ confirm: "delete" }`: delete an owned app (Project Settings, Delete project) with its stats, visits, the agent's reports and log, its integrations and export copies; its key stops counting at once and its links stop working; 204, 400 without the confirm, 404 for an app of another account, 403 for a bearer token |
 | `DELETE /api/account/sessions/current` | bearer (CLI logout) or cookie + Origin | 204 |
 | `DELETE /api/account/sessions/<id>` | cookie + Origin | revoke one of this account's sessions; 204, 404 otherwise (403 for a bearer token) |
@@ -1363,6 +1365,45 @@ What decides the answer:
 One new table, `suggest_usage`. Additive; apply it before or after the deploy:
 `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`. Then set the key, as a secret, from your own
 terminal: `npx --yes wrangler@4 secret put OPENAI_API_KEY`.
+
+## Cluks, the dashboard's helper
+
+Cluks (the owner's request, 2026-11-30) is the "Ask Cluks" button at the bottom right of every signed-in Studio page
+(`src/cluks-ui.ts`, put in by `src/studio.ts` when the page has an organization and a person; a private link has
+none). It answers questions about GenClass and the person's own account, and sets up a few actions for them to approve.
+
+| Route | |
+|---|---|
+| `GET /api/cluks` | cookie: `{ ok, ready }`; `ready` is false without `OPENAI_API_KEY`, and the panel says Cluks is not set up on this server |
+| `POST /api/cluks` | cookie + Origin: `{ question, history?, page? }` (a question of at most 800 characters, at most 10 earlier `{ role, content }` messages of 1,500, the page's path and open part; 24 KB). Answers `{ ok, ready, reply, actions, off_topic }`, or `reply: null` with `why` `not-set-up`, `limit` or `failed`. 401 signed out, 403 for a bearer token or another Origin, 429 past the account's per-minute budget |
+
+- **What the model gets** (`accountFacts`): the plan and its status from the sidebar's own words (`glance`), the
+  subscription's status and dates (no Stripe id), the plans on sale with the visitor's price, the account's apps and
+  the team apps it may read (`accountProjects`, at most 25) with their last 7 days' totals under each app's plan
+  (none for an app its plan does not cover), the open app's dashboard digest when the page is one of its apps
+  (`src/ask.ts appDigest`, after `stripProblems` and without analytics where the plan leaves them out), the team
+  (masked addresses), the report settings and open move requests (masked). Never an app's key, a private link, a full
+  email address or an account id. The page's path is sent only when it is one of the dashboard's own (no move or
+  invite code), and an app page's only when the account may read that app. Then the docs: `scripts/cluks-docs.mjs`
+  cuts `docs/runtime/*.md`, the runtime's README and TELEMETRY.md, PRIVACY.md and FAQ.md into sections with a word
+  index before Wrangler bundles (`[build]` in `wrangler.toml`), and `searchDocs` (BM25) takes the best 6, at most
+  9,000 characters. The dashboard's map (`PLACES`) is in the instructions.
+- **Actions are proposals.** The model may call `create_app`, `rename_app`, `make_agent_link`, `start_move`,
+  `set_email_reports`, `open_page` and `not_about_genclass`. `actionsFrom` checks each (an app the account owns for a
+  change, a cleaned name, a move only to an account ID the person typed, a known place) and returns cards; nothing on
+  the server runs one. Approve in the panel sends the card's request to the dashboard's own route
+  (`POST /api/account/projects`, `PATCH /api/account/projects/<id>`, `POST .../link`, `POST .../move`,
+  `POST /api/account/report`), only when its kind, method and address match the panel's fixed list, with the
+  person's session, so every check of that route applies. No purchase, plan change, deletion or sign-in change.
+- **GenClass only.** When the model calls `not_about_genclass`, the answer is `OFF_TOPIC` and no action.
+- **Limits.** `AUTH_LIMIT`'s budget per account (`overBudget` bucket `cluks`), `CLUKS_PER_DAY` (40) questions per
+  account and UTC day (counted in `suggest_usage` under `cluks:<account id>`, deleted with the account and after 3
+  days), the sizes above, and `max_completion_tokens` 3,000. Token counts and costs are never stored or shown.
+- **The model** is the one `genclass ask` and `suggest` use (`SUGGEST_MODEL`, default `gpt-6.2-sol`, OpenAI's
+  recommended starting point for most API work as of 2026-11-30), through `src/suggest.ts modelMessage`, the only
+  place the key is read. Nothing asked or answered is stored or logged.
+- **Owner steps:** the key is the existing `OPENAI_API_KEY` secret (`npx --yes wrangler@4 secret put OPENAI_API_KEY`
+  from `telemetry-worker/`); for `wrangler dev`, the same line in `telemetry-worker/.dev.vars`. No migration.
 
 ## Extra keys (two apps merged into one)
 

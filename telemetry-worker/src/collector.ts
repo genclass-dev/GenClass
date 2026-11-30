@@ -65,6 +65,7 @@ import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
 import { routeCli } from "./cli.js";
+import { routeCluks } from "./cluks.js";
 import { json, readCapped } from "./http.js";
 import { afterBatch } from "./paid.js";
 import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
@@ -288,6 +289,9 @@ export async function handle(request: Request, env: Env, opts: HandleOptions = {
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
   const cli = await routeCli(request, url, path, env, opts);
   if (cli) return cli;
+  // Cluks, the dashboard's helper (src/cluks.ts): /api/cluks
+  const cluks = await routeCluks(request, url, path, env, opts);
+  if (cluks) return cluks;
   const billing = await routeBilling(request, url, path, env, opts);
   if (billing) return billing;
   // teams (src/team-routes.ts): /api/team and the invite page /account/join/<code>, before the account routes
