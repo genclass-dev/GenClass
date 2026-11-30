@@ -1,8 +1,13 @@
 // What a project has used of its plan this month: the problems GenClass fixed live on visitors' screens (the
 // runtime's interventions in guard or heal mode, and visual fixes), against the plan's limits.live_fixes_per_month
-// (billing/plans.json: 100 on Free, no limit on Team). Past the limit the runtime is told to observe only until the
-// month ends (the owner's decision, 2026-11-12): it keeps finding and reporting every problem, and stops changing
-// anything, which is what observe always is. Paying for the project lifts it at once.
+// (billing/plans.json: 50 on Free since version 9, no limit on Solo Dev). Past the limit the runtime is told to observe
+// only until the month ends (the owner's decision, 2026-11-12): it keeps finding and reporting every problem, and stops
+// changing anything, which is what observe always is. Paying for the project lifts it at once.
+//
+// And the problems it found this month against limits.problems_per_month (Free: 5,000, the owner's call of
+// 2026-11-30): past it the dashboard, the command line and the email list the month's problems up to the day that
+// took it past (src/dashboard.ts holdProblems); the rest are counted in the totals, and a plan without the limit lists
+// them. Ingest is never told anything about it: every batch is stored and counted the same.
 //
 // Invariants:
 // - The count is the dashboard's own: the daily counters of applied interventions and applied visual fixes for the
@@ -13,7 +18,7 @@
 // - The answer is cached a minute per isolate per project, so ingest does not read the counters on every batch.
 
 import type { Env } from "./collector.js";
-import type { D1Like } from "./dashboard.js";
+import { holdProblems, type D1Like, type Stats, type StatsLock } from "./dashboard.js";
 import { ownerOf } from "./paid.js";
 import { planGatesOpen, stripeMode, type Plan } from "./plans.js";
 
@@ -79,4 +84,55 @@ export async function observeOnly(db: D1Like, env: Env, token: string, now: Date
   if (cache.size > 5000) cache.clear();
   cache.set(token, { observe, exp: now.getTime() + CACHE_MS });
   return observe;
+}
+
+export interface ProblemUsage {
+  /** Problems found this month: the model's detections and the measured checks' findings (the dashboard's "Problems found"). */
+  used: number;
+  /** The plan's monthly limit; null: none. */
+  limit: number | null;
+  /** The first UTC day (YYYY-MM-DD) whose problems took the month past the limit; null: not past it. */
+  from: string | null;
+  /** The month's problems found before `from` (all of them when it is null): what the lists show, never over the limit. */
+  shown: number;
+  /** When the month ends and the count starts again (ISO). */
+  resets: string;
+}
+
+/** A project's problems this month against `plan`'s limits.problems_per_month, from the daily counters. */
+export async function problemUsage(db: D1Like, token: string, plan: Plan, now: Date): Promise<ProblemUsage> {
+  const limit = plan.limits.problems_per_month ?? null;
+  const m = monthOf(now);
+  const r = await db
+    .prepare("SELECT day, SUM(count) AS n FROM daily WHERE token = ? AND day >= ? AND key = '' AND metric IN ('detections', 'checks') GROUP BY day ORDER BY day")
+    .bind(token, m.from)
+    .all<{ day: string; n: number }>();
+  let used = 0;
+  let shown = 0;
+  let from: string | null = null;
+  for (const x of r.results ?? []) {
+    const n = Math.max(0, Math.round(Number(x.n) || 0));
+    if (from === null && limit !== null && used + n > limit) {
+      from = String(x.day);
+      shown = used;
+    }
+    used += n;
+  }
+  return { used, limit, from, shown: from === null ? used : shown, resets: m.resets };
+}
+
+/**
+ * The stats as `plan` shows them for this month's problems: unchanged unless the plan has limits.problems_per_month
+ * and the month went past it, then src/dashboard.ts holdProblems with `lock` (the plan that lists them all). Only for
+ * stats whose problem lists are shown (not already cut to the totals). Any error leaves the stats as they are.
+ */
+export async function limitProblems(db: D1Like, s: Stats, token: string, plan: Plan, now: Date, lock: NonNullable<StatsLock["problems"]>): Promise<Stats> {
+  if ((plan.limits.problems_per_month ?? null) === null || s.locked?.problems) return s;
+  try {
+    const u = await problemUsage(db, token, plan, now);
+    if (u.from === null || u.limit === null) return s;
+    return await holdProblems(db, s, token, { limit: u.limit, used: u.used, held: u.used - u.shown, from: u.from, resets: u.resets, ...lock });
+  } catch {
+    return s;
+  }
 }

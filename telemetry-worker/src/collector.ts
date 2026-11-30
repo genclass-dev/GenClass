@@ -27,7 +27,7 @@
 // the app's secrets are set (src/github/config.ts).
 
 import { routeSales } from "./sales.js";
-import { OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
+import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
 import { authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
 import {
   AGENT_MAX_BODY,
@@ -555,8 +555,10 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     const range = pickRange(url.searchParams.get("range"), viewRanges(access.plan).filter((x) => RANGES.includes(x)));
     const s = await stats(env.DB, p, range, now);
     const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: upgradeUrl(env) });
-    // a private link's app has no account, so Free's rule: the totals only, and the way to an account with Pro
-    return json(200, hasProblems(access) ? seen : stripProblems(seen, problemsLock(upgradeUrl(env), countryOf(request))));
+    // a private link's app has no account, so Free's rules: its lists, up to the plan's problems a month (src/usage.ts
+    // limitProblems), and the way to an account with a plan that lists them all
+    const lock = problemsLock(upgradeUrl(env), countryOf(request));
+    return json(200, hasProblems(access) ? await limitProblems(env.DB, seen, p.token, access.plan, now, lock) : stripProblems(seen, lock));
   }
 
   if (path === "/start") {

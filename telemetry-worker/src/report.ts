@@ -28,6 +28,7 @@ import { dayKey, PROJECT_COLUMNS, stats, stripAnalytics, stripProblems, type D1L
 import { accountProjectsAccess, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasProblems, pickRange, priceText, problemsLock, viewRanges, type Access } from "./plans.js";
 import { agentPrompt, MCP_PKG } from "./pages.js";
 import { line, modelText, type Design } from "./suggest.js";
+import { limitProblems } from "./usage.js";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -195,6 +196,11 @@ export interface AppReport {
   visitors: Visitors | null;
   /** A Free app's visitors: the numbers only, its lists (pages, sources, countries, devices) are Pro's. */
   visitorsLimited: boolean;
+  /**
+   * Past the plan's problems a month (Free: 5,000; src/usage.ts limitProblems): the problems held this month, found
+   * from `from` (a UTC day) on, counted in the totals and not listed. Null or left out: nothing held.
+   */
+  limit?: { limit: number; held: number; from: string } | null;
   prs: PullRequest[];
 }
 
@@ -800,6 +806,7 @@ export function appReport(p: Project, access: Access, s: Stats, origin: string, 
     pages: (b.page_route ?? []).slice(0, 5).map((x) => ({ page: cleanPage(x.key), count: x.count })),
     visitors: s.demo ? null : hasAnalytics(access) && pro ? visitorsOf(s) : freeVisitors(s),
     visitorsLimited: !s.demo && !(hasAnalytics(access) && pro),
+    limit: s.locked?.limit ? { limit: s.locked.limit.limit, held: s.locked.limit.held, from: s.locked.limit.from } : null,
     prs: [],
   };
 }
@@ -840,6 +847,8 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
     let s = full;
     if (!hasAnalytics(acc)) s = stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${origin}/account/billing` });
     if (!hasProblems(acc)) s = stripProblems(s, problemsLock(`${origin}/account/billing`));
+    // past the plan's problems a month (Free: 5,000) the lists stop at the day that took it past, like the dashboard's
+    else s = await limitProblems(db, s, p.token, acc.plan, now, problemsLock(`${origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`));
     // the hour rules read 24 hours; a longer report reads them once more, for apps that sent something today
     const s24 = range !== "24h" && p.last_event && now.getTime() - Date.parse(p.last_event) < 86_400_000 ? await stats(db, p, "24h", now) : null;
     apps.push({ app: appReport(p, acc, hasProblems(acc) ? s : full, origin, every), stats: s, full, s24, access: acc });

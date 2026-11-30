@@ -473,16 +473,17 @@ const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
   ["Apps", (p) => (p.limits.apps === null ? "Any number" : count(p.limits.apps))],
   ["History kept", (p) => historyWords(p.limits.history_days)],
   ["People", (p) => (p.per_seat === true ? `${count(minSeats(p))} to ${count(MAX_SEATS)} seats` : p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
+  ["Problems listed a month", (p) => (p.limits.problems_per_month === null || p.limits.problems_per_month === undefined ? "Unlimited" : `${count(p.limits.problems_per_month)} per app`)],
   ["Live fixes a month", (p) => (p.limits.live_fixes_per_month === null || p.limits.live_fixes_per_month === undefined ? "Unlimited" : `${count(p.limits.live_fixes_per_month)} per app`)],
   ["Suggestions a day", (p) => count(suggestionLimits(p).per_day)],
 ];
 
 /**
- * A plan's feature line that the limit rows above already say (its apps, history, people, live fixes, suggestions), or
+ * A plan's feature line that the limit rows above already say (its apps, history, people, problems listed, live fixes, suggestions), or
  * that is no feature: "Everything in ..." and the trial's own line (the button says that). Exported for the test that
  * every line of billing/plans.json is either a row of the table or one of these.
  */
-export const LIMIT_LINE = /^Everything in |days free|^(?:one|up to \d+|any number of) apps?$|history$|last \d+ days|seat limit|^\d+ to \d+ seats$|suggestions a day|live fixes/i;
+export const LIMIT_LINE = /^Everything in |days free|^(?:one|up to \d+|any number of) apps?$|history$|last \d+ days|seat limit|^\d+ to \d+ seats$|suggestions a day|live fixes|problems a month|no monthly limit/i;
 
 /** Whether `p` includes the feature `text`: its own line, or a plan it has "Everything in" (followed, never in a loop). */
 function includes(p: Plan, text: string, seen: Set<string> = new Set()): { available: boolean } | null {

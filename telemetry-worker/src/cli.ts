@@ -61,7 +61,7 @@ import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
 import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasDashboard, hasProblems, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
-import { liveFixUsage } from "./usage.js";
+import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
 import { ONBOARD_BODY_MAX, readReport, saveReport } from "./onboard.js";
@@ -244,8 +244,9 @@ async function app(c: C): Promise<Response> {
   const s = await stats(c.db, p, range, c.now);
   const planUrl = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`;
   const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${c.cfg.origin}/account/billing` });
-  // Free sees the totals only: the problems, pages, activity and fix prompts come with Pro (the browser's rule too)
-  const view = hasProblems(access) ? seen : stripProblems(seen, problemsLock(planUrl, countryOf(c.req)));
+  // the browser's rules: the lists up to the plan's problems a month (Free: 5,000), or the totals on a plan without them
+  const lock = problemsLock(planUrl, countryOf(c.req));
+  const view = hasProblems(access) ? await limitProblems(c.db, seen, p.token, access.plan, c.now, lock) : stripProblems(seen, lock);
   const usage = await liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null);
   return json(200, { ...view, recent: view.recent.slice(0, APP_RECENT), dashboard_url: projectJson(c, p).dashboard_url, usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
 }

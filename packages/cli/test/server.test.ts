@@ -117,6 +117,35 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     expect(old).toContain(`${HOST}/account/apps/${app.id}`);
   });
 
+  it("npx genclass dashboard on Free past 5,000 problems a month: the lists stop, the totals do not, and the box says which plan lists the rest", async () => {
+    const { env, sql } = setup();
+    setNow(new Date(Date.parse(CLI_DASHBOARD_FROM) + 3_600_000));
+    const me = await account(env);
+    const dir = tempDir();
+    viteApp(dir);
+    const app = await createApp(env, me.cookie, "shop");
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", app.token])).toBe(0));
+    expect((await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("duplicate", "/checkout")])).status).toBe(202);
+    // today's 6,000 more take the month past Free's 5,000 (billing/plans.json limits.problems_per_month)
+    const day = now().toISOString().slice(0, 10);
+    sql.db.prepare("UPDATE daily SET count = count + 6000 WHERE token = ? AND day = ? AND metric = 'detections' AND key = ''").run(app.token, day);
+    const deps = { runGit: () => null, fetchFn: through(env), now: now().getTime() };
+    const data = (await fetchApp(me.creds, app.id, "7d", deps)) as any;
+    expect(data.totals.found).toBe(6001);
+    expect(data.problems).toEqual([]);
+    expect(data.problemsLimit).toMatchObject({ plan: "Solo Dev", trialDays: 7, limit: 5000, used: 6001, held: 6001, from: day });
+    const view = (await printed(async () => expect(await dashboard({ cwd: dir }, deps)).toBe(0))).replace(/\s+/g, " ");
+    expect(view).toMatch(/Problems found 6,001/);
+    expect(view).toContain("Free lists up to 5,000 problems a month. The 6,001 found since");
+    expect(view).toContain("are in the totals above, not the lists: their pages and fix prompts come with Solo Dev.");
+    expect(view).toContain("npx genclass upgrade");
+    // on Solo Dev (GenClass's grant here) every problem is listed and nothing is held
+    sql.db.prepare("UPDATE projects SET comp_until = '2027-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
+    const paid = (await fetchApp(me.creds, app.id, "7d", deps)) as any;
+    expect(paid.problemsLimit).toBeNull();
+    expect(paid.problems.map((p: any) => p.key)).toEqual(["duplicate\t/checkout"]);
+  });
+
   it("the GitHub App's status and the plan come back in the shapes the command reads", async () => {
     const { env, sql } = setup({ OPENAI_API_KEY: "sk-test-0123456789abcdef0123" });
     const me = await account(env);

@@ -75,14 +75,14 @@ describe("billing/plans.json: the one source of plans", () => {
       { monthly: "genclass_business_monthly", yearly: "genclass_business_yearly" },
       { monthly: null, yearly: null },
     ]);
-    // Free: finds and fixes the problems and shows their totals, for one person and one app (version 5); the problem
-    // lists and genclass ask come with Pro (the owner's "limit free fully", 2026-11-12), and one suggestion is shown
-    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 50 });
+    // Free: one person and one app (version 5); since version 9 its lists show up to 5,000 problems a month (the
+    // owner, 2026-11-30) and it fixes 50 live; genclass ask comes with a paid plan, and one suggestion is shown
+    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 50, problems_per_month: 5000 });
     expect(free!.entitlements).toEqual({ dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: true, ask: false });
     expect(free!.suggestions).toEqual({ per_day: 3, shown: 1 });
     expect(free!.summary).toMatch(/^One app\b/);
     // the owner's words for Free's list (2026-11-13): one app, a limited dashboard, the open-source basics, first
-    expect(free!.features.slice(0, 2).map((x) => x.text)).toEqual(["One app", "Every problem found, with its fix prompt, last 7 days"]);
+    expect(free!.features.slice(0, 2).map((x) => x.text)).toEqual(["One app", "Up to 5,000 problems a month, with fix prompts, last 7 days"]);
     expect(free!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Open-source runtime, every mode", "On-device model", "Coding-agent loop on your machine (@genclass/mcp)", "Self-host the collector"]));
     // Business is sold per seat (version 8); every other plan is flat for the account; none per project
     expect(PLANS.map((p) => p.per_seat)).toEqual([false, false, true, false]);

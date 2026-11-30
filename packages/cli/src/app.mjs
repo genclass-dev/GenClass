@@ -135,6 +135,12 @@ export function render(app, state, o = {}) {
   // Free: the totals above, and the way to the rest
   if (app.problemsPlan) proBox("The problems, the pages they happen on and a fix prompt for each come with Solo Dev. Free shows the totals.", app.problemsPlan);
   else table("Problems", rows(app.problems), all ? 200 : 5, KINDS, all);
+  // Free past its problems a month: the lists stop at the day that took it past, the totals above do not
+  if (app.problemsLimit?.held) {
+    const L = app.problemsLimit;
+    const since = new Date(`${L.from}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    proBox(`Free lists up to ${n(L.limit)} problems a month. The ${n(L.held)} found since ${since} are in the totals above, not the lists: their pages and fix prompts come with ${L.plan ?? "Solo Dev"}.`, L);
+  }
   if (all) table("Possible problems (lower confidence)", rows(app.possible), 200, KINDS, all);
   table("Visual checks", rows(app.checks), all ? 200 : 3, null, all);
   if (all && app.recent.length) {

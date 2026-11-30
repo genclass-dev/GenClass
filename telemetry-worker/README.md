@@ -592,7 +592,8 @@ no plan (paid, trialing, a grant) and no active place in a paying team gets 402 
 route but the overview and the account, which carry `cli` (`src/cli.ts` cliPaid). Nothing is locked for a browser
 session, where nothing is sold to the account (no Stripe key, a test key and an account not listed) or with
 PLAN_GATES open. Free's list (the owner: "1 app connection, limited dashboard, open-source basics", and "keep them
-free"): one app, every problem it finds for 7 days (since plans.json version 9, 2026-11-29; the totals only before),
+free"): one app, its problems for 7 days, up to 5,000 a month (since plans.json version 9, 2026-11-29 and 30; the
+totals only before),
 the open-source runtime and model, the coding-agent loop, self-hosting, the GitHub App on public repositories, the
 page check, 50 live fixes a month (100 before version 9). A new account's first screen
 (`/account` with no app, on Free, where Pro is sold) is Pro's trial: "Start your 7-day free trial" large (the
@@ -637,7 +638,13 @@ the free features"; one thing stays free, finding, seeing and fixing the problem
 - **Free from 2026-11-12 to plans.json version 9** (the owner's "limit free fully"): the totals only. Since version 9
   (2026-11-29, the owner: "unlimited bugs detection per month for free users, but the fixing is capped at 50 fixes a
   month") Free has the `problems` entitlement and nothing is stripped; the rest of this item is what a plan without it
-  gets. Stats answers for an app without the `problems` entitlement go through `src/dashboard.ts` stripProblems (the browser's dashboard, `/api/cli/app` and private links): every breakdown but visitor analytics', the latest events and the per-kind chart are left out, and `locked.problems` `{ plan, upgrade_url, trial_days, price }` says where Pro starts; the dashboard page shows one banner with the trial button instead of empty lists. An own app on Free with no choice made opens its plan page first.
+  gets. Since 2026-11-30 (the owner: "make it so free shows 5000 errors only") Free's lists show up to 5,000 problems
+  a month per app (`limits.problems_per_month`: detections and measured check findings in a UTC month, from the
+  daily counters). Past it, `src/usage.ts` limitProblems sends the stats through `src/dashboard.ts` holdProblems: the
+  problem breakdowns count only the days before the one that took the month past, that day's and later kind bars keep
+  their height with one kind, the latest events from that day are left out, and `locked.limit` `{ limit, used, held,
+  from, resets, plan, upgrade_url, trial_days, price }` drives the dashboard's banner, the `genclass dashboard` box and
+  the email's "counted, not listed" line. Ingest, the totals and the series are unchanged; a paid plan lists every one. Stats answers for an app without the `problems` entitlement go through `src/dashboard.ts` stripProblems (the browser's dashboard, `/api/cli/app` and private links): every breakdown but visitor analytics', the latest events and the per-kind chart are left out, and `locked.problems` `{ plan, upgrade_url, trial_days, price }` says where Pro starts; the dashboard page shows one banner with the trial button instead of empty lists. An own app on Free with no choice made opens its plan page first.
 - **Enterprise** (no price: agreed by email with the contact address): everything in Team, a year of history, your
   own classifier (`custom_model`: a person from GenClass trains a model on the app's traffic, bug reports or labelled
   examples and ships it as private model files), and

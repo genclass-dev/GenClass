@@ -38,7 +38,7 @@
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
-import { liveFixUsage } from "./usage.js";
+import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
 import {
   accountPage,
@@ -2309,7 +2309,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     // visitor analytics are left out for a plan without them, and counted all the same (src/dashboard.ts stripAnalytics)
     const planUrl = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`;
     const shown = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${c.cfg.origin}/account/billing` });
-    return json(200, { ...(hasProblems(access) ? shown : stripProblems(shown, problemsLock(planUrl, countryOf(c.req)))), usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+    const lock = problemsLock(planUrl, countryOf(c.req));
+    // the lists stop at the plan's problems a month (Free: 5,000; src/usage.ts limitProblems), the totals never do
+    return json(200, { ...(hasProblems(access) ? await limitProblems(c.db, shown, p.token, access.plan, c.now, lock) : stripProblems(shown, lock)), usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
   }
   const fun = /^\/api\/account\/projects\/([^/]+)\/funnels$/.exec(path);
   if (fun) {

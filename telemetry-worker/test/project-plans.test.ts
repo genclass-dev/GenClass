@@ -81,7 +81,7 @@ describe("plans.json version 8: Pro and Business for the account; Pro flat, up t
     expect([team!.per_seat, byQuantity(team!), business!.per_seat, byQuantity(business!)]).toEqual([false, false, true, true]);
     expect(team!.limits).toMatchObject({ apps: 3, seats: 1 });
     expect(business!.limits).toMatchObject({ apps: 10, seats: null, min_seats: 5 });
-    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 50 });
+    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 50, problems_per_month: 5000 });
     expect(enterprise!.limits).toMatchObject({ apps: null, live_fixes_per_month: null });
     expect(team!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Up to 3 apps", "Unlimited live fixes"]));
     expect(business!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Everything in Solo Dev", "Up to 10 apps"]));

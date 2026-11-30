@@ -40,11 +40,12 @@ describe("report email on a plan without the problem lists (plans.json version 8
     const mail = renderReport(r);
     expect(mail.html).toContain("/api/pay");
     expect(mail.html).not.toContain("/secret-admin");
-    expect(mail.html).toContain(esc("You're seeing half of this report on Free"));
+    expect(mail.html).toContain(esc("Part of this report comes with Solo Dev"));
+    expect(mail.html).toContain(esc("Solo Dev adds 1 more problem with its pages and fix prompts."));
     expect(mail.html).toContain("1 more problem on <strong");
     expect(mail.html).toContain("(1 important)");
     expect(mail.html).toContain("Start the 7-day free trial");
-    expect(mail.text).toContain("You're seeing half of this report on Free.");
+    expect(mail.text).toContain("Part of this report comes with Solo Dev. It adds 1 more problem with its pages and fix prompts.");
     expect(mail.text).not.toContain("/secret-admin");
   });
 });

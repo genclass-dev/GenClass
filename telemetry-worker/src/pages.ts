@@ -1802,10 +1802,26 @@ const DASH_JS = `
   // A plan without the problem lists sees the totals only (src/dashboard.ts stripProblems; no plan sold since plans.json
   // version 9, when Free got them): the problem sections give way to one banner with the way to a plan that shows them,
   // so an empty list never reads as "no problems"
+  // Past the plan's problems a month (Free: 5,000; src/dashboard.ts holdProblems) the lists stop at the day that took it
+  // past: the same banner says so, and how many were held, and every section stays
+  function limitLock(S, b){
+    var L = S.locked && S.locked.limit; if (!L) return false;
+    if (b) b.classList.remove("hidden");
+    var plan = L.plan || "a paid plan", t = document.getElementById("prolockt"), m = document.getElementById("prolockmsg"), a = document.getElementById("prolocka");
+    var since = new Date(L.from + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+    if (t) t.textContent = "Free lists up to " + fmt(L.limit) + " problems a month";
+    if (m) m.textContent = "This app found " + fmt(L.used) + " this month. The " + fmt(L.held) + " found since " + since + " are in the totals, not the lists: their pages and fix prompts come with " + plan + "." + (L.trial_days ? " " + L.trial_days + " days free, then " + (L.price || "the monthly price") + ". Cancel any time." : "");
+    if (a) {
+      if (typeof L.upgrade_url === "string" && L.upgrade_url.indexOf("https://") === 0) a.href = L.upgrade_url;
+      var x = a.querySelector("span"); if (x) x.textContent = L.trial_days ? "Start your " + L.trial_days + "-day free trial" : "Upgrade to " + plan;
+    }
+    return true;
+  }
   function proLock(S){
     var lock = S.locked && S.locked.problems, b = document.getElementById("prolock");
     if (b) b.classList.toggle("hidden", !lock);
-    if (!lock) return;
+    if (!lock) { limitLock(S, b); return; }
+    var tt = document.getElementById("prolockt"); if (tt) tt.textContent = "Free shows the totals";
     ["found", "possible-s", "where", "recent-s", "advisor", "adv-s", "fixall2"].forEach(function(id){ var e = document.getElementById(id); if (e) e.classList.add("hidden"); });
     var h = document.getElementById("advn"); if (h && h.parentNode) h.parentNode.classList.add("hidden");
     var m = document.getElementById("prolockmsg"), a = document.getElementById("prolocka"), plan = lock.plan || "a paid plan";
@@ -3069,7 +3085,7 @@ ${connect}
   </ol>
 </section>
 <div id="content" class="hidden">
-<div class="prolock hidden" id="prolock"><div class="minw0"><b>Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
+<div class="prolock hidden" id="prolock"><div class="minw0"><b id="prolockt">Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
 <div class="ovtop" data-v="overview">
   <div class="minw0">
     <div class="statrow" id="tiles" data-tour="52|Key numbers|Problems found, pages affected, and what GenClass stopped." data-tour-view="top"></div>

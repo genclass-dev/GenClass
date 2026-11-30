@@ -88,11 +88,15 @@ export function subjectOf(r: Report): string {
 }
 
 const hiddenProblems = (r: Report): number => r.problemsHidden.reduce((n, x) => n + x.counts[0] + x.counts[1] + x.counts[2], 0);
+/** The apps past their plan's problems a month (Free: 5,000): the problems held since, counted and not listed. */
+const limited = (r: Report): AppReport[] => r.apps.filter((x) => !x.demo && x.limit && x.limit.held > 0);
+const heldLine = (x: AppReport): string => `${x.plan ?? "Free"} lists up to ${fmt(x.limit!.limit)} problems a month. ${plural(x.limit!.held, "more problem", "more problems")} on ${x.name} since ${day(`${x.limit!.from}T00:00:00.000Z`)} ${x.limit!.held === 1 ? "is" : "are"} counted, not listed`;
 /** What Free's half of this report leaves out, as short phrases (empty when nothing is left out). */
 function leftOut(r: Report): string[] {
   const hp = hiddenProblems(r);
   return [
     hp ? `${plural(hp, "more problem", "more problems")} with ${hp === 1 ? "its" : "their"} pages and fix prompts` : "",
+    limited(r).length ? `every problem past ${limited(r)[0]!.plan ?? "Free"}'s ${fmt(limited(r)[0]!.limit!.limit)} a month` : "",
     r.actionsHidden ? `${plural(r.actionsHidden, "next step", "next steps")} from the summary, each with a prompt` : "",
     r.suggestionsHidden ? plural(r.suggestionsHidden, "more suggestion", "more suggestions") : "",
     r.designsHidden ? plural(r.designsHidden, "more website design", "more website designs") : "",
@@ -302,27 +306,28 @@ function steps(r: Report, list: { title: string; why: string | null; prompt: str
 
 function leadHtml(r: Report, l: Lead): string {
   const cl = r.kind === "alert" || !measured(r).length ? "" : countLine(counts(counted(r)));
-  const hidden = l.model && r.actionsHidden ? lockedLine(r, `${plural(r.actionsHidden, "next step", "next steps")}, each with a prompt for your coding agent, ${r.actionsHidden === 1 ? "is" : "are"} in the other half.`) : "";
+  const hidden = l.model && r.actionsHidden ? lockedLine(r, `${plural(r.actionsHidden, "next step", "next steps")}, each with a prompt for your coding agent, ${r.actionsHidden === 1 ? "comes" : "come"} with ${esc(r.upgrade?.plan ?? "a paid plan")}.`) : "";
   return `<h1 class="gc-i1" style="margin:0;font-size:25px;line-height:32px;font-weight:700;letter-spacing:-0.01em;color:${C.ink}">${esc(l.headline)}</h1>
 ${l.text ? `<p class="gc-i1" style="margin:12px 0 0;font-size:16px;line-height:25px;color:${C.ink}">${esc(l.text)}</p>` : ""}${l.pages.length ? `<p class="gc-i2" style="margin:8px 0 0;font-family:${MONO};font-size:13px;line-height:19px;color:${C.ink2}">${l.pages.map(esc).join(" &nbsp;·&nbsp; ")}</p>` : ""}${cl ? note(esc(cl), "margin-top:12px;font-size:14px;line-height:21px") : ""}${l.steps.length ? `<table ${TABLE}><tr><td style="padding:10px 0 0">${steps(r, l.steps, "Copy the prompt")}</td></tr></table>` : ""}${hidden}${l.button ? button(l.button.href, l.button.label) : ""}${l.link ? links([a(l.link.href, l.link.label)]) : ""}${l.model ? note("Summary written by a model from the numbers below. The priorities are GenClass's own rules.", "margin-top:14px") : ""}`;
 }
 
-/** For an account with a Free app: this report is half, what the other half holds, and the trial. */
+/** For an account with a Free app: what this report leaves out, the plan that shows it, and the trial. */
 function halfBox(r: Report): string {
   const u = r.upgrade;
   if (!u || !r.apps.length) return "";
   const out = leftOut(r);
-  const what = out.length ? `${esc(u.plan)} shows the other half: ${esc(out.join(", "))}.` : `${esc(u.plan)} shows everything: every problem with its pages and fix prompts, the summary's next steps, every suggestion and design, and your visitors.`;
+  const what = out.length ? `${esc(u.plan)} adds ${esc(out.join(", "))}.` : `${esc(u.plan)} adds the summary's next steps, every suggestion and design, and your visitors.`;
   return `<table ${TABLE}><tr><td style="height:28px;line-height:28px;font-size:0">&nbsp;</td></tr><tr><td class="gc-box" bgcolor="${C.greenBg}" style="background:${C.greenBg};border:1px solid ${C.green};padding:16px 18px">
-${title("You're seeing half of this report on Free")}${p(what, "margin-top:4px")}${button(u.url, u.trialDays ? `Start the ${u.trialDays}-day free trial` : `Upgrade to ${u.plan}`)}${note(`${esc(u.price)}${u.trialDays ? `, ${u.trialDays} days free to start` : ""}. Cancel any time.`, "margin-top:8px")}</td></tr></table>`;
+${title("Part of this report comes with " + u.plan)}${p(what, "margin-top:4px")}${button(u.url, u.trialDays ? `Start the ${u.trialDays}-day free trial` : `Upgrade to ${u.plan}`)}${note(`${esc(u.price)}${u.trialDays ? `, ${u.trialDays} days free to start` : ""}. Cancel any time.`, "margin-top:8px")}</td></tr></table>`;
 }
 
 function needsSection(r: Report): string {
   const now = problemItems(r).filter((i) => i.p <= 1);
   // Free's half: the problems it leaves out, counted per app, never named
   const locked = r.problemsHidden.map((x) => lockedLine(r, `${plural(x.counts[0] + x.counts[1] + x.counts[2], "more problem", "more problems")} on ${strong(x.app)} (${esc(byP(x.counts))}), with ${x.counts[0] + x.counts[1] + x.counts[2] === 1 ? "its" : "their"} pages and fix prompts.`)).join("");
-  if (now.length) return section(now.some((i) => i.p === 0) ? "Fix these first" : "Worth fixing", itemRows(r, now, true) + locked, plural(now.length, "item", "items"));
-  return locked ? section("More problems", locked) : "";
+  const held = limited(r).map((x) => lockedLine(r, `${esc(heldLine(x))}: their pages and fix prompts come with ${esc(r.upgrade?.plan ?? "a paid plan")}.`)).join("");
+  if (now.length) return section(now.some((i) => i.p === 0) ? "Fix these first" : "Worth fixing", itemRows(r, now, true) + locked + held, plural(now.length, "item", "items"));
+  return locked || held ? section("More problems", locked + held) : "";
 }
 
 function appsSection(r: Report): string {
@@ -417,7 +422,7 @@ function laterSection(r: Report): string {
 
 function suggestionsSection(r: Report): string {
   if (!r.suggestions.length && !r.suggestionsHidden) return section("Suggestions for your app", p(`Run ${code("npx genclass suggest")} in your app's folder once. From then on this email starts with what to fix first, a prompt for each.`, "margin-top:8px"));
-  const more = r.suggestionsHidden && r.upgrade ? lockedLine(r, `${plural(r.suggestionsHidden, "more suggestion", "more suggestions")}, each with a prompt, ${r.suggestionsHidden === 1 ? "is" : "are"} in the other half.`) : "";
+  const more = r.suggestionsHidden && r.upgrade ? lockedLine(r, `${plural(r.suggestionsHidden, "more suggestion", "more suggestions")}, each with a prompt, ${r.suggestionsHidden === 1 ? "comes" : "come"} with ${esc(r.upgrade.plan)}.`) : "";
   return section("Suggestions for your app", `${steps(r, r.suggestions, "Copy the prompt")}${more}${note("From your last genclass suggest: measured checks ordered by a model, and the model's own ideas.")}`, plural(r.suggestions.length, "idea", "ideas"));
 }
 
@@ -446,7 +451,7 @@ function designSection(r: Report): string {
   } else {
     out.push(p(`For designs picked for your company, run ${code("npx genclass suggest")} once: it reads what your site is about and finds the best sites in your field.`, "margin-top:12px"));
   }
-  if (r.designs.length && r.designsHidden) out.push(lockedLine(r, `${plural(r.designsHidden, "more design", "more designs")} picked for your company, each with a redesign prompt, ${r.designsHidden === 1 ? "is" : "are"} in the other half.`));
+  if (r.designs.length && r.designsHidden) out.push(lockedLine(r, `${plural(r.designsHidden, "more design", "more designs")} picked for your company, each with a redesign prompt, ${r.designsHidden === 1 ? "comes" : "come"} with ${esc(r.upgrade?.plan ?? "a paid plan")}.`));
   const name = r.apps[0]?.name ?? "my app";
   out.push(h3("Sites to learn from"));
   out.push(
@@ -583,17 +588,18 @@ export function textOf(r: Report): string {
   if (l.text) out.push(l.text, "");
   if (cl) out.push(cl, "");
   l.steps.forEach((x, k) => out.push(`${k + 1}. ${x.title}${x.why ? `. ${x.why}` : ""}`, ...(x.prompt ? [`   Prompt: ${x.prompt}`] : []), ""));
-  if (l.model && r.actionsHidden) out.push(`${plural(r.actionsHidden, "next step", "next steps")} with prompts: in the other half, with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
+  if (l.model && r.actionsHidden) out.push(`${plural(r.actionsHidden, "next step", "next steps")} with prompts: with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   // a prompt's link is long and its text is printed in full below
   if (l.button && !l.button.prompt) out.push(`${l.button.label}: ${l.button.href}`, "");
   if (r.upgrade && r.apps.length && r.kind !== "alert") {
     const lo = leftOut(r);
-    out.push(`You're seeing half of this report on Free.${lo.length ? ` ${r.upgrade.plan} shows the other half: ${lo.join(", ")}.` : ""} ${r.upgrade.price}${r.upgrade.trialDays ? `, ${r.upgrade.trialDays} days free to start` : ""}: ${r.upgrade.url}`, "");
+    out.push(`Part of this report comes with ${r.upgrade.plan}.${lo.length ? ` It adds ${lo.join(", ")}.` : ""} ${r.upgrade.price}${r.upgrade.trialDays ? `, ${r.upgrade.trialDays} days free to start` : ""}: ${r.upgrade.url}`, "");
   }
   out.push("----", "");
   const now = problemItems(r).filter((i) => i.p <= 1);
   if (now.length) out.push("FIX THESE FIRST", "", ...now.flatMap(textItem));
-  for (const x of r.problemsHidden) out.push(`Locked: ${plural(x.counts[0] + x.counts[1] + x.counts[2], "more problem", "more problems")} on ${x.app} (${byP(x.counts)}): in the other half, with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
+  for (const x of r.problemsHidden) out.push(`Locked: ${plural(x.counts[0] + x.counts[1] + x.counts[2], "more problem", "more problems")} on ${x.app} (${byP(x.counts)}): with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
+  for (const x of limited(r)) out.push(`Locked: ${heldLine(x)}. Their pages and fix prompts: with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   const setup = setupItems(r);
   if (r.kind !== "alert") {
     if (r.apps.length) {

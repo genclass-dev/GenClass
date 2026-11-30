@@ -345,8 +345,11 @@ describe("reports: one account's report", () => {
     expect(html).not.toContain("Fix it");
     expect(html).not.toContain("Step 3");
     expect(html).not.toContain("Design 3");
-    expect(html).toContain("2 next steps, each with a prompt for your coding agent, are in the other half.");
-    expect(html).toContain("2 more suggestions, each with a prompt, are in the other half.");
+    // each part Free leaves out says it is Solo Dev's (the owner, 2026-11-30: "informing that part should be paid")
+    expect(html).toContain("2 next steps, each with a prompt for your coding agent, come with Solo Dev.");
+    expect(html).toContain("2 more suggestions, each with a prompt, come with Solo Dev.");
+    expect(html).toContain(esc("Part of this report comes with Solo Dev"));
+    expect(html).not.toContain("other half");
   });
 
   it("an account with no app yet gets a report too: add your first app", async () => {
