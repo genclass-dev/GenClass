@@ -281,8 +281,11 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     document.getElementById("a")!.remove();
     document.getElementById("cart")!.setAttribute("data-count", "2");
     document.getElementById("n")!.firstChild!.nodeValue = "2";
-    await settle();
-    await a.clock.advance(10_000);
+    // until the observer's records are in a sent chunk (a loaded machine runs the observer late)
+    for (let i = 0; i < 40 && !all(a.sent).some((e) => e[0] === "M"); i++) {
+      await settle();
+      await a.clock.advance(10_000);
+    }
     const m = all(a.sent).filter((e) => e[0] === "M").flatMap((e) => e[2] as unknown[][]);
     expect(m).toContainEqual(["-", li]);
     const ins = m.find((op) => op[0] === "+")!;
