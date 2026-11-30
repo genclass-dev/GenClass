@@ -2,7 +2,7 @@
 
 import type {
   TelemetryStatus,
-  AnalyticsStatus,
+  AnalyticsStatus, WatchStatus,
   ActionContext,
   ActionDef,
   AdapterHandle,
@@ -387,6 +387,8 @@ export class RuntimeImpl implements Runtime {
   telemetry?: TelemetryStatus;
   /** runtime.analytics (set by createRuntime; src/analytics/start.ts). */
   analytics?: AnalyticsStatus;
+  /** runtime.watch (set by createRuntime; src/watch/start.ts). */
+  watch?: WatchStatus;
   private plugins = new Map<Plugin, { cleanup?: () => void }>();
   private customActions: ActionDef[] = [];
   private standing: StandingQuestion[] = [];

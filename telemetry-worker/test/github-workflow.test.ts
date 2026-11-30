@@ -489,7 +489,7 @@ describe("github app: /github/setup with the link on and off (src/github/pages.t
     const nonce = /script-src 'nonce-([A-Za-z0-9]+)'/.exec(csp)![1]!;
     expect(csp).toBe(
       `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; ` +
-        "img-src 'self' data: https://genclass.dev; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "img-src 'self' data: https://genclass.dev; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     );
     // the form: two inputs, "main" filled in, a submit button, no action
     const m = markup(html);

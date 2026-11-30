@@ -13,6 +13,21 @@
   [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) ("Errors from apps with no web page")
   and `telemetry-worker/README.md`.
 
+- **Live Watch and recordings (beta): `watch: true`.** With the app's token, GenClass records what the visitor's
+  screen shows, as structure, not video, for the app's dashboard: Recordings replays a visit (every page, click and
+  scroll), and Live Watch shows every screen on the site at once while someone watches. **It sends page text**: the
+  page's elements, attributes, text and styles, then its changes, the pointer, clicks, scrolling, the window size and
+  page changes. Typed values are dots, password, card and one-time-code fields are never read, scripts, handlers,
+  iframe and media sources and the query string are never recorded, and e-mail addresses and long numbers in text are
+  dots; `data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` hide more,
+  `watch: { sample }` records a share of visits. The collector keeps each recording's city and country as Cloudflare
+  names them, never the IP address. Off by default; every telemetry opt-out and Global Privacy Control
+  turn it off; a console line says so on each recorded page. The recorder is GenClass's own (no new dependency): a
+  lazy chunk, `dist/watch/index.js`, 5.9 KB gzip, that copies the page in 8 ms idle slices; the first load grows by
+  0.14 KB. `runtime.watch` is the consent switch (`start()`, `stop()`). Also `data-watch="on"`, `watch=on` in the meta
+  tag, `window.GENCLASS_CONFIG.watch` ([LIVE-WATCH.md](../../docs/runtime/LIVE-WATCH.md), TELEMETRY.md "Live Watch and
+  recordings").
+
 - **`init --agent-link` connects the app's development build to your coding agent.** It adds the three dev-only lines
   that connect its pages to GenClass's MCP server (`@genclass/mcp`), right after the `@genclass/runtime/auto` import
   (init's or your own): `import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from

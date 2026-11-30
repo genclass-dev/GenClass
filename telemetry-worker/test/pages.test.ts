@@ -1185,7 +1185,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Live Watch", "Recordings", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -1203,6 +1203,16 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(vh('.sb-pm[aria-label="Visitors"]')).toBe(true);
     expect(r.doc.querySelector('.snav a[href="#found"]')!.getAttribute("aria-current")).toBe("true");
     expect(r.doc.querySelector('.snav a[href="#top"]')!.getAttribute("aria-current")).toBe("false");
+    // Live Watch and Recordings (src/watch-ui.ts): their own views and titles; the data views' tools hide
+    (r.doc.querySelector('.snav a[href="#live"]') as unknown as HTMLElement).click();
+    expect(vh("#live")).toBe(false);
+    expect(vh("#found")).toBe(true);
+    expect(vh(".tools")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Live Watch");
+    (r.doc.querySelector('.snav a[href="#recordings"]') as unknown as HTMLElement).click();
+    expect(vh("#recordings")).toBe(false);
+    expect(vh("#live")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Recordings");
     // Project Settings: the key, the agent access; the tools of the data views hide
     (r.doc.querySelector('.snav a[href="#settings"]') as unknown as HTMLElement).click();
     expect(vh("#settings")).toBe(false);

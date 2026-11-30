@@ -38,6 +38,7 @@
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
+import { watchApi } from "./watch.js";
 import { liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
 import {
@@ -2320,6 +2321,18 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     const planUrl = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`;
     const shown = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${c.cfg.origin}/account/billing` });
     return json(200, { ...(hasProblems(access) ? shown : stripProblems(shown, problemsLock(planUrl, countryOf(c.req)))), usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+  }
+  // Live Watch and recordings (src/watch.ts): the list, one recording's chunks, the live socket; the app's plan decides
+  const watch = /^\/api\/account\/projects\/([^/]+)\/watch(\/[^/]+)?$/.exec(path);
+  if (watch) {
+    const a = await authenticate(c);
+    if (!a) return signedOut();
+    if (a.via !== "cookie") return fail(403, "a command line session cannot read recordings; open the dashboard in the browser");
+    const p = await readableProject(c, a.account.id, watch[1]!);
+    if (!p) return fail(404, "not found");
+    const access = await projectAccess(c.db, p, env, c.now);
+    if (!hasDashboard(access)) return lockedJson(c, access, p.id);
+    return watchApi(c.req, url, watch[2] ?? "", env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`);
   }
   const fun = /^\/api\/account\/projects\/([^/]+)\/funnels$/.exec(path);
   if (fun) {

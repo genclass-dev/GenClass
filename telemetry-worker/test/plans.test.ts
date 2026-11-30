@@ -77,8 +77,10 @@ describe("billing/plans.json: the one source of plans", () => {
     ]);
     // Free: finds and fixes the problems and shows their totals, for one person and one app (version 5); the problem
     // lists and genclass ask come with Pro (the owner's "limit free fully", 2026-11-12), and one suggestion is shown
-    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 100 });
-    expect(free!.entitlements).toEqual({ dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: false, ask: false });
+    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 100, recordings_per_month: 5 });
+    expect(free!.entitlements).toEqual({ dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: false, ask: false, live_watch: false });
+    // Live Watch (beta, 2026-11-29): recordings on every plan within its monthly limit, watching live on a paid one
+    expect(PLANS.map((p) => p.limits.recordings_per_month)).toEqual([5, 5000, 20000, null]);
     expect(free!.suggestions).toEqual({ per_day: 3, shown: 1 });
     expect(free!.summary).toMatch(/^One app\b/);
     // the owner's words for Free's list (2026-11-13): one app, a limited dashboard, the open-source basics, first
@@ -97,11 +99,11 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(enterprise!.features.map((x) => x.text)).toContain("Any number of apps");
     // no plan speaks of a price per developer any more
     for (const p of PLANS) expect(p.features.map((x) => x.text).join("\n"), p.id).not.toMatch(/per developer/i);
-    expect(team!.limits).toEqual({ apps: 3, history_days: 90, seats: 1, live_fixes_per_month: null });
-    expect(team!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: false, github_private: true, problems: true, ask: true });
+    expect(team!.limits).toEqual({ apps: 3, history_days: 90, seats: 1, live_fixes_per_month: null, recordings_per_month: 5000 });
+    expect(team!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: false, github_private: true, problems: true, ask: true, live_watch: true });
     expect(team!.suggestions).toEqual({ per_day: 30, shown: null });
     expect(team!.features[0]).toEqual({ text: "Everything in Free", available: true });
-    expect(business!.limits).toEqual({ apps: 10, history_days: 180, seats: null, min_seats: 5, live_fixes_per_month: null });
+    expect(business!.limits).toEqual({ apps: 10, history_days: 180, seats: null, min_seats: 5, live_fixes_per_month: null, recordings_per_month: 20000 });
     expect(business!.entitlements).toEqual(team!.entitlements);
     expect(business!.suggestions).toEqual({ per_day: 60, shown: null });
     expect(business!.features[0]).toEqual({ text: "Everything in Solo Dev", available: true });
@@ -110,8 +112,8 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(PLANS.map((p) => p.trial_days)).toEqual([undefined, 7, undefined, undefined]);
     expect(team!.features.map((x) => x.text)).toContain("7 days free to start");
     expect(business!.features.map((x) => x.text).join("\n")).not.toMatch(/days free/);
-    expect(enterprise!.limits).toEqual({ apps: null, history_days: 365, seats: null, live_fixes_per_month: null });
-    expect(enterprise!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: true, github_private: true, problems: true, ask: true });
+    expect(enterprise!.limits).toEqual({ apps: null, history_days: 365, seats: null, live_fixes_per_month: null, recordings_per_month: null });
+    expect(enterprise!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: true, github_private: true, problems: true, ask: true, live_watch: true });
     expect(enterprise!.features[0]).toEqual({ text: "Everything in Startup", available: true });
     // the classifier a person from GenClass trains is in Enterprise only, in the entitlements and in the feature lines
     expect(PLANS.filter((p) => p.features.some((x) => /Your own classifier/.test(x.text))).map((p) => p.id)).toEqual(["enterprise"]);
@@ -278,7 +280,7 @@ describe("the dashboard is free: every app opens it, with an account or without"
     // the sections are there and say which plans have them; no forms
     expect(page).toContain('<p class="intro">Included in Solo Dev, Startup and Enterprise. <a href="/account/billing">See plans</a></p>');
     // the problem sections give way to one banner with the way to Pro, shown by the page script when the stats say so
-    expect(page).toContain('<div class="prolock hidden" id="prolock">');
+    expect(page).toContain('<div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop">');
     expect(page).not.toContain('id="exf"');
     expect(page).not.toContain("data-kind=");
     // the Visitors view has its upgrade panel, shown by the page script when the stats say analytics are left out

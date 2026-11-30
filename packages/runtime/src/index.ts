@@ -15,6 +15,7 @@ import { protect, setProtectResolver } from "./protect.js";
 import { devHost } from "./devhost.js";
 import { startVisual } from "./visual/start.js";
 import { startAnalytics } from "./analytics/start.js";
+import { startWatch } from "./watch/start.js";
 
 export * from "./types.js";
 export { browserClock } from "./clock.js";
@@ -215,6 +216,8 @@ function buildRuntime(options: CreateOptions, telemetryDefaultOn: boolean): Runt
   }
   // interaction analytics (docs/runtime/ANALYTICS.md): off unless the app turns them on; they need telemetry and a token
   rt.analytics = startAnalytics(rt, options.analytics);
+  // Live Watch and recordings (docs/runtime/LIVE-WATCH.md, beta): off unless the app turns it on; telemetry and a token
+  rt.watch = startWatch(rt, options.watch);
   // a token with telemetry off: say so once in debug; on a local host always (a developer trying the dashboard from
   // localhost would otherwise wait for data that never comes)
   const local = rt.telemetry.reason === "local";
