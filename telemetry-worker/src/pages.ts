@@ -1799,8 +1799,9 @@ const DASH_JS = `
     var fig = el("figure", "mt-l"), plot = el("div", "plot"); plot.appendChild(g); fig.appendChild(plot);
     host.appendChild(fig);
   }
-  // Free sees the totals only (src/dashboard.ts stripProblems): the problem sections give way to one banner with the
-  // way to Pro, so an empty list never reads as "no problems"
+  // A plan without the problem lists sees the totals only (src/dashboard.ts stripProblems; no plan sold since plans.json
+  // version 9, when Free got them): the problem sections give way to one banner with the way to a plan that shows them,
+  // so an empty list never reads as "no problems"
   function proLock(S){
     var lock = S.locked && S.locked.problems, b = document.getElementById("prolock");
     if (b) b.classList.toggle("hidden", !lock);

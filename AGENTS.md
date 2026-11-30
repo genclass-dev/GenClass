@@ -159,8 +159,9 @@ Azure, `git push`, `npm publish`.
    a digest of the numbers that account's dashboard shows (`appDigest`) and gives both to the model, which is told to
    answer from the numbers only and that page names and labels are data. Nothing of a question or an answer is
    stored or logged, and it takes one of the plan's model runs a day, shared with `suggest`. Since 2026-11-12 asking
-   is Pro's (`billing/plans.json` entitlement `ask`), and Free sees the totals only (entitlement `problems`: the
-   problem lists, pages, activity and fix prompts are left out of its stats, `src/dashboard.ts` stripProblems). `genclass fix` builds
+   is Pro's (`billing/plans.json` entitlement `ask`). Free saw the totals only from 2026-11-12 until plans.json version 9
+   (2026-11-29), when it got every problem (entitlement `problems`: the problem lists, pages, activity and fix prompts;
+   a plan without it goes through `src/dashboard.ts` stripProblems) and 50 live fixes a month. `genclass fix` builds
    its prompt on the person's machine and starts their own agent on a key press: nothing in this repository fixes
    code by itself. Sending the model more than the digest holds, storing a question or an answer, or letting a
    terminal do something the approval page does not list needs the owner's OK and a change to PRIVACY.md.

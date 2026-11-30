@@ -82,16 +82,17 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", app.token])).toBe(0));
     expect((await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("duplicate", "/checkout"), ...detection("stale", "/orders/:id")])).status).toBe(202);
     const deps = { runGit: () => null, fetchFn: through(env), now: now().getTime() };
-    // Free: the totals, and the way to the rest (the problems, their pages and the fix prompts are Pro's)
+    // Free: every problem since plans.json version 9 (the owner, 2026-11-29), with no plan line for them; visitor
+    // analytics stay Solo Dev's
     const data = await fetchApp(me.creds, app.id, "7d", deps);
-    expect(data).toMatchObject({ ok: true, name: "shop", range: "7d", totals: { found: 2, checks: 0 }, problems: [], visitors: null, visitorsPlan: { plan: "Solo Dev", upgradeUrl: `${HOST}/account/billing` }, problemsPlan: { plan: "Solo Dev", trialDays: 7, price: "$25 / month", upgradeUrl: `${HOST}/account/billing?project=${app.id}` }, dashboardUrl: `${HOST}/account/apps/${app.id}` });
+    expect(data).toMatchObject({ ok: true, name: "shop", range: "7d", totals: { found: 2, checks: 0 }, visitors: null, visitorsPlan: { plan: "Solo Dev", upgradeUrl: `${HOST}/account/billing` }, problemsPlan: null, dashboardUrl: `${HOST}/account/apps/${app.id}` });
+    expect((data as any).problems.map((p: any) => p.key).sort()).toEqual(["duplicate\t/checkout", "stale\t/orders/:id"]);
     let code = -1;
     const freeView = await printed(async () => (code = await dashboard({ cwd: dir }, deps)));
     expect(code).toBe(0);
     expect(freeView).toMatch(/Problems found\s+2/);
-    expect(freeView.replace(/\s+/g, " ")).toContain("The problems, the pages they happen on and a fix prompt for each come with Solo Dev. Free shows the totals.");
-    expect(freeView.replace(/\s+/g, " ")).toContain("7 days free, then $25 / month. Cancel any time. Start: npx genclass upgrade");
-    expect(freeView).not.toContain("the same request went out twice");
+    expect(freeView).toMatch(/1\s+the same request went out twice\s+\/checkout/);
+    expect(freeView.replace(/\s+/g, " ")).not.toContain("Free shows the totals.");
     // on Pro (here GenClass's grant for this app): every problem
     sql.db.prepare("UPDATE projects SET comp_until = '2027-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
     const paid = await fetchApp(me.creds, app.id, "7d", deps);

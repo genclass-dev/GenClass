@@ -79,7 +79,7 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
       // Pro is flat for the account since version 7, not sold by units of apps
       apps_per_unit: null,
       // Free covers one app since version 5
-      free: { name: "Free", apps: 1, history_days: 7, suggestions_shown: 1, live_fixes: 100 },
+      free: { name: "Free", apps: 1, history_days: 7, suggestions_shown: 1, live_fixes: 50 },
     });
     // each app says its plan, whether Free was chosen for it, and its plan page
     expect(offered.projects[0]).toMatchObject({ plan: { id: "free", name: "Free", source: null }, needs_plan: false, plan_chosen: false, plan_url: `https://genclass.dev/account/billing?project=${app.id}` });
@@ -537,15 +537,12 @@ describe("genclass command: GET /api/cli/app (src/cli.ts)", () => {
     const j = (await r.json()) as any;
     expect([j.name, j.token, j.range]).toEqual(["Shop", app.token, "7d"]);
     expect(j.dashboard_url).toBe(`https://genclass.dev/account/apps/${app.id}`);
-    // Free sees the totals only (src/dashboard.ts stripProblems, the browser's rule too): no problem lists, pages or
-    // latest events, the chart's bars as one count, and the plan that shows them, its trial and the app's plan page
+    // Free sees every problem since plans.json version 9 (the owner, 2026-11-29): the lists, pages and latest events,
+    // as the browser's dashboard shows them
     expect(j.totals.detections).toBe(1);
-    expect(j.breakdowns).toEqual({});
-    expect(j.recent).toEqual([]);
-    expect(j.typeSeries.every((b: any) => Object.keys(b.counts).join() === "problems")).toBe(true);
-    expect(j.typeSeries.reduce((n: number, b: any) => n + b.counts.problems, 0)).toBe(1);
-    expect(j.locked.problems).toEqual({ plan: "Solo Dev", upgrade_url: `https://genclass.dev/account/billing?project=${app.id}`, trial_days: 7, price: "$25 / month" });
-    expect(JSON.stringify(j)).not.toContain("/checkout");
+    expect(j.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 1 }]);
+    expect(j.recent.length).toBeGreaterThan(0);
+    expect(j.locked.problems).toBeUndefined();
     // nothing a page typed, and no session of the account
     expect(JSON.stringify(j)).not.toContain("SECRET PAGE TEXT");
     expect(JSON.stringify(j)).not.toContain(me.bearer);

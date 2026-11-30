@@ -170,8 +170,10 @@ export interface AppReport {
   id: string;
   name: string;
   token: string;
-  /** The app's plan shows every problem (entitlement `problems`), and visitor analytics. */
+  /** The app's plan is a paid one (not Free): the summary's next steps, every suggestion and design, the design section. */
   pro: boolean;
+  /** The app's plan shows every problem (entitlement `problems`; Free too since plans.json version 9); left out (an older report): as `pro`. */
+  problems?: boolean;
   /** The app's plan by name ("Free", "Solo Dev"); left out (an older report): Free, or "Paid" for a paid one. */
   plan?: string;
   analytics: boolean;
@@ -763,7 +765,8 @@ function visitorsOf(s: Stats): Visitors {
 /** One app's part of a report from its stats. Pure. */
 export function appReport(p: Project, access: Access, s: Stats, origin: string, every: Every): AppReport {
   const t = s.totals, b = s.breakdowns;
-  const pro = hasProblems(access);
+  const pro = access.plan.id !== FREE.id;
+  const problems = hasProblems(access);
   const h = s.series;
   const last = every === "hourly" && h.length >= 2 ? h[h.length - 2]! : null;
   return {
@@ -771,6 +774,7 @@ export function appReport(p: Project, access: Access, s: Stats, origin: string, 
     name: line(p.name, 80) ?? "Your app",
     token: p.token,
     pro,
+    problems,
     plan: access.plan.name,
     analytics: hasAnalytics(access),
     locked: access.locked === "free_projects",
@@ -846,7 +850,7 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
   for (const x of apps) x.app.prs = prs.get(x.app.id) ?? [];
 
   let items: Item[] = [];
-  for (const x of apps) items.push(...appItems(x.app, x.app.pro ? x.stats : x.full, x.s24, origin, now));
+  for (const x of apps) items.push(...appItems(x.app, x.app.problems ? x.stats : x.full, x.s24, origin, now));
   // an account with no app yet is told how to add one: everyone with an email gets the report
   if (!apps.length) {
     items.push({ p: 1, rule: "setup:first-app", appId: "", app: "Your GenClass account", title: "Add your first app", detail: "Once your web app is added, GenClass watches it for you: what breaks for your visitors, on which pages, and a fix prompt for each. It takes a minute on genclass.dev.", pages: [], prompt: null, link: { label: "Add your first app", href: `${origin}/account` }, section: "setup" });
@@ -857,12 +861,12 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
   }
   items = byPriority(items);
 
-  // Free sees half (the owner's call, 2026-11-14): of each Free app's problems the first half, most urgent first; the
-  // rest is counted, with Pro's upgrade, never listed
+  // A plan without the problem lists sees half (the owner's call, 2026-11-14, for Free until plans.json version 9): of
+  // each such app's problems the first half, most urgent first; the rest is counted, with the upgrade, never listed
   const problemsHidden: Report["problemsHidden"] = [];
   const left = new Set<Item>();
   for (const x of apps) {
-    if (x.app.pro) continue;
+    if (x.app.problems) continue;
     const mine = items.filter((i) => i.section === "problems" && i.appId === x.app.id);
     const rest = mine.slice(halfOf(mine.length));
     if (!rest.length) continue;

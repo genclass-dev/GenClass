@@ -304,27 +304,22 @@ describe("reports: one account's report", () => {
     expect(text).toContain(long.trim().slice(0, 200));
   });
 
-  it("a Free account sees half: the first half of each app's problems, the rest counted with Pro's upgrade (owner, 2026-11-14)", async () => {
+  it("a Free account sees every problem (plans.json version 9, the owner, 2026-11-29): none counted away", async () => {
     const { env, sql } = world();
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
     // two problems: a failing endpoint (P0) on /api/pay, stale responses (P1) on /secret-admin
     await sendBatch(env, app.token, [page("/secret-admin"), ...detection("stale", "/secret-admin"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay")]);
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    expect(r.apps[0]).toMatchObject({ pro: false });
+    expect(r.apps[0]).toMatchObject({ pro: false, problems: true });
     const shown = r.items.filter((i) => i.section === "problems");
-    expect(shown.map((i) => i.rule)).toEqual(["money:failing"]);
-    expect(r.problemsHidden).toEqual([{ appId: app.id, app: "Blog", counts: { 0: 0, 1: 1, 2: 0 } }]);
-    expect(r.upgrade).toMatchObject({ plan: "Solo Dev", trialDays: 7 });
+    expect(shown.map((i) => i.rule)).toEqual(["money:failing", "kind:stale"]);
+    expect(r.problemsHidden).toEqual([]);
     const mail = renderReport(r);
     expect(mail.html).toContain("/api/pay");
-    expect(mail.html).not.toContain("/secret-admin");
-    expect(mail.html).toContain(esc("You're seeing half of this report on Free"));
-    expect(mail.html).toContain("1 more problem on <strong");
-    expect(mail.html).toContain("(1 important)");
-    expect(mail.html).toContain("Start the 7-day free trial");
-    expect(mail.text).toContain("You're seeing half of this report on Free.");
-    expect(mail.text).not.toContain("/secret-admin");
+    expect(mail.html).toContain("/secret-admin");
+    expect(mail.html).not.toContain("more problem on <strong");
+    expect(mail.text).toContain("/secret-admin");
   });
 
   it("Free's half of the summary, the suggestions and the designs: the rest is counted, never sent", async () => {

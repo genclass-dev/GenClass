@@ -77,12 +77,12 @@ describe("billing/plans.json: the one source of plans", () => {
     ]);
     // Free: finds and fixes the problems and shows their totals, for one person and one app (version 5); the problem
     // lists and genclass ask come with Pro (the owner's "limit free fully", 2026-11-12), and one suggestion is shown
-    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 100 });
-    expect(free!.entitlements).toEqual({ dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: false, ask: false });
+    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 50 });
+    expect(free!.entitlements).toEqual({ dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: true, ask: false });
     expect(free!.suggestions).toEqual({ per_day: 3, shown: 1 });
     expect(free!.summary).toMatch(/^One app\b/);
     // the owner's words for Free's list (2026-11-13): one app, a limited dashboard, the open-source basics, first
-    expect(free!.features.slice(0, 2).map((x) => x.text)).toEqual(["One app", "Dashboard totals, last 7 days"]);
+    expect(free!.features.slice(0, 2).map((x) => x.text)).toEqual(["One app", "Every problem found, with its fix prompt, last 7 days"]);
     expect(free!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Open-source runtime, every mode", "On-device model", "Coding-agent loop on your machine (@genclass/mcp)", "Self-host the collector"]));
     // Business is sold per seat (version 8); every other plan is flat for the account; none per project
     expect(PLANS.map((p) => p.per_seat)).toEqual([false, false, true, false]);
@@ -145,7 +145,7 @@ describe("billing/plans.json: the one source of plans", () => {
     // Business keeps 180 days: every range up to 90 days, not the year
     expect(viewRanges(business!)).toEqual(["24h", "7d", "30d", "90d"]);
     expect(viewRanges(enterprise!)).toEqual(["24h", "7d", "30d", "90d", "1y"]);
-    expect((PLANS_JSON as any).version).toBe(8);
+    expect((PLANS_JSON as any).version).toBe(9);
     expect((PLANS_JSON as any).footer).toBe("Questions about a plan, Enterprise, your own classifier, self-hosting or invoices? Contact sales.");
     expect((PLANS_JSON as any).grant_plan).toBe("enterprise");
     expect(PLANS_JSON).not.toHaveProperty("trial_days");
@@ -159,9 +159,9 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(PLANS.filter((p) => p.features.some((x) => /days free/.test(x.text))).map((p) => p.id)).toEqual(["team"]);
   });
 
-  it("problems and ask: Free has neither, Pro, Business and Enterprise all; a plan file without the keys gives them", () => {
+  it("problems and ask: Free has the problems since version 9 but not ask; Pro, Business and Enterprise both; a plan file without the keys gives them", () => {
     const of = (plan: Plan) => ({ plan, source: null, seats: null });
-    expect(PLANS.map((p) => [p.id, hasProblems(of(p)), hasAsk(of(p))])).toEqual([["free", false, false], ["team", true, true], ["business", true, true], ["enterprise", true, true]]);
+    expect(PLANS.map((p) => [p.id, hasProblems(of(p)), hasAsk(of(p))])).toEqual([["free", true, false], ["team", true, true], ["business", true, true], ["enterprise", true, true]]);
     // the plan an upgrade names: the first one on sale with it
     expect(firstPaidWith("problems")?.id).toBe("team");
     expect(firstPaidWith("ask")?.id).toBe("team");
@@ -260,7 +260,7 @@ describe("the dashboard is free: every app opens it, with an account or without"
     expect((await call(env, "GET", `/api/projects/${path.split("/").pop()}?range=30d`, { origin: null })).status).toBe(200);
   });
 
-  it("a new account on Free: 3 apps, their dashboards with the totals, 7 days shown; problems, analytics, export and forwarding answer with the plans", async () => {
+  it("a new account on Free: 3 apps, their dashboards with every problem (version 9), 7 days shown; analytics, export and forwarding answer with the plans", async () => {
     const { env } = setup(LIVE);
     const { cookie } = await signedIn(env);
     const apps = [];
@@ -288,12 +288,8 @@ describe("the dashboard is free: every app opens it, with an account or without"
     const stats = (await st.json()) as any;
     // a longer ask than Free's 7 days gets the longest it shows
     expect(stats.range).toBe("7d");
-    // Free sees the totals: the problem lists, pages and latest events come with Pro, from the app's plan page
-    expect(stats.locked).toEqual({
-      analytics: { plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" },
-      problems: { plan: "Solo Dev", upgrade_url: `https://genclass.dev/account/billing?project=${apps[0]!.id}`, trial_days: 7, price: "$25 / month" },
-    });
-    expect([stats.breakdowns, stats.recent]).toEqual([{}, []]);
+    // Free sees every problem since plans.json version 9 (the owner, 2026-11-29): only visitor analytics are left out
+    expect(stats.locked).toEqual({ analytics: { plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" } });
     const denied = async (r: Promise<Response>, what: string) => {
       const res = await r;
       expect(res.status, what).toBe(403);
@@ -323,9 +319,10 @@ describe("the dashboard is free: every app opens it, with an account or without"
     expect(Object.keys(free.breakdowns).filter((k) => k.startsWith("ix_"))).toEqual([]);
     expect(free.visits).toEqual({ sessions: 0, pages: 0, bounces: 0, entry: [], exit: [] });
     expect(free.series.every((r: any) => r.ix_views === 0 && r.ix_sessions === 0)).toBe(true);
-    // what GenClass found is counted: Free sees the totals (the lists come with Pro: locked.problems)
+    // what GenClass found is shown in full on Free since plans.json version 9 (the owner, 2026-11-29)
     expect(free.totals.detections).toBe(1);
-    expect(free.locked.problems.plan).toBe("Solo Dev");
+    expect(free.locked.problems).toBeUndefined();
+    expect(free.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 1 }]);
     // the counters were written all the same
     expect(sql.rows("SELECT COUNT(*) AS n FROM daily WHERE metric = 'ix_views'")[0]!.n).toBeGreaterThan(0);
     setPlan(sql, account.id, "team", { stripe_mode: "live", seats: 1, subscription_id: "sub_t000000001", subscription_status: "active" });
@@ -338,7 +335,7 @@ describe("the dashboard is free: every app opens it, with an account or without"
     expect(team.recent.length).toBeGreaterThan(0);
   });
 
-  it("a private link shows what Free shows (7 days, the totals, no visitor analytics); a server with PLAN_GATES open shows everything", async () => {
+  it("a private link shows what Free shows (7 days, every problem, no visitor analytics); a server with PLAN_GATES open shows everything", async () => {
     for (const [over, range, locked] of [[{}, "7d", true], [{ PLAN_GATES: "open" }, "30d", false]] as const) {
       const { env } = setup(over);
       const j = (await (await call(env, "POST", "/api/projects", { body: { name: "shop-web" }, origin: null })).json()) as any;
@@ -348,14 +345,10 @@ describe("the dashboard is free: every app opens it, with an account or without"
       expect(st.range, range).toBe(range);
       expect(!!st.locked?.analytics, range).toBe(locked);
       expect(st.totals.detections, range).toBe(1);
-      if (locked) {
-        // the app has no account: the way to Pro is the plans page
-        expect(st.locked.problems).toEqual({ plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing", trial_days: 7, price: "$25 / month" });
-        expect([st.breakdowns, st.recent]).toEqual([{}, []]);
-      } else {
-        expect(st.locked).toBeUndefined();
-        expect(st.breakdowns.detect_issue).toEqual([{ key: "stale\t/search", count: 1 }]);
-      }
+      // every problem on both since plans.json version 9; Free leaves out visitor analytics only
+      expect(st.locked?.problems, range).toBeUndefined();
+      expect(st.breakdowns.detect_issue, range).toEqual([{ key: "stale\t/search", count: 1 }]);
+      if (!locked) expect(st.locked).toBeUndefined();
     }
     // the sample dashboard is shown whole
     const { env } = setup();
@@ -607,10 +600,10 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
   it("the billing page: what the account has used against its plan's limits, and every line of plans.json in the plans table", async () => {
     const t = setup(LIVE);
     const a = await signedIn(t.env);
-    // a new account with no app yet sees all four tiles: nothing fixed yet, against Free's 100 a month per app
+    // a new account with no app yet sees all four tiles: nothing fixed yet, against Free's 50 a month per app (100 before version 9)
     const fresh = await text(call(t.env, "GET", "/account/billing", { cookie: a.cookie }));
     expect(fresh).toContain('<p class="ut-v">0<span class="of"> / 1</span></p>');
-    expect(fresh).toContain('<p class="ut-v">0<span class="of"> / 100</span></p><progress class="ut-bar" max="100" value="0" aria-label="Live fixes this month: 0 of 100"></progress>');
+    expect(fresh).toContain('<p class="ut-v">0<span class="of"> / 50</span></p><progress class="ut-bar" max="50" value="0" aria-label="Live fixes this month: 0 of 50"></progress>');
     expect(fresh.match(/<div class="ut">/g)).toHaveLength(4);
     const app = await createApp(t.env, a.cookie, "Shop");
     const day = now().toISOString().slice(0, 10);
@@ -622,7 +615,7 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     expect(page).toContain('<section class="usage" id="usage" aria-label="What you have used">');
     expect(page).toContain('<p class="ut-v name">Free</p>');
     expect(page).toContain('<p class="ut-v">1<span class="of"> / 1</span></p><progress class="ut-bar" max="1" value="1" aria-label="Apps: 1 of 1"></progress><p class="ut-s">Solo Dev: up to 3</p>');
-    expect(page).toContain('<p class="ut-v">37<span class="of"> / 100</span></p><progress class="ut-bar" max="100" value="37" aria-label="Live fixes this month: 37 of 100"></progress><p class="ut-s">Resets Nov 1</p>');
+    expect(page).toContain('<p class="ut-v">37<span class="of"> / 50</span></p><progress class="ut-bar" max="50" value="37" aria-label="Live fixes this month: 37 of 50"></progress><p class="ut-s">Resets Nov 1</p>');
     expect(page).toContain('<p class="ut-v">1<span class="of"> / 3</span></p><progress class="ut-bar" max="3" value="1" aria-label="Suggestions today: 1 of 3"></progress><p class="ut-s">Resets at midnight UTC</p>');
     // at the limit: observe only until the month ends, and the page says problems are still reported
     t.sql.db.prepare("UPDATE daily SET count = 93 WHERE token = ? AND metric = 'intervention'").run(app.token);

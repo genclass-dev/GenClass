@@ -361,7 +361,7 @@ function appsSection(r: Report): string {
 }
 
 function kindsLine(x: AppReport): string {
-  if (x.demo || !x.pro) return "";
+  if (x.demo || !(x.problems ?? x.pro)) return "";
   const parts = [...x.kinds, ...x.checks].map((k) => `${esc(k.name)} <span class="gc-i3" style="color:${C.ink3}">${fmt(k.count)}</span>`);
   return parts.length ? `${strong(x.name)}${GAP}${parts.join(" &nbsp;·&nbsp; ")}` : "";
 }
