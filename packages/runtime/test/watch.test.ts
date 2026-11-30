@@ -9,7 +9,7 @@ import { createRuntime } from "../src/index.js";
 import type { RuntimeImpl } from "../src/runtime.js";
 import { fromPairs } from "../src/cdn/config.js";
 import { watchRegistry } from "../src/watch/start.js";
-import { deviceOf, dots, isAutomation, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
+import { deviceOf, dots, isAutomation, MAX_SHEET, sheetKey, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
 import type { TelemetryTransport } from "../src/types.js";
 import { FakeClock, ScriptedDecider } from "./helpers.js";
 
@@ -367,6 +367,54 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     expect(b.sent[0]!.url.searchParams.get("r")).toBe(u.searchParams.get("r"));
     expect(Number(b.sent[0]!.url.searchParams.get("s"))).toBeGreaterThanOrEqual(1);
     expect(snap(b.sent)[2]).toMatchObject({ load: 2 });
+  });
+
+  it("a linked stylesheet the page can read goes as its text and its address; the same sheet later goes as its key", async () => {
+    // the test DOM would download a connected <link rel=stylesheet>: these links are <link> elements it does not load
+    // (another namespace, same tag and attributes), each with the sheet a browser would have parsed
+    const sheetFor = (link: HTMLLinkElement, rules: string[] | "cors", href: string) =>
+      Object.defineProperty(link, "sheet", {
+        configurable: true,
+        value: {
+          href,
+          get cssRules() {
+            if (rules === "cors") throw new DOMException("Cannot access rules", "SecurityError");
+            return rules.map((cssText) => ({ cssText }));
+          },
+        },
+      });
+    const page = () => {
+      document.head.innerHTML = "";
+      for (const [rel, href] of [["stylesheet", "/_next/a.css"], ["stylesheet", "https://fonts.example/f.css"], ["preload", "/x.js"]]) {
+        const l = document.createElementNS("urn:genclass:test", "link");
+        l.setAttribute("rel", rel!);
+        l.setAttribute("href", href!);
+        document.head.appendChild(l);
+      }
+      const [mine, other] = [...document.head.children] as unknown as HTMLLinkElement[];
+      sheetFor(mine!, ["body { color: red; }", ".hero { background: url(\"img/hero.png\"); }"], "https://shop.example/_next/a.css");
+      sheetFor(other!, "cors", "https://fonts.example/f.css");
+    };
+    page();
+    const a = await wrun();
+    await started(a);
+    const links = byTag(snap(a.sent)[3], "link").map((n) => n[4] as Record<string, unknown>);
+    const css = 'body { color: red; }\n.hero { background: url("img/hero.png"); }';
+    expect(links[0]).toMatchObject({ href: "/_next/a.css", ":css": css, ":cssbase": "https://shop.example/_next/a.css", ":csskey": sheetKey("https://shop.example/_next/a.css", css) });
+    // another site's sheet the page cannot read goes as its address only (a preload link is not recorded at all)
+    expect(links[1]).toEqual({ rel: "stylesheet", href: "https://fonts.example/f.css" });
+    expect(links).toHaveLength(2);
+    // the next page of the visit sends the same sheet as its key
+    a.rt.destroy();
+    rt = null;
+    page();
+    const b = await wrun();
+    await started(b);
+    const again = byTag(snap(b.sent)[3], "link")[0]![4] as Record<string, unknown>;
+    expect(again[":cssref"]).toBe(sheetKey("https://shop.example/_next/a.css", css));
+    expect(again[":css"]).toBeUndefined();
+    // a sheet over MAX_SHEET is played from its address
+    expect(MAX_SHEET).toBe(400 * 1024);
   });
 
   it("a reply saying the plan records no more stops it; stop() forgets the tab's recording", async () => {

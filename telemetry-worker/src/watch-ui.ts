@@ -236,6 +236,23 @@ function watchClient(): void {
      *  frame (a stylesheet starts loading when it is connected, against the frame's own address, whatever <base> comes
      *  later; Live Watch on a Next.js store showed no CSS until this, 2026-11-30). */
     url: string = "";
+    /** Stylesheets the recording sent as text, by key (a later page sends only the key). */
+    sheets = new Map<string, { css: string; base: string }>();
+    /** Keep the stylesheet text the records carry (a recording's events, read before playing from anywhere in it). */
+    learn(events: any[][]): void {
+      const take = (recs: any) => {
+        if (!Array.isArray(recs)) return;
+        for (const r of recs) {
+          const a = r && r[4];
+          if (a && typeof a[":css"] === "string" && typeof a[":csskey"] === "string") this.sheets.set(a[":csskey"], { css: a[":css"], base: String(a[":cssbase"] || "") });
+        }
+      };
+      for (const e of events) {
+        if (!e) continue;
+        if (e[0] === "S") take(e[3]);
+        else if (e[0] === "M" && Array.isArray(e[2])) for (const op of e[2]) if (op && op[0] === "+") take(op[3]);
+      }
+    }
     abs(v: string, base?: string): string {
       const t = v.trim();
       const b = base || this.url;
@@ -309,6 +326,20 @@ function watchClient(): void {
       if (r[2] === 3) return d.createTextNode(String(r[3]));
       let tag = String(r[3]).toLowerCase();
       if (!/^[a-z][a-z0-9-]*$/.test(tag)) return null;
+      // a stylesheet the recording carries as text: played from that text, not loaded again from the app (a private
+      // app, a deploy that removed it, a header that keeps it from other sites); its url()s against its own address
+      const la = r[4] || {};
+      if (tag === "link" && (typeof la[":css"] === "string" || typeof la[":cssref"] === "string")) {
+        if (typeof la[":css"] === "string" && typeof la[":csskey"] === "string") this.sheets.set(la[":csskey"], { css: la[":css"], base: String(la[":cssbase"] || "") });
+        const sheet = typeof la[":css"] === "string" ? { css: la[":css"], base: String(la[":cssbase"] || "") } : this.sheets.get(la[":cssref"]);
+        if (sheet) {
+          const st = d.createElement("style");
+          st.setAttribute("data-gc-sheet", this.abs(String(la.href || "")));
+          if (typeof la.media === "string") st.setAttribute("media", la.media);
+          st.textContent = this.css(sheet.css, sheet.base || this.abs(String(la.href || "")));
+          return st;
+        }
+      }
       if (tag === "script" || tag === "iframe" || tag === "object" || tag === "embed" || tag === "base" || tag === "frame" || tag === "frameset" || tag === "portal") tag = tag === "iframe" ? "div" : "gc-x";
       const el = r[2] === 2 ? d.createElementNS(SVG, tag) : d.createElement(tag);
       const a = r[4] || {};
@@ -487,8 +518,33 @@ function watchClient(): void {
         if (tag === "button" || tag === "a" || tag === "input" || tag === "select" || tag === "label" || (el.getAttribute && el.getAttribute("role") === "button")) break;
       }
       el = el || (n.nodeType === 1 ? n : n.parentNode);
-      const t = el && (el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt"))) || (el && el.textContent) || "";
+      const t = el && (el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt"))) || (el && this.text(el)) || "";
       return t.replace(/\s+/g, " ").trim().slice(0, 40);
+    }
+
+    /** An element's words as a reader sees them: a space between children laid out as blocks, flex items or
+     *  inline blocks, so `<button><span>With line</span><span>$22.68</span></button>` with block spans reads
+     *  "With line $22.68" (textContent glues them). Scripts and styles are skipped; at most 200 nodes. */
+    text(el: any): string {
+      const view = el.ownerDocument && el.ownerDocument.defaultView;
+      let out = "", seen = 0;
+      const walk = (node: any) => {
+        for (let c = node.firstChild; c && seen < 200; c = c.nextSibling) {
+          seen++;
+          if (c.nodeType === 3) { out += c.nodeValue || ""; continue; }
+          if (c.nodeType !== 1) continue;
+          const tag = (c.tagName || "").toLowerCase();
+          if (tag === "script" || tag === "style" || tag === "template") continue;
+          let gap = /^(br|div|p|li|h[1-6]|tr|td|th|dt|dd)$/.test(tag);
+          // the frame's computed style; without a window (a detached copy), the element's own style
+          try { const d = view ? view.getComputedStyle(c).display : c.style && c.style.display; if (d) gap = d !== "inline" && d !== "contents"; } catch { /* keep the tag's guess */ }
+          if (gap) out += " ";
+          walk(c);
+          if (gap) out += " ";
+        }
+      };
+      walk(el);
+      return out;
     }
   }
 
@@ -904,6 +960,8 @@ function watchClient(): void {
     t.catching = (async () => {
       const fresh = t.el.classList.contains("nosnap");
       const chunks = await loadChunks(rec, fresh ? 0 : t.seq + 1);
+      // every stylesheet the recording sent, for the copy and the pages after it that name one by key
+      t.screen.mirror.learn(chunks.flatMap((c) => c.ev));
       let from = -1;
       for (let i = chunks.length - 1; i >= 0 && from < 0; i--) if (chunks[i]!.ev.some((e) => e[0] === "S")) from = i;
       if (from < 0) from = fresh ? chunks.length : 0;
@@ -1576,6 +1634,8 @@ function watchClient(): void {
     let ev: any[][] = [];
     if (sample !== null) ev = sampleEvents(sample);
     else for (const c of await loadChunks(r.rec, 0)) for (const e of c.ev) ev.push(e);
+    // every stylesheet the recording sent, so a jump to a later page still has the ones it names by key
+    screen.mirror.learn(ev);
     if (!player.classList.contains("on")) return;
     const dur = ev.length ? ev[ev.length - 1]![1] : 0;
     const sp = document.querySelector('#rc-speed [aria-pressed="true"]') as any;

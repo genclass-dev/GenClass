@@ -477,7 +477,8 @@ GenClass.init({ token: "gc_…", watch: true });
 
 (also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). **Unlike the
 rest of this page, it sends page text.** It records what the visitor's screen shows, as structure, not video: the
-page's elements, attributes, text and styles, image and stylesheet addresses and the page's address without its query,
+page's elements, attributes, text and styles, image and stylesheet addresses, the text of each stylesheet the page
+can read (once per recording, so a replay never loads it from the app again) and the page's address without its query,
 then its changes, the pointer, clicks, scrolling, the window size, the device class, page changes, whether the tab is
 visible, and flags for rage clicks, errors and GenClass findings. It goes to `/v1/watch` next to the telemetry
 endpoint, in chunks every 10 s (every second while someone watches the app's Live Watch). With each recording the

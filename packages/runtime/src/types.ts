@@ -970,8 +970,8 @@ export interface InitOptions {
   analytics?: boolean;
   /**
    * Live Watch and recordings for the app's dashboard (beta; docs/runtime/LIVE-WATCH.md, TELEMETRY.md "Live Watch"):
-   * records what the visitor's screen shows, as structure, not video: a copy of the page (its elements, text, styles
-   * and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
+   * records what the visitor's screen shows, as structure, not video: a copy of the page (its elements, text, styles,
+   * the text of each linked stylesheet it can read, once per recording, and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
    * tab is visible, and flags for rage clicks, errors and GenClass findings. The dashboard plays each recording
    * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, a paid plan).
    * Never a script, an inline handler, the query string, a hidden input, a password, card or one-time-code field;

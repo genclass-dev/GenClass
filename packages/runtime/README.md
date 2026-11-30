@@ -379,7 +379,7 @@ observing with no download and no worker.
   app's private dashboard, and decisions about `protect()`ed functions carry the function's name. Without a token
   neither is sent; without telemetry, a token does nothing.
 - **Live Watch (beta) is off unless you turn it on** (`GenClass.init({ token, watch: true })`; from
-  0.3.0-beta.8): **it sends page text**, the page's layout and text, then its changes, the pointer, clicks and
+  0.3.0-beta.8): **it sends page text**, the page's layout, text and readable stylesheets, then its changes, the pointer, clicks and
   scrolling, with typed text as dots and password, card and one-time-code fields never read, so your dashboard can
   replay visits and show every screen live, with each visit's city and country (never the IP address). A console line
   says so on each recorded page; every opt-out turns it off
@@ -652,7 +652,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.8"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.9"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
