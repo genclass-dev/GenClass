@@ -558,6 +558,24 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
       ["https://user:SECRET@app.example.com:8443/static/app.js?x=1#y", "static/app.js"],
       ["http://例え.テスト/static/main.js", "static/main.js"],
       ["//intranet.example.com/lib/app.js", "lib/app.js"],
+      // a path that merely starts with two slashes (a root joined to an absolute path) is still a path
+      ["//home/marco/app/x.py", "~/app/x.py"],
+      ["//Users/marco/x.py", "~/x.py"],
+      // a drive where a file: address's host would stand, in the forms it is written
+      ["file://D:/marco/app/x.py", "app/x.py"],
+      ["file://c:\\users\\marco\\x.py", "~/x.py"],
+      ["file:///C|/Users/marco/x.py", "~/x.py"],
+      ["file://buildhost/srv/app/x.py", "srv/app/x.py"],
+      // slashes a browser passes over before the host
+      ["https:///intranet.example.com/app.js", "app.js"],
+      ["https://\\intranet.example.com/static/app.js", "static/app.js"],
+      // a bundler's path is the project's own: no file ending needed, a folder's name kept as it is
+      ["webpack:///./src/store/index", "src/store/index"],
+      ["webpack:///webpack/bootstrap", "webpack/bootstrap"],
+      ["webpack:///./src/components/Checkout2024/Form.tsx", "src/components/Checkout2024/Form.tsx"],
+      ["webpack://app/./src/pages/home/index.tsx", "src/pages/home/index.tsx"],
+      ["webpack-internal:///./node_modules/@sentry/browser/esm/index.js", "node_modules/@sentry/browser/esm/index.js"],
+      ["webpack:///home/marco/proj/src/a.js", "~/proj/src/a.js"],
       ["webpack:///C:/Users/Marco/src/app.js", "~/src/app.js"],
       // a fragment after a file's ending is cut from a path too
       ["a/b.js#SECRETVALUE", "a/b.js"],
@@ -570,7 +588,7 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
       ["/mnt/d/proj/app/x.py", "proj/app/x.py"],
     ];
     // the place and the stack name a file the same way, whatever it starts with
-    for (const filename of ["/blob:blob:a.js", "webpack:///blob:src/a.js", "blob:blob:https://app.example.com/static/a.js", "webpack:///C:/Users/Marco/app.js"]) {
+    for (const filename of ["/blob:blob:a.js", "webpack:///blob:src/a.js", "blob:blob:https://app.example.com/static/a.js", "webpack:///C:/Users/Marco/app.js", "webpack:///./src/store/index", "file:///C|/Users/marco/x.py", "//home/marco/app/x.py"]) {
       const ev = errorEvent({ exception: { values: [{ type: "E", value: "x", stacktrace: { frames: [{ function: "f", filename, in_app: true }] } }] } }, 0)!;
       expect(ev.place, filename).toBe(`f (${(ev.stack as Frame[])[0]!.file})`);
       expect({ t: "error", seq: 0, ...errorRow(ev)! }, filename).toEqual(ev);
@@ -583,6 +601,8 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
     // a path cut at its limit never ends in a slash, so it reads the same the second time
     const long = frame(`${"d".repeat(59)}/${"e".repeat(59)}/${"f".repeat(30)}.py`).file!;
     expect(long).toBe(`${"d".repeat(59)}/${"e".repeat(59)}`);
+    // nor in a slash and the dot that starts a hidden folder's name
+    expect(frame(`${"d".repeat(118)}/.hidden/x.py`).file).toBe("d".repeat(118));
     for (const [sent, kept] of cases) {
       expect(frame(sent).file, sent).toBe(kept);
       // and once more, as the dashboard applies it
@@ -636,7 +656,7 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
   }, 60_000);
 
   it("scrubbing twice changes nothing, for messages, names and whole events put together from awkward pieces", () => {
-    const bits = ["https://a.example/x?y=1", "api.example.com/v1", "?token=abc&x=1", "marco@example.com", "marco%40example.com", "/Users/marco/x", "C:\\Users\\Marco Rossi\\x", "C:\\\\Users\\\\Marco\\\\n.db", "/mnt/c/Users/m/x", "/var/home/ana", "password='hunter2'", "Authorization: Bearer abc.def", "token=", "api_key: k1", "~", "<url>", "?<query>", "[redacted]", "<email>", "a.b.c/d", "foo@1.2.3", "x:y", "//", "\\", "'", " ", "(", ")", "=", ":", "home", "users", "file:///C:/Users/M/p.js", "data:text/plain,hi", "callback_https://h.example/t", "token=" + "t".repeat(300), "id_token=", JWT, LONG_JWT, "\\Users\\ ", "/home/bob\\x", "c:/d", "e:/g.js", "/a/b", "C:/Users/Marco Rossi/", '"password": "', "accessToken=", "Cookie: ", "chart.js/auto", "react@18.2.0", "/users/42", "/Volumes/Disk", "/mnt/c", "webpack:///", "blob:", "#", "?v=1", "capacitor://localhost/", "//host.example/", "\\\\server\\", "\\/home\\/x", "C:\\Users/", "D:\\home\\", ".js#x", "例え.テスト", "%0A", "%09", "%2F", "@fs/", "./", "x".repeat(70), "/".repeat(9), "\\".repeat(9)];
+    const bits = ["https://a.example/x?y=1", "api.example.com/v1", "?token=abc&x=1", "marco@example.com", "marco%40example.com", "/Users/marco/x", "C:\\Users\\Marco Rossi\\x", "C:\\\\Users\\\\Marco\\\\n.db", "/mnt/c/Users/m/x", "/var/home/ana", "password='hunter2'", "Authorization: Bearer abc.def", "token=", "api_key: k1", "~", "<url>", "?<query>", "[redacted]", "<email>", "a.b.c/d", "foo@1.2.3", "x:y", "//", "\\", "'", " ", "(", ")", "=", ":", "home", "users", "file:///C:/Users/M/p.js", "data:text/plain,hi", "callback_https://h.example/t", "token=" + "t".repeat(300), "id_token=", JWT, LONG_JWT, "\\Users\\ ", "/home/bob\\x", "c:/d", "e:/g.js", "/a/b", "C:/Users/Marco Rossi/", '"password": "', "accessToken=", "Cookie: ", "chart.js/auto", "react@18.2.0", "/users/42", "/Volumes/Disk", "/mnt/c", "webpack:///", "blob:", "#", "?v=1", "capacitor://localhost/", "//host.example/", "\\\\server\\", "\\/home\\/x", "C:\\Users/", "D:\\home\\", ".js#x", "例え.テスト", "%0A", "%09", "%2F", "@fs/", "file://D:/", "file:///C|/", "https:///", "webpack:///./", "webpack://app/", "//home/", "/.", "C|/", "ng://", "x".repeat(117), "./", "x".repeat(70), "/".repeat(9), "\\".repeat(9)];
     let seed = 7;
     const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     const pick = () => bits[Math.floor(rnd() * bits.length)]!;

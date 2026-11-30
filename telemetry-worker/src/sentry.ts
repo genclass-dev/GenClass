@@ -356,6 +356,9 @@ const partsOf = (s: string): string[] =>
     .map((p) => p.trim())
     .filter((p) => p && p !== ".");
 
+/** The schemes a bundler gives a module's path in a source map: the project's own paths, with no host. */
+const BUNDLER = /^(?:webpack(?:-internal)?|turbopack|rollup|ng)$/;
+
 /** One pass of filePath's rules over a path with no scheme: what is kept of it, as parts. */
 function pathParts(s: string): string[] {
   // a network share (\\server\share\...) is read as a drive is
@@ -384,11 +387,12 @@ function pathParts(s: string): string[] {
 
 /**
  * A frame's file as it is kept, at most 120 characters.
- * - An address (any scheme but file:; a blob: of one and one that starts with // too): its path only, never the host,
- *   the query or the fragment, with the folders that name one thing as `:id`; the last four parts. An inline
+ * - An address (any scheme but file: and a bundler's; a blob: of one and a //host/ one too): its path only, never the
+ *   host, the query or the fragment, with the folders that name one thing as `:id`; the last four parts. An inline
  *   script's "file" is the page's own address, which can hold anything (a reset link's token): of an address that
- *   does not end in a file's name, only "(page)" is kept. A path that names a drive (webpack:///C:/Users/<name>/...)
- *   and a dev server's path to a file outside the project (Vite's /@fs/...) are read as the paths below.
+ *   does not end in a file's name, only "(page)" is kept. A path that names a drive, a bundler's path
+ *   (webpack:///./src/store/index) and a dev server's path to a file outside the project (Vite's /@fs/...) are
+ *   read as the paths below.
  * - An absolute path (a file: URL too): `~` for the home directory it is under (/Users/<name>, /home/<name>,
  *   C:\Users\<name>, also under a mount or on a network share); else without its drive or share and the folder
  *   under it (D:\Marco\app → app), or without its volume's or mount's name (/Volumes/<name>/app → app); a path on the
@@ -401,25 +405,37 @@ function filePath(v: unknown): string | undefined {
   let s = line(v);
   if (!s) return undefined;
   s = s.replace(/^(?:blob:){1,8}(?=[a-z][a-z0-9+.-]{0,30}:\/\/)/i, "");
-  if (/^\/\/[^\\/]/.test(s)) s = `https:${s}`;
+  // an address with no scheme (//cdn.example.com/app.js); a path that merely starts with two slashes is a path
+  if (/^\/\/(?:localhost|[^\\/\s]{1,253}\.[^\\/\s.]{1,63})(?::\d{1,5})?\//i.test(s)) s = `https:${s}`;
   const scheme = /^([a-z][a-z0-9+.-]{0,30}):\/\//i.exec(s);
   if (scheme) {
-    // without the scheme, the host (with a port or a user in it), the query and the fragment
-    s = s.slice(scheme[0].length).replace(/^[^\\/?#]*/, "").replace(/[?#].*$/, "");
+    const name = scheme[1]!.toLowerCase();
+    s = s.slice(scheme[0].length);
+    if (name === "file") {
+      // file://D:/x and file:///C|/x name a drive where a host would stand: that drive's path; else without the host
+      s = /^\/{0,2}[a-z][:|][\\/]/i.test(s) ? s.replace(/^\/{0,2}([a-z])[:|]/i, "/$1:") : s.replace(/^[^\\/?#]*/, "");
+    } else {
+      // without the host (with a port or a user in it); the schemes a browser reads take any slashes before it
+      if (/^(?:https?|wss?|ftp)$/.test(name)) s = s.replace(/^[\\/]+/, "");
+      s = s.replace(/^[^\\/?#]*/, "");
+    }
+    s = s.replace(/[?#].*$/, "");
     try {
       // percent-encoding read as text; what that brings in (a line break, a tab) is made a space again
       s = line(decodeURI(s)) ?? "";
     } catch {
       // not valid percent-encoding: the path as it is
     }
-    const name = scheme[1]!.toLowerCase();
     if ((name === "http" || name === "https") && s.startsWith("/@fs/")) s = s.slice(4);
-    else if (name !== "file") {
+    else if (BUNDLER.test(name)) {
+      // a bundler's path is the project's own (webpack:///./src/store/index), unless it is a file's whole path
+      if (pathParts(s)[0] !== "~" && !/^\/[a-z]:[\\/]/i.test(s)) s = s.replace(/^[\\/]+/, "");
+    } else if (name !== "file") {
       const parts = partsOf(s);
       const last = parts.length - 1;
       if (last < 0 || !/\.[a-z0-9]{1,8}$/i.test(parts[last]!)) return "(page)";
       const kept = parts.map((p, i) => (ID_PART.test(p) || (i < last && p.length >= 8 && /\d/.test(p)) ? ":id" : p));
-      // a path that names a drive is that file's own path; any other is the site's or the project's
+      // a path that names a drive is that file's own path; any other is the site's
       s = /^[a-z]:$/i.test(kept[0]!) ? `/${kept.join("/")}` : kept.slice(-4).join("/");
     }
   }
@@ -429,7 +445,7 @@ function filePath(v: unknown): string | undefined {
     if (next === s) break;
     s = next;
   }
-  return cut(s, 120).replace(/\/+$/, "") || undefined;
+  return cut(s, 120).replace(/(?:\/\.?)+$/, "") || undefined;
 }
 
 /** Frames as they are kept, the caller first and the one that raised last (Sentry's order): the last ERROR_FRAMES. */

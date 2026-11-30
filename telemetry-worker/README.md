@@ -1389,12 +1389,14 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
     and the folder under it (`D:\Marco\app` is kept as `app`), or without its volume's or mount's name
     (`/Volumes/<name>`, `/mnt/<name>`, `/media/<user>/<name>`; the folder under that is kept); a path on the
     system's own disk (`/app/routes/index.js`, what Node sends) as it is, so two files with one name stay two
-    places. A query is cut from any path, and a fragment after a file's ending. An address (any scheme but `file:`,
-    a `blob:` of one, and one that starts with `//`) keeps its path only (never the host, the query or the
+    places. A query is cut from any path, and a fragment after a file's ending. An address (any scheme but `file:`
+    and a bundler's; a `blob:` of one, and one with no scheme, `//cdn.example.com/app.js`) keeps its path only (never the host, the query or the
     fragment), with the folders that name one thing as `:id`; a page's own address (an inline script, a web view's
     `capacitor://` page) is kept as `(page)`. An address is taken apart by hand, never by the URL parser, whose time
-    grows with the square of a long host's length. A bundler's path (`webpack:///src/app.js`) is read as the
-    project's own unless it names a drive, and a dev server's path to a file outside the project (Vite's
+    grows with the square of a long host's length. A bundler's path (`webpack:`, `webpack-internal:`, `turbopack:`,
+    `rollup:`, `ng:`; `webpack:///./src/store/index`) is read as the project's own, with no file ending needed,
+    unless it is a file's whole path; a `file:` address may name a drive where its host would stand
+    (`file://D:/...`, `file:///C|/...`); and a dev server's path to a file outside the project (Vite's
     `/@fs/Users/<name>/...`) as that file's path.
   - Each of the three is applied until a pass changes nothing (six passes at most; ordinary text takes one), so
     what the route made reads the same when the dashboard's code checks it again, and the place always names the
