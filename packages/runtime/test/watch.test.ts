@@ -74,6 +74,13 @@ async function started(a: { clock: FakeClock; sent: Sent[] }) {
   expect(a.sent.length).toBeGreaterThan(0);
 }
 const all = (sent: Sent[]) => sent.flatMap((s) => s.events);
+/** Advance until a sent chunk holds an event of `kind` (the chunk is gzipped asynchronously; a loaded machine is late). */
+async function sentKind(a: { clock: FakeClock; sent: Sent[] }, kind: string) {
+  for (let i = 0; i < 40 && !all(a.sent).some((e) => e[0] === kind); i++) {
+    await settle();
+    await a.clock.advance(10_000);
+  }
+}
 const snap = (sent: Sent[]) => all(sent).find((e) => e[0] === "S") as [string, number, Record<string, unknown>, unknown[][], number[]];
 const byTag = (nodes: unknown[][], tag: string) => nodes.filter((n) => n[2] !== 3 && n[3] === tag);
 
@@ -252,8 +259,7 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     row.appendChild(deeper);
     // a change outside it is still recorded
     document.getElementById("shop")!.textContent = "Shop now";
-    await settle();
-    await a.clock.advance(10_000);
+    await sentKind(a, "M");
     const out = JSON.stringify(all(a.sent));
     for (const s of ["Order 1042", "Ada Lovelace", "Ship to Ada", "Grace Hopper"]) expect(out).not.toContain(s);
     expect(out).toContain("Shop now");
@@ -306,7 +312,7 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
       document.getElementById("b")!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 10, clientY: 20 }));
       await a.clock.advance(100);
     }
-    await a.clock.advance(10_000);
+    await sentKind(a, "C");
     const evs = all(a.sent);
     expect(evs.filter((e) => e[0] === "C").map((e) => e.slice(2))).toEqual([
       [10, 20, btn],
@@ -330,7 +336,7 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
       window.dispatchEvent(new PointerEvent("pointermove", { clientX: i * 10, clientY: 5 }));
       await a.clock.advance(10);
     }
-    await a.clock.advance(10_000);
+    await sentKind(a, "I");
     const evs = all(a.sent);
     expect(evs.filter((e) => e[0] === "I").map((e) => e[3])).toEqual([MASK.repeat(4)]);
     const moves = evs.filter((e) => e[0] === "P");
@@ -385,7 +391,7 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     await started(a);
     const sheet = st.sheet as CSSStyleSheet;
     expect(sheet.insertRule(".x{color:blue}", 0)).toBe(0);
-    await a.clock.advance(10_000);
+    await sentKind(a, "Ri");
     const ri = all(a.sent).filter((e) => e[0] === "Ri");
     expect(ri.length).toBe(1);
     expect(String(ri[0]![4])).toContain(".x");
