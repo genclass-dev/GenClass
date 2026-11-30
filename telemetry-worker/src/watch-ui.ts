@@ -789,9 +789,12 @@ function watchClient(): void {
     const said = t.screen.apply(e, quick);
     // a new page of the same visit: still here
     if (e[0] === "S") {
+      // its first copy gives the screen its real size: fit the canvas to it (unless the viewer moved it)
+      const first = t.el.classList.contains("nosnap");
       t.el.classList.remove("nosnap");
       t.state = "on";
       t.last = Date.now();
+      if (first && !t.sample) autoFit();
     }
     if (e[0] === "S" && e[2]) {
       if (e[2].route) setRoute(t, e[2].route);
@@ -908,7 +911,11 @@ function watchClient(): void {
   // the rail's count beside Live Watch: how many are on the site now ("3 live"), empty for none
   function liveCount(n: number): void {
     const c = document.getElementById("c-live");
-    if (c) c.textContent = n > 0 ? n + " live" : "";
+    // the number alone, in the brand colour, so "Live Watch" and its tag still fit the rail
+    if (c) {
+      c.textContent = n > 0 ? String(n) : "";
+      c.title = n > 0 ? n + (n === 1 ? " visitor" : " visitors") + " on the site now" : "";
+    }
   }
   async function refreshLive(): Promise<void> {
     if (sampleMode || locked) return;
