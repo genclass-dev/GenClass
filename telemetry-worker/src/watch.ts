@@ -270,6 +270,27 @@ export interface WatchOptions {
   waitUntil?: (p: Promise<unknown>) => void;
 }
 
+/**
+ * Places where recording a visit needs the visitor's consent first: the EU and the EEA (with France's overseas regions
+ * and Åland, which Cloudflare names on their own), the UK and its Crown dependencies, Switzerland. With Quebec (CA,
+ * region QC) and a request whose place Cloudflare cannot tell (XX, T1 for Tor), nothing of such a visit is recorded or
+ * stored, for every app (the owner, 2026-11-30: "Skip Quebec"). The runtime cannot tell a visitor's province; the
+ * collector sees it on each request.
+ */
+export const CONSENT_COUNTRIES: ReadonlySet<string> = new Set([
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL",
+  "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GF", "GP", "MQ", "RE", "YT", "MF", "AX", "GB", "GG", "JE",
+  "IM", "GI", "CH", "XX", "T1",
+]);
+/** Whether the request comes from a place where GenClass records no visit (CONSENT_COUNTRIES, or Quebec). */
+export function consentRegion(request: Request): boolean {
+  const cf = (request as unknown as { cf?: { country?: unknown; regionCode?: unknown } }).cf;
+  if (!cf) return false; // no Cloudflare data: a test or `wrangler dev` without it
+  const country = typeof cf.country === "string" ? cf.country.toUpperCase() : "XX";
+  if (CONSENT_COUNTRIES.has(country)) return true;
+  return country === "CA" && typeof cf.regionCode === "string" && cf.regionCode.toUpperCase() === "QC";
+}
+
 /** /v1/watch and /v1/watch/ok (and under /api); null for any other path. */
 export async function routeWatch(request: Request, url: URL, path: string, env: Env, opts: WatchOptions = {}): Promise<Response | null> {
   const p = path.replace(/^\/api/, "");
@@ -283,6 +304,8 @@ export async function routeWatch(request: Request, url: URL, path: string, env: 
     const t = url.searchParams.get("t") ?? "";
     const token = TOKEN_RE.test(t) ? await canonicalToken(db, t, now.getTime()).catch(() => null) : null;
     if (!token) return reply(404, { ok: false, rec: false, error: "unknown app" });
+    // a visitor where recording needs consent: never (before the cache, which is per app, not per place)
+    if (consentRegion(request)) return reply(200, { rec: false, live: false, reason: "region" });
     const c = okCache.get(token);
     if (c && c.exp > now.getTime()) return reply(200, c.ok);
     const pw = await planOf(db, env, token, now);
@@ -317,6 +340,8 @@ async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now
   if (!TOKEN_RE.test(t) || !REC_RE.test(rec) || !Number.isInteger(seq) || seq < 0 || seq > MAX_SEQ) return reply(400, { ok: false, error: "t, r and s are required" });
   const token = await canonicalToken(db, t, now.getTime()).catch(() => null);
   if (!token) return reply(404, { ok: false, rec: false, error: "unknown app" });
+  // a visitor where recording needs consent: nothing is read, stored or forwarded, and the runtime stops
+  if (consentRegion(request)) return reply(200, { ok: true, rec: false, reason: "region" });
   const raw = await readCapped(request, MAX_BODY);
   if (raw === null) return reply(413, { ok: false, error: `body over ${MAX_BODY} bytes` });
   const bytes = new Uint8Array(raw);

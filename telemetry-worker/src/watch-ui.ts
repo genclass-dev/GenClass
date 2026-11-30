@@ -1426,7 +1426,7 @@ function watchClient(): void {
       (P.token || "") +
       " (on a script tag: data-watch=\"on\"). It needs @genclass/runtime " +
       runtime +
-      " or later: npm install @genclass/runtime@beta. If the app asks visitors for consent (EU, UK, Quebec), leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
+      " or later: npm install @genclass/runtime@beta. GenClass records no visitor in the EU, the UK, Switzerland or Quebec. If the app asks visitors for consent anywhere else, leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
     );
   }
   function renderSetup(j: any): void {
@@ -1449,7 +1449,7 @@ function watchClient(): void {
     acts.appendChild(copy2);
     box.appendChild(acts);
     box.appendChild(mk("pre", "", code + "\n\n<!-- or on the script tag -->\ndata-watch=\"on\""));
-    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. Visitors in the EU, UK or Quebec: start it after they agree, with runtime.watch.start()."));
+    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. GenClass records no visitor in the EU, the UK, Switzerland or Quebec."));
     body.appendChild(box);
   }
   function renderSampleList(): void {

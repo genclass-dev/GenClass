@@ -67,7 +67,11 @@ async function chunk(e: Env, token: string, o: { rec?: string; s?: number; event
   const r = await handle(req, e, { now });
   return { status: r.status, body: (await r.json()) as any };
 }
-const ok = async (e: Env, token: string) => (await (await handle(new Request(`${ORIGIN}/api/v1/watch/ok?t=${token}`), e, { now })).json()) as any;
+const ok = async (e: Env, token: string, cf?: Record<string, unknown>) => {
+  const req = new Request(`${ORIGIN}/api/v1/watch/ok?t=${token}`);
+  if (cf) Object.defineProperty(req, "cf", { value: cf });
+  return (await (await handle(req, e, { now })).json()) as any;
+};
 
 /** An account's app on Solo Dev (GenClass's grant of the Solo Dev plan, as for a trial). */
 async function proApp(e: Env, sql: ReturnType<typeof d1>) {
@@ -358,3 +362,37 @@ describe("Live Watch: the city on a recording", () => {
     for (const bad of [undefined, null, 5, "", "   ", "<img src=x>", "a\nb", "x".repeat(65), "Toronto; DROP TABLE"]) expect(cityOf(bad)).toBeNull();
   });
 });
+
+describe("Live Watch: no recording where it needs the visitor's consent (the owner, 2026-11-30)", () => {
+  it("Quebec, the EU, the EEA, the UK, Switzerland and an unknown place: the check says no and a chunk is not stored", async () => {
+    const { env: e, sql, r2: b } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    const no = [
+      { country: "CA", regionCode: "QC", city: "Montr\u00e9al" },
+      { country: "FR", city: "Paris" },
+      { country: "DE" },
+      { country: "GB", regionCode: "ENG" },
+      { country: "CH" },
+      { country: "NO" },
+      { country: "XX" },
+      { country: "T1" },
+      { city: "Somewhere" },
+    ];
+    for (const cf of no) {
+      expect(await ok(e, p.token, cf), JSON.stringify(cf)).toEqual({ rec: false, live: false, reason: "region" });
+      const r = await chunk(e, p.token, { cf });
+      expect(r, JSON.stringify(cf)).toEqual({ status: 200, body: { ok: true, rec: false, reason: "region" } });
+    }
+    expect(sql.rows("SELECT * FROM watch_recordings")).toEqual([]);
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toEqual([]);
+    // elsewhere in Canada, and outside those places, a visit is recorded as before
+    expect(await ok(e, p.token, { country: "CA", regionCode: "ON" })).toEqual({ rec: true, live: false });
+    expect((await chunk(e, p.token, { cf: { country: "CA", regionCode: "ON", city: "Toronto" } })).status).toBe(202);
+    expect((await chunk(e, p.token, { rec: REC(2), cf: { country: "US", regionCode: "CA" } })).status).toBe(202);
+    expect(sql.rows("SELECT rec, country, city FROM watch_recordings ORDER BY rec")).toEqual([
+      { rec: REC(1), country: "CA", city: "Toronto" },
+      { rec: REC(2), country: "US", city: null },
+    ]);
+  });
+});
+
