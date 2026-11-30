@@ -132,6 +132,8 @@ describe("Cluks: what the model is given", () => {
     expect(sys).toContain("Only GenClass.");
     expect(sys).toContain("nothing happens until the person clicks Approve");
     expect(m.sent[0].tools.map((t: any) => t.function.name)).toEqual(["create_app", "rename_app", "make_agent_link", "start_move", "set_email_reports", "open_page", "not_about_genclass"]);
+    // tools on /v1/chat/completions need reasoning off (OpenAI's 400 for a reasoning model otherwise, 2026-11-30)
+    expect(m.sent[0].reasoning_effort).toBe("none");
     expect(TOOLS.map((t) => t.function.name).join(" ")).not.toMatch(/delete|plan|billing|checkout|pay|cancel|invite|remove/);
   });
 });
