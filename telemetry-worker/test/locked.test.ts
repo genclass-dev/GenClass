@@ -113,7 +113,8 @@ describe("a locked private link: sign in, add the app to the account, see the pl
     expect(opened.status).toBe(200);
     const app = await opened.text();
     expect(app).toContain('<h2 id="lock-h">This app\'s plan has no dashboard.</h2>');
-    expect(app).toContain('<div class="acts"><a class="btn green" href="/account/billing">See plans</a></div>');
+    // and, since 2026-11-30, the way to move or delete it (the plan page's "Or move it, or delete it")
+    expect(app).toContain(`<div class="acts"><a class="btn green" href="/account/billing">See plans</a> <a class="btn ghost" href="/account/billing?project=${id}#else">Move or delete this app</a></div>`);
     // nothing offers a trial: not the page's words (the frame's CSS and script only name the plan card's data-trial),
     // nor the sidebar's plan card, which the account's glance fills in
     expect(app.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/g, "")).not.toMatch(/trial/i);

@@ -1619,15 +1619,20 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
     await r.close();
   });
 
-  it("the app's status counts them: Critical when they are not fixed live, Needs attention when every one was, Healthy with none", async () => {
+  it("the app's status counts them, never past Needs attention: on 1 in 10 page loads Needs attention, fewer Minor issues, all fixed Minor issues, none Healthy; no dot", async () => {
     let r = await render(checksOnly(10));
-    expect(r.text("#verdictt")).toBe("Critical");
-    expect(r.text("#verdicts")).toBe("10 problems not fixed live");
+    expect(r.text("#verdictt")).toBe("Needs attention");
+    expect(r.text("#verdicts")).toBe("10 measured checks not fixed live, on 10% of page loads");
+    expect(r.doc.querySelector("#verdict i")).toBeNull();
     expect(r.text("#tiles > div:nth-child(1) .v")).toBe("10");
     expect(r.text("#tiles > div:nth-child(2) .v")).toBe("1");
     await r.close();
+    r = await render(checksOnly(5));
+    expect(r.text("#verdictt")).toBe("Minor issues");
+    expect(r.doc.getElementById("verdict")!.classList.contains("minor")).toBe(true);
+    await r.close();
     r = await render(checksOnly(10, 10));
-    expect(r.text("#verdictt")).toBe("Needs attention");
+    expect(r.text("#verdictt")).toBe("Minor issues");
     expect(r.text("#verdicts")).toBe("All fixed live, not yet in the code");
     expect(r.text("#tiles > div:nth-child(3) .k")).toBe("Stopped by GenClass");
     expect(r.text("#tiles > div:nth-child(3) .v")).toBe("10");
@@ -1635,6 +1640,33 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
     r = await render(checksOnly(0));
     expect(r.text("#verdictt")).toBe("Healthy");
     await r.close();
+  });
+
+  it("the status has degrees, by how often a page load met a problem not fixed live (the owner, 2026-11-30)", async () => {
+    // the model's problems out of 1,000 page loads: under 1 in 200 Minor issues, then Needs attention, Serious, Critical
+    const at = (bugs: number, o: { fixed?: number; errors?: number; sessions?: number } = {}) => {
+      const st = checksOnly(0);
+      st.totals = { ...st.totals, detections: bugs, interventions: o.fixed ?? 0, sessions: o.sessions ?? 1000, errors: o.errors ?? 0 };
+      return st;
+    };
+    const cases: [ReturnType<typeof at>, string, string, string][] = [
+      [at(3), "Minor issues", "minor", "3 problems not fixed live, on under 1% of page loads"],
+      [at(3, { errors: 1 }), "Needs attention", "warn", "3 problems not fixed live, on under 1% of page loads"],
+      [at(10), "Needs attention", "warn", "10 problems not fixed live, on 1% of page loads"],
+      [at(30), "Serious", "bad", "30 problems not fixed live, on 3% of page loads"],
+      [at(150), "Critical", "bad", "150 problems not fixed live, on 15% of page loads"],
+      [at(150, { fixed: 148 }), "Minor issues", "minor", "2 problems not fixed live, on under 1% of page loads"],
+      // without page loads to compare, the count alone
+      [at(50, { sessions: 0 }), "Needs attention", "warn", "50 problems not fixed live"],
+      [at(2000, { sessions: 0 }), "Critical", "bad", "2,000 problems not fixed live"],
+    ];
+    for (const [st, word, cls, sub] of cases) {
+      const r = await render(st);
+      expect(r.text("#verdictt"), sub).toBe(word);
+      expect(r.doc.getElementById("verdict")!.classList.contains(cls), sub).toBe(true);
+      expect(r.text("#verdicts")).toBe(sub);
+      await r.close();
+    }
   });
 
   it("Fix them all names every check with its kind and measures the page again with genclass_scan", async () => {

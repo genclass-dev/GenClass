@@ -858,12 +858,13 @@ table.dt td .bdg{margin-left:8px;vertical-align:middle}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
 .tools #updated{font-size:12px;color:var(--ink3);white-space:nowrap}
 .ov-meta{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px;font-size:13px;color:var(--ink3)}
-/* the app's status under its name: Critical, Needs attention or Healthy, large, in red, amber or green */
-.verdict{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:14px}
-.verdict i{width:16px;height:16px;border-radius:50%;background:currentColor;box-shadow:0 0 0 5px var(--halo);flex:none}
+/* the app's status under its name, in degrees: Healthy (green), Minor issues (ink), Needs attention (amber), Serious and
+   Critical (red); large, no dot (the owner, 2026-11-30) */
+.verdict{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-top:14px}
 .verdict b{font:600 36px/1.1 var(--num);letter-spacing:-.035em}
 .verdict span{font-size:15px;color:var(--ink2)}
 .verdict.ok{color:var(--accent)}
+.verdict.minor{color:var(--ink)}
 .verdict.warn{color:var(--amber)}
 .verdict.bad{color:var(--bad)}
 @media (max-width:560px){.verdict b{font-size:30px}}
@@ -1216,17 +1217,35 @@ const DASH_JS = `
   function stat(label0, value, sub){
     var d = el("div"); d.appendChild(el("div", "k", label0)); d.appendChild(el("div", "v", value)); if (sub) d.appendChild(el("div", "s", sub)); return d;
   }
-  // the app's status: Healthy with no problems in the period; Critical when 100 or more were not fixed live, or
-  // problems not fixed live reached 5% of page loads; otherwise Needs attention
+  // the app's status, in degrees (the owner, 2026-11-30: "there's degrees to these words"): how often a visit met a
+  // problem GenClass did not fix live, per page load. The model's problems set it; errors make it at least Needs
+  // attention; the measured checks (layout and the like, found again on every load) make it Minor issues or Needs
+  // attention, never more. Without page loads to compare, the count alone: 10, 100, 1,000.
+  //   Healthy          nothing in the period
+  //   Minor issues     every problem fixed live; or problems not fixed live on under 1 in 200 page loads; or measured
+  //                    checks on under 1 in 10
+  //   Needs attention  problems on 1 in 200 to 1 in 50; errors; measured checks on 1 in 10 or more
+  //   Serious          problems on 1 in 50 to 1 in 10
+  //   Critical         problems on 1 in 10 page loads or more
   function verdict(S){
-    // the measured checks count as problems too; a check fix still in place counts as fixed live
-    var T0 = S.totals, n = problemsOf(S), open = Math.max(0, n - (T0.interventions || 0) - checkFixed(S)), loads = T0.sessions || 0;
+    var T0 = S.totals, loads = T0.sessions || 0, errs = T0.errors || 0, range = lower(RANGE[S.range]);
     var host = document.getElementById("verdict"); if (!host) return;
-    var errs = T0.errors || 0;
-    var v = !n ? (errs ? ["warn", "Needs attention", plural(errs, "error", "errors") + " " + lower(RANGE[S.range])] : ["ok", "Healthy", "No problems " + lower(RANGE[S.range])])
-      : open >= 100 || (loads && open / loads >= 0.05) ? ["bad", "Critical", plural(open, "problem", "problems") + " not fixed live"]
-      : ["warn", "Needs attention", open ? plural(open, "problem", "problems") + " not fixed live" : "All fixed live, not yet in the code"];
-    host.classList.remove("ok", "warn", "bad"); host.classList.add(v[0]);
+    // a check fix still in place counts as fixed live, like the model's
+    var bugs = Math.max(0, (T0.detections || 0) - (T0.interventions || 0)), chk = Math.max(0, (T0.checks || 0) - checkFixed(S));
+    function pctOf(x){ var p = 100 * x / loads; return p < 1 ? "under 1%" : Math.round(p) + "%"; }
+    function on(x){ return loads ? ", on " + pctOf(x) + " of page loads" : ""; }
+    var v, sub;
+    if (!problemsOf(S) && !errs) v = ["ok", "Healthy", "No problems " + range];
+    else if (bugs) {
+      var rate = loads ? bugs / loads : bugs >= 1000 ? 0.1 : bugs >= 100 ? 0.02 : bugs >= 10 ? 0.005 : 0;
+      sub = plural(bugs, "problem", "problems") + " not fixed live" + on(bugs);
+      v = rate >= 0.1 ? ["bad", "Critical", sub] : rate >= 0.02 ? ["bad", "Serious", sub] : rate >= 0.005 || errs ? ["warn", "Needs attention", sub] : ["minor", "Minor issues", sub];
+    } else if (errs) v = ["warn", "Needs attention", plural(errs, "error", "errors") + " " + range];
+    else if (chk) {
+      sub = plural(chk, "measured check", "measured checks") + " not fixed live" + on(chk);
+      v = (loads ? chk / loads >= 0.1 : chk >= 100) ? ["warn", "Needs attention", sub] : ["minor", "Minor issues", sub];
+    } else v = ["minor", "Minor issues", "All fixed live, not yet in the code"];
+    host.classList.remove("ok", "minor", "warn", "bad"); host.classList.add(v[0]);
     document.getElementById("verdictt").textContent = v[1];
     document.getElementById("verdicts").textContent = v[2];
   }
@@ -3131,7 +3150,7 @@ ${
 <header class="phead" id="top">
   <div class="minw0">
     <h1 id="pname" data-v="overview"></h1>
-    <div class="verdict hidden" id="verdict" data-v="overview" role="status" data-tour="50|At a glance|Your app's health in one line." data-tour-view="top"><i></i><b id="verdictt"></b><span id="verdicts"></span></div>
+    <div class="verdict hidden" id="verdict" data-v="overview" role="status" data-tour="50|At a glance|Your app's health in one line." data-tour-view="top"><b id="verdictt"></b><span id="verdicts"></span></div>
     <h1 id="vtitle" class="hidden"></h1>
     <p id="vdesc" class="hidden"></p>
     <div class="ov-meta" data-v="overview"><span class="live" id="status"><i></i><span id="statust">Loading</span></span><span>Project key <code>${t}</code></span></div>
@@ -3309,7 +3328,7 @@ function lockedDashboardPage(
 <header class="phead" id="top"><div class="minw0"><h1 id="pname">${esc(project.name)}</h1></div></header>
 <section class="blk lock" id="lock" aria-labelledby="lock-h">
   <h2 id="lock-h">This app's plan has no dashboard.</h2>
-  <div class="acts"><a class="btn green" href="/account/billing">See plans</a></div>
+  <div class="acts"><a class="btn green" href="/account/billing">See plans</a>${opts.member || !opts.id ? "" : ` <a class="btn ghost" href="/account/billing?project=${encodeURIComponent(opts.id)}#else">Move or delete this app</a>`}</div>
 </section>
 <section class="blk">
   <div class="blk-h"><h2 id="connect-h">Connect to your project</h2></div>
