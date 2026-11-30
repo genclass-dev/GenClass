@@ -647,7 +647,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     let count = 0;
     for (const n of added) {
       const p = n.parentNode;
-      if (!p || !n.isConnected || !ids.has(p)) continue;
+      // never inside a blocked element: only its box is recorded, whatever is added to it later
+      if (!p || !n.isConnected || !ids.has(p) || (p as Element).hasAttribute?.("data-genclass-block")) continue;
       let inside = false;
       for (let a: Node | null = p; a && a !== doc; a = a.parentNode) if (added.has(a)) inside = true;
       if (inside) continue;

@@ -238,6 +238,27 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     expect(maskTyped("abc", true)).toBe("");
   });
 
+  it("a blocked element stays a box when content is added to it later (a page rendered after it mounted, as an admin page)", async () => {
+    document.body.innerHTML = `<main data-genclass-block id="admin"></main><p id="shop">Shop</p>`;
+    const a = await wrun();
+    await started(a);
+    const admin = document.getElementById("admin")!;
+    const row = document.createElement("section");
+    row.innerHTML = "<h2>Order 1042</h2><p>Ada Lovelace, 12 Main St, Toronto</p>";
+    admin.appendChild(row);
+    admin.appendChild(document.createTextNode("Ship to Ada"));
+    const deeper = document.createElement("p");
+    deeper.textContent = "Grace Hopper";
+    row.appendChild(deeper);
+    // a change outside it is still recorded
+    document.getElementById("shop")!.textContent = "Shop now";
+    await settle();
+    await a.clock.advance(10_000);
+    const out = JSON.stringify(all(a.sent));
+    for (const s of ["Order 1042", "Ada Lovelace", "Ship to Ada", "Grace Hopper"]) expect(out).not.toContain(s);
+    expect(out).toContain("Shop now");
+  });
+
   it("never records the devtools overlay ([data-genclass-ignore])", async () => {
     document.body.innerHTML = `<p>app</p><div data-genclass-ignore><p>overlay</p></div>`;
     const a = await wrun();
