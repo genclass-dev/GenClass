@@ -1375,3 +1375,25 @@ describe("sign-in pages the genclass command opens (the 0.3.7 walk)", () => {
     expect(await text(call(t.env, "GET", "/signup", {}))).toContain("Just trying it?");
   });
 });
+
+describe("a locked app's page: it can still be moved to another account or deleted (src/move.ts; the owner, 2026-11-30)", () => {
+  it("the plan page of an app past Free offers Move and Delete, and both work from there; a covered app's page has neither", async () => {
+    const sent: unknown[] = [];
+    const t = await withApps(["Shop", "Blog"], { EMAIL: { async send(m: unknown) { sent.push(m); return {}; } } });
+    const covered = await text(call(t.env, "GET", `/account/billing?project=${t.apps[0]!.id}`, { cookie: t.cookie }));
+    expect(covered).not.toContain('id="else"');
+    const locked = await text(call(t.env, "GET", `/account/billing?project=${t.apps[1]!.id}`, { cookie: t.cookie }));
+    expect(locked).toContain("is past it");
+    expect(locked).toContain('<h2>Or move it, or delete it</h2>');
+    expect(locked).toContain('id="mvform"');
+    expect(locked).toContain('<button class="btn danger" type="button" id="delproj"><span>Delete Blog</span></button>');
+    // the move and the delete answer for a locked app as for any other
+    const other = await signedIn(t.env, "bea@daybot.ca");
+    const ask = await call(t.env, "POST", `/api/account/projects/${t.apps[1]!.id}/move`, { body: { to: other.account.id }, cookie: t.cookie });
+    expect(ask.status).toBe(201);
+    expect(sent).toHaveLength(1);
+    expect((await call(t.env, "DELETE", `/api/account/projects/${t.apps[1]!.id}`, { body: { confirm: "delete" }, cookie: t.cookie })).status).toBe(204);
+    expect(t.sql.rows("SELECT name FROM projects WHERE account_id = ?", t.account.id)).toEqual([{ name: "Shop" }]);
+    expect(t.sql.rows("SELECT * FROM project_moves")).toEqual([]);
+  });
+});
