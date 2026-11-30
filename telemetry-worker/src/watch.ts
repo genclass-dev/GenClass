@@ -384,12 +384,16 @@ async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now
       if (!has) return reply(200, { ok: true, rec: false, reason: "limit" });
     }
     okCache.delete(token);
-  } else if (seq % SUMMARY_EVERY === 0 || sum.ended) {
+  } else if (seq % SUMMARY_EVERY === 0 || sum.ended || events.some((e) => e[0] === "S")) {
+    // a chunk with a new copy of the page is the visit's next page: the recording runs again, though the last page's
+    // leaving said it ended (pagehide cannot tell the next page from closing the tab; Live Watch dropped every visitor
+    // who changed pages, 2026-11-30)
+    const page = events.some((e) => e[0] === "S") && !sum.ended;
     const r = await db
       .prepare(
-        "UPDATE watch_recordings SET last_at = ?, dur_ms = MAX(dur_ms, ?), pages = MAX(pages, ?), clicks = MAX(clicks, ?), flags = MAX(flags, ?), chunks = MAX(chunks, ?), ended = MAX(ended, ?), w = ?, h = ? WHERE token = ? AND rec = ?",
+        `UPDATE watch_recordings SET last_at = ?, dur_ms = MAX(dur_ms, ?), pages = MAX(pages, ?), clicks = MAX(clicks, ?), flags = MAX(flags, ?), chunks = MAX(chunks, ?), ended = ${page ? "0" : "MAX(ended, ?)"}, w = ?, h = ? WHERE token = ? AND rec = ?`,
       )
-      .bind(at, sum.dur, sum.pages, sum.clicks, sum.flags, seq + 1, sum.ended, sum.w, sum.h, token, rec)
+      .bind(...[at, sum.dur, sum.pages, sum.clicks, sum.flags, seq + 1, ...(page ? [] : [sum.ended]), sum.w, sum.h, token, rec])
       .run();
     if (!changesOf(r)) return reply(200, { ok: true, rec: false, reason: "unknown recording" });
   }

@@ -124,6 +124,11 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     const row = await e.DB!.prepare("SELECT dur_ms, pages, clicks, flags, chunks, ended FROM watch_recordings WHERE token = ?").bind(p.token).first<any>();
     expect(row).toEqual({ dur_ms: 65000, pages: 3, clicks: 12, flags: 2, chunks: SUMMARY_EVERY + 2, ended: 1 });
     expect((await chunk(e, p.token, { rec: REC(9), s: SUMMARY_EVERY })).body).toMatchObject({ rec: false });
+    // the visit's next page (a chunk with a new copy of the page): the recording runs again, so Live Watch keeps it
+    const copy = [["S", 66000, { w: 1280, h: 800, url: "https://shop.example/cart", route: "/cart" }, [[1, 0, 1, "html", {}]], [0, 0]]];
+    await chunk(e, p.token, { s: SUMMARY_EVERY + 2, events: copy, q: { d: "66000", n: "4" } });
+    const next = await e.DB!.prepare("SELECT pages, ended, chunks FROM watch_recordings WHERE token = ?").bind(p.token).first<any>();
+    expect(next).toEqual({ pages: 4, ended: 0, chunks: SUMMARY_EVERY + 3 });
   });
 
   it("refuses what is not a chunk: an unknown app, bad ids, a body that is not an array of events, a wrong content type", async () => {
