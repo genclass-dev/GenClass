@@ -98,6 +98,23 @@ describe("Free's 5,000 problems a month (plans.json limits.problems_per_month; s
     expect(paid.locked?.limit).toBeUndefined();
   });
 
+  it("an app's Sentry SDK errors count toward the 5,000 too, and past it their list keeps the kinds seen before", async () => {
+    const t = setup();
+    const a = await signedIn(t.env);
+    const app = await createApp(t.env, a.cookie, "Worker");
+    seed(t.sql, app.token, "2026-10-08", [["errors", "", 4000], ["error_type", "TypeError", 4000], ["error_issue", "TypeError\tload (app.js)", 4000]]);
+    seed(t.sql, app.token, "2026-10-12", [["errors", "", 2000], ["error_type", "KeyError", 1500], ["error_issue", "KeyError\tsave (db.py)", 1500], ["error_type", "TypeError", 500], ["error_issue", "TypeError\tload (app.js)", 500]]);
+    const err = t.sql.db.prepare("INSERT INTO errors (token, type, place, message, level, first_seen, last_seen) VALUES (?, ?, ?, ?, 'error', ?, ?)");
+    err.run(app.token, "TypeError", "load (app.js)", "x is undefined", "2026-10-08T09:00:00.000Z", "2026-10-12T11:00:00.000Z");
+    err.run(app.token, "KeyError", "save (db.py)", "'id'", "2026-10-12T10:00:00.000Z", "2026-10-12T11:30:00.000Z");
+    expect(await problemUsage(t.env.DB!, app.token, FREE, now())).toMatchObject({ used: 6000, from: "2026-10-12", shown: 4000 });
+    const s = await json(call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=7d`, { cookie: a.cookie }));
+    expect(s.totals.errors).toBe(6000);
+    expect(s.errors.map((e: any) => [e.type, e.count])).toEqual([["TypeError", 4000]]);
+    expect(s.breakdowns.error_issue).toEqual([{ key: "TypeError\tload (app.js)", count: 4000 }]);
+    expect(s.locked.limit).toMatchObject({ used: 6000, held: 2000 });
+  });
+
   it("under 5,000 nothing changes: every list in full and no lock", async () => {
     const t = setup();
     const a = await signedIn(t.env);

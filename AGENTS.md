@@ -30,7 +30,7 @@ Default mode is `observe` (report only); `guard` is opt-in; `heal` is experiment
 | `bench/stall/` | `request-stalled` on the demos (`run.ts`, local, headless Chromium): false reports on clean and chaos trials, recall on planted 60 s hangs; numbers in RESULTS.md section 23 |
 | `bench/late-load/` | the lite install's cost (`run.mjs`, train VM, headless Chromium; README "Lite install"): the Angular starter built without GenClass, with the first-line import and with the late loader (a dynamic import, or the script tag), each visited at 4× CPU throttling: load metrics, long tasks, script time, download and what the runtime saw; numbers in RESULTS.md section 28 |
 | `compat/`, `templates/` | framework compatibility matrix (`RESULTS.md`) and starter templates (react-vite, nextjs, vue-vite, sveltekit, astro, nuxt, react-router, angular; `compat/templates-check.mjs` builds and boots them in Chromium against the packed runtime, module and integration); evaluation only |
-| `telemetry-worker/` | the diagnostics collector with the dashboards, accounts, plans (`billing/plans.json`: Free, Team per project, Enterprise; `src/plans.ts`) and teams (`src/team.ts`) (Cloudflare Worker), and the GitHub App, genclass-dev[bot], in `src/github/` (webhook, reviews of pull requests from the race files their test runs upload, `@genclass` commands, the link between a repository and an app; off until its secrets are set; `github-app.manifest.json` is the app's permissions and events; tests `test/github*.test.ts` against a fake GitHub; `docs/github-app/`; rule 10). genclass.dev itself (the site, its admin and the pitch deck) and the page check (`scan-worker/`) live in the private repo genclass-dev/genclass-site, which has this repo as its `lib/` submodule |
+| `telemetry-worker/` | the diagnostics collector with the dashboards, accounts, plans (`billing/plans.json`: Free, Team per project, Enterprise; `src/plans.ts`) and teams (`src/team.ts`) (Cloudflare Worker), and the GitHub App, genclass-dev[bot], in `src/github/` (webhook, reviews of pull requests from the race files their test runs upload, `@genclass` commands, the link between a repository and an app; off until its secrets are set; `github-app.manifest.json` is the app's permissions and events; tests `test/github*.test.ts` against a fake GitHub; `docs/github-app/`; rule 10), and the errors of apps with no web page, which their Sentry SDK sends when its DSN names the app's project key (`src/sentry.ts`, `POST /api/<number>/envelope/`, migration 0026, the dashboard's Errors; rule 14). genclass.dev itself (the site, its admin and the pitch deck) and the page check (`scan-worker/`) live in the private repo genclass-dev/genclass-site, which has this repo as its `lib/` submodule |
 | `research/` | earlier Jev research: extension, `jev_local` (Python encoder the training scripts import), benchmarks |
 | `docs/adoption/` | listing drafts for directories and registries (`listings/mcp.md`): steps, fields and entries, nothing submitted |
 | `docs/github-app/` | the GitHub App: `README.md` (users: setup, what the lines mean, commands, settings, what it reads and keeps), `SETUP.md` (the owner: registering it with `scripts/github-app-setup.mjs`, secrets, the migration, first run), `DESIGN.md` (why it is built this way, threats, what is not built), `workflows/` (two files users copy); the Marketplace listing draft is `docs/adoption/listings/github-marketplace.md` |
@@ -177,6 +177,29 @@ Azure, `git push`, `npm publish`.
    app key or the key. It goes only to the account's email, with one-click unsubscribe, at most 30 a day, an alert at
    most once a day per app and rule. Sending more, to anyone else, or collecting anything for it needs the owner's OK
    and a change to PRIVACY.md, like rule 8.
+
+14. **An app's errors are what its Sentry SDK sent, cut down before anything is stored**
+   (`telemetry-worker/src/sentry.ts`, migration 0026, PRIVACY.md "Errors from apps with no web page"; owner request,
+   2026-11-29). The runtime needs a web page; an app without one (a desktop app, a server, a script) names its project
+   key in its Sentry SDK's DSN, and nothing arrives unless its developer did that. Only an event with an exception or
+   a message is read. Of it only the type, the message (200 characters), the place, at most 30 frames (function,
+   file, line), the level, whether it was caught, and the names of the platform, SDK, release and environment are
+   kept: never the frames' local variables, source lines or `abs_path`, breadcrumbs, the user, the request, tags,
+   extra data, contexts, the server's name or the modules, and no other item of an envelope. What is kept is text the
+   app wrote, so addresses, query strings, secret-named settings, signed tokens, e-mail addresses and home
+   directories' names are taken out of it on a best effort (`scrub`, `scrubName`, `filePath`; say "best effort", never "never", about what a
+   pattern finds), and the work per event is bounded whatever the SDK sent (2,000 characters of a string, limits on
+   every pattern's repeats, a run of slashes included, one start in a run of the characters a pattern reads, and no URL parser on a
+   frame's address: a
+   pattern that can go back and forth over its input must not be added, and a new one goes through the test that
+   times whole envelopes of the worst strings found). They are kept in
+   D1 only (never R2, so never the export, forwarding or the model's evaluation), for the app whose key it is; a key
+   that is no app's keeps nothing, and only this route's batches are read for errors, never one posted to
+   `/v1/events`. A kind of error is deleted 90 days after it was last seen, and the counters keyed
+   by its type and place 90 days after their day, on every plan (a plan's longer history keeps the plain count only). They are a fact the app
+   reported: never a detection, never counted as a problem, and their list comes with the `problems` entitlement like
+   every problem list. Keeping more of an event, reading another kind of item, keeping errors longer or writing them
+   anywhere else needs the owner's OK and a change to PRIVACY.md, like rule 8.
 
 ## Conventions and definition of done
 

@@ -5,7 +5,8 @@
 // changing anything, which is what observe always is. Paying for the project lifts it at once.
 //
 // And the problems it found this month against limits.problems_per_month (Free: 5,000, the owner's call of
-// 2026-11-30): past it the dashboard, the command line and the email list the month's problems up to the day that
+// 2026-11-30, "free shows 5000 errors only"; the model's detections, the measured checks' findings and the errors an
+// app's Sentry SDK sent): past it the dashboard, the command line and the email list the month's problems up to the day that
 // took it past (src/dashboard.ts holdProblems); the rest are counted in the totals, and a plan without the limit lists
 // them. Ingest is never told anything about it: every batch is stored and counted the same.
 //
@@ -87,7 +88,7 @@ export async function observeOnly(db: D1Like, env: Env, token: string, now: Date
 }
 
 export interface ProblemUsage {
-  /** Problems found this month: the model's detections and the measured checks' findings (the dashboard's "Problems found"). */
+  /** Problems found this month: the model's detections, the measured checks' findings and the errors its Sentry SDK sent. */
   used: number;
   /** The plan's monthly limit; null: none. */
   limit: number | null;
@@ -104,7 +105,7 @@ export async function problemUsage(db: D1Like, token: string, plan: Plan, now: D
   const limit = plan.limits.problems_per_month ?? null;
   const m = monthOf(now);
   const r = await db
-    .prepare("SELECT day, SUM(count) AS n FROM daily WHERE token = ? AND day >= ? AND key = '' AND metric IN ('detections', 'checks') GROUP BY day ORDER BY day")
+    .prepare("SELECT day, SUM(count) AS n FROM daily WHERE token = ? AND day >= ? AND key = '' AND metric IN ('detections', 'checks', 'errors') GROUP BY day ORDER BY day")
     .bind(token, m.from)
     .all<{ day: string; n: number }>();
   let used = 0;

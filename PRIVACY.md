@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-11-13._
+_Last updated: 2026-11-29._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -95,6 +95,37 @@ type, if any. We keep one record per token: the token, that name, when it was cr
 when data first and last arrived, a one-way hash of the dashboard link's secret, and the account it belongs to, if
 any. These records are kept until the owner
 asks us to delete them (contact below, with the token); the dashboard data itself is deleted after 90 days.
+
+## Errors from apps with no web page
+
+An app with no web page (a desktop app, a server, a script) cannot run the GenClass runtime. Its developer can
+instead point the Sentry SDK in that app at GenClass, by giving it an address that holds the app's GenClass token.
+Nothing is sent this way unless the developer set that up. The SDK is Sentry's software, not ours, and it decides
+what it sends. Of what arrives, we keep only this:
+
+- **For each error or logged message:** its type (for example `ValueError`), its message (at most 200 characters),
+  the function and file where it happened, up to 30 lines of its stack (function, file and line number), its level,
+  whether the app caught it, and the names of the platform, the SDK, and the app's release and environment.
+- **What we take out of that text, where we recognise it:** web addresses, the part of an address after a `?`, what a
+  setting with a name like "token" or "password" is set to, signed sign-in tokens, e-mail addresses, and the user
+  name in a home folder's path. Of a file we keep its last few folders, without the home folder's, the drive's or
+  the volume's name. This is a best effort, not a guarantee: the rest of a message is kept as the app wrote it, so it
+  can still hold a name or another value the app put into it.
+- **We do not keep**, even when the SDK sends them: the values of the app's variables, lines of its source code, the
+  stack's full file paths, the trail of earlier actions ("breadcrumbs"), anything about the person using the app
+  (IDs, e-mail, IP address), request data (addresses, headers, cookies, bodies), tags and extra data, the computer's
+  name, device and system details, the list of installed packages, performance traces, recordings, attachments and
+  screenshots. These are dropped before anything is stored.
+
+We keep one record per kind of error (its type and place) with the latest message and stack, and counts per day. We
+show them only on that app's dashboard. We delete a record 90 days after that kind of error was last seen, and a
+day's counts per type and place 90 days after that day, on every plan; only the number of errors a day, with no text,
+is kept as long as the plan's history. We delete all of an app's records when the app or its account is deleted (an
+error that arrives in the minutes after that is deleted, with its counts, within a day). We do not use them to train or evaluate the model, and we do not send them to anyone
+else. We do not store the address the error was sent from.
+
+To stop: remove the address from the app's Sentry setup. A developer who sets this up is responsible for telling the
+app's users, as with any error reporting.
 
 ## Accounts on genclass.dev
 
@@ -313,7 +344,8 @@ once a day at most.
 ## Where it goes and how long we keep it
 
 Data is sent to our collector on Cloudflare and stored in Cloudflare R2. It is deleted automatically after
-**90 days**; dashboard data is deleted after 90 days too (visit records 90 days after the visit started). Only GenClass maintainers can access the stored data, and
+**90 days**; dashboard data is deleted after 90 days too (visit records 90 days after the visit started; an app's
+errors, which are kept with the dashboard data only, 90 days after that kind of error was last seen). Only GenClass maintainers can access the stored data, and
 the owner of a website's dashboard link can see that website's dashboard. Cloudflare processes it on our behalf. What
 the GitHub App stores is kept in the same Cloudflare account, for the times given in its section above.
 

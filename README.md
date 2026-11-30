@@ -324,7 +324,11 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
   situations inside the page, decides on the user's device and reports what it saw. It does not replace an error
   tracker: from `0.3.0` its reports can go to your own logging through `sinks` ([SINKS.md](docs/runtime/SINKS.md)),
   and for apps in a genclass.dev account on Pro or Enterprise the collector can forward likely detections to
-  Sentry, PostHog, Datadog, Slack or a signed webhook.
+  Sentry, PostHog, Datadog, Slack or a signed webhook. An app with no web page for the runtime to run in (a desktop
+  app, a server, a script) can list its errors on its GenClass dashboard instead: give its Sentry SDK the project's
+  DSN, `https://<project key>@genclass.dev/1`. Only each error's type, message, place and stack frames are kept, and
+  no traces, replays or attachments
+  ([how](telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)).
 - **Product analytics.** Analytics count what users do; GenClass reports what the app got wrong while they did it.
 - **Tests and linters.** These bugs depend on response order and user timing. A test on a fast, ordered network can
   pass while production shows the bug. Use GenClass next to your tests, in development (the console) and in

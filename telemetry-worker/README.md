@@ -85,6 +85,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `POST /v1/events` (also `/api/v1/events`) | body `{ schema: "genclass-telemetry/1", sid, sent, runtime, model, token?, events: [{ t, ... }] }`; content-type `application/json` or `text/plain` (sendBeacon / no CORS preflight). 202 `{ ok, accepted }`; 400 bad shape/JSON; 413 over 256 KB; 415 other content type; 503 R2 failure. A missing, malformed (`^gc_[A-Za-z0-9]{22}$`) or unknown `token` never changes the response. |
 | `OPTIONS /v1/events` | CORS preflight (`access-control-allow-origin: *`) |
 | `GET /v1/health` | `{ ok: true, schema }` |
+| `POST /api/<number>/envelope/` (an older SDK: `/api/<number>/store/`) | what a Sentry SDK sends when its DSN names an app's project key, for apps with no web page ([Errors from apps with no web page](#errors-from-apps-with-no-web-page-sentry-sdks)). The key comes from `X-Sentry-Auth` (`sentry_key=`), `?sentry_key=` or the envelope's own `dsn`; the number is not read. Body as the SDK compressed it (`gzip`, `deflate`, `br`), at most 1 MB as sent and 4 MB decoded. 200 `{ id }` (the event's id); 403 for a key that is no app's; 400 not an envelope; 413 too large; 415 an encoding that cannot be read (`zstd`); 429 with `Retry-After: 60` over a limit; 503 without the database. `OPTIONS` answers a browser's preflight |
 | `POST /api/projects` | body `{ name? }` (JSON object or empty; name sanitised, at most 80 chars, default "Untitled app"). 201 `{ token, dashboardUrl, name, created }`, `dashboardUrl` = `https://genclass.dev/dashboard/<32 base62>`. CORS `*`, no credentials. 429 JSON when rate-limited, 400 bad JSON, 413 over 4 KB. |
 | `POST /start` | not signed in: `{ name?, password }` or `{ name?, passkey: { id, credential } }` (JSON, or a form with name and password). Makes the app with its private link locked, sets the link's unlock cookie; 201 JSON `{ url, token, command }` or 303 to `/start/<secret>`. 400 with a sentence when the lock is missing or weak. Signed in: the app goes in the account |
 | `POST /api/start/passkey` | `{ name? }`: WebAuthn registration options for the passkey of a link /start is about to make (same origin only) |
@@ -132,6 +133,7 @@ Unknown top-level fields are dropped. Event objects are stored in R2 as sent (th
 | `hourly` | `token, hour (YYYY-MM-DDTHH), metric, key, count` | same counters per UTC hour, kept 48 h (the 24 h view) |
 | `recent` | `id, token, t, route, fn, trigger, diagnosis, action, ran, confidence, mode, executed, acted, kind` | last 500 detections / acted decisions per token; never situation text |
 | `sessions` | `sid_hash, token, day, counts` | per page load (SHA-256 of token + sid): JSON state of its exact totals (below), kept 2 days after its last batch |
+| `errors` (0026) | `token, type, place, message, level, handled, stack, platform, sdk, release, environment, first_seen, last_seen` PK(token, type, place) | per kind of error an app sent through a Sentry SDK (its type and place): the latest one's message and frames, cut down by `src/sentry.ts`; at most 200 kinds per app, 90 days after a kind was last seen |
 
 Metrics (`daily.metric`/`hourly.metric`; `key` in brackets):
 
@@ -143,6 +145,7 @@ Metrics (`daily.metric`/`hourly.metric`; `key` in brackets):
 | `detect` | `detections`\*, `detect_diagnosis`\*, `detect_trigger`, `detect_route`, `detect_issue` [diagnosis, tab, route], `fn_detect` (route/fn from the decision in the same batch). With `tier: "possible"` (runtime 0.3.0) instead: `possible`\*, `possible_diagnosis`\* (exact from the events; the summary has no per-diagnosis count for the tier), `possible_route`, `possible_issue` [diagnosis, tab, route], `possible_fn` |
 | `action` | `action_outcome`\* [applied/failed/undone], `intervention` [action, applied only] |
 | `veto`, `breaker`, `model-error` | `vetoes`\*, `breaker_trips`\*, `model_error_events` [code] |
+| `error` (from a Sentry SDK, `src/sentry.ts`) | `errors`, `error_type` [type], `error_issue` [type, tab, place]; never part of `detections` |
 | `summary` only | `fail_open` [reason:trigger], `model_errors` [code], `action_limits` [kind], `hidden_skipped` and `model_dropped` (`runtime.model.hiddenSkipped`, `.dropped`), `telemetry_dropped`, `records_sampled_out`, `records_capped` (`telemetry.dropped`, `.decisionsSampledOut`, `.decisionsCapped`); the measured visual checks (runtime 0.3.0-beta.5, docs/runtime/VISUAL.md section 10; never detections): `checks`, `check_kind` [kind], `check_issue` [kind, tab, route] (`counts.checks`, `.checksByRoute`), `check_fix` [applied/undone] (`counts.fixes`), `check_loads` (page loads whose checks ran), `check_tier` [full/light], `check_partial`, `check_ms` (`runtime.visual`) |
 
 \* **Exact totals.** These metrics, and the `summary`-only ones, count each page load once, however its batches arrive.
@@ -194,6 +197,14 @@ additions are `receivedAt` (ISO time) and `country` (Cloudflare's two-letter `re
 The dashboard store holds counters, hostnames, routes, function names, labels and versions, never situation text,
 session ids (only a hash, for 2 days) or the dashboard secret (only its hash). Workers observability/logs are disabled
 in `wrangler.toml`. Tests assert that headers, the city and the situation text never reach the stores.
+
+One part of the dashboard store holds text an app wrote: the errors an app with no web page sends through a Sentry
+SDK ([below](#errors-from-apps-with-no-web-page-sentry-sdks)). Of each, only the type, the message (200
+characters), the place and at most 30 stack frames are kept, in D1 only, with addresses, query strings, secret-named
+settings, e-mail addresses and home directories' names taken out on a best effort. The frames' local variables,
+source lines and `abs_path`, the user, the request, breadcrumbs, tags, extra data, contexts, the server's name and the
+module list are dropped before anything is stored, and `test/sentry.test.ts` asserts that none of them reaches a
+table.
 
 Accounts add only what [Accounts](#accounts) lists: an email (as typed, or as Google returned it) and whether Google
 verified it, a password's PBKDF2 hash string and its wrong-password counter, hashes of the device cookies of browsers
@@ -639,8 +650,8 @@ the free features"; one thing stays free, finding, seeing and fixing the problem
   (2026-11-29, the owner: "unlimited bugs detection per month for free users, but the fixing is capped at 50 fixes a
   month") Free has the `problems` entitlement and nothing is stripped; the rest of this item is what a plan without it
   gets. Since 2026-11-30 (the owner: "make it so free shows 5000 errors only") Free's lists show up to 5,000 problems
-  a month per app (`limits.problems_per_month`: detections and measured check findings in a UTC month, from the
-  daily counters). Past it, `src/usage.ts` limitProblems sends the stats through `src/dashboard.ts` holdProblems: the
+  a month per app (`limits.problems_per_month`: detections, measured check findings and Sentry SDK errors in a UTC
+  month, from the daily counters). Past it, `src/usage.ts` limitProblems sends the stats through `src/dashboard.ts` holdProblems: the
   problem breakdowns count only the days before the one that took the month past, that day's and later kind bars keep
   their height with one kind, the latest events from that day are left out, and `locked.limit` `{ limit, used, held,
   from, resets, plan, upgrade_url, trial_days, price }` drives the dashboard's banner, the `genclass dashboard` box and
@@ -1340,6 +1351,133 @@ CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 e
 A worker keeps a key's answer in memory for up to 5 minutes (30 seconds for an unknown key), so a new extra key counts
 within 30 seconds.
 
+## Errors from apps with no web page (Sentry SDKs)
+
+`@genclass/runtime` runs inside a web page. A desktop app (PySide, Electron's main process, Swift), a server, a
+script or a mobile app has none, so there is nothing for it to attach to. Such an app sends its errors through the
+Sentry SDK for its language, with a DSN that names the app's GenClass project key. Nothing else changes in the app:
+
+```python
+import sentry_sdk
+
+sentry_sdk.init(dsn="https://gc_YourProjectKey0123456789@genclass.dev/1")
+```
+
+The DSN is on the app's dashboard, under Project Settings, API keys. The key (`gc_` + 22 characters) stands where
+Sentry's public key does; the number at the end is not read (SDKs refuse a DSN without one). An app that already
+uses Sentry changes this one line.
+
+What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryIngest`):
+
+- **Read:** `event` items that carry an exception or a message: an error nothing caught (on the main thread or in
+  another one), `capture_exception`, `capture_message`, and a logged error where the SDK sends it as an event
+  (sentry-python 3 does that only with `LoggingIntegration(event_level=logging.ERROR)`; version 2 did by default).
+  Everything else in an envelope is skipped without being parsed: transactions and spans, sessions, replays,
+  profiles, attachments, logs (sentry-python 3's `log` items too), check-ins, client reports. The SDK still gets
+  its 200.
+- **Kept, per error:** the exception's type (the last of a chain of causes), its message (200 characters), the place
+  (the app's own innermost frame, `function (file)`; for a message, its text before values were filled in), at most
+  30 frames (function, file, line, whether the SDK marked it as the app's own), the level, whether it was caught, and
+  the names of the platform, SDK, release and environment.
+- **Never kept, whatever the SDK sent:** `vars` (local variables), `context_line` / `pre_context` / `post_context`
+  (source lines), `abs_path`, `breadcrumbs`, `user`, `request`, `tags`, `extra`, `contexts`, `server_name`, `modules`.
+- **Scrubbed, on a best effort:** what is kept is text the app wrote, so the forms that most often hold something
+  private are taken out of it.
+  - A message (`scrub`): an address with a scheme, or a host with a path, becomes `<url>`; a query string
+    `?<query>`; what a secret-named setting is set to `[redacted]`, whole, whatever its length (`token=`,
+    `api_key:`, `Authorization: Bearer`, `accessToken=`, `AWS_SECRET_ACCESS_KEY=`, `"password": "..."`, `Cookie:`);
+    a signed token (a JWT) with no name in front of it `[redacted]`, whole; an e-mail address (also with `%40`)
+    `<email>`; the path up to the name in a home directory `~`: `/Users/<name>` and `/home/<name>` at a path's root
+    or under a mount (`/mnt/c`, `/Volumes/<name>`, `/var`, `/usr`, `/export`, `/data`), written as these are (also
+    with the slashes escaped as JSON may write them, `\/home\/<name>`), and `C:\Users\<name>` or `D:\home\<name>`
+    in any case, with single or doubled backslashes, forward or mixed slashes, or on a network share
+    (`\\server\Users\<name>`). A route such as `/users/123` and a folder such as `/app/users/` are not home
+    directories and stay.
+  - A name (`scrubName`: the type, a function, the release, the environment, the platform, the SDK): addresses and
+    home directories only, so a version such as `app@2.1.0.dev1` stays what it is.
+  - A frame's file (`filePath`): a relative path, which is what an SDK normally sends, keeps its last six parts. An
+    absolute one keeps its last four: with `~` for its home directory; else without its drive or network share
+    and the folder under it (`D:\Marco\app` is kept as `app`), or without its volume's or mount's name
+    (`/Volumes/<name>`, `/mnt/<name>`, `/media/<user>/<name>`; the folder under that is kept); a path on the
+    system's own disk (`/app/routes/index.js`, what Node sends) as it is, so two files with one name stay two
+    places. A query is cut from any path, and a fragment after a file's ending. An address (any scheme but `file:`
+    and a bundler's; a `blob:` of one, and one with no scheme, `//cdn.example.com/app.js`) keeps its path only (never the host, the query or the
+    fragment), with the folders that name one thing as `:id`; a page's own address (an inline script, a web view's
+    `capacitor://` page) is kept as `(page)`. An address is taken apart by hand, never by the URL parser, whose time
+    grows with the square of a long host's length. A bundler's path (`webpack:`, `webpack-internal:`, `turbopack:`,
+    `rollup:`, `ng:`; `webpack:///./src/store/index`) is read as the project's own, with no file ending needed,
+    unless it is a file's whole path; a `file:` address may name a drive where its host would stand
+    (`file://D:/...`, `file:///C|/...`); and a dev server's path to a file outside the project (Vite's
+    `/@fs/Users/<name>/...`) as that file's path.
+  - Each of the three is applied until a pass changes nothing (six passes at most; ordinary text takes one), so
+    what the route made reads the same when the dashboard's code checks it again, and the place always names the
+    file as the stack does.
+  - No pattern finds everything, and some take out more than they should. Known misses: a secret with a comma, a
+    semicolon or an ampersand in it keeps what follows that character; a home directory written in another case
+    than its system's (`/users/marco`), behind a compiler's flag (`-I/Users/marco`), under a mount not listed
+    above (`/nfs/home`, `/cygdrive/c/Users`) or on a share written with forward slashes (`//server/home/<name>`); a
+    name in a folder on the system's own disk (`/data/marco/x.py`) or under a volume (`/Volumes/Ext/Marco/`); a host
+    with a path whose last label is a file's ending. Known overreach: the word after `token:` or
+    `password:` in an ordinary sentence ("Unexpected token: punc"), a route under `/home/`, a name shaped like a
+    host with a path (`com.example.app/...`, a Go package's path), which costs that message a word or the place of a
+    logged message some detail, nothing else. Whoever holds a project key can also write anything into these
+    fields on purpose; nothing kept is shown outside that app's own dashboard.
+- **Bounded work:** an SDK does not cut an exception's text, so the first 2,000 characters of any string are looked
+  at, every pattern's repeats have a limit (a run of slashes too) and a pattern starts once in a run of the
+  characters it reads, an event's JSON is parsed only up to 1 MB (Sentry's own limit; a larger one is passed over:
+  an SDK that sends a very large local variable loses that error, though it gets its 200) and one event at a time,
+  and only header lines are parsed before the key is known to be an app's. Measured on the development Mac (Node
+  25): the slowest string found by three searches over repeated pieces (two of them a reviewer's) takes under 2 ms,
+  and an envelope of 10 events with 30 frames each, every field that string, 80 to 130 ms for the route and the
+  dashboard's code together. Two inputs took 2 s before they were fixed: a run of 2,000 slashes (now 15 ms) and a
+  web address whose host is 2,000 characters that are not ASCII (now 2 ms). `test/sentry.test.ts` times those
+  envelopes.
+- **Where:** D1 only (`dashboard.ts` `aggregate`): the counters `errors`, `error_type` and `error_issue`, and one row
+  per kind of error (its type and place) in `errors` with the latest one's message and frames. Nothing is written to
+  R2, so errors are not in the export, are never forwarded, and are never read for the model's evaluation. Only this
+  route's batches are read for errors: an `error` event in a batch posted to `/v1/events` is passed over like any
+  event the dashboard does not know (that batch goes to R2 as sent, as every batch does).
+- **Whose:** the app whose project key the DSN names (an [extra key](#extra-keys-two-apps-merged-into-one) counts as
+  its app's). A key that is no app's gets 403 and nothing is kept. A database that fails during that lookup, for
+  the app's own key or an extra one, gets 503 with `Retry-After`, never 403, and the failure is not remembered.
+- **Twice:** an envelope sent again is counted once (the event's id is the batch's page-load id). Two copies handled
+  at the same moment can both be counted, as with any batch's plain counters.
+- **Limits:** 1 MB as sent, 4 MB decoded (checked while decoding), 100 items and 10 events an envelope; `LIMIT` per
+  client address, then `SESSION_LIMIT` (30 per 60 s) per app and address, keyed by a hash. Over either: 429 with
+  `Retry-After: 60`, which an SDK obeys, so an app stuck in an error loop stops sending for a minute at a time.
+  Envelopes that are skipped (transactions, sessions) count toward the address's ceiling too: an app that sends more
+  than 20 a second from one address is told to back off, errors included, so keep tracing off or sampled.
+- **How long:** a kind of error 90 days after it was last seen, on every plan, and with its app or account. The
+  counters keyed by its text (`error_type`, `error_issue`) are deleted 90 days after their day on every plan too:
+  a plan's longer history keeps only the plain count of errors a day, which holds no text. A key stays known to
+  other isolates for up to 5 minutes after its app is deleted; what arrives then, counters included, is deleted by
+  the next daily sweep (the state that tells a resend apart holds the event's hashed id and no text). An app keeps its latest 200 kinds, and a project key
+  is public, so someone who has it can push real ones out with made-up ones (as with the latest detections).
+- **Compression:** `gzip`, `deflate` and `br` are decoded with `DecompressionStream` (sentry-python sends Brotli when
+  that package is installed, gzip otherwise; workerd 1.20261127.1 decodes both). `zstd` is refused with 415.
+
+The dashboard lists them under Errors, on the overview and in Problems: one card per kind with how many in the
+period, the latest message, the place and the stack. They are a fact the app reported, never a model finding, so they
+are never counted as problems or detections. Like every list of problems, the cards come with the `problems`
+entitlement (Pro); Free sees how many there were. `GET /api/projects/<secret>` and the account's stats carry them as
+`errors` (the kinds seen in the period, the latest first, at most 50) and `totals.errors`.
+
+Not there: grouping by anything but type and place, more than the latest message and stack per kind, alerts,
+source maps and native symbols (a minified or native stack is listed as sent), the `genclass` command's views and the
+email reports.
+
+Checked with the SDK itself on 2026-11-29: `sentry-sdk` 3.0.1 on Python 3.12, with only its DSN pointed at this
+worker under `wrangler dev` (workerd 1.20261127.1). Its eight uploads (gzip, the SDK's choice without the `brotli`
+package) were all answered 200 and the seven events in them listed: an error nothing caught on the main thread and
+one in a worker thread, `capture_exception`, `capture_message`, and, with the logging integration's `event_level`
+set, two `logger.error` lines as one kind and a `logger.exception`; the eighth upload, a `log` item, was skipped.
+The SDK had attached local variables, source lines, absolute paths, the machine's name, `sys.argv` and the module
+list; none of them was in the local database afterwards, nor any object in R2. Not run: the SDK with the `brotli`
+package installed (Brotli bodies were checked with Node's encoder), an SDK for another language, and a Qt event loop.
+An independent review before the merge found the first version's patterns slow on long text and its scrubbing
+missing common forms (Windows paths as Python quotes them, home directories off the root, hosts without a scheme);
+`test/sentry.test.ts` now holds each of those cases, a time bound, and the check that scrubbing twice changes nothing.
+
 ## Reports by email
 
 A GenClass report about an account's apps goes to the account's email on the schedule it chooses, and an alert goes
@@ -1496,6 +1634,7 @@ T=gc_XXXXXXXXXXXXXXXXXXXXXX
 npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "
   DELETE FROM daily WHERE token = '$T'; DELETE FROM hourly WHERE token = '$T';
   DELETE FROM recent WHERE token = '$T'; DELETE FROM sessions WHERE token = '$T';
+  DELETE FROM errors WHERE token = '$T';
   DELETE FROM integrations WHERE project_id = (SELECT id FROM projects WHERE token = '$T');
   DELETE FROM event_batches WHERE token = '$T';
   DELETE FROM projects WHERE token = '$T';"

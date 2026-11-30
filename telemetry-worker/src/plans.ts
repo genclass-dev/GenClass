@@ -87,8 +87,8 @@ export interface Plan {
    * `live_fixes_per_month`: what the runtime may fix on visitors' screens a month for one project (interventions and
    * visual fixes); past it the runtime is told to observe only until the month ends (null or left out: no limit).
    * `min_seats` on a per_seat plan: the fewest seats one Checkout sells (Business: 5, version 8; left out: 1).
-   * `problems_per_month`: how many of the problems a project finds in a UTC month (detections and measured check
-   * findings) its lists show; past it the rest of the month's are counted in the totals only (src/usage.ts
+   * `problems_per_month`: how many of the problems a project finds in a UTC month (detections, measured check
+   * findings and the errors its Sentry SDK sent) its lists show; past it the rest of the month's are counted in the totals only (src/usage.ts
    * limitProblems; null or left out: no limit).
    */
   limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; problems_per_month?: number | null };

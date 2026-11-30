@@ -1756,6 +1756,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   ]);
   // its extra keys (migration 0022) go with it; before that migration the table is missing and there is nothing to delete
   await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
+  // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
+  await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
   forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   // a repository linked to it by the GitHub App is unlinked (on its own: its tables come with migration 0013)
@@ -1842,6 +1844,8 @@ async function deleteAccount(c: C): Promise<Response> {
   // `genclass suggest`'s count of model runs goes with the account (on its own: its table comes with migration 0015)
   await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ?").bind(id).run().catch(() => undefined);
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
+  // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
+  await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
   await c.db.batch([
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
