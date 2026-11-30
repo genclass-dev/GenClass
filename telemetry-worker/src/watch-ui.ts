@@ -518,8 +518,33 @@ function watchClient(): void {
         if (tag === "button" || tag === "a" || tag === "input" || tag === "select" || tag === "label" || (el.getAttribute && el.getAttribute("role") === "button")) break;
       }
       el = el || (n.nodeType === 1 ? n : n.parentNode);
-      const t = el && (el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt"))) || (el && el.textContent) || "";
+      const t = el && (el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt"))) || (el && this.text(el)) || "";
       return t.replace(/\s+/g, " ").trim().slice(0, 40);
+    }
+
+    /** An element's words as a reader sees them: a space between children laid out as blocks, flex items or
+     *  inline blocks, so `<button><span>With line</span><span>$22.68</span></button>` with block spans reads
+     *  "With line $22.68" (textContent glues them). Scripts and styles are skipped; at most 200 nodes. */
+    text(el: any): string {
+      const view = el.ownerDocument && el.ownerDocument.defaultView;
+      let out = "", seen = 0;
+      const walk = (node: any) => {
+        for (let c = node.firstChild; c && seen < 200; c = c.nextSibling) {
+          seen++;
+          if (c.nodeType === 3) { out += c.nodeValue || ""; continue; }
+          if (c.nodeType !== 1) continue;
+          const tag = (c.tagName || "").toLowerCase();
+          if (tag === "script" || tag === "style" || tag === "template") continue;
+          let gap = /^(br|div|p|li|h[1-6]|tr|td|th|dt|dd)$/.test(tag);
+          // the frame's computed style; without a window (a detached copy), the element's own style
+          try { const d = view ? view.getComputedStyle(c).display : c.style && c.style.display; if (d) gap = d !== "inline" && d !== "contents"; } catch { /* keep the tag's guess */ }
+          if (gap) out += " ";
+          walk(c);
+          if (gap) out += " ";
+        }
+      };
+      walk(el);
+      return out;
     }
   }
 
