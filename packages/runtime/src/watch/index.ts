@@ -47,6 +47,27 @@ export const MAX_TEXT = 4_000;
 export const MAX_ATTR = 4_000;
 export const MAX_DATA_URL = 32_000;
 export const MAX_CSS = 256 * 1024;
+/** A linked stylesheet's text sent whole, at most; a bigger one is played from its address. */
+export const MAX_SHEET = 400 * 1024;
+/** Linked stylesheets' text in one copy of the page, at most; past it the rest are played from their address. */
+export const MAX_SHEETS = 1536 * 1024;
+/** Stylesheet keys a recording remembers across its pages. */
+export const MAX_SHEET_KEYS = 40;
+
+/** A stylesheet's key: its address, its length and an FNV-1a hash of its text (the same sheet on two pages is sent once). */
+export function sheetKey(href: string, css: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < css.length; i++) {
+    h ^= css.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  let a = 0x811c9dc5;
+  for (let i = 0; i < href.length; i++) {
+    a ^= href.charCodeAt(i);
+    a = Math.imul(a, 0x01000193);
+  }
+  return (a >>> 0).toString(36) + "." + css.length.toString(36) + "." + (h >>> 0).toString(36);
+}
 /** Buffered events that send a chunk before the timer. */
 export const MAX_EVENTS = 400;
 /** A pagehide chunk goes by sendBeacon, which refuses more than 64 KiB. */
@@ -155,6 +176,8 @@ interface Stored {
   /** clicks and flags so far (the collector's list shows them) */
   c?: number;
   g?: number;
+  /** keys of the stylesheets this recording already sent whole (later pages send only the key) */
+  k?: string[];
 }
 
 /** "desktop", "mobile" or "tablet", from the user agent and touch points (never sent as a string). */
@@ -369,6 +392,49 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     if (n.startsWith("data-") || n === "value") return cap(maskTextValue(v, false), MAX_ATTR);
     return cap(v, MAX_ATTR);
   };
+  /** The text of the linked stylesheets sent in this copy of the page (MAX_SHEETS). */
+  let sheetBytes = 0;
+  /** Keys of sheets sent whole in records not queued yet. */
+  let pendingKeys: string[] = [];
+  /**
+   * A linked stylesheet the page can read (its own, or another site's that allows it), sent as its text: the replay
+   * then never depends on loading it again from the app (a private app, a deploy that removed it, a header that keeps
+   * it from other sites). Its address goes along, the base of the url()s in it. A sheet this recording already sent
+   * goes as its key. One the page cannot read (another site's without CORS), or not loaded yet, or too big, is played
+   * from its address.
+   */
+  const sheetOf = (el: HTMLLinkElement, out: Record<string, unknown>): void => {
+    try {
+      if (!/(^|\s)stylesheet(\s|$)/i.test(el.getAttribute("rel") ?? "")) return;
+      const sheet = el.sheet;
+      const rules = sheet ? sheet.cssRules : null; // another site's sheet without CORS throws here
+      if (!sheet || !rules || !rules.length) return;
+      const parts: string[] = [];
+      let size = 0;
+      for (let i = 0; i < rules.length; i++) {
+        const t = rules[i]!.cssText;
+        size += t.length + 1;
+        if (size > MAX_SHEET) return;
+        parts.push(t);
+      }
+      const css = parts.join("\n");
+      const href = sheet.href ?? el.href ?? "";
+      const key = sheetKey(href, css);
+      out[":cssbase"] = href;
+      if ((st?.k ?? []).includes(key) || pendingKeys.includes(key)) {
+        out[":cssref"] = key;
+        return;
+      }
+      if (sheetBytes + css.length > MAX_SHEETS) return;
+      sheetBytes += css.length;
+      out[":css"] = css;
+      out[":csskey"] = key;
+      // counted as sent once the event that carries it is queued (push)
+      pendingKeys.push(key);
+    } catch {
+      /* a sheet the page cannot read: played from its address */
+    }
+  };
   const attrsOf = (el: Element, tag: string): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     const list = el.attributes;
@@ -386,6 +452,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     else if (tag === "select") out[":sel"] = (el as HTMLSelectElement).selectedIndex ?? -1;
     else if (tag === "iframe") out[":frame"] = 1;
     else if (tag === "canvas") out[":canvas"] = 1;
+    else if (tag === "link") sheetOf(el as HTMLLinkElement, out);
     else if (tag === "style") {
       // CSS-in-JS: rules inserted through the CSSOM are not in the element's text
       try {
@@ -517,6 +584,11 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   };
   const push = (ev: WatchEvent): void => {
     if (stopped || !st || (leaving && ev[0] !== "X")) return;
+    if (pendingKeys.length && (ev[0] === "S" || ev[0] === "M")) {
+      st.k = [...(st.k ?? []), ...pendingKeys].slice(-MAX_SHEET_KEYS);
+      pendingKeys = [];
+      store(st);
+    }
     buf.push(ev);
     if (buf.length >= MAX_EVENTS) void flush(false);
     else arm();
@@ -570,6 +642,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const root = doc.documentElement;
     if (!root) return;
     snapping = true;
+    sheetBytes = 0;
+    pendingKeys = [];
     const out: NodeRecord[] = [];
     const stack: [Node, number][] = [[root, 0]];
     const meta = {
