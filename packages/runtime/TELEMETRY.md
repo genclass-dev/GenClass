@@ -468,7 +468,7 @@ flag from `localStorage`.
 
 ### Live Watch and recordings (beta)
 
-New in `0.3.0-beta.8` (not released yet). **Off by default.** An app turns it on for its own dashboard's Live Watch
+New in `0.3.0-beta.8`. **Off by default.** An app turns it on for its own dashboard's Live Watch
 and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
 
 ```ts

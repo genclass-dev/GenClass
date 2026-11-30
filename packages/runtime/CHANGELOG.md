@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.8 (2026-11-30)
 
 - **An app with no web page can list its errors on its GenClass dashboard** (the collector on genclass.dev; nothing
   changes in the runtime, which still needs a web page). A desktop app, a server or a script gives the Sentry SDK it

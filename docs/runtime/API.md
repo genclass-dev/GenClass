@@ -95,7 +95,7 @@ Every telemetry opt-out and Global Privacy Control turn them off; without a toke
 event log: nothing reaches a situation, a decision or the model. `rt.analytics.start()` / `stop()` turn them on and
 off later (consent; `stop()` drops the counts not sent yet and removes the visit entry). Also `data-analytics="on"`, `analytics=on` in the meta
 tag, `window.GENCLASS_CONFIG.analytics`; `init --analytics` writes the option and `init --no-analytics` takes it out
-(from the release after 0.3.0-beta.7), and the `genclass` command's setup turns it on unless it is run with
+(from 0.3.0-beta.8), and the `genclass` command's setup turns it on unless it is run with
 `--no-analytics` (genclass 0.3.14). Schema: [TELEMETRY.md](../../packages/runtime/TELEMETRY.md#interaction-analytics).
 With the script tag, a chunk that does not load warns once per load (`[GenClass] analytics: <url> (@genclass/runtime
 <version>) did not load; nothing is recorded. ...`, `reason: "error"`), and a chunk of another release than the tag
@@ -103,7 +103,7 @@ warns once with both versions. `0.2.x` (npm's `latest` until 0.3.0)
 and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@genclass/runtime@beta`
 ([ANALYTICS.md](ANALYTICS.md) section 4.1).
 
-**Live Watch and recordings** (beta, 0.3.0-beta.8, not released yet; [LIVE-WATCH.md](LIVE-WATCH.md)). Off by default.
+**Live Watch and recordings** (beta, from 0.3.0-beta.8; [LIVE-WATCH.md](LIVE-WATCH.md)). Off by default.
 `watch: true` with a `token` (or a custom `telemetry.endpoint`) records what the visitor's screen shows, as structure,
 not video, for the app's dashboard: Recordings plays a visit back, Live Watch streams every screen on the site while
 someone watches (a paid plan's). **It sends page text**: the page's elements, attributes, text and styles, then its
