@@ -199,7 +199,8 @@ table.cmp thead th.cur{box-shadow:inset 0 2px 0 var(--accent)}
 .cmp-act .muted{font-size:12.5px;line-height:1.45}
 .cmp-note{margin-top:8px;font-size:12px;color:var(--ink3);line-height:1.4}
 table.cmp tr.cmp-g th{padding:16px 18px 8px;font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--ink3)}
-.ck{display:inline-block;width:10px;height:6px;border-left:1.5px solid var(--accent);border-bottom:1.5px solid var(--accent);transform:rotate(-45deg) translate(1px,-2px)}
+/* "yes", not "ck": Cluks's panel is .ck on every page (a shared name turned each tick into a 400 px panel, 2026-11-30) */
+.yes{display:inline-block;width:10px;height:6px;border-left:1.5px solid var(--accent);border-bottom:1.5px solid var(--accent);transform:rotate(-45deg) translate(1px,-2px)}
 .nope{display:inline-block;width:10px;height:1px;background:var(--ink3);opacity:.5;vertical-align:middle}
 .soon{color:var(--ink3);font-size:12.5px}
 #plans .seats{margin:0 0 8px}
@@ -523,7 +524,7 @@ function plansTable(v: BillingView, current: Plan): string {
     .map((text) => {
       const cells = PLANS.map((p) => {
         const got = includes(p, text);
-        return cell(p, !got ? '<span class="nope" role="img" aria-label="Not included"></span>' : got.available ? '<span class="ck" role="img" aria-label="Included"></span>' : '<span class="soon">Coming next</span>');
+        return cell(p, !got ? '<span class="nope" role="img" aria-label="Not included"></span>' : got.available ? '<span class="yes" role="img" aria-label="Included"></span>' : '<span class="soon">Coming next</span>');
       });
       // a line that says "(coming next)" itself: the cell says it, the row names the feature
       return `<tr><th scope="row">${esc(text.replace(/\s*\(coming next\)\s*$/i, ""))}</th>${cells.join("")}</tr>`;

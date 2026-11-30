@@ -349,6 +349,20 @@ async function panel(api: (url: string, init: { method?: string; body?: string }
   return { doc, win, calls, tick, html, close: () => win.happyDOM.close() };
 }
 
+describe("Cluks's panel keeps its class names to itself (2026-11-30)", () => {
+  it("no other page uses .ck or a ck- class: the plan table's ticks were .ck and each became a 400 px panel turned 45 degrees", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const dir = new URL("../src/", import.meta.url);
+    const clash: string[] = [];
+    for (const f of readdirSync(dir).filter((n: string) => n.endsWith(".ts") && n !== "cluks-ui.ts")) {
+      const src = readFileSync(new URL(f, dir), "utf8");
+      // a rule for .ck or .ck-…, or an element given one of those classes
+      for (const m of src.matchAll(/(^|[\s,}>])\.ck(-[\w-]+)?\s*[{,.:\[]|class=\\?["'](?:[^"']*\s)?ck(-[\w-]+)?(?=["'\s])/gm)) clash.push(`${f}: ${m[0].trim()}`);
+    }
+    expect(clash).toEqual([]);
+  });
+});
+
 describe("Cluks's panel (src/cluks-ui.ts)", () => {
   it("Ask Cluks opens it; an answer's cards run nothing until Approve, which sends exactly the proposed request; Cancel sends nothing", async () => {
     const actions = [
