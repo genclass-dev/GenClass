@@ -1663,6 +1663,7 @@ for this install.
 | what | measured |
 |---|---|
 | the recorder, `dist/watch/index.js`, minified + gzip (esbuild 0.25) | 5.94 KB (raw 25.0 KB unminified) |
+| the recorder with carried stylesheets (2026-11-30, branch `feat/watch-inline-css`; `esbuild --bundle --minify` of `src/watch/index.ts`, gzip -9) | 6.90 KB; main at 862df570 (beta.8 with the bot filter): 6.49 KB, so +0.41 KB; the first load is unchanged |
 | rrweb 2.2.2's recorder, `@rrweb/record` `umd/record.min.js`, gzip -9 | 24.1 KB (77.8 KB minified); rrweb with its player 87.9 KB |
 | first load, `/auto`, minified + gzip (test/bundle.test.ts method) | 108.96 KB without the stub, 109.09 KB with it (+0.14 KB) |
 | first load, main entry `GenClass.init({})` | 100.68 KB without, 100.80 KB with (+0.12 KB) |

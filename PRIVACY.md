@@ -47,8 +47,8 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   function wrapped with `protect()`, on the decisions about what that function caused. A name that looks like data
   (an e-mail address, a URL, 4 or more digits in a row, a long hex id) is sent as `[redacted]`.
 - **What a visitor's screen shows, only if the website's developer turned on Live Watch** (`watch: true` with a
-  token; beta, from runtime 0.3.0-beta.8, off by default): the page's layout and text, image addresses and the page's
-  address without its query, then what changes on it, the pointer, clicks, scrolling, the window size and the device
+  token; beta, from runtime 0.3.0-beta.8, off by default): the page's layout and text, the styles it can read, image addresses
+  and the page's address without its query, then what changes on it, the pointer, clicks, scrolling, the window size and the device
   type, so that website's owner can replay the visit or watch it live on their dashboard. With it we keep your
   approximate city and country, from our server provider (never your IP address). What the visitor types is
   sent as dots of the same length; password, card and one-time-code fields are never read; e-mail addresses and long

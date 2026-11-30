@@ -54,7 +54,7 @@ from the player (Delete, twice; `DELETE .../watch/<recording>`, our Origin only)
 deletes every recording with it.
 
 The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); the recorder is the lazy chunk
-`dist/watch/index.js` (5.9 KB minified and gzipped; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
+`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
 the collector `GET /v1/watch/ok`, so an app past its plan's recordings sends nothing. A recording is one tab's visit:
 `sessionStorage["genclass.watch.<token>"]` keeps its id and next chunk number for 30 idle minutes, so the pages of a
 multi-page site are one recording, each page load starting with a new copy. One console line per page says the page
