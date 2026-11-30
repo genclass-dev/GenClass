@@ -1758,6 +1758,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
   // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
+  // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
+  await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   // a repository linked to it by the GitHub App is unlinked (on its own: its tables come with migration 0013)
@@ -1869,6 +1871,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody
   await forgetAccountGithub(c.db, id).catch(() => undefined);
+  // requests to move a project from or to it (migration 0027, src/move.ts)
+  await c.db.prepare("DELETE FROM project_moves WHERE from_account = ? OR to_account = ?").bind(id, id).run().catch(() => undefined);
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
 }
 
@@ -2158,7 +2162,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (!originOk(c)) return csrfFail();
       const a = await webSession(c);
       if (a) await c.db.prepare("UPDATE auth_sessions SET revoked = ? WHERE id = ? AND revoked IS NULL").bind(c.now.toISOString(), a.sessionId).run();
-      return redirect("/login?signed_out=1", [clearCookie(c, c.cfg.session)], 303);
+      // ?next= (a page that asked for another account, such as a move link): the sign-in goes back there
+      const next = safeNext(url.searchParams.get("next"));
+      return redirect(next ? `/login?signed_out=1&next=${encodeURIComponent(next)}` : "/login?signed_out=1", [clearCookie(c, c.cfg.session)], 303);
     }
     case "/account": {
       if (!get) return method();
@@ -2452,4 +2458,6 @@ export async function authRetention(db: D1Like, now: Date): Promise<void> {
     // team invite links past their 7 days (src/team.ts)
     db.prepare("DELETE FROM team_invites WHERE expires < ?").bind(iso),
   ]);
+  // requests to move a project past their 7 days (src/move.ts; on their own: the table comes with migration 0027)
+  await db.prepare("DELETE FROM project_moves WHERE expires < ?").bind(iso).run().catch(() => undefined);
 }

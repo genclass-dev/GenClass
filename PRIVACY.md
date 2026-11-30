@@ -174,6 +174,17 @@ and nothing else of your account: not its billing, its sign-ins, its export or i
 a member and a member can leave at any time; deleting an account removes it from every team, and deletes its own team
 and invite links.
 
+## Moving a project to another account
+
+The owner of a project can give it to another GenClass account by typing that account's ID (shown on its Account
+settings). We then send one email to that account's address, from report@genclass.dev, saying who asks (their email
+or GitHub login) and which project, with a link that works once for 7 days; we store only a hash of the link. The
+person asking sees the other address only masked (its first letter and its domain). Nothing moves until the other
+account, signed in, accepts. When it does, the project with its key, data and settings belongs to that account, its
+private dashboard link stops working, its alert integrations and linked GitHub repository are removed, and we email
+the old owner that it moved. A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days,
+and when either account or the project is deleted.
+
 ## Paid plans, payments and Stripe
 
 Free costs nothing, Pro (named Team until 12 November 2026) and Business are sold on genclass.dev for an account (Pro at a
