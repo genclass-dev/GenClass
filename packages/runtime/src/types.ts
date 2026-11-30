@@ -982,9 +982,9 @@ export interface InitOptions {
    * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
    * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off.** Needs telemetry on and the app's `token` (or your own
    * `telemetry.endpoint`); every telemetry opt-out and Global Privacy Control turn it off too. One `sessionStorage`
-   * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording. Where
-   * recording needs consent (the EU, EEA and UK, Quebec), leave it off and call `runtime.watch.start()` once the
-   * visitor agrees. Also `data-watch="on"`, `<meta name="genclass" content="watch=on">`,
+   * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording.
+   * genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them).
+   * Anywhere else the app asks first, leave it off and call `runtime.watch.start()` once the visitor agrees. Also `data-watch="on"`, `<meta name="genclass" content="watch=on">`,
    * `window.GENCLASS_CONFIG.watch`. Since 0.3.0-beta.8.
    */
   watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };

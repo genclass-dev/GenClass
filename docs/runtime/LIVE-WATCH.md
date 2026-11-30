@@ -54,8 +54,11 @@ The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); t
 the collector `GET /v1/watch/ok`, so an app past its plan's recordings sends nothing. A recording is one tab's visit:
 `sessionStorage["genclass.watch.<token>"]` keeps its id and next chunk number for 30 idle minutes, so the pages of a
 multi-page site are one recording, each page load starting with a new copy. One console line per page says the page
-is recorded. Where recording needs consent (EU, EEA, UK, Quebec), leave it off and call `runtime.watch.start()` once
-the visitor agrees; `runtime.watch.stop()` stops and forgets the tab's recording.
+is recorded. GenClass records no visit from the EU, the EEA, the UK, Switzerland or Quebec, whatever the page asks:
+the collector sees where each request comes from (the runtime cannot tell a province), answers the check with
+`rec: false` and stores no chunk (src/watch.ts `consentRegion`; the owner, 2026-11-30). Anywhere else an app asks
+first, leave it off and call `runtime.watch.start()` once the visitor agrees; `runtime.watch.stop()` stops and forgets
+the tab's recording.
 
 ## 3. The format (`genclass-watch/1`)
 

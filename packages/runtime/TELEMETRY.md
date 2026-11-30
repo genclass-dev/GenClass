@@ -497,9 +497,10 @@ spider, Lighthouse, PageSpeed) and browsers driven by automation (`navigator.web
 `watch: { automation: true }` (an app's own tests). The app's owner can delete any recording on the dashboard's
 Recordings, at once; deleting the app or its account deletes all of them. Recordings are kept 30 days, shown only on the
 app's own dashboard, never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
-of recordings a month per app (Free 5); past it nothing is recorded until the month ends. **Consent:** where recording
-needs it (the EU, EEA and UK, Quebec), leave `watch` off and call `runtime.watch.start()` once the visitor agrees;
-`runtime.watch.stop()` stops and forgets the tab's recording. `runtime.watch` reports `{ enabled, reason?, recording }`.
+of recordings a month per app (Free 5); past it nothing is recorded until the month ends. **Consent:** GenClass records
+no visit from the EU, the EEA, the UK, Switzerland or Quebec: its collector refuses them, from where each request comes
+from, and keeps nothing of them. Anywhere else an app asks first, leave `watch` off and call `runtime.watch.start()`
+once the visitor agrees; `runtime.watch.stop()` stops and forgets the tab's recording. `runtime.watch` reports `{ enabled, reason?, recording }`.
 
 ## App tokens and dashboards
 
