@@ -576,6 +576,9 @@ async function ask(c: C, f: Fetch): Promise<Response> {
         { role: "user", content: q.question },
       ],
       tools: TOOLS,
+      // function tools on /v1/chat/completions need reasoning off for a reasoning model (OpenAI answered 400
+      // "Function tools with reasoning_effort are not supported ... set reasoning_effort to 'none'", 2026-11-30)
+      reasoning_effort: "none",
       max_completion_tokens: 3000,
     }),
     CLUKS_TIMEOUT_MS,
