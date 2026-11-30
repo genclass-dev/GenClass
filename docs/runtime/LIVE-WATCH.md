@@ -1,7 +1,7 @@
 # Live Watch and recordings (beta): design
 
-Live Watch shows every screen on an app's site right now, as rounded phone and desktop screens on a dark canvas you
-can drag and zoom; click one to follow that visitor. Recordings replays a visit: every page, click and scroll, with
+Live Watch shows every screen on an app's site right now, as rounded phone and desktop screens in rows that always
+fit the area; click one to follow that visitor. Recordings replays a visit: every page, click and scroll, with
 typed text hidden. Both come from one recorder in `@genclass/runtime`, off by default.
 
 Status: built 2026-11-29 on branch `feat/live-watch` (the owner's request that day: "a tab called God's Eye View ...
@@ -147,14 +147,20 @@ monthly count bound how many.
 `src/watch-ui.ts`, two views in the app's rail after the overview:
 
 - **Live Watch**: a toolbar in the dashboard's own controls (how many visitors are on the site now and on which
-  devices, Everyone or Problems, zoom and Fit, full screen), over a canvas in the theme's colours with a faint dot
-  grid. Each visitor is a phone, tablet or desktop screen at its real window size (scaled) in a plain frame with its
-  route above it and device, city and country and time on the site below. Drag to move, scroll or pinch to zoom, `F` to fit,
-  arrows, a small map in the corner. A screen too small to read shows its route and pointer only; screens off the
-  canvas stop drawing. Rage clicks, errors and findings give a screen a thin red outline and a word in its caption for
-  20 s; Problems hides the rest. Click a screen to follow it: the camera moves to it and a panel lists the visit and
-  what they do ("Clicked 'Add to cart'", from the rebuilt page's own button text). Free sees sample screens behind a
-  card with the trial; an app that has never recorded is told how to turn it on.
+  devices, Everyone or Problems, full screen), over an area in the theme's colours with a faint dot grid. Each visitor
+  is a phone, tablet or desktop screen at its real window shape in a plain frame with its route above it and device,
+  city and country and time on the site below. The screens sit in rows of one height that always fit the area, like
+  a gallery (the owner, 2026-11-30: the earlier canvas to drag and zoom was confusing): the height is the largest at
+  which every row fits, the rows are split as evenly as arrival order allows, and it is all worked out again when a
+  visitor comes or goes, a page changes a screen's size, or the window, full screen or filter changes. Below 64 px of
+  screen height the rows scroll instead, and screens scrolled out of sight stop drawing; small screens leave out the
+  address bar, narrow ones say only "Phone". Rage clicks, errors and findings give a screen a thin red outline and a
+  word in its caption for 20 s; Problems shows only those. Click a screen (or Tab to it and press Enter) to follow it:
+  it is shown alone, as large as fits beside a panel that lists the visit and what they do ("Clicked 'Add to cart'",
+  from the rebuilt page's own button text), with "2 of 9" and buttons for the previous and next visitor. Esc or
+  Everyone goes back, and the arrow keys go to the previous or next visitor, wherever the focus is on the page (not
+  while typing in a field, nor under the recording player). Free sees sample screens behind a card with the trial; an
+  app that has never recorded is told how to turn it on.
 - **Recordings**: the table the Activity view uses (when, first page, device, location, pages, length, problems, Play),
   this month's count against the plan's limit, and a player: play and pause, 1x to 8x, skip idle time, a timeline
   with page loads, clicks and problems, arrow keys to jump 5 s. An app with no recordings gets the one line to add and

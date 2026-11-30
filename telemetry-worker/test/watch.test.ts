@@ -489,9 +489,8 @@ describe("Live Watch: a click is named as the visitor read it (2026-11-30)", () 
     frame.dispatchEvent(new win.Event("load"));
     for (let i = 0; i < 50 && !blank.getElementById("opt"); i++) await new Promise((r) => setTimeout(r, 10));
     for (let i = 0; i < 50 && !socket; i++) await new Promise((r) => setTimeout(r, 10));
-    // follow the tile (a press and release without a drag), so its activity is on the side panel
-    const tile = doc.querySelector(".lw-tile") as any;
-    for (const type of ["pointerdown", "pointerup"]) tile.dispatchEvent(new win.PointerEvent(type, { bubbles: true, clientX: 10, clientY: 10, pointerId: 1 } as never));
+    // follow the tile, so its activity is on the side panel
+    (doc.querySelector(".lw-tile") as any).click();
     // a click on the price (its text node), then one on the cart link's inline count
     socket.onmessage({ data: JSON.stringify({ t: "chunk", r: rec, s: 1, dev: "desktop", country: "CA", u: "/products/:id", ev: [["C", 100, 300, 200, 8], ["C", 200, 900, 40, 12]] }) });
     for (let i = 0; i < 50 && !(doc.body.textContent || "").includes("Cart(2)"); i++) await new Promise((r) => setTimeout(r, 10));
@@ -500,6 +499,121 @@ describe("Live Watch: a click is named as the visitor read it (2026-11-30)", () 
     expect(text).not.toContain("With line$22.68");
     // inline children stay joined, as the visitor read them
     expect(text).toContain("Clicked \u201cCart(2)\u201d");
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
+describe("Live Watch: the screens always fit, and Esc goes back from anywhere (the owner, 2026-11-30)", () => {
+  // a dashboard with n visitors on its site (phones, tablets and desktops in turn), in an area of w x h
+  async function liveWith(n: number, w: number, h: number) {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#live", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script><input id="search">` + mod.watchSections();
+    // the test DOM lays nothing out: the area's size is given
+    Object.defineProperty(doc.getElementById("lw-world")!, "clientWidth", { get: () => w, configurable: true });
+    Object.defineProperty(doc.getElementById("lw-void")!, "clientWidth", { get: () => w, configurable: true });
+    Object.defineProperty(doc.getElementById("lw-void")!, "clientHeight", { get: () => h, configurable: true });
+    const kinds = [["desktop", 1440, 900], ["mobile", 390, 844], ["tablet", 820, 1180]] as const;
+    const recs = Array.from({ length: n }, (_, i) => (i + 1).toString(16).padStart(16, "0"));
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: n, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [], live: [], runtime: "0.3.0-beta.9" };
+    const fetchStub = async () => new win.Response(JSON.stringify(answer), { status: 200 });
+    let socket: any = null;
+    class FakeSocket {
+      onopen: any;
+      onmessage: any;
+      onclose: any;
+      onerror: any;
+      readyState = 1;
+      constructor() {
+        socket = this;
+        setTimeout(() => this.onopen && this.onopen(), 0);
+      }
+      send() {}
+      close() {}
+    }
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), FakeSocket);
+    for (let i = 0; i < 50 && !socket; i++) await new Promise((r) => setTimeout(r, 10));
+    recs.forEach((rec, i) => {
+      const [dev, vw, vh] = kinds[i % 3]!;
+      const meta = { url: "https://shop.example/", w: vw, h: vh, route: "/", dev, load: 1 };
+      socket.onmessage({ data: JSON.stringify({ t: "chunk", r: rec, s: 0, dev, country: "CA", city: "Waterloo", u: "/", ev: [["S", 0, meta, [[1, 0, 1, "html", {}], [2, 1, 1, "body", {}]], [0, 0]]] }) });
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    const box = (el: any) => {
+      const scr = el.querySelector(".lw-screen");
+      const phone = el.getAttribute("data-dev") === "mobile";
+      const small = el.classList.contains("small");
+      // the frame: padding and border, the address bar (left out when small), the caption
+      const height = parseFloat(scr.style.height) + (phone ? 18 : 12) + 2 + (small ? 0 : 26) + 26;
+      return { left: parseFloat(el.style.left), top: parseFloat(el.style.top), width: parseFloat(el.style.width), height, screenH: parseFloat(scr.style.height) };
+    };
+    return { win, doc, recs, box };
+  }
+
+  it("1, 6 and 30 visitors: every screen is inside the area, none overlaps, and the screens fill it", async () => {
+    for (const n of [1, 6, 30]) {
+      const { win, doc, box } = await liveWith(n, 1200, 700);
+      const all = [...doc.querySelectorAll(".lw-tile")].map(box);
+      expect(all.length).toBe(n);
+      for (const b of all) {
+        expect(b.left).toBeGreaterThanOrEqual(0);
+        expect(b.top).toBeGreaterThanOrEqual(0);
+        expect(b.left + b.width).toBeLessThanOrEqual(1200);
+        expect(b.top + b.height).toBeLessThanOrEqual(700);
+      }
+      for (let i = 0; i < all.length; i++)
+        for (let j = i + 1; j < all.length; j++) {
+          const a = all[i]!, b = all[j]!;
+          const apart = a.left + a.width <= b.left || b.left + b.width <= a.left || a.top + a.height <= b.top || b.top + b.height <= a.top;
+          expect(apart).toBe(true);
+        }
+      // as large as fits: one desktop fills most of the area, 30 are still screens one can read at a glance
+      if (n === 1) expect(all[0]!.width).toBeGreaterThan(900);
+      if (n === 30) expect(all[0]!.screenH).toBeGreaterThanOrEqual(64);
+      // nothing to drag, zoom or map
+      expect(doc.getElementById("lw-in")).toBeNull();
+      expect(doc.getElementById("lw-fit")).toBeNull();
+      expect(doc.querySelector(".lw-mini")).toBeNull();
+      await win.happyDOM.abort();
+      win.close();
+    }
+  });
+
+  it("following: the one screen alone beside the panel; the arrows go to the next and previous; Esc goes back wherever the focus is, but not while typing", async () => {
+    const { win, doc, box } = await liveWith(3, 1200, 700);
+    const tiles = [...doc.querySelectorAll(".lw-tile")] as any[];
+    tiles[0].click();
+    const v = doc.getElementById("lw-void")!;
+    expect(v.classList.contains("following")).toBe(true);
+    expect(doc.getElementById("lw-pos")!.textContent).toBe("1 of 3");
+    // beside the 300 px panel, and large
+    const b = box(tiles[0]);
+    expect(b.left + b.width).toBeLessThanOrEqual(1200 - 300);
+    expect(b.width).toBeGreaterThan(700);
+    // the focus on the page, not on Live Watch: the arrow still goes to the next visitor
+    (doc.body as any).focus();
+    doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(doc.getElementById("lw-pos")!.textContent).toBe("2 of 3");
+    expect(tiles[1].classList.contains("focus")).toBe(true);
+    doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    expect(doc.getElementById("lw-pos")!.textContent).toBe("3 of 3");
+    // typing in a field: Esc is that field's
+    const search = doc.getElementById("search") as any;
+    search.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(v.classList.contains("following")).toBe(true);
+    // anywhere else: back to everyone, the screen they followed keeps the keyboard
+    doc.body.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(v.classList.contains("following")).toBe(false);
+    expect(doc.activeElement).toBe(tiles[2]);
+    // the keyboard alone: Enter on a screen follows it, the Everyone button goes back
+    tiles[1].dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(v.classList.contains("following")).toBe(true);
+    (doc.getElementById("lw-all") as any).click();
+    expect(v.classList.contains("following")).toBe(false);
     await win.happyDOM.abort();
     win.close();
   });

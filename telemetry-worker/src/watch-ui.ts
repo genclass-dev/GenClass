@@ -1,7 +1,7 @@
 // Live Watch and recordings: the dashboard's two views (docs/runtime/LIVE-WATCH.md section 7), added to the app's
 // dashboard by src/pages.ts dashboardPage.
 //
-//   Live Watch   every screen on the site now, as rounded screens on a dark canvas you can drag and zoom; click one
+//   Live Watch   every screen on the site now, in rows that always fit the area (no canvas to steer); click one
 //                to follow it. A paid plan's (Solo Dev and up); Free sees sample screens behind the trial.
 //   Recordings   the app's recordings (Free keeps 5 a month) and a player: play, pause, speed, skip idle, a timeline
 //                with clicks, page loads and flags.
@@ -34,14 +34,19 @@ export const WATCH_CSS = `
 .lw-split{color:var(--ink3)}
 .lw-tools{display:flex;align-items:center;gap:8px}
 .lw-tools .seg button{min-width:30px}
-.lw-void{position:relative;height:calc(100vh - 272px);min-height:460px;border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:var(--lw-bg);user-select:none;-webkit-user-select:none;touch-action:none;cursor:grab;outline:none}
-.lw-void:focus-visible{border-color:var(--line)}
-.lw-void.drag{cursor:grabbing}
-.lw-dots{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.lw-world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
-.lw-tile{position:absolute;transition:opacity .45s ease,transform .45s cubic-bezier(.2,.8,.2,1)}
-.lw-tile.new,.lw-tile.gone{opacity:0;transform:scale(.96)}
+.lw-void{position:relative;height:calc(100vh - 272px);min-height:460px;border:1px solid var(--rule);border-radius:8px;overflow:hidden;background-color:var(--lw-bg);background-image:radial-gradient(var(--lw-dot) 1px,transparent 1.4px);background-size:24px 24px;user-select:none;-webkit-user-select:none;outline:none}
+.lw-world{position:absolute;inset:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+.lw-end{position:absolute;left:0;width:1px;height:1px;pointer-events:none}
+.lw-tile{position:absolute;cursor:pointer;outline:none;transition:opacity .45s ease,transform .45s cubic-bezier(.2,.8,.2,1),left .5s cubic-bezier(.2,.8,.2,1),top .5s cubic-bezier(.2,.8,.2,1)}
+.lw-tile.new{opacity:0;transform:scale(.96);transition:none}
+.lw-tile.gone{opacity:0;transform:scale(.96)}
+.lw-void.snap .lw-tile{transition:opacity .3s ease}
+.lw-tile.hide,.lw-void.following .lw-tile:not(.focus){display:none}
+.lw-void.following .lw-tile.focus{cursor:default}
 .lw-dev{background:var(--lw-frame);border:1px solid var(--lw-frame-b);border-radius:12px;padding:6px;box-shadow:var(--lw-shadow);transition:box-shadow .3s ease,border-color .3s ease}
+.lw-tile:hover .lw-dev{border-color:var(--lw-cap)}
+.lw-tile:focus-visible .lw-dev{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),var(--lw-shadow)}
+.lw-tile.small .lw-bar{display:none}
 .lw-tile[data-dev="mobile"] .lw-dev{border-radius:30px;padding:9px 7px}
 .lw-tile.hot .lw-dev{border-color:var(--warn-f);box-shadow:0 0 0 2px var(--warn-f),var(--lw-shadow)}
 .lw-tile.focus .lw-dev{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),var(--lw-shadow)}
@@ -52,30 +57,35 @@ export const WATCH_CSS = `
 .lw-scr{position:relative;overflow:hidden;border-radius:7px;background:#fff;transition:opacity .3s ease}
 .lw-tile[data-dev="mobile"] .lw-scr{border-radius:22px}
 .lw-scr iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;pointer-events:none;background:#fff}
-.lw-tile.far .lw-scr iframe,.lw-tile.off .lw-scr iframe,.lw-tile.nosnap .lw-scr iframe{visibility:hidden}
-.lw-tile.far .lw-scr,.lw-tile.nosnap .lw-scr{background:var(--lw-bar)}
-.lw-far{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:16px;text-align:center;font:500 30px/1.15 var(--sans);color:var(--lw-cap);word-break:break-all}
-.lw-tile.far .lw-far{display:flex}
-.lw-tile.nosnap .lw-far{display:flex;font-size:15px}
+.lw-tile.off .lw-scr iframe,.lw-tile.nosnap .lw-scr iframe{visibility:hidden}
+.lw-tile.nosnap .lw-scr{background:var(--lw-bar)}
+.lw-far{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:8px;text-align:center;font:500 13px/1.2 var(--sans);color:var(--lw-cap);word-break:break-all;overflow:hidden}
+.lw-tile.nosnap .lw-far{display:flex}
 .lw-cur{position:absolute;left:0;top:0;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--accent);border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);transition:transform 90ms linear;z-index:2;pointer-events:none}
-.lw-tile.far .lw-cur{width:24px;height:24px;margin:-12px 0 0 -12px}
 .lw-ring{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:2px solid var(--accent);pointer-events:none;z-index:2;animation:lw-ring .5s ease-out forwards}
 .lw-ring.rage{border-color:var(--warn-f)}
 @keyframes lw-ring{from{transform:scale(.4);opacity:.9}to{transform:scale(1.3);opacity:0}}
-.lw-cap{display:flex;align-items:center;gap:6px;margin-top:10px;padding:0 4px;font:12px/1.2 var(--sans);color:var(--lw-cap);white-space:nowrap}
+.lw-cap{display:flex;align-items:center;gap:6px;height:16px;margin-top:10px;padding:0 4px;font:12px/16px var(--sans);color:var(--lw-cap);white-space:nowrap;overflow:hidden}
 .lw-cap .st{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
 .lw-tile.idle .lw-cap .st,.lw-tile.away .lw-cap .st{background:var(--lw-cap)}
-.lw-cap .who{color:var(--lw-cap-b);font-weight:500}
+.lw-cap .who{color:var(--lw-cap-b);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.lw-tile.narrow .lw-cap .dur,.lw-tile.narrow .lw-cap .flag,.lw-tile.narrow .lw-cap .pl,.lw-tile.narrow .lw-cap .st,.lw-tile.narrow .lw-cap .sp{display:none!important}
+.lw-tile.narrow .lw-cap{justify-content:center;padding:0}
 .lw-cap .flag{display:none;color:var(--warn-f);font-weight:500}
 .lw-tile.hot .lw-cap .flag{display:inline}
 .lw-cap .sp{flex:1}
 .lw-cap .dur{font-family:var(--num)}
-.lw-mini{position:absolute;right:12px;bottom:12px;width:132px;height:88px;border:1px solid var(--lw-frame-b);background:var(--lw-bg);border-radius:6px;cursor:pointer;z-index:4;transition:opacity .3s ease}
-.lw-void.following .lw-mini,.lw-void.locked .lw-mini{opacity:0;pointer-events:none}
-@media (max-width:900px){.lw-mini{display:none}}
+.lw-all{position:absolute;left:12px;top:12px;z-index:5;display:none;align-items:center;gap:8px;height:32px;padding:0 10px 0 6px;border:1px solid var(--rule2);background:var(--panel);color:var(--ink);font:500 13px/1 var(--sans);cursor:pointer;box-shadow:var(--lw-shadow)}
+.lw-all:hover{border-color:var(--line)}
+.lw-all kbd{font:11px/1 var(--num);color:var(--ink3);border:1px solid var(--rule2);padding:3px 5px}
+.lw-void.following .lw-all{display:inline-flex}
+.lw-calm{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:16px;color:var(--ink3);font-size:13px;z-index:3;pointer-events:none}
+.lw-void.calm .lw-calm{display:flex}
 .lw-side{position:absolute;top:0;right:0;bottom:0;width:300px;max-width:88%;background:var(--panel);border-left:1px solid var(--rule);transform:translateX(102%);transition:transform .3s cubic-bezier(.2,.8,.2,1);z-index:6;overflow:auto;cursor:default;user-select:text;-webkit-user-select:text;color:var(--ink)}
 .lw-side.on{transform:none}
-.lw-side-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink3)}
+.lw-side-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink3)}
+.lw-side-h .nav{display:flex;align-items:center;gap:2px}
+.lw-pos{margin-left:6px;font-family:var(--num);color:var(--ink2)}
 .lw-side-b{padding:16px}
 .lw-side h3{font:600 15px/1.35 var(--mono);color:var(--ink);word-break:break-all}
 .lw-side .k{margin-top:20px;font-size:12px;color:var(--ink3)}
@@ -148,6 +158,10 @@ tr.rc-r:hover .rc-play-l{color:var(--ink)}
 @media (max-width:640px){.rc-time{min-width:0}.rc-idle span{display:none}}
 `;
 
+const chev = (d: string): string => `<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+const CHEV_L = chev("m15 18-6-6 6-6");
+const CHEV_R = chev("m9 18 6-6-6-6");
+
 /** The two views' markup (the client fills them). */
 export function watchSections(): string {
   const play = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>';
@@ -156,17 +170,16 @@ export function watchSections(): string {
     <div class="lw-now" aria-live="polite"><span class="dot" id="lw-dot"></span><b id="lw-count">0</b><span id="lw-subt">on your site now</span><span class="lw-split" id="lw-split"></span><span class="bdg warning hidden" id="lw-sample">Sample data</span><span class="bdg">Beta</span></div>
     <div class="lw-tools">
       <div class="seg" role="group" aria-label="Show"><button type="button" data-lwf="all" aria-pressed="true">Everyone</button><button type="button" data-lwf="problems" aria-pressed="false">Problems</button></div>
-      <div class="seg" role="group" aria-label="Zoom"><button type="button" id="lw-out" aria-label="Zoom out">&minus;</button><button type="button" id="lw-fit" title="See everyone (F)">Fit</button><button type="button" id="lw-in" aria-label="Zoom in">+</button></div>
       <button class="btn sm ghost ico" type="button" id="lw-full" aria-label="Full screen" title="Full screen">${icon("monitor", 14)}</button>
     </div>
   </div>
-  <div class="lw-void" id="lw-void" tabindex="0" aria-label="Every screen on your site. Drag to move, scroll or pinch to zoom, click a screen to follow it.">
-    <canvas class="lw-dots" id="lw-dots"></canvas>
-    <div class="lw-world" id="lw-world"></div>
+  <div class="lw-void" id="lw-void" aria-label="Every screen on your site. Click a screen to follow that visitor; Esc goes back to everyone.">
+    <div class="lw-world" id="lw-world" role="list"><div class="lw-end" id="lw-end"></div></div>
+    <button class="lw-all" type="button" id="lw-all" title="Back to everyone (Esc)">${CHEV_L}<span>Everyone</span><kbd>Esc</kbd></button>
+    <div class="lw-calm" id="lw-calm">No visitor has hit a problem just now.</div>
     <div class="lw-empty" id="lw-empty"><span class="ic-wrap">${icon("eye", 18)}</span><b id="lw-emptyt">No one is on your site right now</b><span id="lw-emptys">Visitors appear here as soon as they arrive.</span><a class="btn sm ghost hidden" id="lw-setup" href="#recordings" data-goto="recordings">Turn on recording</a></div>
-    <canvas class="lw-mini" id="lw-mini" width="264" height="176" aria-label="Map of every screen"></canvas>
     <aside class="lw-side" id="lw-side" aria-label="The visitor you follow">
-      <div class="lw-side-h"><span>Following</span><button class="btn sm text ico" type="button" id="lw-back" aria-label="Back to everyone" title="Back to everyone (Esc)">${icon("x", 14)}</button></div>
+      <div class="lw-side-h"><span>Following<span class="lw-pos" id="lw-pos"></span></span><span class="nav"><button class="btn sm text ico" type="button" id="lw-prev" aria-label="Previous visitor" title="Previous visitor (\u2190)">${CHEV_L}</button><button class="btn sm text ico" type="button" id="lw-next" aria-label="Next visitor" title="Next visitor (\u2192)">${CHEV_R}</button><button class="btn sm text ico" type="button" id="lw-back" aria-label="Back to everyone" title="Back to everyone (Esc)">${icon("x", 14)}</button></span></div>
       <div class="lw-side-b">
         <h3 id="lw-sroute"></h3>
         <dl id="lw-sdl"></dl>
@@ -758,35 +771,24 @@ function watchClient(): void {
   }
 
   // ------------------------------------------------------------------ Live Watch
-  const SLOT_W = 600;
-  const SLOT_H = 590;
-  const spiral = (i: number): [number, number] => {
-    if (i === 0) return [0, 0];
-    let x = 0;
-    let y = 0;
-    let dx = 1;
-    let dy = 0;
-    let len = 1;
-    let k = 0;
-    for (;;) {
-      for (let r = 0; r < 2; r++) {
-        for (let s = 0; s < len; s++) {
-          x += dx;
-          y += dy;
-          if (++k === i) return [x, y];
-        }
-        const t = dx;
-        dx = -dy;
-        dy = t;
-      }
-      len++;
-    }
-  };
+  // Every screen in rows of one height that always fit the area, like a gallery (the owner, 2026-11-30: the canvas
+  // to drag and zoom was confusing). The height is the largest at which every row fits; it is worked out again when a
+  // visitor comes or goes, a page changes a screen's size, the window, full screen or the filter changes. Below MIN_H
+  // the rows scroll instead. Following one visitor shows that screen alone, as large as fits beside the panel: Esc
+  // goes back to everyone and the arrow keys go to the previous or next visitor, wherever the focus is on the page.
+  const GAP = 18;
+  const PAD = 20;
+  const MIN_H = 64;
+  const MAX_H = 760;
+  const SIDE_W = 300;
+  /** Below this screen height the address bar is left out. */
+  const SMALL_H = 150;
   interface Tile {
     rec: string;
     el: any;
     screen: Screen;
-    slot: number;
+    /** arrival order: the place in the rows */
+    order: number;
     dev: string;
     place: string;
     route: string;
@@ -807,13 +809,10 @@ function watchClient(): void {
   }
   const void_ = $("lw-void");
   const world = $("lw-world");
-  const dots = $("lw-dots") as HTMLCanvasElement;
-  const mini = $("lw-mini") as HTMLCanvasElement;
+  const end = $("lw-end");
   const side = $("lw-side");
   const tiles = new Map<string, Tile>();
-  const slots: (string | null)[] = [];
-  const cam = { x: 0, y: 0, z: 0.5 };
-  let anim: { from: typeof cam; to: typeof cam; t0: number; ms: number } | null = null;
+  let arrivals = 0;
   let follow: Tile | null = null;
   let troubleOnly = false;
   let liveOn = false;
@@ -821,34 +820,200 @@ function watchClient(): void {
   let started = false;
   let sampleMode = false;
   let locked = false;
+  /** The rows need working out again (on the next frame). */
   let dirty = true;
-  /** The viewer moved the camera: new screens no longer refit it (Fit does, and resets this). */
-  let userMoved = false;
 
-  const W = (): number => void_.clientWidth || 1;
-  const H = (): number => void_.clientHeight || 1;
-  function slotXY(i: number): [number, number] {
-    const s = spiral(i);
-    return [s[0] * SLOT_W, s[1] * SLOT_H];
-  }
-  function layoutTile(t: Tile): void {
+  const W = (): number => world.clientWidth || void_.clientWidth || 0;
+  const H = (): number => void_.clientHeight || 0;
+  /** The dashboard's scale for lengths (it draws every CSS length 1.1 times on a large screen): the panel's width. */
+  const zoom = (): number => (side.offsetWidth ? side.offsetWidth / SIDE_W : 1);
+  /** A frame's real size once one is drawn, by kind (phone or not) and with or without the address bar. */
+  const framesSeen: Record<string, { w: number; h: number }> = {};
+  /** The frame around a screen: padding and border, the address bar (not on small screens), the caption. */
+  function chrome(t: Tile, h: number): { w: number; h: number } {
     const phone = t.dev === "mobile";
-    const width = phone ? 220 : t.dev === "tablet" ? 380 : 520;
-    t.width = width;
-    t.screen.fit(width);
-    const [sx, sy] = slotXY(t.slot);
-    const devH = t.screen.h * (width / t.screen.w) + 60;
-    t.el.style.left = Math.round(sx - (width + 24) / 2) + "px";
-    t.el.style.top = Math.round(sy - devH / 2) + "px";
-    t.el.style.width = width + 24 + "px";
-    dirty = true;
+    const seen = framesSeen[(phone ? "m" : "d") + (h < SMALL_H ? "s" : "")];
+    if (seen) return seen;
+    const z = zoom();
+    return { w: Math.ceil(((phone ? 14 : 12) + 2) * z), h: Math.ceil(((phone ? 18 : 12) + 2 + (h < SMALL_H ? 0 : 26) + 26) * z) };
+  }
+  /** Measures a drawn frame (fonts and the dashboard's scale differ from the estimate); the rows are worked out again. */
+  function learnFrame(t: Tile, h: number): void {
+    const key = (t.dev === "mobile" ? "m" : "d") + (h < SMALL_H ? "s" : "");
+    if (framesSeen[key] || !t.el.offsetHeight) return;
+    try {
+      const cs = getComputedStyle(t.el.querySelector(".lw-dev"));
+      const w = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+      const fh = t.el.offsetHeight - (parseFloat(t.screen.wrap.style.height) || 0);
+      if (w > 0 && fh > 0) {
+        framesSeen[key] = { w: Math.ceil(w) + 1, h: Math.ceil(fh) };
+        dirty = true;
+      }
+    } catch (e) {
+      /* the estimate stays */
+    }
+  }
+  const aspect = (t: Tile): number => Math.max(0.3, Math.min(3, t.screen.w / (t.screen.h || 1)));
+  /** The screens the rows show, in the order they arrived (Problems: the ones with a problem now, and the one followed). */
+  function shown(): Tile[] {
+    const now = Date.now();
+    return [...tiles.values()].filter((t) => !troubleOnly || t.hotUntil > now || t === follow).sort((a, b) => a.order - b.order);
+  }
+  /** The visitors the arrows go through: the ones shown, not one who has left (unless followed). */
+  const visitors = (): Tile[] => shown().filter((t) => t.state !== "left" || t === follow);
+  /**
+   * The same number of rows as the greedy fill, as even as the order allows (not 5, 4 and 1): the split in order whose
+   * widest row is the narrowest (a small table: n rows, at most a few hundred screens).
+   */
+  function balance(list: Tile[], h: number, avail: number, n: number): Tile[][] | null {
+    const N = list.length;
+    if (n < 2 || N <= n) return null;
+    const pre = [0];
+    for (const t of list) pre.push(pre[pre.length - 1]! + Math.round(h * aspect(t)) + chrome(t, h).w);
+    const width = (a: number, b: number): number => pre[b]! - pre[a]! + GAP * (b - a - 1);
+    const best: number[][] = [];
+    const cut: number[][] = [];
+    for (let k = 0; k <= n; k++) {
+      best.push(new Array(N + 1).fill(Infinity));
+      cut.push(new Array(N + 1).fill(0));
+    }
+    best[0]![0] = 0;
+    for (let k = 1; k <= n; k++)
+      for (let b = k; b <= N; b++)
+        for (let a = k - 1; a < b; a++) {
+          const v = Math.max(best[k - 1]![a]!, width(a, b));
+          if (v < best[k]![b]!) {
+            best[k]![b] = v;
+            cut[k]![b] = a;
+          }
+        }
+    if (!(best[n]![N]! <= avail)) return null;
+    const rows: Tile[][] = [];
+    for (let k = n, b = N; k > 0; k--) {
+      const a = cut[k]![b]!;
+      rows.unshift(list.slice(a, b));
+      b = a;
+    }
+    return rows;
+  }
+  /** Rows at screen height h within a width: greedy, left to right. */
+  function rowsAt(list: Tile[], h: number, avail: number): { rows: Tile[][]; height: number; fits: boolean } {
+    const rows: Tile[][] = [];
+    let row: Tile[] = [];
+    let x = 0;
+    let fits = true;
+    for (const t of list) {
+      const tw = Math.round(h * aspect(t)) + chrome(t, h).w;
+      if (tw > avail) fits = false;
+      if (row.length && x + GAP + tw > avail) {
+        rows.push(row);
+        row = [];
+        x = 0;
+      }
+      x += (row.length ? GAP : 0) + tw;
+      row.push(t);
+    }
+    if (row.length) rows.push(row);
+    let height = Math.max(0, rows.length - 1) * GAP;
+    for (const r of rows) height += h + Math.max(...r.map((t) => chrome(t, h).h));
+    return { rows, height, fits };
+  }
+  /** A screen at height h: its page scaled to it, the frame around it; its whole width. */
+  function size(t: Tile, h: number): number {
+    const c = chrome(t, h);
+    const w = Math.max(24, Math.round(h * aspect(t)));
+    t.width = w;
+    t.screen.fit(w);
+    t.el.classList.toggle("small", h < SMALL_H);
+    t.el.classList.toggle("narrow", w + c.w < 170);
+    t.el.style.width = w + c.w + "px";
+    return w + c.w;
+  }
+  function layout(): void {
+    dirty = false;
+    const w = W(), hh = H();
+    // hidden (another view): laid out when it shows again
+    if (w < 40 || hh < 40) {
+      dirty = true;
+      return;
+    }
+    const list = shown();
+    for (const t of tiles.values()) t.el.classList.toggle("hide", list.indexOf(t) < 0);
+    void_.classList.toggle("calm", troubleOnly && !list.length && tiles.size > 0);
+    if (follow) {
+      layoutSolo(follow, w, hh);
+      return;
+    }
+    const availW = w - PAD * 2, availH = hh - PAD * 2;
+    let lo = MIN_H, hi = MAX_H, best = MIN_H;
+    const top = rowsAt(list, hi, availW);
+    if (top.fits && top.height <= availH) best = hi;
+    else
+      for (let i = 0; i < 16 && hi - lo > 1; i++) {
+        const mid = (lo + hi) / 2;
+        const r = rowsAt(list, mid, availW);
+        if (r.fits && r.height <= availH) {
+          best = mid;
+          lo = mid;
+        } else hi = mid;
+      }
+    const h = Math.floor(best);
+    const greedy = rowsAt(list, h, availW);
+    const rows = balance(list, h, availW, greedy.rows.length) || greedy.rows;
+    const height = greedy.height;
+    let y = PAD + Math.max(0, (availH - height) / 2);
+    for (const r of rows) {
+      const widths = r.map((t) => size(t, h));
+      for (const t of r) learnFrame(t, h);
+      const rowW = widths.reduce((a, b) => a + b, 0) + GAP * (r.length - 1);
+      let x = PAD + Math.max(0, (availW - rowW) / 2);
+      r.forEach((t, i) => {
+        t.el.style.left = Math.round(x) + "px";
+        t.el.style.top = Math.round(y) + "px";
+        x += widths[i]! + GAP;
+      });
+      y += h + Math.max(...r.map((t) => chrome(t, h).h)) + GAP;
+    }
+    // the rows' end, so a list taller than the area scrolls to its last row and a margin
+    end.style.top = Math.round(y - GAP + PAD) + "px";
+    onScreen();
+  }
+  /** The visitor followed: alone, as large as fits beside the panel (never more than a quarter over its own size). */
+  function layoutSolo(t: Tile, w: number, hh: number): void {
+    const panel = w >= 720 ? side.offsetWidth || SIDE_W : 0;
+    // below the Everyone button
+    const back = $("lw-all");
+    const top = Math.max(PAD, back.offsetHeight ? back.offsetTop + back.offsetHeight + 10 : PAD + 44);
+    const availW = w - panel - PAD * 2, availH = hh - top - PAD;
+    let h = Math.min(availH - chrome(t, MAX_H).h, (availW - chrome(t, MAX_H).w) / aspect(t), t.screen.h * 1.25);
+    h = Math.floor(Math.max(MIN_H, h));
+    const tw = size(t, h);
+    learnFrame(t, h);
+    t.el.style.left = Math.round(PAD + Math.max(0, (availW - tw) / 2)) + "px";
+    t.el.style.top = Math.round(top + Math.max(0, (availH - h - chrome(t, h).h) / 2)) + "px";
+    end.style.top = "0px";
+    world.scrollTop = 0;
+    t.el.classList.remove("off");
+  }
+  /** Screens scrolled out of sight stop drawing their page. */
+  function onScreen(): void {
+    const top = world.scrollTop, bottom = top + H();
+    for (const t of tiles.values()) {
+      const y = parseFloat(t.el.style.top) || 0;
+      const h = t.el.offsetHeight || 200;
+      t.el.classList.toggle("off", y + h < top - 80 || y > bottom + 80);
+    }
+  }
+  /** The next layout without sliding (entering or leaving the followed view). */
+  function snapNext(): void {
+    void_.classList.add("snap");
+    setTimeout(() => void_.classList.remove("snap"), 60);
   }
   function makeTile(rec: string, dev: string, place: string, route: string): Tile {
-    let slot = slots.indexOf(null);
-    if (slot < 0) slot = slots.length;
-    slots[slot] = rec;
     const el = mk("div", "lw-tile new nosnap");
     el.setAttribute("data-dev", dev);
+    el.setAttribute("role", "listitem");
+    el.setAttribute("tabindex", "0");
     const devEl = mk("div", "lw-dev");
     const bar = mk("div", "lw-bar");
     const url = mk("div", "lw-url", route);
@@ -862,7 +1027,12 @@ function watchClient(): void {
     devEl.appendChild(scr);
     const cap = mk("div", "lw-cap");
     cap.appendChild(mk("span", "st"));
-    cap.appendChild(mk("span", "who", (dev === "mobile" ? "Phone" : dev === "tablet" ? "Tablet" : "Desktop") + (place ? " \u00b7 " + place : "")));
+    const kind = dev === "mobile" ? "Phone" : dev === "tablet" ? "Tablet" : "Desktop";
+    const who = kind + (place ? " \u00b7 " + place : "");
+    const whoEl = mk("span", "who", kind);
+    if (place) whoEl.appendChild(mk("span", "pl", " \u00b7 " + place));
+    cap.appendChild(whoEl);
+    el.setAttribute("aria-label", who + ". Follow this visitor");
     const chip = mk("span", "flag", "");
     cap.appendChild(chip);
     cap.appendChild(mk("span", "sp"));
@@ -871,25 +1041,31 @@ function watchClient(): void {
     el.appendChild(devEl);
     el.appendChild(cap);
     world.appendChild(el);
-    const t: Tile = { rec, el, screen, slot, dev, place, route, seq: -1, last: Date.now(), hotUntil: 0, flag: "", since: Date.now(), clicks: 0, pages: 1, feed: [], state: "on", width: 0 };
-    screen.onSize = () => layoutTile(t);
+    // until its first copy says its size, a screen of its kind
+    if (dev === "mobile") screen.size(390, 844);
+    else if (dev === "tablet") screen.size(820, 1180);
+    else screen.size(1440, 900);
+    const t: Tile = { rec, el, screen, order: arrivals++, dev, place, route, seq: -1, last: Date.now(), hotUntil: 0, flag: "", since: Date.now(), clicks: 0, pages: 1, feed: [], state: "on", width: 0 };
+    screen.onSize = () => (dirty = true);
     (el as any)._t = t;
     (el as any)._url = url;
     (el as any)._far = far;
     (el as any)._dur = dur;
     (el as any)._chip = chip;
-    layoutTile(t);
-    setTimeout(() => el.classList.remove("new"), 40);
     tiles.set(rec, t);
+    // placed before it fades in, so it does not slide in from a corner
+    layout();
+    setTimeout(() => el.classList.remove("new"), 40);
     return t;
   }
   function dropTile(t: Tile): void {
     t.el.classList.add("gone");
     tiles.delete(t.rec);
-    slots[t.slot] = null;
     if (follow === t) unfollow();
+    else if (follow) renderSide();
     setTimeout(() => t.el.remove(), 700);
     dirty = true;
+    count();
   }
   function feed(t: Tile, s: string | null, bad?: boolean): void {
     if (!s) return;
@@ -909,7 +1085,7 @@ function watchClient(): void {
       t.el.classList.remove("nosnap");
       t.state = "on";
       t.last = Date.now();
-      if (first && !t.sample) autoFit();
+      if (first) dirty = true;
     }
     if (e[0] === "S" && e[2]) {
       if (e[2].route) setRoute(t, e[2].route);
@@ -923,7 +1099,12 @@ function watchClient(): void {
       (t.el as any)._chip.textContent = "\u00b7 " + t.flag;
     }
     if (e[0] === "H") t.state = e[2] ? "away" : "on";
-    if (e[0] === "X") t.state = "left";
+    if (e[0] === "X") {
+      t.state = "left";
+      // the count and "n of N" say it at once
+      count();
+      if (follow) renderSide();
+    }
     if (e[0] !== "P" && e[0] !== "M" && e[0] !== "W" && e[0] !== "Ri" && e[0] !== "Rd") t.last = Date.now();
     if (e[0] === "P" && t.state === "idle") t.state = "on";
     if (e[0] === "P") t.last = Math.max(t.last, Date.now() - 15000);
@@ -989,19 +1170,10 @@ function watchClient(): void {
       });
     return t.catching;
   }
-  let refit: any = null;
-  function autoFit(): void {
-    if (userMoved || follow) return;
-    clearTimeout(refit);
-    refit = setTimeout(() => fitAll(true), 400);
-  }
   function onChunk(m: any): void {
     if (!m || m.t !== "chunk" || typeof m.r !== "string") return;
     let t = tiles.get(m.r);
-    if (!t) {
-      t = makeTile(m.r, m.dev || "desktop", placeOf(m), m.u || "/");
-      autoFit();
-    }
+    if (!t) t = makeTile(m.r, m.dev || "desktop", placeOf(m), m.u || "/");
     // reading the store: this one waits its turn
     if (t.catching) {
       (t.pending = t.pending || []).push(m);
@@ -1063,12 +1235,7 @@ function watchClient(): void {
     const now = new Set<string>(j.live || []);
     const byRec: Record<string, any> = {};
     for (const r of j.recordings || []) byRec[r.rec] = r;
-    let added = false;
-    for (const rec of now) if (!tiles.has(rec)) {
-      added = true;
-      void catchUp(rec, byRec[rec]);
-    }
-    if (added) autoFit();
+    for (const rec of now) if (!tiles.has(rec)) void catchUp(rec, byRec[rec]);
     for (const t of [...tiles.values()]) if (!now.has(t.rec) && Date.now() - t.last > 30000) dropTile(t);
     count();
   }
@@ -1084,70 +1251,51 @@ function watchClient(): void {
     $("lw-split").textContent = parts.length ? "\u00b7 " + parts.join(", ") : "";
     void_.classList.toggle("empty", all.length === 0 && !locked);
   }
-  // camera
-  function fitAll(animate: boolean): void {
-    // hidden (another view): fit when it shows again
-    if (!void_.clientWidth) return;
-    const list = [...tiles.values()].filter((t) => !troubleOnly || t.hotUntil > Date.now());
-    if (!list.length) {
-      setCam({ x: 0, y: 0, z: 0.6 }, animate);
-      return;
-    }
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const t of list) {
-      const l = parseFloat(t.el.style.left) || 0, tp = parseFloat(t.el.style.top) || 0;
-      x0 = Math.min(x0, l);
-      x1 = Math.max(x1, l + (t.el.offsetWidth || t.width + 24));
-      y0 = Math.min(y0, tp);
-      y1 = Math.max(y1, tp + (t.el.offsetHeight || 400));
-    }
-    const pad = 36;
-    const z = Math.max(0.06, Math.min(0.9, Math.min((W() - pad * 2) / (x1 - x0), (H() - pad * 2) / (y1 - y0))));
-    setCam({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, z }, animate);
-  }
-  function setCam(to: typeof cam, animate: boolean): void {
-    if (!animate) {
-      cam.x = to.x;
-      cam.y = to.y;
-      cam.z = to.z;
-      anim = null;
-      dirty = true;
-      return;
-    }
-    anim = { from: { ...cam }, to, t0: performance.now(), ms: 650 };
-  }
-  function zoomAt(f: number, px: number, py: number): void {
-    userMoved = true;
-    const z = Math.max(0.05, Math.min(3, cam.z * f));
-    const wx = cam.x + (px - W() / 2) / cam.z;
-    const wy = cam.y + (py - H() / 2) / cam.z;
-    cam.x = wx - (px - W() / 2) / z;
-    cam.y = wy - (py - H() / 2) / z;
-    cam.z = z;
-    anim = null;
-    dirty = true;
-  }
+  // following one visitor
   function focusTile(t: Tile): void {
+    if (!tiles.has(t.rec)) return;
     follow = t;
+    snapNext();
     void_.classList.add("following");
     for (const x of tiles.values()) x.el.classList.toggle("focus", x === t);
-    // the tile as laid out (frame, address bar, caption), beside the panel
-    const l = parseFloat(t.el.style.left) || 0, tp = parseFloat(t.el.style.top) || 0;
-    const tw = t.el.offsetWidth || t.width + 24, th = t.el.offsetHeight || 500;
-    const z = Math.min(2.4, Math.min((W() - 400) / (tw + 40), (H() - 72) / (th + 40)));
-    setCam({ x: l + tw / 2 + 160 / z, y: tp + th / 2 - 8 / z, z }, true);
     side.classList.add("on");
+    layout();
     renderSide();
   }
   function unfollow(): void {
+    const was = follow;
+    if (!was) return;
     follow = null;
+    snapNext();
     void_.classList.remove("following");
     for (const x of tiles.values()) x.el.classList.remove("focus");
     side.classList.remove("on");
+    layout();
+    // back where they were: the screen they followed in sight, and the keyboard on it
+    if (tiles.has(was.rec)) {
+      const y = parseFloat(was.el.style.top) || 0;
+      if (y < world.scrollTop || y + was.el.offsetHeight > world.scrollTop + H()) world.scrollTop = Math.max(0, y - PAD);
+      try {
+        was.el.focus({ preventScroll: true });
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  }
+  /** The previous (-1) or next (1) visitor in the rows, while following. */
+  function step(d: number): void {
+    const list = visitors();
+    if (!follow || list.length < 2) return;
+    const i = list.indexOf(follow);
+    focusTile(list[(i + d + list.length) % list.length]!);
   }
   function renderSide(): void {
     const t = follow;
     if (!t) return;
+    const list = visitors();
+    $("lw-pos").textContent = list.length > 1 ? (list.indexOf(t) + 1) + " of " + list.length : "";
+    $("lw-prev").classList.toggle("hidden", list.length < 2);
+    $("lw-next").classList.toggle("hidden", list.length < 2);
     $("lw-sroute").textContent = t.route;
     const dl = $("lw-sdl");
     dl.textContent = "";
@@ -1174,177 +1322,64 @@ function watchClient(): void {
     }
     if (!t.feed.length) ul.appendChild(mk("li", "", "Waiting for their next move"));
   }
-  // drawing: the camera, the dot field, which tiles show their page, the map
-  function frame(now: number): void {
+  // each frame: the screens' states, and the rows when something changed
+  function frame(): void {
     requestAnimationFrame(frame);
     if (!started || !liveOn) return;
-    if (anim) {
-      const k = Math.min(1, (now - anim.t0) / anim.ms);
-      const e = 1 - Math.pow(1 - k, 3);
-      cam.x = anim.from.x + (anim.to.x - anim.from.x) * e;
-      cam.y = anim.from.y + (anim.to.y - anim.from.y) * e;
-      cam.z = anim.from.z + (anim.to.z - anim.from.z) * e;
-      if (k >= 1) anim = null;
-      dirty = true;
-    }
     const nowMs = Date.now();
     for (const t of tiles.values()) {
       const hot = t.hotUntil > nowMs;
-      if (hot !== t.el.classList.contains("hot")) t.el.classList.toggle("hot", hot);
+      if (hot !== t.el.classList.contains("hot")) {
+        t.el.classList.toggle("hot", hot);
+        // Problems shows the screens with a problem now: one more, or one less
+        if (troubleOnly) dirty = true;
+      }
       const idle = t.state === "on" && nowMs - t.last > 20000;
       t.el.classList.toggle("idle", idle);
       t.el.classList.toggle("away", t.state === "away");
-      const show = !troubleOnly || hot || t === follow;
-      t.el.style.display = show ? "" : "none";
       // left (and no next page within 8 s): goes
       if (t.state === "left" && nowMs - t.last > 8000) dropTile(t);
     }
-    if (!dirty) return;
-    dirty = false;
-    const w = W(), h = H();
-    world.style.transform = "translate(" + (w / 2 - cam.x * cam.z) + "px," + (h / 2 - cam.y * cam.z) + "px) scale(" + cam.z + ")";
-    for (const t of tiles.values()) {
-      const [sx, sy] = slotXY(t.slot);
-      const left = (sx - cam.x) * cam.z + w / 2;
-      const top = (sy - cam.y) * cam.z + h / 2;
-      const half = (SLOT_W / 2) * cam.z;
-      const off = left + half < -50 || left - half > w + 50 || top + half < -50 || top - half > h + 50;
-      t.el.classList.toggle("off", off);
-      t.el.classList.toggle("far", Math.max(t.width, (t.screen.h * t.width) / t.screen.w) * cam.z < 90);
-    }
-    const css = window.getComputedStyle(void_);
-    const tok = (k: string, d: string): string => (css.getPropertyValue(k) || d).trim() || d;
-    // dots
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (dots.width !== Math.round(w * dpr)) {
-      dots.width = Math.round(w * dpr);
-      dots.height = Math.round(h * dpr);
-    }
-    const g = dots.getContext("2d");
-    if (g) {
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, w, h);
-      let step = 40 * cam.z;
-      while (step < 14) step *= 2;
-      const ox = ((w / 2 - cam.x * cam.z) % step + step) % step;
-      const oy = ((h / 2 - cam.y * cam.z) % step + step) % step;
-      g.fillStyle = tok("--lw-dot", "#1B2029");
-      const r = Math.max(0.8, Math.min(1.6, cam.z * 1.6));
-      for (let x = ox; x < w; x += step) for (let y = oy; y < h; y += step) g.fillRect(x - r / 2, y - r / 2, r, r);
-    }
-    // map
-    const m = mini.getContext("2d");
-    if (m) {
-      const mw = mini.width, mh = mini.height;
-      m.clearRect(0, 0, mw, mh);
-      const list = [...tiles.values()];
-      let x0 = -SLOT_W, y0 = -SLOT_H, x1 = SLOT_W, y1 = SLOT_H;
-      for (const t of list) {
-        const [sx, sy] = slotXY(t.slot);
-        x0 = Math.min(x0, sx - SLOT_W);
-        x1 = Math.max(x1, sx + SLOT_W);
-        y0 = Math.min(y0, sy - SLOT_H);
-        y1 = Math.max(y1, sy + SLOT_H);
-      }
-      const s = Math.min(mw / (x1 - x0), mh / (y1 - y0));
-      const ox = (mw - (x1 - x0) * s) / 2 - x0 * s;
-      const oy = (mh - (y1 - y0) * s) / 2 - y0 * s;
-      (mini as any)._map = { s, ox, oy };
-      for (const t of list) {
-        const [sx, sy] = slotXY(t.slot);
-        m.fillStyle = t.hotUntil > nowMs ? tok("--warn-f", "#FF6A4D") : t === follow ? tok("--accent", "#3DDC97") : tok("--lw-map", "#5E6576");
-        const tw = (t.dev === "mobile" ? 230 : 540) * s;
-        const th = (t.dev === "mobile" ? 480 : 380) * s;
-        m.fillRect(ox + sx * s - tw / 2, oy + sy * s - th / 2, tw, th);
-      }
-      m.strokeStyle = tok("--ink3", "#8B92A2");
-      m.lineWidth = 1.5;
-      const vw = (w / cam.z) * s, vh = (h / cam.z) * s;
-      m.strokeRect(ox + cam.x * s - vw / 2, oy + cam.y * s - vh / 2, vw, vh);
-    }
+    if (dirty) layout();
   }
   // input
   (function input(): void {
-    let down: { x: number; y: number; cx: number; cy: number; moved: boolean; tile: Tile | null } | null = null;
-    void_.addEventListener("pointerdown", (e: PointerEvent) => {
-      if ((e.target as any).closest && (e.target as any).closest(".lw-mini,.lw-side,.lw-lock,.lw-empty .btn")) return;
-      const tileEl = (e.target as any).closest ? (e.target as any).closest(".lw-tile") : null;
-      down = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false, tile: tileEl ? tileEl._t : null };
-      void_.setPointerCapture(e.pointerId);
+    world.addEventListener("click", (e: MouseEvent) => {
+      const el = (e.target as any).closest ? (e.target as any).closest(".lw-tile") : null;
+      if (el && el._t && el._t !== follow) focusTile(el._t);
     });
-    void_.addEventListener("pointermove", (e: PointerEvent) => {
-      if (!down) return;
-      const dx = e.clientX - down.x, dy = e.clientY - down.y;
-      if (!down.moved && Math.abs(dx) + Math.abs(dy) > 4) {
-        down.moved = true;
-        void_.classList.add("drag");
-      }
-      if (down.moved) {
-        userMoved = true;
-        cam.x = down.cx - dx / cam.z;
-        cam.y = down.cy - dy / cam.z;
-        anim = null;
-        dirty = true;
-      }
+    world.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const el = (e.target as any).closest ? (e.target as any).closest(".lw-tile") : null;
+      if (!el || !el._t || el._t === follow) return;
+      e.preventDefault();
+      focusTile(el._t);
     });
-    const up = (): void => {
-      if (down && !down.moved && down.tile) focusTile(down.tile);
-      down = null;
-      void_.classList.remove("drag");
-    };
-    void_.addEventListener("pointerup", up);
-    void_.addEventListener("pointercancel", up);
-    void_.addEventListener(
-      "wheel",
-      (e: WheelEvent) => {
-        if ((e.target as any).closest && (e.target as any).closest(".lw-side")) return;
-        e.preventDefault();
-        const r = void_.getBoundingClientRect();
-        const mouse = e.deltaMode !== 0 || (Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 50 && e.deltaX === 0);
-        if (e.ctrlKey || e.metaKey || mouse) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
-        else {
-          cam.x += e.deltaX / cam.z;
-          cam.y += e.deltaY / cam.z;
-          anim = null;
-          dirty = true;
-        }
-      },
-      { passive: false },
-    );
-    void_.addEventListener("keydown", (e: KeyboardEvent) => {
-      const k = e.key;
-      if (k === "f" || k === "F") fitAll(true);
-      else if (k === "+" || k === "=") zoomAt(1.25, W() / 2, H() / 2);
-      else if (k === "-") zoomAt(0.8, W() / 2, H() / 2);
-      else if (k === "Escape") {
-        unfollow();
-        fitAll(true);
-      } else if (k.indexOf("Arrow") === 0) {
-        const d = 80 / cam.z;
-        if (k === "ArrowLeft") cam.x -= d;
-        if (k === "ArrowRight") cam.x += d;
-        if (k === "ArrowUp") cam.y -= d;
-        if (k === "ArrowDown") cam.y += d;
-        dirty = true;
-      } else return;
+    world.addEventListener("scroll", onScreen, { passive: true });
+    // Esc and the arrows while following, wherever the focus is (not while typing, nor under the recording player)
+    document.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (!follow || !liveOn || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!$("live").getClientRects().length) return;
+      const player = document.getElementById("rc-player");
+      if (player && player.classList.contains("on")) return;
+      const tg = e.target as any;
+      if (tg && (tg.isContentEditable || /^(input|textarea|select)$/i.test(tg.tagName || ""))) return;
+      if (e.key === "Escape") unfollow();
+      else if (e.key === "ArrowRight" || e.key === "ArrowDown") step(1);
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") step(-1);
+      else return;
       e.preventDefault();
     });
-    $("lw-in").addEventListener("click", () => zoomAt(1.3, W() / 2, H() / 2));
-    $("lw-out").addEventListener("click", () => zoomAt(1 / 1.3, W() / 2, H() / 2));
-    $("lw-fit").addEventListener("click", () => {
-      unfollow();
-      userMoved = false;
-      fitAll(true);
-    });
-    $("lw-back").addEventListener("click", () => {
-      unfollow();
-      fitAll(true);
-    });
+    $("lw-back").addEventListener("click", unfollow);
+    $("lw-all").addEventListener("click", unfollow);
+    $("lw-prev").addEventListener("click", () => step(-1));
+    $("lw-next").addEventListener("click", () => step(1));
     document.querySelectorAll("[data-lwf]").forEach((b: any) =>
       b.addEventListener("click", () => {
         troubleOnly = b.getAttribute("data-lwf") === "problems";
         document.querySelectorAll("[data-lwf]").forEach((x: any) => x.setAttribute("aria-pressed", String(x === b)));
-        fitAll(true);
+        if (follow) unfollow();
+        dirty = true;
       }),
     );
     $("lw-full").addEventListener("click", () => {
@@ -1355,21 +1390,13 @@ function watchClient(): void {
         /* ignore */
       }
     });
-    mini.addEventListener("click", (e: MouseEvent) => {
-      const map = (mini as any)._map;
-      if (!map) return;
-      const r = mini.getBoundingClientRect();
-      const x = ((e.clientX - r.left) / r.width) * mini.width;
-      const y = ((e.clientY - r.top) / r.height) * mini.height;
-      setCam({ x: (x - map.ox) / map.s, y: (y - map.oy) / map.s, z: cam.z }, true);
-    });
     window.addEventListener("resize", () => (dirty = true));
     try {
-      new MutationObserver(() => (dirty = true)).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      new ResizeObserver(() => (dirty = true)).observe(void_);
     } catch (e) {
       /* ignore */
     }
-    document.addEventListener("fullscreenchange", () => setTimeout(() => fitAll(false), 60));
+    document.addEventListener("fullscreenchange", () => setTimeout(() => (dirty = true), 60));
   })();
 
   // samples: the sample dashboard, and behind Free's lock
@@ -1390,7 +1417,6 @@ function watchClient(): void {
       count();
     };
     for (let i = 0; i < n; i++) add();
-    fitAll(false);
     let tick = 0;
     sampleTimer = setInterval(() => {
       // only while Live Watch is the open view
@@ -1402,10 +1428,7 @@ function watchClient(): void {
         const first = [...tiles.values()][0]!;
         applyEvent(first, ["X", tick * 60], false);
       }
-      if (!locked && tick % 400 === 200 && tiles.size < 12) {
-        add();
-        if (!userMoved && !follow) fitAll(true);
-      }
+      if (!locked && tick % 400 === 200 && tiles.size < 12) add();
     }, 60);
   }
   function lock(j: any): void {
@@ -1436,7 +1459,6 @@ function watchClient(): void {
         void refreshLive();
       }
       dirty = true;
-      if (!userMoved && !follow) setTimeout(() => fitAll(false), 30);
       return;
     }
     started = true;
@@ -1452,13 +1474,11 @@ function watchClient(): void {
         $("lw-setup").classList.remove("hidden");
       }
       await refreshLive();
-      fitAll(false);
       connect();
       setInterval(() => liveOn && refreshLive(), 15000);
     }
     count();
-    setTimeout(() => fitAll(false), 50);
-    void_.focus({ preventScroll: true });
+    dirty = true;
   }
   function stopLive(): void {
     liveOn = false;
