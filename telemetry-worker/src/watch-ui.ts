@@ -2,7 +2,7 @@
 // dashboard by src/pages.ts dashboardPage.
 //
 //   Live Watch   every screen on the site now, as rounded screens on a dark canvas you can drag and zoom; click one
-//                to follow it. A paid plan's (Pro and up); Free sees sample screens behind the trial.
+//                to follow it. A paid plan's (Solo Dev and up); Free sees sample screens behind the trial.
 //   Recordings   the app's recordings (Free keeps 5 a month) and a player: play, pause, speed, skip idle, a timeline
 //                with clicks, page loads and flags.
 //
@@ -1264,7 +1264,7 @@ function watchClient(): void {
     const up = (j && j.upgrade) || {};
     const lockEl = mk("div", "lw-lock");
     const card = mk("div", "lw-card");
-    card.appendChild(mk("div", "k", (up.plan || "Pro") + " feature"));
+    card.appendChild(mk("div", "k", (up.plan || "Solo Dev") + " feature"));
     card.appendChild(mk("h2", "", "See every visitor's screen, live"));
     card.appendChild(mk("p", "", "Follow anyone on your site as they browse, and spot where they get stuck."));
     const acts = mk("div", "acts");
@@ -1348,7 +1348,7 @@ function watchClient(): void {
       // the month is counted in UTC
       const resets = new Date(plan.resets).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
       const more = (j.upgrade.limit || 5000).toLocaleString();
-      n.appendChild(mk("span", "", full ? "This month's " + plan.limit + " recordings are used. Recording starts again on " + resets + "." : (j.upgrade.plan || "Pro") + " records " + more + " visits a month and adds Live Watch."));
+      n.appendChild(mk("span", "", full ? "This month's " + plan.limit + " recordings are used. Recording starts again on " + resets + "." : (j.upgrade.plan || "Solo Dev") + " records " + more + " visits a month and adds Live Watch."));
       const a = mk("a", "btn sm" + (full ? "" : " ghost"), j.upgrade.trial_days ? "Start " + j.upgrade.trial_days + "-day free trial" : "See plans");
       a.href = j.upgrade.url;
       n.appendChild(a);

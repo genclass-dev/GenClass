@@ -69,7 +69,7 @@ async function chunk(e: Env, token: string, o: { rec?: string; s?: number; event
 }
 const ok = async (e: Env, token: string) => (await (await handle(new Request(`${ORIGIN}/api/v1/watch/ok?t=${token}`), e, { now })).json()) as any;
 
-/** An account's app on Pro (GenClass's grant of the Pro plan, as for a trial). */
+/** An account's app on Solo Dev (GenClass's grant of the Solo Dev plan, as for a trial). */
 async function proApp(e: Env, sql: ReturnType<typeof d1>) {
   const { cookie, account } = await signedIn(e);
   const app = await createApp(e, cookie);
@@ -162,13 +162,13 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
 });
 
 describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
-  it("an account's app: the list with the plan's numbers, one recording's chunks in pages, Live Watch on Pro", async () => {
+  it("an account's app: the list with the plan's numbers, one recording's chunks in pages, Live Watch on Solo Dev", async () => {
     const watching = rooms(1);
     const { env: e, sql } = env({ WATCH: watching.ns });
     const { cookie, app } = await proApp(e, sql);
     for (let s = 0; s < 45; s++) await chunk(e, app.token, { s, events: [["P", s * 10, s, s]] });
     const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
-    expect(list.plan).toMatchObject({ id: "team", name: "Pro", live_watch: true, limit: 5000, used: 1 });
+    expect(list.plan).toMatchObject({ id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1 });
     expect(list.upgrade).toBeNull();
     expect(list.recordings).toHaveLength(1);
     expect(list.recordings[0]).toMatchObject({ rec: REC(1), device: "mobile", entry: "/products/:id" });
@@ -196,7 +196,7 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     await chunk(e, app.token);
     const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
     expect(list.plan).toMatchObject({ id: "free", live_watch: false, limit: 5, used: 1 });
-    expect(list.upgrade).toMatchObject({ plan: "Pro", trial_days: 7, limit: 5000 });
+    expect(list.upgrade).toMatchObject({ plan: "Solo Dev", trial_days: 7, limit: 5000 });
     expect(list.live).toBeNull();
     const sock = await call(e, "GET", `/api/account/projects/${app.id}/watch/live`, { cookie, headers: { upgrade: "websocket" } });
     expect(sock.status).toBe(402);
@@ -312,7 +312,7 @@ describe("Live Watch: turning it on from the dashboard (LIVE-WATCH.md section 7)
     const win = new Window({ url: "https://genclass.dev/dashboard/0123456789abcdef0123456789abcdef#recordings", settings: { disableIframePageLoading: true } } as never);
     const doc = win.document;
     doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv"}</script>` + mod.watchSections();
-    const answer = { plan: { id: "free", name: "Free", live_watch: false, limit: 5, used: 0, resets: "2026-12-01T00:00:00.000Z" }, upgrade: { plan: "Pro", trial_days: 7, limit: 5000, url: "/account/billing" }, recordings: [], live: null, runtime: "0.3.0-beta.8" };
+    const answer = { plan: { id: "free", name: "Free", live_watch: false, limit: 5, used: 0, resets: "2026-12-01T00:00:00.000Z" }, upgrade: { plan: "Solo Dev", trial_days: 7, limit: 5000, url: "/account/billing" }, recordings: [], live: null, runtime: "0.3.0-beta.8" };
     const fetchStub = async () => new win.Response(JSON.stringify(answer), { status: 200 });
     new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: () => void) => setTimeout(() => f(), 16), undefined);
     await new Promise((r) => setTimeout(r, 60));

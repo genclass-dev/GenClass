@@ -504,12 +504,12 @@ npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote
 npx --yes wrangler@4 deploy
 ```
 
-### Live Watch: migration 0027, the room, the bucket rule (owner steps)
+### Live Watch: migration 0028, the room, the bucket rule (owner steps)
 
 Live Watch (docs/runtime/LIVE-WATCH.md) needs, in this order, before or with the collector deploy that has it:
 
 1. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`
-   (migration 0027, `watch_recordings`; it only creates a table and two indexes).
+   (migration 0028, `watch_recordings`; it only creates a table and two indexes).
 2. `npx --yes wrangler@4 deploy`: its `[[migrations]]` tag `v1-watch-room` creates the `WatchRoom` Durable Object class
    for the `WATCH` binding (SQLite-backed, nothing stored in it).
 3. An R2 lifecycle rule that expires `watch/` after 30 days, next to the daily sweep:

@@ -9,7 +9,7 @@ call it Live Watch", a beta, with a Recordings tab where Free keeps 5 recordings
 trial). Not released, not deployed. Widening what telemetry sends needs the owner's OK (AGENTS.md rule 8); section 8
 lists what this sends for that OK.
 
-| | Free | Pro | Business | Enterprise |
+| | Free | Solo Dev | Startup | Enterprise |
 |---|---|---|---|---|
 | Recordings kept a month, per app | 5 | 5,000 | 20,000 | no limit |
 | Live Watch | sample screens behind the trial | yes | yes | yes |
@@ -94,7 +94,7 @@ flags, device class, window size, the route it started on, `e=1` on the last chu
 
 - The chunk is checked (at most 1 MB compressed, 8 MB plain, 5,000 events, a JSON array of arrays) and stored as it
   came in R2 at `watch/<token>/<recording>/<chunk, 6 digits>.json.gz`.
-- D1 (`watch_recordings`, migration 0027) gets one row per recording, written with chunk 0 in the same statement that
+- D1 (`watch_recordings`, migration 0028) gets one row per recording, written with chunk 0 in the same statement that
   checks the plan's monthly count, and updated every 6th chunk and on the last from the summary (values set, never
   added, so a retried chunk never counts twice). A chunk 0 past the limit answers `rec: false` and is not stored; the
   runtime stops. The country (two letters) and the city are Cloudflare's for the request; no IP, user agent, region,
@@ -177,6 +177,6 @@ Not yet:
   pixel by pixel; that number goes to RESULTS.md before the beta is announced.
 - Shadow DOM, same-origin iframes, `adoptedStyleSheets`, canvas and video content (shown as boxes).
 - Fonts and stylesheets on hosts without CORS or behind a login (a proxy through the collector would fix both).
-- The R2 lifecycle rule, migration 0027 on production D1, the Durable Object migration (applied by `wrangler deploy`),
+- The R2 lifecycle rule, migration 0028 on production D1, the Durable Object migration (applied by `wrangler deploy`),
   a runtime release, the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
   setup step.
