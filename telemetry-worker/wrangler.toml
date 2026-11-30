@@ -38,7 +38,7 @@ routes = [
 # deploy) to every release once release.yml has published it and jsDelivr serves it: 0.3.0-beta.5 now, "0.3.0" at 0.3.0
 # (with RUNTIME_PKG).
 [vars]
-RUNTIME_ON_NPM = "0.3.0-beta.8"
+RUNTIME_ON_NPM = "0.3.0-beta.7"
 # Where a one-line notice goes when someone unsubscribes on genclass.dev/unsubscribe (src/unsubscribe.ts): the inbox
 # of whoever writes that email, so they see it before they write again. Unset: the row is saved and no notice is sent.
 UNSUBSCRIBE_NOTIFY = "sarah@genclass.dev"
