@@ -180,7 +180,7 @@ export function watchSections(): string {
   <div id="rc-body"><p class="quiet">Loading recordings…</p></div>
 </section>
 <div class="rc-player" id="rc-player" role="dialog" aria-modal="true" aria-label="Recording">
-  <div class="rc-top"><b id="rc-title">Recording</b><span id="rc-meta"></span><span class="sp"></span><button class="rc-x" type="button" id="rc-close" aria-label="Close (Esc)">${icon("x", 14)}</button></div>
+  <div class="rc-top"><b id="rc-title">Recording</b><span id="rc-meta"></span><span class="sp"></span><button class="btn sm ghost hidden" type="button" id="rc-del">Delete</button><button class="rc-x" type="button" id="rc-close" aria-label="Close (Esc)">${icon("x", 14)}</button></div>
   <div class="rc-stage" id="rc-stage"><div class="rc-skip" id="rc-skip">Skipping idle time</div></div>
   <div class="rc-ctl">
     <button class="rc-pp" type="button" id="rc-play" aria-label="Pause">${play}</button>
@@ -1459,9 +1459,16 @@ function watchClient(): void {
     ev.sort((a, b) => a[1] - b[1]);
     return ev;
   }
+  // the recording open in the player (null for a sample), for Delete
+  let openRec: string | null = null;
   async function openPlayer(r: any, sample: number | null): Promise<void> {
     closePlayer();
     player.classList.add("on");
+    openRec = sample === null ? r.rec : null;
+    const del = $("rc-del");
+    del.classList.toggle("hidden", openRec === null);
+    del.removeAttribute("data-armed");
+    del.textContent = "Delete";
     $("rc-title").textContent = r.entry || "/";
     $("rc-meta").textContent = (r.device === "mobile" ? "Phone" : r.device === "tablet" ? "Tablet" : "Desktop") + (placeOf(r) ? " · " + placeOf(r) : "") + " · " + ago(r.started) + (sample !== null ? " · Sample" : "");
     const screen = new Screen("lw-screen");
@@ -1556,6 +1563,38 @@ function watchClient(): void {
     pl = null;
   }
   $("rc-close").addEventListener("click", closePlayer);
+  // Delete: the first click asks, the second (within 6 s) deletes the recording for good (its chunks and its row)
+  $("rc-del").addEventListener("click", () => {
+    const b = $("rc-del");
+    const rec = openRec;
+    if (!rec) return;
+    if (b.getAttribute("data-armed") !== "1") {
+      b.setAttribute("data-armed", "1");
+      b.textContent = "Delete for good?";
+      setTimeout(() => {
+        if (b.getAttribute("data-armed") === "1") {
+          b.removeAttribute("data-armed");
+          b.textContent = "Delete";
+        }
+      }, 6000);
+      return;
+    }
+    b.disabled = true;
+    fetch(API + "/" + encodeURIComponent(rec), { method: "DELETE", credentials: "same-origin", headers: { accept: "application/json" } })
+      .then((res) => {
+        if (res.status !== 204) return res.json().catch(() => ({})).then((j: any) => { throw new Error((j && j.error) || "HTTP " + res.status); });
+        closePlayer();
+        void loadRecordings();
+      })
+      .catch((x: any) => {
+        $("rc-meta").textContent = "Not deleted: " + x.message + ".";
+      })
+      .then(() => {
+        b.disabled = false;
+        b.removeAttribute("data-armed");
+        b.textContent = "Delete";
+      });
+  });
   $("rc-play").addEventListener("click", () => {
     if (!pl) return;
     if (pl.cur >= pl.dur) seek(0);

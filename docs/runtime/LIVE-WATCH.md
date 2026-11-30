@@ -42,7 +42,12 @@ event log and the situation are identical with Live Watch on and off").
 
 `watch: true` in `GenClass.init`, `data-watch="on"` on the script tag, `watch=on` in the meta tag, or
 `window.GENCLASS_CONFIG.watch`. It needs telemetry on and the app's token (or your own endpoint), so every telemetry
-opt-out and Global Privacy Control turn it off. `watch: { sample: 0.25 }` records a share of new visits.
+opt-out and Global Privacy Control turn it off. `watch: { sample: 0.25 }` records a share of new visits. Crawlers
+(a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed, a headless browser) and browsers driven by
+automation (`navigator.webdriver`) start nothing, so a page Googlebot renders uses none of the plan's recordings;
+`watch: { automation: true }` records them too, for an app's own end-to-end tests. The owner deletes a recording
+from the player (Delete, twice; `DELETE .../watch/<recording>`, our Origin only); deleting the app or the account
+deletes every recording with it.
 
 The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); the recorder is the lazy chunk
 `dist/watch/index.js` (5.9 KB minified and gzipped; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks

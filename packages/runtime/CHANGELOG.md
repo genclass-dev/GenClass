@@ -20,7 +20,8 @@
   page changes. Typed values are dots, password, card and one-time-code fields are never read, scripts, handlers,
   iframe and media sources and the query string are never recorded, and e-mail addresses and long numbers in text are
   dots; `data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` hide more,
-  `watch: { sample }` records a share of visits. The collector keeps each recording's city and country as Cloudflare
+  `watch: { sample }` records a share of visits; crawlers and automated browsers are not recorded (`watch: {
+  automation: true }` for your own tests). The owner can delete any recording; deleting the app deletes them all. The collector keeps each recording's city and country as Cloudflare
   names them, never the IP address. Off by default; every telemetry opt-out and Global Privacy Control
   turn it off; a console line says so on each recorded page. The recorder is GenClass's own (no new dependency): a
   lazy chunk, `dist/watch/index.js`, 5.9 KB gzip, that copies the page in 8 ms idle slices; the first load grows by

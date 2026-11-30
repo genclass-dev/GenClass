@@ -632,7 +632,9 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     if (!(await linkUnlocked(request, env, env.DB, p.token, now))) return lockedJson();
     const access = await projectAccess(env.DB, p, env, now);
     if (!hasDashboard(access)) return json(402, { ok: false, error: lockedError(env), locked: true });
-    return watchApi(request, url, watchLink[2] ?? "", env, env.DB, p.token, access.plan, now, upgradeUrl(env));
+    // a private link is the app's own key to its dashboard: it may delete a recording, from our own pages
+    const canDelete = request.method === "DELETE" && request.headers.get("origin") === authConfig(env).origin;
+    return watchApi(request, url, watchLink[2] ?? "", env, env.DB, p.token, access.plan, now, upgradeUrl(env), canDelete);
   }
 
   // the empty, script-free document recordings are rebuilt in (src/watch.ts framePage)

@@ -487,6 +487,8 @@ export async function watchApi(
   plan: Plan,
   now: Date,
   upgradeUrl: string,
+  /** The caller checked this viewer may delete (the app's owner, or its private link, with our Origin). */
+  canDelete = false,
 ): Promise<Response> {
   const get = request.method === "GET" || request.method === "HEAD";
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -497,9 +499,19 @@ export async function watchApi(
     }
     return watchLive(request, env as { WATCH?: RoomNamespace }, token);
   }
+  const m = /^\/([0-9a-f]{16})$/.exec(sub);
+  // one recording deleted, at once: its chunks, then its row (a tab still on the site is told "unknown recording" at
+  // its next summary and stops; anything it sent before that goes with the bucket's 30-day rule)
+  if (request.method === "DELETE" && m) {
+    if (!canDelete) return json(403, { ok: false, error: "only the app's owner can delete a recording" });
+    const row = await db.prepare("SELECT rec FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).first();
+    if (!row) return json(404, { ok: false, error: "not found" });
+    await deleteChunks(env.BUCKET, recPrefix(token, m[1]!));
+    await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).run();
+    return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+  }
   if (!get) return json(405, { ok: false, error: "method not allowed" });
   if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl }));
-  const m = /^\/([0-9a-f]{16})$/.exec(sub);
   if (!m) return json(404, { ok: false, error: "not found" });
   const r = await watchChunks(env.BUCKET, db, token, m[1]!, int(url.searchParams.get("from"), MAX_SEQ));
   return r ? json(200, r) : json(404, { ok: false, error: "not found" });
@@ -507,20 +519,32 @@ export async function watchApi(
 
 // ------------------------------------------------------------------------------------------ retention
 
+/** Every object under `prefix` (at most 50,000 a call; the bucket's lifecycle rule takes anything left). */
+async function deleteChunks(bucket: BucketLike, prefix: string): Promise<void> {
+  if (!bucket.list || !bucket.delete) return;
+  for (let i = 0; i < 50; i++) {
+    const l = await bucket.list({ prefix, limit: 1000 });
+    if (!l.objects.length) break;
+    await bucket.delete(l.objects.map((o) => o.key));
+    if (!l.truncated) break;
+  }
+}
+
+/** An app's recordings, when the app or its account is deleted: the rows, then the chunks under watch/<token>/. */
+export async function forgetRecordings(db: D1Like, bucket: BucketLike, tokens: string[]): Promise<void> {
+  for (const t of tokens) {
+    await db.prepare("DELETE FROM watch_recordings WHERE token = ?").bind(t).run().catch(() => undefined);
+    await deleteChunks(bucket, `watch/${t}/`).catch(() => undefined);
+  }
+}
+
 /** Recordings past RECORDING_DAYS: their chunks and rows (at most `max` recordings a run). */
 export async function watchRetention(db: D1Like, bucket: BucketLike, now: Date, max = 200): Promise<number> {
   const before = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
   const old = await db.prepare("SELECT token, rec FROM watch_recordings WHERE last_at < ? LIMIT ?").bind(before, max).all<{ token: string; rec: string }>();
   for (const r of old.results) {
     try {
-      if (bucket.list && bucket.delete) {
-        for (let i = 0; i < 50; i++) {
-          const l = await bucket.list({ prefix: recPrefix(r.token, r.rec), limit: 1000 });
-          if (!l.objects.length) break;
-          await bucket.delete(l.objects.map((o) => o.key));
-          if (!l.truncated) break;
-        }
-      }
+      await deleteChunks(bucket, recPrefix(r.token, r.rec));
       await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(r.token, r.rec).run();
     } catch {
       /* the next run tries again */

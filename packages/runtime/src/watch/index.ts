@@ -87,6 +87,8 @@ export interface WatchContext {
   maskText: boolean;
   /** Share of new recordings kept, 0 to 1. */
   sample: number;
+  /** Record crawlers and automated browsers too (InitOptions.watch `automation`). */
+  automation?: boolean;
   senders: { fetch?: typeof fetch; beacon?: (url: string, data?: BodyInit | null) => boolean };
   /** The recording ended for good on this page (the reason is runtime.watch.reason). */
   done(reason: string): void;
@@ -208,7 +210,7 @@ export function startWatch(
   senders: WatchContext["senders"],
   done: (reason: string) => void,
 ): WatchController {
-  const o = (on !== null && typeof on === "object" ? on : {}) as { maskText?: unknown; sample?: unknown };
+  const o = (on !== null && typeof on === "object" ? on : {}) as { maskText?: unknown; sample?: unknown; automation?: unknown };
   return record(rt, {
     token: t.token,
     endpoint: watchEndpoint(t.endpoint),
@@ -216,9 +218,21 @@ export function startWatch(
     sensitive,
     maskText: o.maskText === true,
     sample: typeof o.sample == "number" && o.sample >= 0 && o.sample <= 1 ? o.sample : 1,
+    automation: o.automation === true,
     senders,
     done,
   });
+}
+
+/**
+ * A user agent that names a crawler (Googlebot/2.1, bingbot/2.0, AhrefsBot/7.0, "compatible; ... bot", a spider or
+ * crawler, Lighthouse, PageSpeed, a headless browser) or a browser driven by automation (navigator.webdriver). A
+ * phone named "CUBOT" is not one: "bot" counts only before a slash or as a word of its own.
+ */
+const BOT_UA = /[a-z]bot\/|\bbot\b|duckduckbot|crawler|spider|slurp|mediapartners|bingpreview|facebookexternalhit|headlesschrome|phantomjs|lighthouse|pagespeed|gtmetrix|inspectiontool|prerender/i;
+export function isAutomation(nav: { webdriver?: unknown; userAgent?: unknown } | undefined): boolean {
+  if (!nav) return false;
+  return nav.webdriver === true || (typeof nav.userAgent === "string" && BOT_UA.test(nav.userAgent));
 }
 
 /** The recorder itself, with everything it uses handed in. */
@@ -230,6 +244,12 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   let stopped = false;
   if (!doc || !g.MutationObserver || typeof g.addEventListener !== "function") {
     ctx.done("unsupported");
+    return { id: null, stop() {} };
+  }
+  // crawlers and automated browsers are not visitors: nothing is recorded and none of the plan's recordings is used
+  // (a page Googlebot renders would otherwise start one), unless the app asks for its own tests
+  if (!ctx.automation && isAutomation(g.navigator as { webdriver?: unknown; userAgent?: unknown } | undefined)) {
+    ctx.done("automation");
     return { id: null, stop() {} };
   }
   const origin0 = g.performance?.timeOrigin;

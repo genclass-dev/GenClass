@@ -978,14 +978,16 @@ export interface InitOptions {
    * typed values are dots of the same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`;
    * e-mail addresses and runs of 9 or more digits in text are dots; `data-genclass-mask` turns an element's text into
    * dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
-   * records that share of new visits. **Default: off.** Needs telemetry on and the app's `token` (or your own
+   * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)
+   * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
+   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off.** Needs telemetry on and the app's `token` (or your own
    * `telemetry.endpoint`); every telemetry opt-out and Global Privacy Control turn it off too. One `sessionStorage`
    * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording. Where
    * recording needs consent (the EU, EEA and UK, Quebec), leave it off and call `runtime.watch.start()` once the
    * visitor agrees. Also `data-watch="on"`, `<meta name="genclass" content="watch=on">`,
    * `window.GENCLASS_CONFIG.watch`. Since 0.3.0-beta.8.
    */
-  watch?: boolean | { maskText?: boolean; sample?: number };
+  watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
   /**
    * Automatic state discovery: find the app's state without registering stores. **Default: on in the zero-code
    * entries** (`@genclass/runtime/auto*`, the script tag); off with `GenClass.init()` / `createRuntime()` unless set
@@ -1419,7 +1421,8 @@ export interface WatchStatus {
    * Off: "option" (not turned on), "telemetry-off", "no-token", "stopped" (`stop()`), "error" (the code did not load
    * or 3 sends failed in a row), "plan" (the app's plan records no more this month, or the collector has no Live
    * Watch), "unavailable" (the collector did not answer), "sampled-out" (`sample`), "too-big" (a page over 25,000
-   * nodes), "limit" (an hour or 8 MB in one recording), "unsupported", "no-crypto".
+   * nodes), "limit" (an hour or 8 MB in one recording), "automation" (a crawler or an automated browser),
+   * "unsupported", "no-crypto".
    */
   readonly reason?: string;
   /** The tab's recording id while one runs (the dashboard's Recordings list shows it). */

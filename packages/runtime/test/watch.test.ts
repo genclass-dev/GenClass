@@ -4,12 +4,12 @@
 // typing as dots; never scripts, handlers, secrets, hidden inputs; nothing reaches the event log or the situation.
 
 import { gunzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRuntime } from "../src/index.js";
 import type { RuntimeImpl } from "../src/runtime.js";
 import { fromPairs } from "../src/cdn/config.js";
 import { watchRegistry } from "../src/watch/start.js";
-import { deviceOf, dots, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
+import { deviceOf, dots, isAutomation, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
 import type { TelemetryTransport } from "../src/types.js";
 import { FakeClock, ScriptedDecider } from "./helpers.js";
 
@@ -77,6 +77,11 @@ const all = (sent: Sent[]) => sent.flatMap((s) => s.events);
 const snap = (sent: Sent[]) => all(sent).find((e) => e[0] === "S") as [string, number, Record<string, unknown>, unknown[][], number[]];
 const byTag = (nodes: unknown[][], tag: string) => nodes.filter((n) => n[2] !== 3 && n[3] === tag);
 
+// happy-dom says it is automated (navigator.webdriver true); a visitor's browser does not, and the recorder skips
+// automated browsers (isAutomation), so every test but the one about that runs as a visitor's browser
+beforeEach(() => {
+  Object.defineProperty(window.navigator, "webdriver", { value: false, configurable: true });
+});
 afterEach(() => {
   rt?.destroy();
   rt = null;
@@ -87,6 +92,38 @@ afterEach(() => {
 });
 
 describe("Live Watch: when it records (LIVE-WATCH.md section 2)", () => {
+  it("records no crawler or automated browser, so they use none of the plan's recordings; automation: true records them", async () => {
+    Object.defineProperty(window.navigator, "webdriver", { value: true, configurable: true });
+    {
+      const a = await wrun();
+      for (let i = 0; i < 10; i++) {
+        await settle();
+        await a.clock.advance(20);
+      }
+      expect(a.asked).toEqual([]);
+      expect(a.sent).toEqual([]);
+      expect(a.rt.watch?.reason).toBe("automation");
+      a.rt.destroy();
+      rt = null;
+      const b = await wrun({ watch: { automation: true } });
+      await started(b);
+    }
+  });
+
+  it("knows a crawler's user agent, and a phone named CUBOT is not one", () => {
+    const ua = (userAgent: string, webdriver?: boolean) => isAutomation({ userAgent, webdriver });
+    expect(ua("Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")).toBe(true);
+    expect(ua("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.0.0 Safari/537.36")).toBe(true);
+    expect(ua("Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)")).toBe(true);
+    expect(ua("DuckDuckBot-Https/1.1; (+https://duckduckgo.com/duckduckbot)")).toBe(true);
+    expect(ua("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36")).toBe(true);
+    expect(ua("Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 Chrome-Lighthouse")).toBe(true);
+    expect(ua("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", true)).toBe(true);
+    expect(ua("Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")).toBe(false);
+    expect(ua("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")).toBe(false);
+    expect(isAutomation(undefined)).toBe(false);
+  });
+
   it("is off by default: no chunk loads, nothing is asked or sent", async () => {
     const a = await wrun({ watch: undefined });
     await settle();

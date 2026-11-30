@@ -162,6 +162,26 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
 });
 
 describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
+  it("the owner deletes a recording at once (from our own pages only); deleting the app deletes them all", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    for (const r of [1, 2]) for (let s = 0; s < 3; s++) await chunk(e, app.token, { rec: REC(r), s });
+    const keys = (rec?: string) => [...b.objects.keys()].filter((k) => k.startsWith(`watch/${app.token}/${rec ? rec + "/" : ""}`));
+    expect(keys()).toHaveLength(6);
+    // another site, or a GET, deletes nothing
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie, origin: "https://evil.example" })).status).toBe(403);
+    expect(keys(REC(1))).toHaveLength(3);
+    const del = await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie });
+    expect(del.status).toBe(204);
+    expect(keys(REC(1))).toEqual([]);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([{ rec: REC(2) }]);
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).status).toBe(404);
+    // the app deleted: every recording with it, rows and chunks
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}`, { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
+    expect(keys()).toEqual([]);
+  });
+
   it("an account's app: the list with the plan's numbers, one recording's chunks in pages, Live Watch on Solo Dev", async () => {
     const watching = rooms(1);
     const { env: e, sql } = env({ WATCH: watching.ns });

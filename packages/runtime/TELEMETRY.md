@@ -492,7 +492,10 @@ its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample
 
 It needs telemetry on and the app's token (or your own `telemetry.endpoint`); every opt-out below and Global Privacy
 Control turn it off. One `sessionStorage` entry (`genclass.watch.<token>`) keeps the tab's recording id for 30 idle
-minutes. The console says once per page that the page is recorded. Recordings are kept 30 days, shown only on the
+minutes. The console says once per page that the page is recorded. Crawlers (a user agent naming a bot, crawler or
+spider, Lighthouse, PageSpeed) and browsers driven by automation (`navigator.webdriver`) are never recorded, unless
+`watch: { automation: true }` (an app's own tests). The app's owner can delete any recording on the dashboard's
+Recordings, at once; deleting the app or its account deletes all of them. Recordings are kept 30 days, shown only on the
 app's own dashboard, never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
 of recordings a month per app (Free 5); past it nothing is recorded until the month ends. **Consent:** where recording
 needs it (the EU, EEA and UK, Quebec), leave `watch` off and call `runtime.watch.start()` once the visitor agrees;

@@ -52,8 +52,9 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   type, so that website's owner can replay the visit or watch it live on their dashboard. With it we keep your
   approximate city and country, from our server provider (never your IP address). What the visitor types is
   sent as dots of the same length; password, card and one-time-code fields are never read; e-mail addresses and long
-  numbers in the page's text are sent as dots; the developer can hide more. Kept 30 days, shown only to that
-  website's owner and their team, never used to train or evaluate a model. Every opt-out below turns it off.
+  numbers in the page's text are sent as dots; the developer can hide more. Crawlers and automated browsers are not
+  recorded. Kept 30 days, shown only to that website's owner and their team, who can delete any recording at once
+  (deleting the app deletes all of them), never used to train or evaluate a model. Every opt-out below turns it off.
 - **How visitors use the site, only if the website's developer turned on interaction analytics** (`analytics: true`
   with a token; from runtime 0.3.0-beta.1, off by default in the runtime; the `genclass` command's setup, from
   genclass 0.3.14, turns them on for an app it sets up unless the developer passes `--no-analytics`, and says so
