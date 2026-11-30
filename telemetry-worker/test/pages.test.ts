@@ -293,7 +293,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     return { doc, words, links, close: () => win.happyDOM.close() };
   }
 
-  it("signed in: the brand, the workspace switcher, Get started, Home, the apps, New app, the page's own menu, the plan card and Documentation", async () => {
+  it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card and Documentation (no app list)", async () => {
     const { doc, words, links, close } = parse(accountPage("n", view));
     const side = doc.querySelector(".sb-shell > .sb-rail > .sb-side")!;
     expect([...side.children].map((c) => c.className)).toEqual(["sb-brand", "dd sb-org sb-ws", "sb-scroll", "sb-foot"]);
@@ -303,8 +303,8 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     expect(words(side.querySelector(".sb-ws .nm"))).toBe("ada's Org");
     expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
     expect(links(".sb-ws .dd-m a")).toEqual([["ada's Org", "/account"], ["All apps", "/account"], ["Billing", "/account/billing"], ["Account settings", "/account#settings"]]);
-    // Workspace: Get started, Home (this page), each app, New app
-    expect(links('.sb-scroll > nav.sb-nav[aria-label="Workspace"] a')).toEqual([["Get started", "/account/get-started"], ["Home", "/account"], ["Shop", "/account/apps/0123456789abcdef"], ["New app", "/account/new"]]);
+    // Workspace: Get started, Home (this page); the apps are in the header's switcher and on Home (the owner, 2026-11-30)
+    expect(links('.sb-scroll > nav.sb-nav[aria-label="Workspace"] a')).toEqual([["Get started", "/account/get-started"], ["Home", "/account"]]);
     expect(doc.querySelector('.sb-nav a[href="/account"]')!.getAttribute("aria-current")).toBe("page");
     expect(doc.querySelector('.sb-nav a[href="/account/get-started"]')!.getAttribute("aria-current")).toBeNull();
     expect(doc.querySelector(".sb-nav #gs-n")).not.toBeNull();
@@ -326,17 +326,16 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     gs.close();
   });
 
-  it("an app's page: the project switcher in the header (Apps, All apps, New app), the app marked in the sidebar, its own menu under its name", async () => {
+  it("an app's page: the project switcher in the header (Apps, All apps, New app), no list of apps in the sidebar, its own menu under its name", async () => {
     const acct = { apps: [{ id: "0123456789abcdef", name: "Shop" }, { id: "fedcba9876543210", name: "Blog" }], current: "0123456789abcdef", email: "ada@example.com" };
     const { doc, words, links, close } = parse(dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent: null }, { account: acct, id: "0123456789abcdef" }));
     expect(words(doc.querySelector(".sb-crumbs #hname"))).toBe("Shop");
     expect(words(doc.querySelector(".sb-crumbs .dd-m .dd-l"))).toBe("Apps");
     expect(links(".sb-crumbs .dd-m a")).toEqual([["Shop", "/account/apps/0123456789abcdef"], ["Blog", "/account/apps/fedcba9876543210"], ["All apps", "/account"], ["New app", "/account/new"]]);
     expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
-    expect(doc.querySelector('.sb-nav a.sb-app[href="/account/apps/0123456789abcdef"]')!.getAttribute("aria-current")).toBe("page");
-    expect(doc.querySelector('.sb-nav a.sb-app[href="/account/apps/fedcba9876543210"]')!.getAttribute("aria-current")).toBeNull();
-    // neither Home nor Get started is the page's
-    expect(doc.querySelectorAll('.sb-nav a[aria-current="page"]')).toHaveLength(1);
+    // the sidebar lists no apps (the owner, 2026-11-30: the switcher and Home reach them); neither Home nor Get started is the page's
+    expect(doc.querySelectorAll(".sb-nav a.sb-app, .sb-nav .sb-add")).toHaveLength(0);
+    expect(doc.querySelectorAll('.sb-nav a[aria-current="page"]')).toHaveLength(0);
     // the app's own menu under its name, then its settings
     const scroll = [...doc.querySelector(".sb-scroll")!.children].map((c) => c.className);
     expect(scroll).toEqual(["sb-nav", "sb-gl", "snav"]);
@@ -1185,7 +1184,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Live Watch", "Recordings", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -1203,6 +1202,16 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(vh('.sb-pm[aria-label="Visitors"]')).toBe(true);
     expect(r.doc.querySelector('.snav a[href="#found"]')!.getAttribute("aria-current")).toBe("true");
     expect(r.doc.querySelector('.snav a[href="#top"]')!.getAttribute("aria-current")).toBe("false");
+    // Live Watch and Recordings (src/watch-ui.ts): their own views and titles; the data views' tools hide
+    (r.doc.querySelector('.snav a[href="#live"]') as unknown as HTMLElement).click();
+    expect(vh("#live")).toBe(false);
+    expect(vh("#found")).toBe(true);
+    expect(vh(".tools")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Live Watch");
+    (r.doc.querySelector('.snav a[href="#recordings"]') as unknown as HTMLElement).click();
+    expect(vh("#recordings")).toBe(false);
+    expect(vh("#live")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Recordings");
     // Project Settings: the key, the agent access; the tools of the data views hide
     (r.doc.querySelector('.snav a[href="#settings"]') as unknown as HTMLElement).click();
     expect(vh("#settings")).toBe(false);

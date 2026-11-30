@@ -62,7 +62,7 @@ export type PlanId = "free" | "team" | "business" | "enterprise";
  * the fix prompts, on the dashboard and in the genclass command (Free shows the totals only); `ask`: genclass ask. A
  * plan file without `problems` or `ask` gives them (hasProblems, hasAsk).
  */
-export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask";
+export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "live_watch";
 
 export interface Plan {
   id: PlanId;
@@ -87,15 +87,17 @@ export interface Plan {
    * `live_fixes_per_month`: what the runtime may fix on visitors' screens a month for one project (interventions and
    * visual fixes); past it the runtime is told to observe only until the month ends (null or left out: no limit).
    * `min_seats` on a per_seat plan: the fewest seats one Checkout sells (Business: 5, version 8; left out: 1).
+   * `recordings_per_month`: Live Watch recordings one project keeps a UTC month (src/watch.ts; Free 5; null: no
+   * limit; left out: none).
    */
-  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null };
+  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; recordings_per_month?: number | null };
   /**
    * `genclass suggest` (src/suggest.ts): `per_day`, model runs an account has a day; `shown`, how many items of the
    * plan it is shown (null: all). Left out: 3 and 3.
    */
   suggestions?: { per_day: number; shown: number | null };
   /** A key a plan leaves out counts as false (entitled). */
-  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask">, boolean>;
+  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "live_watch">, boolean>;
   features: { text: string; available: boolean }[];
 }
 
@@ -573,6 +575,10 @@ export const byQuantity = (plan: Plan): boolean => plan.per_seat === true;
 
 /** This access shows visitor analytics (Team and Enterprise); without it the stats are served with them left out. */
 export const hasAnalytics = (a: Access): boolean => entitled(a.plan, "analytics");
+/** Live Watch (src/watch.ts): watching visitors' screens live; recordings come with every plan, up to its limit. */
+export const hasLiveWatch = (a: Access | { plan: Plan }): boolean => entitled(a.plan, "live_watch");
+/** The recordings a plan keeps a month for one project: 0 when it records none, null for no limit. */
+export const recordingsLimit = (plan: Plan): number | null => (plan.limits.recordings_per_month === undefined ? 0 : plan.limits.recordings_per_month);
 /** The problem lists, pages, activity and fix prompts (not only the totals); a plan file without the key gives them. */
 export const hasProblems = (a: Access): boolean => a.plan.entitlements.problems !== false;
 /** genclass ask; a plan file without the key gives it. */

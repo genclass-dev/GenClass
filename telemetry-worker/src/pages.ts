@@ -8,6 +8,7 @@
 // No external scripts; styles and fonts only from Google Fonts. Inline <script>/<style> run under a per-response CSP
 // nonce; dynamic text is inserted with textContent in scripts and escaped (esc) in server-rendered HTML.
 
+import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
 import { markSvg } from "./mark.js";
@@ -53,7 +54,7 @@ export function securityHeaders(nonce: string, extra: Record<string, string> = {
     "permissions-policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
     "content-security-policy":
       `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; ` +
-      `img-src 'self' data: https://genclass.dev; base-uri 'none'; form-action ${opts.account ? "'self'" : "'none'"}; frame-ancestors 'none'`,
+      `img-src 'self' data: https://genclass.dev; frame-src 'self'; base-uri 'none'; form-action ${opts.account ? "'self'" : "'none'"}; frame-ancestors 'none'`,
     ...extra,
   };
 }
@@ -2524,11 +2525,11 @@ const DASH_JS = `
   (function(){
     var VIEW = { top: "overview", trend: "overview", usage: "overview", advisor: "overview", getc: "overview", found: "problems", "possible-s": "problems", where: "pages", did: "pages",
       "recent-s": "activity", visits: "visitors", "ix-sources": "visitors", "ix-devices": "visitors", "ix-sessions": "visitors", "ix-entry": "visitors", "ix-funnels": "visitors", clicks: "visitors", moves: "visitors",
-      "health-s": "health", adv: "health", loop: "loop", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
+      "health-s": "health", adv: "health", loop: "loop", live: "live", recordings: "recordings", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
     // each view's title; a second entry would be a one-line description under it (none today)
     var TITLE = {
       problems: ["Problems"], pages: ["Pages and actions"], activity: ["Activity"], visitors: ["Visitors"], health: ["Health"],
-      loop: ["Closed loop"], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
+      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
     };
     var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
@@ -2552,6 +2553,7 @@ const DASH_JS = `
       if (vt) { vt.textContent = t ? t[0] : ""; vt.classList.toggle("hidden", !t); }
       if (vd) { vd.textContent = t && t[1] ? t[1] : ""; vd.classList.toggle("hidden", !(t && t[1])); }
       document.title = (t ? t[0] + " | " : "") + P.name + " | GenClass dashboard";
+      try { document.dispatchEvent(new CustomEvent("gc:view", { detail: v })); } catch (x) {}
       if (document.body) document.body.classList.remove("sb-open");
       if (jump) { var tg = document.getElementById(id); if (SCROLL[id] && tg && tg.scrollIntoView) tg.scrollIntoView(); else if (window.scrollTo) window.scrollTo(0, 0); }
       return true;
@@ -3092,6 +3094,10 @@ ${
   const rail: RailItem[][] = [
     [{ href: "#top", label: "Project overview", icon: "home", count: "c-trend" }],
     [
+      { href: "#live", label: "Live Watch", icon: "eye", tag: "Beta", count: "c-live" },
+      { href: "#recordings", label: "Recordings", icon: "video" },
+    ],
+    [
       { href: "#found", label: "Problems", icon: "alert", count: "c-found" },
       { href: "#where", label: "Pages", icon: "file", count: "c-pages" },
       { href: "#did", label: "Actions", icon: "shield", count: "c-did" },
@@ -3169,7 +3175,7 @@ ${connect}
   <p class="fine">No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>
 </section>
 <div id="content" class="hidden">
-<div class="prolock hidden" id="prolock"><div class="minw0"><b>Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
+<div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop"><div class="minw0"><b>Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
 <div class="ovtop" data-v="overview">
   <div class="minw0">
     <div class="statrow" id="tiles" data-tour="52|Key numbers|Problems found, pages affected, and what GenClass stopped." data-tour-view="top"></div>
@@ -3280,6 +3286,7 @@ ${connect}
   <p class="loop-foot" id="loop-foot"></p>
 </section>
 </div>
+${watchSections()}
 ${mcpView(!!acct, !!opts.privateLink, member)}
 ${settings}
 ${opts.extra?.html ?? ""}
@@ -3303,9 +3310,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS,
+    css: DASH_CSS + WATCH_CSS,
     body,
-    script: acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS) + WATCH_JS,
     tour: "dashboard",
     link: acct ? null : (opts.link ?? null),
   });

@@ -1655,3 +1655,21 @@ longer and the script tag's task with it. React, Vue, Svelte and plain-HTML apps
 of JavaScript and loads in under 100 ms throttled), Firefox and Safari. `guard` and `heal` started late. Whether
 GenClass finds anything on a late start in an app whose state it can see: recall and false reports are not measured
 for this install.
+
+<a id="live-watch"></a>
+
+## 29. Live Watch: the recorder's cost (development Mac, Node 22, 2026-11-29, branch `feat/live-watch`)
+
+| what | measured |
+|---|---|
+| the recorder, `dist/watch/index.js`, minified + gzip (esbuild 0.25) | 5.94 KB (raw 25.0 KB unminified) |
+| rrweb 2.2.2's recorder, `@rrweb/record` `umd/record.min.js`, gzip -9 | 24.1 KB (77.8 KB minified); rrweb with its player 87.9 KB |
+| first load, `/auto`, minified + gzip (test/bundle.test.ts method) | 108.96 KB without the stub, 109.09 KB with it (+0.14 KB) |
+| first load, main entry `GenClass.init({})` | 100.68 KB without, 100.80 KB with (+0.12 KB) |
+
+Checked end to end on the same Mac (Chrome, `wrangler dev`, a three-page local test shop): a visit was recorded and
+played back, its typed search and an e-mail address in the page's text arrived as dots and a password field empty; three
+headless visitors (desktop 1280x800, phone 390x664, desktop 1440x900, Chrome's own headless mode) streamed to Live Watch
+once someone was watching. Not measured yet: replay fidelity on real apps (pixel comparison on the demos, templates and
+`realapps/`), the copy's slice times on heavy pages, chunk sizes per minute of a real visit, and the collector's cost per
+visit. This is not a detection feature: there is no recall or false-intervention rate to report.

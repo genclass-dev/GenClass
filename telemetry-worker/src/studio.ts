@@ -42,6 +42,8 @@ const PATHS = {
   shield:
     '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
   monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  video: '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
   chevrons: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
@@ -381,6 +383,12 @@ body.sb{min-height:100vh}
 .sb-rail a:not(.btn):hover{background:var(--s200);color:var(--ink)}
 .sb-rail a:not(.btn)[aria-current=true],.sb-rail a:not(.btn)[aria-current=page]{background:var(--s300);color:var(--ink);border-left-color:var(--ink)}
 .sb-rail a[aria-current=true] .ic,.sb-rail a[aria-current=page] .ic{color:var(--ink)}
+/* a feature of its own (Live Watch): the brand colour on its icon, its tag square and small */
+.sb-rail a.feat .ic,.sb-rail a.feat[aria-current] .ic{color:var(--accent)}
+.sb-rail .rtag{margin-left:auto;flex:none;font:600 9.5px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--accent);border:1px solid var(--accent);padding:3px 5px 2px}
+.sb-rail a.feat .cnt:empty{display:none}
+.sb-rail a.feat .cnt:not(:empty){color:var(--accent)}
+.sb-rail a.feat .cnt:not(:empty)+.rtag{margin-left:6px}
 .sb-rail a .lbl{overflow:hidden;text-overflow:ellipsis}
 .sb-rail a .cnt{margin-left:auto;font:11px var(--mono);color:var(--ink3)}
 .sb-rail a .cnt.done{color:var(--accent)}
@@ -812,6 +820,8 @@ export interface RailItem {
   id?: string;
   /** only in the rail below 901px, where the product menu that holds it is hidden; never in the command menu */
   phoneOnly?: boolean;
+  /** a short word after the label in the brand colour ("Beta"), and the link drawn as a feature of its own */
+  tag?: string;
 }
 
 /** A product menu: a title and groups of links; `view` shows it only with that view (data-v). */
@@ -864,10 +874,12 @@ export interface StudioOptions {
   here?: "start" | "home" | null;
 }
 
-const railLink = (r: RailItem): string =>
-  `<a href="${esc(r.href)}"${r.id ? ` id="${esc(r.id)}"` : ""}${r.phoneOnly ? ' class="ph-only"' : ""}${r.current ? ' aria-current="true"' : ""} title="${esc(r.label)}">${icon(r.icon, 20)}<span class="lbl">${esc(r.label)}</span>${
+const railLink = (r: RailItem): string => {
+  const cls = [r.phoneOnly ? "ph-only" : "", r.tag ? "feat" : ""].filter(Boolean).join(" ");
+  return `<a href="${esc(r.href)}"${r.id ? ` id="${esc(r.id)}"` : ""}${cls ? ` class="${cls}"` : ""}${r.current ? ' aria-current="true"' : ""} title="${esc(r.tag ? `${r.label} (${r.tag.toLowerCase()})` : r.label)}">${icon(r.icon, 20)}<span class="lbl">${esc(r.label)}</span>${
     r.count ? `<span class="cnt" id="${esc(r.count)}"></span>` : ""
-  }</a>`;
+  }${r.tag ? `<span class="rtag">${esc(r.tag)}</span>` : ""}</a>`;
+};
 
 function productMenu(m: ProductMenu): string {
   const groups = m.groups
@@ -1037,11 +1049,10 @@ export function studioPage(nonce: string, o: StudioOptions): string {
   const end = o.railEnd?.length ? `<div class="end">${o.railEnd.map(railLink).join("")}</div>` : "";
   const here = o.here ?? null;
   const cur = (on: boolean): string => (on ? ' aria-current="page"' : "");
-  // signed in: Get started (its steps done, from /api/account/glance), Home (the apps), each app, New app
+  // signed in: Get started (its steps done, from /api/account/glance) and Home (the apps). No list of apps here (the
+  // owner, 2026-11-30: the header's app switcher and Home already lead to every app and to New app)
   const work = o.org
-    ? `<nav class="sb-nav" aria-label="Workspace"><a href="/account/get-started"${cur(here === "start")}>${icon("rocket", 18)}<span class="lbl">Get started</span><span class="cnt" id="gs-n"></span></a><a href="/account"${cur(here === "home")}>${icon("home", 18)}<span class="lbl">Home</span></a><span class="sb-gl">Apps</span>${(o.projects ?? [])
-        .map((x) => `<a class="sb-app" href="/account/apps/${esc(x.id)}"${cur(!!o.project && o.project.id === x.id)}>${icon("box", 16)}<span class="lbl">${esc(x.name)}</span></a>`)
-        .join("")}<a class="sb-add" href="/account/new">${icon("plus", 16)}<span class="lbl">New app</span></a></nav>`
+    ? `<nav class="sb-nav" aria-label="Workspace"><a href="/account/get-started"${cur(here === "start")}>${icon("rocket", 18)}<span class="lbl">Get started</span><span class="cnt" id="gs-n"></span></a><a href="/account"${cur(here === "home")}>${icon("home", 18)}<span class="lbl">Home</span></a></nav>`
     : "";
   // the plan card: the server's words for the plan (filled from /api/account/glance), and Plans and billing
   const plan = o.org

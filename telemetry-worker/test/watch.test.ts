@@ -1,0 +1,360 @@
+// Live Watch and recordings, the collector side (src/watch.ts, docs/runtime/LIVE-WATCH.md sections 4 to 6): chunks to
+// R2, one row per recording within the plan's monthly limit (Free 5), live forwarding only on a plan with Live Watch
+// and only while someone watches, the dashboard's reads, retention, the room, the player's frame.
+import { gunzipSync, gzipSync } from "node:zlib";
+import { beforeEach, describe, expect, it } from "vitest";
+import { handle, type Env } from "../src/collector.js";
+import { createProject, resetTokenCache } from "../src/dashboard.js";
+import { resetOwnerCache } from "../src/paid.js";
+import { chunkKey, cityOf, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
+import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
+import { d1 } from "./d1.js";
+
+beforeEach(() => {
+  resetClock();
+  resetTokenCache();
+  resetOwnerCache();
+  resetWatchCaches();
+});
+
+/** The account helpers' R2 stand-in, with list() as R2 has it (sorted keys, prefix, startAfter, limit). */
+function r2() {
+  const b = bucket();
+  return Object.assign(b, {
+    async list(o: { prefix: string; startAfter?: string; limit?: number }) {
+      const keys = [...b.objects.keys()].filter((k) => k.startsWith(o.prefix) && (!o.startAfter || k > o.startAfter)).sort();
+      const lim = o.limit ?? 1000;
+      return { objects: keys.slice(0, lim).map((key) => ({ key })), truncated: keys.length > lim };
+    },
+  });
+}
+function env(over: Partial<Env> = {}) {
+  const sql = d1();
+  const b = r2();
+  return { env: { BUCKET: b, DB: sql.api, ...over } as Env, sql, r2: b };
+}
+/** A room namespace whose rooms answer like WatchRoom with `n` sockets open, and remember what was pushed. */
+function rooms(n = 0) {
+  const pushed: { token: string; body: any }[] = [];
+  const asked: string[] = [];
+  const ns: RoomNamespace = {
+    idFromName: (name) => name,
+    get: (id) => ({
+      async fetch(input: Request | string, init?: RequestInit) {
+        const url = new URL(typeof input === "string" ? input : input.url);
+        asked.push(`${id as string} ${url.pathname}`);
+        if (url.pathname === "/watched") return Response.json({ n });
+        if (url.pathname === "/push") {
+          pushed.push({ token: id as string, body: JSON.parse(String(init?.body)) });
+          return Response.json({ n });
+        }
+        if (url.pathname === "/connect") return new Response("connected", { status: 200 });
+        return new Response("no", { status: 404 });
+      },
+    }),
+  };
+  return { ns, pushed, asked };
+}
+
+const REC = (i: number) => `a${String(i).padStart(15, "0")}`;
+async function chunk(e: Env, token: string, o: { rec?: string; s?: number; events?: unknown[]; z?: boolean; q?: Record<string, string>; country?: string; cf?: Record<string, unknown> } = {}) {
+  const events = o.events ?? [["S", 0, { w: 1280, h: 800, url: "https://shop.example/", route: "/" }, [[1, 0, 1, "html", {}]], [0, 0]], ["P", 10, 5, 5]];
+  const text = JSON.stringify(events);
+  const z = o.z !== false;
+  const q = new URLSearchParams({ t: token, r: o.rec ?? REC(1), s: String(o.s ?? 0), z: z ? "1" : "0", d: "1000", n: "1", c: "0", g: "0", dev: "mobile", w: "390", h: "844", u: "/products/:id", ...(o.q ?? {}) });
+  const req = new Request(`${ORIGIN}/api/v1/watch?${q}`, { method: "POST", body: z ? gzipSync(text) : text, headers: { "content-type": "text/plain" } });
+  if (o.country || o.cf) Object.defineProperty(req, "cf", { value: { ...(o.country ? { country: o.country } : {}), ...(o.cf ?? {}) } });
+  const r = await handle(req, e, { now });
+  return { status: r.status, body: (await r.json()) as any };
+}
+const ok = async (e: Env, token: string) => (await (await handle(new Request(`${ORIGIN}/api/v1/watch/ok?t=${token}`), e, { now })).json()) as any;
+
+/** An account's app on Solo Dev (GenClass's grant of the Solo Dev plan, as for a trial). */
+async function proApp(e: Env, sql: ReturnType<typeof d1>) {
+  const { cookie, account } = await signedIn(e);
+  const app = await createApp(e, cookie);
+  setPlan(sql, account.id, "free", { comp_until: "2027-06-01T00:00:00.000Z", comp_plan: "team" });
+  resetOwnerCache();
+  return { cookie, app };
+}
+
+describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
+  it("stores each chunk gzip-compressed in R2 under the app and recording; a beacon's plain JSON too", async () => {
+    const { env: e, r2: b } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    expect(await ok(e, p.token)).toEqual({ rec: true, live: false });
+    const r = await chunk(e, p.token, { country: "CA", cf: { city: "Montr\u00e9al", region: "Quebec", postalCode: "H2X", latitude: "45.5", longitude: "-73.6", asn: 577, colo: "YUL" } });
+    expect(r).toEqual({ status: 202, body: { ok: true, rec: true, live: false } });
+    const stored = JSON.parse(gunzipSync(b.objects.get(chunkKey(p.token, REC(1), 0))!).toString());
+    expect(stored[1]).toEqual(["P", 10, 5, 5]);
+    expect((await chunk(e, p.token, { s: 1, z: false, events: [["X", 20]] })).status).toBe(202);
+    expect(JSON.parse(gunzipSync(b.objects.get(chunkKey(p.token, REC(1), 1))!).toString())).toEqual([["X", 20]]);
+    const row = await e.DB!.prepare("SELECT * FROM watch_recordings WHERE token = ?").bind(p.token).first<any>();
+    expect(row).toMatchObject({ rec: REC(1), device: "mobile", w: 390, h: 844, country: "CA", city: "Montr\u00e9al", entry: "/products/:id", dur_ms: 1000, month: "2026-10" });
+    // nothing from the request but the country and the city: no IP, user agent, region, postal code, coordinates or network
+    expect(JSON.stringify(row)).not.toMatch(/Mozilla|127\.0\.0\.1|Quebec|H2X|45\.5|73\.6|577|YUL/);
+  });
+
+  it("Free keeps 5 recordings a month: the 6th is refused and not stored; the next month starts again", async () => {
+    const { env: e, r2: b } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    for (let i = 1; i <= 5; i++) expect((await chunk(e, p.token, { rec: REC(i) })).body).toMatchObject({ rec: true });
+    // a second chunk of a recording already kept is fine
+    expect((await chunk(e, p.token, { rec: REC(3), s: 1 })).body).toMatchObject({ rec: true });
+    expect(await chunk(e, p.token, { rec: REC(6) })).toEqual({ status: 200, body: { ok: true, rec: false, reason: "limit" } });
+    expect(b.objects.has(chunkKey(p.token, REC(6), 0))).toBe(false);
+    resetWatchCaches();
+    expect(await ok(e, p.token)).toEqual({ rec: false, live: false });
+    setNow(new Date("2026-11-01T00:00:05Z"));
+    resetWatchCaches();
+    expect(await ok(e, p.token)).toEqual({ rec: true, live: false });
+    expect((await chunk(e, p.token, { rec: REC(7) })).body).toMatchObject({ rec: true });
+  });
+
+  it("the row follows the runtime's summary every few chunks; a chunk of an unknown recording at that point is refused", async () => {
+    const { env: e } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    await chunk(e, p.token);
+    await chunk(e, p.token, { s: SUMMARY_EVERY, q: { d: "64000", n: "3", c: "12", g: "2" } });
+    await chunk(e, p.token, { s: SUMMARY_EVERY + 1, q: { d: "65000", e: "1" } });
+    const row = await e.DB!.prepare("SELECT dur_ms, pages, clicks, flags, chunks, ended FROM watch_recordings WHERE token = ?").bind(p.token).first<any>();
+    expect(row).toEqual({ dur_ms: 65000, pages: 3, clicks: 12, flags: 2, chunks: SUMMARY_EVERY + 2, ended: 1 });
+    expect((await chunk(e, p.token, { rec: REC(9), s: SUMMARY_EVERY })).body).toMatchObject({ rec: false });
+  });
+
+  it("refuses what is not a chunk: an unknown app, bad ids, a body that is not an array of events, a wrong content type", async () => {
+    const { env: e } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    expect((await chunk(e, "gc_unknownunknownunknownx")).status).toBe(404);
+    expect((await chunk(e, p.token, { rec: "nothex" })).status).toBe(400);
+    expect((await chunk(e, p.token, { events: [{ not: "an array" }] })).status).toBe(400);
+    expect((await chunk(e, p.token, { events: [[1, 2]] })).status).toBe(400);
+    const bad = await handle(new Request(`${ORIGIN}/api/v1/watch?t=${p.token}&r=${REC(1)}&s=0&z=1`, { method: "POST", body: "not gzip", headers: { "content-type": "text/plain" } }), e, { now });
+    expect(bad.status).toBe(400);
+    const ct = await handle(new Request(`${ORIGIN}/api/v1/watch?t=${p.token}&r=${REC(1)}&s=0&z=0`, { method: "POST", body: "[]", headers: { "content-type": "image/png" } }), e, { now });
+    expect(ct.status).toBe(415);
+    const pre = await handle(new Request(`${ORIGIN}/v1/watch`, { method: "OPTIONS" }), e, { now });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get("access-control-allow-origin")).toBe("*");
+  });
+
+  it("forwards chunks live only on a plan with Live Watch and only while someone watches", async () => {
+    const idle = rooms(0);
+    const { env: e, sql } = env({ WATCH: idle.ns });
+    const free = await createProject(e.DB!, "Free shop", now());
+    expect((await chunk(e, free.token)).body.live).toBe(false);
+    expect(idle.asked).toEqual([]);
+    const { app } = await proApp(e, sql);
+    expect((await chunk(e, app.token)).body.live).toBe(false);
+    expect(idle.pushed).toEqual([]);
+    // someone opens Live Watch
+    const watching = rooms(1);
+    e.WATCH = watching.ns;
+    resetWatchCaches();
+    expect(await ok(e, app.token)).toEqual({ rec: true, live: true });
+    const r = await chunk(e, app.token, { s: 1, country: "CA", cf: { city: "Toronto", postalCode: "M5V" } });
+    expect(r.body).toEqual({ ok: true, rec: true, live: true });
+    expect(watching.pushed).toHaveLength(1);
+    expect(watching.pushed[0]).toMatchObject({ token: app.token, body: { t: "chunk", r: REC(1), s: 1, dev: "mobile", country: "CA", city: "Toronto", u: "/products/:id" } });
+    expect(JSON.stringify(watching.pushed[0]!.body)).not.toContain("M5V");
+    expect(watching.pushed[0]!.body.ev[1]).toEqual(["P", 10, 5, 5]);
+  });
+});
+
+describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
+  it("the owner deletes a recording at once (from our own pages only); deleting the app deletes them all", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    for (const r of [1, 2]) for (let s = 0; s < 3; s++) await chunk(e, app.token, { rec: REC(r), s });
+    const keys = (rec?: string) => [...b.objects.keys()].filter((k) => k.startsWith(`watch/${app.token}/${rec ? rec + "/" : ""}`));
+    expect(keys()).toHaveLength(6);
+    // another site, or a GET, deletes nothing
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie, origin: "https://evil.example" })).status).toBe(403);
+    expect(keys(REC(1))).toHaveLength(3);
+    const del = await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie });
+    expect(del.status).toBe(204);
+    expect(keys(REC(1))).toEqual([]);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([{ rec: REC(2) }]);
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).status).toBe(404);
+    // the app deleted: every recording with it, rows and chunks
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}`, { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
+    expect(keys()).toEqual([]);
+  });
+
+  it("an account's app: the list with the plan's numbers, one recording's chunks in pages, Live Watch on Solo Dev", async () => {
+    const watching = rooms(1);
+    const { env: e, sql } = env({ WATCH: watching.ns });
+    const { cookie, app } = await proApp(e, sql);
+    for (let s = 0; s < 45; s++) await chunk(e, app.token, { s, events: [["P", s * 10, s, s]] });
+    const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
+    expect(list.plan).toMatchObject({ id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1 });
+    expect(list.upgrade).toBeNull();
+    expect(list.recordings).toHaveLength(1);
+    expect(list.recordings[0]).toMatchObject({ rec: REC(1), device: "mobile", entry: "/products/:id" });
+    expect(list.live).toEqual([REC(1)]);
+    const first = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).json()) as any;
+    expect(first.chunks.map((c: any) => c.s)).toEqual([...Array(40).keys()]);
+    expect(first.next).toBe(40);
+    const rest = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/${REC(1)}?from=40`, { cookie })).json()) as any;
+    expect(rest.chunks.map((c: any) => c.s)).toEqual([40, 41, 42, 43, 44]);
+    expect(rest.next).toBeNull();
+    expect(rest.chunks[0].ev).toEqual([["P", 400, 40, 40]]);
+    const sock = await call(e, "GET", `/api/account/projects/${app.id}/watch/live`, { cookie, headers: { upgrade: "websocket" } });
+    expect(await sock.text()).toBe("connected");
+    expect(watching.asked).toContain(`${app.token} /connect`);
+    // signed out, or another account: nothing
+    expect((await call(e, "GET", `/api/account/projects/${app.id}/watch`)).status).toBe(401);
+    const other = await signedIn(e, "eve@example.com");
+    expect((await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie: other.cookie })).status).toBe(404);
+  });
+
+  it("Free: its recordings and how many are left; Live Watch answers 402 with the trial", async () => {
+    const { env: e } = env({ WATCH: rooms(1).ns });
+    const { cookie } = await signedIn(e);
+    const app = await createApp(e, cookie);
+    await chunk(e, app.token);
+    const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
+    expect(list.plan).toMatchObject({ id: "free", live_watch: false, limit: 5, used: 1 });
+    expect(list.upgrade).toMatchObject({ plan: "Solo Dev", trial_days: 7, limit: 5000 });
+    expect(list.live).toBeNull();
+    const sock = await call(e, "GET", `/api/account/projects/${app.id}/watch/live`, { cookie, headers: { upgrade: "websocket" } });
+    expect(sock.status).toBe(402);
+    expect(await sock.json()).toMatchObject({ trial_days: 7 });
+  });
+
+  it("a private link reads its app's recordings (Free's rule); the sample link says to show the sample", async () => {
+    const { env: e } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    await chunk(e, p.token);
+    const list = (await (await call(e, "GET", `/api/projects/${p.secret}/watch`)).json()) as any;
+    expect(list.recordings).toHaveLength(1);
+    expect(list.plan).toMatchObject({ id: "free", limit: 5 });
+    const one = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/${REC(1)}`)).json()) as any;
+    expect(one.chunks).toHaveLength(1);
+    expect((await call(e, "GET", `/api/projects/${p.secret}/watch/${REC(2)}`)).status).toBe(404);
+    expect(await (await call(e, "GET", "/api/projects/sample/watch")).json()).toEqual({ sample: true });
+  });
+});
+
+describe("Live Watch: retention, the room, the frame (LIVE-WATCH.md section 6)", () => {
+  it("recordings past their days go, chunks and rows", async () => {
+    const { env: e, r2: b } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    await chunk(e, p.token);
+    await chunk(e, p.token, { s: 1 });
+    await chunk(e, p.token, { rec: REC(2) });
+    await e.DB!.prepare("UPDATE watch_recordings SET last_at = ? WHERE rec = ?").bind(new Date(now().getTime() - (RECORDING_DAYS + 1) * 86_400_000).toISOString(), REC(1)).run();
+    expect(await watchRetention(e.DB!, e.BUCKET, now())).toBe(1);
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toEqual([chunkKey(p.token, REC(2), 0)]);
+    expect((await e.DB!.prepare("SELECT rec FROM watch_recordings").all<any>()).results).toEqual([{ rec: REC(2) }]);
+  });
+
+  it("WatchRoom: counts its sockets, sends every pushed chunk to each, answers ping", async () => {
+    const got: string[][] = [[], []];
+    const sockets: WebSocketLike[] = got.map((g) => ({ send: (d: string) => void g.push(d), close() {} }));
+    const room = new WatchRoom({ acceptWebSocket() {}, getWebSockets: () => sockets });
+    expect(await (await room.fetch(new Request("https://watch.room/watched"))).json()).toEqual({ n: 2 });
+    expect(await (await room.fetch(new Request("https://watch.room/push", { method: "POST", body: '{"t":"chunk"}' }))).json()).toEqual({ n: 2 });
+    expect(got).toEqual([['{"t":"chunk"}'], ['{"t":"chunk"}']]);
+    room.webSocketMessage(sockets[0]!, "ping");
+    expect(got[0]).toContain("pong");
+    expect((await room.fetch(new Request("https://watch.room/connect"))).status).toBe(426);
+  });
+
+  it("the player's frame runs nothing and sends nothing; dashboards may frame it", async () => {
+    const { env: e } = env();
+    const r = await call(e, "GET", "/dashboard-frame");
+    expect(r.status).toBe(200);
+    const csp = r.headers.get("content-security-policy")!;
+    expect(csp).toContain("script-src 'none'");
+    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+    const dash = await call(e, "GET", "/dashboard/sample");
+    expect(dash.headers.get("content-security-policy")).toContain("frame-src 'self'");
+  });
+});
+
+describe("Live Watch: the dashboard client as Wrangler ships it (LIVE-WATCH.md section 7)", () => {
+  it("runs from the keepNames bundle: the sample dashboard's Live Watch fills with labelled sample screens, Recordings lists samples", async () => {
+    const { build } = await import("esbuild");
+    const { Window } = await import("happy-dom");
+    const { writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { fileURLToPath, pathToFileURL } = await import("node:url");
+    const out = await build({ entryPoints: [fileURLToPath(new URL("../src/watch-ui.ts", import.meta.url))], bundle: true, format: "esm", platform: "neutral", keepNames: true, write: false, logLevel: "silent" });
+    const file = join(tmpdir(), `genclass-watch-ui-${process.pid}.mjs`);
+    writeFileSync(file, out.outputFiles[0]!.text);
+    const mod = (await import(pathToFileURL(file).href)) as typeof import("../src/watch-ui.js");
+    rmSync(file, { force: true });
+    expect(out.outputFiles[0]!.text).toContain("__name");
+    const win = new Window({ url: "https://genclass.dev/dashboard/sample#live", settings: { disableIframePageLoading: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Sample","token":"gc_x"}</script>` + mod.watchSections();
+    const errors: unknown[] = [];
+    const fetchStub = async (u: string) => new win.Response(JSON.stringify(String(u).includes("/watch") ? { sample: true } : {}), { status: 200 });
+    (win as any).fetch = fetchStub;
+    (win as any).addEventListener("error", (e: any) => errors.push(e.error ?? e.message));
+    try {
+      new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: () => void) => setTimeout(() => f(), 16), undefined);
+    } catch (e) {
+      errors.push(e);
+    }
+    await new Promise((r) => setTimeout(r, 120));
+    expect(errors).toEqual([]);
+    expect(doc.querySelectorAll(".lw-tile").length).toBe(9);
+    expect(doc.getElementById("lw-sample")!.textContent).toBe("Sample visitors");
+    expect(doc.getElementById("lw-sample")!.classList.contains("hidden")).toBe(false);
+    expect(doc.getElementById("lw-count")!.textContent).toBe("9");
+    for (const f of doc.querySelectorAll(".lw-tile iframe")) {
+      expect(f.getAttribute("sandbox")).toBe("allow-same-origin");
+      expect(f.getAttribute("src")).toBe("/dashboard-frame");
+    }
+    doc.dispatchEvent(new win.CustomEvent("gc:view", { detail: "recordings" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(doc.querySelectorAll("#rc-body tr.rc-r").length).toBe(5);
+    expect(doc.getElementById("rc-body")!.textContent).toContain("Sample recordings");
+    // where a visit came from: city and country, in the table and on the tiles
+    expect([...doc.querySelectorAll("#rc-body th")].map((t) => t.textContent)).toContain("Location");
+    expect(doc.getElementById("rc-body")!.textContent).toContain("Toronto, CA");
+    expect([...doc.querySelectorAll(".lw-tile .who")].some((w) => /\u00b7 [A-Z][a-z]+, [A-Z]{2}$/.test(w.textContent!))).toBe(true);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
+describe("Live Watch: turning it on from the dashboard (LIVE-WATCH.md section 7)", () => {
+  it("an app with no recordings gets the one line and a prompt for its coding agent, with its own key", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/dashboard/0123456789abcdef0123456789abcdef#recordings", settings: { disableIframePageLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv"}</script>` + mod.watchSections();
+    const answer = { plan: { id: "free", name: "Free", live_watch: false, limit: 5, used: 0, resets: "2026-12-01T00:00:00.000Z" }, upgrade: { plan: "Solo Dev", trial_days: 7, limit: 5000, url: "/account/billing" }, recordings: [], live: null, runtime: "0.3.0-beta.8" };
+    const fetchStub = async () => new win.Response(JSON.stringify(answer), { status: 200 });
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: () => void) => setTimeout(() => f(), 16), undefined);
+    await new Promise((r) => setTimeout(r, 60));
+    const setup = doc.querySelector(".rc-setup")!;
+    expect(setup.textContent).toContain("Turn on recording");
+    const prompt = setup.querySelector("[data-copy]")!.getAttribute("data-copy")!;
+    expect(prompt).toContain("watch: true");
+    expect(prompt).toContain("gc_abcdefghijklmnopqrstuv");
+    expect(prompt).toContain("runtime.watch.start()");
+    expect(setup.querySelector("pre")!.textContent).toContain('GenClass.init({ token: "gc_abcdefghijklmnopqrstuv", watch: true })');
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
+describe("Live Watch: the city on a recording", () => {
+  it("keeps Cloudflare's city name and drops anything that is not one", () => {
+    expect(cityOf("Toronto")).toBe("Toronto");
+    expect(cityOf("  S\u00e3o Paulo ")).toBe("S\u00e3o Paulo");
+    expect(cityOf("Saint-Jean-sur-Richelieu")).toBe("Saint-Jean-sur-Richelieu");
+    expect(cityOf("Coeur d'Alene")).toBe("Coeur d'Alene");
+    expect(cityOf("\u6771\u4eac")).toBe("\u6771\u4eac");
+    for (const bad of [undefined, null, 5, "", "   ", "<img src=x>", "a\nb", "x".repeat(65), "Toronto; DROP TABLE"]) expect(cityOf(bad)).toBeNull();
+  });
+});

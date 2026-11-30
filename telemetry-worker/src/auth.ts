@@ -38,6 +38,7 @@
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
+import { forgetRecordings, watchApi } from "./watch.js";
 import { liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
 import {
@@ -1760,6 +1761,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
+  // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
+  await forgetRecordings(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   // a repository linked to it by the GitHub App is unlinked (on its own: its tables come with migration 0013)
@@ -1869,6 +1872,8 @@ async function deleteAccount(c: C): Promise<Response> {
   ]);
   for (const p of gone.results ?? []) forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
+  // their recordings (src/watch.ts)
+  await forgetRecordings(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody
   await forgetAccountGithub(c.db, id).catch(() => undefined);
   // requests to move a project from or to it (migration 0027, src/move.ts)
@@ -2320,6 +2325,20 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     const planUrl = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`;
     const shown = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${c.cfg.origin}/account/billing` });
     return json(200, { ...(hasProblems(access) ? shown : stripProblems(shown, problemsLock(planUrl, countryOf(c.req)))), usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+  }
+  // Live Watch and recordings (src/watch.ts): the list, one recording's chunks, the live socket; the app's plan decides
+  const watch = /^\/api\/account\/projects\/([^/]+)\/watch(\/[^/]+)?$/.exec(path);
+  if (watch) {
+    const a = await authenticate(c);
+    if (!a) return signedOut();
+    if (a.via !== "cookie") return fail(403, "a command line session cannot read recordings; open the dashboard in the browser");
+    const p = await readableProject(c, a.account.id, watch[1]!);
+    if (!p) return fail(404, "not found");
+    const access = await projectAccess(c.db, p, env, c.now);
+    if (!hasDashboard(access)) return lockedJson(c, access, p.id);
+    // deleting a recording is the owner's (not a team member's), from our own pages
+    const canDelete = c.req.method === "DELETE" && p.account_id === a.account.id && originOk(c);
+    return watchApi(c.req, url, watch[2] ?? "", env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`, canDelete);
   }
   const fun = /^\/api\/account\/projects\/([^/]+)\/funnels$/.exec(path);
   if (fun) {

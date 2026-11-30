@@ -84,6 +84,10 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 |---|---|
 | `POST /v1/events` (also `/api/v1/events`) | body `{ schema: "genclass-telemetry/1", sid, sent, runtime, model, token?, events: [{ t, ... }] }`; content-type `application/json` or `text/plain` (sendBeacon / no CORS preflight). 202 `{ ok, accepted }`; 400 bad shape/JSON; 413 over 256 KB; 415 other content type; 503 R2 failure. A missing, malformed (`^gc_[A-Za-z0-9]{22}$`) or unknown `token` never changes the response. |
 | `OPTIONS /v1/events` | CORS preflight (`access-control-allow-origin: *`) |
+| `GET /v1/watch/ok?t=<token>` (also `/api/v1/watch/ok`) | Live Watch (src/watch.ts, docs/runtime/LIVE-WATCH.md): `{ rec, live }`, whether the app's plan records a new visit this month and whether anyone watches it; 404 for an unknown token |
+| `POST /v1/watch?t=&r=&s=&z=&d=&n=&c=&g=&dev=&w=&h=&u=&e=` (also `/api/v1/watch`) | one chunk of a recording, `text/plain` (gzip with `z=1`, plain JSON with `z=0`): a JSON array of events, at most 1 MB compressed, 8 MB plain, 5,000 events. Stored in R2 `watch/<token>/<rec>/<seq>.json.gz`; chunk 0 makes the `watch_recordings` row while the plan has recordings left (else 200 `{ rec: false }`, not stored); every 6th and the last update it from the query's summary. 202 `{ ok, rec, live }`; forwarded to the app's `WatchRoom` while someone watches (paid plans) |
+| `GET /api/projects/<secret>/watch`, `/watch/<rec>?from=`, `/watch/live` (and `/api/account/projects/<id>/watch...` with the browser session) | the dashboard's Recordings and Live Watch: the plan's numbers and the recordings of 30 days, one recording's chunks 40 at a time, the live WebSocket (402 on a plan without Live Watch) |
+| `GET /dashboard-frame` | the empty document recordings are rebuilt in: no script source, no connect, form or frame source, no referrer |
 | `GET /v1/health` | `{ ok: true, schema }` |
 | `POST /api/<number>/envelope/` (an older SDK: `/api/<number>/store/`) | what a Sentry SDK sends when its DSN names an app's project key, for apps with no web page ([Errors from apps with no web page](#errors-from-apps-with-no-web-page-sentry-sdks)). The key comes from `X-Sentry-Auth` (`sentry_key=`), `?sentry_key=` or the envelope's own `dsn`; the number is not read. Body as the SDK compressed it (`gzip`, `deflate`, `br`), at most 1 MB as sent and 4 MB decoded. 200 `{ id }` (the event's id); 403 for a key that is no app's; 400 not an envelope; 413 too large; 415 an encoding that cannot be read (`zstd`); 429 with `Retry-After: 60` over a limit; 503 without the database. `OPTIONS` answers a browser's preflight |
 | `POST /api/projects` | body `{ name? }` (JSON object or empty; name sanitised, at most 80 chars, default "Untitled app"). 201 `{ token, dashboardUrl, name, created }`, `dashboardUrl` = `https://genclass.dev/dashboard/<32 base62>`. CORS `*`, no credentials. 429 JSON when rate-limited, 400 bad JSON, 413 over 4 KB. |
@@ -196,7 +200,9 @@ The worker never stores or logs the client IP, user agent, cookies or any other 
 additions are `receivedAt` (ISO time) and `country` (Cloudflare's two-letter `request.cf.country`; null if absent).
 The dashboard store holds counters, hostnames, routes, function names, labels and versions, never situation text,
 session ids (only a hash, for 2 days) or the dashboard secret (only its hash). Workers observability/logs are disabled
-in `wrangler.toml`. Tests assert that headers, the city and the situation text never reach the stores.
+in `wrangler.toml`. Tests assert that headers, the city and the situation text never reach the stores. One exception,
+only for an app that turned on Live Watch: a recording's row keeps Cloudflare's city for the request next to the
+country (src/watch.ts, `cityOf`; never the IP, region, postal code or coordinates).
 
 One part of the dashboard store holds text an app wrote: the errors an app with no web page sends through a Sentry
 SDK ([below](#errors-from-apps-with-no-web-page-sentry-sdks)). Of each, only the type, the message (200
@@ -497,6 +503,20 @@ accounts and sessions made before it. The code reads these tables, so apply it b
 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote
 npx --yes wrangler@4 deploy
 ```
+
+### Live Watch: migration 0028, the room, the bucket rule (owner steps)
+
+Live Watch (docs/runtime/LIVE-WATCH.md) needs, in this order, before or with the collector deploy that has it:
+
+1. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`
+   (migration 0028, `watch_recordings`; it only creates a table and two indexes).
+2. `npx --yes wrangler@4 deploy`: its `[[migrations]]` tag `v1-watch-room` creates the `WatchRoom` Durable Object class
+   for the `WATCH` binding (SQLite-backed, nothing stored in it).
+3. An R2 lifecycle rule that expires `watch/` after 30 days, next to the daily sweep:
+   `npx --yes wrangler@4 r2 bucket lifecycle add genclass-telemetry watch-30d watch/ --expire-days 30`.
+
+Without the binding, recordings work and Live Watch says it is not set up. The runtime that records is the next
+release after 0.3.0-beta.7.
 
 ### Migration 0010 (`migrations/0010_visits_funnels.sql`)
 

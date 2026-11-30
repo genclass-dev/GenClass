@@ -154,3 +154,14 @@ crons = ["17 3 * * *", "*/20 * * * *", "7 * * * *"]
 name = "EMAIL"
 allowed_sender_addresses = ["report@genclass.dev"]
 
+
+# Live Watch's rooms (src/watch.ts WatchRoom): one Durable Object per app while someone watches it; the dashboard's
+# sockets hibernate while idle and ingest forwards chunks only while one is open. The class is exported by
+# src/index.ts. Without the binding, recordings still work and Live Watch says it is not set up.
+[[durable_objects.bindings]]
+name = "WATCH"
+class_name = "WatchRoom"
+
+[[migrations]]
+tag = "v1-watch-room"
+new_sqlite_classes = ["WatchRoom"]
