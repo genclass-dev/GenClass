@@ -2529,7 +2529,7 @@ const DASH_JS = `
     // each view's title; a second entry would be a one-line description under it (none today)
     var TITLE = {
       problems: ["Problems"], pages: ["Pages and actions"], activity: ["Activity"], visitors: ["Visitors"], health: ["Health"],
-      loop: ["Closed loop"], live: ["Live Watch"], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
+      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
     };
     var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
@@ -3094,7 +3094,7 @@ ${
   const rail: RailItem[][] = [
     [{ href: "#top", label: "Project overview", icon: "home", count: "c-trend" }],
     [
-      { href: "#live", label: "Live Watch", icon: "eye" },
+      { href: "#live", label: "Live Watch", icon: "eye", tag: "Beta", count: "c-live" },
       { href: "#recordings", label: "Recordings", icon: "video" },
     ],
     [

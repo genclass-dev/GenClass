@@ -905,10 +905,16 @@ function watchClient(): void {
       if (liveOn) setTimeout(connect, 3000);
     };
   }
+  // the rail's count beside Live Watch: how many are on the site now ("3 live"), empty for none
+  function liveCount(n: number): void {
+    const c = document.getElementById("c-live");
+    if (c) c.textContent = n > 0 ? n + " live" : "";
+  }
   async function refreshLive(): Promise<void> {
     if (sampleMode || locked) return;
     const j = await getJSON(API);
     if (!j) return;
+    liveCount(j.live ? j.live.length : 0);
     if (!j.plan || !j.plan.live_watch) return lock(j);
     const now = new Set<string>(j.live || []);
     const byRec: Record<string, any> = {};
@@ -1647,6 +1653,13 @@ function watchClient(): void {
   document.addEventListener("gc:view", (e: any) => onView(e.detail));
   const h = location.hash.slice(1);
   if (h === "live" || h === "recordings") onView(h);
+  // once per dashboard load, after the page settles: who is on the site now, for the rail's count beside Live Watch
+  setTimeout(() => {
+    if (h === "live") return;
+    void getJSON(API).then((j: any) => {
+      if (j && !j.sample && j.plan && j.plan.live_watch) liveCount(j.live ? j.live.length : 0);
+    });
+  }, 1500);
   void list;
 }
 

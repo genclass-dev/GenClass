@@ -293,7 +293,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     return { doc, words, links, close: () => win.happyDOM.close() };
   }
 
-  it("signed in: the brand, the workspace switcher, Get started, Home, the apps, New app, the page's own menu, the plan card and Documentation", async () => {
+  it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card and Documentation (no app list)", async () => {
     const { doc, words, links, close } = parse(accountPage("n", view));
     const side = doc.querySelector(".sb-shell > .sb-rail > .sb-side")!;
     expect([...side.children].map((c) => c.className)).toEqual(["sb-brand", "dd sb-org sb-ws", "sb-scroll", "sb-foot"]);
@@ -303,8 +303,8 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     expect(words(side.querySelector(".sb-ws .nm"))).toBe("ada's Org");
     expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
     expect(links(".sb-ws .dd-m a")).toEqual([["ada's Org", "/account"], ["All apps", "/account"], ["Billing", "/account/billing"], ["Account settings", "/account#settings"]]);
-    // Workspace: Get started, Home (this page), each app, New app
-    expect(links('.sb-scroll > nav.sb-nav[aria-label="Workspace"] a')).toEqual([["Get started", "/account/get-started"], ["Home", "/account"], ["Shop", "/account/apps/0123456789abcdef"], ["New app", "/account/new"]]);
+    // Workspace: Get started, Home (this page); the apps are in the header's switcher and on Home (the owner, 2026-11-30)
+    expect(links('.sb-scroll > nav.sb-nav[aria-label="Workspace"] a')).toEqual([["Get started", "/account/get-started"], ["Home", "/account"]]);
     expect(doc.querySelector('.sb-nav a[href="/account"]')!.getAttribute("aria-current")).toBe("page");
     expect(doc.querySelector('.sb-nav a[href="/account/get-started"]')!.getAttribute("aria-current")).toBeNull();
     expect(doc.querySelector(".sb-nav #gs-n")).not.toBeNull();
@@ -326,17 +326,16 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     gs.close();
   });
 
-  it("an app's page: the project switcher in the header (Apps, All apps, New app), the app marked in the sidebar, its own menu under its name", async () => {
+  it("an app's page: the project switcher in the header (Apps, All apps, New app), no list of apps in the sidebar, its own menu under its name", async () => {
     const acct = { apps: [{ id: "0123456789abcdef", name: "Shop" }, { id: "fedcba9876543210", name: "Blog" }], current: "0123456789abcdef", email: "ada@example.com" };
     const { doc, words, links, close } = parse(dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent: null }, { account: acct, id: "0123456789abcdef" }));
     expect(words(doc.querySelector(".sb-crumbs #hname"))).toBe("Shop");
     expect(words(doc.querySelector(".sb-crumbs .dd-m .dd-l"))).toBe("Apps");
     expect(links(".sb-crumbs .dd-m a")).toEqual([["Shop", "/account/apps/0123456789abcdef"], ["Blog", "/account/apps/fedcba9876543210"], ["All apps", "/account"], ["New app", "/account/new"]]);
     expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
-    expect(doc.querySelector('.sb-nav a.sb-app[href="/account/apps/0123456789abcdef"]')!.getAttribute("aria-current")).toBe("page");
-    expect(doc.querySelector('.sb-nav a.sb-app[href="/account/apps/fedcba9876543210"]')!.getAttribute("aria-current")).toBeNull();
-    // neither Home nor Get started is the page's
-    expect(doc.querySelectorAll('.sb-nav a[aria-current="page"]')).toHaveLength(1);
+    // the sidebar lists no apps (the owner, 2026-11-30: the switcher and Home reach them); neither Home nor Get started is the page's
+    expect(doc.querySelectorAll(".sb-nav a.sb-app, .sb-nav .sb-add")).toHaveLength(0);
+    expect(doc.querySelectorAll('.sb-nav a[aria-current="page"]')).toHaveLength(0);
     // the app's own menu under its name, then its settings
     const scroll = [...doc.querySelector(".sb-scroll")!.children].map((c) => c.className);
     expect(scroll).toEqual(["sb-nav", "sb-gl", "snav"]);

@@ -189,8 +189,8 @@ describe("a member reads the owner's dashboards with the owner's plan, and chang
     expect(html).not.toContain('type="button" data-mklink');
     expect(html).toContain("The app's owner makes it.");
     expect(html).toContain('"member":true');
-    // the frame: the owner's app in the member's sidebar, marked as the page's, under the member's own workspace
-    expect(html).toContain(`<a class="sb-app" href="/account/apps/${app.id}" aria-current="page">`);
+    // the frame: the owner's app in the header's switcher, under the member's own workspace (no app list in the sidebar)
+    expect(html).toContain(`<a href="/account/apps/${app.id}">`);
     expect(html).toContain('<span class="nm">bob&#39;s Org</span>');
     expect(html).toContain('<div class="sb-plan" id="sb-plan">');
     // the owner's own app opens its dashboard at once, no plan chosen first (set up first, 2026-11-24); a member is

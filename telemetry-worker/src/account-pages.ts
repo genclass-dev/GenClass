@@ -1323,7 +1323,7 @@ ${byHand}
     here: "start",
     railLabel: "Organization",
     css: DASH_CSS + ORG_CSS + GS_CSS,
-    body,
+    body: body + appNamesJson(v.projects),
     script: CLIENT_JS + ONBOARD_JS + (f ? "" : SITE_CHECKED_JS),
   });
 }
@@ -1408,13 +1408,18 @@ export const ONBOARD_JS = `
  * under that name (the owner, 2026-11-24: "it should write down polarparts.ca, whatever website you were actually
  * working on ... and let them change it"). Read on the page only; never sent anywhere but the new-app form's own field.
  */
+/** The account's app names for SITE_CHECKED_JS (it suggests no name an app already has), in a hidden element. */
+const appNamesJson = (projects: { name: string }[] | undefined): string =>
+  `<div id="appnames" hidden data-names="${esc(JSON.stringify((projects ?? []).map((p) => p.name)))}"></div>`;
+
 export const SITE_CHECKED_JS = `
 (function(){
   var s = null; try { s = JSON.parse(localStorage.getItem("gc-site") || "null"); } catch (e) {}
   if (!s || typeof s.name !== "string" || !s.name.trim() || !(Date.now() - (s.at || 0) < 14 * 864e5)) return;
   var n = s.name.trim().slice(0, 80);
-  // an app of the account already has that name: nothing to suggest
-  if ([].some.call(document.querySelectorAll(".sb-app"), function(a){ return a.textContent.trim().toLowerCase() === n.toLowerCase(); })) return;
+  // an app of the account already has that name (the page lists them in #appnames): nothing to suggest
+  var an = document.getElementById("appnames"), have = []; try { have = JSON.parse((an && an.getAttribute("data-names")) || "[]"); } catch (e) {}
+  if (have.some(function(x){ return String(x).trim().toLowerCase() === n.toLowerCase(); })) return;
   var b = document.getElementById("gs-new"), t = document.getElementById("gs-app-t"), name = document.getElementById("appname"), hint = document.getElementById("namehint");
   if (b) { b.href = "/account/new?name=" + encodeURIComponent(n); if (t) t.textContent = "Start with " + n + ", the site you checked. You can rename it."; }
   if (name && !name.value) { name.value = n; if (hint) hint.hidden = false; }
@@ -1466,7 +1471,7 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
     ...orgRail("projects"),
     railLabel: "Organization",
     css: DASH_CSS + ORG_CSS,
-    body,
+    body: body + appNamesJson(v.projects),
     script: CLIENT_JS + SITE_CHECKED_JS + script,
   });
 }
