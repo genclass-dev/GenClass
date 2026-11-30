@@ -114,7 +114,7 @@ tr.rc-r:hover .rc-play-l{color:var(--ink)}
 .rc-setup p{color:var(--ink2);font-size:14px;margin-top:6px;max-width:70ch}
 .rc-setup .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 .rc-setup pre{margin-top:14px;padding:12px 14px;background:var(--code);color:var(--codeink);font:13px/1.55 var(--mono);overflow:auto}
-.rc-player{position:fixed;inset:0;z-index:60;background:#0B0D11;display:none;flex-direction:column;color:#E9EBF1}
+.rc-player{position:fixed;inset:0;z-index:80;background:#0B0D11;display:none;flex-direction:column;color:#E9EBF1}
 .rc-player.on{display:flex}
 .rc-top{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #1C2028;font-size:13px;color:#8B92A2}
 .rc-top b{color:#E9EBF1;font:600 14px/1.2 var(--mono)}
