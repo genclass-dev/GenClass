@@ -21,6 +21,12 @@ workers_dev = true
 # Never log request contents: no observability/logpush of request bodies or headers.
 logpush = false
 
+# Cluks, the dashboard's helper (src/cluks.ts), answers from GenClass's docs: this cuts them into sections with a word
+# index (generated/cluks-docs.ts, not committed) before Wrangler bundles, on deploy, deploy --dry-run and dev. It writes
+# only when the docs changed, so dev's re-run on a change in src/ does not loop.
+[build]
+command = "node scripts/cluks-docs.mjs"
+
 [vars]
 # Your worker's URL: dashboard links, account cookies, the CSRF Origin check and passkeys use it.
 AUTH_ORIGIN = "https://genclass-collector.YOUR-SUBDOMAIN.workers.dev"

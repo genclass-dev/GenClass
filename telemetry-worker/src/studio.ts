@@ -14,8 +14,11 @@
 // fonts from Google Fonts only; no style attributes (the CSP allows styles by nonce only). Server-rendered text goes
 // through esc(); the frame's script inserts text with textContent and never throws into the page (every lookup is
 // null-checked, so the page scripts run the same in tests that render only <main>).
-// Imports only escape.ts, so pages.ts, account-pages.ts and billing-pages.ts can all use it without an import cycle.
+// Imports only escape.ts and cluks-ui.ts (which imports nothing), so pages.ts, account-pages.ts and billing-pages.ts can
+// all use it without an import cycle. Every signed-in page (an organization and a person) gets Cluks, the helper:
+// its button at the bottom right and its panel (src/cluks-ui.ts).
 
+import { CLUKS_CSS, CLUKS_JS, cluksHtml } from "./cluks-ui.js";
 import { esc } from "./escape.js";
 import { markSvg } from "./mark.js";
 
@@ -678,7 +681,7 @@ document.addEventListener("keydown", function(e){
       var p = n.getAttribute("data-tour").split("|"); return { i: Number(p[0]) || 0, t: p[1] || "", d: p[2] || "", n: n, v: n.getAttribute("data-tour-view") };
     });
     s.sort(function(a, b){ return a.i - b.i; });
-    var hi = { t: "Welcome to GenClass", d: sampled ? "Your app hasn't sent data yet, so this tour fills in sample data to show where everything goes." : "Here's a quick look around. It takes a minute.", n: null };
+    var hi = { t: "Welcome to GenClass", d: sampled ? "Your app has not sent data yet, so the tour shows sample data." : "A quick look at the best parts.", n: null };
     var connect = sampled && document.getElementById("hconnect");
     var bye = { t: "You're all set", d: connect ? "Connect your app and your own data takes the sample's place." : "Take the tour again any time from Help.", n: null, connect: !!connect };
     return [hi].concat(s, [bye]);
@@ -759,6 +762,8 @@ document.addEventListener("keydown", function(e){
   }
   function start(){
     if (pop) done();
+    // Cluks's panel closes for the walk: its button is one of the steps
+    try { if (window.gcCluks) window.gcCluks.close(); } catch (e) {}
     gcClose(); gcUnmodal(); back = document.activeElement; rail = document.querySelector(".sb-rail");
     var d = D(), prep = d && d.tourStart ? d.tourStart() : null;
     Promise.resolve(prep).then(function(x){ sampled = !!x; build(); }, function(){ sampled = false; build(); });
@@ -822,6 +827,9 @@ export interface RailItem {
   phoneOnly?: boolean;
   /** a short word after the label in the brand colour ("Beta"), and the link drawn as a feature of its own */
   tag?: string;
+  /** a step of the tour on this link: "<order>|<title>|<text>", and the view the tour opens behind it (data-tour-view) */
+  tour?: string;
+  tourView?: string;
 }
 
 /** A product menu: a title and groups of links; `view` shows it only with that view (data-v). */
@@ -876,7 +884,7 @@ export interface StudioOptions {
 
 const railLink = (r: RailItem): string => {
   const cls = [r.phoneOnly ? "ph-only" : "", r.tag ? "feat" : ""].filter(Boolean).join(" ");
-  return `<a href="${esc(r.href)}"${r.id ? ` id="${esc(r.id)}"` : ""}${cls ? ` class="${cls}"` : ""}${r.current ? ' aria-current="true"' : ""} title="${esc(r.tag ? `${r.label} (${r.tag.toLowerCase()})` : r.label)}">${icon(r.icon, 20)}<span class="lbl">${esc(r.label)}</span>${
+  return `<a href="${esc(r.href)}"${r.id ? ` id="${esc(r.id)}"` : ""}${cls ? ` class="${cls}"` : ""}${r.current ? ' aria-current="true"' : ""}${r.tour ? ` data-tour="${esc(r.tour)}"` : ""}${r.tourView ? ` data-tour-view="${esc(r.tourView)}"` : ""} title="${esc(r.tag ? `${r.label} (${r.tag.toLowerCase()})` : r.label)}">${icon(r.icon, 20)}<span class="lbl">${esc(r.label)}</span>${
     r.count ? `<span class="cnt" id="${esc(r.count)}"></span>` : ""
   }${r.tag ? `<span class="rtag">${esc(r.tag)}</span>` : ""}</a>`;
 };
@@ -930,10 +938,10 @@ function header(o: StudioOptions): string {
   }
   const protect = o.link && !o.link.locked ? `<button class="btn sm ghost" type="button" data-open="m-protect" id="hprotect">${icon("lock", 14)}<span>Protect</span></button>` : "";
   const connect = o.connect
-    ? `<button class="btn sm${o.connect === "primary" ? "" : " ghost"}" type="button" data-open="m-connect" id="hconnect" data-tour="30|Connect|Add GenClass to your app in one step.">${icon("plug", 14)}<span>Connect</span></button>`
+    ? `<button class="btn sm${o.connect === "primary" ? "" : " ghost"}" type="button" data-open="m-connect" id="hconnect">${icon("plug", 14)}<span>Connect</span></button>`
     : "";
   const acts = connect || o.status || protect ? `<div class="sb-acts">${o.status ?? ""}${protect}${connect}</div>` : "";
-  const help = `<div class="dd" data-tour="90|Help|Docs, feedback, and this tour again."><button class="sb-ib" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Help">${icon("help", 15)}</button><div class="dd-m end" role="menu" hidden><button type="button" data-tour-start>${icon(
+  const help = `<div class="dd"><button class="sb-ib" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Help">${icon("help", 15)}</button><div class="dd-m end" role="menu" hidden><button type="button" data-tour-start>${icon(
     "compass",
     14,
   )}Take the tour</button><a href="https://genclass.dev/docs">${icon("book", 14)}Docs</a><a href="https://discord.gg/kN9kRnFtZm">${icon("message", 14)}Discord</a><a href="https://github.com/genclass-dev/GenClass/issues/new">${icon(
@@ -953,11 +961,11 @@ function header(o: StudioOptions): string {
   return `<header class="sb-top">
 <button class="sb-ib sb-burger" type="button" data-burger aria-label="Menu" aria-expanded="false">${icon("menu", 15)}</button>
 <a class="sb-home" href="${o.user ? "/account" : "https://genclass.dev/"}" aria-label="${o.user ? "All apps" : "GenClass"}">${MARK}</a>
-<nav class="sb-crumbs" aria-label="Breadcrumb" data-tour="${o.org ? "10|Your apps|Switch apps here or in the menu." : "10|Your app|You're looking at this app's dashboard."}">${projectMenu}</nav>
+<nav class="sb-crumbs" aria-label="Breadcrumb">${projectMenu}</nav>
 ${acts}
-<div class="sb-mid"><button class="sb-search" type="button" data-open="m-cmd" aria-label="Search" data-tour="20|Search|Find any page, problem or setting.">${icon("search", 15)}<span>Search pages, problems, settings…</span><kbd>⌘K</kbd></button></div>
+<div class="sb-mid"><button class="sb-search" type="button" data-open="m-cmd" aria-label="Search">${icon("search", 15)}<span>Search pages, problems, settings…</span><kbd>⌘K</kbd></button></div>
 <div class="sb-right">
-<span data-tour="80|Light or dark|Pick the look you like.">${themeButton("sb-ib")}</span>
+<span>${themeButton("sb-ib")}</span>
 ${help}
 ${me}
 </div>
@@ -1060,10 +1068,12 @@ export function studioPage(nonce: string, o: StudioOptions): string {
     : "";
   const side = `<div class="sb-side"><a class="sb-brand" href="${o.user ? "/account" : "https://genclass.dev/"}">${MARK}<span>GenClass</span></a>
 ${workspace(o)}
-<div class="sb-scroll">${work}${o.project ? `<span class="sb-gl">${esc(o.project.name)}</span>` : ""}<nav class="snav" id="snav" aria-label="${esc(o.railLabel)}" data-tour="40|Menu|Every part of your dashboard. Let's open each one.">${rail}${end}</nav></div>
+<div class="sb-scroll">${work}${o.project ? `<span class="sb-gl">${esc(o.project.name)}</span>` : ""}<nav class="snav" id="snav" aria-label="${esc(o.railLabel)}">${rail}${end}</nav></div>
 <div class="sb-foot">${plan}<nav aria-label="Help"><a class="sb-doc" href="https://genclass.dev/docs" target="_blank" rel="noopener">${icon("book", 18)}<span class="lbl">Documentation</span><span class="ext">${icon("external", 13)}</span></a></nav></div>
 </div>`;
   const menus = o.menus?.length ? `<aside class="sb-menu">${o.menus.map(productMenu).join("")}</aside>` : "";
+  // Cluks, on a signed-in page only: it answers about the account, so a private link (no account) has none
+  const cluks = !!(o.org && o.user);
   return scaleStyles(`<!doctype html>
 <html lang="en">
 <head>
@@ -1077,7 +1087,7 @@ ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
 <script nonce="${nonce}">${THEME_HEAD_JS}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${STUDIO_FONTS}">
-<style nonce="${nonce}">${STUDIO_CSS}${o.css ?? ""}</style>
+<style nonce="${nonce}">${STUDIO_CSS}${o.css ?? ""}${cluks ? CLUKS_CSS : ""}</style>
 </head>
 <body class="sb"${o.tour ? ` data-tour-auto="${esc(o.tour)}"` : ""}>
 <a class="skip" href="#mc">Skip to content</a>
@@ -1093,7 +1103,8 @@ ${menus}
 </div>
 ${commandMenu(o)}
 ${o.link && !o.link.locked ? protectDialog() : ""}
-<script nonce="${nonce}">${COPY_JS}${THEME_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}</script>
+${cluks ? cluksHtml(icon) : ""}
+<script nonce="${nonce}">${COPY_JS}${THEME_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}${cluks ? CLUKS_JS : ""}</script>
 </body>
 </html>`);
 }

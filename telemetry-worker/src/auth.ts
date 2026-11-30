@@ -1731,6 +1731,24 @@ async function turnOffLink(c: C, id: string): Promise<Response> {
 }
 
 /**
+ * PATCH /api/account/projects/<id> { name }: rename an owned app (Cluks's "rename an app", src/cluks.ts, after the
+ * person approved it). Only the name changes: the key, the data and the links stay. Only the signed-in browser, and
+ * only the app's owner: a team's member reads the owner's apps and changes none (src/team.ts).
+ */
+async function renameProject(c: C, id: string): Promise<Response> {
+  const a = await browserWriter(c, "an app can be renamed");
+  if (a instanceof Response) return a;
+  const body = await readJson(c, 1024);
+  if (body instanceof Response) return body;
+  if (typeof body.name !== "string" || !body.name.trim()) return fail(400, "send the new name");
+  const p = await ownedProject(c, a.account.id, id);
+  if (!p) return fail(404, "not found");
+  const name = sanitizeName(body.name);
+  await c.db.prepare("UPDATE projects SET name = ? WHERE id = ? AND account_id = ?").bind(name, id, a.account.id).run();
+  return json(200, { project: projectJson(c, { ...p, name }) });
+}
+
+/**
  * DELETE /api/account/projects/<id> { confirm: "delete" }: delete an owned app with everything kept for it (its stats,
  * visits, the agent's reports and log, its paid features, its export copies) and the app itself. Its key stops counting
  * at once: batches the app still sends are stored as batches without a known key are (R2 only) and reach no dashboard.
@@ -1847,7 +1865,8 @@ async function deleteAccount(c: C): Promise<Response> {
   const own = "SELECT token FROM projects WHERE account_id = ? AND private_link = 0";
   const owned = "SELECT id FROM projects WHERE account_id = ?";
   // `genclass suggest`'s count of model runs goes with the account (on its own: its table comes with migration 0015)
-  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ?").bind(id).run().catch(() => undefined);
+  // and Cluks's count of questions (src/cluks.ts), kept in the same table under "cluks:<account id>"
+  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ? OR account_id = ?").bind(id, `cluks:${id}`).run().catch(() => undefined);
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
   await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
@@ -2355,7 +2374,7 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
   const link = /^\/api\/account\/projects\/([^/]+)\/link$/.exec(path);
   if (link) return m === "DELETE" ? turnOffLink(c, link[1]!) : post ? makeLink(c, link[1]!) : method();
   const proj = /^\/api\/account\/projects\/([^/]+)$/.exec(path);
-  if (proj) return m === "DELETE" ? deleteProject(c, proj[1]!) : method();
+  if (proj) return m === "DELETE" ? deleteProject(c, proj[1]!) : m === "PATCH" ? renameProject(c, proj[1]!) : method();
   const ses = /^\/api\/account\/sessions\/([^/]+)$/.exec(path);
   if (ses) return m === "DELETE" ? revokeSession(c, ses[1]!) : method();
   const cred = /^\/api\/account\/credentials\/([^/]+)$/.exec(path);

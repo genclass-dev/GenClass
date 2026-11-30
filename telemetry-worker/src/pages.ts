@@ -2990,7 +2990,7 @@ const MCP_TOOLS: [string, string][] = [
 
 /** The MCP view: connect a coding agent (client, options, configuration, prompt), the agent link, the tools, the data. */
 function mcpView(acct: boolean, privateLink: boolean, member = false): string {
-  return `<div id="mcp" data-v="mcp" data-tour="74|Your coding agent|Connect Claude Code or Codex so it can read these problems and fix them." data-tour-view="mcp">
+  return `<div id="mcp" data-v="mcp">
 <section class="blk">
   <div class="blk-h"><h2>Connect your agent</h2><span class="aside">${MCP_PKG}</span></div>
   <div class="mcpc" data-mcp></div>
@@ -3049,7 +3049,7 @@ export function dashboardPage(
     analytics: promptBlock(project.token, where, opts.endpoint ?? null, "Paste it into your coding agent."),
     choices: { agent: member ? null : acct ? (opts.privateLink ? "replace" : "new") : "this" },
   });
-  const settings = `<div id="settings" data-v="settings" data-tour="78|Settings|Your project key, links, and the rest." data-tour-view="settings">
+  const settings = `<div id="settings" data-v="settings">
 <section class="blk">
   <div class="blk-h"><h2>General</h2></div>
   <div class="keyrow"><div class="k">Project name</div><div class="kval"><span>${esc(project.name)}</span></div></div>
@@ -3094,8 +3094,8 @@ ${
   const rail: RailItem[][] = [
     [{ href: "#top", label: "Project overview", icon: "home", count: "c-trend" }],
     [
-      { href: "#live", label: "Live Watch", icon: "eye", tag: "Beta", count: "c-live" },
-      { href: "#recordings", label: "Recordings", icon: "video" },
+      { href: "#live", label: "Live Watch", icon: "eye", tag: "Beta", count: "c-live", tour: "30|Live Watch|See every visitor's screen as it happens. It is in beta.", tourView: "live" },
+      { href: "#recordings", label: "Recordings", icon: "video", tour: "40|Recordings|Replay any visit page by page, with typed text hidden.", tourView: "recordings" },
     ],
     [
       { href: "#found", label: "Problems", icon: "alert", count: "c-found" },
@@ -3156,12 +3156,12 @@ ${
 <header class="phead" id="top">
   <div class="minw0">
     <h1 id="pname" data-v="overview"></h1>
-    <div class="verdict hidden" id="verdict" data-v="overview" role="status" data-tour="50|At a glance|Your app's health in one line." data-tour-view="top"><b id="verdictt"></b><span id="verdicts"></span></div>
+    <div class="verdict hidden" id="verdict" data-v="overview" role="status" data-tour="10|How your app is doing|One line sums up your app right now, from Healthy to Critical." data-tour-view="top"><b id="verdictt"></b><span id="verdicts"></span></div>
     <h1 id="vtitle" class="hidden"></h1>
     <p id="vdesc" class="hidden"></p>
     <div class="ov-meta" data-v="overview"><span class="live" id="status"><i></i><span id="statust">Loading</span></span><span>Project key <code>${t}</code></span></div>
   </div>
-  <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""} data-tour="56|Time range|Look at the last day, week or month." data-tour-view="top"><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" type="button" aria-label="Copy this period as Markdown" data-tour="58|Share a report|Copy this period as a short report for your team or your agent." data-tour-view="top">Copy as Markdown</button></div>
+  <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""}><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" type="button" aria-label="Copy this period as Markdown">Copy as Markdown</button></div>
 </header>
 ${connect}
 <section id="nodata" class="blk first hidden" data-v="overview problems pages activity visitors health loop">
@@ -3178,9 +3178,9 @@ ${connect}
 <div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop"><div class="minw0"><b>Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
 <div class="ovtop" data-v="overview">
   <div class="minw0">
-    <div class="statrow" id="tiles" data-tour="52|Key numbers|Problems found, pages affected, and what GenClass stopped." data-tour-view="top"></div>
+    <div class="statrow" id="tiles"></div>
   </div>
-  <section class="blk" id="trend" data-tour="54|Problems over time|One bar per day, split by type. Hover a bar for details." data-tour-view="top">
+  <section class="blk" id="trend">
     <div class="blk-h"><h2>Problems found</h2><span class="aside" id="trendn"></span></div>
     <figure>
       <div class="legend" id="legend"></div>
@@ -3202,8 +3202,8 @@ ${connect}
   <button type="button" data-open="m-connect" data-tab="ana">${icon("pointer", 18)}<div><b>Turn on analytics</b></div></button>
 </div>
 <div class="uh" data-v="overview"><h2 id="advn">Needs attention</h2><div class="acts"><button class="btn sm hidden" type="button" id="fixall2" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button><a class="btn sm ghost" href="#found" data-goto="found">All problems</a></div></div>
-<div class="adv" id="advisor" data-v="overview" data-tour="60|Needs attention|The problems to fix first, each with a prompt for your coding agent." data-tour-view="advisor"></div>
-<section class="blk" id="found" data-v="problems" data-tour="62|Problems|Every kind of problem, where it happened, and how to fix it." data-tour-view="found">
+<div class="adv" id="advisor" data-v="overview" data-tour="20|Fix what matters first|The worst problems come first, each with a prompt to paste into your coding agent." data-tour-view="advisor"></div>
+<section class="blk" id="found" data-v="problems">
   <div class="blk-h"><h2>Problems found</h2><button class="btn sm hidden" type="button" id="fixall" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button></div>
   <div class="finds" id="issues"></div>
   <p class="quiet hidden" id="issuesempty">No problems in this period.</p>
@@ -3217,11 +3217,11 @@ ${connect}
   <div class="blk-h"><h2>Possible issues</h2><span class="aside">Lower confidence</span></div>
   <div class="finds" id="possible"></div>
 </section>
-<div class="two" id="where" data-v="pages" data-tour="64|Pages|Which pages have problems, worst first." data-tour-view="where">
+<div class="two" id="where" data-v="pages">
   <section class="blk"><div class="blk-h"><h2>Pages</h2></div><div id="pages"></div></section>
-  <section class="blk" id="did" data-tour="66|Actions|Where GenClass stepped in, and what it did." data-tour-view="did"><div class="blk-h"><h2>Actions</h2></div><div id="acted"></div></section>
+  <section class="blk" id="did"><div class="blk-h"><h2>Actions</h2></div><div id="acted"></div></section>
 </div>
-<section class="blk" id="health-s" data-v="health" data-tour="72|Health|Is GenClass running well on your visitors' devices." data-tour-view="health-s">
+<section class="blk" id="health-s" data-v="health">
   <div class="blk-h"><h2>Health</h2></div>
   <div id="health"></div>
 </section>
@@ -3229,13 +3229,13 @@ ${connect}
   <div class="blk-h"><h2>All breakdowns</h2><span class="aside">Top 10 each</span></div>
   <div class="kv" id="adv"></div>
 </section>
-<section class="blk" id="recent-s" data-v="activity" data-tour="68|Activity|The latest detections, newest first." data-tour-view="recent-s">
+<section class="blk" id="recent-s" data-v="activity">
   <div class="blk-h"><h2>Recent activity</h2><span class="aside">Latest 50</span></div>
   <div class="tablewrap"><table class="dt"><thead><tr><th>Time</th><th>Page / function</th><th>What</th><th class="num">Confidence</th><th>GenClass</th><th>Mode</th></tr></thead>
   <tbody id="recent"></tbody></table></div>
   <p class="quiet hidden" id="recent0">Nothing detected in this period.</p>
 </section>
-<section class="blk" id="visits" data-v="visitors" data-tour="70|Visitors|Visits, sources, devices and funnels." data-tour-view="visits">
+<section class="blk" id="visits" data-v="visitors" data-tour="50|Visitors|Where visitors come from, what they click, and where they leave." data-tour-view="visits">
   <div class="blk-h"><h2>Overview</h2></div>
   <div id="ixlock" class="hidden"><p class="quiet" id="ixlockmsg"></p><p class="mt-l"><a class="btn" id="ixlocka" href="/account/billing"><span>See the plans</span></a></p></div>
   <div id="ixsetup" class="hidden">${promptBlock(project.token, where, opts.endpoint ?? null, "Analytics are off. Paste the prompt into your coding agent.")}<p class="fine" id="ixver">Needs @genclass/runtime ${ANALYTICS_RUNTIME} or later.<span id="ixold"></span></p></div>
@@ -3274,7 +3274,7 @@ ${connect}
   <div id="ixsteps" class="mt-l"></div>
   <div id="ixexits" class="mt-l"></div>
 </section>
-<section class="blk" id="loop" data-v="loop" aria-labelledby="loop-h" data-tour="76|Closed loop|How your agent finds, fixes and proves each problem." data-tour-view="loop">
+<section class="blk" id="loop" data-v="loop" aria-labelledby="loop-h">
   <div class="blk-h"><h2 id="loop-h">Closed-loop development</h2></div>
   <div class="flowwrap"><svg class="flow" id="loopstages" role="img" aria-labelledby="loop-h"></svg></div>
   <div class="blk-h sub"><h3 id="agentlog-h">Agent log</h3><span class="aside">Latest 50</span></div>
