@@ -551,7 +551,7 @@ describe("Live Watch: a screen joined late keeps its copy of the page (2026-11-3
 });
 
 describe("Live Watch: joining a long visit reads its first page and its end, not the middle (the owner, 2026-11-30: the live view lagged)", () => {
-  async function join(copyAt: number) {
+  async function join(copyAt: number, hold?: Promise<void>) {
     const { Window } = await import("happy-dom");
     const mod = await import("../src/watch-ui.js");
     const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#live", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
@@ -568,6 +568,8 @@ describe("Live Watch: joining a long visit reads its first page and its end, not
       if (!m) return new win.Response(JSON.stringify(answer), { status: 200 });
       const from = Number(m[1]), n = Number(m[2]);
       asked.push(from);
+      // the middle of the visit waits when the test holds it
+      if (hold && from >= 10 && from < 90) await hold;
       const to = Math.min(120, from + n);
       return new win.Response(JSON.stringify({ chunks: Array.from({ length: to - from }, (_, i) => chunkOf(from + i)), next: to < 120 ? to : null }), { status: 200 });
     };
@@ -579,12 +581,12 @@ describe("Live Watch: joining a long visit reads its first page and its end, not
     frame.dispatchEvent(new win.Event("load"));
     for (let i = 0; i < 80 && doc.querySelector("#lw-world .lw-tile.nosnap"); i++) await new Promise((r) => setTimeout(r, 10));
     await new Promise((r) => setTimeout(r, 30));
-    return { win, doc, blank, asked: asked.sort((a, b) => a - b), tile: (doc.querySelector("#lw-world .lw-tile") as any)._t };
+    return { win, doc, blank, asked, tile: (doc.querySelector("#lw-world .lw-tile") as any)._t };
   }
 
   it("the copy in the last 30 chunks: chunks 0-9 and 90-119 only, the screen is that copy, and the clicks come from the recording's row", async () => {
     const { win, blank, asked, tile } = await join(100);
-    expect(asked).toEqual([0, 90, 100, 110]);
+    expect(asked.sort((a, b) => a - b)).toEqual([0, 90, 100, 110]);
     expect(blank.getElementById("now")).not.toBeNull();
     expect(blank.getElementById("first")).toBeNull();
     expect(tile.seq).toBe(119);
@@ -593,11 +595,18 @@ describe("Live Watch: joining a long visit reads its first page and its end, not
     win.close();
   });
 
-  it("no copy in the last 30 chunks (one long page): it reads them all, and the screen is still the latest copy", async () => {
-    const { win, blank, asked, tile } = await join(50);
-    expect(asked).toEqual(expect.arrayContaining([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]));
+  it("no copy in the last 30 chunks (one long page): the first page shows at once, the rest plays forward as it comes, nothing is read twice", async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>((r) => (release = r));
+    const { win, blank, asked, tile } = await join(50, hold);
+    // the middle is still on its way: the screen is already there, at the visit's first copy
+    expect(blank.getElementById("first")).not.toBeNull();
+    expect(tile.seq).toBe(9);
+    release();
+    for (let i = 0; i < 80 && tile.seq < 119; i++) await new Promise((r) => setTimeout(r, 10));
     expect(blank.getElementById("now")).not.toBeNull();
     expect(tile.seq).toBe(119);
+    expect(asked.sort((a, b) => a - b)).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]);
     await win.happyDOM.abort();
     win.close();
   });
