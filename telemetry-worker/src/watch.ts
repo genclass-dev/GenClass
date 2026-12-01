@@ -32,7 +32,7 @@ import { monthOf } from "./usage.js";
 
 export const WATCH_SCHEMA = "genclass-watch/1";
 /** The runtime that records (InitOptions.watch). */
-export const WATCH_RUNTIME = "0.3.0-beta.9";
+export const WATCH_RUNTIME = "0.3.0-beta.10";
 export const MAX_BODY = 1024 * 1024;
 export const MAX_JSON = 8 * 1024 * 1024;
 export const MAX_EVENTS = 5000;
