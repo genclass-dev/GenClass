@@ -81,6 +81,8 @@ export interface BillingView {
   picked: string | null;
   /** With a picked plan: open its checkout at once (?start=1, from the genclass command's plan step). */
   go?: boolean;
+  /** An offer link's code for the picked plan (?offer=, src/plans.ts offerFor): sent with its checkout, kept in the address. */
+  offer?: string | null;
   /** The seats asked for on the pricing page (?seats=), for a per_seat plan's picker; left out: its minimum or the team's size. */
   seats?: number | null;
   /** The billing asked for on the pricing page (?interval=yearly), for a plan with a yearly price; left out: monthly. */
@@ -199,7 +201,8 @@ table.cmp thead th.cur{box-shadow:inset 0 2px 0 var(--accent)}
 .cmp-act .muted{font-size:12.5px;line-height:1.45}
 .cmp-note{margin-top:8px;font-size:12px;color:var(--ink3);line-height:1.4}
 table.cmp tr.cmp-g th{padding:16px 18px 8px;font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--ink3)}
-.ck{display:inline-block;width:10px;height:6px;border-left:1.5px solid var(--accent);border-bottom:1.5px solid var(--accent);transform:rotate(-45deg) translate(1px,-2px)}
+/* "yes", not "ck": Cluks's panel is .ck on every page (a shared name turned each tick into a 400 px panel, 2026-11-30) */
+.yes{display:inline-block;width:10px;height:6px;border-left:1.5px solid var(--accent);border-bottom:1.5px solid var(--accent);transform:rotate(-45deg) translate(1px,-2px)}
 .nope{display:inline-block;width:10px;height:1px;background:var(--ink3);opacity:.5;vertical-align:middle}
 .soon{color:var(--ink3);font-size:12.5px}
 #plans .seats{margin:0 0 8px}
@@ -524,7 +527,7 @@ function plansTable(v: BillingView, current: Plan): string {
     .map((text) => {
       const cells = PLANS.map((p) => {
         const got = includes(p, text);
-        return cell(p, !got ? '<span class="nope" role="img" aria-label="Not included"></span>' : got.available ? '<span class="ck" role="img" aria-label="Included"></span>' : '<span class="soon">Coming next</span>');
+        return cell(p, !got ? '<span class="nope" role="img" aria-label="Not included"></span>' : got.available ? '<span class="yes" role="img" aria-label="Included"></span>' : '<span class="soon">Coming next</span>');
       });
       // a line that says "(coming next)" itself: the cell says it, the row names the feature
       return `<tr><th scope="row">${esc(text.replace(/\s*\(coming next\)\s*$/i, ""))}</th>${cells.join("")}</tr>`;
@@ -750,6 +753,20 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
     : a.source === "open"
       ? `<div class="act"><button class="btn" type="button" data-continue><span>Continue</span></button></div>`
       : "";
+  // a locked app's dashboard is this page, so what its Project Settings would offer is here too: move it to an account
+  // with room for it (src/move.ts), or delete it to make room (the owner, 2026-11-30: stuck on a paywalled app)
+  const elsewhere = a.locked
+    ? `<section class="blk lk-else" id="else">
+  <div class="blk-h"><h2>Or move it, or delete it</h2></div>
+  <p class="intro">Give ${name} to another GenClass account with room for it: its key, data and settings go with it, so nothing changes on your site. Ask for their account ID (on their Account settings); they get an email and accept.</p>
+  <form class="acct-form mv-form" id="mvform" novalidate><input type="text" name="to" id="mvto" placeholder="Their account ID" autocomplete="off" spellcheck="false" maxlength="40" aria-label="The other account's ID"><button class="btn ghost" type="submit" id="mvsend"><span>Send request</span></button></form>
+  <p class="intro hidden" id="mvwait" role="status">Waiting for <b id="mvwho"></b> to accept, until <span id="mvuntil"></span>. <a href="#" id="mvcancel">Cancel request</a></p>
+  <p class="err" id="mverr" role="alert"></p>
+  <p class="intro">Or delete ${name} and all its data.</p>
+  <div class="acct-form"><button class="btn danger" type="button" id="delproj"><span>Delete ${name}</span></button></div>
+  <p class="err" id="delerr" role="alert"></p>
+</section>`
+    : "";
   const body = `
 <div class="sb-page planpage" id="mc" tabindex="-1">
 <header class="sb-ph" id="top"><div>
@@ -764,12 +781,52 @@ ${notice}${test}
   <p class="intro"><a href="/account/billing#projects">All your projects and their plans</a></p>
   ${ownSub && !v.sub.cancels ? cancelDialogs() : ""}
 </section>
+${elsewhere}
 </div>
 <script type="application/json" id="cfg">${embed({ project: v.project.id, go: v.go && !covered && !proFull && v.live, wait: v.done && !paid, cli: v.fromCli, isNew: !!v.isNew })}</script>`;
   const script = `
 (function(){
   gcDropQuery(["project"]);
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  // a locked app: move it to another account (src/move.ts), or delete it
+  (function(){
+    var f = document.getElementById("mvform"); if (!f) return;
+    var wait = document.getElementById("mvwait"), err = document.getElementById("mverr"), send = document.getElementById("mvsend");
+    var url = "/api/account/projects/" + encodeURIComponent(cfg.project) + "/move";
+    function call(m, body){
+      return fetch(url, { method: m, credentials: "same-origin", headers: { accept: "application/json", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
+        .then(function(r){ if (r.status === 204) return {}; return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) throw new Error((j && j.error) || "HTTP " + r.status); return j; }); });
+    }
+    function show(p){
+      f.classList.toggle("hidden", !!p); wait.classList.toggle("hidden", !p);
+      if (p) { document.getElementById("mvwho").textContent = p.to; document.getElementById("mvuntil").textContent = new Date(p.expires).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
+    }
+    call("GET").then(function(j){ show(j.pending); }, function(){});
+    f.addEventListener("submit", function(e){
+      e.preventDefault(); err.textContent = "";
+      var to = (f.elements.to.value || "").trim(); if (!to) { err.textContent = "Enter the other account's ID."; f.elements.to.focus(); return; }
+      gcBusy(send, true, "Sending...");
+      call("POST", { to: to }).then(function(j){ f.elements.to.value = ""; show(j.pending); }, function(x){ err.textContent = x.message.charAt(0).toUpperCase() + x.message.slice(1) + "."; }).then(function(){ gcBusy(send, false); });
+    });
+    document.getElementById("mvcancel").addEventListener("click", function(e){
+      e.preventDefault(); err.textContent = "";
+      call("DELETE").then(function(){ show(null); }, function(x){ err.textContent = x.message + "."; });
+    });
+    var d = document.getElementById("delproj"), derr = document.getElementById("delerr"), label = d.textContent;
+    d.addEventListener("click", function(){
+      derr.textContent = "";
+      // the first click asks, the second (within 6 s) deletes the project and its data
+      if (d.getAttribute("data-armed") !== "1") {
+        d.setAttribute("data-armed", "1"); d.querySelector("span").textContent = "Confirm: delete it and its data";
+        setTimeout(function(){ if (d.getAttribute("data-armed") === "1" && !d.disabled) { d.removeAttribute("data-armed"); d.querySelector("span").textContent = label; } }, 6000);
+        return;
+      }
+      gcBusy(d, true, "Deleting...");
+      fetch("/api/account/projects/" + encodeURIComponent(cfg.project), { method: "DELETE", credentials: "same-origin", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify({ confirm: "delete" }) })
+        .then(function(r){ if (r.ok) { location.href = "/account?deleted=project"; return; } return r.json().catch(function(){ return {}; }).then(function(j){ throw new Error((j && j.error) || "HTTP " + r.status); }); })
+        .catch(function(x){ derr.textContent = "Not deleted: " + x.message + "."; gcBusy(d, false); d.removeAttribute("data-armed"); d.querySelector("span").textContent = label; });
+    });
+  })();
   var b = document.querySelector("[data-plan]");
   if (b) b.addEventListener("click", function(){
     var err = document.getElementById("planerr"); err.textContent = "";
@@ -838,7 +895,7 @@ ${notice}${test}
     user: { label, sub: orgName(label) },
     ...orgRail("billing"),
     railLabel: "Organization",
-    css: DASH_CSS + ORG_CSS + BILLING_CSS + ".planpage .sb-ph{text-align:center}.planpage .sb-ph>div{margin:0 auto}.planpage #plan{background:none;border:0;box-shadow:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:0}.planpage #plan .intro{margin:20px auto 0;text-align:center}.planpage #plan .err:empty{display:none}.planpage .notice{max-width:440px;margin-left:auto;margin-right:auto}.planpage .acct-form{justify-content:center}.plan.big{width:100%;max-width:440px;padding:24px 24px 22px;gap:8px}.plan.big h3{font-size:24px;letter-spacing:-.01em}.plan.big .price{font-size:15px;font-weight:600;margin-top:2px}.plan.big ul{margin-top:6px;gap:6px}.plan.big li{font-size:13.5px}.plan.big .pmore{font-size:12.5px}.plan.big .pmore ul{margin-top:6px}.plan.big .act{padding-top:12px}.plan.big .act .btn{width:100%;justify-content:center;padding:11px 16px;font-size:14.5px}.free{margin-top:12px;font-size:11px;width:100%;max-width:440px;text-align:center}.linkish{background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--ink3);text-decoration:underline;cursor:pointer}.linkish:disabled{opacity:.6;cursor:default}.planpage .linkish{display:inline-block;padding:6px 12px;margin:-6px -12px}.trialnote{margin:10px 0 0;font-size:13px;color:var(--ink3);text-align:center;width:100%}dialog.why{margin:auto;max-height:calc(100vh - 32px);overflow:auto;max-width:460px;width:calc(100% - 32px);border:1px solid var(--rule);border-radius:14px;background:var(--paper);color:var(--ink);padding:24px 24px 20px}dialog.why::backdrop{background:rgba(0,0,0,.62)}dialog.why h2{font-size:21px;margin:0 0 4px}dialog.why fieldset{border:0;padding:0;margin:14px 0 6px}dialog.why label{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px;cursor:pointer}dialog.why textarea{margin-top:6px}.why-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.planpage #plan .cx .err:empty{display:none}" + CANCEL_CSS,
+    css: DASH_CSS + ORG_CSS + BILLING_CSS + ".planpage .sb-ph{text-align:center}.planpage .sb-ph>div{margin:0 auto}.planpage #plan{background:none;border:0;box-shadow:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:0}.planpage #plan .intro{margin:20px auto 0;text-align:center}.planpage #plan .err:empty{display:none}.planpage .notice{max-width:440px;margin-left:auto;margin-right:auto}.planpage .acct-form{justify-content:center}.plan.big{width:100%;max-width:440px;padding:24px 24px 22px;gap:8px}.plan.big h3{font-size:24px;letter-spacing:-.01em}.plan.big .price{font-size:15px;font-weight:600;margin-top:2px}.plan.big ul{margin-top:6px;gap:6px}.plan.big li{font-size:13.5px}.plan.big .pmore{font-size:12.5px}.plan.big .pmore ul{margin-top:6px}.plan.big .act{padding-top:12px}.plan.big .act .btn{width:100%;justify-content:center;padding:11px 16px;font-size:14.5px}.free{margin-top:12px;font-size:11px;width:100%;max-width:440px;text-align:center}.linkish{background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--ink3);text-decoration:underline;cursor:pointer}.linkish:disabled{opacity:.6;cursor:default}.planpage .linkish{display:inline-block;padding:6px 12px;margin:-6px -12px}.trialnote{margin:10px 0 0;font-size:13px;color:var(--ink3);text-align:center;width:100%}dialog.why{margin:auto;max-height:calc(100vh - 32px);overflow:auto;max-width:460px;width:calc(100% - 32px);border:1px solid var(--rule);border-radius:14px;background:var(--paper);color:var(--ink);padding:24px 24px 20px}dialog.why::backdrop{background:rgba(0,0,0,.62)}dialog.why h2{font-size:21px;margin:0 0 4px}dialog.why fieldset{border:0;padding:0;margin:14px 0 6px}dialog.why label{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px;cursor:pointer}dialog.why textarea{margin-top:6px}.why-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.planpage #plan .cx .err:empty{display:none}.planpage .lk-else{max-width:520px;margin:32px auto 0}.planpage .lk-else .acct-form{justify-content:flex-start}.planpage .lk-else .mv-form input{flex:1 1 200px;max-width:300px;font-family:var(--mono)}.planpage .lk-else .err:empty{display:none}" + CANCEL_CSS,
     body,
     script: CLIENT_JS + CANCEL_JS + script,
   });
@@ -990,17 +1047,19 @@ ${
 ${projectsSection(v)}
 ${teamSection(v)}
 </div>
-<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}) })}</script>`;
+<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}), ...(v.offer && v.picked ? { offer: v.offer, offerPlan: v.picked } : {}) })}</script>`;
 
   const script = `
 (function(){
-  gcDropQuery([]);
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  // an offer link keeps its plan and code in the address, so a reload still shows the offer's days
+  gcDropQuery(cfg.offer ? ["plan", "offer"] : []);
   document.querySelectorAll("[data-plan]").forEach(function(b){
     b.addEventListener("click", function(){
       var err = document.getElementById("planerr"); err.textContent = "";
       var body = { plan: b.getAttribute("data-plan") }, seats = document.querySelector('[data-seats="' + body.plan + '"]');
       if (cfg.next) body.next = cfg.next;
+      if (cfg.offer && cfg.offerPlan === body.plan) body.offer = cfg.offer;
       if (seats) {
         var n = Number(seats.value), min = Number(seats.getAttribute("data-min")) || 1;
         if (!(n >= min && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from " + min + " to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }

@@ -32,6 +32,7 @@
 // the app's secrets are set (src/github/config.ts).
 
 import { routeSales } from "./sales.js";
+import { framePage, routeWatch, watchApi, type RoomNamespace } from "./watch.js";
 import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
 import { authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
 import {
@@ -57,6 +58,7 @@ import {
 } from "./dashboard.js";
 import { routeBilling } from "./billing.js";
 import { routeTeam } from "./team-routes.js";
+import { routeMove } from "./move.js";
 import { routeAppsumo } from "./appsumo.js";
 import { routeReport } from "./report-routes.js";
 import { routeUnsubscribe } from "./unsubscribe.js";
@@ -64,6 +66,7 @@ import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
 import { routeCli } from "./cli.js";
+import { routeCluks } from "./cluks.js";
 import { json, readCapped } from "./http.js";
 import { afterBatch } from "./paid.js";
 import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
@@ -83,6 +86,8 @@ export interface BucketLike {
   /** The export (src/export.ts) reads stored batches back and the sweep deletes export copies. */
   get?(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
   delete?(keys: string | string[]): Promise<unknown>;
+  /** Live Watch reads a recording's chunks in order and the sweep deletes old ones (src/watch.ts). */
+  list?(o: { prefix: string; startAfter?: string; limit?: number; cursor?: string }): Promise<{ objects: { key: string; size?: number }[]; truncated: boolean; cursor?: string }>;
 }
 
 export interface RateLimiterLike {
@@ -159,6 +164,9 @@ export interface Env extends GithubEnv {
   EMAIL?: EmailBinding;
   /** Where a short notice goes when someone unsubscribes on /unsubscribe (src/unsubscribe.ts); none when unset. */
   UNSUBSCRIBE_NOTIFY?: string;
+  /** Live Watch's rooms (src/watch.ts WatchRoom, a Durable Object; wrangler.toml `WATCH`). Without it recordings
+   * still work and Live Watch says it is not set up. */
+  WATCH?: RoomNamespace;
   /** Optional https URL that gets short JSON notices: a Custom purchase, a duplicate subscription, a plan switch
    * that needs a refund by hand, a billing record holding something that is not GenClass's. */
   NOTIFY_WEBHOOK?: string;
@@ -270,6 +278,9 @@ export async function handle(request: Request, env: Env, opts: HandleOptions = {
     opts.waitUntil?.(res.catch(() => undefined));
     return res;
   }
+  // Live Watch and recordings (src/watch.ts): /v1/watch, /v1/watch/ok, and the same under /api
+  const watch = await routeWatch(request, url, path, env, opts);
+  if (watch) return watch;
   // the site's Contact sales form (src/sales.ts): /api/sales
   const sales = await routeSales(request, path, env, opts);
   if (sales) return sales;
@@ -279,11 +290,17 @@ export async function handle(request: Request, env: Env, opts: HandleOptions = {
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
   const cli = await routeCli(request, url, path, env, opts);
   if (cli) return cli;
+  // Cluks, the dashboard's helper (src/cluks.ts): /api/cluks
+  const cluks = await routeCluks(request, url, path, env, opts);
+  if (cluks) return cluks;
   const billing = await routeBilling(request, url, path, env, opts);
   if (billing) return billing;
   // teams (src/team-routes.ts): /api/team and the invite page /account/join/<code>, before the account routes
   const team = await routeTeam(request, url, path, env, opts);
   if (team) return team;
+  // moving a project to another account (src/move.ts), before the account routes take /api/account/projects/<id>
+  const move = await routeMove(request, url, path, env, opts);
+  if (move) return move;
   // AppSumo codes (src/appsumo.ts): the redeem page /account/appsumo and /api/account/appsumo, before the account routes
   const appsumo = await routeAppsumo(request, url, path, env, opts);
   if (appsumo) return appsumo;
@@ -609,6 +626,24 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     if (!hasAnalytics(access)) return json(403, { ok: false, error: analyticsError(env), upgrade_url: upgradeUrl(env) });
     return putFunnels(request, env.DB, p.token);
   }
+
+  // Live Watch and recordings from a private link (src/watch.ts): the list, one recording, the live socket (a private
+  // link's app has no account, so Free's rule: its recordings, no Live Watch)
+  const watchLink = /^\/api\/projects\/([^/]+)\/watch(\/[^/]+)?$/.exec(path);
+  if (watchLink) {
+    if (watchLink[1] === SAMPLE_SECRET) return json(200, { sample: true });
+    const p = env.DB ? await projectBySecret(env.DB, watchLink[1]!) : null;
+    if (!p || !env.DB) return json(404, { ok: false, error: "not found" });
+    if (!(await linkUnlocked(request, env, env.DB, p.token, now))) return lockedJson();
+    const access = await projectAccess(env.DB, p, env, now);
+    if (!hasDashboard(access)) return json(402, { ok: false, error: lockedError(env), locked: true });
+    // a private link is the app's own key to its dashboard: it may delete a recording, from our own pages
+    const canDelete = request.method === "DELETE" && request.headers.get("origin") === authConfig(env).origin;
+    return watchApi(request, url, watchLink[2] ?? "", env, env.DB, p.token, access.plan, now, upgradeUrl(env), canDelete);
+  }
+
+  // the empty, script-free document recordings are rebuilt in (src/watch.ts framePage)
+  if (path === "/dashboard-frame") return m === "GET" || m === "HEAD" ? framePage() : null;
 
   // whether the first page load has arrived (/start/<secret> asks every few seconds): one row, not the whole stats
   const statusApi = /^\/api\/projects\/([^/]+)\/status$/.exec(path);

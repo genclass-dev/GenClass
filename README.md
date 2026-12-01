@@ -409,6 +409,11 @@ rows and 837,623 real-browser rows (§6). Recall is the open problem.
   TELEMETRY.md first.
 - **With an app token** (`0.3.0`), batches also carry the token and the names of your `protect()`ed functions, so
   they show on your app's dashboard. Without telemetry, a token does nothing.
+- **Live Watch (beta) is off unless the app turns it on** (`watch: true` with the app's token; from
+  0.3.0-beta.8): **it sends page text**, the page's layout and text, then its changes, the pointer, clicks and
+  scrolling, with typed text as dots and password, card and one-time-code fields never read, so the app's dashboard
+  can replay visits and show every screen live, with each visit's city and country (never the IP address). A console line says so on each recorded page; every opt-out turns it
+  off ([TELEMETRY.md](packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta)).
 - **Interaction analytics are off unless the app turns them on** (`analytics: true` with the app's token; new in
   `0.3.0-beta.1`): per page view the route, engaged time, scroll depth, and clicks, rage clicks and dead clicks per
   element (named from markup, never its text); and, within one page load, how each page view was reached, the route

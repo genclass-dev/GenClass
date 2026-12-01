@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.9 (2026-11-30)
+
+- **Live Watch plays every app's own styles.** A linked stylesheet the page can read (its own, or another site's that
+  allows it) is recorded as its text, with its address for the url()s in it, once per recording: later pages send
+  only its key. A replay then never depends on loading the CSS again from the app: a private or local app, a deploy
+  that removed old CSS files, or a header that keeps them from other sites. Another site's sheet the page cannot read
+  is played from its address, as before. At most 400 KB a sheet and 1.5 MB a page; bigger ones play from their
+  address. The lazy recorder chunk grows by 0.4 KB gzip (6.9 KB); the first load does not change.
+
+## 0.3.0-beta.8 (2026-11-30)
 
 - **An app with no web page can list its errors on its GenClass dashboard** (the collector on genclass.dev; nothing
   changes in the runtime, which still needs a web page). A desktop app, a server or a script gives the Sentry SDK it
@@ -12,6 +21,22 @@
   every list of problems; Free sees how many there were. What is kept and for how long (90 days) is in
   [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) ("Errors from apps with no web page")
   and `telemetry-worker/README.md`.
+
+- **Live Watch and recordings (beta): `watch: true`.** With the app's token, GenClass records what the visitor's
+  screen shows, as structure, not video, for the app's dashboard: Recordings replays a visit (every page, click and
+  scroll), and Live Watch shows every screen on the site at once while someone watches. **It sends page text**: the
+  page's elements, attributes, text and styles, then its changes, the pointer, clicks, scrolling, the window size and
+  page changes. Typed values are dots, password, card and one-time-code fields are never read, scripts, handlers,
+  iframe and media sources and the query string are never recorded, and e-mail addresses and long numbers in text are
+  dots; `data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` hide more,
+  `watch: { sample }` records a share of visits; crawlers and automated browsers are not recorded (`watch: {
+  automation: true }` for your own tests). The owner can delete any recording; deleting the app deletes them all. The collector keeps each recording's city and country as Cloudflare
+  names them, never the IP address. Off by default; every telemetry opt-out and Global Privacy Control
+  turn it off; a console line says so on each recorded page. The recorder is GenClass's own (no new dependency): a
+  lazy chunk, `dist/watch/index.js`, 5.9 KB gzip, that copies the page in 8 ms idle slices; the first load grows by
+  0.14 KB. `runtime.watch` is the consent switch (`start()`, `stop()`). Also `data-watch="on"`, `watch=on` in the meta
+  tag, `window.GENCLASS_CONFIG.watch` ([LIVE-WATCH.md](../../docs/runtime/LIVE-WATCH.md), TELEMETRY.md "Live Watch and
+  recordings").
 
 - **`init --agent-link` connects the app's development build to your coding agent.** It adds the three dev-only lines
   that connect its pages to GenClass's MCP server (`@genclass/mcp`), right after the `@genclass/runtime/auto` import

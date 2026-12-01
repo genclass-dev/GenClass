@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-11-29._
+_Last updated: 2026-11-30._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -46,6 +46,16 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
 - **Names of protected functions, only if the site set a token** (from runtime 0.3.0): the name the developer gave a
   function wrapped with `protect()`, on the decisions about what that function caused. A name that looks like data
   (an e-mail address, a URL, 4 or more digits in a row, a long hex id) is sent as `[redacted]`.
+- **What a visitor's screen shows, only if the website's developer turned on Live Watch** (`watch: true` with a
+  token; beta, from runtime 0.3.0-beta.8, off by default): the page's layout and text, the styles it can read, image addresses
+  and the page's address without its query, then what changes on it, the pointer, clicks, scrolling, the window size and the device
+  type, so that website's owner can replay the visit or watch it live on their dashboard. With it we keep your
+  approximate city and country, from our server provider (never your IP address). What the visitor types is
+  sent as dots of the same length; password, card and one-time-code fields are never read; e-mail addresses and long
+  numbers in the page's text are sent as dots; the developer can hide more. Crawlers and automated browsers are not
+  recorded, and neither is any visit from the EU, the EEA, the UK, Switzerland or Quebec (we refuse those, from where
+  the request comes from). Kept 30 days, shown only to that website's owner and their team, who can delete any recording at once
+  (deleting the app deletes all of them), never used to train or evaluate a model. Every opt-out below turns it off.
 - **How visitors use the site, only if the website's developer turned on interaction analytics** (`analytics: true`
   with a token; from runtime 0.3.0-beta.1, off by default in the runtime; the `genclass` command's setup, from
   genclass 0.3.14, turns them on for an app it sets up unless the developer passes `--no-analytics`, and says so
@@ -173,6 +183,17 @@ of their GenClass account and the day they joined, and they see yours. A member 
 and nothing else of your account: not its billing, its sign-ins, its export or its forwarding settings. You can remove
 a member and a member can leave at any time; deleting an account removes it from every team, and deletes its own team
 and invite links.
+
+## Moving a project to another account
+
+The owner of a project can give it to another GenClass account by typing that account's ID (shown on its Account
+settings). We then send one email to that account's address, from report@genclass.dev, saying who asks (their email
+or GitHub login) and which project, with a link that works once for 7 days; we store only a hash of the link. The
+person asking sees the other address only masked (its first letter and its domain). Nothing moves until the other
+account, signed in, accepts. When it does, the project with its key, data and settings belongs to that account, its
+private dashboard link stops working, its alert integrations and linked GitHub repository are removed, and we email
+the old owner that it moved. A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days,
+and when either account or the project is deleted.
 
 ## Paid plans, payments and Stripe
 
@@ -319,6 +340,34 @@ an account (the ordered checks with their reasons, the ideas and the designs, no
 again once the day's model runs are used up, and in your GenClass report (below); it is replaced by the next answer
 and deleted with the account. We also keep how many plans an account asked for on a day, for 3 days, to hold each plan's daily limit.
 OpenAI processes the digest under its API terms. Nothing from a digest is used to train GenClass's own model.
+
+## Cluks, the dashboard's helper
+
+Cluks is the helper in your signed-in dashboard on genclass.dev ("Ask Cluks", at the bottom right). Nothing is sent
+for it until you ask it something. **When you ask**, your question, the earlier messages of the same conversation (at
+most 10), the page you are on, and a summary of your own account go to genclass.dev, which adds the parts of
+GenClass's documentation that match your question and passes all of it to a language model (OpenAI's API), then shows
+you its answer.
+
+**The summary of your account** is what your dashboard already shows you: your plan and its status (a trial, a
+renewal date, a cancellation; never a card or any Stripe id, which GenClass does not have), your apps and the apps of
+a team you are in (names, app ids, when they were created and last sent a page, and their counts for the last 7
+days under each app's plan), the open app's dashboard numbers when you ask from it (page paths, kinds of problem,
+counts and, where its plan has visitor analytics, visits, sources, devices, countries and the names of clicked
+elements), your team (how many seats and people, the members' addresses masked like m***@example.com), how often
+your reports come, and open requests to move a project (the other side's address masked). It never holds an app's
+key, a private dashboard link, your full email address, your account id, another account's data or anything a
+visitor typed. A page whose address holds a code (a move or invite link) is sent as your account page.
+
+**Actions.** Cluks can set up a few things for you (create or rename an app, make a coding agent link, ask another
+account to take an app, change how often reports come, open a page). Each one is shown to you first, and nothing
+happens until you click Approve; then your browser does it through the same route as the dashboard's own button, with
+your session.
+
+**What we keep:** we do not store or log your questions, the summary or the answers. We keep one number, how many
+questions your account asked on a day, for 3 days, to hold a daily limit. The conversation stays in your browser tab
+(its session storage) until you close the tab or start a new chat; an agent link is never kept there. OpenAI
+processes what is sent under its API terms, and nothing from it is used to train GenClass's own model.
 
 ## Reports and alerts by email
 

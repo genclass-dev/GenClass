@@ -38,6 +38,7 @@
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
+import { forgetRecordings, watchApi } from "./watch.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
 import {
@@ -1731,6 +1732,24 @@ async function turnOffLink(c: C, id: string): Promise<Response> {
 }
 
 /**
+ * PATCH /api/account/projects/<id> { name }: rename an owned app (Cluks's "rename an app", src/cluks.ts, after the
+ * person approved it). Only the name changes: the key, the data and the links stay. Only the signed-in browser, and
+ * only the app's owner: a team's member reads the owner's apps and changes none (src/team.ts).
+ */
+async function renameProject(c: C, id: string): Promise<Response> {
+  const a = await browserWriter(c, "an app can be renamed");
+  if (a instanceof Response) return a;
+  const body = await readJson(c, 1024);
+  if (body instanceof Response) return body;
+  if (typeof body.name !== "string" || !body.name.trim()) return fail(400, "send the new name");
+  const p = await ownedProject(c, a.account.id, id);
+  if (!p) return fail(404, "not found");
+  const name = sanitizeName(body.name);
+  await c.db.prepare("UPDATE projects SET name = ? WHERE id = ? AND account_id = ?").bind(name, id, a.account.id).run();
+  return json(200, { project: projectJson(c, { ...p, name }) });
+}
+
+/**
  * DELETE /api/account/projects/<id> { confirm: "delete" }: delete an owned app with everything kept for it (its stats,
  * visits, the agent's reports and log, its paid features, its export copies) and the app itself. Its key stops counting
  * at once: batches the app still sends are stored as batches without a known key are (R2 only) and reach no dashboard.
@@ -1759,6 +1778,10 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
   // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
+  // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
+  await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
+  // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
+  await forgetRecordings(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   // a repository linked to it by the GitHub App is unlinked (on its own: its tables come with migration 0013)
@@ -1843,7 +1866,8 @@ async function deleteAccount(c: C): Promise<Response> {
   const own = "SELECT token FROM projects WHERE account_id = ? AND private_link = 0";
   const owned = "SELECT id FROM projects WHERE account_id = ?";
   // `genclass suggest`'s count of model runs goes with the account (on its own: its table comes with migration 0015)
-  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ?").bind(id).run().catch(() => undefined);
+  // and Cluks's count of questions (src/cluks.ts), kept in the same table under "cluks:<account id>"
+  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ? OR account_id = ?").bind(id, `cluks:${id}`).run().catch(() => undefined);
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
   await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
@@ -1868,8 +1892,12 @@ async function deleteAccount(c: C): Promise<Response> {
   ]);
   for (const p of gone.results ?? []) forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
+  // their recordings (src/watch.ts)
+  await forgetRecordings(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody
   await forgetAccountGithub(c.db, id).catch(() => undefined);
+  // requests to move a project from or to it (migration 0027, src/move.ts)
+  await c.db.prepare("DELETE FROM project_moves WHERE from_account = ? OR to_account = ?").bind(id, id).run().catch(() => undefined);
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
 }
 
@@ -2159,7 +2187,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (!originOk(c)) return csrfFail();
       const a = await webSession(c);
       if (a) await c.db.prepare("UPDATE auth_sessions SET revoked = ? WHERE id = ? AND revoked IS NULL").bind(c.now.toISOString(), a.sessionId).run();
-      return redirect("/login?signed_out=1", [clearCookie(c, c.cfg.session)], 303);
+      // ?next= (a page that asked for another account, such as a move link): the sign-in goes back there
+      const next = safeNext(url.searchParams.get("next"));
+      return redirect(next ? `/login?signed_out=1&next=${encodeURIComponent(next)}` : "/login?signed_out=1", [clearCookie(c, c.cfg.session)], 303);
     }
     case "/account": {
       if (!get) return method();
@@ -2320,6 +2350,20 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     // how to fix each problem (the advice and the coding agent's prompt) comes with a paid plan (entitlement `prompts`)
     return json(200, { ...(hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(planUrl, countryOf(c.req), "prompts"))), usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
   }
+  // Live Watch and recordings (src/watch.ts): the list, one recording's chunks, the live socket; the app's plan decides
+  const watch = /^\/api\/account\/projects\/([^/]+)\/watch(\/[^/]+)?$/.exec(path);
+  if (watch) {
+    const a = await authenticate(c);
+    if (!a) return signedOut();
+    if (a.via !== "cookie") return fail(403, "a command line session cannot read recordings; open the dashboard in the browser");
+    const p = await readableProject(c, a.account.id, watch[1]!);
+    if (!p) return fail(404, "not found");
+    const access = await projectAccess(c.db, p, env, c.now);
+    if (!hasDashboard(access)) return lockedJson(c, access, p.id);
+    // deleting a recording is the owner's (not a team member's), from our own pages
+    const canDelete = c.req.method === "DELETE" && p.account_id === a.account.id && originOk(c);
+    return watchApi(c.req, url, watch[2] ?? "", env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`, canDelete);
+  }
   const fun = /^\/api\/account\/projects\/([^/]+)\/funnels$/.exec(path);
   if (fun) {
     if (m !== "PUT") return method();
@@ -2335,7 +2379,7 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
   const link = /^\/api\/account\/projects\/([^/]+)\/link$/.exec(path);
   if (link) return m === "DELETE" ? turnOffLink(c, link[1]!) : post ? makeLink(c, link[1]!) : method();
   const proj = /^\/api\/account\/projects\/([^/]+)$/.exec(path);
-  if (proj) return m === "DELETE" ? deleteProject(c, proj[1]!) : method();
+  if (proj) return m === "DELETE" ? deleteProject(c, proj[1]!) : m === "PATCH" ? renameProject(c, proj[1]!) : method();
   const ses = /^\/api\/account\/sessions\/([^/]+)$/.exec(path);
   if (ses) return m === "DELETE" ? revokeSession(c, ses[1]!) : method();
   const cred = /^\/api\/account\/credentials\/([^/]+)$/.exec(path);
@@ -2457,4 +2501,6 @@ export async function authRetention(db: D1Like, now: Date): Promise<void> {
     // team invite links past their 7 days (src/team.ts)
     db.prepare("DELETE FROM team_invites WHERE expires < ?").bind(iso),
   ]);
+  // requests to move a project past their 7 days (src/move.ts; on their own: the table comes with migration 0027)
+  await db.prepare("DELETE FROM project_moves WHERE expires < ?").bind(iso).run().catch(() => undefined);
 }

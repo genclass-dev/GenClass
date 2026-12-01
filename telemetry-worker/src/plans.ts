@@ -46,10 +46,14 @@
 //   counters, recent rows and stored batches are kept RETENTION_DAYS (90) for every project, and longer for the apps
 //   of accounts on a plan with more history or a grant (and for GRACE_DAYS after a paid plan ends, so a lapsed card
 //   does not cost a year of data at once).
+// - An offer link (2026-12-01, the owner) is the plan page with ?offer=<code>: plans.json `offers` lists each by the
+//   SHA-256 of its code (the code itself is never in this repository), with the plan it is for and the days free its
+//   first Checkout starts with instead of the plan's trial_days (offerFor). It changes the length only: the account
+//   still needs a trial (one per account, src/billing.ts trialFor), and the card is still taken up front.
 
 import PLANS_JSON from "../../billing/plans.json";
 import type { Env } from "./collector.js";
-import { retention, RETENTION_DAYS, type D1Like, type Range } from "./dashboard.js";
+import { retention, RETENTION_DAYS, sha256Hex, type D1Like, type Range } from "./dashboard.js";
 import { exportSweep, type BucketOps } from "./export.js";
 
 const DAY = 86_400_000;
@@ -64,7 +68,7 @@ export type PlanId = "free" | "team" | "business" | "enterprise";
  * fix each problem, the "Fix:" advice and the prompt for a coding agent, on the dashboard, in the email and in the
  * genclass command. A plan file without `problems`, `ask` or `prompts` gives them (hasProblems, hasAsk, hasPrompts).
  */
-export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "prompts";
+export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "prompts" | "live_watch";
 
 export interface Plan {
   id: PlanId;
@@ -92,15 +96,17 @@ export interface Plan {
    * `problems_per_month`: how many of the problems a project finds in a UTC month (detections, measured check
    * findings and the errors its Sentry SDK sent) its lists show; past it the rest of the month's are counted in the totals only (src/usage.ts
    * limitProblems; null or left out: no limit).
+   * `recordings_per_month`: Live Watch recordings one project keeps a UTC month (src/watch.ts; Free 5; null: no
+   * limit; left out: none).
    */
-  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; problems_per_month?: number | null };
+  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; problems_per_month?: number | null; recordings_per_month?: number | null };
   /**
    * `genclass suggest` (src/suggest.ts): `per_day`, model runs an account has a day; `shown`, how many items of the
    * plan it is shown (null: all). Left out: 3 and 3.
    */
   suggestions?: { per_day: number; shown: number | null };
   /** A key a plan leaves out counts as false (entitled). */
-  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "prompts">, boolean>;
+  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "prompts" | "live_watch">, boolean>;
   features: { text: string; available: boolean }[];
 }
 
@@ -125,6 +131,17 @@ export interface PlansFile {
   retired_plans?: string[];
   footer: string;
   plans: Plan[];
+  /** Offer links (offerFor), by the lowercase SHA-256 hex of the link's code. */
+  offers?: Record<string, Offer>;
+}
+
+/** An offer link's terms (plans.json offers): a plan's trial of `trial_days` days (1 to 90), until `until` (null: no end). */
+export interface Offer {
+  plan: PlanId;
+  trial_days: number;
+  until?: string | null;
+  /** What the offer is and who asked for it; never shown. */
+  note?: string;
 }
 
 export const PLANS_FILE = PLANS_JSON as unknown as PlansFile;
@@ -329,6 +346,21 @@ const FORMER_PARAMS: Readonly<Record<string, PlanId>> = { pro: "team", business:
 /** The plan sold under a link's `plan` (its planParam, its id, or a name it had before), or null. */
 export const planFromParam = (v: string | null): Plan | null =>
   v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? PAID_PLANS.find((p) => p.id === FORMER_PARAMS[v.toLowerCase()]) ?? null) : null;
+
+/** What an offer link's code may look like (a URL-safe word); anything else is no offer. */
+const OFFER_CODE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+/**
+ * The offer a link's code (?offer=, or a checkout's `offer`) gives `plan` at `now`, or null: an unknown code, one for
+ * another plan, one past its `until`, or terms out of range all read as no offer, and the plan's own trial applies.
+ */
+export async function offerFor(code: unknown, plan: Plan | null | undefined, now: Date): Promise<Offer | null> {
+  if (!plan || typeof code !== "string" || !OFFER_CODE_RE.test(code) || !PLANS_FILE.offers) return null;
+  const key = await sha256Hex(code);
+  const o = Object.prototype.hasOwnProperty.call(PLANS_FILE.offers, key) ? PLANS_FILE.offers[key] : undefined;
+  if (!o || o.plan !== plan.id || !Number.isInteger(o.trial_days) || o.trial_days < 1 || o.trial_days > 90) return null;
+  if (o.until && !(now.getTime() < Date.parse(o.until))) return null;
+  return o;
+}
 
 /** The most seats one Checkout sells and one account holds on a per_seat plan; a larger team is agreed by email. */
 export const MAX_SEATS = 200;
@@ -578,6 +610,10 @@ export const byQuantity = (plan: Plan): boolean => plan.per_seat === true;
 
 /** This access shows visitor analytics (Team and Enterprise); without it the stats are served with them left out. */
 export const hasAnalytics = (a: Access): boolean => entitled(a.plan, "analytics");
+/** Live Watch (src/watch.ts): watching visitors' screens live; recordings come with every plan, up to its limit. */
+export const hasLiveWatch = (a: Access | { plan: Plan }): boolean => entitled(a.plan, "live_watch");
+/** The recordings a plan keeps a month for one project: 0 when it records none, null for no limit. */
+export const recordingsLimit = (plan: Plan): number | null => (plan.limits.recordings_per_month === undefined ? 0 : plan.limits.recordings_per_month);
 /** The problem lists, pages, activity and fix prompts (not only the totals); a plan file without the key gives them. */
 export const hasProblems = (a: Access): boolean => a.plan.entitlements.problems !== false;
 /** genclass ask; a plan file without the key gives it. */

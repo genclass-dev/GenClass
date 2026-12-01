@@ -1994,7 +1994,7 @@ describe("accounts: the Connect dialog and the Studio header", () => {
       token ||= project.token;
     }
     const waiting = await (await call(env, "GET", `/account/apps/${ids[0]}`, { cookie })).text();
-    expect(waiting).toContain('<div id="period" class="hidden" data-tour=');
+    expect(waiting).toContain('<div id="period" class="hidden">');
     // Studio makes Connect the primary button while a project is new
     expect(waiting).toMatch(/<button class="btn sm" type="button" data-open="m-connect" id="hconnect"[ >]/);
     expect(waiting).toContain('<span class="bdg warning" id="hstatus"><i></i><span>Waiting</span></span>');
@@ -2004,7 +2004,7 @@ describe("accounts: the Connect dialog and the Studio header", () => {
     expect(waiting).not.toContain(">Elsewhere<");
     await sendBatch(env, token);
     const live = await (await call(env, "GET", `/account/apps/${ids[0]}`, { cookie })).text();
-    expect(live).toContain('<div id="period" data-tour=');
+    expect(live).toContain('<div id="period">');
     expect(live).toMatch(/<button class="btn sm ghost" type="button" data-open="m-connect" id="hconnect"[ >]/);
     expect(live).toContain('<span class="bdg brand" id="hstatus"><i></i><span>Live</span></span>');
   });
@@ -2077,12 +2077,13 @@ describe("accounts: the agent link (POST /api/account/projects/<id>/link) and St
     expect(html).not.toContain("Project name");
     expect(html).not.toContain("Create new project");
     expect(html).toContain('<a class="btn ghost" href="/account">Cancel</a>');
-    // Home (the Apps page) offers it (its button, its grid's tile and the sidebar's New app), and lists each app as a card
+    // Home (the Apps page) offers it (its button and its grid's tile; the sidebar lists no apps since 2026-11-30), and lists each app as a card
     await call(env, "POST", "/api/account/projects", { body: { name: "Shop" }, cookie });
     const projects = await (await call(env, "GET", "/account", { cookie })).text();
     expect(projects).toMatch(/<a class="btn sm" href="\/account\/new" id="newproj">.*<span>New app<\/span><\/a>/);
     expect(projects).toMatch(/<a class="pnew" href="\/account\/new">.*New app<\/a>/);
-    expect(projects).toMatch(/<a class="sb-add" href="\/account\/new">.*<span class="lbl">New app<\/span><\/a>/);
+    expect(projects).not.toContain('class="sb-add"');
+    expect(projects).not.toContain('<span class="sb-gl">Apps</span>');
     expect(projects).toContain('<li class="pcard" data-name="shop">');
     expect(projects).toContain("<h1>Apps</h1>");
     expect(projects).toContain('placeholder="Search your apps" aria-label="Search your apps"');

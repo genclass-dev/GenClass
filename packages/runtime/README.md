@@ -378,6 +378,12 @@ observing with no download and no worker.
 - **With a token** (`0.3.0`), each batch also carries your app's public token, so the same diagnostics show on your
   app's private dashboard, and decisions about `protect()`ed functions carry the function's name. Without a token
   neither is sent; without telemetry, a token does nothing.
+- **Live Watch (beta) is off unless you turn it on** (`GenClass.init({ token, watch: true })`; from
+  0.3.0-beta.8): **it sends page text**, the page's layout, text and readable stylesheets, then its changes, the pointer, clicks and
+  scrolling, with typed text as dots and password, card and one-time-code fields never read, so your dashboard can
+  replay visits and show every screen live, with each visit's city and country (never the IP address). A console line
+  says so on each recorded page; every opt-out turns it off
+  ([TELEMETRY.md](TELEMETRY.md#live-watch-and-recordings-beta)).
 - **Interaction analytics are off unless you turn them on** (new in `0.3.0-beta.1`; `0.3.0-beta.0` does not have
   them). `GenClass.init({ token, analytics: true })` also sends, per page view, the route, engaged time, scroll depth,
   and clicks, rage clicks and dead clicks per element (the element named from markup, never its text), and from
@@ -478,7 +484,7 @@ npx @genclass/runtime@beta remove             # undo exactly what init added
 ```
 
 Other flags: `--yes`, `--no-telemetry` (`--telemetry` undoes it on a later run and writes no telemetry option, so
-the default applies: on, but off on local hosts), `--analytics` (from the release after `0.3.0-beta.7`: turns on
+the default applies: on, but off on local hosts), `--analytics` (from `0.3.0-beta.8`: turns on
 [interaction analytics](TELEMETRY.md#interaction-analytics) for the app's dashboard, which are off by default and need
 the app's token; `--no-analytics` takes the option out again), `--no-token`, `--token gc_...`, `--sink`, `--model-url`, `--no-install`,
 `--devtools`, and from `0.3.0-beta.2` `--no-network` and `--sync` (plain HTML). `init` of 0.3.0-beta.6 and earlier
@@ -646,7 +652,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.7"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.9"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
@@ -1113,7 +1119,8 @@ retraining, which has not been measured
   ([RESULTS.md §10](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#10-release-030-beta0-first-load-and-telemetry-volume-ci)).
   The interaction-analytics stub measured about 108.5 / 100.4 KB on its branch (§15); `0.3.0-beta.1` to `beta.4` are
   not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23), and `test/bundle.test.ts` keeps them
-  under 109.0 KB and 100.7 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise). The model worker, ONNX
+  under 109.2 KB and 100.85 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
+  Watch's stub, +0.14 KB). The model worker, ONNX
   Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm` (3.1 MB brotli; 5.5 MB
   with WebGPU, per the install tests) is never part of your build. The script-tag file is about 129 KB gzip.
 - **Model:** with onnxruntime-web 1.30 on single-thread WASM, a forward pass takes an estimated 182 / 330 / 599 ms at

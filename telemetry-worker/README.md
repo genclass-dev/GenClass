@@ -54,6 +54,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/collector.ts` | ingest (`POST /v1/events`), envelope validation (incl. optional `token`), routing for `/api/*`, `/start`, `/start/open-source`, `/dashboard*`; hands account paths to `src/auth.ts` |
 | `src/dashboard.ts` | ids and hashing, project creation and lookup, token cache, aggregation of a batch into counters, stats for the dashboard, retention |
 | `src/pages.ts` | HTML/CSS/JS for `/start`, `/start/open-source` and `/dashboard/<secret>`, and the shell and dashboard the account pages reuse (`/account/apps/<id>` is the dashboard in its account mode); the dashboard's views, its Connect dialog (Framework, API Keys, MCP, Analytics), the MCP view and the agent link box, Copy prompt and Copy as Markdown; inline, per-response CSP nonce, fonts from Google Fonts only |
+| `src/cluks.ts`, `src/cluks-ui.ts`, `scripts/cluks-docs.mjs` | Cluks, the dashboard's helper ([Cluks](#cluks-the-dashboards-helper)): its route, the account's facts, the docs search and the checks on its actions; its button and panel on every signed-in Studio page; the docs cut into sections at build time (`generated/cluks-docs.ts`, not committed) |
 | `src/studio.ts` | the Supabase Studio frame the dashboards and the organization pages use: the 48px header (organization and project switchers, Connect, Feedback, search, help, the account menu), the icon rail that widens on hover, product menus, the dialog and tabs, the command menu (Ctrl/Cmd K), Studio's dark tokens and icons; the copy helpers every page shares |
 | `src/escape.ts` | `esc` and `embed`, for every page module |
 | `src/auth.ts` | accounts: Google, email and password, GitHub, passkeys (sign-in, the passkey step, fresh confirmations), sessions, CSRF, the device flow, owned apps, their routes and their retention |
@@ -84,6 +85,10 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 |---|---|
 | `POST /v1/events` (also `/api/v1/events`) | body `{ schema: "genclass-telemetry/1", sid, sent, runtime, model, token?, events: [{ t, ... }] }`; content-type `application/json` or `text/plain` (sendBeacon / no CORS preflight). 202 `{ ok, accepted }`; 400 bad shape/JSON; 413 over 256 KB; 415 other content type; 503 R2 failure. A missing, malformed (`^gc_[A-Za-z0-9]{22}$`) or unknown `token` never changes the response. |
 | `OPTIONS /v1/events` | CORS preflight (`access-control-allow-origin: *`) |
+| `GET /v1/watch/ok?t=<token>` (also `/api/v1/watch/ok`) | Live Watch (src/watch.ts, docs/runtime/LIVE-WATCH.md): `{ rec, live }`, whether the app's plan records a new visit this month and whether anyone watches it; 404 for an unknown token |
+| `POST /v1/watch?t=&r=&s=&z=&d=&n=&c=&g=&dev=&w=&h=&u=&e=` (also `/api/v1/watch`) | one chunk of a recording, `text/plain` (gzip with `z=1`, plain JSON with `z=0`): a JSON array of events, at most 1 MB compressed, 8 MB plain, 5,000 events. Stored in R2 `watch/<token>/<rec>/<seq>.json.gz`; chunk 0 makes the `watch_recordings` row while the plan has recordings left (else 200 `{ rec: false }`, not stored); every 6th and the last update it from the query's summary. 202 `{ ok, rec, live }`; forwarded to the app's `WatchRoom` while someone watches (paid plans) |
+| `GET /api/projects/<secret>/watch`, `/watch/<rec>?from=`, `/watch/live` (and `/api/account/projects/<id>/watch...` with the browser session) | the dashboard's Recordings and Live Watch: the plan's numbers and the recordings of 30 days, one recording's chunks 40 at a time, the live WebSocket (402 on a plan without Live Watch) |
+| `GET /dashboard-frame` | the empty document recordings are rebuilt in: no script source, no connect, form or frame source, no referrer |
 | `GET /v1/health` | `{ ok: true, schema }` |
 | `POST /api/<number>/envelope/` (an older SDK: `/api/<number>/store/`) | what a Sentry SDK sends when its DSN names an app's project key, for apps with no web page ([Errors from apps with no web page](#errors-from-apps-with-no-web-page-sentry-sdks)). The key comes from `X-Sentry-Auth` (`sentry_key=`), `?sentry_key=` or the envelope's own `dsn`; the number is not read. Body as the SDK compressed it (`gzip`, `deflate`, `br`), at most 1 MB as sent and 4 MB decoded. 200 `{ id }` (the event's id); 403 for a key that is no app's; 400 not an envelope; 413 too large; 415 an encoding that cannot be read (`zstd`); 429 with `Retry-After: 60` over a limit; 503 without the database. `OPTIONS` answers a browser's preflight |
 | `POST /api/projects` | body `{ name? }` (JSON object or empty; name sanitised, at most 80 chars, default "Untitled app"). 201 `{ token, dashboardUrl, name, created }`, `dashboardUrl` = `https://genclass.dev/dashboard/<32 base62>`. CORS `*`, no credentials. 429 JSON when rate-limited, 400 bad JSON, 413 over 4 KB. |
@@ -196,7 +201,9 @@ The worker never stores or logs the client IP, user agent, cookies or any other 
 additions are `receivedAt` (ISO time) and `country` (Cloudflare's two-letter `request.cf.country`; null if absent).
 The dashboard store holds counters, hostnames, routes, function names, labels and versions, never situation text,
 session ids (only a hash, for 2 days) or the dashboard secret (only its hash). Workers observability/logs are disabled
-in `wrangler.toml`. Tests assert that headers, the city and the situation text never reach the stores.
+in `wrangler.toml`. Tests assert that headers, the city and the situation text never reach the stores. One exception,
+only for an app that turned on Live Watch: a recording's row keeps Cloudflare's city for the request next to the
+country (src/watch.ts, `cityOf`; never the IP, region, postal code or coordinates).
 
 One part of the dashboard store holds text an app wrote: the errors an app with no web page sends through a Sentry
 SDK ([below](#errors-from-apps-with-no-web-page-sentry-sdks)). Of each, only the type, the message (200
@@ -402,6 +409,7 @@ minutes in a single-use row named by the `gc_pending` cookie).
 | `GET /api/account/projects/<id>/stats?range=` | cookie | the dashboard stats (same shape as `/api/projects/<secret>`), owned apps only; 402 `{ locked: true, upgrade_url }` for a plan without the dashboard (none today); 403 for a bearer token |
 | `POST /api/account/projects/<id>/link` | cookie + Origin | a new private dashboard link for an owned app, the MCP view's agent link (what @genclass/mcp reads as `GENCLASS_DASHBOARD`): 201 `{ dashboardUrl }`, shown once (only its hash is stored, so any earlier link stops working); 403 for a bearer token, 404 for an app of another account |
 | `DELETE /api/account/projects/<id>/link` | cookie + Origin | turn off the app's private dashboard link (its hash is replaced by one nobody holds); 204 |
+| `PATCH /api/account/projects/<id>` | cookie + Origin | `{ name }`: rename an owned app (what Cluks proposes, below); only the name changes; 200 `{ project }`, 400 without a name, 404 for an app of another account (a team's member included), 403 for a bearer token |
 | `DELETE /api/account/projects/<id>` | cookie + Origin | `{ confirm: "delete" }`: delete an owned app (Project Settings, Delete project) with its stats, visits, the agent's reports and log, its integrations and export copies; its key stops counting at once and its links stop working; 204, 400 without the confirm, 404 for an app of another account, 403 for a bearer token |
 | `DELETE /api/account/sessions/current` | bearer (CLI logout) or cookie + Origin | 204 |
 | `DELETE /api/account/sessions/<id>` | cookie + Origin | revoke one of this account's sessions; 204, 404 otherwise (403 for a bearer token) |
@@ -497,6 +505,20 @@ accounts and sessions made before it. The code reads these tables, so apply it b
 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote
 npx --yes wrangler@4 deploy
 ```
+
+### Live Watch: migration 0028, the room, the bucket rule (owner steps)
+
+Live Watch (docs/runtime/LIVE-WATCH.md) needs, in this order, before or with the collector deploy that has it:
+
+1. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`
+   (migration 0028, `watch_recordings`; it only creates a table and two indexes).
+2. `npx --yes wrangler@4 deploy`: its `[[migrations]]` tag `v1-watch-room` creates the `WatchRoom` Durable Object class
+   for the `WATCH` binding (SQLite-backed, nothing stored in it).
+3. An R2 lifecycle rule that expires `watch/` after 30 days, next to the daily sweep:
+   `npx --yes wrangler@4 r2 bucket lifecycle add genclass-telemetry watch-30d watch/ --expire-days 30`.
+
+Without the binding, recordings work and Live Watch says it is not set up. The runtime that records is
+0.3.0-beta.8 and later.
 
 ### Migration 0010 (`migrations/0010_visits_funnels.sql`)
 
@@ -777,6 +799,26 @@ their link opens the dashboard (24 hours, 7 and 30 days).
 
 A CLI token is refused on all of them. Making an invite and joining take `AUTH_LIMIT`'s budget per account.
 
+### Moving a project to another account (`src/move.ts`, migration 0027)
+
+The owner names the other account by its ID (Account settings, "Account ID"); GenClass emails that account's
+address a single-use link (7 days, only its SHA-256 stored, `project_moves`), and the project moves when that
+account, signed in, accepts. The asker sees the address masked (`m***@daybot.ca`). What moves is the project's
+`account_id`, so its key, data, dashboards and settings come along and the site changes nothing; its private link
+is turned off, its integrations removed and a linked GitHub repository unlinked; the old owner gets an email. A
+project with its own subscription does not move. Without the `EMAIL` binding a request answers 503.
+
+| route | behaviour |
+|---|---|
+| `GET /api/account/projects/<id>/move` | browser session, the project's owner: `{ pending: { to, expires } \| null }` |
+| `POST /api/account/projects/<id>/move` | `{ to: "<account id>" }`, browser session and `Origin`, the owner: 201 `{ pending }` and the email; 400 for a malformed or own ID, 404 for an unknown account or one without an address, 409 for a project paying for itself, 502 when the email fails (nothing kept), 503 without `EMAIL` |
+| `DELETE /api/account/projects/<id>/move` | browser session and `Origin`, the owner: cancel the request |
+| `GET /account/move/<code>` | the emailed link: sign-in first, then the page with Accept and Decline (403 for another account, with one button that posts `/logout?next=/account/move/<code>` so the sign-in comes back to the link; 404 for a used, cancelled or expired link) |
+| `POST /api/account/moves/accept` | `{ code }`, browser session and `Origin`, the account named: the move; 200 `{ next }`, 409 when the project changed hands |
+| `POST /api/account/moves/decline` | `{ code }`, browser session and `Origin`, the account named |
+
+A CLI token is refused on all of them. Asking and answering take `AUTH_LIMIT`'s budget per account.
+
 ### Grants (Team, Enterprise) and no trial
 
 - **Grant** (`comp_until`): the plan `accounts.comp_plan` names (`team` or `enterprise`; empty: `billing/plans.json`
@@ -800,6 +842,17 @@ A CLI token is refused on all of them. Making an invite and joining take `AUTH_L
   writes them. A subscription in Stripe's `trialing` status (one made by hand in the Stripe dashboard) counts like an
   active one once it has a saved payment method (`src/stripe.ts` `cardOnFile`); a trial from before whose card failed
   the $1 check (`genclass_card_check=failed`) is never applied.
+- **Offer links** (2026-12-01): `https://genclass.dev/account/billing?plan=solo-dev&offer=<code>` gives the plan's
+  first Checkout the offer's days free instead of its `trial_days` (one trial per account still, card up front). The
+  link survives the sign-in, and an unknown, expired or other-plan code is simply the plan's own trial. Each offer is
+  in `billing/plans.json` `offers` under the SHA-256 of its code, so the code itself never lands in this repository:
+
+  ```sh
+  code="month-$(node -e 'process.stdout.write(require("crypto").randomBytes(8).toString("base64url"))')"
+  printf %s "$code" | shasum -a 256   # the key in plans.json offers: { "plan": "team", "trial_days": 14, "until": null }
+  ```
+
+  `until` (an ISO time) ends it; removing the entry ends it at the next deploy. Days are 1 to 90 (`src/plans.ts` offerFor).
 
 ### How a paid plan is sold
 
@@ -1339,6 +1392,45 @@ What decides the answer:
 One new table, `suggest_usage`. Additive; apply it before or after the deploy:
 `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`. Then set the key, as a secret, from your own
 terminal: `npx --yes wrangler@4 secret put OPENAI_API_KEY`.
+
+## Cluks, the dashboard's helper
+
+Cluks (the owner's request, 2026-11-30) is the "Ask Cluks" button at the bottom right of every signed-in Studio page
+(`src/cluks-ui.ts`, put in by `src/studio.ts` when the page has an organization and a person; a private link has
+none). It answers questions about GenClass and the person's own account, and sets up a few actions for them to approve.
+
+| Route | |
+|---|---|
+| `GET /api/cluks` | cookie: `{ ok, ready }`; `ready` is false without `OPENAI_API_KEY`, and the panel says Cluks is not set up on this server |
+| `POST /api/cluks` | cookie + Origin: `{ question, history?, page? }` (a question of at most 800 characters, at most 10 earlier `{ role, content }` messages of 1,500, the page's path and open part; 24 KB). Answers `{ ok, ready, reply, actions, off_topic }`, or `reply: null` with `why` `not-set-up`, `limit` or `failed`. 401 signed out, 403 for a bearer token or another Origin, 429 past the account's per-minute budget |
+
+- **What the model gets** (`accountFacts`): the plan and its status from the sidebar's own words (`glance`), the
+  subscription's status and dates (no Stripe id), the plans on sale with the visitor's price, the account's apps and
+  the team apps it may read (`accountProjects`, at most 25) with their last 7 days' totals under each app's plan
+  (none for an app its plan does not cover), the open app's dashboard digest when the page is one of its apps
+  (`src/ask.ts appDigest`, after `stripProblems` and without analytics where the plan leaves them out), the team
+  (masked addresses), the report settings and open move requests (masked). Never an app's key, a private link, a full
+  email address or an account id. The page's path is sent only when it is one of the dashboard's own (no move or
+  invite code), and an app page's only when the account may read that app. Then the docs: `scripts/cluks-docs.mjs`
+  cuts `docs/runtime/*.md`, the runtime's README and TELEMETRY.md, PRIVACY.md and FAQ.md into sections with a word
+  index before Wrangler bundles (`[build]` in `wrangler.toml`), and `searchDocs` (BM25) takes the best 6, at most
+  9,000 characters. The dashboard's map (`PLACES`) is in the instructions.
+- **Actions are proposals.** The model may call `create_app`, `rename_app`, `make_agent_link`, `start_move`,
+  `set_email_reports`, `open_page` and `not_about_genclass`. `actionsFrom` checks each (an app the account owns for a
+  change, a cleaned name, a move only to an account ID the person typed, a known place) and returns cards; nothing on
+  the server runs one. Approve in the panel sends the card's request to the dashboard's own route
+  (`POST /api/account/projects`, `PATCH /api/account/projects/<id>`, `POST .../link`, `POST .../move`,
+  `POST /api/account/report`), only when its kind, method and address match the panel's fixed list, with the
+  person's session, so every check of that route applies. No purchase, plan change, deletion or sign-in change.
+- **GenClass only.** When the model calls `not_about_genclass`, the answer is `OFF_TOPIC` and no action.
+- **Limits.** `AUTH_LIMIT`'s budget per account (`overBudget` bucket `cluks`), `CLUKS_PER_DAY` (40) questions per
+  account and UTC day (counted in `suggest_usage` under `cluks:<account id>`, deleted with the account and after 3
+  days), the sizes above, and `max_completion_tokens` 3,000. Token counts and costs are never stored or shown.
+- **The model** is the one `genclass ask` and `suggest` use (`SUGGEST_MODEL`, default `gpt-6.2-sol`, OpenAI's
+  recommended starting point for most API work as of 2026-11-30), through `src/suggest.ts modelMessage`, the only
+  place the key is read. Nothing asked or answered is stored or logged.
+- **Owner steps:** the key is the existing `OPENAI_API_KEY` secret (`npx --yes wrangler@4 secret put OPENAI_API_KEY`
+  from `telemetry-worker/`); for `wrangler dev`, the same line in `telemetry-worker/.dev.vars`. No migration.
 
 ## Extra keys (two apps merged into one)
 

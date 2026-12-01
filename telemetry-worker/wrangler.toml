@@ -33,12 +33,18 @@ routes = [
 # GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET. Without a pair, that provider's button is not shown; an email and a password
 # are always offered, so the site always has a way in.
 
+# Cluks, the dashboard's helper (src/cluks.ts), answers from GenClass's docs: this cuts them into sections with a word
+# index (generated/cluks-docs.ts, not committed) before Wrangler bundles, on deploy, deploy --dry-run and dev. It writes
+# only when the docs changed, so dev's re-run on a change in src/ does not loop.
+[build]
+command = "node scripts/cluks-docs.mjs"
+
 # The newest @genclass/runtime on npm, on any dist-tag. Below 0.3.0-beta.0 the Connect panel, /start and private
 # dashboards say first that project keys and `login` are not published yet. Set it (with pages.ts SNIPPET_RUNTIME, then
 # deploy) to every release once release.yml has published it and jsDelivr serves it: 0.3.0-beta.5 now, "0.3.0" at 0.3.0
 # (with RUNTIME_PKG).
 [vars]
-RUNTIME_ON_NPM = "0.3.0-beta.7"
+RUNTIME_ON_NPM = "0.3.0-beta.9"
 # Where a one-line notice goes when someone unsubscribes on genclass.dev/unsubscribe (src/unsubscribe.ts): the inbox
 # of whoever writes that email, so they see it before they write again. Unset: the row is saved and no notice is sent.
 UNSUBSCRIBE_NOTIFY = "sarah@genclass.dev"
@@ -87,6 +93,8 @@ GITHUB_APP_OWN_ACCOUNTS = "genclass-dev,Karanvir1729,MeharPro"
 # model that orders and explains the checks that failed on someone's app. Without it no model is asked and the plan is
 # ordered by the checks' own weights. SUGGEST_MODEL (a var) names the model; unset, src/suggest.ts DEFAULT_MODEL.
 # Migration 0015 (suggest_usage) holds each account's runs per day; without it there is no model run either.
+# Cluks, the dashboard's helper (src/cluks.ts), uses the same key and model; without the key its panel says it is not
+# set up on this server.
 
 [observability]
 enabled = false
@@ -154,3 +162,14 @@ crons = ["17 3 * * *", "*/20 * * * *", "7 * * * *"]
 name = "EMAIL"
 allowed_sender_addresses = ["report@genclass.dev"]
 
+
+# Live Watch's rooms (src/watch.ts WatchRoom): one Durable Object per app while someone watches it; the dashboard's
+# sockets hibernate while idle and ingest forwards chunks only while one is open. The class is exported by
+# src/index.ts. Without the binding, recordings still work and Live Watch says it is not set up.
+[[durable_objects.bindings]]
+name = "WATCH"
+class_name = "WatchRoom"
+
+[[migrations]]
+tag = "v1-watch-room"
+new_sqlite_classes = ["WatchRoom"]

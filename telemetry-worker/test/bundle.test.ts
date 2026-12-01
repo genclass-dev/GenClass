@@ -47,7 +47,8 @@ describe("page scripts survive Wrangler's bundling (keepNames)", () => {
       expect(html, name).not.toMatch(/[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F]/);
       const scripts = [...html.matchAll(/<script nonce="NONCE">([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
       expect(scripts.length, name).toBeGreaterThan(0);
-      for (const s of scripts) expect(s, name).not.toContain("__name(");
+      // Live Watch's client (src/watch-ui.ts WATCH_JS) is the one serialised function that brings its own __name
+      for (const s of scripts) expect(s.replace(/\(function\(__name\)\{[\s\S]*?\}\)\(function\(t\)\{return t;\}\);/g, ""), name).not.toContain("__name(");
     }
     // run /start/open-source's script from the bundle: nothing starts ticked (observe, 2026-11-24), so the copied
     // prompt sets no mode; ticking logs, then guard, then heal, put each change in the copied prompt

@@ -293,7 +293,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     return { doc, words, links, close: () => win.happyDOM.close() };
   }
 
-  it("signed in: the brand, the workspace switcher, Get started, Home, the apps, New app, the page's own menu, the plan card and Documentation", async () => {
+  it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card and Documentation (no app list)", async () => {
     const { doc, words, links, close } = parse(accountPage("n", view));
     const side = doc.querySelector(".sb-shell > .sb-rail > .sb-side")!;
     expect([...side.children].map((c) => c.className)).toEqual(["sb-brand", "dd sb-org sb-ws", "sb-scroll", "sb-foot"]);
@@ -303,8 +303,8 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     expect(words(side.querySelector(".sb-ws .nm"))).toBe("ada's Org");
     expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
     expect(links(".sb-ws .dd-m a")).toEqual([["ada's Org", "/account"], ["All apps", "/account"], ["Billing", "/account/billing"], ["Account settings", "/account#settings"]]);
-    // Workspace: Get started, Home (this page), each app, New app
-    expect(links('.sb-scroll > nav.sb-nav[aria-label="Workspace"] a')).toEqual([["Get started", "/account/get-started"], ["Home", "/account"], ["Shop", "/account/apps/0123456789abcdef"], ["New app", "/account/new"]]);
+    // Workspace: Get started, Home (this page); the apps are in the header's switcher and on Home (the owner, 2026-11-30)
+    expect(links('.sb-scroll > nav.sb-nav[aria-label="Workspace"] a')).toEqual([["Get started", "/account/get-started"], ["Home", "/account"]]);
     expect(doc.querySelector('.sb-nav a[href="/account"]')!.getAttribute("aria-current")).toBe("page");
     expect(doc.querySelector('.sb-nav a[href="/account/get-started"]')!.getAttribute("aria-current")).toBeNull();
     expect(doc.querySelector(".sb-nav #gs-n")).not.toBeNull();
@@ -326,17 +326,16 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     gs.close();
   });
 
-  it("an app's page: the project switcher in the header (Apps, All apps, New app), the app marked in the sidebar, its own menu under its name", async () => {
+  it("an app's page: the project switcher in the header (Apps, All apps, New app), no list of apps in the sidebar, its own menu under its name", async () => {
     const acct = { apps: [{ id: "0123456789abcdef", name: "Shop" }, { id: "fedcba9876543210", name: "Blog" }], current: "0123456789abcdef", email: "ada@example.com" };
     const { doc, words, links, close } = parse(dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent: null }, { account: acct, id: "0123456789abcdef" }));
     expect(words(doc.querySelector(".sb-crumbs #hname"))).toBe("Shop");
     expect(words(doc.querySelector(".sb-crumbs .dd-m .dd-l"))).toBe("Apps");
     expect(links(".sb-crumbs .dd-m a")).toEqual([["Shop", "/account/apps/0123456789abcdef"], ["Blog", "/account/apps/fedcba9876543210"], ["All apps", "/account"], ["New app", "/account/new"]]);
     expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
-    expect(doc.querySelector('.sb-nav a.sb-app[href="/account/apps/0123456789abcdef"]')!.getAttribute("aria-current")).toBe("page");
-    expect(doc.querySelector('.sb-nav a.sb-app[href="/account/apps/fedcba9876543210"]')!.getAttribute("aria-current")).toBeNull();
-    // neither Home nor Get started is the page's
-    expect(doc.querySelectorAll('.sb-nav a[aria-current="page"]')).toHaveLength(1);
+    // the sidebar lists no apps (the owner, 2026-11-30: the switcher and Home reach them); neither Home nor Get started is the page's
+    expect(doc.querySelectorAll(".sb-nav a.sb-app, .sb-nav .sb-add")).toHaveLength(0);
+    expect(doc.querySelectorAll('.sb-nav a[aria-current="page"]')).toHaveLength(0);
     // the app's own menu under its name, then its settings
     const scroll = [...doc.querySelector(".sb-scroll")!.children].map((c) => c.className);
     expect(scroll).toEqual(["sb-nav", "sb-gl", "snav"]);
@@ -1185,7 +1184,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Live Watch", "Recordings", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -1203,6 +1202,16 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(vh('.sb-pm[aria-label="Visitors"]')).toBe(true);
     expect(r.doc.querySelector('.snav a[href="#found"]')!.getAttribute("aria-current")).toBe("true");
     expect(r.doc.querySelector('.snav a[href="#top"]')!.getAttribute("aria-current")).toBe("false");
+    // Live Watch and Recordings (src/watch-ui.ts): their own views and titles; the data views' tools hide
+    (r.doc.querySelector('.snav a[href="#live"]') as unknown as HTMLElement).click();
+    expect(vh("#live")).toBe(false);
+    expect(vh("#found")).toBe(true);
+    expect(vh(".tools")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Live Watch");
+    (r.doc.querySelector('.snav a[href="#recordings"]') as unknown as HTMLElement).click();
+    expect(vh("#recordings")).toBe(false);
+    expect(vh("#live")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Recordings");
     // Project Settings: the key, the agent access; the tools of the data views hide
     (r.doc.querySelector('.snav a[href="#settings"]') as unknown as HTMLElement).click();
     expect(vh("#settings")).toBe(false);
@@ -1659,15 +1668,20 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
     await r.close();
   });
 
-  it("the app's status counts them: Critical when they are not fixed live, Needs attention when every one was, Healthy with none", async () => {
+  it("the app's status counts them, never past Needs attention: on 1 in 10 page loads Needs attention, fewer Minor issues, all fixed Minor issues, none Healthy; no dot", async () => {
     let r = await render(checksOnly(10));
-    expect(r.text("#verdictt")).toBe("Critical");
-    expect(r.text("#verdicts")).toBe("10 problems not fixed live");
+    expect(r.text("#verdictt")).toBe("Needs attention");
+    expect(r.text("#verdicts")).toBe("10 measured checks not fixed live, on 10% of page loads");
+    expect(r.doc.querySelector("#verdict i")).toBeNull();
     expect(r.text("#tiles > div:nth-child(1) .v")).toBe("10");
     expect(r.text("#tiles > div:nth-child(2) .v")).toBe("1");
     await r.close();
+    r = await render(checksOnly(5));
+    expect(r.text("#verdictt")).toBe("Minor issues");
+    expect(r.doc.getElementById("verdict")!.classList.contains("minor")).toBe(true);
+    await r.close();
     r = await render(checksOnly(10, 10));
-    expect(r.text("#verdictt")).toBe("Needs attention");
+    expect(r.text("#verdictt")).toBe("Minor issues");
     expect(r.text("#verdicts")).toBe("All fixed live, not yet in the code");
     expect(r.text("#tiles > div:nth-child(3) .k")).toBe("Stopped by GenClass");
     expect(r.text("#tiles > div:nth-child(3) .v")).toBe("10");
@@ -1675,6 +1689,33 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
     r = await render(checksOnly(0));
     expect(r.text("#verdictt")).toBe("Healthy");
     await r.close();
+  });
+
+  it("the status has degrees, by how often a page load met a problem not fixed live (the owner, 2026-11-30)", async () => {
+    // the model's problems out of 1,000 page loads: under 1 in 200 Minor issues, then Needs attention, Serious, Critical
+    const at = (bugs: number, o: { fixed?: number; errors?: number; sessions?: number } = {}) => {
+      const st = checksOnly(0);
+      st.totals = { ...st.totals, detections: bugs, interventions: o.fixed ?? 0, sessions: o.sessions ?? 1000, errors: o.errors ?? 0 };
+      return st;
+    };
+    const cases: [ReturnType<typeof at>, string, string, string][] = [
+      [at(3), "Minor issues", "minor", "3 problems not fixed live, on under 1% of page loads"],
+      [at(3, { errors: 1 }), "Needs attention", "warn", "3 problems not fixed live, on under 1% of page loads"],
+      [at(10), "Needs attention", "warn", "10 problems not fixed live, on 1% of page loads"],
+      [at(30), "Serious", "bad", "30 problems not fixed live, on 3% of page loads"],
+      [at(150), "Critical", "bad", "150 problems not fixed live, on 15% of page loads"],
+      [at(150, { fixed: 148 }), "Minor issues", "minor", "2 problems not fixed live, on under 1% of page loads"],
+      // without page loads to compare, the count alone
+      [at(50, { sessions: 0 }), "Needs attention", "warn", "50 problems not fixed live"],
+      [at(2000, { sessions: 0 }), "Critical", "bad", "2,000 problems not fixed live"],
+    ];
+    for (const [st, word, cls, sub] of cases) {
+      const r = await render(st);
+      expect(r.text("#verdictt"), sub).toBe(word);
+      expect(r.doc.getElementById("verdict")!.classList.contains(cls), sub).toBe(true);
+      expect(r.text("#verdicts")).toBe(sub);
+      await r.close();
+    }
   });
 
   it("Fix them all names every check with its kind and measures the page again with genclass_scan", async () => {

@@ -21,6 +21,12 @@ workers_dev = true
 # Never log request contents: no observability/logpush of request bodies or headers.
 logpush = false
 
+# Cluks, the dashboard's helper (src/cluks.ts), answers from GenClass's docs: this cuts them into sections with a word
+# index (generated/cluks-docs.ts, not committed) before Wrangler bundles, on deploy, deploy --dry-run and dev. It writes
+# only when the docs changed, so dev's re-run on a change in src/ does not loop.
+[build]
+command = "node scripts/cluks-docs.mjs"
+
 [vars]
 # Your worker's URL: dashboard links, account cookies, the CSRF Origin check and passkeys use it.
 AUTH_ORIGIN = "https://genclass-collector.YOUR-SUBDOMAIN.workers.dev"
@@ -77,3 +83,14 @@ simple = { limit = 120, period = 60 }
 # 20 minutes as well, as the hosted collector does.
 [triggers]
 crons = ["17 3 * * *"]
+
+# Live Watch's rooms (src/watch.ts WatchRoom): one Durable Object per app while someone watches it; the dashboard's
+# sockets hibernate while idle and ingest forwards chunks only while one is open. The class is exported by
+# src/index.ts. Without the binding, recordings still work and Live Watch says it is not set up.
+[[durable_objects.bindings]]
+name = "WATCH"
+class_name = "WatchRoom"
+
+[[migrations]]
+tag = "v1-watch-room"
+new_sqlite_classes = ["WatchRoom"]

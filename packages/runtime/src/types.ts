@@ -969,6 +969,26 @@ export interface InitOptions {
    */
   analytics?: boolean;
   /**
+   * Live Watch and recordings for the app's dashboard (beta; docs/runtime/LIVE-WATCH.md, TELEMETRY.md "Live Watch"):
+   * records what the visitor's screen shows, as structure, not video: a copy of the page (its elements, text, styles,
+   * the text of each linked stylesheet it can read, once per recording, and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
+   * tab is visible, and flags for rage clicks, errors and GenClass findings. The dashboard plays each recording
+   * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, a paid plan).
+   * Never a script, an inline handler, the query string, a hidden input, a password, card or one-time-code field;
+   * typed values are dots of the same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`;
+   * e-mail addresses and runs of 9 or more digits in text are dots; `data-genclass-mask` turns an element's text into
+   * dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
+   * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)
+   * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
+   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off.** Needs telemetry on and the app's `token` (or your own
+   * `telemetry.endpoint`); every telemetry opt-out and Global Privacy Control turn it off too. One `sessionStorage`
+   * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording.
+   * genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them).
+   * Anywhere else the app asks first, leave it off and call `runtime.watch.start()` once the visitor agrees. Also `data-watch="on"`, `<meta name="genclass" content="watch=on">`,
+   * `window.GENCLASS_CONFIG.watch`. Since 0.3.0-beta.8.
+   */
+  watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
+  /**
    * Automatic state discovery: find the app's state without registering stores. **Default: on in the zero-code
    * entries** (`@genclass/runtime/auto*`, the script tag); off with `GenClass.init()` / `createRuntime()` unless set
    * here. Must be installed before the framework loads (the one line first). Covers React ≥ 16.8 component state
@@ -1394,6 +1414,25 @@ export interface AnalyticsStatus {
   stop(): void;
 }
 
+/** runtime.watch: whether this page is recorded for Live Watch and recordings (InitOptions.watch), and why not. */
+export interface WatchStatus {
+  readonly enabled: boolean;
+  /**
+   * Off: "option" (not turned on), "telemetry-off", "no-token", "stopped" (`stop()`), "error" (the code did not load
+   * or 3 sends failed in a row), "plan" (the app's plan records no more this month, or the collector has no Live
+   * Watch), "unavailable" (the collector did not answer), "sampled-out" (`sample`), "too-big" (a page over 25,000
+   * nodes), "limit" (an hour or 8 MB in one recording), "automation" (a crawler or an automated browser),
+   * "unsupported", "no-crypto".
+   */
+  readonly reason?: string;
+  /** The tab's recording id while one runs (the dashboard's Recordings list shows it). */
+  readonly recording: string | null;
+  /** Start recording (after the visitor consented). Returns whether it is on; nothing while telemetry is off. */
+  start(): boolean;
+  /** Stop recording and remove the tab's recording entry (the visitor withdrew consent). `start()` turns it on again. */
+  stop(): void;
+}
+
 export interface CreateOptions extends InitOptions {
   /** Default browserClock. */
   clock?: Clock;
@@ -1766,6 +1805,8 @@ export interface Runtime {
   readonly telemetry?: TelemetryStatus;
   /** Interaction analytics for this page (InitOptions.analytics): whether they are recorded, and the consent switch. */
   readonly analytics?: AnalyticsStatus;
+  /** Live Watch and recordings for this page (InitOptions.watch, beta): whether it is recorded, and the consent switch. */
+  readonly watch?: WatchStatus;
   /**
    * The last `n` measured visual check findings (InitOptions.visual), oldest first; at most 200 are kept. An empty
    * list until the checks have run (or when they are off).

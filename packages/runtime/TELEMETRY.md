@@ -466,6 +466,43 @@ your consent banner), `runtime.analytics.stop()` turns them off, drops the count
 flag from `localStorage`.
 `runtime.analytics` reports `{ enabled, reason? }` (`option`, `telemetry-off`, `no-token`, `stopped`, `error`).
 
+### Live Watch and recordings (beta)
+
+New in `0.3.0-beta.8`. **Off by default.** An app turns it on for its own dashboard's Live Watch
+and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
+
+```ts
+GenClass.init({ token: "gc_…", watch: true });
+```
+
+(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). **Unlike the
+rest of this page, it sends page text.** It records what the visitor's screen shows, as structure, not video: the
+page's elements, attributes, text and styles, image and stylesheet addresses, the text of each stylesheet the page
+can read (once per recording, so a replay never loads it from the app again) and the page's address without its query,
+then its changes, the pointer, clicks, scrolling, the window size, the device class, page changes, whether the tab is
+visible, and flags for rage clicks, errors and GenClass findings. It goes to `/v1/watch` next to the telemetry
+endpoint, in chunks every 10 s (every second while someone watches the app's Live Watch). With each recording the
+collector keeps the visitor's coarse country and city, as Cloudflare names them for the request (`request.cf.country`,
+`request.cf.city`); never the IP address, region, postal code or coordinates.
+
+Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
+value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
+same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or
+more digits in any text are dots; `data-genclass-mask` makes an element's text dots, `data-genclass-block` keeps only
+its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample: 0.25 }` records a share of visits.
+
+It needs telemetry on and the app's token (or your own `telemetry.endpoint`); every opt-out below and Global Privacy
+Control turn it off. One `sessionStorage` entry (`genclass.watch.<token>`) keeps the tab's recording id for 30 idle
+minutes. The console says once per page that the page is recorded. Crawlers (a user agent naming a bot, crawler or
+spider, Lighthouse, PageSpeed) and browsers driven by automation (`navigator.webdriver`) are never recorded, unless
+`watch: { automation: true }` (an app's own tests). The app's owner can delete any recording on the dashboard's
+Recordings, at once; deleting the app or its account deletes all of them. Recordings are kept 30 days, shown only on the
+app's own dashboard, never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
+of recordings a month per app (Free 5); past it nothing is recorded until the month ends. **Consent:** GenClass records
+no visit from the EU, the EEA, the UK, Switzerland or Quebec: its collector refuses them, from where each request comes
+from, and keeps nothing of them. Anywhere else an app asks first, leave `watch` off and call `runtime.watch.start()`
+once the visitor agrees; `runtime.watch.stop()` stops and forgets the tab's recording. `runtime.watch` reports `{ enabled, reason?, recording }`.
+
 ## App tokens and dashboards
 
 New in `0.3.0` (`0.2.x` ignores a token and sends neither `token` nor `fn`). An app can set a **token**
