@@ -7,7 +7,7 @@
   "grant_plan": "enterprise",
   "retired_plans": ["pro", "custom", "individual"],
   "offers": {
-    "43f5542e9b7fee584863b1ee2e87dda2ae9b9043c7480c05ba117aca9e20bff3": { "plan": "team", "trial_days": 30, "until": null, "note": "Solo Dev, 30 days free instead of 7 (the owner, 2026-12-01)" }
+    "6363e1f8f33a501b160cdabd80f1defa50ae03ecbe2d99fc84af8860fe8440de": { "plan": "team", "trial_days": 14, "until": null, "note": "Solo Dev, 14 days free instead of 7 (the owner, 2026-12-01)" }
   },
   "footer": "Questions about a plan, Enterprise, your own classifier, self-hosting or invoices? Contact sales.",
   "plans": [

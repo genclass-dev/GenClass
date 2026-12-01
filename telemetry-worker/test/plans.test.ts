@@ -607,10 +607,10 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
   });
 
   it("an offer link (?plan=solo-dev&offer=<code>, plans.json offers by the code's SHA-256): its days free on the page, through the sign-in and at Checkout; once per account; never for another plan, an unknown code or after its end", async () => {
-    const code = "test-offer-30days";
+    const code = "test-offer-14days";
     const key = await sha256Hex(code);
     const offers = (PLANS_FILE.offers ??= {});
-    offers[key] = { plan: "team", trial_days: 30, until: null };
+    offers[key] = { plan: "team", trial_days: 14, until: null };
     try {
       const { env, sql } = setup(LIVE);
       const link = `/account/billing?plan=solo-dev&offer=${code}`;
@@ -623,23 +623,23 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       // signed in: Solo Dev's button says the offer's days, and the page sends the code with that plan's checkout
       const ada = await signedIn(env);
       const page = await text(call(env, "GET", link, { cookie: ada.cookie }));
-      expect(page).toContain('data-plan="team" data-pick aria-label="Start Solo Dev with 30 days free"><span>Start 30 days free</span>');
-      expect(page).toContain('"offer":"test-offer-30days","offerPlan":"team"');
+      expect(page).toContain('data-plan="team" data-pick aria-label="Start Solo Dev with 14 days free"><span>Start 14 days free</span>');
+      expect(page).toContain('"offer":"test-offer-14days","offerPlan":"team"');
       expect(page).toContain('gcDropQuery(cfg.offer ? ["plan", "offer"] : []);');
-      expect(page).not.toContain("Start Startup with 30 days free");
+      expect(page).not.toContain("Start Startup with 14 days free");
       for (const other of ["/account/billing?plan=solo-dev", "/account/billing?plan=solo-dev&offer=not-the-offer", `/account/billing?plan=startup&offer=${code}`]) {
         const html = await text(call(env, "GET", other, { cookie: ada.cookie }));
         expect(html, other).toContain("<span>Start 7 days free</span>");
-        expect(html, other).not.toContain("30 days free");
+        expect(html, other).not.toContain("14 days free");
         expect(html, other).not.toContain('"offer":');
       }
       const s = fakeStripe();
       const sessions = () => s.calls.filter((c) => c.method === "POST" && c.url.pathname === "/v1/checkout/sessions").map((c) => c.form!);
-      // Checkout with the code: 30 days free on Solo Dev
+      // Checkout with the code: 14 days free on Solo Dev
       const r = await call(env, "POST", "/api/billing/checkout", { body: { plan: "team", offer: code }, cookie: ada.cookie, fetch: s.fetch });
       expect(r.status).toBe(200);
-      expect(await r.json()).toMatchObject({ trial_days: 30 });
-      expect([sessions()[0]!.get("subscription_data[trial_period_days]"), sessions()[0]!.get("metadata[genclass_trial_days]")]).toEqual(["30", "30"]);
+      expect(await r.json()).toMatchObject({ trial_days: 14 });
+      expect([sessions()[0]!.get("subscription_data[trial_period_days]"), sessions()[0]!.get("metadata[genclass_trial_days]")]).toEqual(["14", "14"]);
       // an unknown code: the plan's own 7 days
       const bea = await signedIn(env, "bea@example.com");
       const j = await call(env, "POST", "/api/billing/checkout", { body: { plan: "team", offer: "not-the-offer" }, cookie: bea.cookie, fetch: s.fetch });
@@ -659,8 +659,8 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       expect(await d.json()).toMatchObject({ trial_days: null });
       expect(sessions()[3]!.has("subscription_data[trial_period_days]")).toBe(false);
       // past its end: no offer
-      offers[key] = { plan: "team", trial_days: 30, until: "2000-01-01T00:00:00Z" };
-      expect(await text(call(env, "GET", link, { cookie: ada.cookie }))).not.toContain("30 days free");
+      offers[key] = { plan: "team", trial_days: 14, until: "2000-01-01T00:00:00Z" };
+      expect(await text(call(env, "GET", link, { cookie: ada.cookie }))).not.toContain("14 days free");
     } finally {
       delete offers[key];
     }

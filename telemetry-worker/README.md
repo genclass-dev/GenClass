@@ -833,7 +833,7 @@ A CLI token is refused on all of them. Asking and answering take `AUTH_LIMIT`'s 
 
   ```sh
   code="month-$(node -e 'process.stdout.write(require("crypto").randomBytes(8).toString("base64url"))')"
-  printf %s "$code" | shasum -a 256   # the key in plans.json offers: { "plan": "team", "trial_days": 30, "until": null }
+  printf %s "$code" | shasum -a 256   # the key in plans.json offers: { "plan": "team", "trial_days": 14, "until": null }
   ```
 
   `until` (an ISO time) ends it; removing the entry ends it at the next deploy. Days are 1 to 90 (`src/plans.ts` offerFor).
