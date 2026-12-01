@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import PLANS_JSON from "../../billing/plans.json";
 import SEATS_JSON from "./fixtures/plans-v3-seats.json";
 import { featureRows, LIMIT_LINE } from "../src/billing-pages.js";
-import { resetTokenCache } from "../src/dashboard.js";
+import { resetTokenCache, sha256Hex } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { accessOf, accountProjectsAccess, byAgreement, cleanSeats, firstPaidWith, minSeats, seatsToBuy, yearlyText, firstPlanWith, FREE, GRANT_PLAN, hasAsk, hasProblems, ownedPrice, PAID_PLANS, PLANS, planByLookupKey, planForPrice, priceText, problemsLock, RETIRED_PLAN_IDS, seatsOf, viewRanges, type Plan } from "../src/plans.js";
+import { accessOf, accountProjectsAccess, PLANS_FILE, byAgreement, cleanSeats, firstPaidWith, minSeats, seatsToBuy, yearlyText, firstPlanWith, FREE, GRANT_PLAN, hasAsk, hasProblems, ownedPrice, PAID_PLANS, PLANS, planByLookupKey, planForPrice, priceText, problemsLock, RETIRED_PLAN_IDS, seatsOf, viewRanges, type Plan } from "../src/plans.js";
 import { isGenClassSubscription, resetStripeCache, retiredSubscription, subscriptionState } from "../src/stripe.js";
 import {
   call,
@@ -603,6 +603,66 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       expect(page).toContain('<a class="btn ghost" href="https://genclass.dev/enterprise#contact"><span>Contact sales</span></a>');
       expect(page).toContain('<div class="cmp-pr words">By agreement</div>');
       expect(visible(page)).not.toMatch(/—|!/);
+    }
+  });
+
+  it("an offer link (?plan=solo-dev&offer=<code>, plans.json offers by the code's SHA-256): its days free on the page, through the sign-in and at Checkout; once per account; never for another plan, an unknown code or after its end", async () => {
+    const code = "test-offer-30days";
+    const key = await sha256Hex(code);
+    const offers = (PLANS_FILE.offers ??= {});
+    offers[key] = { plan: "team", trial_days: 30, until: null };
+    try {
+      const { env, sql } = setup(LIVE);
+      const link = `/account/billing?plan=solo-dev&offer=${code}`;
+      // signed out: the sign-in keeps the offer; an unknown code is dropped there
+      const out = await call(env, "GET", link, {});
+      expect(out.status).toBe(302);
+      expect(out.headers.get("location")).toBe(`/login?next=${encodeURIComponent(link)}`);
+      const junk = await call(env, "GET", "/account/billing?plan=solo-dev&offer=not-the-offer", {});
+      expect(junk.headers.get("location")).toBe(`/login?next=${encodeURIComponent("/account/billing?plan=solo-dev")}`);
+      // signed in: Solo Dev's button says the offer's days, and the page sends the code with that plan's checkout
+      const ada = await signedIn(env);
+      const page = await text(call(env, "GET", link, { cookie: ada.cookie }));
+      expect(page).toContain('data-plan="team" data-pick aria-label="Start Solo Dev with 30 days free"><span>Start 30 days free</span>');
+      expect(page).toContain('"offer":"test-offer-30days","offerPlan":"team"');
+      expect(page).toContain('gcDropQuery(cfg.offer ? ["plan", "offer"] : []);');
+      expect(page).not.toContain("Start Startup with 30 days free");
+      for (const other of ["/account/billing?plan=solo-dev", "/account/billing?plan=solo-dev&offer=not-the-offer", `/account/billing?plan=startup&offer=${code}`]) {
+        const html = await text(call(env, "GET", other, { cookie: ada.cookie }));
+        expect(html, other).toContain("<span>Start 7 days free</span>");
+        expect(html, other).not.toContain("30 days free");
+        expect(html, other).not.toContain('"offer":');
+      }
+      const s = fakeStripe();
+      const sessions = () => s.calls.filter((c) => c.method === "POST" && c.url.pathname === "/v1/checkout/sessions").map((c) => c.form!);
+      // Checkout with the code: 30 days free on Solo Dev
+      const r = await call(env, "POST", "/api/billing/checkout", { body: { plan: "team", offer: code }, cookie: ada.cookie, fetch: s.fetch });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ trial_days: 30 });
+      expect([sessions()[0]!.get("subscription_data[trial_period_days]"), sessions()[0]!.get("metadata[genclass_trial_days]")]).toEqual(["30", "30"]);
+      // an unknown code: the plan's own 7 days
+      const bea = await signedIn(env, "bea@example.com");
+      const j = await call(env, "POST", "/api/billing/checkout", { body: { plan: "team", offer: "not-the-offer" }, cookie: bea.cookie, fetch: s.fetch });
+      expect(await j.json()).toMatchObject({ trial_days: 7 });
+      expect(sessions()[1]!.get("subscription_data[trial_period_days]")).toBe("7");
+      // another plan: Startup has no trial, with the code or without
+      const cy = await signedIn(env, "cy@example.com");
+      const b = await call(env, "POST", "/api/billing/checkout", { body: { plan: "business", offer: code }, cookie: cy.cookie, fetch: s.fetch });
+      expect(await b.json()).toMatchObject({ trial_days: null });
+      expect(sessions()[2]!.has("subscription_data[trial_period_days]")).toBe(false);
+      // once per account: an account that had a subscription gets no trial from the link either
+      const dee = await signedIn(env, "dee@example.com");
+      setPlan(sql, dee.account.id, "free", { subscription_id: "sub_old0000002", subscription_status: "canceled" });
+      const again = await text(call(env, "GET", link, { cookie: dee.cookie }));
+      expect(again).not.toContain("days free");
+      const d = await call(env, "POST", "/api/billing/checkout", { body: { plan: "team", offer: code }, cookie: dee.cookie, fetch: s.fetch });
+      expect(await d.json()).toMatchObject({ trial_days: null });
+      expect(sessions()[3]!.has("subscription_data[trial_period_days]")).toBe(false);
+      // past its end: no offer
+      offers[key] = { plan: "team", trial_days: 30, until: "2000-01-01T00:00:00Z" };
+      expect(await text(call(env, "GET", link, { cookie: ada.cookie }))).not.toContain("30 days free");
+    } finally {
+      delete offers[key];
     }
   });
 
