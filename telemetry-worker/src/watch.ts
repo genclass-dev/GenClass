@@ -48,6 +48,13 @@ export const OK_CACHE_MS = 60_000;
 /** Chunks one read returns (the player asks again with `from`), and their total plain size. */
 export const READ_CHUNKS = 40;
 export const READ_BYTES = 6 * 1024 * 1024;
+/**
+ * Chunks read from the bucket at once, and the stored (gzip) bytes such a batch may hold. R2 answers a get in 50 to
+ * 200 ms: one after another, 40 chunks took 3 s and the player and Live Watch waited for them (2026-11-30). A batch
+ * stops early at READ_BATCH_BYTES so a few page copies of several MB each are not all unpacked at once.
+ */
+export const READ_PARALLEL = 12;
+export const READ_BATCH_BYTES = 2 * 1024 * 1024;
 export const REC_RE = /^[0-9a-f]{16}$/;
 const DEVICES = new Set(["desktop", "mobile", "tablet"]);
 
@@ -474,25 +481,46 @@ export async function watchChunks(bucket: BucketLike, db: D1Like, token: string,
   if (!row) return null;
   if (!bucket.list || !bucket.get) return { chunks: [], next: null };
   const listed = await bucket.list({ prefix: recPrefix(token, rec), startAfter: from > 0 ? chunkKey(token, rec, from - 1) : undefined, limit: READ_CHUNKS + 1 });
-  const keys = listed.objects.map((o) => o.key).sort();
+  const objects = listed.objects.slice().sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const seqOf = (key: string): number => Number(key.slice(key.lastIndexOf("/") + 1, key.indexOf(".json.gz")));
+  const get = bucket.get.bind(bucket);
+  const read = async (key: string): Promise<{ s: number; ev: unknown[][]; n: number } | null> => {
+    const obj = await get(key).catch(() => null);
+    if (!obj) return null;
+    const text = await gunzip(new Uint8Array(await obj.arrayBuffer()), MAX_JSON);
+    const ev = text === null ? null : parseEvents(text);
+    return ev ? { s: seqOf(key), ev, n: text!.length } : null;
+  };
   const out: { s: number; ev: unknown[][] }[] = [];
   let size = 0;
   let next: number | null = null;
-  for (const key of keys) {
-    const s = Number(key.slice(key.lastIndexOf("/") + 1, key.indexOf(".json.gz")));
+  // in order, a batch at a time (read at once); the limits are checked between chunks as before
+  let i = 0;
+  while (i < objects.length && next === null) {
     if (out.length >= READ_CHUNKS || size > READ_BYTES) {
-      next = s;
+      next = seqOf(objects[i]!.key);
       break;
     }
-    const obj = await bucket.get(key);
-    if (!obj) continue;
-    const text = await gunzip(new Uint8Array(await obj.arrayBuffer()), MAX_JSON);
-    const ev = text === null ? null : parseEvents(text);
-    if (!ev) continue;
-    size += text!.length;
-    out.push({ s, ev });
+    const batch: string[] = [];
+    let stored = 0;
+    while (i < objects.length && batch.length < Math.min(READ_PARALLEL, READ_CHUNKS - out.length) && (batch.length === 0 || stored + (objects[i]!.size ?? 0) <= READ_BATCH_BYTES)) {
+      stored += objects[i]!.size ?? 0;
+      batch.push(objects[i++]!.key);
+    }
+    const got = await Promise.all(batch.map(read));
+    for (let j = 0; j < batch.length; j++) {
+      if (size > READ_BYTES) {
+        next = seqOf(batch[j]!);
+        break;
+      }
+      const c = got[j];
+      if (!c) continue;
+      size += c.n;
+      out.push({ s: c.s, ev: c.ev });
+    }
   }
-  if (next === null && listed.truncated && keys.length) next = Number(keys[keys.length - 1]!.slice(keys[keys.length - 1]!.lastIndexOf("/") + 1, keys[keys.length - 1]!.indexOf(".json.gz"))) + 1;
+  const keys = objects.map((o) => o.key);
+  if (next === null && listed.truncated && keys.length) next = seqOf(keys[keys.length - 1]!) + 1;
   return { chunks: out, next };
 }
 

@@ -86,7 +86,7 @@ export interface BucketLike {
   get?(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
   delete?(keys: string | string[]): Promise<unknown>;
   /** Live Watch reads a recording's chunks in order and the sweep deletes old ones (src/watch.ts). */
-  list?(o: { prefix: string; startAfter?: string; limit?: number; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+  list?(o: { prefix: string; startAfter?: string; limit?: number; cursor?: string }): Promise<{ objects: { key: string; size?: number }[]; truncated: boolean; cursor?: string }>;
 }
 
 export interface RateLimiterLike {

@@ -667,16 +667,57 @@ function watchClient(): void {
   // ------------------------------------------------------------------ data
   const getJSON = (u: string): Promise<any> => fetch(u, { headers: { accept: "application/json" }, credentials: "same-origin", cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   /** Every chunk of one recording from `from`, in order. */
-  async function loadChunks(rec: string, from: number): Promise<{ s: number; ev: any[][] }[]> {
+  /** Chunks one read of the collector returns (READ_CHUNKS in src/watch.ts). */
+  const PAGE = 40;
+  /** Chunks from a to b (b excluded; Infinity: to the end), following the collector's `next`. */
+  async function loadRange(rec: string, a: number, b: number): Promise<{ s: number; ev: any[][] }[]> {
     const out: { s: number; ev: any[][] }[] = [];
-    let next: number | null = from;
-    for (let i = 0; next !== null && i < 60; i++) {
+    let next: number | null = a;
+    for (let i = 0; next !== null && next < b && i < 60; i++) {
       const j: any = await getJSON(API + "/" + rec + "?from=" + next);
       if (!j) break;
-      for (const c of j.chunks || []) out.push(c);
+      for (const c of j.chunks || []) if (c.s < b) out.push(c);
       next = j.next;
     }
     return out;
+  }
+  /**
+   * A recording's chunks from `from`. With its count known (the recording's row, or a live chunk's number), the pages
+   * are asked for four at a time instead of one after another; `onPage` gets them in order as they come, so the player
+   * starts on the first page and Live Watch shows a screen without waiting for the rest.
+   */
+  async function loadChunks(rec: string, from: number, total = 0, onPage?: (c: { s: number; ev: any[][] }[]) => void): Promise<{ s: number; ev: any[][] }[]> {
+    const ranges: [number, number][] = [];
+    for (let a = from; a < total; a += PAGE) ranges.push([a, a + PAGE]);
+    // the last one open: chunks may have come since the count
+    if (ranges.length) ranges[ranges.length - 1]![1] = Infinity;
+    else ranges.push([from, Infinity]);
+    const done: ({ s: number; ev: any[][] }[] | undefined)[] = new Array(ranges.length);
+    let given = 0;
+    let k = 0;
+    const flush = (): void => {
+      while (given < ranges.length && done[given]) {
+        const c = done[given++]!;
+        if (onPage && c.length) {
+          try {
+            onPage(c);
+          } catch (e) {
+            /* the caller's */
+          }
+        }
+      }
+    };
+    const worker = async (): Promise<void> => {
+      while (k < ranges.length) {
+        const i = k++;
+        done[i] = await loadRange(rec, ranges[i]![0], ranges[i]![1]);
+        flush();
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    const out: { s: number; ev: any[][] }[] = [];
+    for (const c of done) if (c) for (const x of c) out.push(x);
+    return out.sort((a, b) => a.s - b.s);
   }
 
   // ------------------------------------------------------------------ sample screens (the sample dashboard, Free's lock)
@@ -1134,13 +1175,13 @@ function watchClient(): void {
    * arrive meanwhile wait and play after it, in order (a live chunk played first would move the screen past the copy
    * and leave it blank: seen on genclass.dev, 2026-11-30). A screen with no copy yet reads from the first chunk.
    */
-  function catchUp(rec: string, meta: any): Promise<void> {
+  function catchUp(rec: string, meta: any, upTo = 0): Promise<void> {
     const t = tiles.get(rec) || makeTile(rec, (meta && meta.device) || "desktop", placeOf(meta), (meta && meta.entry) || "/");
     if (t.catching) return t.catching;
     t.pending = t.pending || [];
     t.catching = (async () => {
       const fresh = t.el.classList.contains("nosnap");
-      const chunks = await loadChunks(rec, fresh ? 0 : t.seq + 1);
+      const chunks = await loadChunks(rec, fresh ? 0 : t.seq + 1, Math.max(upTo, (meta && meta.chunks) || 0));
       // every stylesheet the recording sent, for the copy and the pages after it that name one by key
       t.screen.mirror.learn(chunks.flatMap((c) => c.ev));
       let from = -1;
@@ -1184,7 +1225,7 @@ function watchClient(): void {
     // joined late, a gap, or no copy of the page yet: read what came before from the store, then follow
     if (!hasCopy && (t.el.classList.contains("nosnap") || (m.s > t.seq + 1 && t.seq >= 0))) {
       (t.pending = t.pending || []).push(m);
-      void catchUp(m.r, null);
+      void catchUp(m.r, null, m.s);
       return;
     }
     t.seq = m.s;
@@ -1620,7 +1661,7 @@ function watchClient(): void {
   // the player
   const player = $("rc-player");
   const stage = $("rc-stage");
-  let pl: { ev: any[][]; dur: number; cur: number; idx: number; playing: boolean; screen: Screen; speed: number; skip: boolean; last: number } | null = null;
+  let pl: { ev: any[][]; dur: number; cur: number; idx: number; playing: boolean; screen: Screen; speed: number; skip: boolean; last: number; loading: boolean } | null = null;
   function sampleEvents(i: number): any[][] {
     const s = sampleSession(i + 2, i % 3 === 1);
     const ev: any[][] = [["S", 0, s.meta, s.recs, [0, 0]]];
@@ -1631,8 +1672,11 @@ function watchClient(): void {
   }
   // the recording open in the player (null for a sample), for Delete
   let openRec: string | null = null;
+  /** Which opening of the player is current: a page that arrives for an earlier one is dropped. */
+  let opened = 0;
   async function openPlayer(r: any, sample: number | null): Promise<void> {
     closePlayer();
+    const mine = ++opened;
     player.classList.add("on");
     openRec = sample === null ? r.rec : null;
     const del = $("rc-del");
@@ -1651,15 +1695,45 @@ function watchClient(): void {
     holder.style.position = "relative";
     holder.appendChild(dev);
     stage.appendChild(holder);
-    let ev: any[][] = [];
-    if (sample !== null) ev = sampleEvents(sample);
-    else for (const c of await loadChunks(r.rec, 0)) for (const e of c.ev) ev.push(e);
-    // every stylesheet the recording sent, so a jump to a later page still has the ones it names by key
-    screen.mirror.learn(ev);
-    if (!player.classList.contains("on")) return;
+    $("rc-time").textContent = "Loading\u2026";
+    // plays from the first page of chunks; the rest come in while it plays (a long visit no longer waits for all)
+    const start = (ev: any[][], loading: boolean): void => {
+      // every stylesheet the recording sent, so a jump to a later page still has the ones it names by key
+      screen.mirror.learn(ev);
+      if (mine !== opened || !player.classList.contains("on") || pl) return;
+      begin(ev, loading);
+    };
+    if (sample !== null) {
+      start(sampleEvents(sample), false);
+      return;
+    }
+    let first = true;
+    void loadChunks(r.rec, 0, r.chunks || 0, (got) => {
+      const ev: any[][] = [];
+      for (const c of got) for (const e of c.ev) ev.push(e);
+      if (first) {
+        first = false;
+        start(ev, true);
+        return;
+      }
+      // a later page: on the end of the timeline, if this recording is still the one open
+      if (mine !== opened || !pl || pl.screen !== screen) return;
+      screen.mirror.learn(ev);
+      for (const e of ev) pl.ev.push(e);
+      pl.dur = pl.ev.length ? pl.ev[pl.ev.length - 1]![1] : 0;
+      marks();
+      ui();
+    }).then(() => {
+      if (first) start([], false);
+      else if (mine === opened && pl && pl.screen === screen) {
+        pl.loading = false;
+        ui();
+      }
+    });
+    function begin(ev: any[][], loading: boolean): void {
     const dur = ev.length ? ev[ev.length - 1]![1] : 0;
     const sp = document.querySelector('#rc-speed [aria-pressed="true"]') as any;
-    pl = { ev, dur, cur: 0, idx: 0, playing: true, screen, speed: Number(sp && sp.getAttribute("data-sp")) || 2, skip: $("rc-idle").getAttribute("aria-pressed") === "true", last: performance.now() };
+    pl = { ev, dur, cur: 0, idx: 0, playing: true, screen, speed: Number(sp && sp.getAttribute("data-sp")) || 2, skip: $("rc-idle").getAttribute("aria-pressed") === "true", last: performance.now(), loading };
     const fitP = (): void => {
       const sw = stage.clientWidth - 48, sh = stage.clientHeight - 48;
       const s = Math.min(sw / screen.w, sh / screen.h, 1.2);
@@ -1672,6 +1746,7 @@ function watchClient(): void {
     fitP();
     playBtn(true);
     requestAnimationFrame(tickPlayer);
+    }
   }
   function marks(): void {
     const box = $("rc-mks");
@@ -1704,7 +1779,7 @@ function watchClient(): void {
     const k = pl.dur ? pl.cur / pl.dur : 0;
     $("rc-done").style.width = k * 100 + "%";
     $("rc-knob").style.left = k * 100 + "%";
-    $("rc-time").textContent = fmt(pl.cur) + " / " + fmt(pl.dur);
+    $("rc-time").textContent = fmt(pl.cur) + " / " + fmt(pl.dur) + (pl.loading ? " +" : "");
   }
   function tickPlayer(now: number): void {
     if (!pl || !player.classList.contains("on")) return;
@@ -1719,9 +1794,13 @@ function watchClient(): void {
         skipping = true;
       }
       $("rc-skip").classList.toggle("on", skipping);
-      while (pl.idx < pl.ev.length && pl.ev[pl.idx]![1] <= next) pl.screen.apply(pl.ev[pl.idx++]!, false);
+      // at most 400 events a frame, so a burst (a long idle skipped at 8x) never freezes the page
+      let n = 0;
+      while (pl.idx < pl.ev.length && pl.ev[pl.idx]![1] <= next && n++ < 400) pl.screen.apply(pl.ev[pl.idx++]!, false);
+      if (n > 400 && pl.idx < pl.ev.length) next = pl.ev[pl.idx]![1];
       pl.cur = Math.min(next, pl.dur);
-      if (pl.cur >= pl.dur) {
+      // the end of what has come so far: waits for the next page instead of stopping
+      if (pl.cur >= pl.dur && !pl.loading) {
         pl.playing = false;
         playBtn(false);
       }
@@ -1730,6 +1809,7 @@ function watchClient(): void {
     requestAnimationFrame(tickPlayer);
   }
   function closePlayer(): void {
+    opened++;
     player.classList.remove("on");
     stage.querySelectorAll(".lw-tile").forEach((n: any) => n.remove());
     pl = null;

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { chunkKey, cityOf, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
+import { chunkKey, cityOf, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -246,6 +246,53 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
   });
 });
 
+describe("Live Watch: a recording is read from the store in parallel, in order (the owner, 2026-11-30: recordings lagged)", () => {
+  it("the gets of one read overlap (at most READ_PARALLEL at once, fewer when the stored bytes pass READ_BATCH_BYTES), and the chunks come back in order", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    for (let s = 0; s < 40; s++) await chunk(e, app.token, { s, events: [["P", s * 10, s, s]] });
+    // R2 answers each get after a while (here 20 ms); its list says each object's stored size
+    let inFlight = 0;
+    let most = 0;
+    const get0 = b.get!.bind(b);
+    const list0 = b.list.bind(b);
+    let big = "";
+    b.get = async (key: string) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 20));
+      inFlight--;
+      return get0(key);
+    };
+    b.list = async (o: any) => {
+      const l = await list0(o);
+      return { ...l, objects: l.objects.map((x: any) => ({ ...x, size: big && x.key.endsWith(big) ? READ_BATCH_BYTES : 100 })) };
+    };
+    const t0 = Date.now();
+    const one = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).json()) as any;
+    const took = Date.now() - t0;
+    expect(one.chunks.map((c: any) => c.s)).toEqual([...Array(40).keys()]);
+    expect(one.chunks[7].ev).toEqual([["P", 70, 7, 7]]);
+    expect(most).toBe(READ_PARALLEL);
+    // one after another this was 40 x 20 ms
+    expect(took).toBeLessThan(40 * 20);
+    // a chunk stored at READ_BATCH_BYTES (a page copy) is read in a batch of its own
+    big = "000005.json.gz";
+    most = 0;
+    const order: number[] = [];
+    const get1 = b.get;
+    b.get = async (key: string) => {
+      order.push(Number(key.slice(-14, -8)));
+      return get1(key);
+    };
+    const two = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).json()) as any;
+    expect(two.chunks.map((c: any) => c.s)).toEqual([...Array(40).keys()]);
+    // the batches: 0-4, then 5 alone, then the rest twelve at a time
+    expect(order.slice(0, 6)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(most).toBe(READ_PARALLEL);
+  });
+});
+
 describe("Live Watch: retention, the room, the frame (LIVE-WATCH.md section 6)", () => {
   it("recordings past their days go, chunks and rows", async () => {
     const { env: e, r2: b } = env();
@@ -388,6 +435,54 @@ describe("Live Watch: the player rebuilds a page with its own styles and images 
     expect(fd.querySelectorAll("img")[0]!.getAttribute("src")).toBe("https://shop.example/img/b.png");
     expect(fd.body.getAttribute("style")).toBe("background:url(https://shop.example/bg2.png)");
     expect(fd.querySelector("link")!.getAttribute("href")).toBe("https://shop.example/_next/static/chunks/a.css");
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
+describe("Recordings: the player starts on the first page of a long visit (the owner, 2026-11-30: recordings lagged)", () => {
+  it("85 chunks: the three pages are asked for at once, it plays as soon as the first comes, and the timeline grows as the rest do", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#recordings", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    const rec = "00000000000000dd";
+    const meta = { url: "https://shop.example/", w: 1280, h: 800, route: "/", dev: "desktop", load: 1 };
+    const nodes = [[1, 0, 1, "html", {}], [2, 1, 1, "head", {}], [3, 1, 1, "body", {}], [4, 3, 1, "p", { id: "hello" }], [5, 4, 3, "Hello"]];
+    // chunk s holds one pointer move at s seconds; the first also the copy of the page
+    const chunkOf = (s: number) => ({ s, ev: s === 0 ? [["S", 0, meta, nodes, [0, 0]], ["P", 0, 1, 1]] : [["P", s * 1000, s, s]] });
+    const page = (a: number, b: number) => ({ chunks: Array.from({ length: b - a }, (_, i) => chunkOf(a + i)), next: b < 85 ? b : null });
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Toronto", entry: "/", dur_ms: 84000, pages: 1, clicks: 0, flags: 0, chunks: 85, ended: 1 }], live: [], runtime: "0.3.0-beta.9" };
+    const asked: string[] = [];
+    let release: () => void = () => undefined;
+    const later = new Promise<void>((r) => (release = r));
+    const fetchStub = async (u: string) => {
+      const m = String(u).match(/\/watch\/[0-9a-f]{16}\?from=(\d+)/);
+      if (!m) return new win.Response(JSON.stringify(answer), { status: 200 });
+      const from = Number(m[1]);
+      asked.push(String(from));
+      // the first page at once; the others when the test says
+      if (from > 0) await later;
+      return new win.Response(JSON.stringify(page(from, Math.min(85, from + 40))), { status: 200 });
+    };
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+    await new Promise((r) => setTimeout(r, 60));
+    (doc.querySelector("#rc-body tr.rc-r") as any).click();
+    await new Promise((r) => setTimeout(r, 20));
+    const frame = doc.querySelector("#rc-stage iframe") as any;
+    const blank = win.document.implementation.createHTMLDocument("");
+    Object.defineProperty(frame, "contentDocument", { value: blank, configurable: true });
+    frame.dispatchEvent(new win.Event("load"));
+    for (let i = 0; i < 50 && !blank.getElementById("hello"); i++) await new Promise((r) => setTimeout(r, 10));
+    // all three pages were asked for at once, and it plays the first while the others are still on their way
+    expect(asked.sort()).toEqual(["0", "40", "80"]);
+    expect(blank.getElementById("hello")!.textContent).toBe("Hello");
+    const time = () => doc.getElementById("rc-time")!.textContent!;
+    expect(time()).toMatch(/ \/ 0:39 \+$/);
+    release();
+    for (let i = 0; i < 50 && time().endsWith("+"); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(time()).toMatch(/ \/ 1:24$/);
     await win.happyDOM.abort();
     win.close();
   });
