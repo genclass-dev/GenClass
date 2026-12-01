@@ -70,6 +70,16 @@ export function sheetKey(href: string, css: string): string {
 }
 /** Buffered events that send a chunk before the timer. */
 export const MAX_EVENTS = 400;
+/**
+ * A fresh copy of the page now and then, marked `again: 1` in its meta: once COPY_AFTER chunks have gone since the
+ * last copy and COPY_EVERY_MS has passed, while the page is in sight and the recording has room (COPY_ROOM of
+ * MAX_BYTES, so copies never end a recording early). Live Watch joining a visit reads its last chunks and starts from
+ * the latest copy among them; a visitor long on one page had none there and was replayed from the start (2026-12-01).
+ * Node ids stay the same, so the dashboard skips such a copy while playing forward and uses it to seek and to join.
+ */
+export const COPY_AFTER = 24;
+export const COPY_EVERY_MS = 4 * 60_000;
+export const COPY_ROOM = 0.75;
 /** A pagehide chunk goes by sendBeacon, which refuses more than 64 KiB. */
 export const BEACON_MAX = 60_000;
 export const STORE_KEY = "genclass.watch.";
@@ -315,6 +325,10 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   let fails = 0;
   let bytes = 0;
   let snapping = false;
+  /** The last copy of the page: the chunk it went in, when, and about how many bytes it took (see COPY_AFTER). */
+  let copySeq = 0;
+  let copiedAt = 0;
+  let copyBytes = 0;
   /** pagehide came: the page is going (until a pageshow from the back/forward cache). */
   let leaving = false;
   let pendingRecords: MutationRecord[] = [];
@@ -628,6 +642,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       if (r.rec === false) return finish("plan");
       live = r.live === true;
       if (bytes > MAX_BYTES || at() > MAX_RECORDING_MS) return finish("limit");
+      if (!snapping && !leaving && !doc.hidden && st.s - copySeq >= COPY_AFTER && clock.now() - copiedAt >= COPY_EVERY_MS && bytes + copyBytes < MAX_BYTES * COPY_ROOM) snapshot(true);
     }
     if (again || buf.length) {
       again = false;
@@ -637,7 +652,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
 
   // ------------------------------------------------------------------ copying the page
   /** A copy of the page in idle slices, then the changes the observer saw meanwhile. */
-  const snapshot = (): void => {
+  const snapshot = (fresh = false): void => {
     if (stopped || snapping) return;
     const root = doc.documentElement;
     if (!root) return;
@@ -658,6 +673,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       dev: device,
       dpr: g.devicePixelRatio ?? 1,
       load: st?.n ?? 1,
+      // a fresh copy of the same page (COPY_AFTER), not a page load
+      ...(fresh ? { again: 1 } : {}),
     };
     const step = (): void => {
       if (stopped) return;
@@ -677,6 +694,9 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
         if (descend(r, n)) for (let c = n.lastChild; c; c = c.previousSibling) stack.push([c, r[0]]);
       }
       snapping = false;
+      copySeq = st?.s ?? 0;
+      copiedAt = clock.now();
+      copyBytes = out.length * 64;
       push(["S", at(), meta, out, [Math.round(g.scrollX ?? 0), Math.round(g.scrollY ?? 0)]]);
       const queued = pendingRecords;
       pendingRecords = [];

@@ -495,6 +495,42 @@ describe("Recordings: the player starts on the first page of a long visit (the o
   });
 });
 
+describe("Recordings: a fresh copy of the same page is not a page (2026-12-01)", () => {
+  it("playing forward it is not rebuilt (no flash), and the timeline marks only real page loads", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#recordings", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    const rec = "00000000000000ff";
+    const meta = { url: "https://shop.example/", w: 1280, h: 800, route: "/", dev: "desktop", load: 1 };
+    const page = (text: string) => [[1, 0, 1, "html", {}], [2, 1, 1, "head", {}], [3, 1, 1, "body", {}], [4, 3, 1, "p", { id: "x" }], [5, 4, 3, text]];
+    // the fresh copy says "C" only so the test can tell whether it was used (a real one matches the screen)
+    const ev = [["S", 0, meta, page("A"), [0, 0]], ["M", 300, [["t", 5, "B"]]], ["S", 600, { ...meta, again: 1 }, page("C"), [0, 0]], ["P", 900, 3, 3]];
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Toronto", entry: "/", dur_ms: 900, pages: 1, clicks: 0, flags: 0, chunks: 1, ended: 1 }], live: [], runtime: "0.3.0-beta.10" };
+    const fetchStub = async (u: string) => new win.Response(JSON.stringify(String(u).includes(`/watch/${rec}`) ? { chunks: [{ s: 0, ev }], next: null } : answer), { status: 200 });
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+    await new Promise((r) => setTimeout(r, 60));
+    (doc.querySelector("#rc-body tr.rc-r") as any).click();
+    await new Promise((r) => setTimeout(r, 20));
+    const frame = doc.querySelector("#rc-stage iframe") as any;
+    const blank = win.document.implementation.createHTMLDocument("");
+    Object.defineProperty(frame, "contentDocument", { value: blank, configurable: true });
+    frame.dispatchEvent(new win.Event("load"));
+    for (let i = 0; i < 50 && !blank.getElementById("x"); i++) await new Promise((r) => setTimeout(r, 10));
+    const p = blank.getElementById("x")!;
+    // played to the end at 2x: the change to "B" shows, the fresh copy was not rebuilt over it (the same element)
+    for (let i = 0; i < 80 && !doc.getElementById("rc-time")!.textContent!.startsWith("0:00 / 0:00") && blank.getElementById("x")!.textContent !== "B"; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(blank.getElementById("x")).toBe(p);
+    expect(p.textContent).toBe("B");
+    // one page load on the timeline, not two
+    expect(doc.querySelectorAll("#rc-mks .mk.s").length).toBe(1);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
 describe("Live Watch: a screen joined late keeps its copy of the page (2026-11-30)", () => {
   it("a live chunk that arrives while the store is read waits, then plays after the copy; the screen is never blank", async () => {
     const { Window } = await import("happy-dom");
@@ -595,7 +631,16 @@ describe("Live Watch: joining a long visit reads its first page and its end, not
     win.close();
   });
 
-  it("no copy in the last 30 chunks (one long page): the first page shows at once, the rest plays forward as it comes, nothing is read twice", async () => {
+  it("only the first copy (an older runtime on one long page): it reads back to the start, each chunk once, and plays it all", async () => {
+    const { win, blank, asked, tile } = await join(-1);
+    expect(blank.getElementById("first")).not.toBeNull();
+    expect(tile.seq).toBe(119);
+    expect(asked.sort((a, b) => a - b)).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]);
+    await win.happyDOM.abort();
+    win.close();
+  });
+
+  it("the latest copy before the tail (chunk 50): the first page shows at once, it looks back 60 chunks from the tail, never reads 10-29", async () => {
     let release: () => void = () => undefined;
     const hold = new Promise<void>((r) => (release = r));
     const { win, blank, asked, tile } = await join(50, hold);
@@ -606,7 +651,7 @@ describe("Live Watch: joining a long visit reads its first page and its end, not
     for (let i = 0; i < 80 && tile.seq < 119; i++) await new Promise((r) => setTimeout(r, 10));
     expect(blank.getElementById("now")).not.toBeNull();
     expect(tile.seq).toBe(119);
-    expect(asked.sort((a, b) => a - b)).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]);
+    expect(asked.sort((a, b) => a - b)).toEqual([0, 30, 40, 50, 60, 70, 80, 90, 100, 110]);
     await win.happyDOM.abort();
     win.close();
   });

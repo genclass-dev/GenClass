@@ -71,7 +71,7 @@ first item is its type and second its time in ms since the recording started:
 
 | type | rest | what |
 |---|---|---|
-| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }` |
+| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, and `again: 1` on a fresh copy of the same page |
 | `M` | `ops` | changes, in order: `["-", id]`, `["+", parent, before, nodes]`, `["a", id, name, value or null]`, `["t", id, text]` |
 | `P` | `x, y` | pointer |
 | `C` | `x, y, id` | click (the recorded element under it) |
@@ -92,6 +92,14 @@ Node ids live in a WeakMap in the recorder; the page is never written to.
 The copy runs in idle slices of 8 ms (as the visual checks do), so it never makes a long task of its own; changes the
 observer reports meanwhile are applied after it, from the page as it is then. A batch of changes over 3,000 nodes
 starts a new sliced copy instead of serialising in the observer callback. A page over 25,000 nodes is not recorded.
+
+A fresh copy of the same page (`again: 1` in its meta, the same node ids, the same `load`) is made once 24 chunks have
+gone since the last copy and 4 minutes have passed (`COPY_AFTER`, `COPY_EVERY_MS`), while the tab is in sight and the
+recording is under three quarters of its 8 MB (`COPY_ROOM`), so copies never end a recording early. A visitor long on
+one page then has a copy near the end of the recording: Live Watch joining the visit starts there instead of replaying
+it from the start (2026-12-01). The dashboard never shows such a copy as a page: no "Opened" line, no page mark on the
+timeline, and while playing forward it is not rebuilt (the screen already is that page); seeking and joining start
+from it.
 
 Chunks go every 10 s, every second while someone watches (the collector's reply says `live: true`), at 400 events, and
 when the tab is hidden or the page goes (by `sendBeacon`, plain JSON, at most 60 KB; browsers fire `pagehide` before
@@ -155,7 +163,12 @@ monthly count bound how many.
   visitor comes or goes, a page changes a screen's size, or the window, full screen or filter changes. Below 64 px of
   screen height the rows scroll instead, and screens scrolled out of sight stop drawing; small screens leave out the
   address bar, narrow ones say only "Phone". Rage clicks, errors and findings give a screen a thin red outline and a
-  word in its caption for 20 s; Problems shows only those. Click a screen (or Tab to it and press Enter) to follow it:
+  word in its caption for 20 s; Problems shows only those. A visitor already on the site when the view opens is read
+  from the store: a short visit whole; a long one by its first ten chunks (where stylesheets are first sent) and its
+  last 30, side by side, starting from the latest copy of the page among them, or looking back 60 chunks at a time
+  for it; the screen shows as soon as one copy has come and plays forward as the rest does. The store is read ten
+  chunks a request, six requests at once (a Worker keeps at most six storage connections open), and each request
+  reads its chunks in parallel. Click a screen (or Tab to it and press Enter) to follow it:
   it is shown alone, as large as fits beside a panel that lists the visit and what they do ("Clicked 'Add to cart'",
   from the rebuilt page's own button text), with "2 of 9" and buttons for the previous and next visitor. Esc or
   Everyone goes back, and the arrow keys go to the previous or next visitor, wherever the focus is on the page (not

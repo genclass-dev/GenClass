@@ -619,10 +619,15 @@ function watchClient(): void {
     /** One event; `quick` while catching up (no rings). Returns what the feed can say about it, or null. */
     apply(e: any[], quick: boolean): string | null {
       switch (e[0]) {
-        case "S":
+        case "S": {
+          // a fresh copy of the same page (the recorder's COPY_AFTER, node ids unchanged): playing forward, the screen
+          // already is that page, so it is not rebuilt (no flash); seeking and joining start from it. Never "Opened".
+          const again = !!(e[2] && e[2].again);
+          if (again && !quick && this.mirror.nodes.size) return null;
           this.size(e[2] && e[2].w, e[2] && e[2].h);
           this.mirror.snapshot(e[2], e[3] || [], e[4] || [0, 0]);
-          return "Opened " + ((e[2] && e[2].route) || "a page");
+          return again ? null : "Opened " + ((e[2] && e[2].route) || "a page");
+        }
         case "M":
           this.mirror.mutate(e[2] || []);
           return null;
@@ -673,8 +678,9 @@ function watchClient(): void {
    */
   const PAGE = 10;
   const AT_ONCE = 6;
-  /** Live Watch joining a long visit reads its last this many chunks first (see catchUp). */
+  /** Live Watch joining a long visit reads its last this many chunks first, then looks back BACK at a time (catchUp). */
   const TAIL = 30;
+  const BACK = 60;
   /** Chunks from a to b (b excluded; Infinity: to the end), following the collector's `next`. */
   async function loadRange(rec: string, a: number, b: number): Promise<{ s: number; ev: any[][] }[]> {
     const out: { s: number; ev: any[][] }[] = [];
@@ -1219,10 +1225,18 @@ function watchClient(): void {
           learn(head);
           show(tail);
         } else {
-          // one long page: its start now, then the middle as it comes, then the tail already read
+          // no copy in the tail: the visit's start on the screen now, then back from the tail BACK chunks at a time
+          // for the latest copy (the recorder makes a fresh one every few minutes); from there forward, or from the
+          // start when it is the only one (an older runtime on one long page)
           show(head);
-          await loadChunks(rec, PAGE, total - TAIL, show, total - TAIL);
-          show(tail);
+          const back: { s: number; ev: any[][] }[][] = [];
+          for (let b = total - TAIL; b > PAGE; b -= BACK) {
+            const a = Math.max(PAGE, b - BACK);
+            const cs = await loadChunks(rec, a, b, undefined, b);
+            back.unshift(cs);
+            if (cs.some((c) => c.ev.some((e) => e[0] === "S"))) break;
+          }
+          show(back.flat().concat(tail));
         }
       } else await loadChunks(rec, fresh ? 0 : t.seq + 1, total, show);
       // the visit's clicks: those read, or the row's when the middle was not read
@@ -1784,7 +1798,7 @@ function watchClient(): void {
     box.textContent = "";
     if (!pl || !pl.dur) return;
     for (const e of pl.ev) {
-      const cls = e[0] === "C" ? "c" : e[0] === "S" ? "s" : e[0] === "F" ? "f" : "";
+      const cls = e[0] === "C" ? "c" : e[0] === "S" ? (e[2] && e[2].again ? "" : "s") : e[0] === "F" ? "f" : "";
       if (!cls) continue;
       const m = mk("div", "mk " + cls);
       m.style.left = (e[1] / pl.dur) * 100 + "%";

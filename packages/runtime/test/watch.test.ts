@@ -9,7 +9,7 @@ import { createRuntime } from "../src/index.js";
 import type { RuntimeImpl } from "../src/runtime.js";
 import { fromPairs } from "../src/cdn/config.js";
 import { watchRegistry } from "../src/watch/start.js";
-import { deviceOf, dots, isAutomation, MAX_SHEET, sheetKey, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
+import { COPY_AFTER, COPY_EVERY_MS, deviceOf, dots, isAutomation, MAX_SHEET, sheetKey, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
 import type { TelemetryTransport } from "../src/types.js";
 import { FakeClock, ScriptedDecider } from "./helpers.js";
 
@@ -270,6 +270,74 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     const a = await wrun();
     await started(a);
     expect(JSON.stringify(snap(a.sent)[3])).not.toContain("overlay");
+  });
+});
+
+describe("Live Watch: a fresh copy of the page now and then (LIVE-WATCH.md section 3, 2026-12-01)", () => {
+  /** n chunks, one every FLUSH_MS, each with a text change (a page that keeps changing, like a rotating placeholder). */
+  async function chunks(a: { clock: FakeClock; sent: Sent[] }, n: number) {
+    const el = document.getElementById("tick")!;
+    for (let i = 0; i < n; i++) {
+      const before = a.sent.length;
+      el.firstChild!.nodeValue = "t" + i + "-" + a.sent.length;
+      for (let k = 0; k < 40 && a.sent.length === before; k++) {
+        await settle();
+        await a.clock.advance(1_000);
+      }
+    }
+  }
+  const copies = (sent: Sent[]) => all(sent).filter((e) => e[0] === "S") as [string, number, Record<string, unknown>, unknown[][], number[]][];
+
+  it("not before COPY_AFTER chunks: then an S marked again, of the same page, with the same node ids", async () => {
+    document.body.innerHTML = `<h1 id="t">Radar</h1><span id="tick">t</span>`;
+    const a = await wrun();
+    await started(a);
+    expect(copies(a.sent)).toHaveLength(1);
+    expect(copies(a.sent)[0]![2].again).toBeUndefined();
+    // long enough, too few chunks
+    await a.clock.advance(COPY_EVERY_MS);
+    await chunks(a, COPY_AFTER - 4);
+    expect(copies(a.sent)).toHaveLength(1);
+    // enough chunks
+    await chunks(a, 6);
+    for (let i = 0; i < 40 && copies(a.sent).length < 2; i++) {
+      await settle();
+      await a.clock.advance(1_000);
+    }
+    const [first, again] = copies(a.sent);
+    expect(again![2].again).toBe(1);
+    expect(again![2].load).toBe(first![2].load);
+    expect(byTag(again![3], "h1")[0]![0]).toBe(byTag(first![3], "h1")[0]![0]);
+  });
+
+  it("not before COPY_EVERY_MS: someone watching (a chunk a second) gets one after the time, not every COPY_AFTER chunks", async () => {
+    document.body.innerHTML = `<span id="tick">t</span>`;
+    const a = await wrun({ reply: { ok: true, rec: true, live: true } });
+    await started(a);
+    await chunks(a, COPY_AFTER * 2);
+    expect(copies(a.sent)).toHaveLength(1);
+    await a.clock.advance(COPY_EVERY_MS);
+    await chunks(a, 2);
+    for (let i = 0; i < 40 && copies(a.sent).length < 2; i++) {
+      await settle();
+      await a.clock.advance(1_000);
+    }
+    expect(copies(a.sent)).toHaveLength(2);
+    expect(copies(a.sent)[1]![2].again).toBe(1);
+  });
+
+  it("not while the page is hidden", async () => {
+    document.body.innerHTML = `<span id="tick">t</span>`;
+    const a = await wrun();
+    await started(a);
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    try {
+      await a.clock.advance(COPY_EVERY_MS);
+      await chunks(a, COPY_AFTER + 4);
+      expect(copies(a.sent).filter((e) => e[2].again)).toHaveLength(0);
+    } finally {
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    }
   });
 });
 

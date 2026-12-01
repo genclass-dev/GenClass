@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0-beta.10 (2026-12-01)
+
+- **Live Watch joins a long visit at once.** The recorder makes a fresh copy of the same page (marked `again: 1`, the
+  same node ids) once 24 chunks have gone since the last copy and 4 minutes have passed, while the tab is in sight
+  and the recording is under three quarters of its 8 MB, so copies never end a recording early. A visitor long on one
+  page then has a copy near the end of the recording, where the dashboard starts when someone opens Live Watch; before,
+  their screen was replayed from the start. The dashboard never shows such a copy as a page, and does not rebuild the
+  screen for it while playing forward. `COPY_AFTER`, `COPY_EVERY_MS` and `COPY_ROOM` in `src/watch/index.ts`.
+
 ## 0.3.0-beta.9 (2026-11-30)
 
 - **Live Watch plays every app's own styles.** A linked stylesheet the page can read (its own, or another site's that
