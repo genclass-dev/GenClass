@@ -46,10 +46,14 @@
 //   counters, recent rows and stored batches are kept RETENTION_DAYS (90) for every project, and longer for the apps
 //   of accounts on a plan with more history or a grant (and for GRACE_DAYS after a paid plan ends, so a lapsed card
 //   does not cost a year of data at once).
+// - An offer link (2026-12-01, the owner) is the plan page with ?offer=<code>: plans.json `offers` lists each by the
+//   SHA-256 of its code (the code itself is never in this repository), with the plan it is for and the days free its
+//   first Checkout starts with instead of the plan's trial_days (offerFor). It changes the length only: the account
+//   still needs a trial (one per account, src/billing.ts trialFor), and the card is still taken up front.
 
 import PLANS_JSON from "../../billing/plans.json";
 import type { Env } from "./collector.js";
-import { retention, RETENTION_DAYS, type D1Like, type Range } from "./dashboard.js";
+import { retention, RETENTION_DAYS, sha256Hex, type D1Like, type Range } from "./dashboard.js";
 import { exportSweep, type BucketOps } from "./export.js";
 
 const DAY = 86_400_000;
@@ -122,6 +126,17 @@ export interface PlansFile {
   retired_plans?: string[];
   footer: string;
   plans: Plan[];
+  /** Offer links (offerFor), by the lowercase SHA-256 hex of the link's code. */
+  offers?: Record<string, Offer>;
+}
+
+/** An offer link's terms (plans.json offers): a plan's trial of `trial_days` days (1 to 90), until `until` (null: no end). */
+export interface Offer {
+  plan: PlanId;
+  trial_days: number;
+  until?: string | null;
+  /** What the offer is and who asked for it; never shown. */
+  note?: string;
 }
 
 export const PLANS_FILE = PLANS_JSON as unknown as PlansFile;
@@ -326,6 +341,21 @@ const FORMER_PARAMS: Readonly<Record<string, PlanId>> = { pro: "team", business:
 /** The plan sold under a link's `plan` (its planParam, its id, or a name it had before), or null. */
 export const planFromParam = (v: string | null): Plan | null =>
   v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? PAID_PLANS.find((p) => p.id === FORMER_PARAMS[v.toLowerCase()]) ?? null) : null;
+
+/** What an offer link's code may look like (a URL-safe word); anything else is no offer. */
+const OFFER_CODE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+/**
+ * The offer a link's code (?offer=, or a checkout's `offer`) gives `plan` at `now`, or null: an unknown code, one for
+ * another plan, one past its `until`, or terms out of range all read as no offer, and the plan's own trial applies.
+ */
+export async function offerFor(code: unknown, plan: Plan | null | undefined, now: Date): Promise<Offer | null> {
+  if (!plan || typeof code !== "string" || !OFFER_CODE_RE.test(code) || !PLANS_FILE.offers) return null;
+  const key = await sha256Hex(code);
+  const o = Object.prototype.hasOwnProperty.call(PLANS_FILE.offers, key) ? PLANS_FILE.offers[key] : undefined;
+  if (!o || o.plan !== plan.id || !Number.isInteger(o.trial_days) || o.trial_days < 1 || o.trial_days > 90) return null;
+  if (o.until && !(now.getTime() < Date.parse(o.until))) return null;
+  return o;
+}
 
 /** The most seats one Checkout sells and one account holds on a per_seat plan; a larger team is agreed by email. */
 export const MAX_SEATS = 200;

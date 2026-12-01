@@ -1,6 +1,6 @@
 // Routes for the paid plans. Checked before the account routes (src/auth.ts); null for any other path.
 //
-//   POST /api/billing/checkout {plan: "<id>", seats?, next?}  browser session + Origin; {url} of Stripe Checkout (with
+//   POST /api/billing/checkout {plan: "<id>", seats?, next?, offer?}  browser session + Origin; {url} of Stripe Checkout (with
 //                                                       switch: true when it replaces the plan already paid); `seats`
 //                                                       (1 to 200, default 1) for a plan sold per seat (Team); `next`
 //                                                       (/scan?url=..., scanNext): Stripe and the plan page return there
@@ -18,7 +18,9 @@
 //   POST /api/billing/resume {project_id?}             browser session + Origin; a plan set to end goes on
 //   GET  /api/billing                                  browser session; the plan and the subscription
 //   GET  /account/billing                              the plan page (src/billing-pages.ts); ?next=/scan?url=... goes
-//                                                       back to that report after the checkout (straight away with Pro)
+//                                                       back to that report after the checkout (straight away with Pro);
+//                                                       ?plan=<plan>&offer=<code>: an offer link (src/plans.ts offerFor),
+//                                                       its trial days instead of the plan's, kept through the sign-in
 //   GET  /account/trial                                to the account page (genclass.dev's pricing page linked
 //                                                       here until 2026-10-19), through sign-up when signed out
 //   GET|PUT|PATCH|DELETE /api/account/projects/<id>/integrations[/<kind>]   forwarding destinations (plans with
@@ -70,6 +72,8 @@ import {
   stripeMode,
   type Access,
   type Entitlement,
+  offerFor,
+  type Offer,
   type Plan,
 } from "./plans.js";
 import {
@@ -293,12 +297,15 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       const go = !!picked && url.searchParams.get("start") === "1";
       // ?next=/scan?url=...: started from a page check's "Start 7 days free"; Stripe and this page send the person back
       const next = scanNext(url.searchParams.get("next"));
+      // ?offer=<code> with the plan it is for: an offer link's days free (src/plans.ts offerFor); an unknown code is dropped
+      const offerCode = url.searchParams.get("offer");
+      const offer = await offerFor(offerCode, picked, c.now);
       const a = await webSession(c);
       // the plan picked on the pricing page (and where to go after) survives the sign-in
       // ... with the seats and the billing picked there (a per_seat plan, a plan with a yearly price)
       const seatsAsked = picked?.per_seat === true ? seatsToBuy(picked, Number(url.searchParams.get("seats"))) : null;
       const yearlyAsked = !!picked && intervalOf(picked, url.searchParams.get("interval")) === "yearly";
-      const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${yearlyAsked ? "&interval=yearly" : ""}`;
+      const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${yearlyAsked ? "&interval=yearly" : ""}${offer ? `&offer=${encodeURIComponent(offerCode!)}` : ""}`;
       if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${asked}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
       // already on Pro (its own, a grant, a team's seat): no second checkout, straight back to the report
       if (next && (await proVia(c, a.account)) !== null) return redirect(next);
@@ -322,7 +329,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       // what the account has used of its plan, for the strip at the top: the counters the dashboard and the model keep
       const usage = await billingUsage(c, a.account.id, access, owned.map((x) => ({ token: x.row.token, name: names.get(x.row.token)!, plan: x.access.plan })));
       const trialDays: Record<string, number> = {};
-      for (const p of PAID_PLANS) trialDays[p.id] = await trialFor(c.db, a.account.id, p).catch(() => 0);
+      for (const p of PAID_PLANS) trialDays[p.id] = await trialFor(c.db, a.account.id, p, 0, offer).catch(() => 0);
       // an AppSumo lifetime grant shows its code (src/appsumo.ts, migration 0025)
       const appsumo = access.lifetime
         ? ((await c.db.prepare("SELECT code FROM appsumo_codes WHERE account_id = ? AND refunded IS NULL ORDER BY redeemed").bind(a.account.id).all<{ code: string }>().catch(() => ({ results: [] as { code: string }[] }))).results ?? []).map((r) => r.code)
@@ -342,6 +349,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
           done: url.searchParams.get("done") === "1",
           picked: picked?.id ?? null,
           go,
+          ...(offer ? { offer: offerCode! } : {}),
           // the pricing page's seat picker and Monthly/Yearly toggle (Business, version 8): kept only when they fit the plan
           ...(picked && picked.per_seat === true ? { seats: seatsToBuy(picked, Number(url.searchParams.get("seats"))) } : {}),
           ...(picked ? { interval: intervalOf(picked, url.searchParams.get("interval")) } : {}),
@@ -488,6 +496,8 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
     return fail(400, `the ${plan.name} plan is billed monthly${hasYearly(plan) ? " or yearly" : ""}`);
   }
   const interval = intervalOf(plan, body.interval);
+  // from an offer link (src/plans.ts offerFor): its days free instead of the plan's; anything else is no offer
+  const offer = await offerFor(body.offer, plan, c.now);
   // started from an app's plan page: Stripe returns there; from a page check (next): Stripe and the plan page return to it
   const backTo = typeof body.project_id === "string" && (await ownedProject(c, a.account.id, body.project_id))?.id ? body.project_id : undefined;
   const next = backTo ? null : scanNext(typeof body.next === "string" ? body.next : null);
@@ -532,8 +542,8 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
         return json(200, { url, switch: true });
       }
     }
-    // the first subscription starts with the plan's trial (trialFor), once per account
-    const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0) : 0;
+    // the first subscription starts with the plan's trial (trialFor), or an offer link's, once per account
+    const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0, offer) : 0;
     const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, interval, trialDays, backTo, country: countryOf(c.req), ...(next ? { next } : {}) });
     return json(200, { url, trial_days: trialDays || null });
   } catch (e) {
@@ -778,12 +788,14 @@ export async function billingUsage(c: C, accountId: string, access: Access, apps
 }
 
 /**
- * The days free a purchase of `plan` starts with: the plan's trial_days (Pro: 7) for an account that has never had a
- * subscription, none of its apps and not the account (D1), and none on its Stripe customer (`stripeSubs`, any
- * status, when the caller has asked Stripe); else 0. One trial per account: a cancelled trial does not start another.
+ * The days free a purchase of `plan` starts with: the plan's trial_days (Pro: 7), or `offer`'s days when it is for
+ * this plan (an offer link, src/plans.ts offerFor), for an account that has never had a subscription, none of its apps
+ * and not the account (D1), and none on its Stripe customer (`stripeSubs`, any status, when the caller has asked
+ * Stripe); else 0. One trial per account: a cancelled trial does not start another, with an offer or without.
  */
-export async function trialFor(db: D1Like, accountId: string, plan: Plan, stripeSubs = 0): Promise<number> {
-  const days = Number.isInteger(plan.trial_days) && plan.trial_days! > 0 ? plan.trial_days! : 0;
+export async function trialFor(db: D1Like, accountId: string, plan: Plan, stripeSubs = 0, offer: Offer | null = null): Promise<number> {
+  const own = offer && offer.plan === plan.id ? offer.trial_days : plan.trial_days;
+  const days = Number.isInteger(own) && own! > 0 ? own! : 0;
   if (!days || stripeSubs > 0) return 0;
   const r = await db
     .prepare("SELECT (SELECT COUNT(*) FROM projects WHERE account_id = ? AND subscription_id IS NOT NULL) + (SELECT COUNT(*) FROM accounts WHERE id = ? AND subscription_id IS NOT NULL) AS n")

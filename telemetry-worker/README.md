@@ -826,6 +826,17 @@ A CLI token is refused on all of them. Asking and answering take `AUTH_LIMIT`'s 
   writes them. A subscription in Stripe's `trialing` status (one made by hand in the Stripe dashboard) counts like an
   active one once it has a saved payment method (`src/stripe.ts` `cardOnFile`); a trial from before whose card failed
   the $1 check (`genclass_card_check=failed`) is never applied.
+- **Offer links** (2026-12-01): `https://genclass.dev/account/billing?plan=solo-dev&offer=<code>` gives the plan's
+  first Checkout the offer's days free instead of its `trial_days` (one trial per account still, card up front). The
+  link survives the sign-in, and an unknown, expired or other-plan code is simply the plan's own trial. Each offer is
+  in `billing/plans.json` `offers` under the SHA-256 of its code, so the code itself never lands in this repository:
+
+  ```sh
+  code="month-$(node -e 'process.stdout.write(require("crypto").randomBytes(8).toString("base64url"))')"
+  printf %s "$code" | shasum -a 256   # the key in plans.json offers: { "plan": "team", "trial_days": 14, "until": null }
+  ```
+
+  `until` (an ISO time) ends it; removing the entry ends it at the next deploy. Days are 1 to 90 (`src/plans.ts` offerFor).
 
 ### How a paid plan is sold
 

@@ -81,6 +81,8 @@ export interface BillingView {
   picked: string | null;
   /** With a picked plan: open its checkout at once (?start=1, from the genclass command's plan step). */
   go?: boolean;
+  /** An offer link's code for the picked plan (?offer=, src/plans.ts offerFor): sent with its checkout, kept in the address. */
+  offer?: string | null;
   /** The seats asked for on the pricing page (?seats=), for a per_seat plan's picker; left out: its minimum or the team's size. */
   seats?: number | null;
   /** The billing asked for on the pricing page (?interval=yearly), for a plan with a yearly price; left out: monthly. */
@@ -1044,17 +1046,19 @@ ${
 ${projectsSection(v)}
 ${teamSection(v)}
 </div>
-<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}) })}</script>`;
+<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}), ...(v.offer && v.picked ? { offer: v.offer, offerPlan: v.picked } : {}) })}</script>`;
 
   const script = `
 (function(){
-  gcDropQuery([]);
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  // an offer link keeps its plan and code in the address, so a reload still shows the offer's days
+  gcDropQuery(cfg.offer ? ["plan", "offer"] : []);
   document.querySelectorAll("[data-plan]").forEach(function(b){
     b.addEventListener("click", function(){
       var err = document.getElementById("planerr"); err.textContent = "";
       var body = { plan: b.getAttribute("data-plan") }, seats = document.querySelector('[data-seats="' + body.plan + '"]');
       if (cfg.next) body.next = cfg.next;
+      if (cfg.offer && cfg.offerPlan === body.plan) body.offer = cfg.offer;
       if (seats) {
         var n = Number(seats.value), min = Number(seats.getAttribute("data-min")) || 1;
         if (!(n >= min && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from " + min + " to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
