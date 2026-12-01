@@ -54,6 +54,12 @@ export const READ_BYTES = 6 * 1024 * 1024;
  * stops early at READ_BATCH_BYTES so a few page copies of several MB each are not all unpacked at once.
  */
 export const READ_PARALLEL = 12;
+/**
+ * A Worker keeps at most six storage connections open at once (R2 gets count), so a read of 40 chunks still takes
+ * about seven rounds. The dashboard asks for smaller reads (`n`, its PAGE) several at a time instead: each request
+ * has its own six.
+ */
+export const READ_MIN = 1;
 export const READ_BATCH_BYTES = 2 * 1024 * 1024;
 export const REC_RE = /^[0-9a-f]{16}$/;
 const DEVICES = new Set(["desktop", "mobile", "tablet"]);
@@ -474,13 +480,17 @@ export async function watchList(db: D1Like, token: string, plan: Plan, now: Date
   };
 }
 
-/** Chunks of one recording from `from`, in order: `{ chunks: [{ s, ev }], next }` (next: the chunk to ask for, or null). */
-export async function watchChunks(bucket: BucketLike, db: D1Like, token: string, rec: string, from: number): Promise<Record<string, unknown> | null> {
+/**
+ * Chunks of one recording from `from`, in order: `{ chunks: [{ s, ev }], next }` (next: the chunk to ask for, or null).
+ * At most `limit` chunks (READ_CHUNKS, or fewer when the dashboard asks for small reads to run several at once).
+ */
+export async function watchChunks(bucket: BucketLike, db: D1Like, token: string, rec: string, from: number, limit = READ_CHUNKS): Promise<Record<string, unknown> | null> {
+  const most = Math.max(READ_MIN, Math.min(READ_CHUNKS, Math.floor(limit) || READ_CHUNKS));
   if (!REC_RE.test(rec)) return null;
   const row = await db.prepare("SELECT chunks FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, rec).first<{ chunks: number }>();
   if (!row) return null;
   if (!bucket.list || !bucket.get) return { chunks: [], next: null };
-  const listed = await bucket.list({ prefix: recPrefix(token, rec), startAfter: from > 0 ? chunkKey(token, rec, from - 1) : undefined, limit: READ_CHUNKS + 1 });
+  const listed = await bucket.list({ prefix: recPrefix(token, rec), startAfter: from > 0 ? chunkKey(token, rec, from - 1) : undefined, limit: most + 1 });
   const objects = listed.objects.slice().sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const seqOf = (key: string): number => Number(key.slice(key.lastIndexOf("/") + 1, key.indexOf(".json.gz")));
   const get = bucket.get.bind(bucket);
@@ -497,13 +507,13 @@ export async function watchChunks(bucket: BucketLike, db: D1Like, token: string,
   // in order, a batch at a time (read at once); the limits are checked between chunks as before
   let i = 0;
   while (i < objects.length && next === null) {
-    if (out.length >= READ_CHUNKS || size > READ_BYTES) {
+    if (out.length >= most || size > READ_BYTES) {
       next = seqOf(objects[i]!.key);
       break;
     }
     const batch: string[] = [];
     let stored = 0;
-    while (i < objects.length && batch.length < Math.min(READ_PARALLEL, READ_CHUNKS - out.length) && (batch.length === 0 || stored + (objects[i]!.size ?? 0) <= READ_BATCH_BYTES)) {
+    while (i < objects.length && batch.length < Math.min(READ_PARALLEL, most - out.length) && (batch.length === 0 || stored + (objects[i]!.size ?? 0) <= READ_BATCH_BYTES)) {
       stored += objects[i]!.size ?? 0;
       batch.push(objects[i++]!.key);
     }
@@ -570,7 +580,7 @@ export async function watchApi(
   if (!get) return json(405, { ok: false, error: "method not allowed" });
   if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl }));
   if (!m) return json(404, { ok: false, error: "not found" });
-  const r = await watchChunks(env.BUCKET, db, token, m[1]!, int(url.searchParams.get("from"), MAX_SEQ));
+  const r = await watchChunks(env.BUCKET, db, token, m[1]!, int(url.searchParams.get("from"), MAX_SEQ), url.searchParams.has("n") ? int(url.searchParams.get("n"), READ_CHUNKS) : READ_CHUNKS);
   return r ? json(200, r) : json(404, { ok: false, error: "not found" });
 }
 
