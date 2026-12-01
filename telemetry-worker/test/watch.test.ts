@@ -276,6 +276,13 @@ describe("Live Watch: a recording is read from the store in parallel, in order (
     expect(most).toBe(READ_PARALLEL);
     // one after another this was 40 x 20 ms
     expect(took).toBeLessThan(40 * 20);
+    // a small read (the dashboard's, several at once): n chunks and where the next starts
+    const small = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/${REC(1)}?from=10&n=10`, { cookie })).json()) as any;
+    expect(small.chunks.map((c: any) => c.s)).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    expect(small.next).toBe(20);
+    // n is at most READ_CHUNKS; 0 or nonsense is READ_CHUNKS
+    expect(((await (await call(e, "GET", `/api/account/projects/${app.id}/watch/${REC(1)}?n=500`, { cookie })).json()) as any).chunks).toHaveLength(40);
+    expect(((await (await call(e, "GET", `/api/account/projects/${app.id}/watch/${REC(1)}?n=x`, { cookie })).json()) as any).chunks).toHaveLength(40);
     // a chunk stored at READ_BATCH_BYTES (a page copy) is read in a batch of its own
     big = "000005.json.gz";
     most = 0;
@@ -441,7 +448,7 @@ describe("Live Watch: the player rebuilds a page with its own styles and images 
 });
 
 describe("Recordings: the player starts on the first page of a long visit (the owner, 2026-11-30: recordings lagged)", () => {
-  it("85 chunks: the three pages are asked for at once, it plays as soon as the first comes, and the timeline grows as the rest do", async () => {
+  it("85 chunks: small reads (10 chunks) six at a time, it plays as soon as the first comes, and the timeline grows as the rest do", async () => {
     const { Window } = await import("happy-dom");
     const mod = await import("../src/watch-ui.js");
     const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#recordings", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
@@ -458,13 +465,13 @@ describe("Recordings: the player starts on the first page of a long visit (the o
     let release: () => void = () => undefined;
     const later = new Promise<void>((r) => (release = r));
     const fetchStub = async (u: string) => {
-      const m = String(u).match(/\/watch\/[0-9a-f]{16}\?from=(\d+)/);
+      const m = String(u).match(/\/watch\/[0-9a-f]{16}\?from=(\d+)&n=(\d+)/);
       if (!m) return new win.Response(JSON.stringify(answer), { status: 200 });
       const from = Number(m[1]);
       asked.push(String(from));
       // the first page at once; the others when the test says
       if (from > 0) await later;
-      return new win.Response(JSON.stringify(page(from, Math.min(85, from + 40))), { status: 200 });
+      return new win.Response(JSON.stringify(page(from, Math.min(85, from + Number(m[2])))), { status: 200 });
     };
     new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
     await new Promise((r) => setTimeout(r, 60));
@@ -475,11 +482,11 @@ describe("Recordings: the player starts on the first page of a long visit (the o
     Object.defineProperty(frame, "contentDocument", { value: blank, configurable: true });
     frame.dispatchEvent(new win.Event("load"));
     for (let i = 0; i < 50 && !blank.getElementById("hello"); i++) await new Promise((r) => setTimeout(r, 10));
-    // all three pages were asked for at once, and it plays the first while the others are still on their way
-    expect(asked.sort()).toEqual(["0", "40", "80"]);
+    // six reads at once (the first done, its reader took the seventh), and it plays the first while the rest are on their way
+    expect(asked.map(Number).sort((a, b) => a - b)).toEqual([0, 10, 20, 30, 40, 50, 60]);
     expect(blank.getElementById("hello")!.textContent).toBe("Hello");
     const time = () => doc.getElementById("rc-time")!.textContent!;
-    expect(time()).toMatch(/ \/ 0:39 \+$/);
+    expect(time()).toMatch(/ \/ 0:09 \+$/);
     release();
     for (let i = 0; i < 50 && time().endsWith("+"); i++) await new Promise((r) => setTimeout(r, 10));
     expect(time()).toMatch(/ \/ 1:24$/);

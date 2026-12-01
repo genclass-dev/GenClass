@@ -667,14 +667,18 @@ function watchClient(): void {
   // ------------------------------------------------------------------ data
   const getJSON = (u: string): Promise<any> => fetch(u, { headers: { accept: "application/json" }, credentials: "same-origin", cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   /** Every chunk of one recording from `from`, in order. */
-  /** Chunks one read of the collector returns (READ_CHUNKS in src/watch.ts). */
-  const PAGE = 40;
+  /**
+   * Chunks asked for in one read, and reads at once. A Worker opens at most six storage connections at a time, so
+   * small reads side by side (each its own Worker) beat one large read: 10 chunks a read, six reads at once.
+   */
+  const PAGE = 10;
+  const AT_ONCE = 6;
   /** Chunks from a to b (b excluded; Infinity: to the end), following the collector's `next`. */
   async function loadRange(rec: string, a: number, b: number): Promise<{ s: number; ev: any[][] }[]> {
     const out: { s: number; ev: any[][] }[] = [];
     let next: number | null = a;
     for (let i = 0; next !== null && next < b && i < 60; i++) {
-      const j: any = await getJSON(API + "/" + rec + "?from=" + next);
+      const j: any = await getJSON(API + "/" + rec + "?from=" + next + "&n=" + PAGE);
       if (!j) break;
       for (const c of j.chunks || []) if (c.s < b) out.push(c);
       next = j.next;
@@ -683,8 +687,8 @@ function watchClient(): void {
   }
   /**
    * A recording's chunks from `from`. With its count known (the recording's row, or a live chunk's number), the pages
-   * are asked for four at a time instead of one after another; `onPage` gets them in order as they come, so the player
-   * starts on the first page and Live Watch shows a screen without waiting for the rest.
+   * are asked for AT_ONCE at a time instead of one after another; `onPage` gets them in order as they come, so the
+   * player starts on the first page and Live Watch shows a screen without waiting for the rest.
    */
   async function loadChunks(rec: string, from: number, total = 0, onPage?: (c: { s: number; ev: any[][] }[]) => void): Promise<{ s: number; ev: any[][] }[]> {
     const ranges: [number, number][] = [];
@@ -714,7 +718,7 @@ function watchClient(): void {
         flush();
       }
     };
-    await Promise.all([worker(), worker(), worker(), worker()]);
+    await Promise.all(Array.from({ length: Math.min(AT_ONCE, ranges.length) }, worker));
     const out: { s: number; ev: any[][] }[] = [];
     for (const c of done) if (c) for (const x of c) out.push(x);
     return out.sort((a, b) => a.s - b.s);
