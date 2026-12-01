@@ -692,12 +692,12 @@ function watchClient(): void {
    * are asked for AT_ONCE at a time instead of one after another; `onPage` gets them in order as they come, so the
    * player starts on the first page and Live Watch shows a screen without waiting for the rest.
    */
-  async function loadChunks(rec: string, from: number, total = 0, onPage?: (c: { s: number; ev: any[][] }[]) => void): Promise<{ s: number; ev: any[][] }[]> {
+  async function loadChunks(rec: string, from: number, total = 0, onPage?: (c: { s: number; ev: any[][] }[]) => void, end = Infinity): Promise<{ s: number; ev: any[][] }[]> {
     const ranges: [number, number][] = [];
     for (let a = from; a < total; a += PAGE) ranges.push([a, a + PAGE]);
-    // the last one open: chunks may have come since the count
-    if (ranges.length) ranges[ranges.length - 1]![1] = Infinity;
-    else ranges.push([from, Infinity]);
+    // the last one open (chunks may have come since the count), or up to `end`
+    if (ranges.length) ranges[ranges.length - 1]![1] = end;
+    else ranges.push([from, end]);
     const done: ({ s: number; ev: any[][] }[] | undefined)[] = new Array(ranges.length);
     let given = 0;
     let k = 0;
@@ -1188,33 +1188,45 @@ function watchClient(): void {
     t.catching = (async () => {
       const fresh = t.el.classList.contains("nosnap");
       const total = Math.max(upTo, (meta && meta.chunks) || 0);
-      let chunks: { s: number; ev: any[][] }[] | null = null;
-      // a long visit: its first page (where stylesheets are sent) and its last TAIL chunks, side by side; when the tail
-      // holds a copy of the page, that is the screen now and the middle is never read (a 20-minute visit waited 2 s)
+      let clicks = 0;
+      const learn = (cs: { s: number; ev: any[][] }[]): void => {
+        t.screen.mirror.learn(cs.flatMap((c) => c.ev));
+        for (const c of cs) for (const e of c.ev) if (e[0] === "C") clicks++;
+      };
+      // chunks in order onto the screen: from the last copy of the page among them (or all of them, after an earlier
+      // copy); the screen shows as soon as one copy has come and plays forward as later chunks do
+      const show = (cs: { s: number; ev: any[][] }[]): void => {
+        const list = cs.filter((c) => c.s > t.seq);
+        if (!list.length) return;
+        learn(list);
+        let from = -1;
+        for (let i = list.length - 1; i >= 0 && from < 0; i--) if (list[i]!.ev.some((e) => e[0] === "S")) from = i;
+        if (from < 0 && t.el.classList.contains("nosnap")) return;
+        if (from < 0) from = 0;
+        for (let i = from; i < list.length; i++) {
+          const c = list[i]!;
+          let start = 0;
+          if (i === from) for (let k = c.ev.length - 1; k >= 0; k--) if (c.ev[k]![0] === "S") { start = k; break; }
+          play(t, c.ev.slice(start), true);
+          t.seq = Math.max(t.seq, c.s);
+        }
+      };
       if (fresh && total > PAGE + TAIL) {
+        // a long visit: its first page (where stylesheets are first sent) and its last TAIL chunks, side by side
         const [head, tail] = await Promise.all([loadRange(rec, 0, PAGE), loadChunks(rec, total - TAIL, total)]);
-        if (tail.some((c) => c.ev.some((e) => e[0] === "S"))) chunks = head.concat(tail);
-      }
-      if (!chunks) chunks = await loadChunks(rec, fresh ? 0 : t.seq + 1, total);
-      // every stylesheet the recording sent, for the copy and the pages after it that name one by key
-      t.screen.mirror.learn(chunks.flatMap((c) => c.ev));
-      let from = -1;
-      for (let i = chunks.length - 1; i >= 0 && from < 0; i--) if (chunks[i]!.ev.some((e) => e[0] === "S")) from = i;
-      if (from < 0) from = fresh ? chunks.length : 0;
-      for (let i = from; i < chunks.length; i++) {
-        const c = chunks[i]!;
-        if (!fresh && c.s <= t.seq) continue;
-        let start = 0;
-        if (i === from) for (let j = c.ev.length - 1; j >= 0; j--) if (c.ev[j]![0] === "S") { start = j; break; }
-        play(t, c.ev.slice(start), true);
-        t.seq = Math.max(t.seq, c.s);
-      }
-      // the visit's clicks: those read (replaying the tail counted some twice), or the row's when the middle was not read
-      if (fresh) {
-        let n = 0;
-        for (const c of chunks) for (const e of c.ev) if (e[0] === "C") n++;
-        t.clicks = Math.max(n, Number(meta && meta.clicks) || 0);
-      }
+        if (tail.some((c) => c.ev.some((e) => e[0] === "S"))) {
+          // a copy of the page in the tail: that is the screen now, and the middle is never read
+          learn(head);
+          show(tail);
+        } else {
+          // one long page: its start now, then the middle as it comes, then the tail already read
+          show(head);
+          await loadChunks(rec, PAGE, total - TAIL, show, total - TAIL);
+          show(tail);
+        }
+      } else await loadChunks(rec, fresh ? 0 : t.seq + 1, total, show);
+      // the visit's clicks: those read, or the row's when the middle was not read
+      if (fresh) t.clicks = Math.max(clicks, Number(meta && meta.clicks) || 0);
     })()
       .catch(() => undefined)
       .then(() => {
