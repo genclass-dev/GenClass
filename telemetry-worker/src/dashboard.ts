@@ -1074,8 +1074,19 @@ export interface ErrorKind extends ErrorRow {
 /** Why a part of the stats is missing: the first plan that includes it (null: none does) and where the plans are. */
 export interface StatsLock {
   analytics: { plan: string | null; upgrade_url: string };
-  /** The problem lists, pages, activity and fix prompts (plans.json entitlement `problems`): Free has the totals only. */
+  /** The problem lists, pages, activity and fix prompts (plans.json entitlement `problems`): no plan on sale leaves them out since version 9. */
   problems?: { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null };
+  /**
+   * How to fix each problem (plans.json entitlement `prompts`; Free leaves it out since 2026-11-30): the page shows the
+   * problems without their "Fix:" advice and coding-agent prompts, and names the plan that has them.
+   */
+  prompts?: { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null };
+  /**
+   * Past the plan's monthly problems limit (plans.json limits.problems_per_month; Free: 5,000): the lists hold the
+   * month's problems found before `from` (a UTC day); the `held` ones found since are in the totals and charts only,
+   * and the plan named here lists them. `used` is the month's problems so far, `resets` when the next month starts.
+   */
+  limit?: { limit: number; used: number; held: number; from: string; resets: string; plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null };
 }
 
 /**
@@ -1119,6 +1130,65 @@ export function stripProblems(s: Stats, lock: NonNullable<StatsLock["problems"]>
     // how many errors stays (totals.errors); which, where and their stacks are Pro's
     ...(s.errors ? { errors: [] } : {}),
     locked: { ...(s.locked ?? { analytics: undefined as never }), problems: lock } as StatsLock,
+  };
+}
+
+/**
+ * The stats as a plan without the `prompts` entitlement sees them (Free since 2026-11-30, the owner: "free doesn't get
+ * problem fixes with prompts, they just get the problem"): nothing is left out of the numbers, since the page script
+ * builds the "Fix:" advice and the coding-agent prompts from its own text; `locked.prompts` tells it to leave them out
+ * and which plan has them. Pure.
+ */
+export function lockPrompts(s: Stats, lock: NonNullable<StatsLock["prompts"]>): Stats {
+  return { ...s, locked: { ...(s.locked ?? { analytics: undefined as never }), prompts: lock } as StatsLock };
+}
+
+/** What the problem lists, their pages and kinds are drawn from (the breakdowns a monthly problems limit holds). */
+export const PROBLEM_DETAIL = ["detect_issue", "detect_route", "detect_diagnosis", "detect_trigger", "fn_detect", "possible_issue", "possible_route", "possible_diagnosis", "possible_fn", "check_issue", "check_kind", "error_type", "error_issue"];
+
+/**
+ * The stats as a plan past its monthly problems limit sees them (src/usage.ts limitProblems; Free past 5,000 in a
+ * month, the owner's call of 2026-11-30): the problem breakdowns count only the buckets before `lock.from` (the UTC day
+ * whose problems took the month past the limit), the kind charts' buckets from that day on keep their bars with one
+ * kind each (how many, not which), the latest events from that day on are left out, the Sentry errors' kinds keep only
+ * those seen before it (with their count from before it), and `locked.limit` says how many were held and which plan
+ * lists them. The totals, the series and everything else stay. Nothing is deleted: the same
+ * request answers in full on a plan without the limit, and the next month starts with every problem listed again.
+ */
+export async function holdProblems(db: D1Like, s: Stats, token: string, lock: NonNullable<StatsLock["limit"]>): Promise<Stats> {
+  const hourly = s.range === "24h";
+  const table = hourly ? "hourly" : "daily";
+  const col = hourly ? "hour" : "day";
+  const cut = hourly ? `${lock.from}T00` : lock.from;
+  const start = hourly ? s.from.slice(0, 13) : s.from.slice(0, 10);
+  const r = await db
+    .prepare(`SELECT metric, key, SUM(count) AS c FROM ${table} WHERE token = ? AND ${col} >= ? AND ${col} < ? AND key != '' AND metric IN (${PROBLEM_DETAIL.map(() => "?").join(", ")}) GROUP BY metric, key`)
+    .bind(token, start, cut, ...PROBLEM_DETAIL)
+    .all<{ metric: string; key: string; c: number }>();
+  const breakdowns = Object.fromEntries(Object.entries(s.breakdowns).filter(([k]) => !PROBLEM_DETAIL.includes(k)));
+  const distinct = Object.fromEntries(Object.entries(s.distinct).filter(([k]) => !PROBLEM_DETAIL.includes(k)));
+  for (const x of r.results ?? []) {
+    const c = Number(x.c) || 0;
+    if (c > 0) (breakdowns[String(x.metric)] ??= []).push({ key: String(x.key), count: c });
+  }
+  for (const m of PROBLEM_DETAIL) {
+    const list = breakdowns[m];
+    if (!list) continue;
+    distinct[m] = list.length;
+    topOf(m, list);
+  }
+  const held = (b: string): boolean => b >= cut;
+  const fromIso = `${lock.from}T00:00:00.000Z`;
+  const before = new Map((breakdowns.error_issue ?? []).map((x) => [x.key, x.count]));
+  return {
+    ...s,
+    breakdowns,
+    distinct,
+    typeSeries: s.typeSeries.map((b) => (held(b.bucket) ? { bucket: b.bucket, counts: { problems: Object.values(b.counts).reduce((x, y) => x + y, 0) } } : b)),
+    checkSeries: s.checkSeries.map((b) => (held(b.bucket) ? { bucket: b.bucket, counts: { checks: Object.values(b.counts).reduce((x, y) => x + y, 0) } } : b)),
+    recent: s.recent.filter((x) => typeof x.t !== "string" || x.t < fromIso),
+    ...(s.errors ? { errors: s.errors.filter((e) => e.first < fromIso && (before.get(`${e.type}\t${e.place}`) ?? 0) > 0).map((e) => ({ ...e, count: before.get(`${e.type}\t${e.place}`) ?? 0 })) } : {}),
+    locked: { ...(s.locked ?? { analytics: undefined as never }), limit: lock } as StatsLock,
   };
 }
 
@@ -1480,6 +1550,12 @@ export async function agentStats(db: D1Like, token: string, fromIso: string): Pr
   return { findings, counts, stages, log, last };
 }
 
+/** A breakdown as the stats answer it: most first, then by key; 200 keys for the type x page and ix_* metrics, else 25. */
+function topOf(metric: string, list: { key: string; count: number }[]): void {
+  list.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  list.splice(metric === "detect_issue" || metric === "possible_issue" || metric === "check_issue" || metric === "error_issue" || metric.startsWith("ix_") ? 200 : 25);
+}
+
 export async function stats(db: D1Like, p: Project, range: Range, now: Date): Promise<Stats> {
   const hourly = range === "24h";
   const table = hourly ? "hourly" : "daily";
@@ -1528,8 +1604,7 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
   for (const [metric, list] of Object.entries(breakdowns)) {
     distinct[metric] = list.length;
     sums[metric] = list.reduce((s, x) => s + x.count, 0);
-    list.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-    list.splice(metric === "detect_issue" || metric === "possible_issue" || metric === "check_issue" || metric === "error_issue" || metric.startsWith("ix_") ? 200 : 25);
+    topOf(metric, list);
   }
   const sumOf = (m: string) => sums[m] ?? 0;
   totals.latencyAvgMs = totals.latency_ms_n ? Math.round(totals.latency_ms_sum! / totals.latency_ms_n) : 0;

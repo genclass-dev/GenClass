@@ -62,11 +62,13 @@ export const GRACE_DAYS = 30;
 export type PlanId = "free" | "team" | "business" | "enterprise";
 /**
  * `github_private`: genclass-dev[bot] reviews the account's private repositories (src/github/entitlement.ts); public
- * ones are free for everyone. `problems` (2026-11-12): the problem lists, the pages they happen on, the activity and
- * the fix prompts, on the dashboard and in the genclass command (Free shows the totals only); `ask`: genclass ask. A
- * plan file without `problems` or `ask` gives them (hasProblems, hasAsk).
+ * ones are free for everyone. `problems` (2026-11-12): the problem lists, the pages they happen on and the activity,
+ * on the dashboard and in the genclass command (Free showed the totals only until version 9); `ask`: genclass ask.
+ * `prompts` (2026-11-30, the owner: "free doesn't get problem fixes with prompts, they just get the problem"): how to
+ * fix each problem, the "Fix:" advice and the prompt for a coding agent, on the dashboard, in the email and in the
+ * genclass command. A plan file without `problems`, `ask` or `prompts` gives them (hasProblems, hasAsk, hasPrompts).
  */
-export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "live_watch";
+export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "prompts" | "live_watch";
 
 export interface Plan {
   id: PlanId;
@@ -91,17 +93,20 @@ export interface Plan {
    * `live_fixes_per_month`: what the runtime may fix on visitors' screens a month for one project (interventions and
    * visual fixes); past it the runtime is told to observe only until the month ends (null or left out: no limit).
    * `min_seats` on a per_seat plan: the fewest seats one Checkout sells (Business: 5, version 8; left out: 1).
+   * `problems_per_month`: how many of the problems a project finds in a UTC month (detections, measured check
+   * findings and the errors its Sentry SDK sent) its lists show; past it the rest of the month's are counted in the totals only (src/usage.ts
+   * limitProblems; null or left out: no limit).
    * `recordings_per_month`: Live Watch recordings one project keeps a UTC month (src/watch.ts; Free 5; null: no
    * limit; left out: none).
    */
-  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; recordings_per_month?: number | null };
+  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; problems_per_month?: number | null; recordings_per_month?: number | null };
   /**
    * `genclass suggest` (src/suggest.ts): `per_day`, model runs an account has a day; `shown`, how many items of the
    * plan it is shown (null: all). Left out: 3 and 3.
    */
   suggestions?: { per_day: number; shown: number | null };
   /** A key a plan leaves out counts as false (entitled). */
-  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "live_watch">, boolean>;
+  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "prompts" | "live_watch">, boolean>;
   features: { text: string; available: boolean }[];
 }
 
@@ -613,13 +618,15 @@ export const recordingsLimit = (plan: Plan): number | null => (plan.limits.recor
 export const hasProblems = (a: Access): boolean => a.plan.entitlements.problems !== false;
 /** genclass ask; a plan file without the key gives it. */
 export const hasAsk = (a: Access): boolean => a.plan.entitlements.ask !== false;
+/** How to fix each problem (the "Fix:" advice and the coding agent's prompt); a plan file without the key gives it. */
+export const hasPrompts = (a: Access): boolean => a.plan.entitlements.prompts !== false;
 /** What a stats answer says when the problems are left out: the plan that shows them, its trial, and where to start it. */
-export const problemsLock = (upgradeUrl: string, country?: string | null): { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null } => {
-  const p = firstPaidWith("problems");
+export const problemsLock = (upgradeUrl: string, country?: string | null, e: "problems" | "prompts" = "problems"): { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null } => {
+  const p = firstPaidWith(e);
   return { plan: p?.name ?? null, upgrade_url: upgradeUrl, trial_days: p?.trial_days ?? null, price: p ? priceText(p, country) : null };
 };
-/** The first plan on sale with an entitlement a plan file can leave out (problems, ask): for "comes with Pro". */
-export const firstPaidWith = (e: "problems" | "ask"): Plan | null => PAID_PLANS.find((p) => p.entitlements[e] !== false) ?? null;
+/** The first plan on sale with an entitlement a plan file can leave out (problems, ask, prompts): for "comes with Pro". */
+export const firstPaidWith = (e: "problems" | "ask" | "prompts"): Plan | null => PAID_PLANS.find((p) => p.entitlements[e] !== false) ?? null;
 
 /** What an account's plan covers: its access, how many of its apps (null: all) and its apps, oldest first. */
 export interface Coverage {

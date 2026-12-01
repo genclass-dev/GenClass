@@ -212,6 +212,16 @@ function lockOf(l, host) {
   return { plan: str(l.plan, 40), trialDays: Number.isInteger(days) && days > 0 ? days : null, price: str(l.price, 60), upgradeUrl: sameOrigin(l.upgrade_url, host) };
 }
 
+/** The monthly problems limit the server applied to an app's lists (src/dashboard.ts holdProblems there), or null. */
+function limitOf(l, host) {
+  const lock = lockOf(l, host);
+  if (!lock) return null;
+  const num = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+  const from = typeof l.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(l.from) ? l.from : null;
+  if (!from || !num(l.limit)) return null;
+  return { ...lock, limit: num(l.limit), used: num(l.used), held: num(l.held), from };
+}
+
 /** The live-fix count the server sent with an app's dashboard (src/usage.ts there), or null. */
 function liveUsage(u) {
   if (!u || typeof u !== "object" || !Number.isFinite(Number(u.used))) return null;
@@ -260,6 +270,10 @@ export async function fetchApp(creds, id, range = "7d", opts = {}) {
     dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
     /** Free sees the totals only: the plan that shows the problems, its trial and price, and its page */
     problemsPlan: lockOf(j.locked?.problems, creds.host),
+    /** how to fix each problem comes with this plan (Free since 2026-11-30: the problems, never their fixes or prompts) */
+    promptsPlan: lockOf(j.locked?.prompts, creds.host),
+    /** past the plan's problems a month (Free: 5,000): how many the lists hold back since which day, and the plan that lists them */
+    problemsLimit: limitOf(j.locked?.limit, creds.host),
     /** the problems fixed live this month against the app's plan: past its limit GenClass observes only */
     usage: liveUsage(j.usage),
     /** the app's plan page (plans per project) */

@@ -310,7 +310,8 @@ export function markdown(name, app, generated) {
     out.push(`### ${title}: ${fmt(x.count)}`, "");
     if (info.what) out.push(info.what, "");
     if (x.where.length) out.push(`Pages: ${x.where.slice(0, 4).map((p) => `\`${p.route}\` (${fmt(p.count)})`).join(", ")}`, "");
-    if (info.fix) out.push(`Fix: ${info.fix}`, "");
+    // a plan without the fix prompts (Free since 2026-11-30) gets the problem, not how to fix it
+    if (info.fix && !app.promptsPlan) out.push(`Fix: ${info.fix}`, "");
   };
   for (const x of model) section(x, typeOf(x.key).name);
   const checks = list.filter((x) => x.check);

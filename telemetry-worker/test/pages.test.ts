@@ -10,7 +10,7 @@ const setupOf = (o: Record<string, unknown> = {}) => setupPage("n", { token: "gc
 import { accountPage, devicePage, forgotPage, getStartedPage, lockedLinkPage, loginPage, messagePage, newProjectPage, ORG_CSS, passkeyStepPage, pendingPage, signupPage, SITE_CHECKED_JS } from "../src/account-pages.js";
 import type { Glance } from "../src/auth.js";
 import { sampleStats } from "../src/sample.js";
-import { stripAnalytics, stripProblems, type Stats } from "../src/dashboard.js";
+import { lockPrompts, stripAnalytics, stripProblems, type Stats } from "../src/dashboard.js";
 import { problemsLock } from "../src/plans.js";
 
 const NOW = new Date("2026-10-13T20:00:00Z");
@@ -1518,6 +1518,46 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(s.doc.querySelector('a[href="#delproj"]')).toBeNull();
     expect(s.hidden("vdesc")).toBe(true);
     await s.close();
+  });
+
+  it("a plan without the fix prompts (Free since 2026-11-30): every problem with what it means and where, never how to fix it", async () => {
+    const lock = { ...problemsLock("https://genclass.dev/account/billing?project=p1", null, "prompts") };
+    expect(lock).toMatchObject({ plan: "Solo Dev", trial_days: 7 });
+    const st = lockPrompts(sampleStats("7d", NOW), lock);
+    const copied: string[] = [];
+    const r = await render(st, {}, { copied });
+    const kinds = [...st.breakdowns.detect_diagnosis!.filter((x) => x.key !== "expected"), ...st.breakdowns.check_kind!];
+    // the problems are all there, with their pages; no Fix: line, no prompt to copy, no Fix all
+    expect(r.doc.querySelectorAll("#issues .find")).toHaveLength(kinds.length);
+    expect(r.doc.querySelectorAll("#issues [data-copy], #advisor [data-copy]")).toHaveLength(0);
+    expect(r.text("#issues")).not.toContain("Fix:");
+    expect(r.text("#issues")).toContain("The same request was sent again with no new intent behind it.");
+    expect([...r.doc.querySelectorAll("#issues .acts a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual(kinds.map(() => ["Unlock the fix", "https://genclass.dev/account/billing?project=p1"]));
+    expect(r.doc.querySelectorAll("#advisor .acts a")).toHaveLength(6);
+    expect(r.hidden("fixall")).toBe(true);
+    expect(r.hidden("fixall2")).toBe(true);
+    expect(r.doc.getElementById("fixall")!.getAttribute("data-copy")).toBe("");
+    // no prompt text anywhere on the page
+    expect([...r.doc.querySelectorAll("[data-copy]")].map((b) => b.getAttribute("data-copy") ?? "").filter((t) => /How it is usually fixed|Usual fix|Fix a problem|Fix the problems/.test(t))).toEqual([]);
+    // the banner says what Free has, and the trial
+    expect(r.hidden("prolock")).toBe(false);
+    expect(r.text("#prolockt")).toBe("Free shows the problems. Solo Dev shows how to fix them");
+    expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
+    expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|Needs attention|The problems to look at first, most often first.");
+    // Copy as Markdown: the problems, their meaning and pages, no Fix: line
+    (r.doc.getElementById("mdcopy") as unknown as HTMLElement).click();
+    await new Promise((x) => setTimeout(x, 5));
+    expect(copied[0]).toMatch(/### Double submits: \d+/);
+    expect(copied[0]).not.toMatch(/^Fix: /m);
+    await r.close();
+    // the tour's sample on a Free app with no data keeps the app's lock (the sample itself has none)
+    const empty = lockPrompts({ ...sampleStats("7d", NOW), lastEvent: null }, lock);
+    const t = await render(empty, { account, id: "0123456789abcdef", firstEvent: null }, { sample: sampleStats("7d", NOW) });
+    expect(await (t.win as unknown as { gcDash: { tourStart(): Promise<boolean> } }).gcDash.tourStart()).toBe(true);
+    await new Promise((x) => setTimeout(x, 5));
+    expect(t.doc.querySelectorAll("#issues .find").length).toBeGreaterThan(0);
+    expect(t.doc.querySelectorAll("#issues [data-copy], #advisor [data-copy]")).toHaveLength(0);
+    await t.close();
   });
 
   it("Copy as Markdown: the period as a report a person or an agent can read (totals, problems with pages and fixes, latest detections)", async () => {

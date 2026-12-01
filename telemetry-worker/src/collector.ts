@@ -33,7 +33,7 @@
 
 import { routeSales } from "./sales.js";
 import { framePage, routeWatch, watchApi, type RoomNamespace } from "./watch.js";
-import { OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
+import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
 import { authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
 import {
   AGENT_MAX_BODY,
@@ -50,6 +50,7 @@ import {
   sha256Hex,
   stats,
   stripAnalytics,
+  lockPrompts,
   stripProblems,
   TOKEN_RE,
   type D1Like,
@@ -72,7 +73,7 @@ import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
 import { applyLock, linkSession, linkUnlocked, lockKind, lockedJson, readBody, readLock, routeLink, startPasskeyOptions, unlockPage } from "./link-lock.js";
-import { countryOf, firstPlanWith, hasAnalytics, hasDashboard, hasProblems, pickRange, problemsLock, projectAccess, usePrivatePlans, viewRanges } from "./plans.js";
+import { countryOf, firstPlanWith, hasAnalytics, hasDashboard, hasProblems, hasPrompts, pickRange, problemsLock, projectAccess, usePrivatePlans, viewRanges } from "./plans.js";
 import { SAMPLE_PROJECT, SAMPLE_SECRET, sampleStats } from "./sample.js";
 
 export const SCHEMA = "genclass-telemetry/1";
@@ -667,8 +668,12 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     const range = pickRange(url.searchParams.get("range"), viewRanges(access.plan).filter((x) => RANGES.includes(x)));
     const s = await stats(env.DB, p, range, now);
     const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: upgradeUrl(env) });
-    // a private link's app has no account, so Free's rule: the totals only, and the way to an account with Pro
-    return json(200, hasProblems(access) ? seen : stripProblems(seen, problemsLock(upgradeUrl(env), countryOf(request))));
+    // a private link's app has no account, so Free's rules: its lists, up to the plan's problems a month (src/usage.ts
+    // limitProblems), and the way to an account with a plan that lists them all
+    const lock = problemsLock(upgradeUrl(env), countryOf(request));
+    const listed = hasProblems(access) ? await limitProblems(env.DB, seen, p.token, access.plan, now, lock) : stripProblems(seen, lock);
+    // how to fix each problem (the advice and the coding agent's prompt) comes with a paid plan (entitlement `prompts`)
+    return json(200, hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(upgradeUrl(env), countryOf(request), "prompts")));
   }
 
   if (path === "/start") {

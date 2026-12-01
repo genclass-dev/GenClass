@@ -69,7 +69,7 @@ async function withApps(names: string[], over: Record<string, unknown> = {}) {
 }
 
 describe("plans.json version 8: Pro and Business for the account; Pro flat, up to 3 apps; Business per seat, up to 10", () => {
-  it("Pro is $25 a month for one developer and up to 3 apps, Business $79 a seat (5 to 200) and up to 10; Free covers one app and 100 live fixes a month", () => {
+  it("Pro is $25 a month for one developer and up to 3 apps, Business $79 a seat (5 to 200) and up to 10; Free covers one app and 50 live fixes a month", () => {
     const [free, team, business, enterprise] = PLANS;
     expect(priceText(team!)).toBe("$25 / month");
     expect(priceText(business!)).toBe("$79 / seat / month");
@@ -81,7 +81,7 @@ describe("plans.json version 8: Pro and Business for the account; Pro flat, up t
     expect([team!.per_seat, byQuantity(team!), business!.per_seat, byQuantity(business!)]).toEqual([false, false, true, true]);
     expect(team!.limits).toMatchObject({ apps: 3, seats: 1 });
     expect(business!.limits).toMatchObject({ apps: 10, seats: null, min_seats: 5 });
-    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 100, recordings_per_month: 5 });
+    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 50, problems_per_month: 5000, recordings_per_month: 5 });
     expect(enterprise!.limits).toMatchObject({ apps: null, live_fixes_per_month: null });
     expect(team!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Up to 3 apps", "Unlimited live fixes"]));
     expect(business!.features.map((f) => f.text)).toEqual(expect.arrayContaining(["Everything in Solo Dev", "Up to 10 apps"]));
@@ -1196,7 +1196,7 @@ describe("the website: an own app opens its dashboard at once (set up first, 202
   });
 });
 
-describe("problems fixed live: 100 a month per project on Free, then observe only", () => {
+describe("problems fixed live: 50 a month per project on Free (100 before plans.json version 9), then observe only", () => {
   /** A page load in guard mode in which the runtime fixed `n` problems. */
   const fixes = (n: number) => Array.from({ length: n }, (_, i) => ({ t: "action", seq: i + 1, action: "coalesce", outcome: "applied" }));
 
@@ -1214,11 +1214,11 @@ describe("problems fixed live: 100 a month per project on Free, then observe onl
     expect(past.headers.get(OBSERVE_HEADER)).toBe("live-fix-limit");
     // what the dashboard and the CLI read
     const st = await json(call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=7d`, { cookie: a.cookie }));
-    expect(st.usage).toEqual({ used: 120, limit: 100, observe_only: true, resets: monthOf(new Date(st.generated)).resets });
+    expect(st.usage).toEqual({ used: 120, limit: 50, observe_only: true, resets: monthOf(new Date(st.generated)).resets });
     expect(st.plan_url).toBe(`https://genclass.dev/account/billing?project=${app.id}`);
-    // the plan page says so, once there are fixes to count (a new app's "0 of 100" is left out)
+    // the plan page says so, once there are fixes to count (a new app's "0 of 50" is left out)
     const planPage = await text(call(t.env, "GET", `/account/billing?project=${app.id}`, { cookie: a.cookie }));
-    expect(planPage).toContain("<b>Observing only.</b> Problems fixed live this month: <b>120 of 100</b>.");
+    expect(planPage).toContain("<b>Observing only.</b> Problems fixed live this month: <b>120 of 50</b>.");
     // the account on Pro: no limit, no header
     paidPro(t.sql, a.account.id);
     resetOwnerCache();
