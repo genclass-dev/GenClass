@@ -550,6 +550,59 @@ describe("Live Watch: a screen joined late keeps its copy of the page (2026-11-3
   });
 });
 
+describe("Live Watch: joining a long visit reads its first page and its end, not the middle (the owner, 2026-11-30: the live view lagged)", () => {
+  async function join(copyAt: number) {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#live", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    const rec = "00000000000000ee";
+    // 120 chunks: a copy of the first page at 0 and of the next page at `copyAt`, pointer moves between
+    const copy = (s: number, id: string) => ["S", s * 1000, { url: "https://shop.example/", w: 1280, h: 800, route: "/", dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}], [2, 1, 1, "head", {}], [3, 1, 1, "body", {}], [4, 3, 1, "p", { id }]], [0, 0]];
+    const chunkOf = (s: number) => ({ s, ev: s === 0 ? [copy(0, "first")] : s === copyAt ? [copy(s, "now")] : [["P", s * 1000, s, s], ...(s % 10 === 5 ? [["C", s * 1000 + 1, s, s, 4]] : [])] });
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Waterloo", entry: "/", dur_ms: 120000, pages: 2, clicks: 12, flags: 0, chunks: 120, ended: 0 }], live: [rec], runtime: "0.3.0-beta.9" };
+    const asked: number[] = [];
+    const fetchStub = async (u: string) => {
+      const m = String(u).match(/\/watch\/[0-9a-f]{16}\?from=(\d+)&n=(\d+)/);
+      if (!m) return new win.Response(JSON.stringify(answer), { status: 200 });
+      const from = Number(m[1]), n = Number(m[2]);
+      asked.push(from);
+      const to = Math.min(120, from + n);
+      return new win.Response(JSON.stringify({ chunks: Array.from({ length: to - from }, (_, i) => chunkOf(from + i)), next: to < 120 ? to : null }), { status: 200 });
+    };
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+    for (let i = 0; i < 50 && !doc.querySelector("#lw-world .lw-tile iframe"); i++) await new Promise((r) => setTimeout(r, 10));
+    const frame = doc.querySelector("#lw-world .lw-tile iframe") as any;
+    const blank = win.document.implementation.createHTMLDocument("");
+    Object.defineProperty(frame, "contentDocument", { value: blank, configurable: true });
+    frame.dispatchEvent(new win.Event("load"));
+    for (let i = 0; i < 80 && doc.querySelector("#lw-world .lw-tile.nosnap"); i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 30));
+    return { win, doc, blank, asked: asked.sort((a, b) => a - b), tile: (doc.querySelector("#lw-world .lw-tile") as any)._t };
+  }
+
+  it("the copy in the last 30 chunks: chunks 0-9 and 90-119 only, the screen is that copy, and the clicks come from the recording's row", async () => {
+    const { win, blank, asked, tile } = await join(100);
+    expect(asked).toEqual([0, 90, 100, 110]);
+    expect(blank.getElementById("now")).not.toBeNull();
+    expect(blank.getElementById("first")).toBeNull();
+    expect(tile.seq).toBe(119);
+    expect(tile.clicks).toBe(12);
+    await win.happyDOM.abort();
+    win.close();
+  });
+
+  it("no copy in the last 30 chunks (one long page): it reads them all, and the screen is still the latest copy", async () => {
+    const { win, blank, asked, tile } = await join(50);
+    expect(asked).toEqual(expect.arrayContaining([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]));
+    expect(blank.getElementById("now")).not.toBeNull();
+    expect(tile.seq).toBe(119);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
 describe("Live Watch: a click is named as the visitor read it (2026-11-30)", () => {
   it("a button whose name and price sit in two block children reads \"With line $22.68\", not \"With line$22.68\"", async () => {
     const { Window } = await import("happy-dom");

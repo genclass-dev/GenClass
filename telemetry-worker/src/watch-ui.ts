@@ -673,6 +673,8 @@ function watchClient(): void {
    */
   const PAGE = 10;
   const AT_ONCE = 6;
+  /** Live Watch joining a long visit reads its last this many chunks first (see catchUp). */
+  const TAIL = 30;
   /** Chunks from a to b (b excluded; Infinity: to the end), following the collector's `next`. */
   async function loadRange(rec: string, a: number, b: number): Promise<{ s: number; ev: any[][] }[]> {
     const out: { s: number; ev: any[][] }[] = [];
@@ -1185,7 +1187,15 @@ function watchClient(): void {
     t.pending = t.pending || [];
     t.catching = (async () => {
       const fresh = t.el.classList.contains("nosnap");
-      const chunks = await loadChunks(rec, fresh ? 0 : t.seq + 1, Math.max(upTo, (meta && meta.chunks) || 0));
+      const total = Math.max(upTo, (meta && meta.chunks) || 0);
+      let chunks: { s: number; ev: any[][] }[] | null = null;
+      // a long visit: its first page (where stylesheets are sent) and its last TAIL chunks, side by side; when the tail
+      // holds a copy of the page, that is the screen now and the middle is never read (a 20-minute visit waited 2 s)
+      if (fresh && total > PAGE + TAIL) {
+        const [head, tail] = await Promise.all([loadRange(rec, 0, PAGE), loadChunks(rec, total - TAIL, total)]);
+        if (tail.some((c) => c.ev.some((e) => e[0] === "S"))) chunks = head.concat(tail);
+      }
+      if (!chunks) chunks = await loadChunks(rec, fresh ? 0 : t.seq + 1, total);
       // every stylesheet the recording sent, for the copy and the pages after it that name one by key
       t.screen.mirror.learn(chunks.flatMap((c) => c.ev));
       let from = -1;
@@ -1199,7 +1209,12 @@ function watchClient(): void {
         play(t, c.ev.slice(start), true);
         t.seq = Math.max(t.seq, c.s);
       }
-      if (fresh) for (const c of chunks) for (const e of c.ev) if (e[0] === "C") t.clicks++;
+      // the visit's clicks: those read (replaying the tail counted some twice), or the row's when the middle was not read
+      if (fresh) {
+        let n = 0;
+        for (const c of chunks) for (const e of c.ev) if (e[0] === "C") n++;
+        t.clicks = Math.max(n, Number(meta && meta.clicks) || 0);
+      }
     })()
       .catch(() => undefined)
       .then(() => {
