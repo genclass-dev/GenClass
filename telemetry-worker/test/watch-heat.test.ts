@@ -7,11 +7,11 @@ import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
 import { RECORDING_DAYS, resetWatchCaches, watchRetention } from "../src/watch.js";
-import { buildStory, fixPrompt, HeatSum, metric, LCP_MS, PROBLEM_CHUNKS, ProblemSum, recProblems, vitalsOf } from "../src/watch-heat.js";
+import { buildStory, fixPrompt, HeatSum, metric, LCP_MS, PROBLEM_CHUNKS, ProblemSum, recProblems, storySweep, vitalsOf } from "../src/watch-heat.js";
 import { anchorOf, FOUND, problemTitle, storyOf, storyText } from "../src/watch-story.js";
 import { WATCH_JS } from "../src/watch-ui.js";
 import { CLI_WATCH_FROM } from "../src/cli.js";
-import { bucket, call, cliToken, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
+import { advance, bucket, call, cliToken, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
 beforeEach(() => {
@@ -357,7 +357,7 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
     const p = await createProject(e.DB!, "Shop", now());
     await visit(e, p.token, 1, 1200);
     const heat = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/heat`)).json()) as any;
-    expect(heat.visits).toEqual({ total: 1, read: 1, pending: 0 });
+    expect(heat.visits).toEqual({ total: 1, read: 1, pending: 0, behind: 0 });
     expect(heat.pages[0].lcp).toMatchObject({ n: 1, p75: 1200, rating: "good" });
     expect(heat.findings).toEqual([]);
     const story = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/${REC(1)}?story=1`)).json()) as any;
@@ -374,6 +374,78 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
     expect(built.story.cut).toBe(1);
     expect(built.story.clicks).toHaveLength(3);
     expect((await buildStory(b, p.token, REC(1))).story.cut).toBeUndefined();
+  });
+
+  it("the dashboard's way: read=0 answers at once from the visits already read; part=read reads the rest and answers with the counts only", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    for (let i = 1; i <= 3; i++) await visit(e, app.token, i, 1200);
+    const api = `/api/account/projects/${app.id}/watch/heat`;
+    const first = (await (await call(e, "GET", `${api}?read=0`, { cookie })).json()) as any;
+    expect(first).toMatchObject({ schema: "genclass-heat/1", visits: { total: 3, read: 0, pending: 3, behind: 0 }, page: null });
+    // no recording was opened for it
+    expect(b.gets()).toBe(0);
+    const read = (await (await call(e, "GET", `${api}?part=read`, { cookie })).json()) as any;
+    expect(read).toEqual({ schema: "genclass-heat/1", part: "read", now: now().toISOString(), days: 7, visits: { total: 3, read: 3, pending: 0, behind: 0 } });
+    const gets = b.gets();
+    expect(gets).toBe(6);
+    const then = (await (await call(e, "GET", `${api}?read=0`, { cookie })).json()) as any;
+    expect(then.visits).toEqual({ total: 3, read: 3, pending: 0, behind: 0 });
+    expect(then.page.points).toHaveLength(6);
+    // nothing is read twice
+    await call(e, "GET", `${api}?part=read`, { cookie });
+    expect(b.gets()).toBe(gets);
+  });
+
+  it("a visit that still goes on keeps the story it has until it goes quiet, so the reading reaches the other visits", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    const api = `/api/account/projects/${app.id}/watch/heat`;
+    // a visitor is on the site: no last chunk yet
+    await chunk(e, app.token, { rec: REC(1), events: [page("/pricing"), ["C", 1000, 100, 200, 8, 500, 500]], q: { u: "/pricing", g: "1" } });
+    expect(((await (await call(e, "GET", api, { cookie })).json()) as any).visits).toEqual({ total: 1, read: 1, pending: 0, behind: 0 });
+    const gets = b.gets();
+    // they open another page: the recording is newer than its story now
+    advance(10_000);
+    await chunk(e, app.token, { rec: REC(1), s: 1, events: [page("/cart", { t: 10_000 })], q: { u: "/cart", g: "1" } });
+    expect((sql.rows("SELECT last_at FROM watch_recordings")[0] as any).last_at).not.toBe((sql.rows("SELECT last_at FROM watch_stories")[0] as any).last_at);
+    for (const way of ["", "?part=read"]) {
+      const j = (await (await call(e, "GET", api + way, { cookie })).json()) as any;
+      expect(j.visits).toEqual({ total: 1, read: 1, pending: 0, behind: 0 });
+    }
+    // the list of recordings leaves it too
+    await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie });
+    expect(b.gets()).toBe(gets);
+    // two minutes without a chunk: the visit is over, its story is behind and the next read makes it again
+    advance(120_000);
+    expect(((await (await call(e, "GET", `${api}?read=0`, { cookie })).json()) as any).visits).toEqual({ total: 1, read: 1, pending: 0, behind: 1 });
+    expect(b.gets()).toBe(gets);
+    const after = (await (await call(e, "GET", api, { cookie })).json()) as any;
+    expect(after.visits).toEqual({ total: 1, read: 1, pending: 0, behind: 0 });
+    expect(after.pages.map((x: any) => x.route).sort()).toEqual(["/cart", "/pricing"]);
+    expect(b.gets()).toBe(gets + 2);
+  });
+
+  it("stories are made ahead of the dashboard: of visits that ended or went quiet, never of one that still goes on", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    await visit(e, app.token, 1, 1200);
+    await visit(e, app.token, 2, 1200);
+    // a visitor who is on the site now
+    await chunk(e, app.token, { rec: REC(3), events: [page("/pricing")], q: { u: "/pricing" } });
+    // one run reads while its chunks last: the first recording always, then what still fits
+    expect(await storySweep(e.DB!, e.BUCKET, now(), 1)).toBe(1);
+    expect(await storySweep(e.DB!, e.BUCKET, now())).toBe(1);
+    expect(sql.rows("SELECT rec FROM watch_stories ORDER BY rec")).toEqual([{ rec: REC(1) }, { rec: REC(2) }]);
+    expect(await storySweep(e.DB!, e.BUCKET, now())).toBe(0);
+    advance(120_000);
+    expect(await storySweep(e.DB!, e.BUCKET, now())).toBe(1);
+    expect(await storySweep(e.DB!, e.BUCKET, now())).toBe(0);
+    // the heatmap finds every story made
+    const gets = b.gets();
+    const heat = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/heat?read=0`, { cookie })).json()) as any;
+    expect(heat.visits).toEqual({ total: 3, read: 3, pending: 0, behind: 0 });
+    expect(b.gets()).toBe(gets);
   });
 
   it("deleting a recording, an old one, or the app takes its stories and paint timings too", async () => {

@@ -139,7 +139,8 @@ flags, device class, window size, the route it started on, `e=1` on the last chu
 | `GET .../watch/<recording>?from=<chunk>` | its chunks in order, 40 or 6 MB at a time, and `next` |
 | `GET .../watch/live` (WebSocket) | the app's room: every forwarded chunk; 402 with the trial on a plan without Live Watch |
 | `GET .../watch/<recording>?story=1` | the recording as a story (`genclass-story/1`, section 11): `{ recording, story, text }` |
-| `GET .../watch/heat?days=1\|7\|30&route=&dev=` | the heatmap (`genclass-heat/1`, section 12) |
+| `GET .../watch/heat?days=1\|7\|30&route=&dev=` | the heatmap (`genclass-heat/1`, section 12); `&read=0`: from the visits already read only, so it answers at once |
+| `GET .../watch/heat?part=read&days=` | reads visits not read yet (240 chunks at most) and answers with `visits` only |
 
 `...` is `/api/account/projects/<id>` (the browser session of the app's owner or a team member) or
 `/api/projects/<secret>` (a private link: an app without an account, so Free's rules). The sample dashboard answers
@@ -296,8 +297,9 @@ the story as plain lines.
 `GET .../watch/heat?days=&route=&dev=` adds up the newest 200 recordings of the last 1, 7 or 30 days
 (`genclass-heat/1`):
 
-- `visits`: how many there are, how many were read, how many are still `pending` (one request builds stories for at
-  most 240 chunks; the page asks again until none is pending);
+- `visits`: how many there are, how many were `read` (are in the numbers), how many are still `pending` (no story
+  yet) and how many are `behind` (in the numbers from a story older than the visit). One request builds stories for
+  at most 240 chunks, newest visit first;
 - `pages`: per route its visits, views, clicks, rage and dead clicks, time on the page, scroll depth, devices, and
   FCP, LCP and first byte each as `{ n, p50, p75, good, mid, poor, rating }`, the usual largest element, the largest
   paint's parts at the middle load, and the same for page changes inside the app (`soft`);
@@ -327,6 +329,23 @@ The view (`heat-ui.ts`, next to Live Watch and Recordings):
 Text a visitor's page held is only ever set as text, and an address the server sends becomes a link only when it is
 an https one. Tests: `test/watch-heat.test.ts` (stories, timings at ingest, the heatmap's answer) and
 `test/heat-ui.test.ts` (the view, in happy-dom).
+
+**Reading visits, and the view staying still.** A story is made from a recording's chunks, so the first read of a
+visit costs storage reads. Three rules keep that away from the person looking at the page:
+
+- Stories are made ahead: `storySweep` runs on the worker's 20-minute cron and makes the story of every recording
+  that ended or went quiet (no chunk for 90 seconds) and has none of its last chunk, 500 chunks a run, newest first.
+- A visit that still goes on keeps the story it has until it goes quiet. Its recording changes with its chunks; making
+  its story again each time spent a whole answer's reading on that one visit, and the visits after it were never
+  reached.
+- The dashboard asks with `read=0`, so its answer comes from the stories already kept, at once. If visits are
+  `pending` or `behind` it calls `part=read` in the background (60 reads at most while the view is open, and it stops
+  after two that brought nothing in). Meanwhile only the line that counts them changes ("Reading 12 more in the
+  background."). When they are in, the view is drawn once more, without dimming and with the same page behind the
+  clicks. With no visit read at all, the first ones are shown as soon as one read has them. Only a period, page or
+  device the developer picks dims the view, and only when its answer takes longer than a quarter of a second; opening
+  the view again never does. `genclass heatmap` and `genclass_heatmap` ask without `read=0`, so one call of theirs
+  still reads.
 
 ## 13. From a terminal and from a coding agent
 
@@ -374,7 +393,8 @@ Where it shows:
   `{ kind, what, named, count }`, at most 6). The list reads them from the kept stories without the rest of each
   (`json_extract`), and makes the story of a flagged recording that has none, at most `PROBLEM_CHUNKS` (120) chunks
   per answer (`problems_pending`: recordings left for the next read, shown with their count as before). A recording
-  with no flag is never read for this.
+  with no flag is never read for this, and a visit that still goes on keeps its story's problems until it goes quiet
+  (section 12).
 - **The replay**: a flag's mark on the timeline and its line in the feed say what it was.
 - **Overview and Health**: "Problems in recordings", the last 7 days, the six that the most visits ran into:
   what happened, the page, in how many visits, how many times, and Watch, which opens the newest such visit three

@@ -5,6 +5,10 @@
 //
 // Routes (through watchApi in src/watch.ts, so the same owner check and plan as the recordings):
 //   GET <api>/watch/heat?days=&route=&dev=   the heatmap of the newest HEAT_RECORDINGS visits of the last `days`
+//                              &read=0       ... from the visits already read only: it reads no recording, so it
+//                                            answers at once (the dashboard asks this way)
+//   GET <api>/watch/heat?part=read&days=     reads visits not read yet and answers with the counts only (the dashboard
+//                                            calls it in the background while its view stays as it is)
 //   GET <api>/watch/<rec>?story=1            one recording as a story, as data and as text
 //
 // Invariants:
@@ -16,8 +20,13 @@
 // - How to fix it is the `prompts` entitlement, as for every problem (AGENTS.md rule 12): without it the findings come
 //   without their advice and without the prompt, and the answer says `locked.prompts`.
 // - Bounded work per request: a story is built from at most STORY_CHUNKS chunks, a heatmap builds stories for at most
-//   HEAT_CHUNKS chunks and says how many visits are still `pending` (the page asks again); a story is kept in
-//   watch_stories until its recording changes. A storage error ends the building, never the answer.
+//   HEAT_CHUNKS chunks and says how many visits are still `pending` (not in the numbers yet) or `behind` (in them
+//   from a story older than the visit); a story is kept in watch_stories until its recording changes. A storage error
+//   ends the building, never the answer.
+// - A visit that is still going on keeps the story it has until it goes quiet (ACTIVE_MS): its recording changes with
+//   every chunk, and making its story again each time would spend every answer's reading on that one visit and never
+//   reach the others.
+// - Stories are made ahead of the dashboard by storySweep (the worker's 20-minute cron), so a heatmap rarely waits.
 // - Privacy: nothing leaves a recording that is not in it. Vitals rows and stories are deleted with their recording.
 
 import type { BucketLike } from "./collector.js";
@@ -38,6 +47,9 @@ export const STORY_PARALLEL = 6;
 /** Visits one heatmap adds up (the newest), and the chunks it reads for stories not made yet. */
 export const HEAT_RECORDINGS = 200;
 export const HEAT_CHUNKS = 240;
+/** Chunks one run of storySweep reads, and the recordings it looks at. */
+export const SWEEP_CHUNKS = 500;
+export const SWEEP_RECORDINGS = 60;
 export const HEAT_VITALS = 5000;
 export const HEAT_POINTS = 5000;
 export const HEAT_ELEMENTS = 40;
@@ -199,6 +211,58 @@ async function keepStory(db: D1Like, token: string, rec: string, lastAt: string,
     .prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?) ON CONFLICT (token, rec) DO UPDATE SET last_at = excluded.last_at, made = excluded.made, story = excluded.story")
     .bind(token, rec, lastAt, now.toISOString(), JSON.stringify(story))
     .run();
+}
+
+/** A visit whose chunks still come (the tab did not say it closed, and its last chunk is newer than ACTIVE_MS). */
+const goesOn = (row: { last_at: string; ended?: number | null }, now: Date): boolean => !row.ended && Date.parse(row.last_at) >= now.getTime() - ACTIVE_MS;
+
+/** What is kept of a recording's story: the recording's last chunk when it was made, and whether it is of this version. */
+interface Kept {
+  last_at: string;
+  ok: boolean;
+}
+
+/**
+ * Makes the stories `rows` (newest first) lack, while `most` chunks last (0: none). A visit with a story that still
+ * goes on is left as it is until it goes quiet. `pending`: visits with no story after this; `behind`: visits whose
+ * story is older than the visit and was not made again here.
+ */
+async function readVisits(
+  db: D1Like,
+  bucket: BucketLike,
+  token: string,
+  rows: Pick<Row, "rec" | "last_at" | "chunks" | "ended">[],
+  kept: Map<string, Kept>,
+  now: Date,
+  most: number,
+): Promise<{ made: Map<string, Story>; pending: number; behind: number }> {
+  const made = new Map<string, Story>();
+  let left = most;
+  let pending = 0;
+  let behind = 0;
+  let broken = false;
+  for (const row of rows) {
+    const k = kept.get(row.rec);
+    const has = !!k && k.ok;
+    if (has && k.last_at === row.last_at) continue;
+    if (has && goesOn(row, now)) continue;
+    // the first one is always read, however long: a recording longer than the budget would never be read otherwise
+    if (most > 0 && !broken && (left >= Math.min(row.chunks, STORY_CHUNKS) || left === most)) {
+      try {
+        const built = await buildStory(bucket, token, row.rec);
+        left -= built.read;
+        await keepStory(db, token, row.rec, row.last_at, now, built.story).catch(() => undefined);
+        made.set(row.rec, built.story);
+        continue;
+      } catch {
+        // the storage stopped answering (a limit on requests, an outage): no more building in this answer
+        broken = true;
+      }
+    }
+    if (has) behind++;
+    else pending++;
+  }
+  return { made, pending, behind };
 }
 
 type Row = RecordingRow;
@@ -732,33 +796,23 @@ export async function heatAnswer(
       .bind(token, since)
       .all<VitalRow>(),
   ]);
-  const stories = new Map<string, { last_at: string; story: string }>();
-  for (const k of kept.results ?? []) stories.set(k.rec, k);
+  // each kept story, read once: the visit's own when it is of this version (an older story of a visit that went on is
+  // better than none)
+  const stories = new Map<string, Story>();
+  const have = new Map<string, Kept>();
+  for (const k of kept.results ?? []) {
+    const story = parseStory(k.story);
+    if (story) stories.set(k.rec, story);
+    have.set(k.rec, { last_at: k.last_at, ok: !!story });
+  }
+  const list = rows.results ?? [];
+  // read=0: from the visits already read, at once (the dashboard; it has the rest read with part=read)
+  const { made, pending, behind } = await readVisits(db, bucket, token, list, have, now, q.get("read") === "0" ? 0 : HEAT_CHUNKS);
   const sum = new HeatSum();
-  let left = HEAT_CHUNKS;
   let read = 0;
-  let pending = 0;
-  let broken = false;
-  for (const row of rows.results ?? []) {
-    const k = stories.get(row.rec);
-    let story = k && k.last_at === row.last_at ? parseStory(k.story) : null;
-    if (!story && !broken && (left >= Math.min(row.chunks, STORY_CHUNKS) || left === HEAT_CHUNKS)) {
-      try {
-        const built = await buildStory(bucket, token, row.rec);
-        left -= built.read;
-        story = built.story;
-        await keepStory(db, token, row.rec, row.last_at, now, story).catch(() => undefined);
-      } catch {
-        // the storage stopped answering (a limit on requests, an outage): no more building in this answer
-        broken = true;
-      }
-    }
-    // an older story of a visit that went on is better than none
-    story ??= parseStory(k?.story);
-    if (!story) {
-      pending++;
-      continue;
-    }
+  for (const row of list) {
+    const story = made.get(row.rec) ?? stories.get(row.rec);
+    if (!story) continue;
     read++;
     sum.add(row, story);
   }
@@ -774,7 +828,7 @@ export async function heatAnswer(
     days,
     runtime: HEAT_RUNTIME,
     plan: { id: plan.id, name: plan.name },
-    visits: { total: Number(count?.n ?? 0) || 0, read, pending },
+    visits: { total: Number(count?.n ?? 0) || 0, read, pending, behind },
     measured: (vitals.results ?? []).length,
     pages: out.pages,
     page: out.page,
@@ -783,6 +837,71 @@ export async function heatAnswer(
     prompt: prompts && all.length ? fixPrompt(all, { days, visits: read, name: o.name }) : null,
     ...(prompts ? {} : { locked: { prompts: problemsLock(o.upgradeUrl, null, "prompts") } }),
   };
+}
+
+/**
+ * GET <api>/watch/heat?part=read: reads visits of the last `days` that are not read yet (HEAT_CHUNKS chunks at most)
+ * and answers with the counts only. The dashboard calls it while visits are `pending` or `behind`; its view stays as
+ * it is until they are in.
+ */
+export async function readAnswer(db: D1Like, bucket: BucketLike, token: string, now: Date, q: URLSearchParams): Promise<Record<string, unknown>> {
+  const asked = Number(q.get("days"));
+  const days = Math.min(RECORDING_DAYS, DAYS.includes(asked) ? asked : 7);
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+  const [count, rows, kept] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM watch_recordings WHERE token = ? AND last_at >= ?").bind(token, since).first<{ n: number }>(),
+    db.prepare(`SELECT rec, last_at, chunks, ended FROM watch_recordings WHERE token = ? AND last_at >= ? ORDER BY last_at DESC LIMIT ${HEAT_RECORDINGS}`).bind(token, since).all<Pick<Row, "rec" | "last_at" | "chunks" | "ended">>(),
+    // which visits have a story, without the stories
+    db
+      .prepare(
+        `SELECT s.rec AS rec, s.last_at AS last_at, json_extract(s.story, '$.v') AS v FROM watch_stories s JOIN watch_recordings r ON r.token = s.token AND r.rec = s.rec WHERE r.token = ? AND r.last_at >= ? ORDER BY r.last_at DESC LIMIT ${HEAT_RECORDINGS}`,
+      )
+      .bind(token, since)
+      .all<{ rec: string; last_at: string; v: number | null }>(),
+  ]);
+  const have = new Map<string, Kept>();
+  for (const k of kept.results ?? []) have.set(k.rec, { last_at: k.last_at, ok: Number(k.v) === STORY_VERSION });
+  const list = rows.results ?? [];
+  const { pending, behind } = await readVisits(db, bucket, token, list, have, now, HEAT_CHUNKS);
+  return {
+    schema: HEAT_SCHEMA,
+    part: "read",
+    now: now.toISOString(),
+    days,
+    visits: { total: Number(count?.n ?? 0) || 0, read: list.length - pending, pending, behind },
+  };
+}
+
+/**
+ * Makes stories ahead of the dashboard (the worker's cron): of every app's recordings that ended or went quiet and
+ * have no story of their last chunk, the newest first, while `most` chunks last. Returns how many it made. A storage
+ * error ends the run; the next run goes on.
+ */
+export async function storySweep(db: D1Like, bucket: BucketLike, now: Date, most = SWEEP_CHUNKS): Promise<number> {
+  const since = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
+  const quiet = new Date(now.getTime() - ACTIVE_MS).toISOString();
+  const rows = await db
+    .prepare(
+      `SELECT r.token AS token, r.rec AS rec, r.last_at AS last_at, r.chunks AS chunks FROM watch_recordings r LEFT JOIN watch_stories s ON s.token = r.token AND s.rec = r.rec WHERE r.last_at >= ? AND (r.ended = 1 OR r.last_at < ?) AND (s.rec IS NULL OR s.last_at <> r.last_at OR COALESCE(json_extract(s.story, '$.v'), 0) <> ?) ORDER BY r.last_at DESC LIMIT ${SWEEP_RECORDINGS}`,
+    )
+    .bind(since, quiet, STORY_VERSION)
+    .all<{ token: string; rec: string; last_at: string; chunks: number }>();
+  let left = most;
+  let made = 0;
+  for (const row of rows.results ?? []) {
+    if (left <= 0) break;
+    // the first one is always read, however long; after it, only what the chunks left allow
+    if (left < Math.min(row.chunks, STORY_CHUNKS) && left !== most) continue;
+    try {
+      const built = await buildStory(bucket, row.token, row.rec);
+      left -= built.read;
+      await keepStory(db, row.token, row.rec, row.last_at, now, built.story);
+      made++;
+    } catch {
+      break;
+    }
+  }
+  return made;
 }
 
 // ------------------------------------------------------------------------------------------ what the problems were
@@ -827,7 +946,8 @@ export async function problemsOf(db: D1Like, bucket: BucketLike, token: string, 
   let broken = false;
   for (const row of flagged) {
     const k = have.get(row.rec);
-    if (k && k.last_at === row.last_at) {
+    // its story is of its last chunk, or the visit still goes on (its story is made again when it goes quiet)
+    if (k && (k.last_at === row.last_at || goesOn(row, now))) {
       by.set(row.rec, k.list);
       continue;
     }

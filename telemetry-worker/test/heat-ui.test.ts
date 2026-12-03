@@ -71,7 +71,7 @@ function answer(over: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 /** The dashboard page with both clients run, the heat route answered with `heat` (or what it makes of the address asked). Returns the page and what was asked. */
-async function page(url: string, project: Record<string, unknown>, heat: unknown, wait = 120, o: { more?: string; list?: unknown } = {}) {
+async function page(url: string, project: Record<string, unknown>, heat: unknown, wait = 120, o: { more?: string; list?: unknown; seen?: (u: string, doc: any) => void; slow?: (u: string) => number } = {}) {
   const { Window } = await import("happy-dom");
   const win = new Window({ url, settings: { disableIframePageLoading: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } } as never);
   const doc = win.document;
@@ -80,6 +80,9 @@ async function page(url: string, project: Record<string, unknown>, heat: unknown
   const errors: unknown[] = [];
   const fetchStub = async (u: string) => {
     asked.push(String(u));
+    o.seen?.(String(u), doc);
+    const ms = o.slow?.(String(u)) ?? 0;
+    if (ms) await new Promise((r) => setTimeout(r, ms));
     const body = /\/watch\/heat(\?|$)/.test(String(u)) ? (typeof heat === "function" ? heat(String(u)) : heat) : project.sample ? { sample: true } : (o.list ?? { recordings: [], live: null });
     return new win.Response(JSON.stringify(body), { status: 200 });
   };
@@ -117,7 +120,7 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
   it("the sample dashboard says Sample data, shows every page's numbers and gives no prompt to copy", async () => {
     const p = await page("https://genclass.dev/dashboard/sample#heat", { name: "Sample", token: "gc_x", sample: true }, { sample: true });
     expect(p.errors).toEqual([]);
-    expect(p.asked.some((u) => /\/watch\/heat\?days=7$/.test(u))).toBe(true);
+    expect(p.asked.some((u) => /\/watch\/heat\?days=7&read=0$/.test(u))).toBe(true);
     expect(p.text()).toContain("Sample data");
     expect(p.text()).toContain("Sample numbers on a sample store, made up to show the heatmap.");
     expect([...p.heatEl.querySelectorAll(".hm-vt .hm-route")].map((e) => e.textContent)).toEqual(["/", "/products/:id", "/winter", "/sale"]);
@@ -140,7 +143,7 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
   it("an app's answer is shown as it is: exact milliseconds, a rating in words, the largest element and where its time goes", async () => {
     const p = await page(APP, ACCOUNT, answer());
     expect(p.errors).toEqual([]);
-    expect(p.asked).toContain("/api/account/projects/0123456789abcdef/watch/heat?days=7");
+    expect(p.asked).toContain("/api/account/projects/0123456789abcdef/watch/heat?days=7&read=0");
     expect(p.text()).not.toContain("Sample");
     expect(p.heatEl.querySelector(".hm-sum b")!.textContent).toBe("12");
     expect(p.text()).toContain("visits read, the last 7 days");
@@ -238,16 +241,125 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
     const press = (label: string) => ([...p.heatEl.querySelectorAll("button")].find((b) => b.textContent === label) as unknown as HTMLButtonElement).click();
     press("30 days");
     await new Promise((r) => setTimeout(r, 40));
-    expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30");
+    expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30&read=0");
     const sel = p.heatEl.querySelector("select") as unknown as HTMLSelectElement;
     expect([...sel.options].map((o) => o.value)).toEqual(["/", "/sale", "/blog"]);
     sel.value = "/sale";
     sel.dispatchEvent(new p.win.Event("change") as never);
     await new Promise((r) => setTimeout(r, 40));
-    expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30&route=%2Fsale");
+    expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30&route=%2Fsale&read=0");
     press("Phone");
     await new Promise((r) => setTimeout(r, 40));
-    expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30&route=%2Fsale&dev=mobile");
+    expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30&route=%2Fsale&dev=mobile&read=0");
+    await p.close();
+  });
+
+  it("visits not read yet are read in the background: the view is drawn from what is read, never dimmed, and drawn once more when they are in", async () => {
+    const HEAT = "/api/account/projects/0123456789abcdef/watch/heat?days=7";
+    let reads = 0;
+    // what the view looked like at each request: was it dimmed, which page was drawn
+    const seen: [string, boolean, unknown][] = [];
+    const p = await page(
+      APP,
+      ACCOUNT,
+      (u: string) => {
+        // three visits are not read yet; each background read brings one in
+        if (u.includes("part=read")) return { schema: "genclass-heat/1", part: "read", days: 7, visits: { total: 12, read: 9 + ++reads, pending: 3 - reads, behind: 0 } };
+        const a = answer({ visits: { total: 12, read: 9 + reads, pending: 3 - reads, behind: 0 } });
+        // by then the newest visit of the page is another one
+        (a.page as any).backdrop = { rec: reads ? "b000000000000002" : "b000000000000001", chunks: 1, from: 0, to: 0, t: 0, until: 9000, w: 1280, h: 800 };
+        return a;
+      },
+      200,
+      { seen: (u, doc) => /\/watch\/heat\?/.test(u) && seen.push([u, doc.getElementById("hm-body").classList.contains("hm-busy"), doc.querySelector(".hm-port")]) },
+    );
+    expect(p.errors).toEqual([]);
+    // one answer at once from what is read, three background reads, one more answer when they are in: no timer, no more
+    expect(seen.map((x) => x[0])).toEqual([HEAT + "&read=0", HEAT + "&part=read", HEAT + "&part=read", HEAT + "&part=read", HEAT + "&read=0"]);
+    expect(seen.map((x) => x[1])).toEqual([false, false, false, false, false]);
+    // the page behind the clicks stayed the one drawn first, through the reads and the last answer
+    const port = p.heatEl.querySelector(".hm-port");
+    expect(port).not.toBeNull();
+    expect(seen.slice(1).every((x) => x[2] === port)).toBe(true);
+    expect(p.heatEl.querySelector(".hm-sum b")!.textContent).toBe("12");
+    expect(p.text()).not.toContain("more in the background");
+    expect(p.text()).not.toContain("not read yet");
+    await p.close();
+  });
+
+  it("a period the developer picks dims the view only when its answer takes a moment; opening the view again never does", async () => {
+    let ms = 0;
+    const p = await page(APP, ACCOUNT, answer(), 120, { slow: (u) => (u.includes("/watch/heat?") ? ms : 0) });
+    const body = p.doc.getElementById("hm-body")!;
+    const busy = () => body.classList.contains("hm-busy");
+    const press = (label: string) => ([...p.heatEl.querySelectorAll("button")].find((b) => b.textContent === label) as unknown as HTMLButtonElement).click();
+    // an answer that comes at once: the view changes without a flash
+    let dimmed = 0;
+    const watch = new (p.win as any).MutationObserver(() => busy() && dimmed++);
+    watch.observe(body, { attributes: true });
+    press("30 days");
+    await new Promise((r) => setTimeout(r, 60));
+    expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30&read=0");
+    expect(dimmed).toBe(0);
+    // an answer that takes a moment: dimmed after a quarter of a second, until it comes
+    ms = 600;
+    press("24 hours");
+    await new Promise((r) => setTimeout(r, 120));
+    expect(busy()).toBe(false);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(busy()).toBe(true);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(busy()).toBe(false);
+    expect(dimmed).toBe(1);
+    // the view opened again: asked again, what was drawn stays as it is until the answer is in
+    const port = p.heatEl.querySelector(".hm-port");
+    const n = p.asked.length;
+    p.doc.dispatchEvent(new (p.win as any).CustomEvent("gc:view", { detail: "recordings" }));
+    p.doc.dispatchEvent(new (p.win as any).CustomEvent("gc:view", { detail: "heat" }));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(busy()).toBe(false);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(p.asked.slice(n).filter((u) => u.includes("/watch/heat?"))).toEqual(["/api/account/projects/0123456789abcdef/watch/heat?days=1&read=0"]);
+    expect(dimmed).toBe(1);
+    expect(p.heatEl.querySelector(".hm-port")).toBe(port);
+    expect(p.errors).toEqual([]);
+    watch.disconnect();
+    await p.close();
+  });
+
+  it("while visits are read the line that counts them says so; reads that bring nothing in stop, and the line says what is left", async () => {
+    const lines: string[] = [];
+    const p = await page(
+      APP,
+      ACCOUNT,
+      // the storage does not answer: every read leaves the same three
+      (u: string) => (u.includes("part=read") ? { schema: "genclass-heat/1", part: "read", days: 7, visits: { total: 12, read: 9, pending: 3, behind: 0 } } : answer({ visits: { total: 12, read: 9, pending: 3, behind: 0 } })),
+      200,
+      { seen: (u, doc) => u.includes("part=read") && lines.push(doc.querySelector(".hm-sum .more").textContent) },
+    );
+    expect(p.errors).toEqual([]);
+    expect(lines).toEqual(["Reading 3 more in the background.", "Reading 3 more in the background."]);
+    expect(p.asked.filter((u) => u.includes("part=read"))).toHaveLength(2);
+    expect(p.heatEl.querySelector(".hm-sum .more")!.textContent).toBe("3 more not read yet.");
+    expect(p.heatEl.querySelector(".hm-sum b")!.textContent).toBe("9");
+    await p.close();
+  });
+
+  it("no visit read yet: the first ones are shown as soon as they are read", async () => {
+    let reads = 0;
+    const p = await page(
+      APP,
+      ACCOUNT,
+      (u: string) => {
+        if (u.includes("part=read")) return { schema: "genclass-heat/1", part: "read", days: 7, visits: { total: 12, read: 6 * ++reads, pending: 12 - 6 * reads, behind: 0 } };
+        return reads ? answer({ visits: { total: 12, read: 6 * reads, pending: 12 - 6 * reads, behind: 0 } }) : answer({ visits: { total: 12, read: 0, pending: 12, behind: 0 }, measured: 0, pages: [], page: null, findings: [], prompt: null });
+      },
+      200,
+    );
+    expect(p.errors).toEqual([]);
+    const HEAT = "/api/account/projects/0123456789abcdef/watch/heat?days=7";
+    expect(p.asked.filter((u) => u.includes("/watch/heat?"))).toEqual([HEAT + "&read=0", HEAT + "&part=read", HEAT + "&read=0", HEAT + "&part=read", HEAT + "&read=0"]);
+    expect(p.heatEl.querySelector(".hm-sum b")!.textContent).toBe("12");
     await p.close();
   });
 

@@ -16,6 +16,11 @@
 //   be clicked or run. Text a visitor's page held is only ever set as text.
 // - Colour: clicks are one blue from light to dark (more clicks, darker), never a rainbow. A rating is always a word
 //   ("Good", "Needs work", "Poor"); the table beside the page says everything the colours do.
+// - The view stays as it is unless the developer changes it. It is drawn from the visits already read (read=0, an
+//   answer that comes at once); visits not read yet are read in the background (part=read) with only the line that
+//   counts them changing, and the view is drawn once more when they are in, without dimming and with the same page
+//   behind the clicks. Only a period, page or device the developer picks dims it, and only when its answer takes
+//   longer than DIM_MS: an answer that comes at once changes the view without a flash.
 // - The client is one self-contained function (heatClient), serialised like watch-ui's: it reads watch-ui's helpers
 //   from window.__gcWatch and no module-level value.
 
@@ -141,7 +146,12 @@ function heatClient(): void {
   /** A click on the page itself (no element under it). */
   const isPage = (e: any): boolean => e.tag === "html" || e.tag === "body";
   const nameOf = (e: any): string => (isPage(e) ? "An empty part of the page" : e.label ? "“" + e.label + "”" : e.tag || "element");
-  const st: any = { days: 7, route: null, dev: null, heat: true, nums: true, reach: true, tries: 0, seq: 0, sample: false, timer: 0, on: false };
+  const st: any = { days: 7, route: null, dev: null, heat: true, nums: true, reach: true, seq: 0, sample: false, on: false, reading: false, quiet: false };
+  /** Background reads in a row while the view is open (each reads a few visits; about four minutes). */
+  const ROUNDS = 60;
+  /** How long a picked period, page or device may take before the view dims. */
+  const DIM_MS = 250;
+  let dim: any = 0;
   let data: any = null;
   let stage: any = null;
 
@@ -668,8 +678,14 @@ function heatClient(): void {
   function pick(route: string | null, dev: string | null): void {
     st.route = route;
     st.dev = dev;
-    st.tries = 0;
     void load();
+  }
+
+  /** The one line that changes while visits are read in the background. */
+  let elMore: any = null;
+  function sayMore(left: number): void {
+    if (!elMore) return;
+    elMore.textContent = left > 0 ? (st.reading ? "Reading " + n(left) + " more in the background." : n(left) + " more not read yet.") : "Every visit is read.";
   }
 
   function renderTop(j: any): void {
@@ -678,15 +694,19 @@ function heatClient(): void {
     if (j && j.visits) {
       sum.appendChild(mk("b", "", n(j.visits.read)));
       sum.appendChild(mk("span", "", (j.visits.read === 1 ? "visit" : "visits") + " read, " + (PERIOD[j.days] || "the last 7 days")));
-      if (j.visits.pending) sum.appendChild(mk("span", "more", "Reading " + n(j.visits.pending) + " more now."));
-      else if (j.visits.total > j.visits.read) sum.appendChild(mk("span", "more", "The newest " + n(j.visits.read) + " of " + n(j.visits.total) + "."));
+      elMore = null;
+      if (j.visits.pending) {
+        elMore = mk("span", "more");
+        elMore.setAttribute("aria-live", "polite");
+        sum.appendChild(elMore);
+        sayMore(j.visits.pending);
+      } else if (j.visits.total > j.visits.read) sum.appendChild(mk("span", "more", "The newest " + n(j.visits.read) + " of " + n(j.visits.total) + "."));
       if (st.sample) sum.appendChild(mk("span", "bdg warning", "Sample data"));
     }
     elTop.appendChild(sum);
     elTop.appendChild(
       seg("Period", [["1", "24 hours", st.days === 1], ["7", "7 days", st.days === 7], ["30", "30 days", st.days === 30]], (id) => {
         st.days = Number(id);
-        st.tries = 0;
         void load();
       }),
     );
@@ -732,8 +752,9 @@ function heatClient(): void {
       }),
     );
     cLegendMore.textContent = "Numbered boxes are the most clicked elements. Dashed lines show how far down views got." + ((pg.points || []).length >= 5000 ? " The newest 5,000 clicks are drawn." : "");
-    // the page with its clicks: kept while the same page of the same recording is shown
-    if (stage && stage.key === stageKey(pg)) {
+    // the page with its clicks: kept while the same page of the same recording is shown, and through a refresh nobody
+    // asked for (the newest visit of the page may be another by then; the page drawn stays)
+    if (stage && !stage.dead && (stage.key === stageKey(pg) || (st.quiet && stage.page.route === pg.route && stage.page.device === pg.device))) {
       stage.page = pg;
       stage.sig = "";
     } else {
@@ -984,6 +1005,7 @@ function heatClient(): void {
   // are still being read
   const elsewhere = ["rp-overview", "rp-health"].map((id) => document.getElementById(id)).filter((e) => e) as any[];
   let rpTries = 0;
+  let rpSig = "";
   // Overview's "Nothing broke" speaks of GenClass's own findings: while the recordings hold problems it says so
   // (the line is written again on every refresh and change of period, so it is watched)
   const advisor = document.getElementById("advisor") as any;
@@ -1001,14 +1023,18 @@ function heatClient(): void {
     if (!j) return;
     const sample = !!j.sample;
     const ans = sample ? { days: 7, visits: { total: 214, flagged: 23, pending: 0 }, problems: sampleProblems() } : j;
-    for (const host of elsewhere) {
+    // drawn again only when the answer says something else: the block stays as it is while more visits are read
+    const sig = JSON.stringify([ans.visits && ans.visits.total, ans.problems]);
+    const same = sig === rpSig;
+    rpSig = sig;
+    for (const host of same ? [] : elsewhere) {
       // nothing recorded: the block stays away
       host.classList.toggle("hidden", !sample && !(ans.visits && ans.visits.total));
       problemsBlock(host, ans, { title: "Problems in recordings", sample, most: 6, more: true });
     }
     recorded = sample ? 0 : (ans.problems || []).length;
     soften();
-    if (!sample && ans.visits && ans.visits.pending > 0 && rpTries++ < 8) setTimeout(() => void loadElsewhere(), 3000);
+    if (!sample && ans.visits && ans.visits.pending > 0 && rpTries++ < 8) setTimeout(() => void loadElsewhere(), 6000);
   }
   function sampleProblems(): any[] {
     return [
@@ -1190,28 +1216,70 @@ function heatClient(): void {
   }
 
   // ------------------------------------------------------------------ reading
-  async function load(): Promise<void> {
+  const ask = (more: string): Promise<any> => W.getJSON(HEAT + "?days=" + st.days + more);
+
+  /**
+   * Reads the answer and draws it, from the visits already read (read=0: it comes at once). `quiet`: a refresh nobody
+   * picked (the view opened again, visits were read in the background), so the view is never dimmed and keeps the page
+   * it has drawn. `more`: read the visits not read yet after it.
+   */
+  async function load(quiet?: boolean, more = !quiet): Promise<void> {
     const seq = ++st.seq;
-    clearTimeout(st.timer);
-    if (data) body.classList.add("hm-busy");
-    const j: any = await W.getJSON(HEAT + "?days=" + st.days + (st.route ? "&route=" + encodeURIComponent(st.route) : "") + (st.dev ? "&dev=" + st.dev : ""));
+    clearTimeout(dim);
+    if (data && !quiet) dim = setTimeout(() => body.classList.add("hm-busy"), DIM_MS);
+    const j: any = await ask((st.route ? "&route=" + encodeURIComponent(st.route) : "") + (st.dev ? "&dev=" + st.dev : "") + "&read=0");
     if (seq !== st.seq) return;
+    clearTimeout(dim);
     st.sample = !!(j && j.sample);
     data = st.sample ? sampleAnswer() : j;
+    st.quiet = !!quiet;
     render();
-    // visits not read yet are read by the next answers, a few at a time
-    if (st.on && data && data.visits && data.visits.pending > 0 && st.tries++ < 20) st.timer = setTimeout(() => void load(), 2500);
+    st.quiet = false;
+    if (more) void readMore();
+  }
+
+  /**
+   * Visits not read yet are read in the background, a few at a time. Only the line that counts them changes; the view
+   * is drawn once more when they are in (and once at the start when no visit was read before, so there is something to
+   * see).
+   */
+  async function readMore(): Promise<void> {
+    const left = (v: any): number => (v ? (v.pending || 0) + (v.behind || 0) : 0);
+    if (st.reading || st.sample || !st.on || !data || !left(data.visits)) return;
+    const days = st.days;
+    const same = (): boolean => st.on && st.days === days;
+    let todo = left(data.visits);
+    let none = !data.visits.read;
+    let stuck = 0;
+    st.reading = true;
+    sayMore(data.visits.pending || 0);
+    for (let i = 0; i < ROUNDS && todo > 0 && same(); i++) {
+      const r: any = await ask("&part=read");
+      if (!r || !r.visits || !same()) break;
+      const now = left(r.visits);
+      // two reads that brought nothing in: the storage does not answer, the next visit to this view tries again
+      if (now >= todo && ++stuck > 1) break;
+      if (now < todo) stuck = 0;
+      todo = now;
+      sayMore(r.visits.pending || 0);
+      if (none && r.visits.read > 0) {
+        none = false;
+        await load(true);
+        if (same()) sayMore(r.visits.pending || 0);
+      }
+    }
+    st.reading = false;
+    if (same()) await load(true);
+    // the period changed while this ran: its visits are read now
+    else if (st.on) void readMore();
   }
 
   function onView(v: string): void {
     const on = v === "heat";
     if (on === st.on) return;
     st.on = on;
-    clearTimeout(st.timer);
-    if (on) {
-      st.tries = 0;
-      void load();
-    }
+    // opened again: what was drawn stays until the answer is in
+    if (on) void load(!!data, true);
   }
   document.addEventListener("gc:view", (e: any) => onView(e.detail));
   if (location.hash.slice(1) === "heat") onView("heat");
