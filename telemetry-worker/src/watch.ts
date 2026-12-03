@@ -30,7 +30,7 @@ import { readCapped } from "./http.js";
 import { ownerOf } from "./paid.js";
 import { FREE, firstPlanWith, GRANT_PLAN, hasLiveWatch, planGatesOpen, recordingsLimit, stripeMode, type Plan } from "./plans.js";
 import { monthOf } from "./usage.js";
-import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, recProblems, saveVitals, storyAnswer } from "./watch-heat.js";
+import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, readAnswer, recProblems, saveVitals, storyAnswer } from "./watch-heat.js";
 
 export const WATCH_SCHEMA = "genclass-watch/1";
 /** The runtime that records (InitOptions.watch). */
@@ -595,6 +595,7 @@ export async function watchApi(
   if (!get) return json(405, { ok: false, error: "method not allowed" });
   if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl, bucket: env.BUCKET }));
   if (sub === "/heat" && url.searchParams.get("part") === "problems") return json(200, await problemsAnswer(db, env.BUCKET, token, plan, now, url.searchParams));
+  if (sub === "/heat" && url.searchParams.get("part") === "read") return json(200, await readAnswer(db, env.BUCKET, token, now, url.searchParams));
   if (sub === "/heat") return json(200, await heatAnswer(db, env.BUCKET, token, plan, now, url.searchParams, { upgradeUrl }));
   if (!m) return json(404, { ok: false, error: "not found" });
   if (url.searchParams.has("story")) {

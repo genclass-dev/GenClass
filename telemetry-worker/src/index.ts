@@ -10,6 +10,7 @@ import { planRetention, stripeMode } from "./plans.js";
 import { REPORT_CRON } from "./report.js";
 import { reportRetention, reportSweep } from "./report-sweep.js";
 import { watchRetention } from "./watch.js";
+import { storySweep } from "./watch-heat.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
 export { WatchRoom } from "./watch.js";
 
@@ -32,8 +33,9 @@ export default {
    *
    * At 7 minutes past every hour (REPORT_CRON): GenClass reports that are due and P0 alerts (src/report-sweep.ts).
    *
-   * Every 20 minutes (SWEEP_CRON): the GitHub App's owed reviews and nothing else (src/github/handlers.ts
-   * githubSweep), which is what finishes a check that an unfinished job left in progress.
+   * Every 20 minutes (SWEEP_CRON): the GitHub App's owed reviews (src/github/handlers.ts githubSweep), which is what
+   * finishes a check that an unfinished job left in progress, and the stories of recordings that ended or went quiet
+   * (src/watch-heat.ts storySweep), so the Heatmap and the lists find them made.
    *
    * Daily, and for any other trigger (a collector whose configuration has only the daily one): delete dashboard rows,
    * export copies and their index past each plan's retention (src/plans.ts; R2's lifecycle rules expire events/ after
@@ -46,6 +48,8 @@ export default {
     if (!db) return;
     if (event?.cron === SWEEP_CRON) {
       ctx.waitUntil(githubSweep(env).catch(() => undefined));
+      // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them
+      if (env.BUCKET) ctx.waitUntil(storySweep(db, env.BUCKET, new Date()).catch(() => undefined));
       return;
     }
     if (event?.cron === REPORT_CRON) {
