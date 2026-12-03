@@ -6,7 +6,8 @@
 //                                        gzip (z=1) or plain JSON (z=0, the pagehide beacon) of an array of events
 //   (also under /api/v1/watch, as /api/v1/events is)
 //   The dashboard's reads (src/collector.ts for a private link, src/auth.ts for an account's app): the recordings
-//   list and who is on the site now (watchList), one recording's chunks (watchChunks), the live socket (watchLive).
+//   list and who is on the site now (watchList), one recording's chunks (watchChunks), the live socket (watchLive),
+//   and from src/watch-heat.ts the heatmap (/heat) and one recording as a story (/<rec>?story=1).
 //
 // Invariants:
 // - Scale: a chunk goes straight to R2 (watch/<token>/<rec>/<seq>.json.gz); D1 is written once when a recording
@@ -29,6 +30,7 @@ import { readCapped } from "./http.js";
 import { ownerOf } from "./paid.js";
 import { FREE, firstPlanWith, GRANT_PLAN, hasLiveWatch, planGatesOpen, recordingsLimit, stripeMode, type Plan } from "./plans.js";
 import { monthOf } from "./usage.js";
+import { forgetHeat, heatAnswer, heatRetention, saveVitals, storyAnswer } from "./watch-heat.js";
 
 export const WATCH_SCHEMA = "genclass-watch/1";
 /** The runtime that records (InitOptions.watch). */
@@ -417,6 +419,13 @@ async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now
     return reply(503, { ok: false, error: "storage unavailable" });
   }
 
+  // the page views' paint timings, for the heatmap (src/watch-heat.ts): a row per page view, never a reason to refuse
+  if (events.some((e) => e[0] === "T")) {
+    const kept = saveVitals(db, token, rec, at, dev, events).then(() => undefined, () => undefined);
+    if (opts.waitUntil) opts.waitUntil(kept);
+    else await kept;
+  }
+
   // while someone watches this app, the chunk goes on to them (a paid plan's Live Watch)
   let live = false;
   if (pw.live && (await watched(env, token, now.getTime()))) {
@@ -575,11 +584,17 @@ export async function watchApi(
     if (!row) return json(404, { ok: false, error: "not found" });
     await deleteChunks(env.BUCKET, recPrefix(token, m[1]!));
     await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).run();
+    await forgetHeat(db, token, m[1]!);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   }
   if (!get) return json(405, { ok: false, error: "method not allowed" });
   if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl }));
+  if (sub === "/heat") return json(200, await heatAnswer(db, env.BUCKET, token, plan, now, url.searchParams, { upgradeUrl }));
   if (!m) return json(404, { ok: false, error: "not found" });
+  if (url.searchParams.has("story")) {
+    const s = await storyAnswer(db, env.BUCKET, token, m[1]!, now);
+    return s ? json(200, s) : json(404, { ok: false, error: "not found" });
+  }
   const r = await watchChunks(env.BUCKET, db, token, m[1]!, int(url.searchParams.get("from"), MAX_SEQ), url.searchParams.has("n") ? int(url.searchParams.get("n"), READ_CHUNKS) : READ_CHUNKS);
   return r ? json(200, r) : json(404, { ok: false, error: "not found" });
 }
@@ -601,6 +616,7 @@ async function deleteChunks(bucket: BucketLike, prefix: string): Promise<void> {
 export async function forgetRecordings(db: D1Like, bucket: BucketLike, tokens: string[]): Promise<void> {
   for (const t of tokens) {
     await db.prepare("DELETE FROM watch_recordings WHERE token = ?").bind(t).run().catch(() => undefined);
+    await forgetHeat(db, t);
     await deleteChunks(bucket, `watch/${t}/`).catch(() => undefined);
   }
 }
@@ -613,10 +629,12 @@ export async function watchRetention(db: D1Like, bucket: BucketLike, now: Date, 
     try {
       await deleteChunks(bucket, recPrefix(r.token, r.rec));
       await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(r.token, r.rec).run();
+      await forgetHeat(db, r.token, r.rec);
     } catch {
       /* the next run tries again */
     }
   }
+  await heatRetention(db, now);
   return old.results.length;
 }
 
