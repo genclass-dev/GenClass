@@ -541,6 +541,7 @@ describe("accounts: device flow for the CLI (RFC 8628)", () => {
     expect(page.indexOf("Approve only a sign-in you started")).toBeLessThan(page.indexOf('id="yes"'));
     // what the terminal can do is a list, each line something a route does for it (src/cli.ts), and what it never can
     expect(page).toContain("show your apps' dashboards, visitor analytics and stored events");
+    expect(page).toContain("show your apps' recordings as text: what a visitor did on each page, where visitors click, how fast pages paint, and who is on the site now");
     expect(page).toContain("your question and the app's numbers go to the model");
     expect(page).toContain("show and change where an app's alerts are sent, its funnels, and its private dashboard link");
     expect(page).toContain("make a team invite link");

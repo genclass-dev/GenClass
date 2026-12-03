@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Live Watch measures how fast every page paints, and where in an element a click lands.** With `watch` on, the
+  recorder reads the browser's own paint entries on every page load, and on every page change inside the app where
+  the browser measures those (soft navigations): the first and the largest contentful paint in ms (FCP, LCP), the wait
+  for the page's first byte, the kind of load, the largest paint's element (its tag, a short name from its markup, an
+  image's address without its query, its size) and the largest paint's time in three parts. They go in the recording
+  as one `T` event per page view; a click's `C` event gains two numbers, 0 to 1000 across and down its element. The
+  app's dashboard adds them up in its new Heatmap (where visitors click most, FCP and LCP for every page, what to
+  fix), and the `genclass` command and `@genclass/mcp` read the same. **What is sent changes** for apps with `watch`
+  on: these numbers and names, no new page text (TELEMETRY.md "Live Watch and recordings"); every opt-out still turns
+  it off, and an app without `watch` sends nothing new. A view that was in a background tab before it painted reports
+  no timings. The recorder's lazy chunk is 9.0 KB minified and gzipped (7.0 KB before); the first load is unchanged.
+  Nothing of it reaches the event log, a situation or the model.
+
 - **genclass.dev's dashboard and account pages run GenClass** (the collector on genclass.dev; nothing changes in the
   runtime). The pages a signed-in developer uses (Home, Get started, New app, an app's dashboard, the report and
   GitHub settings) and the sample dashboard load runtime 0.3.0-beta.10 from jsDelivr with its SRI hash, in heal mode

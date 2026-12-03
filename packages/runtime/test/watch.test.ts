@@ -9,7 +9,7 @@ import { createRuntime } from "../src/index.js";
 import type { RuntimeImpl } from "../src/runtime.js";
 import { fromPairs } from "../src/cdn/config.js";
 import { watchRegistry } from "../src/watch/start.js";
-import { COPY_AFTER, COPY_EVERY_MS, deviceOf, dots, isAutomation, MAX_SHEET, sheetKey, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
+import { COPY_AFTER, COPY_EVERY_MS, deviceOf, dots, elementName, isAutomation, MAX_SHEET, sheetKey, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
 import type { TelemetryTransport } from "../src/types.js";
 import { FakeClock, ScriptedDecider } from "./helpers.js";
 
@@ -556,5 +556,214 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     expect(deviceOf({ userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)" } as Navigator)).toBe("tablet");
     expect(deviceOf({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 5 } as Navigator)).toBe("tablet");
     expect(deviceOf({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } as Navigator)).toBe("desktop");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Paint timings: the browser's own entries, handed over by a stand-in PerformanceObserver.
+
+interface PerfList {
+  getEntries(): unknown[];
+}
+function fakePerf(o: { types?: string[]; nav?: Record<string, unknown> | null; resources?: Record<string, Record<string, unknown>>; visibility?: unknown[] } = {}) {
+  const watchers = new Map<string, ((list: PerfList) => void)[]>();
+  let live = 0;
+  class PO {
+    static supportedEntryTypes = o.types ?? ["paint", "largest-contentful-paint"];
+    constructor(private fn: (list: PerfList) => void) {}
+    observe(x: { type: string; buffered?: boolean }) {
+      live++;
+      watchers.set(x.type, [...(watchers.get(x.type) ?? []), this.fn]);
+    }
+    disconnect() {
+      live--;
+    }
+  }
+  const win = window as unknown as Record<string, unknown>;
+  const perf = window.performance as unknown as Record<string, unknown>;
+  const real = { PO: win.PerformanceObserver, byType: perf.getEntriesByType, byName: perf.getEntriesByName };
+  Object.defineProperty(window, "PerformanceObserver", { value: PO, configurable: true, writable: true });
+  const nav = o.nav === null ? [] : [o.nav ?? { name: "https://shop.example/pricing?ref=mail", responseStart: 200, activationStart: 0, type: "navigate" }];
+  perf.getEntriesByType = (t: string) => (t === "navigation" ? nav : t === "visibility-state" ? (o.visibility ?? []) : []);
+  perf.getEntriesByName = (n: string) => (o.resources?.[n] ? [o.resources[n]] : []);
+  return {
+    observed: () => [...watchers.keys()],
+    give(type: string, ...entries: unknown[]) {
+      for (const fn of watchers.get(type) ?? []) fn({ getEntries: () => entries });
+    },
+    get live() {
+      return live;
+    },
+    restore() {
+      Object.defineProperty(window, "PerformanceObserver", { value: real.PO, configurable: true, writable: true });
+      perf.getEntriesByType = real.byType;
+      perf.getEntriesByName = real.byName;
+    },
+  };
+}
+const paints = (sent: Sent[]) => all(sent).filter((e) => e[0] === "T").map((e) => e[2] as Record<string, unknown>);
+/** Let a second of the fake clock pass and the chunk go. */
+async function later(a: { clock: FakeClock }, ms = 12_000) {
+  for (let i = 0; i < 4; i++) {
+    await a.clock.advance(ms / 4);
+    await settle();
+  }
+}
+
+describe("Live Watch: paint timings on every page (LIVE-WATCH.md section 10)", () => {
+  let perf: ReturnType<typeof fakePerf> | null = null;
+  afterEach(() => {
+    perf?.restore();
+    perf = null;
+    delete (document as unknown as Record<string, unknown>).visibilityState;
+  });
+
+  it("a page load sends its first and largest contentful paint, the largest paint's element and its time in parts", async () => {
+    document.body.innerHTML = `<main><img class="hero" src="/hero.jpg"><p>Parts for every winter</p></main>`;
+    perf = fakePerf({ resources: { "https://cdn.example/hero.jpg?w=1200&sig=abc": { requestStart: 350, responseEnd: 900 } } });
+    const a = await wrun();
+    await started(a);
+    expect(perf.observed().sort()).toEqual(["largest-contentful-paint", "paint"]);
+    const img = byTag(snap(a.sent)[3], "img")[0]![0];
+    perf.give("paint", { name: "first-paint", startTime: 610 }, { name: "first-contentful-paint", startTime: 640.4 });
+    perf.give("largest-contentful-paint", { startTime: 1200.2, element: document.querySelector("img"), url: "https://cdn.example/hero.jpg?w=1200&sig=abc", size: 90_000 });
+    await sentKind(a, "T");
+    expect(paints(a.sent)).toEqual([
+      { n: 1, v: 0, r: "/pricing", fcp: 640, lcp: 1200, el: img, tag: "img", key: "img.hero", url: "https://cdn.example/hero.jpg", size: 90_000, ttfb: 200, nt: "navigate", rd: 150, rl: 550, ed: 300 },
+    ]);
+    // the same numbers are not sent again; a later, larger paint is
+    perf.give("largest-contentful-paint", { startTime: 1200.2, element: document.querySelector("img"), url: "https://cdn.example/hero.jpg?w=1200&sig=abc", size: 90_000 });
+    await later(a);
+    expect(paints(a.sent)).toHaveLength(1);
+    perf.give("largest-contentful-paint", { startTime: 2600, element: document.querySelector("p"), url: "", size: 120_000 });
+    await later(a);
+    expect(paints(a.sent)).toHaveLength(2);
+    expect(paints(a.sent)[1]).toMatchObject({ n: 1, v: 0, fcp: 640, lcp: 2600, tag: "p", key: "p", ttfb: 200, rd: 0, rl: 0, ed: 2400 });
+    expect(paints(a.sent)[1]!.url).toBeUndefined();
+    a.rt.destroy();
+    rt = null;
+    expect(perf.live).toBe(0);
+  });
+
+  it("an element the app keeps out of recordings gives its tag only; a prerendered page counts from when it was shown", async () => {
+    document.body.innerHTML = `<div data-genclass-ignore><img id="avatar" class="me" src="/u/7.png"></div>`;
+    perf = fakePerf({ nav: { name: "https://shop.example/account", responseStart: 900, activationStart: 1000, type: "prerender" } });
+    const a = await wrun();
+    await started(a);
+    perf.give("paint", { name: "first-contentful-paint", startTime: 1300 });
+    perf.give("largest-contentful-paint", { startTime: 1500, element: document.getElementById("avatar"), url: "https://shop.example/u/7.png", size: 400 });
+    await sentKind(a, "T");
+    expect(paints(a.sent)).toEqual([{ n: 1, v: 0, r: "/account", fcp: 300, lcp: 500, tag: "img", size: 400, ttfb: 0, nt: "prerender", rd: 0, rl: 0, ed: 500 }]);
+  });
+
+  it("a page that was in a background tab before it painted reports nothing", async () => {
+    perf = fakePerf({ visibility: [{ name: "hidden", startTime: 300 }, { name: "visible", startTime: 500 }] });
+    const a = await wrun();
+    await started(a);
+    perf.give("paint", { name: "first-contentful-paint", startTime: 640 });
+    perf.give("largest-contentful-paint", { startTime: 900, element: document.body, size: 10 });
+    await later(a);
+    expect(paints(a.sent)).toEqual([]);
+    a.rt.destroy();
+    rt = null;
+    window.sessionStorage.clear();
+    perf.restore();
+
+    // hidden now, and the browser keeps no history of it
+    perf = fakePerf();
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    const b = await wrun();
+    await started(b);
+    perf.give("paint", { name: "first-contentful-paint", startTime: 640 });
+    await later(b);
+    expect(paints(b.sent)).toEqual([]);
+  });
+
+  it("hiding the tab sends what is known at once, and a paint after that is not counted", async () => {
+    document.body.innerHTML = `<h1 id="title">Winter tyres</h1>`;
+    perf = fakePerf();
+    const a = await wrun();
+    await started(a);
+    perf.give("paint", { name: "first-contentful-paint", startTime: 420 });
+    perf.give("largest-contentful-paint", { startTime: 480, element: document.getElementById("title"), size: 3000 });
+    const before = a.sent.length;
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    const chunk = a.sent.slice(before).flatMap((x) => x.events);
+    expect(chunk.map((e) => e[0])).toEqual(["T", "H"]);
+    expect(chunk[0]![2]).toMatchObject({ n: 1, v: 0, fcp: 420, lcp: 480, key: "h1#title" });
+    perf.give("largest-contentful-paint", { startTime: 900_000, element: document.body, size: 9000 });
+    await later(a);
+    expect(paints(a.sent)).toHaveLength(1);
+  });
+
+  it("leaving the page sends the paints before the page goes", async () => {
+    perf = fakePerf();
+    const a = await wrun();
+    await started(a);
+    perf.give("paint", { name: "first-contentful-paint", startTime: 800 });
+    const before = a.sent.length;
+    window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    expect(a.sent.slice(before).flatMap((x) => x.events).map((e) => e[0])).toEqual(["T", "X"]);
+  });
+
+  it("a page change inside the app is its own view where the browser measures it", async () => {
+    document.body.innerHTML = `<h1>Cart</h1><section class="summary">Total</section>`;
+    perf = fakePerf({ types: ["paint", "largest-contentful-paint", "soft-navigation", "interaction-contentful-paint"] });
+    const a = await wrun();
+    await started(a);
+    expect(perf.observed().sort()).toEqual(["interaction-contentful-paint", "largest-contentful-paint", "paint", "soft-navigation"]);
+    const h1 = byTag(snap(a.sent)[3], "h1")[0]![0];
+    // its paint can come before the page change's own entry
+    perf.give("interaction-contentful-paint", { interactionId: 7, startTime: 5000, presentationTime: 5420, element: document.querySelector("h1"), size: 4000 });
+    perf.give("soft-navigation", { name: "https://shop.example/cart?step=1", startTime: 5000, duration: 180, interactionId: 7 });
+    // an older shape of the same entries: matched by the navigation's id, the entry's start is the paint
+    perf.give("soft-navigation", { name: "https://shop.example/checkout", startTime: 7000, navigationId: "n2" });
+    perf.give("interaction-contentful-paint", { navigationId: "n2", startTime: 7300, element: document.querySelector("section"), size: 800 });
+    // the same page change reported again changes nothing
+    perf.give("soft-navigation", { name: "https://shop.example/cart?step=1", startTime: 5000, duration: 180, interactionId: 7 });
+    await sentKind(a, "T");
+    const got = paints(a.sent);
+    expect(got).toEqual([
+      { n: 1, v: 1, r: "/cart", fcp: 180, lcp: 420, el: h1, tag: "h1", key: "h1", size: 4000, ts: expect.any(Number) },
+      { n: 1, v: 2, r: "/checkout", fcp: 300, lcp: 300, el: expect.any(Number), tag: "section", key: "section.summary", size: 800, ts: expect.any(Number) },
+    ]);
+    expect((got[1]!.ts as number) - (got[0]!.ts as number)).toBe(2000);
+  });
+
+  it("a browser without these entries records as before", async () => {
+    perf = fakePerf({ types: ["mark", "measure"] });
+    const a = await wrun();
+    await started(a);
+    expect(perf.observed()).toEqual([]);
+    await later(a);
+    expect(paints(a.sent)).toEqual([]);
+  });
+
+  it("a click says where in its element it landed", async () => {
+    document.body.innerHTML = `<button id="b">Add to cart</button>`;
+    const a = await wrun();
+    await started(a);
+    const btn = byTag(snap(a.sent)[3], "button")[0]![0];
+    const el = document.getElementById("b")!;
+    el.getBoundingClientRect = () => ({ left: 0, top: 10, width: 100, height: 40, right: 100, bottom: 50, x: 0, y: 10, toJSON: () => ({}) }) as DOMRect;
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 25, clientY: 30 }));
+    await sentKind(a, "C");
+    expect(all(a.sent).filter((e) => e[0] === "C").map((e) => e.slice(2))).toEqual([[25, 30, btn, 250, 500]]);
+  });
+
+  it("names an element from its markup, without generated ids and classes", () => {
+    const el = (html: string) => {
+      const d = document.createElement("div");
+      d.innerHTML = html;
+      return d.firstElementChild!;
+    };
+    expect(elementName(el(`<img data-genclass-name="hero image" id="x">`))).toBe(`[data-genclass-name="hero image"]`);
+    expect(elementName(el(`<button data-testid="add-to-cart" class="btn">Add</button>`))).toBe(`[data-testid="add-to-cart"]`);
+    expect(elementName(el(`<h1 id="title" class="big">T</h1>`))).toBe("h1#title");
+    expect(elementName(el(`<div id="radix-:r1:" class="css-1q2w3e4r card md:flex product-card sc-abc more"></div>`))).toBe("div.card.product-card");
+    expect(elementName(el(`<p id="item-88213">x</p>`))).toBe("p");
   });
 });

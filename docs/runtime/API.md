@@ -111,7 +111,9 @@ linked stylesheet the page can read, once per recording, since 0.3.0-beta.9), th
 dots, a password, card or one-time-code field is never read, scripts and handlers are never recorded;
 `data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` change what text is
 kept, `watch: { sample }` (0 to 1) records a share of visits, and crawlers and automated browsers are skipped
-(`runtime.watch.reason` "automation") unless `watch: { automation: true }`. A lazy chunk (`dist/watch/index.js`, 6.9 KB gzip),
+(`runtime.watch.reason` "automation") unless `watch: { automation: true }`. From 0.3.0-beta.11 a recording also carries each page
+view's paint timings (FCP, LCP, the first byte, the largest element's tag and name) and where in its element a click
+landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10 and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 9.0 KB gzip),
 outside the event log. `rt.watch` is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the
 visitor agrees, `stop()` stops and forgets the tab's recording). Also `data-watch="on"`, `watch=on` in the meta tag,
 `window.GENCLASS_CONFIG.watch`.

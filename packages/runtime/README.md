@@ -381,8 +381,9 @@ observing with no download and no worker.
 - **Live Watch (beta) is off unless you turn it on** (`GenClass.init({ token, watch: true })`; from
   0.3.0-beta.8): **it sends page text**, the page's layout, text and readable stylesheets, then its changes, the pointer, clicks and
   scrolling, with typed text as dots and password, card and one-time-code fields never read, so your dashboard can
-  replay visits and show every screen live, with each visit's city and country (never the IP address). A console line
-  says so on each recorded page; every opt-out turns it off
+  replay visits and show every screen live, with each visit's city and country (never the IP address). From the next
+  beta it also sends how fast each page painted (FCP and LCP, numbers from the browser) and where in an element a
+  click landed, for the dashboard's Heatmap. A console line says so on each recorded page; every opt-out turns it off
   ([TELEMETRY.md](TELEMETRY.md#live-watch-and-recordings-beta)).
 - **Interaction analytics are off unless you turn them on** (new in `0.3.0-beta.1`; `0.3.0-beta.0` does not have
   them). `GenClass.init({ token, analytics: true })` also sends, per page view, the route, engaged time, scroll depth,

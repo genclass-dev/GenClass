@@ -366,6 +366,8 @@ both slow baselines show and it does not is named as what a slow response alone 
 | `genclass_explore` | `start` / `report` / `stop`: find what depends on response order |
 | `genclass_replay` | `arm` / `result`: reproduce one finding exactly |
 | `genclass_analytics` | per-endpoint latency, error rates and request counts, learned relations and flows; production numbers from your GenClass dashboard |
+| `genclass_sessions` | `{id?, live?, limit?}`: what real visitors did on the live site, from your dashboard's Recordings and Live Watch: the recorded visits newest first (device, place, first page, pages, clicks, problems), who is on the site now with `live: true`, and one visit told as a story with `id` (a visit's id, the start of one, or `latest`): each page in order, each click with the element and whether anything changed, what did not answer, the errors |
+| `genclass_heatmap` | `{days?, route?, device?}`: every recorded visit added up, from your dashboard's Heatmap: for each page its loads, FCP and LCP in milliseconds at the 75th percentile with the share of good, slow and poor loads, the largest element and where the time went; where visitors click on one page (each element with its selector, clicks, clicks that changed nothing, rage clicks), how far down they scroll, and the findings with what to do about each |
 | `genclass_setup` | the lines to add for your framework, and the config lines for the client it runs in |
 | `genclass_scan` | `{url, phone?, hosted?}`: audit any page (the dev server or a site you do not own) with the 23 measured visual checks in headless Chromium: a score and each problem with its element, selector and a suggested CSS fix, plus the JSON report. Runs `npx @genclass/runtime@0.3.0-beta.10 scan --json --local` (or the project's own runtime); needs Playwright's Chromium (`npx playwright install chromium`), or `hosted: true` for the genclass.dev page check (public pages only, the URL is sent there); the agent asks before either |
 | `genclass_clear` | forget recorded runs and findings |
@@ -384,7 +386,7 @@ both slow baselines show and it does not is named as what a slow response alone 
 |---|---|---|
 | `GENCLASS_AGENT_PORT` | `47357` | the bridge's port (the page then needs `connectAgent(rt, { url })`) |
 | `GENCLASS_STATE_DIR` | `.genclass/agent` | where findings persist between sessions; `none` keeps them in memory |
-| `GENCLASS_DASHBOARD` | | your dashboard's private link, for `genclass_analytics` `production` (`sample` reads the public sample) |
+| `GENCLASS_DASHBOARD` | | your dashboard's private link, for `genclass_analytics` `production`, `genclass_sessions` and `genclass_heatmap` (`sample` reads the public sample, which has no recorded visits) |
 | `GENCLASS_REPORT` | | `on` (with `GENCLASS_DASHBOARD`), or a dashboard link or secret: mirror this server's log of the loop to that dashboard's Closed-loop development view (each finding, each time its evidence is read, each replay armed and its verdict, each regression test written, each explore report, each clear), which draws every issue's path (found, reproduced, fix proven, closed, or round again) with counts and lists the log. Ids, kinds, page paths, verdicts, counts and times only, never page text; off unless set ([AGENT.md section 4.5](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/AGENT.md)) |
 | `GENCLASS_AGENT_ORIGINS` | | exact page origins allowed besides this machine's, e.g. `http://192.168.1.20:5173` (the page then needs `connectAgent(rt, { anyHost: true })`) |
 | `GENCLASS_TOKEN_DIR` | `~/.genclass` | where the bridge keeps its API token (mode 0600) for the hook and other sessions |
@@ -404,8 +406,11 @@ your machine (the exceptions are under Privacy). See section 6 of
 By default the server collects nothing and sends nothing to GenClass or anyone else. Findings stay on your machine, in
 `.genclass/agent/` in the server's working directory (the project, for clients that start servers there; set
 `GENCLASS_STATE_DIR` for clients that do not, such as Claude Desktop), which the server gitignores, and in the bridge's memory; the bridge's token is in
-`~/.genclass`. `genclass_analytics` `{source: "production"}` reads
-your own GenClass dashboard when you set `GENCLASS_DASHBOARD` to its private link. `genclass_scan` loads the page the
+`~/.genclass`. `genclass_analytics` `{source: "production"}`, `genclass_sessions` and `genclass_heatmap` read
+your own GenClass dashboard when you set `GENCLASS_DASHBOARD` to its private link: they ask that dashboard and send it
+nothing else. What they bring back is what the dashboard shows you under your app's plan (recorded visits as text:
+page paths, element names and labels, timings; never a password, a card number or what a visitor typed, which the
+recorder does not keep). `genclass_scan` loads the page the
 agent names (that is the page's own traffic) in a local browser; only with `hosted: true` is the URL sent to the
 genclass.dev page check, and when the project has no `@genclass/runtime` with `scan`, npx downloads the version this release pins, `@genclass/runtime@0.3.0-beta.10`, from npm. With `GENCLASS_REPORT` set (off by
 default) the server also mirrors its log of the loop to that dashboard, in small batches: the id, kind and page path of

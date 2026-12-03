@@ -8,6 +8,7 @@
 // No external scripts; styles and fonts only from Google Fonts. Inline <script>/<style> run under a per-response CSP
 // nonce; dynamic text is inserted with textContent in scripts and escaped (esc) in server-rendered HTML.
 
+import { HEAT_CSS, HEAT_JS, heatSections } from "./heat-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
@@ -2573,11 +2574,11 @@ const DASH_JS = `
   (function(){
     var VIEW = { top: "overview", trend: "overview", usage: "overview", advisor: "overview", getc: "overview", found: "problems", "possible-s": "problems", where: "pages", did: "pages",
       "recent-s": "activity", visits: "visitors", "ix-sources": "visitors", "ix-devices": "visitors", "ix-sessions": "visitors", "ix-entry": "visitors", "ix-funnels": "visitors", clicks: "visitors", moves: "visitors",
-      "health-s": "health", adv: "health", loop: "loop", live: "live", recordings: "recordings", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
+      "health-s": "health", adv: "health", loop: "loop", live: "live", recordings: "recordings", heat: "heat", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
     // each view's title; a second entry would be a one-line description under it (none today)
     var TITLE = {
       problems: ["Problems"], pages: ["Pages and actions"], activity: ["Activity"], visitors: ["Visitors"], health: ["Health"],
-      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
+      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], heat: ["Heatmap", "Where visitors click, and how fast every page paints."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
     };
     var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
@@ -3027,6 +3028,8 @@ ${out}<div class="row"><button class="btn sm" type="button" data-mklink${private
 /** What the MCP server gives a coding agent (packages/mcp/src/tools.ts), for the MCP view's table. */
 const MCP_TOOLS: [string, string][] = [
   ["genclass_analytics", "Production and local numbers"],
+  ["genclass_sessions", "Recorded visits, each one as a story"],
+  ["genclass_heatmap", "Clicks, FCP and LCP per page, what to fix"],
   ["genclass_findings", "What broke on local pages"],
   ["genclass_explain", "One finding in causal order, with a test"],
   ["genclass_explore", "Re-runs with the network reordered"],
@@ -3144,6 +3147,7 @@ ${
     [
       { href: "#live", label: "Live Watch", icon: "eye", tag: "Beta", count: "c-live", tour: "30|Live Watch|See every visitor's screen as it happens. It is in beta.", tourView: "live" },
       { href: "#recordings", label: "Recordings", icon: "video", tour: "40|Recordings|Replay any visit page by page, with typed text hidden.", tourView: "recordings" },
+      { href: "#heat", label: "Heatmap", icon: "flame" },
     ],
     [
       { href: "#found", label: "Problems", icon: "alert", count: "c-found" },
@@ -3335,6 +3339,7 @@ ${connect}
 </section>
 </div>
 ${watchSections()}
+${heatSections()}
 ${mcpView(!!acct, !!opts.privateLink, member)}
 ${settings}
 ${opts.extra?.html ?? ""}
@@ -3358,9 +3363,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WATCH_CSS,
+    css: DASH_CSS + WATCH_CSS + HEAT_CSS,
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS) + WATCH_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS) + WATCH_JS + HEAT_JS,
     tour: "dashboard",
     link: acct ? null : (opts.link ?? null),
   });

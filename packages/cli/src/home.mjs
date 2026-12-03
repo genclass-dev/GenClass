@@ -30,6 +30,9 @@ export const COMMANDS = [
   ["connections", "alerts, GitHub, your coding agent", true],
   ["suggest", "what your app is missing", true],
   ["profile", "your account and plan, and upgrade", true],
+  ["recordings", "visits, each one as a story", false],
+  ["heatmap", "where they click, FCP and LCP per page", false],
+  ["live", "who is on your site right now", false],
   ["health", "how GenClass runs on your pages", false],
   ["report", "the period as Markdown", false],
   ["export", "every stored event, as a file", false],
@@ -47,7 +50,7 @@ export const COMMANDS = [
   ["remove", "take GenClass out of this app", false],
 ];
 
-const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "logout", "whoami", "version", "connect", "init", "audit"];
+const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
 
 /** The short list on Free (the account has no Pro): the commands that work there, numbered on their own. */
 export const FREE_MENU = [

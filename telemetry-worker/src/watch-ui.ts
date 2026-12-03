@@ -1956,6 +1956,8 @@ function watchClient(): void {
     });
   }, 1500);
   void list;
+  // what the heatmap's client (src/heat-ui.ts, the next script) uses of this one: the same reads, the same script-free screen
+  (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession };
 }
 
 /**

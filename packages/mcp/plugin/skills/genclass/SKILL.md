@@ -69,6 +69,21 @@ When it says Playwright's Chromium is missing, ask which they want and wait for 
 (a browser download on their machine, with `npm i -D playwright` first if the project has no Playwright, which edits
 `package.json` and the lockfile), or, for a public page, `hosted: true` (sends the URL to the genclass.dev page check).
 
+## 4. Read what real visitors did
+
+When the user asks what visitors do, why a page loses people or which page is slow, or before you redesign a page,
+read the recorded visits instead of guessing (both need `GENCLASS_DASHBOARD`, the app's private dashboard link):
+
+- `genclass_heatmap` adds every visit up: FCP and LCP for each page in milliseconds, the elements visitors click most
+  with their selectors, the clicks that changed nothing, how far down they scroll, and the findings with what to do.
+  `route` picks the page, `device` the screen, `days` the period (1, 7 or 30).
+- `genclass_sessions` lists the visits; `{id}` (an id from the list, or `latest`) tells one as a story: the pages in
+  order, each click and whether anything changed, what did not answer. `{live: true}` says who is on the site now.
+
+Search the code for a selector it names to find the element. A timing is measured in visitors' browsers: change the
+code, then say what you changed, not that the number improved, until new visits show it. A plan line ("Upgrade needed
+for ...") is for the user to decide: tell them, and carry on with what was returned.
+
 ## Rules
 
 - A yes covers the action it was given for, not the next one.

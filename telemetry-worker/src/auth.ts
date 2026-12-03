@@ -2355,7 +2355,7 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
   if (watch) {
     const a = await authenticate(c);
     if (!a) return signedOut();
-    if (a.via !== "cookie") return fail(403, "a command line session cannot read recordings; open the dashboard in the browser");
+    if (a.via !== "cookie") return fail(403, "a command line session reads recordings as text: genclass recordings, genclass heatmap");
     const p = await readableProject(c, a.account.id, watch[1]!);
     if (!p) return fail(404, "not found");
     const access = await projectAccess(c.db, p, env, c.now);

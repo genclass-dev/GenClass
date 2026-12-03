@@ -1184,7 +1184,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Live Watch", "Recordings", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -1212,6 +1212,12 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(vh("#recordings")).toBe(false);
     expect(vh("#live")).toBe(true);
     expect(r.text("#vtitle")).toBe("Recordings");
+    // the heatmap (src/heat-ui.ts): its own view next to them
+    (r.doc.querySelector('.snav a[href="#heat"]') as unknown as HTMLElement).click();
+    expect(vh("#heat")).toBe(false);
+    expect(vh("#recordings")).toBe(true);
+    expect(vh(".tools")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Heatmap");
     // Project Settings: the key, the agent access; the tools of the data views hide
     (r.doc.querySelector('.snav a[href="#settings"]') as unknown as HTMLElement).click();
     expect(vh("#settings")).toBe(false);

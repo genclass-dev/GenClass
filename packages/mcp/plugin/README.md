@@ -35,7 +35,7 @@ in the code; your client's own permission prompts still apply.
 
 | part | file | what it does |
 |---|---|---|
-| MCP server `genclass` | `.mcp.json` | runs the GenClass MCP server, `@genclass/mcp@0.2.2` (vendored as `server/cli.mjs` in the plugin repository and run with `node`; the copy inside GenClass runs `npx -y @genclass/mcp@0.2.2`): nine tools (`genclass_status`, `genclass_findings`, `genclass_explain`, `genclass_explore`, `genclass_replay`, `genclass_analytics`, `genclass_setup`, `genclass_scan`, `genclass_clear`) and a bridge on 127.0.0.1:47357 that your app's pages connect to |
+| MCP server `genclass` | `.mcp.json` | runs the GenClass MCP server, `@genclass/mcp@0.2.2` (vendored as `server/cli.mjs` in the plugin repository and run with `node`; the copy inside GenClass runs `npx -y @genclass/mcp@0.2.2`): eleven tools (`genclass_status`, `genclass_findings`, `genclass_explain`, `genclass_explore`, `genclass_replay`, `genclass_analytics`, `genclass_sessions`, `genclass_heatmap`, `genclass_setup`, `genclass_scan`, `genclass_clear`) and a bridge on 127.0.0.1:47357 that your app's pages connect to |
 | `UserPromptSubmit` hook | `hooks/hooks.json` | runs the same server's `hook` command before each prompt: up to five findings recorded since the last prompt are added to the prompt as context |
 | skill `genclass` | `skills/genclass/SKILL.md` | the procedure once Claude reaches for the tools (the explore arguments and Playwright pairing, how to read a report, what to say when done, what to do when the tools are missing); its description carries the triggers (an intermittent frontend bug; after changing code that fetches, submits, autosaves, polls or debounces; before calling a UI change done), as do the server's instructions. Without the plugin, `npx -y @genclass/mcp@0.2.2 init` writes the same file to `.claude/skills/genclass/SKILL.md` |
 
@@ -59,8 +59,8 @@ of a session only sets the cursor (`genclass_findings` has the backlog).
 
 The server listens on 127.0.0.1 only and accepts pages from this machine (`localhost`, `127.0.0.1`, `*.localhost`)
 or origins you list in `GENCLASS_AGENT_ORIGINS`. Nothing leaves your machine unless you or your agent ask
-for it: `genclass_analytics` `{source: "production"}` reads your own GenClass dashboard when you set
-`GENCLASS_DASHBOARD` to its link; `genclass_scan` with `hosted: true` sends the URL to the genclass.dev page check
+for it: `genclass_analytics` `{source: "production"}`, `genclass_sessions` and `genclass_heatmap` read your own
+GenClass dashboard when you set `GENCLASS_DASHBOARD` to its link; `genclass_scan` with `hosted: true` sends the URL to the genclass.dev page check
 (without it, the page loads in a local headless browser); and `GENCLASS_REPORT`, off by default, mirrors finding ids,
 kinds, page paths, replay verdicts and counts to that dashboard, never titles or page text. When the project has no
 `@genclass/runtime`, `genclass_scan` downloads the version this release pins, `@genclass/runtime@0.3.0-beta.10`, from npm
