@@ -62,7 +62,7 @@ from the player (Delete, twice; `DELETE .../watch/<recording>`, our Origin only)
 deletes every recording with it.
 
 The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); the recorder is the lazy chunk
-`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9, 9.0 KB with the paint timings; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
+`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9, 9.1 KB with the paint timings and what a flag was; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
 the collector `GET /v1/watch/ok`, so an app past its plan's recordings sends nothing. A recording is one tab's visit:
 `sessionStorage["genclass.watch.<token>"]` keeps its id and next chunk number for 30 idle minutes, so the pages of a
 multi-page site are one recording, each page load starting with a new copy. One console line per page says the page
@@ -88,7 +88,7 @@ first item is its type and second its time in ms since the recording started:
 | `I` | `id, value` | a field: dots, a boolean (checked), a number (selected index) |
 | `Ri` / `Rd` | `id, index, rule` / `id, index` | CSS-in-JS rule inserted / deleted on a recorded `<style>` |
 | `U` | `route` | page change inside the app |
-| `F` | `kind` | flag: `rage`, `error`, `finding` |
+| `F` | `kind, what?` | flag: `rage`, `error`, `finding`. From 0.3.0-beta.11 an error carries `{ m, s? }` (its name and message, its place as `file:line`) and a finding `{ d, w?, p? }` (its diagnosis, its subject, `p: "1"` for a possible one): section 14 |
 | `H` | `1` or `0` | tab hidden or visible |
 | `X` | | the page is going |
 | `T` | `{ n, v, r, fcp?, lcp?, el?, tag?, key?, url?, size?, ttfb?, nt?, rd?, rl?, ed?, ts? }` | the paint timings of one page view (section 10); sent again when a later, larger paint replaces the largest |
@@ -216,6 +216,16 @@ and markup the recording already sends; no new text. Only an app with `watch` on
 The collector keeps the timings in D1 (`watch_vitals`) and each recording's story (`watch_stories`) as long as the
 recording, and deletes them with it.
 
+Added 2026-12-03 (the owner: "the recordings state that there are problems, 12 problems, 13 problems, but what are
+they?"): from 0.3.0-beta.11 a flag says what it was. An error's flag carries the error's name and the first 120
+characters of its message (as the runtime's event log already holds them) and its place as `file:line`; a finding's
+flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime words it (`GET /api/search was
+answered.`) and whether it was a possible one. **An error's message is text the app wrote, and can hold what the app
+put in it.** It goes through the recorder's own masking (e-mail addresses and runs of 9 or more digits become dots,
+query values become `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis
+only. Only an app with `watch` on sends it, with the same opt-outs; it is kept and deleted with the recording, never
+fed to a decision or the model.
+
 ## 9. Measured, and not yet
 
 Measured on 2026-11-29 (this Mac, Node 22): the recorder chunk 5.9 KB minified + gzip (rrweb 2.2.2's: 24.1 KB); the
@@ -339,3 +349,40 @@ code.
 A private link shows what the dashboard shows under the app's plan, so the tools say in one line what a plan leaves
 out. Everything from a visitor's page is cleaned of control and invisible characters, quoted and marked as data, and
 a story's lines sit behind a `|`, so no line of a recording can pass for the tool's own words (AGENT.md section 6).
+
+## 14. What a recording's problems were (`src/watch-story.ts`, `src/watch-heat.ts`)
+
+A recording's row counts its flags (`flags`), which the Recordings list showed as "12 problems" and nothing more.
+Its story now holds them as `problems`: one entry per page and kind of problem, with how many times
+(`{ t, p, r, k, s, n, d? }`: when it first happened, the page and its address, `rage` | `error` | `finding`, what it
+was in words, the count, a finding's diagnosis).
+
+| kind | what it was (`s`) | from |
+|---|---|---|
+| `rage` | the element's words, as a click's label | every recording: the click before the flag |
+| `error` | `TypeError: x is not a function (app.js:120)` | the flag's `{ m, s }`, recorder 0.3.0-beta.11 and later |
+| `finding` | `Stale response: GET /api/search was answered.` | the flag's `{ d, w, p }`, the same |
+
+A recorder before 0.3.0-beta.11 sent only the kind: such an error or finding is counted, `s` is empty, and every
+screen says "JavaScript error" or "GenClass finding" and from which version it is named. Nothing is guessed. What a
+page sent is never trusted: one line, control characters out, 160 characters for a message, a diagnosis only when it
+is an id. Dead clicks stay where they were (a measurement of the heatmap, never one of a recording's problems).
+
+Where it shows:
+
+- **Recordings list**: under a row's first page, its three most frequent problems (`recordings[].problems`:
+  `{ kind, what, named, count }`, at most 6). The list reads them from the kept stories without the rest of each
+  (`json_extract`), and makes the story of a flagged recording that has none, at most `PROBLEM_CHUNKS` (120) chunks
+  per answer (`problems_pending`: recordings left for the next read, shown with their count as before). A recording
+  with no flag is never read for this.
+- **The replay**: a flag's mark on the timeline and its line in the feed say what it was.
+- **Overview and Health**: "Problems in recordings", the last 7 days, the six that the most visits ran into:
+  what happened, the page, in how many visits, how many times, and Watch, which opens the newest such visit three
+  seconds before it. Read from `GET <api>/watch/heat?part=problems&days=` (the heatmap's `problems` without the
+  clicks and the paint timings; only flagged recordings are read). The block stays away for an app with no recording.
+- **Heatmap**: the same list in full ("Problems visitors ran into"), and each error and finding as an item of "What
+  to fix" with the visit to watch, so the prompt for the coding agent names them too.
+- **`genclass recordings`, `genclass heatmap`, `genclass_sessions`, `genclass_heatmap`**: the same, as text.
+
+`STORY_VERSION` is 2: a story kept before this is made again the first time something reads it. The facts are on
+every plan; how to fix each one is the `prompts` entitlement, as for every finding (section 12).

@@ -3255,6 +3255,7 @@ ${connect}
 </div>
 <div class="uh" data-v="overview"><h2 id="advn">Needs attention</h2><div class="acts"><button class="btn sm hidden" type="button" id="fixall2" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button><a class="btn sm ghost" href="#found" data-goto="found">All problems</a></div></div>
 <div class="adv" id="advisor" data-v="overview" data-tour="20|Fix what matters first|The worst problems come first, each with a prompt to paste into your coding agent." data-tour-view="advisor"></div>
+<section class="blk hidden" id="rp-overview" data-v="overview"></section>
 <section class="blk" id="found" data-v="problems">
   <div class="blk-h"><h2>Problems found</h2><button class="btn sm hidden" type="button" id="fixall" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button></div>
   <div class="finds" id="issues"></div>
@@ -3277,6 +3278,7 @@ ${connect}
   <div class="blk-h"><h2>Health</h2></div>
   <div id="health"></div>
 </section>
+<section class="blk hidden" id="rp-health" data-v="health"></section>
 <section class="blk" id="adv-s" data-v="health">
   <div class="blk-h"><h2>All breakdowns</h2><span class="aside">Top 10 each</span></div>
   <div class="kv" id="adv"></div>

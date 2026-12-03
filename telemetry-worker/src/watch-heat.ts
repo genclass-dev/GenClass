@@ -24,7 +24,7 @@ import type { BucketLike } from "./collector.js";
 import type { D1Like } from "./dashboard.js";
 import { hasPrompts, problemsLock, type Plan } from "./plans.js";
 import { ACTIVE_MS, cleanRoute, gunzip, MAX_JSON, parseEvents, RECORDING_DAYS, REC_RE, recPrefix, type RecordingRow } from "./watch.js";
-import { StoryBuilder, STORY_VERSION, storyText, type Story, type StoryPage } from "./watch-story.js";
+import { problemTitle, StoryBuilder, STORY_VERSION, storyText, type Story, type StoryPage, type StoryProblem } from "./watch-story.js";
 
 export const HEAT_SCHEMA = "genclass-heat/1";
 export const STORY_SCHEMA = "genclass-story/1";
@@ -188,7 +188,7 @@ const parseStory = (text: string | null | undefined): Story | null => {
   if (!text) return null;
   try {
     const s = JSON.parse(text) as Story;
-    return s && s.v === STORY_VERSION && Array.isArray(s.pages) && Array.isArray(s.clicks) && Array.isArray(s.steps) ? s : null;
+    return s && s.v === STORY_VERSION && Array.isArray(s.pages) && Array.isArray(s.clicks) && Array.isArray(s.steps) && Array.isArray(s.problems) ? s : null;
   } catch {
     return null;
   }
@@ -310,8 +310,79 @@ export interface HeatElement {
   share: number;
 }
 
+/** A problem visitors ran into, added up over the visits: the same thing on the same page is one. */
+export interface HeatProblem {
+  kind: "rage" | "error" | "finding";
+  /** what it was, as one line */
+  what: string;
+  /** false when the recordings do not say which (an element with no words; a recorder before HEAT_RUNTIME) */
+  named: boolean;
+  route: string;
+  /** how many times, in how many visits */
+  count: number;
+  visits: number;
+  /** the newest visit it happened in, and when in that visit (ms from its start) */
+  rec: string;
+  t: number;
+  /** a finding's diagnosis, as the runtime names it */
+  diagnosis?: string;
+}
+
+/** One recording's problems for a list: the most frequent first, the same thing on several pages as one. */
+export interface RecProblem {
+  kind: string;
+  what: string;
+  named: boolean;
+  count: number;
+}
+
+const KIND_RANK: Record<string, number> = { error: 0, finding: 1, rage: 2 };
+
+/** A recording's problems as its list row shows them. */
+export function recProblems(list: StoryProblem[], most = 6): RecProblem[] {
+  const by = new Map<string, RecProblem>();
+  for (const p of list) {
+    if (!p || typeof p.k !== "string" || !(p.k in KIND_RANK)) continue;
+    const s = typeof p.s === "string" ? p.s : "";
+    const key = `${p.k}|${s}`;
+    const had = by.get(key);
+    if (had) had.count += Number(p.n) || 1;
+    else by.set(key, { kind: p.k, what: problemTitle({ k: p.k, s }), named: !!s, count: Number(p.n) || 1 });
+  }
+  return [...by.values()].sort((a, b) => b.count - a.count || KIND_RANK[a.kind]! - KIND_RANK[b.kind]! || (a.what < b.what ? -1 : 1)).slice(0, most);
+}
+
+/** Adds the problems of visits up. Pure. Call `add` newest visit first: a problem's `rec` is the newest visit with it. */
+export class ProblemSum {
+  private readonly by = new Map<string, HeatProblem & { recs: Set<string> }>();
+
+  add(rec: string, list: StoryProblem[]): void {
+    for (const p of list) {
+      if (!p || typeof p.k !== "string" || !(p.k in KIND_RANK)) continue;
+      const s = typeof p.s === "string" ? p.s : "";
+      const route = typeof p.r === "string" ? p.r : "/";
+      const key = `${p.k}|${s}|${route}`;
+      let e = this.by.get(key);
+      if (!e) {
+        e = { kind: p.k as HeatProblem["kind"], what: problemTitle({ k: p.k, s }), named: !!s, route, count: 0, visits: 0, rec, t: Number(p.t) || 0, ...(p.d ? { diagnosis: p.d } : {}), recs: new Set() };
+        this.by.set(key, e);
+      }
+      e.count += Number(p.n) || 1;
+      e.recs.add(rec);
+    }
+  }
+
+  /** The problems, the ones the most visits ran into first. */
+  list(most = 50): HeatProblem[] {
+    return [...this.by.values()]
+      .map(({ recs, ...e }) => ({ ...e, visits: recs.size }))
+      .sort((a, b) => b.visits - a.visits || b.count - a.count || KIND_RANK[a.kind]! - KIND_RANK[b.kind]! || (a.route < b.route ? -1 : a.route > b.route ? 1 : 0) || (a.what < b.what ? -1 : 1))
+      .slice(0, most);
+  }
+}
+
 export interface Finding {
-  kind: "lcp" | "fcp" | "ttfb" | "rage" | "dead";
+  kind: "lcp" | "fcp" | "ttfb" | "rage" | "dead" | "error" | "finding";
   route: string;
   severity: "poor" | "needs-improvement";
   title: string;
@@ -321,6 +392,11 @@ export interface Finding {
 }
 
 const ms = (n: number): string => `${Math.round(n).toLocaleString("en-US")} ms`;
+/** ms from a visit's start as m:ss. */
+const clockOf = (t: number): string => {
+  const s = Math.max(0, Math.floor(t / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 const plural = (n: number, one: string, many = one + "s"): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 const PART_FIX: Record<string, string> = {
@@ -335,11 +411,13 @@ const PART_NAME: Record<string, string> = { ttfb: "the wait for the server's fir
 export class HeatSum {
   private readonly pages = new Map<string, PageSum>();
   private readonly vitals = new Map<string, VitalRow[]>();
+  private readonly probs = new ProblemSum();
   private recs = 0;
 
   /** One visit's story (`row`: its recording). Call newest first: the newest clicks are the ones kept past the cap. */
   add(row: { rec: string; chunks: number }, story: Story): void {
     const ri = this.recs++;
+    this.probs.add(row.rec, story.problems ?? []);
     for (const p of story.pages) {
       const s = this.sum(p.route);
       s.recs.add(ri);
@@ -450,9 +528,32 @@ export class HeatSum {
     };
   }
 
+  /** What visitors ran into: rage clicks, JavaScript errors and GenClass findings, the most visits first. */
+  problems(most = 50): HeatProblem[] {
+    return this.probs.list(most);
+  }
+
   /** The measured findings of every page, the worst first. */
   findings(): Finding[] {
     const out: Finding[] = [];
+    // errors and GenClass findings the visits ran into (rage clicks have their own finding, by element, below)
+    for (const p of this.probs.list(200)) {
+      if (p.kind === "rage") continue;
+      const error = p.kind === "error";
+      const seen = `${plural(p.count, "time")} in ${plural(p.visits, "visit")}. The newest: visit ${p.rec}, ${clockOf(p.t)} in.`;
+      out.push({
+        kind: p.kind,
+        route: p.route,
+        severity: p.visits >= 2 || p.count >= 3 ? "poor" : "needs-improvement",
+        title: `${p.route}: ${p.named ? p.what : error ? "JavaScript errors" : "GenClass findings"}`,
+        detail: p.named ? [seen] : [seen, `Which ${error ? "error" : "finding"} it was is recorded from @genclass/runtime ${HEAT_RUNTIME} on.`],
+        fix: [
+          error
+            ? `Find where this error is thrown (search the code for its message; the place is the built file and its line) and fix the cause. To reproduce it, do what the visit did: npx genclass recording ${p.rec} (or the genclass_sessions tool) gives the visit as steps. Never hide it with an empty catch.`
+            : `GenClass lists this problem with its evidence and its own fix under Problems on the dashboard; this entry says which visits ran into it. To see what the visitor did just before, read the visit as steps: npx genclass recording ${p.rec} (or the genclass_sessions tool).`,
+        ],
+      });
+    }
     const routes = new Set<string>([...this.pages.keys(), ...this.vitals.keys()]);
     for (const route of routes) {
       const p = this.paints(route) as { fcp: Metric | null; lcp: Metric | null; ttfb: Metric | null; largest: { key: string; tag: string; url: string | null; share: number } | null; parts: { ttfb: number; delay: number; load: number; render: number } | null };
@@ -677,9 +778,101 @@ export async function heatAnswer(
     measured: (vitals.results ?? []).length,
     pages: out.pages,
     page: out.page,
+    problems: sum.problems(),
     findings,
     prompt: prompts && all.length ? fixPrompt(all, { days, visits: read, name: o.name }) : null,
     ...(prompts ? {} : { locked: { prompts: problemsLock(o.upgradeUrl, null, "prompts") } }),
+  };
+}
+
+// ------------------------------------------------------------------------------------------ what the problems were
+
+/** The most chunks one list or problems answer reads to make the stories it is missing. */
+export const PROBLEM_CHUNKS = 120;
+
+const parseProblems = (text: string | null | undefined): StoryProblem[] | null => {
+  if (!text) return null;
+  try {
+    const l = JSON.parse(text) as unknown;
+    return Array.isArray(l) ? (l as StoryProblem[]) : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The problems of the recordings that flagged any (`rows`, newest first, all since `since`): from each one's kept
+ * story, read without the rest of it; a story that is missing or older than the recording is made now, while
+ * PROBLEM_CHUNKS chunks last (`pending`: recordings left for the next read, with an older story's problems when there
+ * is one). A recording with no flag is never read.
+ */
+export async function problemsOf(db: D1Like, bucket: BucketLike, token: string, rows: Row[], since: string, now: Date): Promise<{ by: Map<string, StoryProblem[]>; pending: number }> {
+  const by = new Map<string, StoryProblem[]>();
+  const flagged = rows.filter((r) => r.flags > 0);
+  if (!flagged.length) return { by, pending: 0 };
+  const kept = await db
+    .prepare(
+      `SELECT s.rec AS rec, s.last_at AS last_at, json_extract(s.story, '$.v') AS v, json_extract(s.story, '$.problems') AS problems FROM watch_stories s JOIN watch_recordings r ON r.token = s.token AND r.rec = s.rec WHERE r.token = ? AND r.last_at >= ? AND r.flags > 0 ORDER BY r.last_at DESC LIMIT ${HEAT_RECORDINGS}`,
+    )
+    .bind(token, since)
+    .all<{ rec: string; last_at: string; v: number | null; problems: string | null }>()
+    .catch(() => ({ results: [] as { rec: string; last_at: string; v: number | null; problems: string | null }[] }));
+  const have = new Map<string, { last_at: string; list: StoryProblem[] }>();
+  for (const k of kept.results ?? []) {
+    const list = Number(k.v) === STORY_VERSION ? parseProblems(k.problems) : null;
+    if (list) have.set(k.rec, { last_at: k.last_at, list });
+  }
+  let left = PROBLEM_CHUNKS;
+  let pending = 0;
+  let broken = false;
+  for (const row of flagged) {
+    const k = have.get(row.rec);
+    if (k && k.last_at === row.last_at) {
+      by.set(row.rec, k.list);
+      continue;
+    }
+    if (!broken && (left >= Math.min(row.chunks, STORY_CHUNKS) || left === PROBLEM_CHUNKS)) {
+      try {
+        const built = await buildStory(bucket, token, row.rec);
+        left -= built.read;
+        await keepStory(db, token, row.rec, row.last_at, now, built.story).catch(() => undefined);
+        by.set(row.rec, built.story.problems);
+        continue;
+      } catch {
+        broken = true;
+      }
+    }
+    pending++;
+    if (k) by.set(row.rec, k.list);
+  }
+  return { by, pending };
+}
+
+/**
+ * GET <api>/watch/heat?part=problems: what visitors ran into in the last `days`, without the clicks and the paint
+ * timings (the dashboard's Overview and Health read it). The same numbers as the heatmap's `problems`.
+ */
+export async function problemsAnswer(db: D1Like, bucket: BucketLike, token: string, plan: Plan, now: Date, q: URLSearchParams): Promise<Record<string, unknown>> {
+  const asked = Number(q.get("days"));
+  const days = Math.min(RECORDING_DAYS, DAYS.includes(asked) ? asked : 7);
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+  const [count, rows] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN flags > 0 THEN 1 ELSE 0 END) AS flagged FROM watch_recordings WHERE token = ? AND last_at >= ?").bind(token, since).first<{ n: number; flagged: number | null }>(),
+    db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND last_at >= ? AND flags > 0 ORDER BY last_at DESC LIMIT ${HEAT_RECORDINGS}`).bind(token, since).all<Row>(),
+  ]);
+  const list = rows.results ?? [];
+  const { by, pending } = await problemsOf(db, bucket, token, list, since, now);
+  const sum = new ProblemSum();
+  for (const row of list) sum.add(row.rec, by.get(row.rec) ?? []);
+  return {
+    schema: HEAT_SCHEMA,
+    part: "problems",
+    now: now.toISOString(),
+    days,
+    runtime: HEAT_RUNTIME,
+    plan: { id: plan.id, name: plan.name },
+    visits: { total: Number(count?.n ?? 0) || 0, flagged: Number(count?.flagged ?? 0) || 0, read: list.length - pending, pending },
+    problems: sum.list(),
   };
 }
 

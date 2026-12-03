@@ -93,6 +93,11 @@ export const HEAT_CSS = `
 .hm-none{color:var(--ink3)}
 .hm-fixbar{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;margin:0 0 6px;font-size:13px;color:var(--ink2)}
 .hm-fs{list-style:none;margin:0;padding:0}
+table.hm-pt td.hm-pc{max-width:560px}
+.hm-pw{display:flex;align-items:center;gap:8px;min-width:0}
+.hm-pw .bdg{margin-left:0!important;flex:none}
+.hm-pwt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+table.hm-pt td.hm-pr{font:12.5px var(--mono);color:var(--ink2);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hm-f{padding:14px 0;border-top:1px solid var(--rule)}
 .hm-f:first-child{border-top:0}
 .hm-fh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -655,9 +660,10 @@ function heatClient(): void {
   cGrid.appendChild(cRight);
   for (const el of [cHead, cCtl, cEmpty, cGrid]) elClicks.appendChild(el);
   const elPaint = mk("section", "blk hidden");
+  const elProb = mk("section", "blk hidden");
   const elFix = mk("section", "blk hidden");
   elNote.appendChild(mk("p", "quiet", "Loading the heatmap…"));
-  for (const el of [elTop, elNote, elClicks, elPaint, elFix]) body.appendChild(el);
+  for (const el of [elTop, elNote, elClicks, elPaint, elProb, elFix]) body.appendChild(el);
 
   function pick(route: string | null, dev: string | null): void {
     st.route = route;
@@ -906,6 +912,113 @@ function heatClient(): void {
     );
   }
 
+  // ------------------------------------------------------------------ what visitors ran into
+  const KIND: Record<string, string[]> = { error: ["Error", "destructive"], finding: ["Finding", "warning"], rage: ["Rage click", ""] };
+  const UNNAMED: Record<string, string> = { error: "JavaScript errors", finding: "GenClass findings", rage: "Rage clicks" };
+  /** The problems as a table: what it was, its page, in how many visits, how often, and the visit to watch it in. */
+  function problemsTable(list: any[], sample: boolean): any {
+    const wrap = mk("div", "tablewrap");
+    const table = mk("table", "dt hm-pt");
+    const thead = mk("thead");
+    const hr = mk("tr");
+    for (const [t, c] of [["What happened", ""], ["Page", ""], ["Visits", "num"], ["Times", "num"], ["", ""]]) hr.appendChild(mk("th", c, t));
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tb = mk("tbody");
+    for (const p of list) {
+      const tr = mk("tr");
+      const cell = mk("td", "hm-pc");
+      const what = mk("div", "hm-pw");
+      cell.appendChild(what);
+      const k = KIND[p.kind] || ["Problem", ""];
+      what.appendChild(mk("span", "bdg" + (k[1] ? " " + k[1] : ""), k[0]));
+      const text = p.named ? p.what : p.kind === "rage" ? "On an element with no words" : UNNAMED[p.kind] || "Problems";
+      const b = mk("span", "hm-pwt", text);
+      b.title = text;
+      what.appendChild(b);
+      tr.appendChild(cell);
+      tr.appendChild(mk("td", "hm-pr", p.route));
+      tr.appendChild(mk("td", "num", n(p.visits)));
+      tr.appendChild(mk("td", "num", n(p.count)));
+      const go = mk("td", "rc-go");
+      if (!sample && W.play && p.rec) {
+        const a = mk("button", "btn sm ghost", "Watch");
+        a.type = "button";
+        a.setAttribute("aria-label", "Watch the newest visit this happened in");
+        a.addEventListener("click", () => void W.play(p.rec, p.t));
+        go.appendChild(a);
+      }
+      tr.appendChild(go);
+      tb.appendChild(tr);
+    }
+    table.appendChild(tb);
+    wrap.appendChild(table);
+    return wrap;
+  }
+  /** One block of problems: its heading, the table or the reason there is none, and the note on older recorders. */
+  function problemsBlock(host: any, j: any, o: { title: string; sample: boolean; most: number; more?: boolean }): void {
+    host.textContent = "";
+    const list: any[] = (j && j.problems) || [];
+    const v = (j && j.visits) || {};
+    const h = mk("div", "blk-h");
+    h.appendChild(mk("h2", "", o.title));
+    const days = PERIOD[String((j && j.days) || 7)] || "the last 7 days";
+    h.appendChild(mk("span", "aside", o.sample ? "Sample" : many(v.flagged != null ? v.flagged : list.reduce((a: number, p: any) => Math.max(a, p.visits), 0), "visit") + " with a problem, " + days));
+    host.appendChild(h);
+    if (!list.length) {
+      host.appendChild(mk("p", "quiet", v.pending ? "Reading the visits…" : "No rage click, JavaScript error or GenClass finding in the visits recorded in " + days + "."));
+      return;
+    }
+    host.appendChild(problemsTable(list.slice(0, o.most), o.sample));
+    const notes: string[] = [];
+    if (list.length > o.most && o.more) notes.push(n(list.length - o.most) + " more on the Heatmap page.");
+    if (v.pending) notes.push("Reading " + n(v.pending) + " more " + (v.pending === 1 ? "visit" : "visits") + " now.");
+    if (list.some((p: any) => !p.named && p.kind !== "rage")) notes.push("Which error or finding it was is recorded from @genclass/runtime " + ((j && j.runtime) || "0.3.0-beta.11") + " on. Older visits say only that one happened: watch the visit to see it.");
+    if (notes.length) host.appendChild(mk("p", "fine", notes.join(" ")));
+  }
+  function renderProblems(j: any): void {
+    problemsBlock(elProb, j, { title: "Problems visitors ran into", sample: st.sample, most: 50 });
+  }
+
+  // the same list on Overview and Health, of the last 7 days: read once when the dashboard opens, again while visits
+  // are still being read
+  const elsewhere = ["rp-overview", "rp-health"].map((id) => document.getElementById(id)).filter((e) => e) as any[];
+  let rpTries = 0;
+  // Overview's "Nothing broke" speaks of GenClass's own findings: while the recordings hold problems it says so
+  // (the line is written again on every refresh and change of period, so it is watched)
+  const advisor = document.getElementById("advisor") as any;
+  let recorded = 0;
+  const soften = (): void => {
+    const p = advisor && advisor.querySelector(".none p");
+    if (!p || !recorded || !/^Nothing broke/.test(p.textContent || "")) return;
+    p.textContent = p.textContent.replace(/^Nothing broke/, "GenClass reported nothing") + " Recordings of the last 7 days show " + many(recorded, "problem") + ", listed below.";
+  };
+  const Watcher = (window as any).MutationObserver;
+  if (advisor && typeof Watcher === "function") new Watcher(soften).observe(advisor, { childList: true, subtree: true });
+  async function loadElsewhere(): Promise<void> {
+    if (!elsewhere.length) return;
+    const j: any = await W.getJSON(HEAT + "?part=problems&days=7");
+    if (!j) return;
+    const sample = !!j.sample;
+    const ans = sample ? { days: 7, visits: { total: 214, flagged: 23, pending: 0 }, problems: sampleProblems() } : j;
+    for (const host of elsewhere) {
+      // nothing recorded: the block stays away
+      host.classList.toggle("hidden", !sample && !(ans.visits && ans.visits.total));
+      problemsBlock(host, ans, { title: "Problems in recordings", sample, most: 6, more: true });
+    }
+    recorded = sample ? 0 : (ans.problems || []).length;
+    soften();
+    if (!sample && ans.visits && ans.visits.pending > 0 && rpTries++ < 8) setTimeout(() => void loadElsewhere(), 3000);
+  }
+  function sampleProblems(): any[] {
+    return [
+      { kind: "error", what: "TypeError: Cannot read properties of undefined (reading 'price') (cart-4f2a.js:118)", named: true, route: "/cart", count: 19, visits: 11, rec: "", t: 0 },
+      { kind: "rage", what: "Rage click on “Add to cart”", named: true, route: "/", count: 4, visits: 4, rec: "", t: 0 },
+      { kind: "finding", what: "Double submit: POST /api/orders is about to be sent.", named: true, route: "/checkout", count: 3, visits: 3, rec: "", t: 0, diagnosis: "duplicate" },
+      { kind: "finding", what: "Stale response: GET /api/search was answered.", named: true, route: "/search", count: 5, visits: 2, rec: "", t: 0, diagnosis: "stale" },
+    ];
+  }
+
   function renderFix(j: any): void {
     elFix.textContent = "";
     const h = mk("div", "blk-h");
@@ -914,7 +1027,7 @@ function heatClient(): void {
     elFix.appendChild(h);
     const list: any[] = j.findings || [];
     if (!list.length) {
-      elFix.appendChild(mk("p", "quiet", j.visits.pending ? "Reading the visits…" : "No slow paint, rage click or dead click was measured in these visits."));
+      elFix.appendChild(mk("p", "quiet", j.visits.pending ? "Reading the visits…" : "No slow paint, rage click, dead click, error or finding was measured in these visits."));
       return;
     }
     const bar = mk("div", "hm-fixbar");
@@ -953,6 +1066,13 @@ function heatClient(): void {
         p.appendChild(document.createTextNode(x));
         li.appendChild(p);
       }
+      const seen = (f.kind === "error" || f.kind === "finding") && !st.sample ? (j.problems || []).find((p: any) => p.kind === f.kind && p.route === f.route && f.title === p.route + ": " + (p.named ? p.what : p.kind === "error" ? "JavaScript errors" : "GenClass findings")) : null;
+      if (seen && W.play) {
+        const b = mk("button", "btn sm ghost", "Watch the visit");
+        b.type = "button";
+        b.addEventListener("click", () => void W.play(seen.rec, seen.t));
+        li.appendChild(b);
+      }
       if (f.route && (j.pages || []).some((p: any) => p.route === f.route && p.views) && (f.kind === "rage" || f.kind === "dead")) {
         const b = mk("button", "btn sm ghost", "Show on the page");
         b.type = "button";
@@ -974,7 +1094,7 @@ function heatClient(): void {
     renderTop(j);
     const none = !j || !j.visits;
     const empty = none || !j.visits.total;
-    for (const el of [elClicks, elPaint, elFix]) el.classList.toggle("hidden", empty);
+    for (const el of [elClicks, elPaint, elProb, elFix]) el.classList.toggle("hidden", empty);
     if (none) {
       dropStage();
       elNote.appendChild(mk("p", "quiet", "The heatmap could not be loaded. Try again in a minute."));
@@ -994,6 +1114,7 @@ function heatClient(): void {
     }
     renderClicks(j);
     renderPaint(j);
+    renderProblems(j);
     renderFix(j);
   }
 
@@ -1062,6 +1183,7 @@ function heatClient(): void {
         reach: mobile ? [{ share: 75, px: 844 }, { share: 50, px: 930 }, { share: 25, px: 1010 }] : [{ share: 75, px: 640 }, { share: 50, px: 800 }],
         backdrop: null,
       },
+      problems: sampleProblems(),
       findings,
       prompt: null,
     };
@@ -1093,6 +1215,7 @@ function heatClient(): void {
   }
   document.addEventListener("gc:view", (e: any) => onView(e.detail));
   if (location.hash.slice(1) === "heat") onView("heat");
+  void loadElsewhere();
   window.addEventListener("resize", () => {
     if (stage && st.on) layout(stage);
   });

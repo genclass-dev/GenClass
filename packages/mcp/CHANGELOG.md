@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`genclass_sessions` and `genclass_heatmap` say what a visit's problems were.** The list names each visit's
+  problems instead of counting them (which JavaScript error with its place, which GenClass finding, which element was
+  rage-clicked), a visit's story says the same at the moment it happened, and the heatmap gains "Problems visitors ran
+  into": each one with its page, in how many visits, how often, and the id of the newest visit to read. Errors and
+  findings are named for visits recorded with `@genclass/runtime` 0.3.0-beta.11 or later; older visits say only that
+  one happened.
+
 - **`genclass_sessions` and `genclass_heatmap`: your agent reads what real visitors did.** Both read the dashboard
   named by `GENCLASS_DASHBOARD` (the same private link `genclass_analytics` `production` uses), so they need an app
   with Recordings on. `genclass_sessions` lists the recorded visits, says who is on the site now (`live: true`, where

@@ -483,3 +483,77 @@ describe("genclass: the recordings' commands in the command line (src/cli.mjs)",
     expect(said).toContain("Did you mean npx genclass heatmap?");
   });
 });
+
+describe("genclass recordings and heatmap: what the problems were (src/watch.mjs; LIVE-WATCH.md section 14)", () => {
+  /** A visit to /checkout with a rage click, the same error twice and a finding, as recorder 0.3.0-beta.11 sends them. */
+  const troubled = async (env: Env, token: string, i: number, named = true) => {
+    const what = (o: Record<string, string>) => (named ? [o] : []);
+    await chunk(env, token, {
+      rec: REC(i),
+      events: [
+        page("/checkout"),
+        ["C", 1000, 100, 200, 8],
+        ["C", 1100, 100, 200, 8],
+        ["C", 1200, 100, 200, 8],
+        ["F", 1200, "rage"],
+        ["F", 2000, "error", ...what({ m: "TypeError: x is not a function", s: "app.js:120" })],
+        ["F", 2500, "error", ...what({ m: "TypeError: x is not a function", s: "app.js:120" })],
+        ["F", 3000, "finding", ...what({ d: "stale", w: "GET /api/search was answered." })],
+      ],
+      q: { u: "/checkout", g: "4", c: "3" },
+    });
+    await chunk(env, token, { rec: REC(i), s: 1, events: [["X", 9000]], q: { e: "1", u: "/checkout", g: "4", c: "3" } });
+  };
+
+  it("each visit says what went wrong, the heatmap adds it up with the visit to read; all on 58 columns", async () => {
+    const { env, sql } = collector();
+    const me = await account(env, sql);
+    await troubled(env, me.app.token, 1);
+    await troubled(env, me.app.token, 2);
+    const got = await fetchRecordings(me.creds, me.app.id, me.deps);
+    expect(got.ok && got.recordings[0]!.problems).toEqual([
+      { kind: "error", what: "TypeError: x is not a function (app.js:120)", named: true, count: 2 },
+      { kind: "finding", what: "Stale response: GET /api/search was answered.", named: true, count: 1 },
+      { kind: "rage", what: "Rage click on \u201cAdd to cart\u201d", named: true, count: 1 },
+    ]);
+    const list = await said(() => recordings(me.o, me.deps));
+    expect(list.code).toBe(0);
+    expect(tooWide(list.text)).toEqual([]);
+    const lf = flat(list.text);
+    expect(lf).toContain("! TypeError: x is not a function (app.js:120) x2");
+    expect(lf).toContain("! Stale response: GET /api/search was answered.");
+    expect(lf).toContain("! Rage click on \u201cAdd to cart\u201d");
+    expect(lf).not.toContain("4 problems");
+
+    const h = await fetchHeat(me.creds, me.app.id, {}, me.deps);
+    expect(h.ok && h.problems.map((p) => [p.kind, p.what, p.route, p.count, p.visits, p.rec])).toEqual([
+      ["error", "TypeError: x is not a function (app.js:120)", "/checkout", 4, 2, REC(2)],
+      ["finding", "Stale response: GET /api/search was answered.", "/checkout", 2, 2, REC(2)],
+      ["rage", "Rage click on \u201cAdd to cart\u201d", "/checkout", 2, 2, REC(2)],
+    ]);
+    const r = await said(() => heatmap(me.o, me.deps));
+    expect(r.code).toBe(0);
+    expect(tooWide(r.text)).toEqual([]);
+    const f = flat(r.text);
+    expect(f).toContain("Problems visitors ran into");
+    expect(f).toContain("Error TypeError: x is not a function (app.js:120)");
+    expect(f).toContain("/checkout \u00b7 2 visits \u00b7 4 times");
+    expect(f).toContain(`npx genclass recording ${REC(2)}`);
+    expect(f).toContain("/checkout: TypeError: x is not a function (app.js:120)");
+    const j = JSON.parse((await said(() => heatmap({ ...me.o, json: true }, me.deps))).text);
+    expect(j.problems).toHaveLength(3);
+  });
+
+  it("visits from an older recorder say how many of each kind, and from which version they are named", async () => {
+    const { env, sql } = collector();
+    const me = await account(env, sql);
+    await troubled(env, me.app.token, 1, false);
+    const lf = flat((await said(() => recordings(me.o, me.deps))).text);
+    expect(lf).toContain("! 2 JavaScript errors");
+    expect(lf).toContain("! 1 GenClass finding");
+    const f = flat((await said(() => heatmap(me.o, me.deps))).text);
+    expect(f).toContain("Error JavaScript errors");
+    expect(f).toContain("Which error or finding it was is recorded from @genclass/runtime 0.3.0-beta.11 on.");
+  });
+});
+

@@ -52,7 +52,9 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   type, so that website's owner can replay the visit or watch it live on their dashboard. From runtime
   0.3.0-beta.11 it also holds how fast each page showed in your browser (the first and the largest paint, in
   milliseconds, with the name of the page's largest element) and where on a button or link a click landed, which the
-  owner sees added up over all visits (where people click most, which pages are slow). With it we keep your
+  owner sees added up over all visits (where people click most, which pages are slow), and, when the page hits a
+  JavaScript error or GenClass reports a problem during the visit, which one: the error's name, the start of its
+  message and the file and line it came from (e-mail addresses and long numbers in it are sent as dots). With it we keep your
   approximate city and country, from our server provider (never your IP address). What the visitor types is
   sent as dots of the same length; password, card and one-time-code fields are never read; e-mail addresses and long
   numbers in the page's text are sent as dots; the developer can hide more. Crawlers and automated browsers are not

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`genclass recordings` and `genclass heatmap` say what the problems were.** A visit's line used to end in "12
+  problems"; it now lists them, the most frequent first (which JavaScript error and where, which GenClass finding,
+  which element was rage-clicked), and `genclass heatmap` gains "Problems visitors ran into": each one with its page,
+  the visits it happened in, how often, and the command that reads the newest such visit. Errors and findings are
+  named for visits recorded with `@genclass/runtime` 0.3.0-beta.11 or later; older visits say how many of each kind.
+
 - **Recordings, Live Watch and the heatmap, in the terminal.** `genclass recordings` lists the recorded visits,
   newest first; `genclass recording 1` (a number from that list, a visit's id, or `latest`) tells one visit as a
   story: the pages in order, what was clicked, which clicks changed nothing, rage clicks, errors, and how fast each

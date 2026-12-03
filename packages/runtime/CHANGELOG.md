@@ -12,8 +12,18 @@
   fix), and the `genclass` command and `@genclass/mcp` read the same. **What is sent changes** for apps with `watch`
   on: these numbers and names, no new page text (TELEMETRY.md "Live Watch and recordings"); every opt-out still turns
   it off, and an app without `watch` sends nothing new. A view that was in a background tab before it painted reports
-  no timings. The recorder's lazy chunk is 9.0 KB minified and gzipped (7.0 KB before); the first load is unchanged.
+  no timings. The recorder's lazy chunk is 9.1 KB minified and gzipped (7.0 KB before); the first load is unchanged.
   Nothing of it reaches the event log, a situation or the model.
+
+- **A recording says what its problems were.** With `watch` on, a flag in a recording used to be only its kind (a rage
+  click, an error, a GenClass finding), so the dashboard could count a visit's problems and not name them. An error's
+  flag now carries the error's name, the first 120 characters of its message and its place (`file:line`); a finding's
+  flag carries its diagnosis, its subject and whether it was a possible one. The dashboard names them in the
+  Recordings list, the replay, Overview, Health and the Heatmap, and the `genclass` command and `@genclass/mcp` say
+  the same. **What is sent changes** for apps with `watch` on: an error's message is text the app wrote; it goes
+  through the recorder's masking (e-mail addresses and long digit runs are dots, query values are `…`), and with
+  `watch: { maskText: true }` only the error's name and the finding's diagnosis are sent (TELEMETRY.md "Live Watch
+  and recordings"). Recordings made by an older runtime keep saying only that an error or a finding happened.
 
 - **genclass.dev's dashboard and account pages run GenClass** (the collector on genclass.dev; nothing changes in the
   runtime). The pages a signed-in developer uses (Home, Get started, New app, an app's dashboard, the report and

@@ -16,13 +16,15 @@
 
 import { cleanRoute } from "./watch.js";
 
-export const STORY_VERSION = 1;
+export const STORY_VERSION = 2;
 export const MAX_STEPS = 400;
 export const MAX_CLICKS = 800;
 export const MAX_PAGES = 80;
 export const MAX_NODES = 60_000;
 export const DEAD_MS = 1000;
 export const LABEL = 60;
+export const MAX_PROBLEMS = 80;
+export const WHAT = 160;
 
 export interface StoryClick {
   /** ms from the recording's start */
@@ -74,6 +76,24 @@ export interface StoryPage {
   ttfb?: number;
 }
 
+/** A problem of the visit, once per page and kind of problem (`n`: how many times there). */
+export interface StoryProblem {
+  /** ms from the recording's start, the first time; its page: an index into `pages`, and that page's address */
+  t: number;
+  p: number;
+  r: string;
+  /** rage, error, finding */
+  k: string;
+  /**
+   * What it was: a rage click's element in words, an error's name, message and place, a finding's name and subject.
+   * "" when the recording does not say (an element with no words; a recorder before 0.3.0-beta.11 sent only the kind).
+   */
+  s: string;
+  n: number;
+  /** a finding's diagnosis, as the runtime names it */
+  d?: string;
+}
+
 export interface StoryStep {
   t: number;
   /** open, go, click, type, pick, scroll, resize, rage, error, finding, away, back, leave */
@@ -89,6 +109,8 @@ export interface Story {
   pages: StoryPage[];
   steps: StoryStep[];
   clicks: StoryClick[];
+  /** what went wrong during the visit: rage clicks, JavaScript errors, GenClass findings */
+  problems: StoryProblem[];
   cut?: 1;
 }
 
@@ -120,6 +142,29 @@ const GENERATED = /\d{4}|[0-9a-f]{8}|^:|^(css|sc|jsx|svelte|astro)-|__/i;
 
 const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/** A string the recorder sent, as one line of at most `n` characters ("" for anything else). */
+const sent = (v: unknown, n: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n) : "");
+
+/** A finding's diagnosis as the dashboard names one of them (src/report.ts KINDS, in the singular). */
+export const FOUND: Record<string, string> = {
+  duplicate: "Double submit",
+  stale: "Stale response",
+  failing: "Failing endpoint",
+  slow: "Slow operation",
+  conflict: "Write race",
+  transient: "One-off failure",
+  inconsistent: "Broken state",
+  overload: "Request storm",
+  unusual: "Unusual behaviour",
+};
+const foundName = (d: string): string => FOUND[d] ?? (d.charAt(0).toUpperCase() + d.slice(1)).replace(/[_-]+/g, " ");
+
+/** A problem as one line: what it was, or the kind of problem when the recording does not say. */
+export function problemTitle(p: { k: string; s: string }): string {
+  if (p.k === "rage") return p.s ? `Rage click on “${p.s}”` : "Rage click";
+  if (p.k === "error") return p.s || "JavaScript error";
+  return p.s || "GenClass finding";
+}
 const words = (s: string): string => s.replace(/\s+/g, " ").trim();
 const quote = (s: string): string => s.replace(/["\\]/g, "").slice(0, 60);
 
@@ -140,6 +185,7 @@ export class StoryBuilder {
   private readonly pages: StoryPage[] = [];
   private readonly steps: StoryStep[] = [];
   private readonly clicks: StoryClick[] = [];
+  private readonly probs = new Map<string, StoryProblem>();
   private sx = 0;
   private sy = 0;
   private w = 0;
@@ -177,7 +223,7 @@ export class StoryBuilder {
       const p = this.pages[i]!;
       p.ms = Math.max(0, (this.pages[i + 1]?.t ?? this.last) - p.t);
     }
-    return { v: STORY_VERSION, chunks, ms: this.last, pages: this.pages, steps: this.steps, clicks: this.clicks, ...(this.cut ? { cut: 1 as const } : {}) };
+    return { v: STORY_VERSION, chunks, ms: this.last, pages: this.pages, steps: this.steps, clicks: this.clicks, problems: [...this.probs.values()], ...(this.cut ? { cut: 1 as const } : {}) };
   }
 
   // ---------------------------------------------------------------------------------------------- the page's nodes
@@ -310,6 +356,23 @@ export class StoryBuilder {
     this.pages.push(p);
     this.saidY = this.sy;
     return p;
+  }
+
+  /** Counts a problem on the page the visitor is on. */
+  private problem(t: number, k: string, s: string, d = ""): void {
+    const page = this.page();
+    const p = page.i;
+    const key = `${p}|${k}|${s}`;
+    const had = this.probs.get(key);
+    if (had) {
+      had.n++;
+      return;
+    }
+    if (this.probs.size >= MAX_PROBLEMS) {
+      this.cut = true;
+      return;
+    }
+    this.probs.set(key, { t, p, r: page.route, k, s, n: 1, ...(d ? { d } : {}) });
   }
 
   private say(t: number, k: string, s: string): StoryStep | null {
@@ -472,17 +535,29 @@ export class StoryBuilder {
       }
       case "F": {
         const page = this.page();
+        // what it was, from recorder 0.3.0-beta.11 on: never trusted, cut to one short line
+        const what = (e[3] && typeof e[3] === "object" && !Array.isArray(e[3]) ? e[3] : {}) as Record<string, unknown>;
         if (e[2] === "rage") {
           page.rage++;
           const c = this.clicks[this.clicks.length - 1];
           if (c && t - c.t <= 1500) c.r = 1;
           this.say(t, "rage", `Rage click${c?.l ? ` on “${c.l}”` : ""}: three or more quick clicks in one place`);
+          this.problem(t, "rage", c?.l ?? "");
         } else if (e[2] === "error") {
           page.errors++;
-          this.say(t, "error", "A JavaScript error happened on the page");
+          const m = sent(what.m, WHAT);
+          const at = sent(what.s, 80);
+          const s = m ? `${m}${at ? ` (${at})` : ""}` : "";
+          this.say(t, "error", s ? `JavaScript error: ${s}` : "A JavaScript error happened on the page");
+          this.problem(t, "error", s);
         } else if (e[2] === "finding") {
           page.findings++;
-          this.say(t, "finding", "GenClass reported a problem on the page");
+          const d = typeof what.d === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(what.d) ? what.d : "";
+          const about = sent(what.w, 120);
+          const name = d ? (what.p === "1" ? `Possible ${foundName(d).toLowerCase()}` : foundName(d)) : "";
+          const s = name ? `${name}${about ? `: ${about}` : ""}` : "";
+          this.say(t, "finding", s ? `GenClass finding: ${s}` : "GenClass reported a problem on the page");
+          this.problem(t, "finding", s, d);
         }
         return;
       }

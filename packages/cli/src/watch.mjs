@@ -65,7 +65,38 @@ function visitRow(v, i, now, live = false) {
   out(`  ${c.gray(String(i + 1).padStart(2))}  ${c.bold(v.rec)}  ${when}  ${c.gray(DEVICE[v.device] ?? "")}`.trimEnd());
   const facts = [clean(v.entry ?? "", 40) || null, many(v.pages, "page"), many(v.clicks, "click"), live ? null : stay(v.durMs), where(v) ? clean(where(v), 40) : null].filter(Boolean);
   block(facts.join(" · "), "      ", "      ", c.gray);
-  if (v.flags) out(`      ${c.red(many(v.flags, "problem"))}`);
+  if (!v.flags) return;
+  // what the problems were, where the visit has been read: the most frequent first
+  if (v.problems?.length) v.problems.slice(0, 3).forEach((p) => block(problemLine(p), `      ${c.red("!")} `, "        "));
+  else out(`      ${c.red(many(v.flags, "problem"))}`);
+  if (v.problems && v.problems.length > 3) out(`        ${c.gray(`and ${n(v.problems.length - 3)} more: npx genclass recording ${i + 1}`)}`);
+}
+
+const KIND_MANY = { error: ["JavaScript error", "JavaScript errors"], finding: ["GenClass finding", "GenClass findings"], rage: ["rage click", "rage clicks"] };
+const KIND_ONE = { error: "Error", finding: "Finding", rage: "Rage click" };
+/** A problem as one line: what it was and how often, or how many of its kind when the recording does not say. */
+function problemLine(p) {
+  if (p.named) return `${clean(p.what, 200)}${p.count > 1 ? c.gray(` x${n(p.count)}`) : ""}`;
+  const k = KIND_MANY[p.kind] ?? ["problem", "problems"];
+  return `${n(p.count)} ${p.count === 1 ? k[0] : k[1]}`;
+}
+
+/** What visitors ran into: rage clicks, JavaScript errors and GenClass findings, the most visits first. */
+function problems(h, o) {
+  title("Problems visitors ran into", "in these visits");
+  if (!h.problems.length) {
+    block(h.visits.pending ? "The visits are still being read." : "No rage click, JavaScript error or GenClass finding in these visits.", "    ", "    ", c.gray);
+    return;
+  }
+  const shown = o.all ? h.problems.length : Math.min(8, h.problems.length);
+  h.problems.slice(0, shown).forEach((p, i) => {
+    const what = p.named ? clean(p.what, 200) : p.kind === "rage" ? "On an element with no words" : `${KIND_MANY[p.kind]?.[1] ?? "Problems"}`.replace(/^./, (x) => x.toUpperCase());
+    block(`${p.kind === "error" ? c.red(KIND_ONE.error) : p.kind === "finding" ? c.yellow(KIND_ONE.finding) : KIND_ONE.rage}  ${c.bold(what)}`, `  ${c.gray(String(i + 1).padStart(2))}  `, "      ");
+    block(`${clean(p.route ?? "/", 60)} · ${many(p.visits, "visit")} · ${many(p.count, "time")}`, "      ", "      ", c.gray);
+    if (p.rec) out(`      ${c.gray("The newest")}  ${c.cyan(`npx genclass recording ${p.rec}`)}`);
+  });
+  if (h.problems.length > shown) out(`      ${c.gray(`and ${n(h.problems.length - shown)} more: add --all`)}`);
+  if (h.problems.some((p) => !p.named && p.kind !== "rage")) block(`Which error or finding it was is recorded from @genclass/runtime ${clean(h.runtime ?? "", 20) || "0.3.0-beta.11"} on.`, "    ", "    ", c.gray);
 }
 
 // ------------------------------------------------------------------------------------------------ recordings
@@ -285,7 +316,7 @@ export async function heatmap(o = {}, deps = {}) {
   if (!h.ok) return refused(h, { what: "The heatmap", command: "heatmap", browserUrl: target.dashboard_url, json: o.json });
   const prompt = h.prompt ? promptText(h.prompt) : null;
   if (o.json) {
-    out(JSON.stringify({ ok: true, app: target.name, days: h.days, visits: h.visits, measured: h.measured, pages: h.pages, page: h.page, findings: h.findings, prompt, ...(h.lock ? { locked: { prompts: { plan: h.lock.plan, trial_days: h.lock.trialDays, upgrade_url: h.lock.upgradeUrl, run: "npx genclass upgrade" } } } : {}) }, null, 2));
+    out(JSON.stringify({ ok: true, app: target.name, days: h.days, visits: h.visits, measured: h.measured, pages: h.pages, page: h.page, problems: h.problems, findings: h.findings, prompt, ...(h.lock ? { locked: { prompts: { plan: h.lock.plan, trial_days: h.lock.trialDays, upgrade_url: h.lock.upgradeUrl, run: "npx genclass upgrade" } } } : {}) }, null, 2));
     return 0;
   }
   // the prompt alone, as text: for a pipe or an agent that asked for it
@@ -305,6 +336,7 @@ export async function heatmap(o = {}, deps = {}) {
   }
   paint(h, o);
   clicks(h, o);
+  problems(h, o);
   const code = await fixes(h, prompt, o, deps);
   if (h.dashboardUrl) linkLine("The page with its clicks drawn on it", `${h.dashboardUrl}#heat`);
   out();
@@ -366,7 +398,7 @@ function clicks(h, o) {
 async function fixes(h, prompt, o, deps) {
   title("What to fix", "measured in these visits");
   if (!h.findings.length) {
-    block(h.visits.pending ? "The visits are still being read." : "No slow paint, rage click or dead click was measured in these visits.", "    ", "    ", c.gray);
+    block(h.visits.pending ? "The visits are still being read." : "No slow paint, rage click, dead click, error or finding was measured in these visits.", "    ", "    ", c.gray);
     out();
     return 0;
   }
