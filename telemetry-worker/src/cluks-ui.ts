@@ -18,7 +18,7 @@ export function cluksHtml(ic: (name: "message" | "x", size: number) => string): 
   return `<button class="btn ck-b" type="button" id="ck-b" aria-expanded="false" aria-controls="ck" data-tour="60|Cluks|Ask anything about GenClass or your apps. Cluks can also set things up for you, and nothing changes until you approve it.">${ic("message", 15)}<span>Ask Cluks</span></button>
 <section class="ck" id="ck" role="dialog" aria-modal="false" aria-labelledby="ck-h" hidden>
 <header class="ck-h"><div class="ck-t"><h2 id="ck-h">Cluks</h2><p>Your GenClass helper</p></div><button class="btn sm text" type="button" id="ck-new" hidden>New chat</button><button class="sb-x" type="button" id="ck-x" aria-label="Close Cluks">${ic("x", 16)}</button></header>
-<div class="ck-log" id="ck-log" aria-live="polite"></div>
+<div class="ck-log" id="ck-log" aria-live="polite" data-genclass-mask></div>
 <form class="ck-f" id="ck-f"><textarea id="ck-q" rows="2" maxlength="800" aria-label="Ask Cluks" placeholder="Ask about GenClass or your apps"></textarea><div class="ck-row"><p>Cluks asks before it changes anything.</p><button class="btn sm" type="submit" id="ck-send">Send</button></div></form>
 </section>`;
 }

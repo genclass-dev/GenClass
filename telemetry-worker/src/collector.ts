@@ -72,6 +72,7 @@ import { afterBatch } from "./paid.js";
 import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
+import { selfPage, type SelfEnv } from "./self.js";
 import { applyLock, linkSession, linkUnlocked, lockKind, lockedJson, readBody, readLock, routeLink, startPasskeyOptions, unlockPage } from "./link-lock.js";
 import { countryOf, firstPlanWith, hasAnalytics, hasDashboard, hasProblems, hasPrompts, pickRange, problemsLock, projectAccess, usePrivatePlans, viewRanges } from "./plans.js";
 import { SAMPLE_PROJECT, SAMPLE_SECRET, sampleStats } from "./sample.js";
@@ -94,7 +95,7 @@ export interface RateLimiterLike {
   limit(o: { key: string }): Promise<{ success: boolean }>;
 }
 
-export interface Env extends GithubEnv {
+export interface Env extends GithubEnv, SelfEnv {
   BUCKET: BucketLike;
   /** D1 `genclass-dashboard` (projects and aggregates). Without it the worker is the plain R2 collector. */
   DB?: D1Like;
@@ -256,7 +257,12 @@ export interface HandleOptions {
   passthrough?: (request: Request) => Promise<Response>;
 }
 
+/** Every request. Its own dashboard and account pages go out with GenClass on them (src/self.ts); nothing else is changed. */
 export async function handle(request: Request, env: Env, opts: HandleOptions = {}): Promise<Response> {
+  return selfPage(request, env, await serve(request, env, opts));
+}
+
+async function serve(request: Request, env: Env, opts: HandleOptions): Promise<Response> {
   usePrivatePlans(env.PLANS_PRIVATE);
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "");

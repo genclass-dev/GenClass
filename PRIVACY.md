@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-11-30._
+_Last updated: 2026-12-02._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -174,6 +174,24 @@ with their stats, and apps that still have a private dashboard link leave the ac
 link. If you cannot sign in any more, write to the contact below from an address Google has verified for that
 account, or, if you forgot your password, from the address you sign in with (GenClass cannot email a reset link
 yet); an account id alone is not enough, because it can be known to others.
+
+## GenClass on genclass.dev's own pages
+
+genclass.dev runs GenClass itself, as any website that installed it does: on its public pages and on the pages you
+use signed in (Home, Get started, New app, an app's dashboard, the report settings, the GitHub settings), and on the
+sample dashboard. There it runs in heal mode with the visual fixes and Live Watch on, and reports to GenClass's own
+app, which only people at GenClass can open. So on these pages you send what the sections above say a website's
+visitor sends: the diagnostics, and a Live Watch recording of the page (its layout and text, the pointer, clicks and
+scrolling). The text is what your dashboard shows you: your apps' names, their page paths, counts and lists of
+problems.
+
+In a recording, e-mail addresses and long numbers are dots, what you type is dots, and a conversation with Cluks is
+dots. Your app keys are dots or an empty box. An agent link, an export key, the setup prompts and commands, and the
+command that signs a terminal in are an empty box: their text is never sent. Not recorded at all: the pages to sign
+in and sign up, Plans and billing (where team invitations are also made), a dashboard opened through a private link,
+the email report's preview, the page check and its reports, and, as for every app, a visit from the EU, the EEA, the
+UK, Switzerland or Quebec. Recordings are kept 30 days and are never used to train or evaluate a model. Every way to
+turn it off under [How to turn it off](#how-to-turn-it-off) works on these pages too.
 
 ## Teams
 
