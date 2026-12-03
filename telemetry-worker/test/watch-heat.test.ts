@@ -150,7 +150,7 @@ describe("a recording as a story (LIVE-WATCH.md section 11)", () => {
       "Left the page",
     ]);
     const text = storyText(s, ["Visit x"]);
-    expect(text).toContain("Page 1: /products/:id (desktop 1280 by 800, stayed 8.0 s, 4 clicks, saw down to 1400 px, first contentful paint 0.6 s, largest contentful paint 1.2 s, 1 click with no response)");
+    expect(text).toContain("Page 1: /products/:id (desktop 1280 by 800, stayed 8.0 s, 4 clicks, saw down to 1400 px, first contentful paint 640 ms, largest contentful paint 1,200 ms, 1 click with no response)");
     expect(text).toContain("  0:01  Clicked “Add to cart” (button)");
     expect(text).toContain("Page 2: /cart (");
     // a typed value is never in a story, not even as dots
