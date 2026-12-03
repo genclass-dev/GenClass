@@ -1008,34 +1008,34 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const scheme = /^(data|blob):/i.exec(u);
     return scheme ? scheme[0]!.toLowerCase() : cap(maskTextValue(u.split(/[?#]/)[0]!, false), 300);
   };
-  const takeLargest = (w: View, e: PerfEntry, value: number): void => {
+  const takeLargest = (vw: View, e: PerfEntry, value: number): void => {
     const el = e.element ?? null;
     // nothing of an element the app keeps out of recordings but its tag
     const kept = !!el && !closest(el, "[data-genclass-ignore],[data-genclass-block]");
-    w.lcp = value;
-    w.el = el;
-    w.tag = el ? cap((el.localName || "").toLowerCase(), 40) : "";
-    w.key = el && kept ? cap(maskTextValue(elementName(el), false), 120) : "";
-    w.raw = (kept || !el) && typeof e.url === "string" ? e.url : "";
-    w.url = cleanUrl(w.raw);
-    w.size = Math.max(0, Math.round(fin(e.size) ?? 0));
+    vw.lcp = value;
+    vw.el = el;
+    vw.tag = el ? cap((el.localName || "").toLowerCase(), 40) : "";
+    vw.key = el && kept ? cap(maskTextValue(elementName(el), false), 120) : "";
+    vw.raw = (kept || !el) && typeof e.url === "string" ? e.url : "";
+    vw.url = cleanUrl(vw.raw);
+    vw.size = Math.max(0, Math.round(fin(e.size) ?? 0));
   };
   /** One view as it is sent, or null while it has no paint. */
-  const viewOut = (w: View): Record<string, unknown> | null => {
-    if (w.fcp === null && w.lcp === null) return null;
-    const o: Record<string, unknown> = { n: st?.n ?? 1, v: w.v, r: w.r };
-    if (w.fcp !== null) o.fcp = Math.round(w.fcp);
-    if (w.lcp !== null) {
-      o.lcp = Math.round(w.lcp);
-      const eid = w.el ? ids.get(w.el) : undefined;
+  const viewOut = (vw: View): Record<string, unknown> | null => {
+    if (vw.fcp === null && vw.lcp === null) return null;
+    const o: Record<string, unknown> = { n: st?.n ?? 1, v: vw.v, r: vw.r };
+    if (vw.fcp !== null) o.fcp = Math.round(vw.fcp);
+    if (vw.lcp !== null) {
+      o.lcp = Math.round(vw.lcp);
+      const eid = vw.el ? ids.get(vw.el) : undefined;
       if (eid !== undefined) o.el = eid;
-      if (w.tag) o.tag = w.tag;
-      if (w.key) o.key = w.key;
-      if (w.url) o.url = w.url;
-      if (w.size) o.size = w.size;
+      if (vw.tag) o.tag = vw.tag;
+      if (vw.key) o.key = vw.key;
+      if (vw.url) o.url = vw.url;
+      if (vw.size) o.size = vw.size;
     }
-    if (w.v > 0) {
-      o.ts = Math.max(0, Math.round((typeof origin0 === "number" ? origin0 : 0) + w.start - (st?.t0 ?? 0)));
+    if (vw.v > 0) {
+      o.ts = Math.max(0, Math.round((typeof origin0 === "number" ? origin0 : 0) + vw.start - (st?.t0 ?? 0)));
       return o;
     }
     const nav = navEntry();
@@ -1045,20 +1045,20 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const ttfb = Math.max(0, first - act);
     o.ttfb = Math.round(ttfb);
     if (typeof nav.type === "string" && /^(navigate|reload|back_forward|prerender)$/.test(nav.type)) o.nt = nav.type;
-    if (w.lcp !== null) {
+    if (vw.lcp !== null) {
       // the largest paint's time in parts (web.dev, "Optimize LCP"): the wait for the page, the wait before its image
       // was asked for, the image's download, and the wait until it was drawn
       let res: PerfEntry | undefined;
       try {
-        if (w.raw) res = g.performance?.getEntriesByName?.(w.raw, "resource")[0];
+        if (vw.raw) res = g.performance?.getEntriesByName?.(vw.raw, "resource")[0];
       } catch {
         /* no entry */
       }
       const asked = Math.max(ttfb, res ? (fin(res.requestStart) || fin(res.startTime) || 0) - act : 0);
-      const got = Math.min(w.lcp, Math.max(asked, res ? (fin(res.responseEnd) ?? 0) - act : 0));
+      const got = Math.min(vw.lcp, Math.max(asked, res ? (fin(res.responseEnd) ?? 0) - act : 0));
       o.rd = Math.max(0, Math.round(asked - ttfb));
       o.rl = Math.max(0, Math.round(got - asked));
-      o.ed = Math.max(0, Math.round(w.lcp - got));
+      o.ed = Math.max(0, Math.round(vw.lcp - got));
     }
     return o;
   };
@@ -1070,11 +1070,11 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }
     // while the page is being copied its elements have no numbers yet
     if (!now && snapping) return vitalsSoon();
-    for (const w of views) {
-      const o = viewOut(w);
+    for (const vw of views) {
+      const o = viewOut(vw);
       const sig = o ? JSON.stringify(o) : "";
-      if (!o || sig === w.sent) continue;
-      w.sent = sig;
+      if (!o || sig === vw.sent) continue;
+      vw.sent = sig;
       push(["T", at(), o]);
     }
   };
@@ -1086,26 +1086,26 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }, VITALS_MS);
   };
   const onPaint = (e: PerfEntry): void => {
-    const w = views[0];
-    if (!w || w.fcp !== null || e.name !== "first-contentful-paint") return;
+    const vw = views[0];
+    if (!vw || vw.fcp !== null || e.name !== "first-contentful-paint") return;
     const act = activation();
     if (hiddenIn(act, e.startTime)) return;
-    w.fcp = Math.max(0, e.startTime - act);
+    vw.fcp = Math.max(0, e.startTime - act);
     vitalsSoon();
   };
   const onLargest = (e: PerfEntry): void => {
-    const w = views[0];
+    const vw = views[0];
     const act = activation();
-    if (!w || hiddenIn(act, e.startTime)) return;
-    takeLargest(w, e, Math.max(0, e.startTime - act));
+    if (!vw || hiddenIn(act, e.startTime)) return;
+    takeLargest(vw, e, Math.max(0, e.startTime - act));
     vitalsSoon();
   };
   /** A paint after an interaction: it belongs to the page change that interaction began. */
   const onInteractionPaint = (e: PerfEntry): void => {
-    const w = views.find(
+    const vw = views.find(
       (x) => x.v > 0 && ((x.iid !== undefined && x.iid !== 0 && x.iid === e.interactionId) || (x.nav !== undefined && x.nav === e.navigationId)),
     );
-    if (!w) {
+    if (!vw) {
       if (orphans.length < 20) orphans.push(e);
       return;
     }
@@ -1118,21 +1118,21 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     if (t === null) {
       const s0 = fin(e.startTime);
       const d = fin(e.duration) ?? 0;
-      t = s0 === null ? null : s0 > w.start ? s0 : d > 0 ? s0 + d : null;
+      t = s0 === null ? null : s0 > vw.start ? s0 : d > 0 ? s0 + d : null;
     }
-    if (t === null || t < w.start || hiddenIn(w.start, t)) return;
-    const value = t - w.start;
+    if (t === null || t < vw.start || hiddenIn(vw.start, t)) return;
+    const value = t - vw.start;
     const size = fin(inner.size) ?? fin(e.size) ?? 0;
-    if (w.fcp === null || value < w.fcp) w.fcp = value;
-    if (w.lcp !== null && size < w.size) return;
-    takeLargest(w, { startTime: t, element: inner.element ?? e.element, url: inner.url ?? e.url, size }, value);
+    if (vw.fcp === null || value < vw.fcp) vw.fcp = value;
+    if (vw.lcp !== null && size < vw.size) return;
+    takeLargest(vw, { startTime: t, element: inner.element ?? e.element, url: inner.url ?? e.url, size }, value);
     vitalsSoon();
   };
   const onSoftNavigation = (e: PerfEntry): void => {
     const start = fin(e.startTime);
-    if (start === null || views.length > MAX_SOFT || views.some((w) => w.v > 0 && w.start === start)) return;
+    if (start === null || views.length > MAX_SOFT || views.some((vw) => vw.v > 0 && vw.start === start)) return;
     const path = pathOf(e.name);
-    const w: View = {
+    const vw: View = {
       v: views.length,
       r: path !== null ? (ctx.route(path) ?? "/") : routeNow(),
       fcp: null,
@@ -1150,8 +1150,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     };
     const shown = fin(e.presentationTime) ?? fin(e.paintTime);
     const first = shown !== null && shown >= start ? shown - start : fin(e.duration);
-    if (first !== null && first > 0 && !hiddenIn(start, start + first)) w.fcp = first;
-    views.push(w);
+    if (first !== null && first > 0 && !hiddenIn(start, start + first)) vw.fcp = first;
+    views.push(vw);
     const waiting = orphans;
     orphans = [];
     for (const x of waiting) onInteractionPaint(x);
@@ -1161,7 +1161,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     } catch {
       /* this browser has no such method */
     }
-    if (w.fcp !== null || w.lcp !== null) vitalsSoon();
+    if (vw.fcp !== null || vw.lcp !== null) vitalsSoon();
   };
   const startPaints = (): void => {
     const PO = g.PerformanceObserver;

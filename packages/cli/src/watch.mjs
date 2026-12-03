@@ -323,7 +323,9 @@ function paint(h, o) {
       block(`${timing("FCP", p.fcp)} · ${timing("LCP", p.lcp)}${loads && loads < MIN_LOADS ? c.gray(` · ${MIN_LOADS} loads for a rating`) : ""}`, "      ");
       const slow = p.lcp && p.lcp.n >= MIN_LOADS && p.lcp.rating !== "good";
       if (p.largest && (o.all || slow)) block(`Largest element: ${clean(p.largest.key, 80)} in ${p.largest.share}% of loads${p.largest.url ? `, the image ${clean(p.largest.url, 120)}` : ""}`, "      ", "        ", c.gray);
-      if (p.parts && (o.all || slow)) block(`A middle load: first byte ${ms(p.parts.ttfb)}, wait before the image was requested ${ms(p.parts.delay)}, image download ${ms(p.parts.load)}, wait until drawn ${ms(p.parts.render)}`, "      ", "        ", c.gray);
+      // a largest element that is text has no image to ask for: its two image parts are left out
+      const image = p.parts && (!!p.largest?.url || p.parts.delay > 0 || p.parts.load > 0);
+      if (p.parts && (o.all || slow)) block(`A middle load: first byte ${ms(p.parts.ttfb)}${image ? `, wait before the image was requested ${ms(p.parts.delay)}, image download ${ms(p.parts.load)}` : ""}, wait until drawn ${ms(p.parts.render)}`, "      ", "        ", c.gray);
       if (o.all && p.ttfb) block(timing("Server's first byte", p.ttfb), "      ");
     } else out(`      ${c.gray(p.soft?.lcp || p.soft?.fcp ? "no full page load measured" : "not measured")}`);
     // a page opened inside the app, without a reload: measured where the browser reports it

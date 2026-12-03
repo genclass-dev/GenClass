@@ -271,6 +271,17 @@ describe("the numbers (LIVE-WATCH.md section 12)", () => {
     expect(sum.result({}).pages[0]).toMatchObject({ route: "/slow", measured: 2, views: 0 });
     expect(sum.findings()).toEqual([]);
   });
+
+  it("a largest element that is text has no image parts: the finding names the server and the drawing only", () => {
+    const sum = new HeatSum();
+    sum.paint([4100, 4200, 4300, 4400, 4500].map((lcp) => ({ load: 1, view: 0, route: "/blog", device: "desktop", fcp: 900, lcp, ttfb: 300, lcp_tag: "h1", lcp_key: "h1.title", lcp_url: null, lcp_size: 1, lcp_delay: 0, lcp_load: 0, lcp_render: lcp - 300, nav: null })));
+    const f = sum.findings();
+    expect(f.map((x) => [x.kind, x.severity])).toEqual([["lcp", "poor"]]);
+    expect(f[0]!.detail[1]).toBe("The largest element is usually h1.title (100% of loads).");
+    expect(f[0]!.detail[2]).toBe("Where the time goes on a middle load: first byte from the server 300 ms, wait until it was drawn 4,000 ms.");
+    expect(f[0]!.detail.join(" ")).not.toMatch(/image/);
+    expect(f[0]!.fix![0]).toMatch(/^The largest part is the wait until the element was drawn\. /);
+  });
 });
 
 /** One visit to /pricing: a click that is answered, a click on the price that is not, the page's paint timings. */

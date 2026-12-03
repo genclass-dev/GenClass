@@ -23,7 +23,7 @@
 import type { BucketLike } from "./collector.js";
 import type { D1Like } from "./dashboard.js";
 import { hasPrompts, problemsLock, type Plan } from "./plans.js";
-import { cleanRoute, gunzip, MAX_JSON, parseEvents, RECORDING_DAYS, REC_RE, recPrefix, type RecordingRow } from "./watch.js";
+import { ACTIVE_MS, cleanRoute, gunzip, MAX_JSON, parseEvents, RECORDING_DAYS, REC_RE, recPrefix, type RecordingRow } from "./watch.js";
 import { StoryBuilder, STORY_VERSION, storyText, type Story, type StoryPage } from "./watch-story.js";
 
 export const HEAT_SCHEMA = "genclass-heat/1";
@@ -228,8 +228,11 @@ export async function storyAnswer(db: D1Like, bucket: BucketLike, token: string,
     }
   }
   if (!story) return { schema: STORY_SCHEMA, recording: row, story: null, text: "", error };
+  // a recording with no last chunk: the visitor is on the site while chunks still come (ACTIVE_MS, as the live list
+  // counts them); after that the tab was closed or cut off before it could say so
+  const open = row.ended ? "" : Date.parse(row.last_at) >= now.getTime() - ACTIVE_MS ? ", still on the site when this was read" : ", no end recorded (the tab was closed or lost its connection)";
   const head = [
-    `Visit ${row.rec}: started ${row.started}, ${row.device ?? "desktop"}${place(row) ? `, from ${place(row)}` : ""}, ${dur(story.ms || row.dur_ms)}, ${story.pages.length} page${story.pages.length === 1 ? "" : "s"}, ${row.clicks} click${row.clicks === 1 ? "" : "s"}${row.ended ? "" : ", still on the site when this was read"}.`,
+    `Visit ${row.rec}: started ${row.started}, ${row.device ?? "desktop"}${place(row) ? `, from ${place(row)}` : ""}, ${dur(story.ms || row.dur_ms)}, ${story.pages.length} page${story.pages.length === 1 ? "" : "s"}, ${row.clicks} click${row.clicks === 1 ? "" : "s"}${open}.`,
     "Text in quotes is what the page showed; typed text is never recorded.",
   ];
   return { schema: STORY_SCHEMA, recording: row, story, text: storyText(story, head), ...(error ? { error } : {}) };
@@ -458,7 +461,13 @@ export class HeatSum {
         if (p.largest) detail.push(`The largest element is usually ${p.largest.key} (${p.largest.share}% of loads)${p.largest.url ? `, the image ${p.largest.url}` : ""}.`);
         const fix: string[] = [];
         if (p.parts) {
-          detail.push(`Where the time goes on a middle load: first byte from the server ${ms(p.parts.ttfb)}, wait before the image was requested ${ms(p.parts.delay)}, the image's download ${ms(p.parts.load)}, wait until it was drawn ${ms(p.parts.render)}.`);
+          // a largest element that is text has no image to ask for: its two image parts are left out
+          const image = !!p.largest?.url || p.parts.delay > 0 || p.parts.load > 0;
+          detail.push(
+            image
+              ? `Where the time goes on a middle load: first byte from the server ${ms(p.parts.ttfb)}, wait before the image was requested ${ms(p.parts.delay)}, the image's download ${ms(p.parts.load)}, wait until it was drawn ${ms(p.parts.render)}.`
+              : `Where the time goes on a middle load: first byte from the server ${ms(p.parts.ttfb)}, wait until it was drawn ${ms(p.parts.render)}.`,
+          );
           const worst = (["ttfb", "delay", "load", "render"] as const).slice().sort((a, b) => p.parts![b] - p.parts![a])[0]!;
           fix.push(`The largest part is ${PART_NAME[worst]}. ${PART_FIX[worst]}`);
         } else fix.push(`${PART_FIX.delay} ${PART_FIX.render}`);

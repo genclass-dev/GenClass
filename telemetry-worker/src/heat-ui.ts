@@ -877,7 +877,11 @@ function heatClient(): void {
         td.appendChild(mk("code", "", p.largest.key));
         td.appendChild(document.createTextNode(" in " + p.largest.share + "% of loads" + (p.largest.url ? ", the image " + p.largest.url : "") + "."));
         if (p.parts) {
-          const parts: any[][] = [["first byte", p.parts.ttfb], ["wait before the image was requested", p.parts.delay], ["image download", p.parts.load], ["wait until drawn", p.parts.render]];
+          // a largest element that is text has no image to ask for: its two image parts are left out
+          const image = !!p.largest.url || p.parts.delay > 0 || p.parts.load > 0;
+          const parts: any[][] = image
+            ? [["first byte", p.parts.ttfb], ["wait before the image was requested", p.parts.delay], ["image download", p.parts.load], ["wait until drawn", p.parts.render]]
+            : [["first byte", p.parts.ttfb], ["wait until drawn", p.parts.render]];
           const most = parts.slice().sort((a, b) => b[1] - a[1])[0]!;
           td.appendChild(document.createTextNode(" A middle load: "));
           parts.forEach((part, i) => {

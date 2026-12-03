@@ -378,6 +378,9 @@ describe("genclass heatmap and live: what the plan leaves out, and text from a v
     const f = flat(r.text);
     expect(f).toContain("/ 30 loads FCP 1,240 ms Good · LCP 3,820 ms Needs work");
     expect(f).toContain("Largest element: body > section > h1 in 83% of loads");
+    // a largest element that is text: no image parts
+    expect(f).toContain("A middle load: first byte 390 ms, wait until drawn 2,920 ms");
+    expect(f).not.toMatch(/image download|before the image/);
     // four loads: the exact numbers, no rating yet
     expect(f).toContain("/sale 4 loads FCP 2,260 ms · LCP 2,480 ms · 5 loads for a rating");
     // a page only ever opened inside the app: measured where the browser reports it

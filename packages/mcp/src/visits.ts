@@ -192,7 +192,9 @@ export function heatText(j: Record<string, unknown>): string {
     const big = obj(p.largest);
     if (typeof big.key === "string") bits.push(`largest element ${q(big.key, 120)} in ${int(big.share)}% of loads${typeof big.url === "string" && big.url ? `, the image ${q(big.url, 200)}` : ""}`);
     const parts = obj(p.parts);
-    if (p.parts) bits.push(`a middle load: first byte ${msText(parts.ttfb)}, wait before the image was requested ${msText(parts.delay)}, image download ${msText(parts.load)}, wait until drawn ${msText(parts.render)}`);
+    // a largest element that is text has no image to ask for: its two image parts are left out
+    const image = (typeof big.url === "string" && !!big.url) || int(parts.delay) > 0 || int(parts.load) > 0;
+    if (p.parts) bits.push(`a middle load: first byte ${msText(parts.ttfb)}${image ? `, wait before the image was requested ${msText(parts.delay)}, image download ${msText(parts.load)}` : ""}, wait until drawn ${msText(parts.render)}`);
     const soft = obj(p.soft);
     if (soft.fcp || soft.lcp) bits.push(`opened without a reload: ${[soft.fcp ? `first paint ${msText(obj(soft.fcp).p75)}` : "", soft.lcp ? `largest ${msText(obj(soft.lcp).p75)}` : ""].filter(Boolean).join(", ")}`);
     bits.push(`${many(p.clicks, "click")}${int(p.rage) ? `, ${many(p.rage, "rage click")}` : ""}${int(p.dead) ? `, ${n(p.dead)} changed nothing` : ""}`);

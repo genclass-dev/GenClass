@@ -172,6 +172,10 @@ describe("genclass_sessions and genclass_heatmap over an app's private link (src
     // an hour later nobody is on
     setNow(new Date(now().getTime() + 3_600_000));
     expect((await callTool("genclass_sessions", { live: true }, c)).text).toBe("Nobody is on the site right now. The latest visit ended 1 h ago: genclass_sessions lists the recorded visits.");
+    // and that visit, which never sent a last chunk, is no longer said to be on the site
+    const later = (await callTool("genclass_sessions", { id: REC(6) }, c)).text;
+    expect(later).toContain("no end recorded (the tab was closed or lost its connection)");
+    expect(later).not.toContain("still on the site");
   });
 
   it("no link, the sample dashboard, a link that is no app's, and an app with no recorded visit are each said plainly", async () => {
@@ -218,6 +222,10 @@ describe("what a visitor's page held stays data (src/visits.ts; AGENT.md section
     // three loads: the exact numbers, no rating
     expect(heat).toContain("3 page loads · FCP 96 ms · LCP 120 ms · too few loads to rate (5 needed)");
     expect(heat).toContain("2. an empty part of the page · \"html\" · 1 click (25%) in 1 visit");
+    // a largest element that is text: no image parts
+    const text = heatText({ days: 7, visits: { total: 6, read: 6, pending: 0 }, measured: 6, pages: [{ route: "/blog", views: 6, clicks: 0, fcp: { n: 6, p75: 900, good: 100, mid: 0, poor: 0, rating: "good" }, lcp: { n: 6, p75: 4300, good: 0, mid: 0, poor: 100, rating: "poor" }, largest: { key: "h1.title", tag: "h1", url: null, share: 100 }, parts: { ttfb: 300, delay: 0, load: 0, render: 4000 } }], page: null, findings: [], prompt: null });
+    expect(text).toContain('largest element "h1.title" in 100% of loads · a middle load: first byte 300 ms, wait until drawn 4,000 ms');
+    expect(text).not.toMatch(/image download|before the image/);
     // two depths that are the same are said once
     expect(heat).toContain("How far down views got: 75% saw down to 800 px.");
 

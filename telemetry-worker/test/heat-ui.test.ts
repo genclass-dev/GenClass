@@ -45,6 +45,7 @@ function answer(over: Record<string, unknown> = {}): Record<string, unknown> {
     pages: [
       { route: "/", visits: 9, views: 11, measured: 9, clicks: 31, rage: 1, dead: 4, stay_ms: 30000, depth: 900, devices: { desktop: 8, mobile: 3 }, fcp: metric(144, 9, 100, 0, "good"), lcp: metric(2716, 9, 44, 0, "needs-improvement"), ttfb: metric(12, 9, 100, 0, "good"), soft: null, largest: { key: "img#hero", tag: "img", url: "https://shop.example/hero-slow.svg", n: 8, share: 89, lcp: 2700 }, parts: { n: 8, ttfb: 12, delay: 30, load: 2604, render: 70 } },
       { route: "/sale", visits: 3, views: 3, measured: 3, clicks: 2, rage: 0, dead: 0, stay_ms: 8000, depth: 700, devices: { desktop: 3 }, fcp: metric(96, 3, 100, 0, "good"), lcp: metric(120, 3, 100, 0, "good"), ttfb: metric(8, 3, 100, 0, "good"), soft: null, largest: null, parts: null },
+      { route: "/blog", visits: 6, views: 6, measured: 6, clicks: 0, rage: 0, dead: 0, stay_ms: 20000, depth: 1200, devices: { desktop: 6 }, fcp: metric(900, 6, 100, 0, "good"), lcp: metric(4300, 6, 0, 100, "poor"), ttfb: metric(300, 6, 100, 0, "good"), soft: null, largest: { key: "h1.title", tag: "h1", url: null, n: 6, share: 100, lcp: 4300 }, parts: { n: 6, ttfb: 300, delay: 0, load: 0, render: 4000 } },
     ],
     page: {
       route: "/",
@@ -155,6 +156,10 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
     expect(sub.classList.contains("hm-sub")).toBe(true);
     expect(sub.textContent).toContain("Largest element: img#hero in 89% of loads, the image https://shop.example/hero-slow.svg.");
     expect(sub.querySelector("b")!.textContent).toBe("image download 2,604 ms");
+    // a largest element that is text: no image parts
+    const text = [...p.heatEl.querySelectorAll("tr.hm-sub")].map((r) => r.textContent!).find((t) => t.includes("h1.title"))!;
+    expect(text).toContain("Largest element: h1.title in 100% of loads. A middle load: first byte 300 ms, wait until drawn 4,000 ms");
+    expect(text).not.toMatch(/image/);
     // three loads: the exact numbers, no rating yet
     const sale = rows[2]!;
     expect(sale.textContent).toContain("96 ms");
@@ -235,7 +240,7 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(p.asked[p.asked.length - 1]).toBe("/api/account/projects/0123456789abcdef/watch/heat?days=30");
     const sel = p.heatEl.querySelector("select") as unknown as HTMLSelectElement;
-    expect([...sel.options].map((o) => o.value)).toEqual(["/", "/sale"]);
+    expect([...sel.options].map((o) => o.value)).toEqual(["/", "/sale", "/blog"]);
     sel.value = "/sale";
     sel.dispatchEvent(new p.win.Event("change") as never);
     await new Promise((r) => setTimeout(r, 40));
