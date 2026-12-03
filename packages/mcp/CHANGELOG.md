@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **`genclass_sessions` and `genclass_heatmap`: your agent reads what real visitors did.** Both read the dashboard
+  named by `GENCLASS_DASHBOARD` (the same private link `genclass_analytics` `production` uses), so they need an app
+  with Recordings on. `genclass_sessions` lists the recorded visits, says who is on the site now (`live: true`, where
+  the plan has Live Watch) and tells one visit as a story (`id`: a visit's id, the start of one, or `latest`): the
+  pages in order, each click with its element and whether anything changed, what did not answer, the errors, and the
+  selector of every element the visitor clicked so the agent can find it in the code. `genclass_heatmap` adds every
+  visit up (`days` 1, 7 or 30; `route`; `device`): FCP and LCP for each page in milliseconds at the 75th percentile
+  with the share of good, slow and poor loads (a rating only from 5 loads), the largest element and where the time
+  went, the elements visitors click most with the clicks that changed nothing and the rage clicks, how far down they
+  scroll, and the findings with what to do about each. Where the app's plan leaves something out (Live Watch, the
+  how-to-fix lines), the tool says so in one line with the plans page instead of reading as no data. Everything a
+  visitor's page held (paths, labels, selectors) arrives cleaned, in quotes and marked as data; a story's lines sit
+  behind a `|`. Eleven tools.
+
 - **`init` connects your app's development build too.** After `.mcp.json` and the skill, it runs the runtime CLI it
   pins, `npx -y @genclass/runtime@<that version> init --agent-link`, and says so first. That command shows the dev-only
   lines it adds right after GenClass's import in your entry file and asks before it writes; `init --yes` passes

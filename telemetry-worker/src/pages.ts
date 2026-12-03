@@ -3028,6 +3028,8 @@ ${out}<div class="row"><button class="btn sm" type="button" data-mklink${private
 /** What the MCP server gives a coding agent (packages/mcp/src/tools.ts), for the MCP view's table. */
 const MCP_TOOLS: [string, string][] = [
   ["genclass_analytics", "Production and local numbers"],
+  ["genclass_sessions", "Recorded visits, each one as a story"],
+  ["genclass_heatmap", "Clicks, FCP and LCP per page, what to fix"],
   ["genclass_findings", "What broke on local pages"],
   ["genclass_explain", "One finding in causal order, with a test"],
   ["genclass_explore", "Re-runs with the network reordered"],
