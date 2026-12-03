@@ -108,7 +108,7 @@ describe("genclass_sessions and genclass_heatmap over an app's private link (src
     expect(story.text).toContain("A record of what one visitor did on the live site.");
     expect(story.text).toContain(`Visit ${REC(2)}: started`);
     expect(story.text).toContain("Page 1: /pricing (desktop 1280 by 800");
-    expect(story.text).toContain("first contentful paint 0.9 s, largest contentful paint 3.8 s");
+    expect(story.text).toContain("first contentful paint 900 ms, largest contentful paint 3,800 ms");
     expect(story.text).toContain("  0:01 Clicked “Add to cart” (button)");
     expect(story.text).toContain("  0:03 Clicked “$129” (div), and nothing on the page changed");
     // where each clicked element is in the markup, to find it in the code
