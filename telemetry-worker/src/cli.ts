@@ -21,6 +21,11 @@
 //   POST /api/cli/link?id=<app>         a new private dashboard link, for the coding agent's production numbers
 //   POST /api/cli/ask                   a question about an app, answered by the model from its numbers (src/ask.ts)
 //
+//   For a terminal approved from CLI_WATCH_FROM on (the approval page's line about recordings):
+//   GET  /api/cli/watch?id=<app>                     the app's recordings and who is on the site now (`genclass recordings`, `live`)
+//   GET  /api/cli/watch/story?id=<app>&rec=<rec>     one visit as a story (`genclass recording <id>`)
+//   GET  /api/cli/watch/heat?id=<app>&days&route&dev the heatmap: clicks, paint timings, findings (`genclass heatmap`)
+//
 // Invariants:
 // - The genclass command is Pro's (the owner's call, 2026-11-13), its setup is not (2026-11-24: people set their app
 //   up first and start the trial after): a CLI session of an account with neither a plan (paid, in its trial, or
@@ -45,6 +50,9 @@
 //   when the person approved it on a page that lists them (src/account-pages.ts, the scope list). Each one runs the
 //   code the browser's own route runs (src/billing.ts integrationsFor and exportFor, src/auth.ts makeLinkFor,
 //   src/dashboard.ts putFunnels, src/team.ts), so the owner check, the plan's rules and the limits are the same.
+// - The recordings' routes have their own date (CLI_WATCH_FROM) and run the dashboard's own code (src/watch.ts
+//   watchApi, with the app's plan). A terminal reads a visit as a story (sentences and click positions) and the
+//   heatmap's numbers; it never gets a recording's chunks (the copy of the page), the live socket, or a delete.
 // - What a terminal never does, whatever it was approved for: change how the account signs in, pay or change the
 //   plan, remove a member, turn a link's lock on or off, link a GitHub repository, or delete an app or the account.
 // - /api/cli/suggest stores nothing of what it is sent or answers (src/suggest.ts), and neither does /api/cli/ask
@@ -65,6 +73,7 @@ import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
 import { ONBOARD_BODY_MAX, readReport, saveReport } from "./onboard.js";
+import { REC_RE, watchApi } from "./watch.js";
 
 /** A repository's full name as GitHub writes one. */
 const FULL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
@@ -145,7 +154,7 @@ async function cliJson(c: C, a: Auth): Promise<{ paid: true; via: "plan" | "team
  * The routes that are Pro's for a CLI session: all but the overview, the account and the GitHub App's state, which
  * the setup's GitHub App step reads (the setup needs no Pro; the owner's call, 2026-11-24).
  */
-const PRO_ROUTE_RE = /^\/api\/cli\/(?:suggest|app|team\/invite|connections(?:\/[a-z]+(?:\/test)?)?|events|funnels|link|ask)$/;
+const PRO_ROUTE_RE = /^\/api\/cli\/(?:suggest|app|team\/invite|connections(?:\/[a-z]+(?:\/test)?)?|events|funnels|link|ask|watch(?:\/heat|\/story)?)$/;
 
 async function overview(c: C): Promise<Response> {
   const a = await authenticate(c);
@@ -460,6 +469,43 @@ async function ask(c: C, f: Fetch): Promise<Response> {
 }
 
 /**
+ * CLI sessions created from this time on were approved on a page that says the terminal can show the apps'
+ * recordings (the scope list's line in src/account-pages.ts). It is set the way CLI_ACCOUNT_FROM was: deploy the page
+ * first, then a time that is not before that deploy. Until this change is deployed the time below is a placeholder
+ * and MUST be moved to the deploy's time (or later) in the same release, or a terminal approved under the older text
+ * would gain these routes.
+ */
+export const CLI_WATCH_FROM = "2026-12-04T00:00:00.000Z";
+
+/**
+ * The app's recordings for a terminal: the list with who is on the site now (""), the heatmap ("/heat") or one visit
+ * as a story ("/story", `rec`). The dashboard's own code and plan rules (src/auth.ts, the watch route); never a
+ * recording's chunks, the live socket or a delete.
+ */
+async function watch(c: C, sub: "" | "/heat" | "/story"): Promise<Response> {
+  const a = await authenticate(c);
+  if (!a) return fail(401, "not signed in");
+  if (a.via !== "bearer") return fail(403, "this is for the genclass command");
+  const s = await c.db.prepare("SELECT created FROM auth_sessions WHERE id = ?").bind(a.sessionId).first<{ created: string }>();
+  if (!s || s.created < CLI_WATCH_FROM) return json(403, { ok: false, error: "this sign-in was approved before the command could show recordings; sign in again: genclass login", reauth: true });
+  const p = await readableProject(c, a.account.id, c.url.searchParams.get("id") ?? "");
+  if (!p) return fail(404, "not found");
+  const access = await projectAccess(c.db, p, c.env, c.now);
+  if (!hasDashboard(access)) return lockedJson(c, access, p.id);
+  const url = new URL(c.url);
+  let at: string = sub;
+  if (sub === "/story") {
+    const rec = url.searchParams.get("rec") ?? "";
+    if (!REC_RE.test(rec)) return fail(400, "rec must be a recording's id (16 characters, from genclass recordings)");
+    url.searchParams.set("story", "1");
+    at = `/${rec}`;
+  }
+  const res = await watchApi(new Request(url, { method: "GET" }), url, at, c.env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`, false);
+  if (!res.ok) return res;
+  return json(200, { ...((await res.json()) as Record<string, unknown>), dashboard_url: projectJson(c, p).dashboard_url });
+}
+
+/**
  * POST /api/cli/onboard: where `npx genclass onboard` stands (src/onboard.ts), for Get started to show while it runs.
  * The command's own session only (a browser cannot write a run), and open without Pro: the setup is free.
  */
@@ -514,5 +560,8 @@ export async function routeCli(request: Request, url: URL, path: string, env: En
   if (path === "/api/cli/funnels") return m === "PUT" ? funnels(c) : method();
   if (path === "/api/cli/link") return m === "POST" ? link(c) : method();
   if (path === "/api/cli/ask") return m === "POST" ? ask(c, f) : method();
+  if (path === "/api/cli/watch") return get ? watch(c, "") : method();
+  if (path === "/api/cli/watch/heat") return get ? watch(c, "/heat") : method();
+  if (path === "/api/cli/watch/story") return get ? watch(c, "/story") : method();
   return fail(404, "not found");
 }

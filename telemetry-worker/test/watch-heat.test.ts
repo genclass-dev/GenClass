@@ -9,7 +9,8 @@ import { resetOwnerCache } from "../src/paid.js";
 import { RECORDING_DAYS, resetWatchCaches, watchRetention } from "../src/watch.js";
 import { buildStory, fixPrompt, HeatSum, metric, LCP_MS, vitalsOf } from "../src/watch-heat.js";
 import { anchorOf, storyOf, storyText } from "../src/watch-story.js";
-import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
+import { CLI_WATCH_FROM } from "../src/cli.js";
+import { bucket, call, cliToken, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
 beforeEach(() => {
@@ -264,15 +265,17 @@ describe("the numbers (LIVE-WATCH.md section 12)", () => {
   });
 });
 
+/** One visit to /pricing: a click that is answered, a click on the price that is not, the page's paint timings. */
+const visit = async (e: Env, token: string, i: number, lcp: number) => {
+  await chunk(e, token, {
+    rec: REC(i),
+    events: [page("/pricing"), ["C", 1000, 100, 200, 8, 500, 500], ["M", 1100, [["t", 8, "Added"]]], ["C", 3000, 300, 400, 10], ["T", 4000, { n: 1, v: 0, r: "/pricing", fcp: 900, lcp, tag: "img", key: "img.hero", url: "https://cdn.example/hero.jpg?x=1", ttfb: 300, rd: 1500, rl: 1900, ed: 200 }]],
+    q: { u: "/pricing" },
+  });
+  await chunk(e, token, { rec: REC(i), s: 1, events: [["X", 9000]], q: { e: "1", u: "/pricing" } });
+};
+
 describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
-  const visit = async (e: Env, token: string, i: number, lcp: number) => {
-    await chunk(e, token, {
-      rec: REC(i),
-      events: [page("/pricing"), ["C", 1000, 100, 200, 8, 500, 500], ["M", 1100, [["t", 8, "Added"]]], ["C", 3000, 300, 400, 10], ["T", 4000, { n: 1, v: 0, r: "/pricing", fcp: 900, lcp, tag: "img", key: "img.hero", url: "https://cdn.example/hero.jpg?x=1", ttfb: 300, rd: 1500, rl: 1900, ed: 200 }]],
-      q: { u: "/pricing" },
-    });
-    await chunk(e, token, { rec: REC(i), s: 1, events: [["X", 9000]], q: { e: "1", u: "/pricing" } });
-  };
 
   it("a paid app: pages, clicks, exact paint numbers, findings with what to do, and the prompt; stories are made once", async () => {
     const { env: e, sql, r2: b } = env();
@@ -368,5 +371,50 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
     await watchRetention(e.DB!, e.BUCKET, now());
     expect(sql.rows("SELECT rec FROM watch_stories")).toEqual([]);
     expect(sql.rows("SELECT rec FROM watch_vitals")).toEqual([]);
+  });
+});
+
+describe("the genclass command reads recordings (src/cli.ts watch; AGENTS.md rule 12)", () => {
+  it("a terminal approved after the page listed it: the list, a visit as a story, the heatmap; never a recording's chunks", async () => {
+    setNow(new Date(Date.parse(CLI_WATCH_FROM) + 3_600_000));
+    const { env: e, sql } = env();
+    const me = await signedIn(e);
+    const bearer = await cliToken(e, me.cookie);
+    const app = await createApp(e, me.cookie);
+    await visit(e, app.token, 1, 1200);
+    const get = (path: string) => call(e, "GET", path, { bearer, origin: null });
+    const list = (await (await get(`/api/cli/watch?id=${app.id}`)).json()) as any;
+    expect(list.recordings).toHaveLength(1);
+    expect(list.recordings[0]).toMatchObject({ rec: REC(1), entry: "/pricing", ended: 1 });
+    expect(list.plan).toMatchObject({ id: "free", limit: 5, used: 1 });
+    expect(list.dashboard_url).toContain("/account/apps/");
+    const story = (await (await get(`/api/cli/watch/story?id=${app.id}&rec=${REC(1)}`)).json()) as any;
+    expect(story.text).toContain("Clicked “Add to cart” (button)");
+    // the story, not the page: no node records, no chunks
+    expect(story.chunks).toBeUndefined();
+    expect(JSON.stringify(story)).not.toContain("Winter tyres");
+    const heat = (await (await get(`/api/cli/watch/heat?id=${app.id}&days=30`)).json()) as any;
+    expect(heat).toMatchObject({ schema: "genclass-heat/1", days: 30, visits: { total: 1, read: 1, pending: 0 } });
+    expect(heat.pages[0].lcp).toMatchObject({ p75: 1200, rating: "good" });
+    // a recording's id is checked; an app that is not the account's is not found
+    expect((await get(`/api/cli/watch/story?id=${app.id}&rec=live`)).status).toBe(400);
+    expect((await get(`/api/cli/watch/story?id=${app.id}&rec=${REC(7)}`)).status).toBe(404);
+    expect((await get("/api/cli/watch?id=nope")).status).toBe(404);
+    expect((await call(e, "POST", `/api/cli/watch?id=${app.id}`, { bearer, origin: null, body: {} })).status).toBe(405);
+    for (const path of [`/api/cli/watch?id=${app.id}`, `/api/cli/watch/heat?id=${app.id}`, `/api/cli/watch/story?id=${app.id}&rec=${REC(1)}`]) {
+      // nobody, and a signed-in browser: these are the terminal's
+      expect([path, (await call(e, "GET", path, { origin: null })).status]).toEqual([path, 401]);
+      expect([path, (await call(e, "GET", path, { cookie: me.cookie })).status]).toEqual([path, 403]);
+    }
+    // the browser's own route, which hands out chunks and the live socket, still refuses a terminal
+    expect((await get(`/api/account/projects/${app.id}/watch/${REC(1)}`)).status).toBe(403);
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { bearer, origin: null })).status).toBe(403);
+    // a terminal approved a moment before the page listed recordings: told to sign in again
+    sql.db.exec(`UPDATE auth_sessions SET created = '${new Date(Date.parse(CLI_WATCH_FROM) - 1000).toISOString()}' WHERE kind = 'cli'`);
+    for (const path of [`/api/cli/watch?id=${app.id}`, `/api/cli/watch/heat?id=${app.id}`, `/api/cli/watch/story?id=${app.id}&rec=${REC(1)}`]) {
+      const r = await get(path);
+      expect([path, r.status]).toEqual([path, 403]);
+      expect(await r.json()).toMatchObject({ ok: false, reauth: true });
+    }
   });
 });
