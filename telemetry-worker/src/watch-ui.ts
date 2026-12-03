@@ -1712,7 +1712,7 @@ function watchClient(): void {
     );
   }
   function renderSetup(j: any): void {
-    const runtime = j.runtime || "0.3.0-beta.10";
+    const runtime = j.runtime || "0.3.0-beta.11";
     const box = mk("section", "blk first rc-setup");
     const h = mk("div", "blk-h");
     h.appendChild(mk("h2", "", "Turn on recording"));
