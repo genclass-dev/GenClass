@@ -147,7 +147,7 @@ describe("genclass recordings and recording (src/watch.mjs; LIVE-WATCH.md sectio
     expect(s).toContain(`Visit ${REC(2)}: started`);
     expect(s).toContain("Text in quotes is what the page showed; typed text is never recorded.");
     expect(s).toContain("Page 1: /pricing (desktop 1280 by 800");
-    expect(s).toContain("first contentful paint 0.9 s, largest contentful paint 1.2 s");
+    expect(s).toContain("first contentful paint 900 ms, largest contentful paint 1,200 ms");
     expect(s).toContain("0:01 Clicked “Add to cart” (button)");
     expect(s).toContain("0:03 Clicked “$129” (div), and nothing on the page changed");
     expect(s).toContain("Every visit, added up npx genclass heatmap");

@@ -600,6 +600,8 @@ const clock = (ms: number): string => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 const secs = (ms: number): string => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+/** A paint time, exact: "40 ms", "2,636 ms" (in seconds a fast page would read "0.0 s"). */
+const paint = (ms: number): string => `${Math.round(ms).toLocaleString("en-US")} ms`;
 
 /**
  * A story as text for a person or their coding agent: one header line per page with its numbers, then what the
@@ -611,8 +613,8 @@ export function storyText(s: Story, head: string[] = []): string {
   for (const p of s.pages) {
     const end = s.pages[p.i + 1]?.t ?? Infinity;
     const facts = [`${p.dev} ${p.w} by ${p.h}`, `stayed ${secs(p.ms)}`, `${p.clicks} click${p.clicks === 1 ? "" : "s"}`, `saw down to ${p.depth} px`];
-    if (p.fcp !== undefined) facts.push(`first contentful paint ${secs(p.fcp)}`);
-    if (p.lcp !== undefined) facts.push(`largest contentful paint ${secs(p.lcp)}`);
+    if (p.fcp !== undefined) facts.push(`first contentful paint ${paint(p.fcp)}`);
+    if (p.lcp !== undefined) facts.push(`largest contentful paint ${paint(p.lcp)}`);
     if (p.rage) facts.push(`${p.rage} rage click${p.rage === 1 ? "" : "s"}`);
     if (p.dead) facts.push(`${p.dead} click${p.dead === 1 ? "" : "s"} with no response`);
     if (p.errors) facts.push(`${p.errors} JavaScript error${p.errors === 1 ? "" : "s"}`);
