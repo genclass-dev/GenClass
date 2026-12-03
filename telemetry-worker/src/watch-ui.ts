@@ -1681,6 +1681,8 @@ function watchClient(): void {
     box.appendChild(h);
     box.appendChild(mk("p", "", "Add watch: true next to your project key. Each visit is then recorded for Recordings and Live Watch, with typed text hidden."));
     const acts = mk("div", "acts");
+    // the prompt and the line carry the app's key: a box in a recording of this page (src/self.ts)
+    acts.setAttribute("data-genclass-block", "");
     const copy = mk("button", "btn sm", "Copy prompt for your coding agent");
     copy.type = "button";
     copy.setAttribute("data-copy", setupPrompt(runtime));
@@ -1691,7 +1693,9 @@ function watchClient(): void {
     copy2.setAttribute("data-copy", code);
     acts.appendChild(copy2);
     box.appendChild(acts);
-    box.appendChild(mk("pre", "", code + "\n\n<!-- or on the script tag -->\ndata-watch=\"on\""));
+    const line = mk("pre", "", code + "\n\n<!-- or on the script tag -->\ndata-watch=\"on\"");
+    line.setAttribute("data-genclass-block", "");
+    box.appendChild(line);
     box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. GenClass records no visitor in the EU, the UK, Switzerland or Quebec."));
     body.appendChild(box);
   }

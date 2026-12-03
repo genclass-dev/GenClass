@@ -900,9 +900,9 @@ export function accountPage(nonce: string, v: AccountView): string {
     .map((p) => {
       const live = !!p.last_event;
       return `<li class="pcard" data-name="${esc(p.name.toLowerCase())}">
-  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk">${esc(p.token)}</p></div>
+  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk" data-genclass-mask>${esc(p.token)}</p></div>
   <div class="meta"><span class="bdg ${live ? "brand" : "warning"}"><i></i>${live ? "Live" : "Waiting"}</span>${live ? `<span>Last event ${time(p.last_event, "ago")}</span>` : ""}</div>
-  <div class="acts"><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button>${
+  <div class="acts"><span data-genclass-block><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button></span>${
     p.team
       ? `<span>Team of ${esc(p.team)}</span>`
       : p.privateLink
@@ -1289,7 +1289,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
       s.link ? `<a class="ob-a" href="${esc(s.link.href)}">${esc(s.link.label)}</a>` : "<span></span>"
     }</li>`;
   const cmd = (c: string, label: string): string =>
-    `<div class="gs-cmd"><code>${esc(c)}</code><button class="btn sm ghost" type="button" data-copy="${esc(c)}" aria-label="${esc(label)}">Copy</button></div>`;
+    `<div class="gs-cmd" data-genclass-block><code>${esc(c)}</code><button class="btn sm ghost" type="button" data-copy="${esc(c)}" aria-label="${esc(label)}">Copy</button></div>`;
   const byHand = f
     ? `<div class="gs-way"><h2>Connect ${esc(f.name)} by hand</h2><p>In your app's folder, this adds GenClass to ${esc(f.name)} with its key. Then open a page of your app.</p>${v.command ? cmd(v.command, `Copy the command that connects ${f.name}`) : ""}<div class="gs-acts"><a class="btn sm ghost" href="/account/apps/${esc(f.id)}#connect">Other ways to connect</a></div></div>`
     : `<div class="gs-way"><h2>Create the app here</h2><p id="gs-app-t">Name it. It gets its own key and dashboard, and its page shows the ways to connect it.</p><div class="gs-acts"><a class="btn" id="gs-new" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a></div></div>`;
@@ -1301,7 +1301,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
 <div class="ob-bar"><span class="ob-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ob-title" id="ob-h">npx genclass onboard</span><span class="ob-live" id="ob-live" role="status"><i></i><span id="ob-live-t">not running</span></span></div>
 <div class="ob-cmd">
 <div class="ob-ask" id="ob-ask"><p><b>Run one command in your app's folder.</b> It signs in with its own code, adds GenClass to your app, puts the app in your account, adds the test workflow and connects your coding agent. Nothing to do by hand.</p><button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button></div>
-<div id="ob-got" hidden><div class="ob-line"><span class="p" aria-hidden="true">$</span><code id="ob-code"></code><button class="ob-copy" type="button" id="ob-copy">Copy</button></div><p class="ob-fine"><span id="ob-fine">Works once, for 10 minutes. Paste it to Claude Code, Cursor or Codex and they run it too.</span> <a href="#" id="ob-new">New command</a></p></div>
+<div id="ob-got" data-genclass-block hidden><div class="ob-line"><span class="p" aria-hidden="true">$</span><code id="ob-code"></code><button class="ob-copy" type="button" id="ob-copy">Copy</button></div><p class="ob-fine"><span id="ob-fine">Works once, for 10 minutes. Paste it to Claude Code, Cursor or Codex and they run it too.</span> <a href="#" id="ob-new">New command</a></p></div>
 <p class="ob-err" id="ob-err" role="alert" hidden></p>
 </div>
 <ol class="ob-rows" id="ob-rows" aria-label="The setup">${g.setup.map(row).join("")}</ol>

@@ -1025,7 +1025,7 @@ describe("dashboard page: visitors, sources, devices, sessions, entry and exit p
     const html = dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent: null }, { account, id: "0123456789abcdef", origin: "https://genclass.dev" });
     const panel = /<section class="connect[\s\S]*?<\/section>/.exec(html)![0];
     const block = /<div class="cana">([\s\S]*?)<\/div><\/div>/.exec(panel)![1]!;
-    expect(block).toMatch(/^<div class="eb">Visitor analytics<\/div><div class="cprompt"><button class="btn green xl" type="button" data-copy="/);
+    expect(block).toMatch(/^<div class="eb">Visitor analytics<\/div><div class="cprompt" data-genclass-block><button class="btn green xl" type="button" data-copy="/);
     expect(block).toContain('aria-label="Copy the prompt for your coding agent">Copy prompt</button>');
     expect(block).toContain(esc("https://genclass.dev/account/apps/0123456789abcdef#visits"));
     expect(html).toContain('"funnelsUrl":"/api/account/projects/0123456789abcdef/funnels"');

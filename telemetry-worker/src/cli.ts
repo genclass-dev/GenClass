@@ -471,11 +471,10 @@ async function ask(c: C, f: Fetch): Promise<Response> {
 /**
  * CLI sessions created from this time on were approved on a page that says the terminal can show the apps'
  * recordings (the scope list's line in src/account-pages.ts). It is set the way CLI_ACCOUNT_FROM was: deploy the page
- * first, then a time that is not before that deploy. Until this change is deployed the time below is a placeholder
- * and MUST be moved to the deploy's time (or later) in the same release, or a terminal approved under the older text
- * would gain these routes.
+ * first, then a time that is not before that deploy. The page with that line was deployed on 2026-12-03 before
+ * 06:00 UTC; a terminal approved earlier, under the older text, is asked to sign in again.
  */
-export const CLI_WATCH_FROM = "2026-12-04T00:00:00.000Z";
+export const CLI_WATCH_FROM = "2026-12-03T06:00:00.000Z";
 
 /**
  * The app's recordings for a terminal: the list with who is on the site now (""), the heatmap ("/heat") or one visit

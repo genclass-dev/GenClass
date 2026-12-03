@@ -2879,7 +2879,7 @@ export function installPrompt(token: string, endpoint: string | null = null, c: 
 /** One big primary button that copies analyticsPrompt, and one short line under it. */
 function promptBlock(token: string, where: string, endpoint: string | null, sub: string): string {
   const prompt = analyticsPrompt(token, where, endpoint);
-  return `<div class="cprompt"><button class="btn green xl" type="button" data-copy="${esc(prompt)}" aria-label="Copy the prompt for your coding agent">Copy prompt</button><p class="cp-sub">${sub}</p><textarea class="cp-text" readonly hidden aria-label="The prompt, to copy by hand" rows="8">${esc(prompt)}</textarea></div>`;
+  return `<div class="cprompt" data-genclass-block><button class="btn green xl" type="button" data-copy="${esc(prompt)}" aria-label="Copy the prompt for your coding agent">Copy prompt</button><p class="cp-sub">${sub}</p><textarea class="cp-text" readonly hidden aria-label="The prompt, to copy by hand" rows="8">${esc(prompt)}</textarea></div>`;
 }
 
 interface ConnectOptions {
@@ -2923,7 +2923,7 @@ function connectSection(c: ConnectOptions): string {
   let n = 0;
   const snip = (label: string, name: string, code: string) => {
     const id = `csnip${++n}`;
-    return `<div><div class="sh"><span>${label}</span><button class="btn sm ghost" type="button" data-copy="${esc(code)}" data-target="${id}" aria-label="Copy ${name}">Copy</button></div><pre class="code" id="${id}" tabindex="0" aria-label="${esc(label)}">${esc(code)}</pre></div>`;
+    return `<div data-genclass-block><div class="sh"><span>${label}</span><button class="btn sm ghost" type="button" data-copy="${esc(code)}" data-target="${id}" aria-label="Copy ${name}">Copy</button></div><pre class="code" id="${id}" tabindex="0" aria-label="${esc(label)}">${esc(code)}</pre></div>`;
   };
   const notYet = c.runtimeReady
     ? ""
@@ -2943,7 +2943,7 @@ function connectSection(c: ConnectOptions): string {
   <p class="err" role="alert"></p>
 </div>`
     : "";
-  const ask = `${choices}<div class="cprompt"><button class="btn green xl" type="button" id="cpinstall" data-copy="${esc(install)}" aria-label="Copy the prompt for your coding agent">Copy prompt</button><p class="cp-sub">Paste it into your coding agent.</p><textarea class="cp-text" id="cpinstallt" readonly hidden aria-label="The prompt, to copy by hand" rows="8">${esc(install)}</textarea></div>`;
+  const ask = `${choices}<div class="cprompt" data-genclass-block><button class="btn green xl" type="button" id="cpinstall" data-copy="${esc(install)}" aria-label="Copy the prompt for your coding agent">Copy prompt</button><p class="cp-sub">Paste it into your coding agent.</p><textarea class="cp-text" id="cpinstallt" readonly hidden aria-label="The prompt, to copy by hand" rows="8">${esc(install)}</textarea></div>`;
   // the terminal: login in an account (it picks this project), init with the key on a private link; neither for a
   // self-hosted collector (the CLI makes its tokens at genclass.dev)
   const cli = endpoint
@@ -2961,7 +2961,7 @@ function connectSection(c: ConnectOptions): string {
       ${snip(endpoint ? "With a bundler" : "Meta tag, with a bundler", endpoint ? "the bundler setup" : "the meta tag", meta)}
     </div>
   </div>`;
-  const key = `<div class="kval"><code id="ckey">${t}</code><button class="btn sm ghost" type="button" data-copy="${t}" data-target="ckey" aria-label="Copy the project API key">Copy</button></div>`;
+  const key = `<div class="kval" data-genclass-block><code id="ckey">${t}</code><button class="btn sm ghost" type="button" data-copy="${t}" data-target="ckey" aria-label="Copy the project API key">Copy</button></div>`;
   const tab = (id: string, label: string, on: boolean) =>
     `<button type="button" role="tab" id="tab-${id}" aria-controls="tp-${id}" aria-selected="${on}"${on ? "" : ' tabindex="-1"'}>${label}</button>`;
   return `<section class="connect" id="connect" aria-labelledby="connect-h">
@@ -2984,7 +2984,7 @@ function connectSection(c: ConnectOptions): string {
     c.mcp === false
       ? ""
       : `<div class="tabp" role="tabpanel" id="tp-mcp" aria-labelledby="tab-mcp">
-  <div class="mcpc" data-mcp></div>
+  <div class="mcpc" data-mcp data-genclass-block></div>
   <p class="fine"><a class="lnk" href="#mcp" data-goto="mcp" data-close>Open the MCP page</a></p>
   </div>`
   }
@@ -3013,7 +3013,7 @@ function connectDialog(c: ConnectOptions): string {
  */
 function agentAccess(acct: boolean, privateLink: boolean, member = false): string {
   const out =
-    '<div class="alink-out hidden"><div class="kval"><code></code><button class="btn sm ghost" type="button" data-copy="" aria-label="Copy the agent link">Copy</button></div></div>';
+    '<div class="alink-out hidden" data-genclass-block><div class="kval"><code></code><button class="btn sm ghost" type="button" data-copy="" aria-label="Copy the agent link">Copy</button></div></div>';
   if (!acct)
     return `<div class="alink"><div class="keyrow"><div class="k">Agent link</div><div class="kval"><span class="alink-st">This page's address</span></div>
 <p class="kn">Keep it private.</p></div>${out}</div>`;
@@ -3044,7 +3044,7 @@ function mcpView(acct: boolean, privateLink: boolean, member = false): string {
   return `<div id="mcp" data-v="mcp">
 <section class="blk">
   <div class="blk-h"><h2>Connect your agent</h2><span class="aside">${MCP_PKG}</span></div>
-  <div class="mcpc" data-mcp></div>
+  <div class="mcpc" data-mcp data-genclass-block></div>
 </section>
 <section class="blk" id="mcp-access">
   <div class="blk-h"><h2>Agent access</h2><span class="aside">GENCLASS_DASHBOARD</span></div>
@@ -3058,7 +3058,7 @@ function mcpView(acct: boolean, privateLink: boolean, member = false): string {
 </section>
 <section class="blk" id="mcp-json">
   <div class="blk-h"><h2>JSON</h2><span class="aside">Read only</span></div>
-  <pre class="code" id="jsonurl">${member ? "Ask the app's owner for the agent link." : "Create an agent link first."}</pre>
+  <pre class="code" id="jsonurl" data-genclass-block>${member ? "Ask the app's owner for the agent link." : "Create an agent link first."}</pre>
 </section>
 </div>`;
 }
@@ -3091,7 +3091,7 @@ export function dashboardPage(
   // what a new app's dashboard says first: the same one command as /start/<secret> (a self-hosted collector has no CLI)
   const firstStep = opts.endpoint
     ? `<div><b>Add the key</b></div><button class="btn sm" type="button" data-open="m-connect" data-tab="fw">Connect</button>`
-    : `<div class="minw0"><b>Install</b><div class="cmdbox"><code id="ncmd">${cmdHtml(setupCommand(project.token))}</code><button class="btn sm" type="button" data-copy="${esc(setupCommand(project.token))}" data-target="ncmd" aria-label="Copy the command">Copy</button></div></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="fw">Other ways</button>`;
+    : `<div class="minw0"><b>Install</b><div class="cmdbox" data-genclass-block><code id="ncmd">${cmdHtml(setupCommand(project.token))}</code><button class="btn sm" type="button" data-copy="${esc(setupCommand(project.token))}" data-target="ncmd" aria-label="Copy the command">Copy</button></div></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="fw">Other ways</button>`;
   const connect = connectDialog({
     token: project.token,
     account: !!acct,
@@ -3111,9 +3111,9 @@ export function dashboardPage(
 </section>
 <section class="blk" id="keys">
   <div class="blk-h"><h2>API keys</h2></div>
-  <div class="keyrow"><div class="k">Project key</div><div class="kval"><code id="skey">${t}</code><button class="btn sm ghost" type="button" data-copy="${t}" data-target="skey" aria-label="Copy the project key">Copy</button></div>
+  <div class="keyrow"><div class="k">Project key</div><div class="kval" data-genclass-block><code id="skey">${t}</code><button class="btn sm ghost" type="button" data-copy="${t}" data-target="skey" aria-label="Copy the project key">Copy</button></div>
   <p class="kn">Safe to use in front-end code. <button class="lnk" type="button" data-open="m-connect" data-tab="fw">How to add it</button></p></div>
-  <div class="keyrow"><div class="k">Sentry DSN</div><div class="kval"><code id="sdsn">${dsn}</code><button class="btn sm ghost" type="button" data-copy="${dsn}" data-target="sdsn" aria-label="Copy the DSN">Copy</button></div>
+  <div class="keyrow"><div class="k">Sentry DSN</div><div class="kval" data-genclass-block><code id="sdsn">${dsn}</code><button class="btn sm ghost" type="button" data-copy="${dsn}" data-target="sdsn" aria-label="Copy the DSN">Copy</button></div>
   <p class="kn">For an app with no web page (a desktop app, a server, a script): give this DSN to its Sentry SDK and its errors are listed on the overview, under Errors. Only each error's type, message, place and stack frames are kept.</p></div>
 </section>
 <section class="blk">
@@ -3211,7 +3211,7 @@ ${
     <div class="verdict hidden" id="verdict" data-v="overview" role="status" data-tour="10|How your app is doing|One line sums up your app right now, from Healthy to Critical." data-tour-view="top"><b id="verdictt"></b><span id="verdicts"></span></div>
     <h1 id="vtitle" class="hidden"></h1>
     <p id="vdesc" class="hidden"></p>
-    <div class="ov-meta" data-v="overview"><span class="live" id="status"><i></i><span id="statust">Loading</span></span><span>Project key <code>${t}</code></span></div>
+    <div class="ov-meta" data-v="overview"><span class="live" id="status"><i></i><span id="statust">Loading</span></span><span>Project key <code data-genclass-mask>${t}</code></span></div>
   </div>
   <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""}><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" type="button" aria-label="Copy this period as Markdown">Copy as Markdown</button></div>
 </header>

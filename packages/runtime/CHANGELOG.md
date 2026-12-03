@@ -15,6 +15,16 @@
   no timings. The recorder's lazy chunk is 9.0 KB minified and gzipped (7.0 KB before); the first load is unchanged.
   Nothing of it reaches the event log, a situation or the model.
 
+- **genclass.dev's dashboard and account pages run GenClass** (the collector on genclass.dev; nothing changes in the
+  runtime). The pages a signed-in developer uses (Home, Get started, New app, an app's dashboard, the report and
+  GitHub settings) and the sample dashboard load runtime 0.3.0-beta.10 from jsDelivr with its SRI hash, in heal mode
+  with the visual fixes and Live Watch on, and report to GenClass's own app, as genclass.dev's public pages already
+  did. Keys, agent links, export keys, setup prompts and the command that signs a terminal in are under
+  `data-genclass-block` (an empty box in a recording); a conversation with Cluks is under `data-genclass-mask`. The
+  sign-in pages, Plans and billing, private-link dashboards and the email report's preview are not touched. A
+  collector you host yourself adds nothing (`SELF_TOKEN` is unset there). PRIVACY.md, "GenClass on genclass.dev's own
+  pages"; `telemetry-worker/src/self.ts`.
+
 ## 0.3.0-beta.10 (2026-12-01)
 
 - **Live Watch joins a long visit at once.** The recorder makes a fresh copy of the same page (marked `again: 1`, the
