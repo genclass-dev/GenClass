@@ -371,6 +371,35 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     expect(m.some((op) => op[0] === "t" && op[2] === "2")).toBe(true);
   });
 
+  it("an error and a finding say what they were: the error's name, message and place, the finding's diagnosis and subject, masked like page text", async () => {
+    document.body.innerHTML = `<p>Shop</p>`;
+    const a = await wrun();
+    await started(a);
+    a.rt.reportError(new TypeError("no user john@example.com with card 4242424242424242"), { source: "app-4f2a.js:120" });
+    (a.rt as unknown as { fire(t: string, v: unknown): void }).fire("detect", { diagnosis: "stale", detection: "possible", subject: "GET /api/search?q=winter+tyres&token=abc was answered." });
+    await sentKind(a, "F");
+    const flags = all(a.sent).filter((e) => e[0] === "F");
+    expect(flags.map((e) => e[2])).toEqual(["error", "finding"]);
+    const err = flags[0]![3] as Record<string, string>;
+    expect(err.s).toBe("app-4f2a.js:120");
+    expect(err.m.startsWith("TypeError: no user ")).toBe(true);
+    expect(err.m).not.toMatch(/john|example\.com|4242/);
+    expect(flags[1]![3]).toEqual({ d: "stale", w: "GET /api/search?q=…&token=… was answered.", p: "1" });
+    const last = a.sent[a.sent.length - 1]!.url;
+    expect(last.searchParams.get("g")).toBe("2");
+  });
+
+  it("with maskText an error is its name only and a finding its diagnosis only", async () => {
+    document.body.innerHTML = `<p>Shop</p>`;
+    const a = await wrun({ watch: { maskText: true } });
+    await started(a);
+    a.rt.reportError(new RangeError("the cart of Ada Lovelace is too deep"), { source: "cart.js:9" });
+    (a.rt as unknown as { fire(t: string, v: unknown): void }).fire("detect", { diagnosis: "duplicate", detection: "likely", subject: "POST /api/orders is about to be sent." });
+    await sentKind(a, "F");
+    const flags = all(a.sent).filter((e) => e[0] === "F");
+    expect(flags.map((e) => e[3])).toEqual([{ m: "RangeError", s: "cart.js:9" }, { d: "duplicate" }]);
+  });
+
   it("clicks name the recorded element; three quick clicks in one place flag a rage click", async () => {
     document.body.innerHTML = `<button id="b">Add to cart</button>`;
     const a = await wrun();

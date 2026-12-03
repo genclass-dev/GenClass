@@ -493,6 +493,13 @@ address without its query and its size, and the largest paint's time in three pa
 element it landed (two numbers). These are numbers and markup a recording already holds: no new page text, nothing
 about the visitor. An app without `watch` on sends none of it.
 
+Also new in `0.3.0-beta.11`: **a flag says what it was**, so the dashboard can name a recording's problems instead of
+counting them. An error's flag carries the error's name, the first 120 characters of its message and its place as
+`file:line`; a GenClass finding's flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime
+words it (`GET /api/search was answered.`) and whether it was a possible one. **An error's message is text your app
+wrote**: it goes through the recorder's masking (e-mail addresses and runs of 9 or more digits are dots, query values
+are `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
+
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
 value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
 same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or

@@ -889,11 +889,14 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   };
   let clicks: { t: number; x: number; y: number }[] = [];
   let rageOn = false;
-  const flag = (kind: string): void => {
+  // a flag, and from 0.3.0-beta.11 what it was (`what`): an error's name, message and place, a finding's diagnosis and
+  // subject. Text goes through the recorder's own masking; with maskText an error is its name only.
+  const flag = (kind: string, what?: Record<string, string>): void => {
     if (!st) return;
     st.g = (st.g ?? 0) + 1;
-    push(["F", at(), kind]);
+    push(what ? ["F", at(), kind, what] : ["F", at(), kind]);
   };
+  const said = (v: unknown, n: number): string => (typeof v === "string" ? cap(maskTextValue(v.replace(/([?&#][^=&#\s"]+)=([^&#\s"]*)/g, "$1=…"), false), n) : "");
   const onClick = (e: Event): void => {
     if (e.isTrusted === false) return;
     const m = e as MouseEvent;
@@ -1299,14 +1302,19 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   const offEvent = rt.on("event", (e: RtEvent) => {
     try {
       if (e.kind === "nav") push(["U", at(), routeNow()]);
-      else if (e.kind === "error") flag("error");
+      else if (e.kind === "error") {
+        const m = ctx.maskText ? said(e.name, 60) : said(e.data?.message, 160) || said(e.name, 60);
+        const s = said(e.data?.source, 80);
+        flag("error", { ...(m ? { m } : {}), ...(s ? { s } : {}) });
+      }
     } catch {
       /* ignore */
     }
   });
-  const offDetect = rt.on("detect", () => {
+  const offDetect = rt.on("detect", (d) => {
     try {
-      flag("finding");
+      const w = ctx.maskText ? "" : said(d?.subject, 120);
+      flag("finding", { ...(typeof d?.diagnosis === "string" ? { d: cap(d.diagnosis, 40) } : {}), ...(w ? { w } : {}), ...(d?.detection === "possible" ? { p: "1" } : {}) });
     } catch {
       /* ignore */
     }

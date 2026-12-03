@@ -7,8 +7,9 @@ import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
 import { RECORDING_DAYS, resetWatchCaches, watchRetention } from "../src/watch.js";
-import { buildStory, fixPrompt, HeatSum, metric, LCP_MS, vitalsOf } from "../src/watch-heat.js";
-import { anchorOf, storyOf, storyText } from "../src/watch-story.js";
+import { buildStory, fixPrompt, HeatSum, metric, LCP_MS, PROBLEM_CHUNKS, ProblemSum, recProblems, vitalsOf } from "../src/watch-heat.js";
+import { anchorOf, FOUND, problemTitle, storyOf, storyText } from "../src/watch-story.js";
+import { WATCH_JS } from "../src/watch-ui.js";
 import { CLI_WATCH_FROM } from "../src/cli.js";
 import { bucket, call, cliToken, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
@@ -435,5 +436,158 @@ describe("the genclass command reads recordings (src/cli.ts watch; AGENTS.md rul
       expect([path, r.status]).toEqual([path, 403]);
       expect(await r.json()).toMatchObject({ ok: false, reauth: true });
     }
+  });
+});
+
+/** A visit to /checkout with three kinds of problem, as recorder 0.3.0-beta.11 sends them. */
+const troubled = (o: { named?: boolean } = {}): unknown[] => [
+  page("/checkout"),
+  ["C", 1000, 100, 200, 8],
+  ["C", 1100, 100, 200, 8],
+  ["C", 1200, 100, 200, 8],
+  ["F", 1200, "rage"],
+  ["F", 2000, "error", ...(o.named === false ? [] : [{ m: "TypeError: x is not a function", s: "app.js:120" }])],
+  ["F", 2500, "error", ...(o.named === false ? [] : [{ m: "TypeError: x is not a function", s: "app.js:120" }])],
+  ["F", 3000, "finding", ...(o.named === false ? [] : [{ d: "stale", w: "GET /api/search was answered." }])],
+  ["X", 9000],
+];
+
+describe("what a recording's problems were (LIVE-WATCH.md section 14)", () => {
+  it("a story names each problem: the error with its place, the finding in words, the element that was rage-clicked", () => {
+    const s = storyOf([{ s: 0, ev: [...troubled().slice(0, -1), ["F", 3500, "finding", { d: "duplicate", p: "1" }], ["F", 4000, "finding", { d: "brand-new" }], ["X", 9000]] as unknown[][] }]);
+    expect(s.v).toBe(2);
+    expect(s.problems).toEqual([
+      { t: 1200, p: 0, r: "/checkout", k: "rage", s: "Add to cart", n: 1 },
+      { t: 2000, p: 0, r: "/checkout", k: "error", s: "TypeError: x is not a function (app.js:120)", n: 2 },
+      { t: 3000, p: 0, r: "/checkout", k: "finding", s: "Stale response: GET /api/search was answered.", n: 1, d: "stale" },
+      { t: 3500, p: 0, r: "/checkout", k: "finding", s: "Possible double submit", n: 1, d: "duplicate" },
+      { t: 4000, p: 0, r: "/checkout", k: "finding", s: "Brand new", n: 1, d: "brand-new" },
+    ]);
+    expect(s.problems.map(problemTitle).slice(0, 3)).toEqual(["Rage click on “Add to cart”", "TypeError: x is not a function (app.js:120)", "Stale response: GET /api/search was answered."]);
+    const text = storyText(s);
+    expect(text).toContain("JavaScript error: TypeError: x is not a function (app.js:120)");
+    expect(text).toContain("GenClass finding: Stale response: GET /api/search was answered.");
+    expect(s.pages[0]).toMatchObject({ rage: 1, errors: 2, findings: 3 });
+  });
+
+  it("a recorder before 0.3.0-beta.11 sent only the kind: counted, said as before, never a made-up name", () => {
+    const s = storyOf([{ s: 0, ev: troubled({ named: false }) as unknown[][] }]);
+    expect(s.problems.map((p) => [p.k, p.s, p.n])).toEqual([["rage", "Add to cart", 1], ["error", "", 2], ["finding", "", 1]]);
+    expect(s.problems.map(problemTitle)).toEqual(["Rage click on “Add to cart”", "JavaScript error", "GenClass finding"]);
+    expect(storyText(s)).toContain("A JavaScript error happened on the page");
+    expect(recProblems(s.problems)).toEqual([
+      { kind: "error", what: "JavaScript error", named: false, count: 2 },
+      { kind: "finding", what: "GenClass finding", named: false, count: 1 },
+      { kind: "rage", what: "Rage click on “Add to cart”", named: true, count: 1 },
+    ]);
+  });
+
+  it("what a page sent is never trusted: one short line, no control characters, a diagnosis only when it is an id", () => {
+    const s = storyOf([
+      {
+        s: 0,
+        ev: [
+          page("/"),
+          ["F", 100, "error", { m: `Error: bad\n\u0000line ${"x".repeat(400)}`, s: 7 }],
+          ["F", 200, "finding", { d: "<script>alert(1)</script>", w: "x" }],
+          ["F", 300, "error", "TypeError"],
+          ["F", 400, "error", ["m"]],
+          ["F", 500, "other", { m: "nope" }],
+        ] as unknown[][],
+      },
+    ]);
+    expect(s.problems).toHaveLength(3);
+    expect(s.problems[0]!.s).toHaveLength(160);
+    expect(s.problems[0]!.s.startsWith("Error: bad line xxx")).toBe(true);
+    expect(s.problems[1]).toMatchObject({ k: "finding", s: "" });
+    expect(s.problems[2]).toMatchObject({ k: "error", s: "", n: 2 });
+    expect(JSON.stringify(s)).not.toContain("script>");
+  });
+
+  it("the dashboard's client names a finding as the story does", () => {
+    for (const [id, name] of Object.entries(FOUND)) expect(WATCH_JS).toContain(`${id}: "${name}"`);
+  });
+
+  it("problems add up over visits: the same thing on the same page is one, the most visits first, the newest visit to watch", () => {
+    const sum = new ProblemSum();
+    const a = storyOf([{ s: 0, ev: troubled() as unknown[][] }]).problems;
+    sum.add(REC(3), a);
+    sum.add(REC(2), a);
+    sum.add(REC(1), [{ t: 50, p: 0, r: "/", k: "error", s: "RangeError: too deep (a.js:1)", n: 5 }]);
+    expect(sum.list()).toEqual([
+      { kind: "error", what: "TypeError: x is not a function (app.js:120)", named: true, route: "/checkout", count: 4, visits: 2, rec: REC(3), t: 2000 },
+      { kind: "finding", what: "Stale response: GET /api/search was answered.", named: true, route: "/checkout", count: 2, visits: 2, rec: REC(3), t: 3000, diagnosis: "stale" },
+      { kind: "rage", what: "Rage click on “Add to cart”", named: true, route: "/checkout", count: 2, visits: 2, rec: REC(3), t: 1200 },
+      { kind: "error", what: "RangeError: too deep (a.js:1)", named: true, route: "/", count: 5, visits: 1, rec: REC(1), t: 50 },
+    ]);
+  });
+
+  it("the list says what each recording's problems were; Overview's read and the heatmap add them up; a visit with no flag is never read", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    for (const i of [1, 2]) {
+      await chunk(e, app.token, { rec: REC(i), events: troubled(), q: { u: "/checkout", g: "4", c: "3" } });
+      await chunk(e, app.token, { rec: REC(i), s: 1, events: [["X", 9000]], q: { e: "1", u: "/checkout", g: "4", c: "3" } });
+    }
+    await visit(e, app.token, 3, 1200);
+    const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
+    expect(list.problems_pending).toBe(0);
+    const row = (i: number) => list.recordings.find((r: any) => r.rec === REC(i));
+    expect(row(1)).toMatchObject({ flags: 4 });
+    expect(row(1).problems).toEqual([
+      { kind: "error", what: "TypeError: x is not a function (app.js:120)", named: true, count: 2 },
+      { kind: "finding", what: "Stale response: GET /api/search was answered.", named: true, count: 1 },
+      { kind: "rage", what: "Rage click on “Add to cart”", named: true, count: 1 },
+    ]);
+    expect(row(3).problems).toBeUndefined();
+    // the two flagged visits were read (two chunks each), the clean one was not; the next list reads nothing
+    expect(b.gets()).toBe(4);
+    expect(sql.rows("SELECT rec FROM watch_stories ORDER BY rec").map((r: any) => r.rec)).toEqual([REC(1), REC(2)]);
+    await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie });
+    expect(b.gets()).toBe(4);
+
+    const part = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/heat?part=problems`, { cookie })).json()) as any;
+    expect(part).toMatchObject({ schema: "genclass-heat/1", part: "problems", days: 7, visits: { total: 3, flagged: 2, read: 2, pending: 0 } });
+    expect(part.problems.map((p: any) => [p.kind, p.what, p.route, p.count, p.visits])).toEqual([
+      ["error", "TypeError: x is not a function (app.js:120)", "/checkout", 4, 2],
+      ["finding", "Stale response: GET /api/search was answered.", "/checkout", 2, 2],
+      ["rage", "Rage click on “Add to cart”", "/checkout", 2, 2],
+    ]);
+    expect(part.pages).toBeUndefined();
+    expect(b.gets()).toBe(4);
+
+    const heat = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/heat`, { cookie })).json()) as any;
+    expect(heat.problems).toEqual(part.problems);
+    const kinds = heat.findings.map((f: any) => [f.kind, f.severity, f.title]);
+    expect(kinds).toContainEqual(["error", "poor", "/checkout: TypeError: x is not a function (app.js:120)"]);
+    expect(kinds).toContainEqual(["finding", "poor", "/checkout: Stale response: GET /api/search was answered."]);
+    const err = heat.findings.find((f: any) => f.kind === "error");
+    expect(err.detail[0]).toBe(`4 times in 2 visits. The newest: visit ${REC(2)}, 0:02 in.`);
+    expect(err.fix[0]).toContain("Never hide it with an empty catch");
+    expect(heat.prompt).toContain("/checkout: TypeError: x is not a function (app.js:120)");
+  });
+
+  it("a story made before problems were kept is made again; more flagged visits than one answer reads are left pending", async () => {
+    const { env: e, sql } = env();
+    const { cookie, app } = await proApp(e, sql);
+    await chunk(e, app.token, { rec: REC(1), events: troubled(), q: { u: "/checkout", g: "4" } });
+    // an older story of the same recording, as version 1 kept it
+    const row = sql.rows("SELECT last_at FROM watch_recordings")[0] as any;
+    sql.db.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?)").run(app.token, REC(1), row.last_at, row.last_at, JSON.stringify({ v: 1, chunks: 1, ms: 9000, pages: [], steps: [], clicks: [] }));
+    const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
+    expect(list.recordings[0].problems).toHaveLength(3);
+    expect(JSON.parse((sql.rows("SELECT story FROM watch_stories")[0] as any).story).v).toBe(2);
+    expect(PROBLEM_CHUNKS).toBeGreaterThan(0);
+  });
+
+  it("Free and a private link read what the problems were too (the facts are free; how to fix them is the plan's)", async () => {
+    const { env: e } = env();
+    const p = await createProject(e.DB!, "Shop", now());
+    await chunk(e, p.token, { rec: REC(1), events: troubled(), q: { u: "/checkout", g: "4" } });
+    const list = (await (await call(e, "GET", `/api/projects/${p.secret}/watch`)).json()) as any;
+    expect(list.recordings[0].problems.map((x: any) => x.kind)).toEqual(["error", "finding", "rage"]);
+    const heat = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/heat`)).json()) as any;
+    expect(heat.problems).toHaveLength(3);
+    expect(heat.findings.find((f: any) => f.kind === "error").fix).toBeUndefined();
   });
 });

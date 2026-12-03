@@ -118,6 +118,10 @@ table.dt tr.rc-r{cursor:pointer}
 table.dt tr.rc-r:hover td{background:var(--s75)}
 table.dt td.rc-route{font-family:var(--mono);color:var(--ink);max-width:340px;overflow:hidden;text-overflow:ellipsis}
 table.dt td.rc-go{text-align:right}
+.rc-what{list-style:none;margin:4px 0 0;padding:0;font:12px/1.45 var(--sans);color:var(--ink2);max-width:340px;white-space:normal}
+.rc-what li{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;padding-left:10px;position:relative}
+.rc-what li::before{content:"";position:absolute;left:0;top:.6em;width:5px;height:5px;background:var(--warn-f)}
+.rc-what li.more{padding-left:10px}.rc-what li.more::before{display:none}
 .rc-play-l{display:inline-flex;align-items:center;gap:6px;color:var(--ink2);font-size:12.5px}
 tr.rc-r:hover .rc-play-l{color:var(--ink)}
 .rc-setup h2{font-size:16px}
@@ -234,6 +238,29 @@ function watchClient(): void {
   // where a visit came from: Cloudflare's city and country for the request ("Toronto, CA"), never more
   const placeOf = (o: any): string => (!o ? "" : o.city && o.country ? o.city + ", " + o.country : o.city || o.country || "");
   const FLAG: Record<string, string> = { rage: "Rage click", error: "JS error", finding: "GenClass finding", dead: "Dead click" };
+  // a finding's diagnosis in words (src/watch-story.ts FOUND; test/watch-heat.test.ts keeps the two equal)
+  const FOUND: Record<string, string> = { duplicate: "Double submit", stale: "Stale response", failing: "Failing endpoint", slow: "Slow operation", conflict: "Write race", transient: "One-off failure", inconsistent: "Broken state", overload: "Request storm", unusual: "Unusual behaviour" };
+  const one = (v: any, n: number): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
+  // a flag event in words: what it was when the recorder said (0.3.0-beta.11 and later), else the kind of problem
+  const flagText = (e: any): string => {
+    const base = FLAG[e[2]] || "Problem";
+    const w = e[3] && typeof e[3] === "object" ? e[3] : null;
+    if (!w) return base;
+    if (e[2] === "error") {
+      const m = one(w.m, 160), at = one(w.s, 80);
+      return m ? base + ": " + m + (at ? " (" + at + ")" : "") : base;
+    }
+    const d = one(w.d, 40), about = one(w.w, 120);
+    const name = d ? FOUND[d] || d : "";
+    return name ? base + ": " + (w.p === "1" ? "possible " + name.toLowerCase() : name) + (about ? ": " + about : "") : base;
+  };
+  // a recording's problems as its list row says them: "8\u00d7 TypeError: x is not a function (app.js:12)"
+  const KIND_MANY: Record<string, [string, string]> = { error: ["JavaScript error", "JavaScript errors"], finding: ["GenClass finding", "GenClass findings"], rage: ["rage click", "rage clicks"] };
+  const problemText = (p: any): string => {
+    if (p.named) return (p.count > 1 ? p.count + "\u00d7 " : "") + p.what;
+    const k = KIND_MANY[p.kind] || ["problem", "problems"];
+    return p.count + " " + (p.count === 1 ? k[0] : k[1]);
+  };
 
   // ------------------------------------------------------------------ the mirror: a recorded page in a script-free frame
   const BAD_ATTR = /^(on|srcdoc$|nonce$|integrity$)/i;
@@ -659,7 +686,7 @@ function watchClient(): void {
           return "Went to " + e[2];
         case "F":
           if (!quick && e[2] === "rage") this.ring(this.px, this.py, true);
-          return FLAG[e[2]] || "Flag";
+          return flagText(e);
         case "H":
           return e[2] ? "Switched to another tab" : "Came back";
         case "X":
@@ -1148,7 +1175,7 @@ function watchClient(): void {
     if (e[0] === "C") t.clicks++;
     if (e[0] === "F") {
       t.hotUntil = Date.now() + 20000;
-      t.flag = FLAG[e[2]] || "Problem";
+      t.flag = flagText(e);
       (t.el as any)._chip.textContent = "\u00b7 " + t.flag;
     }
     if (e[0] === "H") t.state = e[2] ? "away" : "on";
@@ -1642,7 +1669,19 @@ function watchClient(): void {
       row.tabIndex = 0;
       row.setAttribute("aria-label", "Play the visit that started on " + (r.entry || "/"));
       row.appendChild(mk("td", "", ago(r.started)));
-      row.appendChild(mk("td", "rc-route", r.entry || "/"));
+      const first = mk("td", "rc-route", r.entry || "/");
+      // what its problems were, the most frequent first
+      if (r.flags && r.problems && r.problems.length) {
+        const what = mk("ul", "rc-what");
+        for (const p of r.problems.slice(0, 3)) {
+          const li = mk("li", "k-" + p.kind, problemText(p));
+          li.title = problemText(p);
+          what.appendChild(li);
+        }
+        if (r.problems.length > 3) what.appendChild(mk("li", "more", "and " + (r.problems.length - 3) + " more"));
+        first.appendChild(what);
+      }
+      row.appendChild(first);
       row.appendChild(mk("td", "", r.device === "mobile" ? "Phone" : r.device === "tablet" ? "Tablet" : "Desktop"));
       row.appendChild(mk("td", "", placeOf(r) || "-"));
       row.appendChild(mk("td", "num", String(r.pages || 1)));
@@ -1723,9 +1762,11 @@ function watchClient(): void {
   let openRec: string | null = null;
   /** Which opening of the player is current: a page that arrives for an earlier one is dropped. */
   let opened = 0;
-  async function openPlayer(r: any, sample: number | null): Promise<void> {
+  async function openPlayer(r: any, sample: number | null, at = 0): Promise<void> {
     closePlayer();
     const mine = ++opened;
+    // a moment to open at (a problem's, from another view): three seconds before it, once that part has loaded
+    let want = at > 3000 ? at - 3000 : 0;
     player.classList.add("on");
     openRec = sample === null ? r.rec : null;
     const del = $("rc-del");
@@ -1771,6 +1812,11 @@ function watchClient(): void {
       for (const e of ev) pl.ev.push(e);
       pl.dur = pl.ev.length ? pl.ev[pl.ev.length - 1]![1] : 0;
       marks();
+      if (want && pl.dur >= want) {
+        const to = want;
+        want = 0;
+        seek(to);
+      }
       ui();
     }).then(() => {
       if (first) start([], false);
@@ -1791,7 +1837,10 @@ function watchClient(): void {
     screen.onSize = fitP;
     (pl as any).fit = fitP;
     marks();
-    seek(0);
+    if (want && dur >= want) {
+      seek(want);
+      want = 0;
+    } else seek(0);
     fitP();
     playBtn(true);
     requestAnimationFrame(tickPlayer);
@@ -1806,7 +1855,7 @@ function watchClient(): void {
       if (!cls) continue;
       const m = mk("div", "mk " + cls);
       m.style.left = (e[1] / pl.dur) * 100 + "%";
-      if (cls === "f") m.title = FLAG[e[2]] || "Flag";
+      if (cls === "f") m.title = flagText(e);
       box.appendChild(m);
     }
   }
@@ -1957,7 +2006,13 @@ function watchClient(): void {
   }, 1500);
   void list;
   // what the heatmap's client (src/heat-ui.ts, the next script) uses of this one: the same reads, the same script-free screen
-  (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession };
+  // another view asks for one visit at a moment (ms from its start): a problem on Overview, Health or the Heatmap
+  async function playAt(rec: string, at: number): Promise<void> {
+    const j = list && !list.sample && list.recordings ? list : await getJSON(API);
+    const r = j && (j.recordings || []).find((x: any) => x.rec === rec);
+    if (r) await openPlayer(r, null, Number(at) || 0);
+  }
+  (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession, play: playAt };
 }
 
 /**

@@ -71,16 +71,16 @@ function answer(over: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 /** The dashboard page with both clients run, the heat route answered with `heat` (or what it makes of the address asked). Returns the page and what was asked. */
-async function page(url: string, project: Record<string, unknown>, heat: unknown, wait = 120) {
+async function page(url: string, project: Record<string, unknown>, heat: unknown, wait = 120, o: { more?: string; list?: unknown } = {}) {
   const { Window } = await import("happy-dom");
   const win = new Window({ url, settings: { disableIframePageLoading: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } } as never);
   const doc = win.document;
-  doc.body.innerHTML = `<script type="application/json" id="project">${JSON.stringify(project)}</script>` + ui.watchSections() + ui.heatSections();
+  doc.body.innerHTML = `<script type="application/json" id="project">${JSON.stringify(project)}</script>` + (o.more ?? "") + ui.watchSections() + ui.heatSections();
   const asked: string[] = [];
   const errors: unknown[] = [];
   const fetchStub = async (u: string) => {
     asked.push(String(u));
-    const body = /\/watch\/heat(\?|$)/.test(String(u)) ? (typeof heat === "function" ? heat(String(u)) : heat) : project.sample ? { sample: true } : { recordings: [], live: null };
+    const body = /\/watch\/heat(\?|$)/.test(String(u)) ? (typeof heat === "function" ? heat(String(u)) : heat) : project.sample ? { sample: true } : (o.list ?? { recordings: [], live: null });
     return new win.Response(JSON.stringify(body), { status: 200 });
   };
   (win as any).fetch = fetchStub;
@@ -272,6 +272,83 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
     expect(p.errors).toEqual([]);
     expect(p.text()).toContain("No paint timing yet. Every page load is measured once your app runs @genclass/runtime 0.3.0-beta.11 or later: npm install @genclass/runtime@beta");
     expect(p.heatEl.querySelectorAll(".hm-els tbody tr").length).toBe(2);
+    await p.close();
+  });
+
+  const PROBLEMS = [
+    { kind: "error", what: "TypeError: x is not a function (app.js:120)", named: true, route: "/checkout", count: 14, visits: 9, rec: "00000000000000aa", t: 42000 },
+    { kind: "rage", what: "Rage click on “Pay now”", named: true, route: "/checkout", count: 7, visits: 6, rec: "00000000000000ab", t: 8000 },
+    { kind: "finding", what: "GenClass finding", named: false, route: "/search", count: 3, visits: 3, rec: "00000000000000ac", t: 1000 },
+  ];
+  const HOSTS = '<div id="advisor"><div class="none"><p>Nothing broke in the last 7 days.</p></div></div><section class="blk hidden" id="rp-overview" data-v="overview"></section><section class="blk hidden" id="rp-health" data-v="health"></section>';
+
+  it("problems visitors ran into: what each one was, its page, in how many visits, and the visit to watch", async () => {
+    const list = { recordings: [{ rec: "00000000000000aa", started: "2026-12-02T11:00:00.000Z", last_at: "2026-12-02T11:05:00.000Z", device: "desktop", entry: "/checkout", dur_ms: 60000, pages: 1, clicks: 3, flags: 2, chunks: 1, ended: 1 }], live: null };
+    const p = await page(APP, ACCOUNT, answer({ problems: PROBLEMS }), 120, { list });
+    const rows = [...p.heatEl.querySelectorAll("table.hm-pt tbody tr")];
+    expect(rows.map((r) => [...r.querySelectorAll("td")].slice(0, 4).map((td) => td.textContent))).toEqual([
+      ["ErrorTypeError: x is not a function (app.js:120)", "/checkout", "9", "14"],
+      ["Rage clickRage click on “Pay now”", "/checkout", "6", "7"],
+      ["FindingGenClass findings", "/search", "3", "3"],
+    ]);
+    expect(p.text()).toContain("Problems visitors ran into");
+    // an older recorder's visits say only that one happened, and the page says from which version it is named
+    expect(p.text()).toContain("Which error or finding it was is recorded from @genclass/runtime 0.3.0-beta.11 on.");
+    // Watch opens that visit's player
+    (rows[0]!.querySelector("button") as any).click();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(p.doc.getElementById("rc-player")!.classList.contains("on")).toBe(true);
+    expect(p.asked.some((u) => u.includes("/watch/00000000000000aa"))).toBe(true);
+    expect(p.errors).toEqual([]);
+    await p.close();
+  });
+
+  it("Overview and Health show the same problems of the last 7 days, read without the clicks; nothing recorded, no block", async () => {
+    const part = { schema: "genclass-heat/1", part: "problems", days: 7, runtime: "0.3.0-beta.11", visits: { total: 40, flagged: 12, read: 12, pending: 0 }, problems: PROBLEMS };
+    const p = await page("https://genclass.dev/account/apps/0123456789abcdef", ACCOUNT, (u: string) => (u.includes("part=problems") ? part : answer()), 120, { more: HOSTS });
+    expect(p.asked.filter((u) => u.includes("/watch/heat"))).toEqual(["/api/account/projects/0123456789abcdef/watch/heat?part=problems&days=7"]);
+    for (const id of ["rp-overview", "rp-health"]) {
+      const host = p.doc.getElementById(id)!;
+      expect(host.classList.contains("hidden")).toBe(false);
+      expect(host.querySelector("h2")!.textContent).toBe("Problems in recordings");
+      expect(host.querySelector(".aside")!.textContent).toBe("12 visits with a problem, the last 7 days");
+      expect(host.querySelectorAll("tbody tr").length).toBe(3);
+      expect(host.textContent).toContain("TypeError: x is not a function (app.js:120)");
+    }
+    // "Nothing broke" was about GenClass's own findings: with problems in the recordings the line says so, also after
+    // the dashboard writes it again
+    const adv = p.doc.getElementById("advisor")!;
+    expect(adv.textContent).toBe("GenClass reported nothing in the last 7 days. Recordings of the last 7 days show 3 problems, listed below.");
+    adv.innerHTML = '<div class="none"><p>Nothing broke in the last 24 hours.</p></div>';
+    await new Promise((r) => setTimeout(r, 30));
+    expect(adv.textContent).toBe("GenClass reported nothing in the last 24 hours. Recordings of the last 7 days show 3 problems, listed below.");
+    await p.close();
+    const none = await page("https://genclass.dev/account/apps/0123456789abcdef", ACCOUNT, { ...part, visits: { total: 0, flagged: 0, read: 0, pending: 0 }, problems: [] }, 120, { more: HOSTS });
+    expect(none.doc.getElementById("rp-overview")!.classList.contains("hidden")).toBe(true);
+    await none.close();
+    const clean = await page("https://genclass.dev/account/apps/0123456789abcdef", ACCOUNT, { ...part, visits: { total: 40, flagged: 0, read: 0, pending: 0 }, problems: [] }, 120, { more: HOSTS });
+    expect(clean.doc.getElementById("rp-health")!.textContent).toContain("No rage click, JavaScript error or GenClass finding in the visits recorded in the last 7 days.");
+    expect(clean.doc.getElementById("advisor")!.textContent).toBe("Nothing broke in the last 7 days.");
+    await clean.close();
+  });
+
+  it("the sample dashboard's problems are marked Sample and have no visit to watch", async () => {
+    const p = await page("https://genclass.dev/dashboard/sample", { name: "Sample", token: "gc_sample", sample: true }, { sample: true }, 120, { more: HOSTS });
+    const host = p.doc.getElementById("rp-overview")!;
+    expect(host.classList.contains("hidden")).toBe(false);
+    expect(host.querySelector(".aside")!.textContent).toBe("Sample");
+    expect(host.querySelectorAll("tbody tr").length).toBe(4);
+    expect(host.querySelector("tbody button")).toBeNull();
+    await p.close();
+  });
+
+  it("a problem's text from a visitor's page is only ever text", async () => {
+    const evil = [{ kind: "error", what: 'Error: <img src=x onerror="window.pwned=1">', named: true, route: "/<b>x</b>", count: 1, visits: 1, rec: "00000000000000aa", t: 0 }];
+    const p = await page(APP, ACCOUNT, answer({ problems: evil }));
+    expect(p.heatEl.querySelector("table.hm-pt img")).toBeNull();
+    expect(p.heatEl.querySelector("table.hm-pt b")).toBeNull();
+    expect((p.win as any).pwned).toBeUndefined();
+    expect(p.heatEl.querySelector("table.hm-pt .hm-pwt")!.textContent).toBe('Error: <img src=x onerror="window.pwned=1">');
     await p.close();
   });
 });

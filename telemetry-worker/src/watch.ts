@@ -30,7 +30,7 @@ import { readCapped } from "./http.js";
 import { ownerOf } from "./paid.js";
 import { FREE, firstPlanWith, GRANT_PLAN, hasLiveWatch, planGatesOpen, recordingsLimit, stripeMode, type Plan } from "./plans.js";
 import { monthOf } from "./usage.js";
-import { forgetHeat, heatAnswer, heatRetention, saveVitals, storyAnswer } from "./watch-heat.js";
+import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, recProblems, saveVitals, storyAnswer } from "./watch-heat.js";
 
 export const WATCH_SCHEMA = "genclass-watch/1";
 /** The runtime that records (InitOptions.watch). */
@@ -467,7 +467,7 @@ export interface RecordingRow {
 const COLS = "rec, started, last_at, device, w, h, country, city, entry, dur_ms, pages, clicks, flags, chunks, ended";
 
 /** What the Recordings and Live Watch tabs read first: the plan's answer, this month's count, the list, who is on now. */
-export async function watchList(db: D1Like, token: string, plan: Plan, now: Date, o: { upgradeUrl: string }): Promise<Record<string, unknown>> {
+export async function watchList(db: D1Like, token: string, plan: Plan, now: Date, o: { upgradeUrl: string; bucket?: BucketLike }): Promise<Record<string, unknown>> {
   const limit = recordingsLimit(plan);
   const since = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
   const [used, rows] = await Promise.all([
@@ -477,13 +477,18 @@ export async function watchList(db: D1Like, token: string, plan: Plan, now: Date
   const live = hasLiveWatch({ plan });
   const active = new Date(now.getTime() - ACTIVE_MS).toISOString();
   const upsell = firstPlanWith("live_watch");
+  // what each recording's problems were (which error, which finding, which element was rage-clicked), from its story;
+  // `problems_pending`: recordings whose story the next read makes. Never a reason for the list to fail.
+  const told = o.bucket ? await problemsOf(db, o.bucket, token, rows.results, since, now).catch(() => null) : null;
+  const recordings = told ? rows.results.map((r) => (told.by.has(r.rec) ? { ...r, problems: recProblems(told.by.get(r.rec)!) } : r)) : rows.results;
   return {
     schema: WATCH_SCHEMA,
     runtime: WATCH_RUNTIME,
     now: now.toISOString(),
     plan: { id: plan.id, name: plan.name, live_watch: live, limit, used, resets: monthOf(now).resets },
     upgrade: live ? null : { plan: upsell?.name ?? null, trial_days: upsell?.trial_days ?? null, limit: upsell ? recordingsLimit(upsell) : null, url: o.upgradeUrl },
-    recordings: rows.results,
+    recordings,
+    ...(told ? { problems_pending: told.pending } : {}),
     // who is on the site now, for Live Watch (only on a plan with it)
     live: live ? rows.results.filter((r) => r.last_at >= active && !r.ended).map((r) => r.rec) : null,
   };
@@ -588,7 +593,8 @@ export async function watchApi(
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   }
   if (!get) return json(405, { ok: false, error: "method not allowed" });
-  if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl }));
+  if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl, bucket: env.BUCKET }));
+  if (sub === "/heat" && url.searchParams.get("part") === "problems") return json(200, await problemsAnswer(db, env.BUCKET, token, plan, now, url.searchParams));
   if (sub === "/heat") return json(200, await heatAnswer(db, env.BUCKET, token, plan, now, url.searchParams, { upgradeUrl }));
   if (!m) return json(404, { ok: false, error: "not found" });
   if (url.searchParams.has("story")) {

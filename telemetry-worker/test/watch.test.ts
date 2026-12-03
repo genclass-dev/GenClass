@@ -942,3 +942,49 @@ describe("Live Watch: no recording where it needs the visitor's consent (the own
   });
 });
 
+describe("Recordings: a row says what its problems were (the owner, 2026-12-02: \"12 problems, but what are they?\")", () => {
+  it("the most frequent first, as text; a visit not read yet keeps its count; the timeline's flag says what it was", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#recordings", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    const rec = "00000000000000f1";
+    const meta = { url: "https://shop.example/", w: 1280, h: 800, route: "/", dev: "desktop", load: 1 };
+    const ev = [
+      ["S", 0, meta, [[1, 0, 1, "html", {}], [2, 1, 1, "head", {}], [3, 1, 1, "body", {}]], [0, 0]],
+      ["F", 400, "error", { m: "TypeError: x is not a function", s: "app.js:120" }],
+      ["F", 600, "finding", { d: "stale", w: "GET /api/search was answered." }],
+      ["F", 700, "error"],
+      ["P", 900, 3, 3],
+    ];
+    const base = { started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Toronto", entry: "/checkout", dur_ms: 900, pages: 1, clicks: 0, chunks: 1, ended: 1 };
+    const problems = [
+      { kind: "error", what: "TypeError: x is not a function (app.js:120)", named: true, count: 8 },
+      { kind: "rage", what: "Rage click on \u201cPay <b>now</b>\u201d", named: true, count: 1 },
+      { kind: "finding", what: "GenClass finding", named: false, count: 2 },
+      { kind: "error", what: "JavaScript error", named: false, count: 1 },
+    ];
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 2, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ ...base, rec, flags: 12, problems }, { ...base, rec: "00000000000000f2", flags: 13 }], live: [] };
+    const fetchStub = async (u: string) => new win.Response(JSON.stringify(String(u).includes(`/watch/${rec}`) ? { chunks: [{ s: 0, ev }], next: null } : answer), { status: 200 });
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+    await new Promise((r) => setTimeout(r, 60));
+    const rows = [...doc.querySelectorAll("#rc-body tr.rc-r")];
+    expect(rows).toHaveLength(2);
+    expect([...rows[0]!.querySelectorAll(".rc-what li")].map((li) => li.textContent)).toEqual(["8\u00d7 TypeError: x is not a function (app.js:120)", "Rage click on \u201cPay <b>now</b>\u201d", "2 GenClass findings", "and 1 more"]);
+    expect(rows[0]!.querySelector(".rc-what b")).toBeNull();
+    expect(rows[0]!.querySelector(".bdg")!.textContent).toBe("12 problems");
+    // not read yet: the count alone, as before
+    expect(rows[1]!.querySelector(".rc-what")).toBeNull();
+    expect(rows[1]!.querySelector(".bdg")!.textContent).toBe("13 problems");
+    (rows[0] as any).click();
+    await new Promise((r) => setTimeout(r, 20));
+    const frame = doc.querySelector("#rc-stage iframe") as any;
+    Object.defineProperty(frame, "contentDocument", { value: win.document.implementation.createHTMLDocument(""), configurable: true });
+    frame.dispatchEvent(new win.Event("load"));
+    for (let i = 0; i < 50 && doc.querySelectorAll("#rc-mks .mk.f").length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+    expect([...doc.querySelectorAll("#rc-mks .mk.f")].map((m) => m.getAttribute("title"))).toEqual(["JS error: TypeError: x is not a function (app.js:120)", "GenClass finding: Stale response: GET /api/search was answered.", "JS error"]);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});

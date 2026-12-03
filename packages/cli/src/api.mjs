@@ -546,6 +546,16 @@ export async function reportOnboard(creds, body, opts = {}) {
 // draw a visitor's page.
 
 const hex16 = (v) => (typeof v === "string" && /^[0-9a-f]{16}$/.test(v) ? v : null);
+const PROBLEM_KINDS = ["error", "finding", "rage"];
+/** A problem of a visit or of many: what it was as one line; `named` false when the recording only says its kind. */
+const problemOf = (p) => ({
+  kind: p.kind,
+  what: str(p.what, 300) ?? "",
+  named: p.named === true,
+  count: count(p.count),
+  ...(typeof p.route === "string" ? { route: str(p.route, 200) ?? "/", visits: count(p.visits), rec: hex16(p.rec), t: count(p.t) } : {}),
+});
+const problemsOf = (l, most) => (Array.isArray(l) ? l : []).filter((p) => p && typeof p === "object" && PROBLEM_KINDS.includes(p.kind)).slice(0, most).map(problemOf);
 /** One recorded visit as the list gives it. */
 const visitOf = (r) => ({
   rec: hex16(r?.rec),
@@ -559,6 +569,8 @@ const visitOf = (r) => ({
   pages: count(r?.pages),
   clicks: count(r?.clicks),
   flags: count(r?.flags),
+  // what the problems were, the most frequent first; null until the visit has been read
+  problems: Array.isArray(r?.problems) ? problemsOf(r.problems, 6) : null,
   ended: !!r?.ended,
 });
 
@@ -662,6 +674,7 @@ export async function fetchHeat(creds, id, q = {}, opts = {}) {
           reach: (Array.isArray(pg.reach) ? pg.reach : []).filter((x) => x && typeof x === "object").slice(0, 6).map((x) => ({ share: count(x.share), px: count(x.px) })),
         }
       : null,
+    problems: problemsOf(j.problems, 50),
     findings: (Array.isArray(j.findings) ? j.findings : [])
       .filter((f) => f && typeof f === "object" && typeof f.title === "string")
       .slice(0, 50)
