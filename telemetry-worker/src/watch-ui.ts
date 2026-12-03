@@ -713,7 +713,10 @@ function watchClient(): void {
     const out: { s: number; ev: any[][] }[] = [];
     let next: number | null = a;
     for (let i = 0; next !== null && next < b && i < 60; i++) {
-      const j: any = await getJSON(API + "/" + rec + "?from=" + next + "&n=" + PAGE);
+      // the last range is open (the recording's row counts chunks a few behind): its first read takes two pages, so
+      // the chunks past the count come in the same request instead of one more round after it (genclass.dev, 2026-12-03)
+      const n = b === Infinity && i === 0 ? PAGE * 2 : PAGE;
+      const j: any = await getJSON(API + "/" + rec + "?from=" + next + "&n=" + n);
       if (!j) break;
       for (const c of j.chunks || []) if (c.s < b) out.push(c);
       next = j.next;
