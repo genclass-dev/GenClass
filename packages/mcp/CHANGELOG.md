@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-03)
 
 - **`genclass_sessions` and `genclass_heatmap` say what a visit's problems were.** The list names each visit's
   problems instead of counting them (which JavaScript error with its place, which GenClass finding, which element was
