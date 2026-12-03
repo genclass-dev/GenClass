@@ -9,6 +9,7 @@
 //   stands in one line (no card: the setup comes first), and offers to connect this folder's app. `remove` is the runtime CLI's,
 //   followed by what this command's other steps wrote (remove.mjs). `dashboard` is this command's own view
 //   (app.mjs); signed out, in a folder with an app's private link, it prints that link (the runtime CLI's own).
+//   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs).
 // - The command is Pro's (the owner's call, 2026-11-13), its setup is not (2026-11-24: set the app up first, start
 //   the trial after): SETUP_COMMANDS need only the sign-in (paywall.mjs requireSignIn), and every other command but
 //   FREE_COMMANDS passes paywall.mjs requirePro first (signed out: the sign-in, then Pro with its free trial), the
@@ -42,6 +43,9 @@ const HELP = [
     ["npx genclass problems", "every problem found, by kind and page, and what GenClass did about it"],
     ["npx genclass analytics", "visitors: visits, pages, time, where they come from, what they click (one part in full: analytics pages | sources | devices | clicks | paths | funnels; analytics on | off: count this app's visitors, or stop)"],
     ["npx genclass events", "the latest events, one per line (--all: each one's mode and trigger)"],
+    ["npx genclass recordings", "recorded visits, newest first (recording <number or id>: one visit as a story, what they clicked and what did not answer)"],
+    ["npx genclass live", "who is on your site right now (Live Watch)"],
+    ["npx genclass heatmap", "where visitors click, and every page's FCP and LCP, with what to fix and the prompt for your coding agent (heatmap /page; --device phone; --range 24h | 7d | 30d; --print, --copy)"],
     ["npx genclass health", "how GenClass itself runs on your pages (--all: every breakdown)"],
     ["npx genclass report", "the period as Markdown (--out report.md)"],
     ["npx genclass export", "every stored event, as a file (--from, --to, --format csv, --out)"],
@@ -110,7 +114,7 @@ export function usage(cols = width()) {
 export const USAGE = usage(80);
 
 const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
-const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage" };
+const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device" };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -284,7 +288,7 @@ export async function run(argv, ctx = {}) {
   // the commands that take words after their name: sections, picks, subcommands, a question
   const words = rest.filter((a) => !a.startsWith("-"));
   const flags = rest.filter((a) => a.startsWith("-"));
-  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site"];
+  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "heatmap"];
   if (flags.length || (words.length && !WORDY.includes(cmd))) {
     const bad = flags[0] ?? words[0];
     err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}\n\n${usage()}`);
@@ -314,6 +318,20 @@ export async function run(argv, ctx = {}) {
     err(`genclass site: give your site's address, once. Try ${c.cyan("npx genclass site shop.example.com")}`);
     return 2;
   }
+  // one visit: its number in the list, its id (or the start of it), or "latest"
+  if (cmd === "recording" && (words.length > 1 || (words[0] && !/^(\d{1,3}|[0-9a-f]{4,16}|latest|last)$/i.test(words[0])))) {
+    err(`genclass recording: name one visit by its number in ${c.cyan("npx genclass recordings")}, or by its id. Try ${c.cyan("npx genclass recording 1")}`);
+    return 2;
+  }
+  // one page, as the dashboard names it (a path), and a device the recorder knows
+  if (cmd === "heatmap" && (words.length > 1 || (words[0] && !words[0].startsWith("/")))) {
+    err(`genclass heatmap: name one page by its path. Try ${c.cyan("npx genclass heatmap /")}`);
+    return 2;
+  }
+  if (cmd === "heatmap" && o.device && !["desktop", "phone", "mobile", "tablet"].includes(String(o.device).toLowerCase())) {
+    err(`genclass heatmap: --device is desktop, phone or tablet`);
+    return 2;
+  }
   // signed out, the runtime CLI's own command still knows an app's private dashboard link (.genclass.local): it is
   // printed as before, with no sign-in and no Pro (it is on this machine already)
   const fallback = async () => (await import("../../runtime/bin/lib/login.mjs")).run("dashboard", [...(o.cwd ? ["--cwd", o.cwd] : []), ...(o.open ? ["--open"] : [])]);
@@ -328,6 +346,7 @@ export async function run(argv, ctx = {}) {
   if (cmd === "dashboard") return upsold((await import("./app.mjs")).dashboard(o, { fallback }));
   if (["problems", "events", "health", "report"].includes(cmd)) return upsold((await import("./views.mjs"))[cmd](o), cmd !== "report");
   if (cmd === "analytics") return upsold((await import("./views.mjs")).analytics({ ...o, section: words[0] ?? null }));
+  if (["recordings", "recording", "live", "heatmap"].includes(cmd)) return upsold((await import("./watch.mjs"))[cmd]({ ...o, what: words[0] ?? null }), !o.print);
   if (cmd === "agent") {
     if (words[0] === "link") return (await import("./manage.mjs")).agentLink(o);
     return (await import("./views.mjs")).agent(o);
@@ -494,7 +513,7 @@ export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
-  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
+  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
   "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version",
 ];
 

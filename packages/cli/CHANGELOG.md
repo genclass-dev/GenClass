@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Recordings, Live Watch and the heatmap, in the terminal.** `genclass recordings` lists the recorded visits,
+  newest first; `genclass recording 1` (a number from that list, a visit's id, or `latest`) tells one visit as a
+  story: the pages in order, what was clicked, which clicks changed nothing, rage clicks, errors, and how fast each
+  page painted. `genclass live` shows who is on the site right now (Live Watch, Solo Dev). `genclass heatmap` shows
+  every page's first and largest contentful paint (FCP, LCP) as the exact 75th percentile in milliseconds with a
+  rating in words, the element that is usually the largest and where its time goes, the most clicked elements of one
+  page (`heatmap /pricing`, `--device phone`, `--range 24h|7d|30d`), how far down views got, and what to fix, then
+  hands the findings to your coding agent on a key press (`--copy`, `--print`). `--json` gives each as data, which
+  is how an agent reads a visit. A terminal gets the story and the numbers, never a recording itself. They need a
+  sign-in approved after genclass.dev's approval page began to list recordings: an older one is asked to sign in
+  once more. They are in the help and in the home's full list (`help`).
+
 - **The coding agent step connects your running app too.** It used to write `.mcp.json` and the skill and then ask
   you to restart and add two lines by hand, so GenClass's MCP server said "No page has connected yet". It now adds the
   dev-only lines that connect the app's dev pages to the server, right after GenClass's import in your entry file,

@@ -191,6 +191,32 @@ Each part of the browser dashboard has its own view, short first, `--all` for ev
 | `npx genclass report` | the period as Markdown, to paste or pipe (`--out report.md` writes a file) |
 | `npx genclass export` | every stored event as a file, JSON Lines or `--format csv`, `--from` and `--to` as days |
 
+## Recordings, Live Watch and the heatmap
+
+For an app that records visits (`watch: true` next to its token; never what a visitor types), the dashboard's Live
+Watch, Recordings and Heatmap are in the terminal too:
+
+```bash
+npx genclass recordings        # the recorded visits, newest first
+npx genclass recording 1       # one visit as a story (a number from the list, an id, or latest)
+npx genclass live              # who is on your site right now
+npx genclass heatmap           # where visitors click, every page's FCP and LCP, what to fix
+```
+
+A visit is read as sentences: the pages in order, what was clicked (by the words on it and its place in the
+markup), which clicks changed nothing, rage clicks, JavaScript errors, and how fast each page painted. That is what
+a coding agent needs to know what happened, so `npx genclass recording <id> --json` gives it the same as data.
+
+`npx genclass heatmap` shows every page's first contentful paint (FCP) and largest contentful paint (LCP) as the
+exact 75th percentile in milliseconds, with "Good", "Needs work" or "Poor" from five page loads on, the element that
+is usually the largest and where its time goes; then the most clicked elements of one page (`heatmap /pricing`,
+`--device phone`, `--range 24h|7d|30d`) and how far down views got; then what to fix. One key press hands those
+findings to your coding agent with a prompt (`--copy` copies it, `--print` prints it alone). GenClass changes no
+code. The prompt and the fixes come with a plan that has fix prompts; the numbers and findings are on every plan,
+and Live Watch comes with Solo Dev.
+
+A terminal never gets a recording itself, only the story and the numbers.
+
 ## Have it fixed
 
 ```bash
@@ -250,10 +276,11 @@ Pro's 3 it says that more apps come with Enterprise, with the app's plan page. `
 plan (`team invite` makes a single-use invite link).
 
 **What a terminal may do** is listed on the page where you approve its sign-in, and nothing else: read your apps'
-dashboards, analytics and stored events, ask the model, change where alerts go, funnels and the private link, show
-the plan and the team and make an invite link. It cannot change how you sign in, pay for anything, remove people,
+dashboards, analytics and stored events, read recorded visits as stories and the heatmap, ask the model, change where
+alerts go, funnels and the private link, show the plan and the team and make an invite link. It cannot change how you sign in, pay for anything, remove people,
 or delete an app or your account: those stay in the browser, and the command prints the address. A sign-in from
-before 0.3.0 was approved for less, so the first command that needs more asks you to sign in once more.
+before 0.3.0 was approved for less, so the first command that needs more asks you to sign in once more; so does a
+sign-in from before the page listed recordings, the first time `recordings`, `live` or `heatmap` is run.
 
 ## Suggestions
 
@@ -301,6 +328,10 @@ first step and the agent prompt, with the model's own ideas and website designs.
 | `npx genclass analytics [part]` | visitors; parts: `pages`, `sources`, `devices`, `clicks`, `paths`, `funnels` |
 | `npx genclass analytics on` \| `off` | count this app's visitors, or stop (changes one option in your code; `off` needs no Pro) |
 | `npx genclass events` | the latest events, one per line |
+| `npx genclass recordings` | recorded visits, newest first (`--all`) |
+| `npx genclass recording [number, id or latest]` | one visit as a story: pages, clicks, what did not answer |
+| `npx genclass live` | who is on your site right now (Live Watch) |
+| `npx genclass heatmap [/page]` | where visitors click, every page's FCP and LCP, what to fix (`--device phone`, `--print`, `--copy`, `--agent <name>`) |
 | `npx genclass health` | how GenClass itself runs on your pages |
 | `npx genclass report` | the period as Markdown (`--out <file>`) |
 | `npx genclass export` | every stored event as a file (`--from`, `--to`, `--format csv`, `--out`) |
@@ -330,6 +361,8 @@ npx genclass suggest --json    # the checks that failed, with evidence, in order
 npx genclass dashboard --json  # what GenClass found on the live site
 npx genclass problems --json   # the same by kind and page; also analytics, events, health, agent
 npx genclass fix --print       # the prompt to fix what was found (fix stale --print: one kind)
+npx genclass recordings --json # the recorded visits; recording <id> --json: one visit, what the visitor did
+npx genclass heatmap --json    # clicks per element, FCP and LCP per page, findings (heatmap --print: the fix prompt)
 npx genclass site shop.example.com --json   # the site check (the site shown to be yours first)
 npx genclass report            # the period as Markdown
 ```
