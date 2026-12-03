@@ -162,6 +162,14 @@ describe("a recording as a story (LIVE-WATCH.md section 11)", () => {
     expect(s.pages[0]!.dead).toBe(0);
   });
 
+  it("a click on the page itself is said plainly: no name made of the whole page's text, never a click with no response", () => {
+    const s = storyOf([{ s: 0, ev: [page("/"), ["C", 1000, 900, 700, 1], ["C", 4000, 900, 720, 2], ["C", 7000, 5, 5, 10], ["X", 9000]] }]);
+    expect(s.clicks.map((c) => [c.g, c.l ?? "", c.d ?? 0])).toEqual([["html", "", 0], ["body", "", 0], ["div", "$129", 1]]);
+    expect(s.pages[0]!.dead).toBe(1);
+    expect(s.steps.map((x) => x.s).slice(1, 4)).toEqual(["Clicked an empty part of the page", "Clicked an empty part of the page", "Clicked “$129” (div), and nothing on the page changed"]);
+    expect(JSON.stringify(s.clicks.slice(0, 2))).not.toContain("Winter tyres");
+  });
+
   it("an element's anchor is a name the app gave it or an id written by hand, never a generated one", () => {
     expect(anchorOf("button", { "data-genclass-name": 'buy "now"' })).toBe('[data-genclass-name="buy now"]');
     expect(anchorOf("div", { "data-test-id": "row" })).toBe('[data-testid="row"]');

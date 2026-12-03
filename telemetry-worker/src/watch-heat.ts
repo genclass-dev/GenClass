@@ -454,7 +454,7 @@ export class HeatSum {
     for (const route of routes) {
       const p = this.paints(route) as { fcp: Metric | null; lcp: Metric | null; ttfb: Metric | null; largest: { key: string; tag: string; url: string | null; share: number } | null; parts: { ttfb: number; delay: number; load: number; render: number } | null };
       if (p.lcp && p.lcp.n >= MIN_VIEWS && p.lcp.rating !== "good") {
-        const detail = [`75% of ${plural(p.lcp.n, "page load")} showed their largest element within ${ms(p.lcp.p75)} (good is ${ms(LCP_MS.good)} or less). ${p.lcp.poor}% of loads took over ${ms(LCP_MS.poor)}.`];
+        const detail = [`75% of ${plural(p.lcp.n, "page load")} showed their largest element within ${ms(p.lcp.p75)} (good is ${ms(LCP_MS.good)} or less).${p.lcp.poor ? ` ${p.lcp.poor}% of loads took over ${ms(LCP_MS.poor)}.` : ""}`];
         if (p.largest) detail.push(`The largest element is usually ${p.largest.key} (${p.largest.share}% of loads)${p.largest.url ? `, the image ${p.largest.url}` : ""}.`);
         const fix: string[] = [];
         if (p.parts) {
@@ -470,7 +470,7 @@ export class HeatSum {
           route,
           severity: p.fcp.rating,
           title: `${route}: the first content paints slowly`,
-          detail: [`75% of ${plural(p.fcp.n, "page load")} showed their first content within ${ms(p.fcp.p75)} (good is ${ms(FCP_MS.good)} or less). ${p.fcp.poor}% of loads took over ${ms(FCP_MS.poor)}.`, ...(p.ttfb ? [`The server's first byte took ${ms(p.ttfb.p75)} at the same percentile.`] : [])],
+          detail: [`75% of ${plural(p.fcp.n, "page load")} showed their first content within ${ms(p.fcp.p75)} (good is ${ms(FCP_MS.good)} or less).${p.fcp.poor ? ` ${p.fcp.poor}% of loads took over ${ms(FCP_MS.poor)}.` : ""}`, ...(p.ttfb ? [`The server's first byte took ${ms(p.ttfb.p75)} at the same percentile.`] : [])],
           fix: ["Find what holds the first paint back: stylesheets and scripts in the head that must load first, a slow first byte, web fonts that hide text. Inline the CSS the top of the page needs, defer the rest and every script that can wait, and use font-display: swap."],
         });
       }

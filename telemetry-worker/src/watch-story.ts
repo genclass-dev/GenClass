@@ -288,7 +288,8 @@ export class StoryBuilder {
 
   private label(id: number): string {
     const n = this.nodes.get(id);
-    if (!n) return "";
+    // the page itself has no name: a click on it is a click on nothing
+    if (!n || n.g === "html" || n.g === "body") return "";
     const a = n.a ?? {};
     const own = a["aria-label"] || a.title || a.alt || (n.g === "input" || n.g === "textarea" || n.g === "select" ? a.placeholder || (/^(submit|button|reset)$/i.test(a.type ?? "") ? a.value : "") || a.name : "");
     return cap(words(own || this.text(id)), LABEL);
@@ -419,8 +420,9 @@ export class StoryBuilder {
         if (this.clicks.length < MAX_CLICKS) this.clicks.push(c);
         else this.cut = true;
         // a field's focus and a link's page load change nothing the recorder sees: never "no response"
-        const waits = !!id && !FIELD.has(g) && !(g === "a" && !!n?.a?.href);
-        const base = c.l ? `Clicked “${c.l}”${g ? ` (${g})` : ""}` : `Clicked${g ? ` a ${g} element` : ""}`;
+        const empty = g === "html" || g === "body";
+        const waits = !!id && !empty && !FIELD.has(g) && !(g === "a" && !!n?.a?.href);
+        const base = empty ? "Clicked an empty part of the page" : c.l ? `Clicked “${c.l}”${g ? ` (${g})` : ""}` : `Clicked${g ? ` a ${g} element` : ""}`;
         let said = this.lastClick;
         if (said && said.key === c.k && c.k && t - said.step.t < 5000) {
           said.n++;
