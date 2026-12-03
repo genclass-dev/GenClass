@@ -25,6 +25,12 @@
 //   the app's plan records no more (`rec: false`).
 // - A recording is one tab's visit: sessionStorage keeps its id and next chunk number for IDLE_MS, so the pages of a
 //   multi-page site are one recording (each page load starts with a new copy). Written with rt.selfStorage set.
+// - Paint timings (LIVE-WATCH.md section 10; the owner, 2026-12-02): the first and the largest contentful paint of
+//   every page load, and of every page change inside the app where the browser measures those (soft navigations), as
+//   the browser's own PerformanceObserver entries give them: numbers, the element's tag and a short name from its
+//   markup, an image's address without its query. Entries are read, never performance.now (rule 5); a page that was
+//   in a background tab before it painted reports none. A click also says where in its element it landed (two
+//   numbers from one getBoundingClientRect).
 // - One file with no static imports: the script tag loads it by URL (src/cdn/global.ts).
 
 import type { RuntimeImpl } from "../runtime.js";
@@ -87,6 +93,10 @@ export const RAGE_CLICKS = 3;
 export const RAGE_MS = 1000;
 export const RAGE_PX = 40;
 export const MASK = "\u2022";
+/** Paint timings are sent this long after the last new one (and when the tab is hidden or the page goes). */
+export const VITALS_MS = 1_000;
+/** Page changes inside the app whose paint timings one page load keeps. */
+export const MAX_SOFT = 50;
 /** Said once per page when recording starts (TELEMETRY.md "Live Watch"; AGENTS.md rule 8: disclosed). */
 export const WATCH_NOTICE =
   "[GenClass] Live Watch is on (this app turned it on): this page is recorded for the app's dashboard (its layout and text, the pointer, clicks and scrolling; typed text, passwords and card fields never). Opt out: ?genclass=no-telemetry.";
@@ -151,7 +161,8 @@ interface G {
   document?: Document;
   location?: Location;
   navigator?: Navigator & { userAgentData?: { mobile?: boolean } };
-  performance?: { timeOrigin?: number };
+  performance?: { timeOrigin?: number; getEntriesByType?: (type: string) => PerfEntry[]; getEntriesByName?: (name: string, type?: string) => PerfEntry[] };
+  PerformanceObserver?: (new (fn: (list: { getEntries(): PerfEntry[] }) => void) => { observe(o: Record<string, unknown>): void; disconnect(): void }) & { supportedEntryTypes?: readonly string[] };
   sessionStorage?: Storage;
   crypto?: { getRandomValues?: (a: Uint8Array) => Uint8Array };
   MutationObserver?: typeof MutationObserver;
@@ -168,6 +179,70 @@ interface G {
   requestIdleCallback?: (cb: (d: { timeRemaining(): number }) => void, o?: { timeout: number }) => unknown;
   addEventListener(type: string, fn: (e: Event) => void, o?: AddEventListenerOptions): void;
   removeEventListener(type: string, fn: (e: Event) => void, o?: AddEventListenerOptions): void;
+}
+
+/** A performance entry as the browser hands it over: only what is read here. */
+interface PerfEntry {
+  name?: string;
+  entryType?: string;
+  startTime: number;
+  duration?: number;
+  renderTime?: number;
+  loadTime?: number;
+  paintTime?: number;
+  presentationTime?: number;
+  size?: number;
+  url?: string;
+  element?: Element | null;
+  responseStart?: number;
+  requestStart?: number;
+  responseEnd?: number;
+  activationStart?: number;
+  type?: string;
+  interactionId?: unknown;
+  navigationId?: unknown;
+  largestContentfulPaint?: PerfEntry | null;
+  getLargestInteractionContentfulPaint?: () => PerfEntry | null;
+}
+
+/** One page view's paint timings: a page load (v 0) or a page change inside the app (v 1, 2, ...). */
+interface View {
+  v: number;
+  r: string;
+  fcp: number | null;
+  lcp: number | null;
+  /** the largest paint's element, while it is in the page */
+  el: Element | null;
+  tag: string;
+  key: string;
+  url: string;
+  /** the image's whole address: only to find its own timing entry, never sent */
+  raw: string;
+  size: number;
+  /** a page change: when it began on the page's own timeline, and the browser's ids for it */
+  start: number;
+  iid?: unknown;
+  nav?: unknown;
+  /** what was last sent, so nothing is sent twice */
+  sent: string;
+}
+
+/**
+ * A short name for an element from its markup: a name the app gave it (data-genclass-name, data-testid), its tag and
+ * id, or its tag and up to two class names; ids and classes that look generated are left out. At most 120 characters.
+ */
+export function elementName(el: Element): string {
+  const tag = (el.localName || "").toLowerCase();
+  const esc = (v: string): string => v.replace(/["\\]/g, "").slice(0, 60);
+  const name = el.getAttribute("data-genclass-name");
+  if (name) return `[data-genclass-name="${esc(name)}"]`;
+  const tid = el.getAttribute("data-testid") ?? el.getAttribute("data-test-id");
+  if (tid) return `[data-testid="${esc(tid)}"]`;
+  const gen = /\d{4}|[0-9a-f]{8}|^:|^(css|sc|jsx|svelte|astro)-|__/i;
+  const id = el.getAttribute("id") ?? "";
+  if (id && id.length <= 40 && /^[A-Za-z][\w-]*$/.test(id) && !gen.test(id)) return `${tag}#${id}`;
+  const cls = (el.getAttribute("class") ?? "").split(/\s+/).filter((c) => /^[A-Za-z][\w-]{1,30}$/.test(c) && !gen.test(c) && !/[:\[\/]/.test(c)).slice(0, 2);
+  return cap(tag + (cls.length ? "." + cls.join(".") : ""), 120);
 }
 
 interface Stored {
@@ -826,9 +901,26 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const y = Math.round(m.clientY);
     const target = e.target as Node | null;
     let tid = 0;
-    for (let n: Node | null = target; n && !tid; n = n.parentNode) tid = ids.get(n) ?? 0;
+    let hit: Node | null = null;
+    for (let n: Node | null = target; n && !tid; n = n.parentNode) {
+      tid = ids.get(n) ?? 0;
+      if (tid) hit = n;
+    }
     if (st) st.c = (st.c ?? 0) + 1;
-    push(["C", at(), x, y, tid]);
+    // where in the recorded element the click landed, in thousandths of its width and height: a heatmap puts it on
+    // that element whatever the visitor's screen was
+    let fx = -1;
+    let fy = -1;
+    try {
+      const r = (hit as Element | null)?.getBoundingClientRect?.();
+      if (r && r.width > 0 && r.height > 0) {
+        fx = Math.min(1000, Math.max(0, Math.round(((m.clientX - r.left) / r.width) * 1000)));
+        fy = Math.min(1000, Math.max(0, Math.round(((m.clientY - r.top) / r.height) * 1000)));
+      }
+    } catch {
+      /* no offsets */
+    }
+    push(fx >= 0 ? ["C", at(), x, y, tid, fx, fy] : ["C", at(), x, y, tid]);
     const now = clock.now();
     clicks = clicks.filter((c) => now - c.t <= RAGE_MS && Math.abs(c.x - x) <= RAGE_PX && Math.abs(c.y - y) <= RAGE_PX);
     clicks.push({ t: now, x, y });
@@ -884,17 +976,247 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       /* the observer records the text */
     }
   };
+  // ------------------------------------------------------------------ paint timings
+  // The first and the largest contentful paint of every page view, as the browser's own entries give them
+  // (LIVE-WATCH.md section 10). View 0 is the page load; each page change inside the app that the browser measures (a
+  // soft navigation) is the next view. A view the tab was hidden in before it painted reports nothing: a background
+  // tab paints late for no reason of the page's.
+  const views: View[] = [];
+  const perfObservers: { disconnect(): void }[] = [];
+  /** When the tab went hidden, on the page's own timeline. */
+  const hides: number[] = [];
+  /** Paints of a page change whose own entry has not come yet. */
+  let orphans: PerfEntry[] = [];
+  let vitalsTimer: unknown = null;
+  const fin = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const pathOf = (url: unknown): string | null => {
+    const m = typeof url === "string" ? /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(url) : null;
+    return m ? m[1] || "/" : null;
+  };
+  const navEntry = (): PerfEntry | undefined => {
+    try {
+      return g.performance?.getEntriesByType?.("navigation")[0];
+    } catch {
+      return undefined;
+    }
+  };
+  /** A prerendered page counts from the moment it was shown. */
+  const activation = (): number => Math.max(0, fin(navEntry()?.activationStart) ?? 0);
+  const hiddenIn = (from: number, to: number): boolean => hides.some((h) => h >= from && h < to);
+  const cleanUrl = (u: string): string => {
+    if (!u) return "";
+    const scheme = /^(data|blob):/i.exec(u);
+    return scheme ? scheme[0]!.toLowerCase() : cap(maskTextValue(u.split(/[?#]/)[0]!, false), 300);
+  };
+  const takeLargest = (w: View, e: PerfEntry, value: number): void => {
+    const el = e.element ?? null;
+    // nothing of an element the app keeps out of recordings but its tag
+    const kept = !!el && !closest(el, "[data-genclass-ignore],[data-genclass-block]");
+    w.lcp = value;
+    w.el = el;
+    w.tag = el ? cap((el.localName || "").toLowerCase(), 40) : "";
+    w.key = el && kept ? cap(maskTextValue(elementName(el), false), 120) : "";
+    w.raw = (kept || !el) && typeof e.url === "string" ? e.url : "";
+    w.url = cleanUrl(w.raw);
+    w.size = Math.max(0, Math.round(fin(e.size) ?? 0));
+  };
+  /** One view as it is sent, or null while it has no paint. */
+  const viewOut = (w: View): Record<string, unknown> | null => {
+    if (w.fcp === null && w.lcp === null) return null;
+    const o: Record<string, unknown> = { n: st?.n ?? 1, v: w.v, r: w.r };
+    if (w.fcp !== null) o.fcp = Math.round(w.fcp);
+    if (w.lcp !== null) {
+      o.lcp = Math.round(w.lcp);
+      const eid = w.el ? ids.get(w.el) : undefined;
+      if (eid !== undefined) o.el = eid;
+      if (w.tag) o.tag = w.tag;
+      if (w.key) o.key = w.key;
+      if (w.url) o.url = w.url;
+      if (w.size) o.size = w.size;
+    }
+    if (w.v > 0) {
+      o.ts = Math.max(0, Math.round((typeof origin0 === "number" ? origin0 : 0) + w.start - (st?.t0 ?? 0)));
+      return o;
+    }
+    const nav = navEntry();
+    const first = nav ? fin(nav.responseStart) : null;
+    if (!nav || first === null || first <= 0) return o;
+    const act = activation();
+    const ttfb = Math.max(0, first - act);
+    o.ttfb = Math.round(ttfb);
+    if (typeof nav.type === "string" && /^(navigate|reload|back_forward|prerender)$/.test(nav.type)) o.nt = nav.type;
+    if (w.lcp !== null) {
+      // the largest paint's time in parts (web.dev, "Optimize LCP"): the wait for the page, the wait before its image
+      // was asked for, the image's download, and the wait until it was drawn
+      let res: PerfEntry | undefined;
+      try {
+        if (w.raw) res = g.performance?.getEntriesByName?.(w.raw, "resource")[0];
+      } catch {
+        /* no entry */
+      }
+      const asked = Math.max(ttfb, res ? (fin(res.requestStart) || fin(res.startTime) || 0) - act : 0);
+      const got = Math.min(w.lcp, Math.max(asked, res ? (fin(res.responseEnd) ?? 0) - act : 0));
+      o.rd = Math.max(0, Math.round(asked - ttfb));
+      o.rl = Math.max(0, Math.round(got - asked));
+      o.ed = Math.max(0, Math.round(w.lcp - got));
+    }
+    return o;
+  };
+  const sendVitals = (now: boolean): void => {
+    if (vitalsTimer !== null) {
+      clock.clearTimeout(vitalsTimer);
+      timers.delete(vitalsTimer);
+      vitalsTimer = null;
+    }
+    // while the page is being copied its elements have no numbers yet
+    if (!now && snapping) return vitalsSoon();
+    for (const w of views) {
+      const o = viewOut(w);
+      const sig = o ? JSON.stringify(o) : "";
+      if (!o || sig === w.sent) continue;
+      w.sent = sig;
+      push(["T", at(), o]);
+    }
+  };
+  const vitalsSoon = (): void => {
+    if (vitalsTimer !== null || stopped) return;
+    vitalsTimer = later(() => {
+      vitalsTimer = null;
+      sendVitals(false);
+    }, VITALS_MS);
+  };
+  const onPaint = (e: PerfEntry): void => {
+    const w = views[0];
+    if (!w || w.fcp !== null || e.name !== "first-contentful-paint") return;
+    const act = activation();
+    if (hiddenIn(act, e.startTime)) return;
+    w.fcp = Math.max(0, e.startTime - act);
+    vitalsSoon();
+  };
+  const onLargest = (e: PerfEntry): void => {
+    const w = views[0];
+    const act = activation();
+    if (!w || hiddenIn(act, e.startTime)) return;
+    takeLargest(w, e, Math.max(0, e.startTime - act));
+    vitalsSoon();
+  };
+  /** A paint after an interaction: it belongs to the page change that interaction began. */
+  const onInteractionPaint = (e: PerfEntry): void => {
+    const w = views.find(
+      (x) => x.v > 0 && ((x.iid !== undefined && x.iid !== 0 && x.iid === e.interactionId) || (x.nav !== undefined && x.nav === e.navigationId)),
+    );
+    if (!w) {
+      if (orphans.length < 20) orphans.push(e);
+      return;
+    }
+    const inner = e.largestContentfulPaint ?? e;
+    let t: number | null = null;
+    for (const v of [e.presentationTime, e.paintTime, inner.renderTime, inner.loadTime, e.renderTime, e.loadTime]) {
+      const n = fin(v);
+      if (t === null && n !== null && n > 0) t = n;
+    }
+    if (t === null) {
+      const s0 = fin(e.startTime);
+      const d = fin(e.duration) ?? 0;
+      t = s0 === null ? null : s0 > w.start ? s0 : d > 0 ? s0 + d : null;
+    }
+    if (t === null || t < w.start || hiddenIn(w.start, t)) return;
+    const value = t - w.start;
+    const size = fin(inner.size) ?? fin(e.size) ?? 0;
+    if (w.fcp === null || value < w.fcp) w.fcp = value;
+    if (w.lcp !== null && size < w.size) return;
+    takeLargest(w, { startTime: t, element: inner.element ?? e.element, url: inner.url ?? e.url, size }, value);
+    vitalsSoon();
+  };
+  const onSoftNavigation = (e: PerfEntry): void => {
+    const start = fin(e.startTime);
+    if (start === null || views.length > MAX_SOFT || views.some((w) => w.v > 0 && w.start === start)) return;
+    const path = pathOf(e.name);
+    const w: View = {
+      v: views.length,
+      r: path !== null ? (ctx.route(path) ?? "/") : routeNow(),
+      fcp: null,
+      lcp: null,
+      el: null,
+      tag: "",
+      key: "",
+      url: "",
+      raw: "",
+      size: 0,
+      start,
+      iid: e.interactionId,
+      nav: e.navigationId,
+      sent: "",
+    };
+    const shown = fin(e.presentationTime) ?? fin(e.paintTime);
+    const first = shown !== null && shown >= start ? shown - start : fin(e.duration);
+    if (first !== null && first > 0 && !hiddenIn(start, start + first)) w.fcp = first;
+    views.push(w);
+    const waiting = orphans;
+    orphans = [];
+    for (const x of waiting) onInteractionPaint(x);
+    try {
+      const largest = e.getLargestInteractionContentfulPaint?.();
+      if (largest) onInteractionPaint({ ...largest, element: largest.element, interactionId: largest.interactionId ?? e.interactionId, navigationId: largest.navigationId ?? e.navigationId, startTime: largest.startTime });
+    } catch {
+      /* this browser has no such method */
+    }
+    if (w.fcp !== null || w.lcp !== null) vitalsSoon();
+  };
+  const startPaints = (): void => {
+    const PO = g.PerformanceObserver;
+    const types = PO?.supportedEntryTypes;
+    if (typeof PO !== "function" || !types) return;
+    const path = pathOf(navEntry()?.name);
+    views.push({ v: 0, r: path !== null ? (ctx.route(path) ?? "/") : routeNow(), fcp: null, lcp: null, el: null, tag: "", key: "", url: "", raw: "", size: 0, start: 0, sent: "" });
+    try {
+      for (const e of g.performance?.getEntriesByType?.("visibility-state") ?? []) if (e.name === "hidden") hides.push(e.startTime);
+    } catch {
+      /* no such entries */
+    }
+    // hidden now, and the browser does not say since when: since the start
+    if (!hides.length && doc.visibilityState === "hidden") hides.push(activation());
+    const watch = (type: string, fn: (e: PerfEntry) => void): void => {
+      if (!types.includes(type)) return;
+      try {
+        const ob = new PO((list) => {
+          if (stopped) return;
+          try {
+            for (const e of list.getEntries()) fn(e);
+          } catch {
+            /* never into the app */
+          }
+        });
+        ob.observe({ type, buffered: true });
+        perfObservers.push(ob);
+      } catch {
+        /* this browser does not report it */
+      }
+    };
+    watch("paint", onPaint);
+    watch("largest-contentful-paint", onLargest);
+    if (types.includes("soft-navigation")) {
+      watch("soft-navigation", onSoftNavigation);
+      watch("interaction-contentful-paint", onInteractionPaint);
+    }
+  };
+
   // Leaving fires pagehide, then visibilitychange: once the page is going, nothing more is queued (a fetch started
   // then would be cut off and its chunk number lost). A hidden tab may never come back (phones), so its chunk goes by
   // sendBeacon too.
   const onVisibility = (): void => {
     if (leaving) return;
     const hidden = doc.visibilityState === "hidden";
+    if (hidden) {
+      if (hides.length < 50) hides.push(clock.now());
+      sendVitals(true);
+    }
     push(["H", at(), hidden ? 1 : 0]);
     if (hidden) void flush(true);
   };
   const onPageHide = (): void => {
     if (leaving) return;
+    sendVitals(true);
     leaving = true;
     push(["X", at()]);
     void flush(true, true);
@@ -1004,6 +1326,13 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       /* ignore */
     }
     mo = null;
+    for (const ob of perfObservers.splice(0)) {
+      try {
+        ob.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
     for (const [t, type, fn, o] of listeners) {
       try {
         t.removeEventListener(type, fn, o);
@@ -1044,6 +1373,11 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       }
     }
     patchSheets();
+    try {
+      startPaints();
+    } catch {
+      /* no paint timings */
+    }
     try {
       ((g as unknown as { console?: Console }).console ?? (globalThis as { console?: Console }).console)?.info?.(WATCH_NOTICE);
     } catch {
