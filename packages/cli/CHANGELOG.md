@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.19
 
 - **`genclass recordings` and `genclass heatmap` say what the problems were.** A visit's line used to end in "12
   problems"; it now lists them, the most frequent first (which JavaScript error and where, which GenClass finding,

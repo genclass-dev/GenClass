@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.11 (2026-12-03)
 
 - **Live Watch measures how fast every page paints, and where in an element a click lands.** With `watch` on, the
   recorder reads the browser's own paint entries on every page load, and on every page change inside the app where
