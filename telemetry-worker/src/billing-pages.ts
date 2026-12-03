@@ -1315,7 +1315,7 @@ ${rows}
   <pre class="code">${esc(curl)}</pre>
   ${keys}
   <form class="xf" id="keyf" novalidate><div class="f"><label for="keylabel">New export key</label><input id="keylabel" type="text" maxlength="60" autocomplete="off" placeholder="Name, e.g. warehouse sync"></div><button class="btn ghost" type="submit"><span>Create export key</span></button></form>
-  <p class="err" id="keyerr" role="alert"></p><p class="ok" id="keyok" role="status"></p>
+  <p class="err" id="keyerr" role="alert"></p><p class="ok" id="keyok" role="status" data-genclass-block></p>
   </details>`;
   }
 

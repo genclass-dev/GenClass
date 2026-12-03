@@ -48,6 +48,11 @@ RUNTIME_ON_NPM = "0.3.0-beta.10"
 # Where a one-line notice goes when someone unsubscribes on genclass.dev/unsubscribe (src/unsubscribe.ts): the inbox
 # of whoever writes that email, so they see it before they write again. Unset: the row is saved and no notice is sent.
 UNSUBSCRIBE_NOTIFY = "sarah@genclass.dev"
+# GenClass on GenClass (src/self.ts): the key of GenClass's own app, "GenClass" in the owner's account. With it set,
+# genclass.dev's dashboard and account pages load the runtime (heal mode, visual fixes, Live Watch) and report to that
+# app; the sign-in and billing pages and every private link stay as they are. Public, like every app key. Not in
+# wrangler.selfhost.toml: a collector you host yourself adds nothing to its pages.
+SELF_TOKEN = "gc_OGuIVQ8i24DmYnVerw8Jn5"
 # "on" sells the plans marked managed_payments in billing/plans.json through Stripe Managed Payments (Stripe, through
 # Link, is the merchant of record, for 3.5% of each payment on top of Stripe's fees). No plan is marked today
 # (Team is sold on standard Checkout), so it stays "off"; README "Paid plans".
