@@ -1,7 +1,7 @@
 // Live Watch: one recording as a story (docs/runtime/LIVE-WATCH.md section 11): what the visitor did, in order, as
 // plain sentences, and where each click landed, read from the recording's events without playing them. The heatmap
 // (src/watch-heat.ts) adds the stories of many visits up; `genclass recording <id>` and the MCP server's
-// genclass_session hand one to a developer or their coding agent.
+// genclass_sessions hand one to a developer or their coding agent.
 //
 // Invariants:
 // - Pure: events in, a Story out. No storage, no clock, nothing random; the same chunks give the same story.

@@ -485,6 +485,14 @@ endpoint, in chunks every 10 s (every second while someone watches the app's Liv
 collector keeps the visitor's coarse country and city, as Cloudflare names them for the request (`request.cf.country`,
 `request.cf.city`); never the IP address, region, postal code or coordinates.
 
+New in `0.3.0-beta.11`, for the dashboard's Heatmap: a recording also carries **how fast each page painted**, for
+every page load and, where the browser measures them, every page change inside the app: the first and the largest
+contentful paint in ms (FCP, LCP) as the browser's `PerformanceObserver` reported them, the wait for the page's first
+byte, the kind of page load, the largest paint's element as its tag and a short name from its markup, an image's
+address without its query and its size, and the largest paint's time in three parts. A click also says where in its
+element it landed (two numbers). These are numbers and markup a recording already holds: no new page text, nothing
+about the visitor. An app without `watch` on sends none of it.
+
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
 value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
 same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or
@@ -497,7 +505,8 @@ minutes. The console says once per page that the page is recorded. Crawlers (a u
 spider, Lighthouse, PageSpeed) and browsers driven by automation (`navigator.webdriver`) are never recorded, unless
 `watch: { automation: true }` (an app's own tests). The app's owner can delete any recording on the dashboard's
 Recordings, at once; deleting the app or its account deletes all of them. Recordings are kept 30 days, shown only on the
-app's own dashboard, never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
+app's own dashboard (and, as text, to its owner's own terminal and coding agent: the `genclass` command and
+`@genclass/mcp` read what the dashboard shows), never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
 of recordings a month per app (Free 5); past it nothing is recorded until the month ends. **Consent:** GenClass records
 no visit from the EU, the EEA, the UK, Switzerland or Quebec: its collector refuses them, from where each request comes
 from, and keeps nothing of them. Anywhere else an app asks first, leave `watch` off and call `runtime.watch.start()`

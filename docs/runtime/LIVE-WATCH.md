@@ -2,12 +2,18 @@
 
 Live Watch shows every screen on an app's site right now, as rounded phone and desktop screens in rows that always
 fit the area; click one to follow that visitor. Recordings replays a visit: every page, click and scroll, with
-typed text hidden. Both come from one recorder in `@genclass/runtime`, off by default.
+typed text hidden. The Heatmap adds every recorded visit up: where visitors click most, how fast each page paints
+(FCP and LCP on every page), what to fix and a prompt for the developer's coding agent. All three come from one
+recorder in `@genclass/runtime`, off by default. A developer reads the same from a terminal (`genclass recordings`,
+`recording`, `live`, `heatmap`) and their coding agent through `@genclass/mcp` (`genclass_sessions`,
+`genclass_heatmap`), so the app is built around what visitors do (sections 10 to 13).
 
 Status: built 2026-11-29 on branch `feat/live-watch` (the owner's request that day: "a tab called God's Eye View ...
 call it Live Watch", a beta, with a Recordings tab where Free keeps 5 recordings and Live Watch is paid with the 7-day
 trial). Not released, not deployed. Widening what telemetry sends needs the owner's OK (AGENTS.md rule 8); section 8
-lists what this sends for that OK.
+lists what this sends for that OK. The heatmap, the stories and the terminal and agent reads were built 2026-12-02 on
+branch `feat/heatmap` (the owner's request that day: "a HeatMap page ... where they click the most, and exact LCP and
+FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every page"). Not released, not deployed.
 
 | | Free | Solo Dev | Startup | Enterprise |
 |---|---|---|---|---|
@@ -29,7 +35,9 @@ What the screen shows, as structure, not video:
   app's CSS again (2026-11-30: Live Watch on a Next.js store showed no CSS until both);
 - then its changes (inserted and removed nodes, attributes, text), the pointer (sampled every 50 ms), clicks,
   scrolling (every 100 ms per scroller), the window size, typing as dots, checkbox and select state, page changes,
-  whether the tab is visible, and flags: rage clicks (3 clicks within 1 s and 40 px), errors and GenClass findings.
+  whether the tab is visible, and flags: rage clicks (3 clicks within 1 s and 40 px), errors and GenClass findings;
+- from 0.3.0-beta.11, for every page view its paint timings as the browser measured them (section 10), and for every
+  click where in its element it landed (two numbers, 0 to 1000, across and down).
 
 Never recorded: scripts, `<noscript>`, `<template>`, objects and embeds, inline handlers (`on*`), `javascript:`
 addresses, `nonce` and `integrity`, iframe sources (a grey box instead), video and audio sources (the poster only),
@@ -54,7 +62,7 @@ from the player (Delete, twice; `DELETE .../watch/<recording>`, our Origin only)
 deletes every recording with it.
 
 The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); the recorder is the lazy chunk
-`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
+`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9, 9.0 KB with the paint timings; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
 the collector `GET /v1/watch/ok`, so an app past its plan's recordings sends nothing. A recording is one tab's visit:
 `sessionStorage["genclass.watch.<token>"]` keeps its id and next chunk number for 30 idle minutes, so the pages of a
 multi-page site are one recording, each page load starting with a new copy. One console line per page says the page
@@ -74,7 +82,7 @@ first item is its type and second its time in ms since the recording started:
 | `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, and `again: 1` on a fresh copy of the same page |
 | `M` | `ops` | changes, in order: `["-", id]`, `["+", parent, before, nodes]`, `["a", id, name, value or null]`, `["t", id, text]` |
 | `P` | `x, y` | pointer |
-| `C` | `x, y, id` | click (the recorded element under it) |
+| `C` | `x, y, id[, fx, fy]` | click (the recorded element under it; `fx`, `fy`: where in that element, 0 to 1000 across and down, when it has a box) |
 | `W` | `id, x, y` | scroll (`id` 0: the window) |
 | `V` | `w, h` | window size |
 | `I` | `id, value` | a field: dots, a boolean (checked), a number (selected index) |
@@ -83,6 +91,7 @@ first item is its type and second its time in ms since the recording started:
 | `F` | `kind` | flag: `rage`, `error`, `finding` |
 | `H` | `1` or `0` | tab hidden or visible |
 | `X` | | the page is going |
+| `T` | `{ n, v, r, fcp?, lcp?, el?, tag?, key?, url?, size?, ttfb?, nt?, rd?, rl?, ed?, ts? }` | the paint timings of one page view (section 10); sent again when a later, larger paint replaces the largest |
 
 A node is `[id, parent, kind, tag or text, attributes]`: kind 1 an HTML element, 2 an SVG element, 3 text (no
 attributes). Records come parents first, children in document order. Attributes starting with `:` are state, not
@@ -129,10 +138,13 @@ flags, device class, window size, the route it started on, `e=1` on the last chu
 | `GET .../watch` | the plan (`live_watch`, `limit`, `used`, `resets`), the upgrade (plan, trial days, its limit, the URL), the last 30 days of recordings (200 at most), the ones active in the last 90 s (`live`, only on a plan with Live Watch) |
 | `GET .../watch/<recording>?from=<chunk>` | its chunks in order, 40 or 6 MB at a time, and `next` |
 | `GET .../watch/live` (WebSocket) | the app's room: every forwarded chunk; 402 with the trial on a plan without Live Watch |
+| `GET .../watch/<recording>?story=1` | the recording as a story (`genclass-story/1`, section 11): `{ recording, story, text }` |
+| `GET .../watch/heat?days=1\|7\|30&route=&dev=` | the heatmap (`genclass-heat/1`, section 12) |
 
 `...` is `/api/account/projects/<id>` (the browser session of the app's owner or a team member) or
 `/api/projects/<secret>` (a private link: an app without an account, so Free's rules). The sample dashboard answers
-`{ sample: true }` and shows made-up screens, labelled "Sample".
+`{ sample: true }` and shows made-up screens, labelled "Sample". A terminal reads the list, a story and the heatmap
+through `/api/cli/watch` (section 13); it never gets a recording's chunks, the live socket or a delete.
 
 ## 6. Retention, the room, the player's frame
 
@@ -152,7 +164,7 @@ monthly count bound how many.
 
 ## 7. The dashboard
 
-`src/watch-ui.ts`, two views in the app's rail after the overview:
+`src/watch-ui.ts` and `src/heat-ui.ts`, three views in the app's rail after the overview (the Heatmap is section 12):
 
 - **Live Watch**: a toolbar in the dashboard's own controls (how many visitors are on the site now and on which
   devices, Everyone or Problems, full screen), over an area in the theme's colours with a faint dot grid. Each visitor
@@ -195,6 +207,15 @@ section 1 (masked as listed), image and stylesheet addresses, the page's address
 clicks, scrolling, the window size, device class, and field state as dots. It is stored 30 days in R2 and D1, never
 fed to a decision or the model, and never forwarded to third-party tools.
 
+Added 2026-12-02 (the owner asked for exact LCP and FCP on every page and for where visitors click): from
+0.3.0-beta.11 a recording also carries, per page view, the first and the largest contentful paint in ms, the wait for
+the page's first byte, the kind of page load, the largest paint's element as a tag and a short name from its markup
+(the same markup the recording already holds), an image's address without its query and its size, and the largest
+paint's time in three parts; and per click two numbers saying where in its element it landed. All of it is numbers
+and markup the recording already sends; no new text. Only an app with `watch` on sends it, with the same opt-outs.
+The collector keeps the timings in D1 (`watch_vitals`) and each recording's story (`watch_stories`) as long as the
+recording, and deletes them with it.
+
 ## 9. Measured, and not yet
 
 Measured on 2026-11-29 (this Mac, Node 22): the recorder chunk 5.9 KB minified + gzip (rrweb 2.2.2's: 24.1 KB); the
@@ -212,3 +233,109 @@ Not yet:
 - The R2 lifecycle rule, migration 0028 on production D1, the Durable Object migration (applied by `wrangler deploy`),
   a runtime release, the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
   setup step.
+- For the heatmap: migration 0029 on production D1, the collector deploy, runtime 0.3.0-beta.11 (`HEAT_RUNTIME` in
+  `src/watch-heat.ts` must name the release that carries the recorder's paint timings), `CLI_WATCH_FROM` in
+  `src/cli.ts` moved to the deploy's time or later, and releases of `genclass` and `@genclass/mcp`.
+- The heatmap's limits: a page that scrolls inside an element (not the window) shows its first screen only; page
+  changes inside a single-page app are measured only where the browser reports soft navigations (recent Chrome and
+  Edge), elsewhere such a view has clicks and no timings; a browser that reports no largest contentful paint gives
+  FCP only; INP and CLS are not measured. Checked with headless Chrome as the visitor, not with people.
+
+## 10. Paint timings on every page view (0.3.0-beta.11)
+
+The recorder reads the browser's own `PerformanceObserver` entries (`paint`, `largest-contentful-paint` and, where
+the browser has it, `soft-navigation`); it never reads a clock itself (rule 5). One `T` event per page view:
+
+| field | what |
+|---|---|
+| `n`, `v`, `r` | the page load's number in the recording, the view in that load (0 the load itself, 1 and up page changes inside the app), the route |
+| `fcp`, `lcp` | first and largest contentful paint, ms from the start of the view |
+| `el`, `tag`, `key`, `url`, `size` | the largest paint's element: its recorded node id, tag, a short name from its markup (`elementName`: a `data-genclass-name`, a test id, an id, or the tag with two class names; ids and classes that look generated are left out), an image's address without its query, its painted size in px² |
+| `ttfb`, `nt` | page loads only: the wait for the first byte, and the kind of load (`navigate`, `reload`, `back_forward`, `prerender`) |
+| `rd`, `rl`, `ed` | page loads only, the largest paint in parts (web.dev, "Optimize LCP"): the wait before its resource was asked for, the resource's download, the wait until it was drawn |
+| `ts` | page changes only: when the view started, ms into the recording |
+
+It is sent a second after the last paint entry (`VITALS_MS`), again if a larger element paints later, and with the
+last chunk. A view that was in a background tab before it painted reports nothing (the browser's numbers for it mean
+nothing). The largest paint stops at the visitor's first click, key or scroll, as the browser defines it. Nothing here
+reaches the event log, a situation or the model (the test of section 1 covers it).
+
+At ingest (`src/watch-heat.ts` `saveVitals`) each `T` of a recording that has a row becomes one row of `watch_vitals`
+(migration 0029; at most 20 a chunk, values clamped, the route cleaned, the address cut to its origin and path), so the
+heatmap reads timings without opening a recording.
+
+## 11. A recording as a story (`telemetry-worker/src/watch-story.ts`)
+
+`StoryBuilder` reads a recording's events in order, without playing them, and writes what the visitor did as
+sentences: each page with its device and window, "Clicked 'Add to cart' (button)", scrolled how far down, typed in a
+field (never what, not even as dots), a rage click, an error, and "nothing changed" after a click when nothing the
+recorder sees changed for a second (`DEAD_MS`: no change to the page, no scroll, no page change, no typing, the tab in
+front; clicks on fields and links are never counted, and a click on the page itself is "an empty part of the page",
+never dead). A label is the element's own `aria-label`, `title`, `alt`, `placeholder` or words, as the recorder
+masked them, cut to 60 characters. Each click keeps its element's key (a short selector from the markup), tag, label,
+position and whether it was dead or part of a rage click. Pure: the same chunks give the same story. Bounded: 400
+steps, 800 clicks, 80 pages, 60,000 nodes a page, 400 chunks or 24 MB a recording (`cut: 1` says something was left
+out).
+
+A story is made the first time something asks for it and kept in `watch_stories` until its recording changes;
+`GET .../watch/<recording>?story=1` answers `{ schema: "genclass-story/1", recording, story, text }`, where `text` is
+the story as plain lines.
+
+## 12. The heatmap (`src/watch-heat.ts`, `src/heat-ui.ts`)
+
+`GET .../watch/heat?days=&route=&dev=` adds up the newest 200 recordings of the last 1, 7 or 30 days
+(`genclass-heat/1`):
+
+- `visits`: how many there are, how many were read, how many are still `pending` (one request builds stories for at
+  most 240 chunks; the page asks again until none is pending);
+- `pages`: per route its visits, views, clicks, rage and dead clicks, time on the page, scroll depth, devices, and
+  FCP, LCP and first byte each as `{ n, p50, p75, good, mid, poor, rating }`, the usual largest element, the largest
+  paint's parts at the middle load, and the same for page changes inside the app (`soft`);
+- `page`: for the chosen route and device its click points (5,000 at most), the most clicked elements (40: key, tag,
+  label, clicks, visits, rage, dead, share), how far down views got, and the recording to draw the page from;
+- `findings`: measured, each with what it counted. A page whose 75th percentile is past web.dev's "good" (FCP 1.8 s,
+  LCP 2.5 s, first byte 0.8 s; "poor" past 3 s, 4 s, 1.8 s) once it has 5 measured views (`MIN_VIEWS`; fewer gives
+  the numbers and no rating), an element with rage clicks, an element whose clicks changed nothing. No pattern is
+  mapped to a diagnosis: every finding is a count or a percentile against a threshold written in the file, and
+  nothing is the model's;
+- `prompt` and each finding's `fix`: what to do and one prompt for a coding agent, on a plan with the `prompts`
+  entitlement (rule 12). Without it the findings come whole and the answer says `locked.prompts`.
+
+The view (`heat-ui.ts`, next to Live Watch and Recordings):
+
+- **Where visitors click**: the chosen page drawn again from one recording in the player's script-free frame, the
+  clicks of every read visit on a canvas above it in one blue from light to dark, the most clicked elements numbered
+  on the page and in a table (clicks, visits, share, clicks that changed nothing, rage clicks), and how far down
+  views got. Page, period (24 hours, 7 days, 30 days) and device are asked of the server.
+- **How fast pages paint**: every page, with FCP and LCP at the 75th percentile in exact ms, a word ("Good", "Needs
+  work", "Poor") from 5 loads on ("3 loads so far, 5 for a rating" before), the shares of good and poor loads, the
+  usual largest element and where its time goes.
+- **What to fix**: the findings, each with "Fix:" lines, and Copy prompt for the developer's coding agent; a plan
+  without fix prompts sees the findings and the trial. The sample dashboard shows made-up numbers, labelled "Sample
+  data", with the copy button off.
+
+Text a visitor's page held is only ever set as text, and an address the server sends becomes a link only when it is
+an https one. Tests: `test/watch-heat.test.ts` (stories, timings at ingest, the heatmap's answer) and
+`test/heat-ui.test.ts` (the view, in happy-dom).
+
+## 13. From a terminal and from a coding agent
+
+`genclass` (`packages/cli/src/watch.mjs`; a sign-in approved from `CLI_WATCH_FROM` on, whose approval page lists
+"show your apps' recordings as text"; an older one is asked to sign in again):
+
+| command | route | what |
+|---|---|---|
+| `genclass recordings` | `GET /api/cli/watch?id=` | the visits, newest first, the month's count against the plan |
+| `genclass recording [n \| id \| latest]` | `GET /api/cli/watch/story?id=&rec=` | one visit as its story |
+| `genclass live` | `GET /api/cli/watch?id=` | who is on the site now (a plan with Live Watch) |
+| `genclass heatmap [/page] [--range 24h\|7d\|30d] [--device]` | `GET /api/cli/watch/heat?id=&days=&route=&dev=` | paint timings per page, clicks on one page, what to fix; `--print` prints the prompt alone, `--json` the answer |
+
+The routes run the dashboard's own code (`watchApi`), so the owner check and the plan cannot differ. `genclass
+heatmap` hands the prompt to the developer's own agent on a key press, as `genclass fix` does; GenClass changes no
+code.
+
+`@genclass/mcp` (`packages/mcp/src/visits.ts`) reads the same three answers over the app's private link
+(`GENCLASS_DASHBOARD`): `genclass_sessions {id?, live?, limit?}` and `genclass_heatmap {days?, route?, device?}`.
+A private link shows what the dashboard shows under the app's plan, so the tools say in one line what a plan leaves
+out. Everything from a visitor's page is cleaned of control and invisible characters, quoted and marked as data, and
+a story's lines sit behind a `|`, so no line of a recording can pass for the tool's own words (AGENT.md section 6).

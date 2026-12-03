@@ -49,7 +49,10 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
 - **What a visitor's screen shows, only if the website's developer turned on Live Watch** (`watch: true` with a
   token; beta, from runtime 0.3.0-beta.8, off by default): the page's layout and text, the styles it can read, image addresses
   and the page's address without its query, then what changes on it, the pointer, clicks, scrolling, the window size and the device
-  type, so that website's owner can replay the visit or watch it live on their dashboard. With it we keep your
+  type, so that website's owner can replay the visit or watch it live on their dashboard. From runtime
+  0.3.0-beta.11 it also holds how fast each page showed in your browser (the first and the largest paint, in
+  milliseconds, with the name of the page's largest element) and where on a button or link a click landed, which the
+  owner sees added up over all visits (where people click most, which pages are slow). With it we keep your
   approximate city and country, from our server provider (never your IP address). What the visitor types is
   sent as dots of the same length; password, card and one-time-code fields are never read; e-mail addresses and long
   numbers in the page's text are sent as dots; the developer can hide more. Crawlers and automated browsers are not
@@ -293,13 +296,19 @@ page where a sign-in is approved says the terminal can do this; a sign-in approv
 
 **What a terminal can do** is what the page where its sign-in is approved lists, and nothing else: list and create
 apps, show the apps' dashboards, visitor analytics and stored events, ask the model about an app, show and change
-where an app's alerts are sent, its funnels and its private dashboard link, and show the plan and the team and make
+where an app's alerts are sent, its funnels and its private dashboard link, show an app's recordings as text (what a
+visitor did on each page, where visitors click, how fast pages paint, who is on the site now; a sign-in approved
+before the page listed this is asked to sign in again), and show the plan and the team and make
 a team invite link. It cannot change how the account signs in, pay, remove people, or delete an app or the account.
 A sign-in approved before the page listed something cannot do it and is asked to sign in again. The views
 (`genclass problems`, `analytics`, `events`, `health`, `report`, `export`) read what the account's dashboard and
 its export already hold; nothing new is collected or stored for them. A destination's address or key typed at
 `genclass connections add` is not shown, is sent to genclass.dev once over HTTPS, is stored encrypted there like one
-typed on the dashboard, and is not kept on the developer's machine.
+typed on the dashboard, and is not kept on the developer's machine. `genclass recordings`, `recording`, `live` and
+`heatmap` read an app's recordings as text and numbers, never the copy of the page a replay is drawn from, and cannot
+delete one. A developer's coding agent reads the same through `@genclass/mcp` when they give it the app's private
+dashboard link (`genclass_sessions`, `genclass_heatmap`): that text then goes to the agent they chose, on their
+machine, under their own agreement with its maker. Nothing new is collected for any of it.
 
 **`genclass ask`** (the Pro plan) answers a question about an app in words. The question, and at most three earlier questions and
 answers of the same sitting, leave the developer's machine. On genclass.dev we add the numbers that account's

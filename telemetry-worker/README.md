@@ -88,6 +88,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `GET /v1/watch/ok?t=<token>` (also `/api/v1/watch/ok`) | Live Watch (src/watch.ts, docs/runtime/LIVE-WATCH.md): `{ rec, live }`, whether the app's plan records a new visit this month and whether anyone watches it; 404 for an unknown token |
 | `POST /v1/watch?t=&r=&s=&z=&d=&n=&c=&g=&dev=&w=&h=&u=&e=` (also `/api/v1/watch`) | one chunk of a recording, `text/plain` (gzip with `z=1`, plain JSON with `z=0`): a JSON array of events, at most 1 MB compressed, 8 MB plain, 5,000 events. Stored in R2 `watch/<token>/<rec>/<seq>.json.gz`; chunk 0 makes the `watch_recordings` row while the plan has recordings left (else 200 `{ rec: false }`, not stored); every 6th and the last update it from the query's summary. 202 `{ ok, rec, live }`; forwarded to the app's `WatchRoom` while someone watches (paid plans) |
 | `GET /api/projects/<secret>/watch`, `/watch/<rec>?from=`, `/watch/live` (and `/api/account/projects/<id>/watch...` with the browser session) | the dashboard's Recordings and Live Watch: the plan's numbers and the recordings of 30 days, one recording's chunks 40 at a time, the live WebSocket (402 on a plan without Live Watch) |
+| `GET /api/projects/<secret>/watch/<rec>?story=1`, `/watch/heat?days=1\|7\|30&route=&dev=` (and under `/api/account/projects/<id>`) | the Heatmap's reads (src/watch-heat.ts, src/watch-story.ts; LIVE-WATCH.md sections 10 to 12): one recording as a story, `{ schema: "genclass-story/1", recording, story, text }` (made once, kept in `watch_stories` until the recording changes), and the heatmap, `genclass-heat/1`: per page its visits, clicks and FCP, LCP and first byte at the 75th percentile with the shares of good and poor loads (from `watch_vitals`, written at ingest from the recorder's `T` events), one page's click points and most clicked elements, measured findings, and on a plan with the `prompts` entitlement what to do and a prompt (`locked.prompts` otherwise). `visits.pending` says how many recordings are still to be read: ask again |
 | `GET /dashboard-frame` | the empty document recordings are rebuilt in: no script source, no connect, form or frame source, no referrer |
 | `GET /v1/health` | `{ ok: true, schema }` |
 | `POST /api/<number>/envelope/` (an older SDK: `/api/<number>/store/`) | what a Sentry SDK sends when its DSN names an app's project key, for apps with no web page ([Errors from apps with no web page](#errors-from-apps-with-no-web-page-sentry-sdks)). The key comes from `X-Sentry-Auth` (`sentry_key=`), `?sentry_key=` or the envelope's own `dsn`; the number is not read. Body as the SDK compressed it (`gzip`, `deflate`, `br`), at most 1 MB as sent and 4 MB decoded. 200 `{ id }` (the event's id); 403 for a key that is no app's; 400 not an envelope; 413 too large; 415 an encoding that cannot be read (`zstd`); 429 with `Retry-After: 60` over a limit; 503 without the database. `OPTIONS` answers a browser's preflight |
@@ -519,6 +520,21 @@ Live Watch (docs/runtime/LIVE-WATCH.md) needs, in this order, before or with the
 
 Without the binding, recordings work and Live Watch says it is not set up. The runtime that records is
 0.3.0-beta.8 and later.
+
+### The Heatmap: migration 0029 (owner steps)
+
+The Heatmap (docs/runtime/LIVE-WATCH.md sections 10 to 13) needs, before or with the collector deploy that has it:
+
+1. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`
+   (migration 0029, `watch_vitals` and `watch_stories`; it only creates two tables and an index).
+2. `CLI_WATCH_FROM` in `src/cli.ts` set to the deploy's time or later (rule 12: a terminal approved before the
+   approval page listed recordings must sign in again), then `npx --yes wrangler@4 deploy`.
+3. A runtime release with the recorder's paint timings, and `HEAT_RUNTIME` in `src/watch-heat.ts` naming it
+   (0.3.0-beta.11 as written). Recordings from an older runtime still give clicks and stories; the view says the
+   timings need the newer one.
+
+Without the migration the recordings and Live Watch work as before (ingest ignores the missing table), and the
+Heatmap says it could not be loaded until the migration is applied.
 
 ### Migration 0010 (`migrations/0010_visits_funnels.sql`)
 
@@ -1367,6 +1383,7 @@ sign-in, `/api/me`, `/api/account/projects`) and four of its own (`src/cli.ts`; 
 | `GET /api/cli/events?id=<app id>&from&to&format&cursor&limit` | the same session, the app's owner: one page of the app's stored events (`src/billing.ts exportFor`: the export's plan rule, history, formats, cursor header and per-minute limit) |
 | `PUT /api/cli/funnels?id=<app id>` | the same session, the app's owner: the app's funnels, whole (`src/dashboard.ts putFunnels`; a plan with visitor analytics) |
 | `POST /api/cli/link?id=<app id>` | the same session, the app's owner: a new private dashboard link, shown once; it replaces any earlier one (`src/auth.ts makeLinkFor`) |
+| `GET /api/cli/watch?id=<app id>`, `/api/cli/watch/story?id=&rec=<recording>`, `/api/cli/watch/heat?id=&days=&route=&dev=` | CLI session approved at or after `CLI_WATCH_FROM` (the approval page's line "show your apps' recordings as text"; an older session gets `403` with `reauth: true`), the app's owner or a team member: the recordings list with who is on the site now, one recording as a story, the heatmap, each the dashboard route's own answer (`watchApi`) plus `dashboard_url`. Never a recording's chunks, the live socket or a delete. For `genclass recordings`, `recording`, `live`, `heatmap` |
 | `POST /api/cli/ask` | the same session. `{ id, range?, question, history? }` (a question of at most 600 characters, at most three earlier `{ q, a }` turns, 16 KB; anything else is dropped). The server reads the app's stats under the dashboard's plan rules, sends the question and a digest of them to the model (`src/ask.ts appDigest`: names, page paths and counts; visitor numbers only with the plan that has them; never a key, an email or an id) and answers `{ answer, why, range, remaining_today, per_day, upgrade_url }`; `answer` is null with `why` `no-model`, `limit` or `failed`. One model run of the account's day is taken (the count `suggest` uses); neither the question nor the answer is stored or logged. An app whose plan lacks `ask` (Free since 2026-11-12) gets 403 `{ locked: true, needs_plan: true, plan, upgrade_url, trial_days, price }` and takes no model run |
 
 What decides the answer:
