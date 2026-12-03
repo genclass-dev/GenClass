@@ -29,7 +29,7 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
  * set SNIPPET_RUNTIME to "0.3.0" and RUNTIME_PKG to "@genclass/runtime" (and RUNTIME_ON_NPM in wrangler.toml), then
  * deploy.
  */
-export const SNIPPET_RUNTIME = "0.3.0-beta.10";
+export const SNIPPET_RUNTIME = "0.3.0-beta.11";
 export const RUNTIME_PKG = "@genclass/runtime@beta";
 export const CDN_SCRIPT = `https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`;
 /** What local and private hosts do, as the runtime behaves (src/telemetry/config.ts) and PRIVACY.md says. */
@@ -65,7 +65,7 @@ export const LOGO =
   `<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`;
 
 /** The MCP server for coding agents, pinned as its own install blocks pin it (packages/mcp/src/clients.ts). */
-export const MCP_PKG = "@genclass/mcp@0.2.2";
+export const MCP_PKG = "@genclass/mcp@0.2.3";
 
 /** The package names and URLs installPrompt names; passed in, so the page script runs the same function. */
 export interface PromptNames {
