@@ -587,7 +587,7 @@ describe("Live Watch: a screen joined late keeps its copy of the page (2026-11-3
 });
 
 describe("Live Watch: joining a long visit reads its first page and its end, not the middle (the owner, 2026-11-30: the live view lagged)", () => {
-  async function join(copyAt: number, hold?: Promise<void>) {
+  async function join(copyAt: number, hold?: Promise<void>, rowChunks = 120) {
     const { Window } = await import("happy-dom");
     const mod = await import("../src/watch-ui.js");
     const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#live", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
@@ -597,7 +597,7 @@ describe("Live Watch: joining a long visit reads its first page and its end, not
     // 120 chunks: a copy of the first page at 0 and of the next page at `copyAt`, pointer moves between
     const copy = (s: number, id: string) => ["S", s * 1000, { url: "https://shop.example/", w: 1280, h: 800, route: "/", dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}], [2, 1, 1, "head", {}], [3, 1, 1, "body", {}], [4, 3, 1, "p", { id }]], [0, 0]];
     const chunkOf = (s: number) => ({ s, ev: s === 0 ? [copy(0, "first")] : s === copyAt ? [copy(s, "now")] : [["P", s * 1000, s, s], ...(s % 10 === 5 ? [["C", s * 1000 + 1, s, s, 4]] : [])] });
-    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Waterloo", entry: "/", dur_ms: 120000, pages: 2, clicks: 12, flags: 0, chunks: 120, ended: 0 }], live: [rec], runtime: "0.3.0-beta.9" };
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: new Date().toISOString(), last_at: new Date().toISOString(), device: "desktop", country: "CA", city: "Waterloo", entry: "/", dur_ms: 120000, pages: 2, clicks: 12, flags: 0, chunks: rowChunks, ended: 0 }], live: [rec], runtime: "0.3.0-beta.9" };
     const asked: number[] = [];
     const fetchStub = async (u: string) => {
       const m = String(u).match(/\/watch\/[0-9a-f]{16}\?from=(\d+)&n=(\d+)/);
@@ -627,6 +627,15 @@ describe("Live Watch: joining a long visit reads its first page and its end, not
     expect(blank.getElementById("first")).toBeNull();
     expect(tile.seq).toBe(119);
     expect(tile.clicks).toBe(12);
+    await win.happyDOM.abort();
+    win.close();
+  });
+
+  it("the row a few chunks behind (115 of 120): the open last range takes two pages at once, no read after it", async () => {
+    const { win, blank, asked, tile } = await join(100, undefined, 115);
+    expect(asked.sort((a, b) => a - b)).toEqual([0, 85, 95, 105]);
+    expect(blank.getElementById("now")).not.toBeNull();
+    expect(tile.seq).toBe(119);
     await win.happyDOM.abort();
     win.close();
   });
