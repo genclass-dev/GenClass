@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`genclass_scan` names a free genclass.dev account for the full report**, not GenClass Pro: genclass.dev's plans
+  moved up one tier on 2026-12-04 and a signed-in free account sees every finding with its fix.
+
 ## 0.2.3 (2026-12-03)
 
 - **`genclass_sessions` and `genclass_heatmap` say what a visit's problems were.** The list names each visit's

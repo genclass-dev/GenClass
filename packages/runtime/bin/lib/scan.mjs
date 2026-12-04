@@ -517,9 +517,9 @@ async function readStream(res, onProgress) {
  */
 /**
  * Where the hosted check is asked, and with which sign-in. Signed in to genclass.dev (`genclass login`), it is asked on
- * genclass.dev with that sign-in, so an account with Pro gets the whole report (the score and the findings are Pro's
- * since 2026-11-15) and the sign-in goes to genclass.dev only; otherwise the check's own address, with none. A test
- * copy (GENCLASS_SCAN_HOSTED) is asked as it is, with no sign-in.
+ * genclass.dev with that sign-in, so the account gets the whole report (every plan's since genclass.dev's plans.json
+ * version 10; the free view without one) and the sign-in goes to genclass.dev only; otherwise the check's own address,
+ * with none. A test copy (GENCLASS_SCAN_HOSTED) is asked as it is, with no sign-in.
  */
 export function hostedTarget(env = process.env, creds = undefined) {
   if (env.GENCLASS_SCAN_HOSTED) return { base: env.GENCLASS_SCAN_HOSTED.replace(/\/+$/, ""), token: null };
@@ -607,7 +607,7 @@ export function hostedReport(url, r, base) {
     findings,
     blocked: r.blocked ? r.blocked.message : null,
     fullReport: `${base === HOSTED || base === SITE ? REPORT_PAGE : `${base}/scan`}?url=${encodeURIComponent(url)}`,
-    // the free view (the report without Pro): how many problems and how serious; the rest comes with Pro
+    // the free view (the report without an account): how many problems and how serious; the rest comes with one
     locked: r.gate?.locked ? { total: Number(r.gate.total) || 0, severities: r.gate.severities && typeof r.gate.severities === "object" ? r.gate.severities : {} } : null,
     scannedAt: r.scannedAt || null,
     // a score over part of the page check is said as one: how many parts were measured, and whether time ran out
@@ -669,8 +669,8 @@ export function formatReport(rep) {
   const part = rep.partial ?? null;
   const locked = rep.locked ?? null;
   const lockedCounts = locked ? SEVERITIES.filter((s) => locked.severities[s]).map((s) => `${locked.severities[s]} ${s}`).join(", ") : "";
-  // the free view has the score and its breakdown since 2026-11-15 (only the details are Pro's); an older one did not
-  const score = locked && rep.score.value === null ? `Score ${c.bold("with Pro")}` : rep.score.value === null ? "no score" : `${rep.ranAt === "local" ? "Visual score" : "Score"} ${c.bold(`${rep.score.value}/100`)}${part ? c.yellow(` over ${part.measured} of ${part.of} parts`) : ""}`;
+  // the free view has the score and its breakdown since 2026-11-15 (only the details need an account); an older one did not
+  const score = locked && rep.score.value === null ? `Score ${c.bold("with a free account")}` : rep.score.value === null ? "no score" : `${rep.ranAt === "local" ? "Visual score" : "Score"} ${c.bold(`${rep.score.value}/100`)}${part ? c.yellow(` over ${part.measured} of ${part.of} parts`) : ""}`;
   // nothing found means something only when everything was looked at
   const nothing = !!part && part.measured === 0;
   const found = locked ? `${locked.total} problem${locked.total === 1 ? "" : "s"}${lockedCounts ? ` (${lockedCounts})` : ""}` : nothing ? "nothing was measured" : n === 0 ? (part ? `no problems in what was measured` : c.green(`${sym.ok} no problems found`)) : `${n} problem${n === 1 ? "" : "s"} (${counts})`;
@@ -692,7 +692,7 @@ export function formatReport(rep) {
     p();
     p(`  ${c.bold("Top issues")}`);
     // the free view keeps a locked issue's numbers, not its words: it is named by its category, and said to be locked
-    for (const t of rep.top) p(`  ${sym.dot} ${t.what || c.gray(`${t.category ? `${t.category} problem` : "A problem"}, details with Pro`)} ${c.gray(`(${t.severity}${t.count > 1 ? `, ${t.count}` : ""}, costs ${Math.round(t.points)} points)`)}`);
+    for (const t of rep.top) p(`  ${sym.dot} ${t.what || c.gray(`${t.category ? `${t.category} problem` : "A problem"}, details with a free account`)} ${c.gray(`(${t.severity}${t.count > 1 ? `, ${t.count}` : ""}, costs ${Math.round(t.points)} points)`)}`);
   }
   let sev = null;
   for (const f of rep.findings) {
@@ -711,7 +711,7 @@ export function formatReport(rep) {
   }
   if (locked && locked.total > n) {
     p();
-    p(`  ${c.yellow(sym.warn)} ${fold(`The free view: ${n} of ${locked.total} findings in full. What the others are and how to fix them come with Pro (7 days free). Your coding agent can fix ${n === 1 ? "this one" : `these ${n}`} now, free:`, "    ", 4)}`);
+    p(`  ${c.yellow(sym.warn)} ${fold(`The free view: ${n} of ${locked.total} findings in full. What the others are and how to fix them come with a free genclass.dev account: npx genclass login. Your coding agent can fix ${n === 1 ? "this one" : `these ${n}`} now:`, "    ", 4)}`);
     p(`    ${c.cyan(`npx genclass fix ${rep.url}`)}`);
   }
   const notes = (rep.notes ?? []).filter((note) => !(nothing && / not measured: /.test(note)));

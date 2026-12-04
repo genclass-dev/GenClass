@@ -22,6 +22,7 @@ import {
   byAgreement,
   entitled,
   GRACE_DAYS,
+  hasCli,
   keepDays,
   hasYearly,
   LIVE_STATUSES,
@@ -51,7 +52,7 @@ const day = (iso: string | null): string => (iso ? time(iso, "date") : "");
 
 /** "A and B", "A, B or C": the names of the plans that include `e`, from billing/plans.json. */
 function plansWith(e: Entitlement, last: "and" | "or" = "and"): string {
-  const n = PLANS.filter((p) => entitled(p, e)).map((p) => p.name);
+  const n = PLANS.filter((p) => p.id !== "free" && entitled(p, e)).map((p) => p.name);
   return n.length > 1 ? `${n.slice(0, -1).join(", ")} ${last} ${n[n.length - 1]}` : (n[0] ?? "");
 }
 /** Every plan includes `e` (today: only the dashboard). */
@@ -628,7 +629,7 @@ function projectsSection(v: BillingView): string {
   <p class="intro">${
     lifetime(v.access)
       ? `Your ${esc(v.access.plan.name)} for life covers ${lifetimeLimits(v.access.plan)}, your oldest apps first. For more, write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.`
-      : `Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}${PAID_PLANS.map((p) => `; ${esc(p.name)} ${p.limits.apps ? `up to ${p.limits.apps} apps` : "every app"}, ${esc(priceText(p, v.country ?? null))}`).join("")}. More apps come with Enterprise.`
+      : `Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}${PAID_PLANS.map((p) => `; ${esc(p.name)} ${p.limits.apps ? `up to ${p.limits.apps} apps` : "every app"}, ${esc(priceText(p, v.country ?? null))}`).join("")}.${PAID_PLANS.every((p) => p.limits.apps !== null) ? " More apps come with Enterprise." : ""}`
   }</p>
   <div class="tablewrap"><table><thead><tr><th>Project</th><th>Plan</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
 </section>`;
@@ -695,7 +696,9 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
   // the account's plan by the apps it covers (a locked app's access carries Free's), and the next plan with more
   const mine = proFull ? (PAID_PLANS.find((p) => p.limits.apps === a.apps) ?? offer) : offer;
   const bigger = proFull && !life ? (PAID_PLANS.find((p) => p !== mine && (p.limits.apps ?? Infinity) > (a.apps ?? 0)) ?? null) : null;
-  const covered = !a.locked && a.source !== null;
+  // covered: a paid plan or grant, or Free when its file gives what Pro gave (entitlement `cli`, plans.json version 10)
+  const freeCovers = !a.locked && a.source === null && hasCli(a);
+  const covered = !a.locked && (a.source !== null || freeCovers);
   const status = a.source === "open"
     ? `This server gives every app everything in <b>${esc(a.plan.name)}</b>.`
     : proFull
@@ -711,7 +714,7 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
         : a.source === "comp"
           ? `Your <b>${esc(a.plan.name)}</b> plan, ${life ? "for life from AppSumo" : "set up by GenClass"}, covers <b>${name}</b>.`
           : a.locked
-            ? `Since 13 November 2026 Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}, your oldest, and <b>${name}</b> is past it: it needs ${esc(offer?.name ?? "a paid plan")}.`
+            ? `Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}, your oldest, and <b>${name}</b> is past it: it needs ${esc(offer?.name ?? "a paid plan")}.`
             : (v.fromCli || v.isNew) && !v.chosen
               ? `<b>${name}</b> is in your account.`
               : `<b>${name}</b> is on <b>Free</b>.`;
@@ -726,7 +729,9 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
       : "";
   const test = v.testMode && v.live ? '<p class="notice" role="note"><b>Stripe test mode.</b> No real money moves. Pay with card 4242 4242 4242 4242, any future date and any CVC.</p>' : "";
   // the card's lines: the first few, the rest folded (the owner, 2026-11-13: "too much written in the plan details")
-  const features = offer ? pitchList(pitchLines(offer)) : "";
+  // the card is the app's own plan when it covers the app (Free since version 10), else the plan on offer
+  const shown = freeCovers ? a.plan : offer;
+  const features = shown ? pitchList(pitchLines(shown)) : "";
   const action = covered
     ? `<button class="btn" type="button" data-continue><span>Continue with ${esc(a.plan.name)}</span></button><p class="trialnote">Your current plan.${paid ? ` <a href="#" id="portal">Manage billing</a>` : ""}${ownSub ? (v.sub.cancels ? ` <a href="#" id="resumeplan">Resume plan</a>` : ` <a href="#" id="cancelplan">Cancel plan</a>`) : paid ? ` <a href="/account/billing#manage">Cancel plan</a>` : ""}</p>`
     : proFull
@@ -736,10 +741,15 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
       : v.live
         ? `<button class="btn" type="button" data-plan="${esc(offer!.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer!.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${esc(priceText(offer!, v.country ?? null))}. Cancel before the trial ends and you pay nothing.</p>` : ""}`
         : '<span class="muted">Paid plans are not on sale yet.</span>';
-  const card = offer && a.source !== "open"
-    ? `<div class="plan pick big"><h3>${esc(offer.name)}${covered ? ' <span class="tag">Your plan</span>' : ""}</h3><p class="price">${life ? "Lifetime, from AppSumo" : esc(priceText(offer, v.country ?? null))}</p>${features}
-  <div class="act">${action}</div></div>
-  ${a.locked || a.source !== null ? "" : `<p class="free"><a href="#why" class="linkish" id="free">Skip</a></p>
+  // on Free (covered), the plan with more apps and history under it, with its trial: upgrading stays one click
+  const more = freeCovers && v.live && offer
+    ? `<div class="plan pick"><h3>${esc(offer.name)}</h3><p class="price">${esc(priceText(offer, v.country ?? null))}</p>${pitchList(pitchLines(offer))}
+  <div class="act"><button class="btn ghost" type="button" data-plan="${esc(offer.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${esc(priceText(offer, v.country ?? null))}. Cancel before the trial ends and you pay nothing.</p>` : ""}</div></div>`
+    : "";
+  const card = shown && a.source !== "open"
+    ? `<div class="plan pick big"><h3>${esc(shown.name)}${covered ? ' <span class="tag">Your plan</span>' : ""}</h3><p class="price">${life ? "Lifetime, from AppSumo" : freeCovers ? "US$0, no card" : esc(priceText(shown, v.country ?? null))}</p>${features}
+  <div class="act">${action}</div></div>${more}
+  ${a.locked || covered ? "" : `<p class="free"><a href="#why" class="linkish" id="free">Skip</a></p>
   <dialog id="why" class="why" aria-labelledby="whyh">
     <form id="whyform">
       <h2 id="whyh">What's stopping you from paying?</h2>

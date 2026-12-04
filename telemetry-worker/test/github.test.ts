@@ -7,6 +7,7 @@ import worker from "../src/index.js";
 import { limitedFor, publicDownloadUrl } from "../src/github/api.js";
 import { verifyGithubSignature } from "../src/github/http.js";
 import { parseState } from "../src/github/review.js";
+import { planById } from "../src/plans.js";
 import { githubLogin, githubSweep, JOB_MS, SWEEP_CRON, SWEEP_ROWS } from "../src/github/handlers.js";
 import {
   claimDelivery,
@@ -1931,7 +1932,7 @@ describe("github app: private repositories", () => {
     expect(await result(await openPr(env, gh))).toBe("private repository without a plan");
     expect(gh.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`POST /app/installations/${INSTALLATION}/access_tokens`, "POST /repos/acme/vault/check-runs"]);
     const check = [...gh.checks.values()][0];
-    expect(check.output.title).toBe("Private repositories need a plan");
+    expect(check.output.title).toBe("Private repositories need a genclass.dev account");
     expect(check.output.summary).toContain("nothing was read and nothing is posted here");
     const run = gh.addRun(SHA1, undefined, {}, PRIVATE.full_name);
     const before = gh.calls.length;
@@ -1954,7 +1955,8 @@ describe("github app: private repositories", () => {
     expect(sql.rows("SELECT * FROM github_usage")).toEqual([]);
   });
 
-  it("reviewed when the server is open, when the managing account's plan includes them, or with a paid Marketplace plan", async () => {
+  // (a plan without private repositories, Free's until version 9, keeps them unread: test/github-v9.test.ts)
+  it("reviewed when the server is open, when an account manages the installation (every plan includes them since plans.json version 10, Free too), or with a paid Marketplace plan", async () => {
     const open = githubSetup({ GITHUB_APP_PRIVATE_REPOS: "open" });
     const g1 = fakeGithub();
     g1.repos.set(PRIVATE.full_name, PRIVATE.id);
@@ -1965,11 +1967,15 @@ describe("github app: private repositories", () => {
     g2.repos.set(PRIVATE.full_name, PRIVATE.id);
     await deliver(plan.env, "installation", installationCreated(), { fetch: g2.fetch });
     const me = await signedIn(plan.env);
-    plan.sql.db.prepare("UPDATE github_installations SET owner = ?").run(me.account.id);
+    // no account manages the installation yet: not read
     expect(await result(await openPr(plan.env, g2))).toBe("private repository without a plan");
-    // GenClass's own grant gives Enterprise, whose entitlements include private repositories
-    setPlan(plan.sql, me.account.id, "free", { comp_until: new Date(now().getTime() + 86_400_000).toISOString() });
+    // managed by an account on Free, whose entitlements include private repositories since version 10: reviewed
+    expect(planById("free").entitlements.github_private).toBe(true);
+    plan.sql.db.prepare("UPDATE github_installations SET owner = ?").run(me.account.id);
     expect(await result(await pullRequest(plan.env, g2, "synchronize", 3, SHA2, { head: { sha: SHA2, ref: "f", repo: { id: PRIVATE.id } } }, PRIVATE))).toBe("no race files");
+    // and still with GenClass's own grant, which gives Enterprise
+    setPlan(plan.sql, me.account.id, "free", { comp_until: new Date(now().getTime() + 86_400_000).toISOString() });
+    expect(await result(await pullRequest(plan.env, g2, "synchronize", 3, SHA3, { head: { sha: SHA3, ref: "f", repo: { id: PRIVATE.id } } }, PRIVATE))).toBe("no race files");
 
     const market = githubSetup();
     const g3 = fakeGithub();

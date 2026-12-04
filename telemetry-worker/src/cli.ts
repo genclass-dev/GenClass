@@ -79,7 +79,7 @@ import { REC_RE, watchApi } from "./watch.js";
 /** A repository's full name as GitHub writes one. */
 const FULL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 
-// ------------------------------------------------------------------------- the genclass command is Pro's
+// ------------------------------------------------------------------------- the genclass command on a plan with `cli`
 
 /**
  * The plan an account works under: the best of its own (paid, its trial, GenClass's grant) and those of the teams it
@@ -189,7 +189,7 @@ async function withPlans(c: C, accountId: string): Promise<Record<string, unknow
   return (await accountProjects(c, accountId)).map((p) => {
     const j: Record<string, unknown> = { ...projectJson(c, p) };
     const a = p.account_id === accountId ? access.get(p.token) : undefined;
-    if (a) Object.assign(j, { plan: { id: a.plan.id, name: a.plan.name, source: a.source }, needs_plan: !!a.locked, plan_chosen: chosen.has(p.token), plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+    if (a) Object.assign(j, { plan: { id: a.plan.id, name: a.plan.name, source: a.source }, needs_plan: !!a.locked, plan_chosen: chosen.has(p.token) || (!a.locked && a.source === null && hasCli(a)), plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
     return j;
   });
 }
@@ -198,7 +198,9 @@ async function withPlans(c: C, accountId: string): Promise<Record<string, unknow
  * What an account on Free can start from the terminal (the genclass command's plan step): the first plan sold on
  * the site in its own words (billing/plans.json: name, price, the lines of its card), the address that opens its
  * checkout, and Free's limits in numbers. Null for an account that has a plan or a grant, on a server that sells
- * nothing, and for an account that cannot buy here (a test key and an account not on its list).
+ * nothing, and for an account that cannot buy here (a test key and an account not on its list). Since plans.json
+ * version 10 Free has what Pro had, so the offer is the upgrade to more apps and history, never a gate: an app Free
+ * covers is reported with plan_chosen (withPlans), so the command never stops on its plan page.
  */
 async function offerFor(c: C, account: { id: string; email: string | null }, access: Access, projects?: { row: { id?: string | null }; access: Access }[]): Promise<Record<string, unknown> | null> {
   const plan = PAID_PLANS[0];

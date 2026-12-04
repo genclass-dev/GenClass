@@ -68,7 +68,7 @@
     {
       "id": "business",
       "name": "Startup",
-      "summary": "For a team: any number of apps, a year of history and your own classifier.",
+      "summary": "For a team: any number of apps, a year and your own classifier.",
       "price_usd_cents": { "monthly": 7900, "yearly": 79000 },
       "stripe_lookup_keys": { "monthly": "genclass_business_monthly", "yearly": "genclass_business_yearly" },
       "stripe_tax_code": "txcd_10103001",

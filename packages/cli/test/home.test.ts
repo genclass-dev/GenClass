@@ -254,7 +254,8 @@ describe("genclass: the home (src/home.mjs)", () => {
     expect(ran[2]).toEqual(["fix", "shop.example.com"]);
     const outFlat = plainLines(out).join(" ").replace(/\s+/g, " ");
     expect(outFlat).toContain("fix <url> fix a page's 3 worst problems (free)");
-    expect(outFlat).toContain("Not signed in: setup signs you in. fix <url> and scan <url> need no account.");
+    // signing in is free, and every command works then (plans.json version 10)
+    expect(outFlat).toContain("Not signed in: setup signs you in (free), then every command works. fix <url> and scan <url> need no account.");
     expect(outFlat).toContain("Which page? Its address:");
     expect(outFlat).not.toContain("what GenClass found on your live site");
     expect(tooWide(out)).toEqual([]);

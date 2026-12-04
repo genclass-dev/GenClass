@@ -452,7 +452,8 @@ describe("github app: the summary comment and the check run", () => {
     expect(c.summary).toContain("**Settings**");
     expect(c.summary).toContain("comment must be one of findings, always, never; using findings.");
     const p = renderCheck(m, { entitled: false, plansUrl: "https://genclass.dev/github#plans" });
-    expect(p).toMatchObject({ status: "completed", conclusion: "neutral", title: "Private repositories need a plan", text: "" });
+    // plans.json version 10 (2026-12-04): every plan includes private repositories, Free too, so what is missing is an account
+    expect(p).toMatchObject({ status: "completed", conclusion: "neutral", title: "Private repositories need a genclass.dev account", text: "" });
     expect(p.summary).toContain("nothing was read and nothing is posted here");
     expect(p.summary).not.toContain("POST /api/orders");
   });

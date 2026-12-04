@@ -96,7 +96,7 @@ export interface Plan {
    * `problems_per_month`: how many of the problems a project finds in a UTC month (detections, measured check
    * findings and the errors its Sentry SDK sent) its lists show; past it the rest of the month's are counted in the totals only (src/usage.ts
    * limitProblems; null or left out: no limit).
-   * `recordings_per_month`: Live Watch recordings one project keeps a UTC month (src/watch.ts; Free 5; null: no
+   * `recordings_per_month`: Live Watch recordings one project keeps a UTC month (src/watch.ts; Free 5,000 since version 10, 5 before; null: no
    * limit; left out: none).
    */
   limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; problems_per_month?: number | null; recordings_per_month?: number | null };
@@ -484,6 +484,18 @@ export interface AccessRow {
 
 export const ACCESS_COLUMNS = "plan, stripe_mode, comp_until, comp_plan, seats";
 export const NO_ACCESS: Access = { plan: FREE, source: null, seats: FREE.limits.seats ?? null };
+/**
+ * What an app past the apps its account's plan covers gets (accessIn's lock): plans.json version 9's Free, kept here
+ * so version 10, which gives Free every feature, gives a locked app nothing new. No dashboard (hasDashboard checks
+ * the lock), no problem lists, fix prompts, command, ask, analytics, forwarding, export, private repositories or Live
+ * Watch, 7 days, 50 live fixes and 5 recordings a month. Its id and name stay Free's, so pages and emails name Free.
+ */
+export const LOCKED_PLAN: Plan = {
+  ...FREE,
+  limits: { ...FREE.limits, history_days: 7, live_fixes_per_month: 50, recordings_per_month: 5 },
+  suggestions: { per_day: 3, shown: 1 },
+  entitlements: { dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: false, ask: false, prompts: false, live_watch: false, cli: false },
+};
 /** What every account has on a server with PLAN_GATES open. */
 export const OPEN_ACCESS: Access = { plan: GRANT_PLAN, source: "open", seats: null };
 
@@ -692,7 +704,7 @@ export function accessIn(cov: Coverage, project: { token?: string; id?: string |
   let before = 0;
   for (let j = 0; j < i; j++) if (!cov.ownPaid?.has(cov.rows[j]!.token)) before++;
   if (before < cov.cap) return cov.access;
-  return { ...NO_ACCESS, apps: cov.cap, locked: cov.access.source === null ? "free_projects" : "pro_apps", ...(cov.access.lifetime ? { lifetime: true } : {}) };
+  return { ...NO_ACCESS, plan: LOCKED_PLAN, apps: cov.cap, locked: cov.access.source === null ? "free_projects" : "pro_apps", ...(cov.access.lifetime ? { lifetime: true } : {}) };
 }
 
 /**
@@ -726,7 +738,8 @@ export async function appsCovered(db: D1Like, accountId: string, env: Env, now: 
 }
 
 /** The first plan in plans.json that includes `e` (the plan an upgrade message names), or null. */
-export const firstPlanWith = (e: Entitlement): Plan | null => PLANS.find((p) => entitled(p, e)) ?? null;
+/** The first plan on sale that has `e`, for "comes with ..." text: never Free, which since version 10 has nearly all of them. */
+export const firstPlanWith = (e: Entitlement): Plan | null => PAID_PLANS.find((p) => entitled(p, e)) ?? PLANS.find((p) => p.id !== FREE.id && entitled(p, e)) ?? null;
 
 // --------------------------------------------------------------------------------------------- apps
 

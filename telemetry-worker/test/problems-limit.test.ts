@@ -1,12 +1,12 @@
-// Free lists up to 5,000 problems a month per app (billing/plans.json limits.problems_per_month, the owner's call of
-// 2026-11-30: "make it so free shows 5000 errors only"): past it the dashboard and the email list the month's problems
-// up to the day that took the month past (src/usage.ts limitProblems, src/dashboard.ts holdProblems). The totals and the
-// series count every one, nothing is deleted, a paid plan lists them all, and the email says which parts are paid.
+// No plan limits the problems it lists since plans.json version 10 (2026-12-04, the owner: "keep pro limits on
+// everything for the Free as well"): Free lists every problem, as Solo Dev did in version 9. Ingest and the counting
+// never changed (src/usage.ts problemUsage), so a month past 5,000 is counted the same and nothing is held. The limit's
+// mechanics, for a plan file that sets limits.problems_per_month, run on version 9's plans in
+// test/problems-limit-v9.test.ts.
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetTokenCache } from "../src/dashboard.js";
-import { esc } from "../src/escape.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { FREE, PAID_PLANS, planById } from "../src/plans.js";
+import { FREE, PLANS } from "../src/plans.js";
 import { buildReport, type AccountRow } from "../src/report.js";
 import { renderReport } from "../src/report-email.js";
 import { problemUsage, resetUsageCache } from "../src/usage.js";
@@ -30,8 +30,8 @@ function seed(sql: Sql, token: string, day: string, rows: [string, string, numbe
 }
 
 /**
- * October 2026 (the tests' clock is Oct 13): 3,000 double submits on Oct 8 and 1,500 measured scroll locks on Oct 10
- * (4,500, under 5,000), then 2,000 stale answers on Oct 12, which take the month to 6,500. September's 9,000 are
+ * October 2026 (the tests' clock is Oct 13): 3,000 double submits on Oct 8 and 1,500 measured scroll locks on Oct 10,
+ * then 2,000 stale answers on Oct 12, which take the month to 6,500 (past version 9's 5,000). September's 9,000 are
  * another month's.
  */
 function month(sql: Sql, token: string) {
@@ -47,58 +47,36 @@ function month(sql: Sql, token: string) {
 const accountRow = (sql: Sql, id: string): AccountRow =>
   sql.db.prepare("SELECT id, email, email_verified, report_every, report_next, report_alerts, report_model, report_sent FROM accounts WHERE id = ?").get(id) as unknown as AccountRow;
 
-describe("Free's 5,000 problems a month (plans.json limits.problems_per_month; src/usage.ts)", () => {
-  it("plans.json: Free lists 5,000 a month, every paid plan has no limit", () => {
-    expect(FREE.limits.problems_per_month).toBe(5000);
-    for (const p of PAID_PLANS) expect(p.limits.problems_per_month ?? null, p.id).toBeNull();
-    expect(planById("enterprise")?.limits.problems_per_month ?? null).toBeNull();
+describe("problems a month on plans.json version 10: no plan holds any (src/usage.ts)", () => {
+  it("plans.json: no plan has limits.problems_per_month, Free included", () => {
+    for (const p of PLANS) expect(p.limits.problems_per_month ?? null, p.id).toBeNull();
   });
 
-  it("problemUsage: this month's detections and measured checks, and the day that took the month past the limit", async () => {
+  it("problemUsage: Free counts this month's detections and measured checks and holds nothing", async () => {
     const t = setup();
     const a = await signedIn(t.env);
     const app = await createApp(t.env, a.cookie, "Shop");
-    expect(await problemUsage(t.env.DB!, app.token, FREE, now())).toEqual({ used: 0, limit: 5000, from: null, shown: 0, resets: "2026-11-01T00:00:00.000Z" });
+    expect(await problemUsage(t.env.DB!, app.token, FREE, now())).toEqual({ used: 0, limit: null, from: null, shown: 0, resets: "2026-11-01T00:00:00.000Z" });
     month(t.sql, app.token);
-    expect(await problemUsage(t.env.DB!, app.token, FREE, now())).toEqual({ used: 6500, limit: 5000, from: "2026-10-12", shown: 4500, resets: "2026-11-01T00:00:00.000Z" });
-    // exactly at the limit is not past it
-    t.sql.db.prepare("UPDATE daily SET count = 500 WHERE token = ? AND day = '2026-10-12' AND key = ''  AND metric = 'detections'").run(app.token);
-    expect((await problemUsage(t.env.DB!, app.token, FREE, now())).from).toBeNull();
-    // a plan without the limit counts the same and holds nothing
-    t.sql.db.prepare("UPDATE daily SET count = 2000 WHERE token = ? AND day = '2026-10-12' AND key = '' AND metric = 'detections'").run(app.token);
-    expect(await problemUsage(t.env.DB!, app.token, PAID_PLANS[0]!, now())).toMatchObject({ used: 6500, limit: null, from: null, shown: 6500 });
+    expect(await problemUsage(t.env.DB!, app.token, FREE, now())).toEqual({ used: 6500, limit: null, from: null, shown: 6500, resets: "2026-11-01T00:00:00.000Z" });
   });
 
-  it("the dashboard: past 5,000 the lists stop at the day before the one that took it past; the totals count every one; Solo Dev lists them all", async () => {
+  it("the dashboard: a Free app past 5,000 in a month lists every problem, with no lock", async () => {
     const t = setup();
     const a = await signedIn(t.env);
     const app = await createApp(t.env, a.cookie, "Shop");
     month(t.sql, app.token);
     const s = await json(call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=7d`, { cookie: a.cookie }));
-    // every problem is counted
     expect(s.totals.detections + s.totals.checks).toBe(6500);
-    expect(s.series.find((b: any) => b.bucket === "2026-10-12").detections).toBe(2000);
-    // the lists hold the 4,500 found before Oct 12
-    expect(s.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 3000 }]);
-    expect(s.breakdowns.detect_diagnosis).toEqual([{ key: "duplicate", count: 3000 }]);
+    expect(s.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 3000 }, { key: "stale\t/cart", count: 2000 }]);
     expect(s.breakdowns.check_issue).toEqual([{ key: "scroll-lock-stuck\t/menu", count: 1500 }]);
-    expect(s.distinct.detect_issue).toBe(1);
-    expect(s.recent.map((r: any) => r.route)).toEqual(["/checkout"]);
-    // Oct 12's bar keeps its height with one kind: how many, not which
-    expect(s.typeSeries.find((b: any) => b.bucket === "2026-10-12").counts).toEqual({ problems: 2000 });
-    expect(s.typeSeries.find((b: any) => b.bucket === "2026-10-08").counts).toEqual({ duplicate: 3000 });
-    expect(s.locked.limit).toMatchObject({ limit: 5000, used: 6500, held: 2000, from: "2026-10-12", resets: "2026-11-01T00:00:00.000Z", plan: "Solo Dev", trial_days: 7 });
-    expect(s.locked.problems).toBeUndefined();
-    // the same app on Solo Dev: every list in full, nothing held
-    t.sql.db.prepare("UPDATE projects SET comp_until = '2027-06-01T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
-    resetOwnerCache();
-    const paid = await json(call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=7d`, { cookie: a.cookie }));
-    expect(paid.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 3000 }, { key: "stale\t/cart", count: 2000 }]);
-    expect(paid.recent.map((r: any) => r.route).sort()).toEqual(["/cart", "/checkout"]);
-    expect(paid.locked?.limit).toBeUndefined();
+    expect(s.recent.map((r: any) => r.route).sort()).toEqual(["/cart", "/checkout"]);
+    expect(s.typeSeries.find((b: any) => b.bucket === "2026-10-12").counts).toEqual({ stale: 2000 });
+    expect(s.locked?.limit).toBeUndefined();
+    expect(s.locked?.problems).toBeUndefined();
   });
 
-  it("an app's Sentry SDK errors count toward the 5,000 too, and past it their list keeps the kinds seen before", async () => {
+  it("an app's Sentry SDK errors past 5,000 are listed in full on Free", async () => {
     const t = setup();
     const a = await signedIn(t.env);
     const app = await createApp(t.env, a.cookie, "Worker");
@@ -107,26 +85,14 @@ describe("Free's 5,000 problems a month (plans.json limits.problems_per_month; s
     const err = t.sql.db.prepare("INSERT INTO errors (token, type, place, message, level, first_seen, last_seen) VALUES (?, ?, ?, ?, 'error', ?, ?)");
     err.run(app.token, "TypeError", "load (app.js)", "x is undefined", "2026-10-08T09:00:00.000Z", "2026-10-12T11:00:00.000Z");
     err.run(app.token, "KeyError", "save (db.py)", "'id'", "2026-10-12T10:00:00.000Z", "2026-10-12T11:30:00.000Z");
-    expect(await problemUsage(t.env.DB!, app.token, FREE, now())).toMatchObject({ used: 6000, from: "2026-10-12", shown: 4000 });
+    expect(await problemUsage(t.env.DB!, app.token, FREE, now())).toMatchObject({ used: 6000, from: null, shown: 6000 });
     const s = await json(call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=7d`, { cookie: a.cookie }));
     expect(s.totals.errors).toBe(6000);
-    expect(s.errors.map((e: any) => [e.type, e.count])).toEqual([["TypeError", 4000]]);
-    expect(s.breakdowns.error_issue).toEqual([{ key: "TypeError\tload (app.js)", count: 4000 }]);
-    expect(s.locked.limit).toMatchObject({ used: 6000, held: 2000 });
-  });
-
-  it("under 5,000 nothing changes: every list in full and no lock", async () => {
-    const t = setup();
-    const a = await signedIn(t.env);
-    const app = await createApp(t.env, a.cookie, "Shop");
-    month(t.sql, app.token);
-    t.sql.db.prepare("UPDATE daily SET count = 400 WHERE token = ? AND day = '2026-10-12' AND key = '' AND metric = 'detections'").run(app.token);
-    const s = await json(call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=7d`, { cookie: a.cookie }));
-    expect(s.breakdowns.detect_issue).toHaveLength(2);
+    expect(s.errors.map((e: any) => e.type).sort()).toEqual(["KeyError", "TypeError"]);
     expect(s.locked?.limit).toBeUndefined();
   });
 
-  it("the email: Free's held problems are counted and named as Solo Dev's, and every paid part says it comes with Solo Dev", async () => {
+  it("the email: a Free app past 5,000 holds nothing, names no paid part and keeps its fix prompts", async () => {
     const t = setup({ EMAIL: { async send() { return { messageId: "m1" }; } } as never });
     const a = await signedIn(t.env);
     const app = await createApp(t.env, a.cookie, "Shop");
@@ -135,25 +101,16 @@ describe("Free's 5,000 problems a month (plans.json limits.problems_per_month; s
     // a weekly report reads the daily counters (a daily one reads the last 24 hours)
     t.sql.db.prepare("UPDATE accounts SET report_every = 'weekly' WHERE id = ?").run(a.account.id);
     const r = (await buildReport(t.env, accountRow(t.sql, a.account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    expect(r.apps[0]).toMatchObject({ problems: true, pro: false, limit: { limit: 5000, held: 2000, from: "2026-10-12" } });
-    // the held kind is not an item; the ones found before are
-    expect(r.items.some((i) => i.rule === "kind:stale")).toBe(false);
+    expect(r.apps[0]).toMatchObject({ problems: true, prompts: true, pro: true, limit: null });
+    expect(r.items.some((i) => i.rule === "kind:stale")).toBe(true);
     expect(r.items.some((i) => i.rule === "money:duplicate" || i.rule === "kind:duplicate")).toBe(true);
+    expect(r.promptsHidden ?? 0).toBe(0);
     const mail = renderReport(r);
-    expect(mail.html).toContain(esc("Free lists up to 5,000 problems a month. 2,000 more problems on Shop since Oct 12, 2026 are counted, not listed: their pages and fix prompts come with Solo Dev."));
-    expect(mail.html).toContain("Unlock with Solo Dev");
-    expect(mail.html).toContain(esc("Part of this report comes with Solo Dev"));
-    expect(mail.html).toContain(esc("Solo Dev adds how to fix each problem with a prompt for your coding agent, every problem past Free's 5,000 a month"));
-    // Free gets the problem, never how to fix it (the owner, 2026-11-30): no fix prompt, no prompt link, no prompt text
-    expect(r.items.filter((i) => i.section !== "setup" && i.prompt)).toEqual([]);
-    expect(r.promptsHidden).toBeGreaterThan(0);
-    expect(mail.html).not.toContain("Copy the fix prompt");
-    expect(mail.html).not.toContain("/account/report/prompt");
-    expect(mail.text).not.toContain("Prompt for your coding agent:");
-    expect(mail.html).toContain(esc("How to fix each of these, with a prompt for your coding agent, comes with Solo Dev."));
-    expect(mail.text).toContain("Locked: How to fix each of these, with a prompt for your coding agent, comes with Solo Dev.");
-    expect(mail.html).not.toContain("other half");
-    expect(mail.text).toContain("Locked: Free lists up to 5,000 problems a month. 2,000 more problems on Shop since Oct 12, 2026 are counted, not listed. Their pages and fix prompts: with Solo Dev.");
-    expect(mail.text).toContain("Part of this report comes with Solo Dev. It adds how to fix each problem with a prompt for your coding agent, every problem past Free's 5,000 a month");
+    // the week happens to hold 5,000 detections (Oct 8 and 12), so the check is for the limit's words
+    expect(mail.html).not.toContain("problems a month");
+    expect(mail.text).not.toContain("counted, not listed");
+    expect(mail.html).not.toContain("Part of this report comes with");
+    expect(mail.text).not.toContain("Part of this report comes with");
+    expect(mail.text).not.toContain("Locked:");
   });
 });

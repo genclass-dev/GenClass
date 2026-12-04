@@ -11,6 +11,7 @@ import { buildStory, fixPrompt, HeatSum, metric, LCP_MS, PROBLEM_CHUNKS, Problem
 import { anchorOf, FOUND, problemTitle, storyOf, storyText } from "../src/watch-story.js";
 import { WATCH_JS } from "../src/watch-ui.js";
 import { CLI_WATCH_FROM } from "../src/cli.js";
+import { FREE } from "../src/plans.js";
 import { advance, bucket, call, cliToken, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -337,7 +338,9 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
     expect((await call(e, "GET", `/api/account/projects/${app.id}/watch/heat`)).status).toBe(401);
   });
 
-  it("Free: every number and finding, never how to fix it", async () => {
+  // plans.json version 10 (2026-12-04): Free has the fix prompts; a plan without them runs on version 9's plans in
+  // test/watch-heat-v9.test.ts
+  it("Free: every number and finding, with what to do and the prompt (plans.json version 10)", async () => {
     const { env: e } = env();
     const { cookie } = await signedIn(e);
     const app = await createApp(e, cookie);
@@ -346,10 +349,9 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
     expect(heat.plan.id).toBe("free");
     expect(heat.pages[0].lcp).toMatchObject({ n: 5, p75: 5000, rating: "poor" });
     expect(heat.findings.map((f: any) => f.kind)).toEqual(["lcp", "dead"]);
-    expect(heat.findings.every((f: any) => f.fix === undefined)).toBe(true);
-    expect(heat.prompt).toBeNull();
-    expect(heat.locked.prompts).toMatchObject({ plan: "Solo Dev" });
-    expect(JSON.stringify(heat)).not.toMatch(/What to do|fetchpriority/);
+    expect(heat.findings[0].fix).toHaveLength(1);
+    expect(heat.prompt).toContain("/pricing: the largest element paints slowly");
+    expect(heat.locked).toBeUndefined();
   });
 
   it("a private link reads its app's heatmap and stories", async () => {
@@ -478,7 +480,7 @@ describe("the genclass command reads recordings (src/cli.ts watch; AGENTS.md rul
     const list = (await (await get(`/api/cli/watch?id=${app.id}`)).json()) as any;
     expect(list.recordings).toHaveLength(1);
     expect(list.recordings[0]).toMatchObject({ rec: REC(1), entry: "/pricing", ended: 1 });
-    expect(list.plan).toMatchObject({ id: "free", limit: 5, used: 1 });
+    expect(list.plan).toMatchObject({ id: "free", limit: FREE.limits.recordings_per_month, used: 1 });
     expect(list.dashboard_url).toContain("/account/apps/");
     const story = (await (await get(`/api/cli/watch/story?id=${app.id}&rec=${REC(1)}`)).json()) as any;
     expect(story.text).toContain("Clicked “Add to cart” (button)");
@@ -652,7 +654,7 @@ describe("what a recording's problems were (LIVE-WATCH.md section 14)", () => {
     expect(PROBLEM_CHUNKS).toBeGreaterThan(0);
   });
 
-  it("Free and a private link read what the problems were too (the facts are free; how to fix them is the plan's)", async () => {
+  it("Free and a private link read what the problems were and how to fix them (plans.json version 10)", async () => {
     const { env: e } = env();
     const p = await createProject(e.DB!, "Shop", now());
     await chunk(e, p.token, { rec: REC(1), events: troubled(), q: { u: "/checkout", g: "4" } });
@@ -660,6 +662,7 @@ describe("what a recording's problems were (LIVE-WATCH.md section 14)", () => {
     expect(list.recordings[0].problems.map((x: any) => x.kind)).toEqual(["error", "finding", "rage"]);
     const heat = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/heat`)).json()) as any;
     expect(heat.problems).toHaveLength(3);
-    expect(heat.findings.find((f: any) => f.kind === "error").fix).toBeUndefined();
+    expect(heat.findings.find((f: any) => f.kind === "error").fix[0]).toContain("Never hide it with an empty catch");
+    expect(heat.prompt).toContain("/checkout: TypeError: x is not a function (app.js:120)");
   });
 });

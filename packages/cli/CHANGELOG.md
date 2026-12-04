@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Every command works on a free account.** genclass.dev's plans moved up one tier on 2026-12-04 (billing/plans.json
+  version 10): Free now has what Solo Dev had, the genclass command included. The command no longer treats "the
+  command runs" as "the account pays": a Free account is never told it is on Solo Dev, its apps within Free's 3 are not
+  sent to a plan page, the line after each command appears only for an app past its plan's apps, `upgrade` offers Solo
+  Dev's 10 apps, suggestions show as many items as the server says, and the help and page-check lines say a free
+  account has every command and the full report.
+
 ## 0.3.19
 
 - **`genclass recordings` and `genclass heatmap` say what the problems were.** A visit's line used to end in "12

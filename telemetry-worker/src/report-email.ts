@@ -326,7 +326,9 @@ function halfBox(r: Report): string {
   const u = r.upgrade;
   if (!u || !r.apps.length) return "";
   const out = leftOut(r);
-  const what = out.length ? `${esc(u.plan)} adds ${esc(out.join(", "))}.` : `${esc(u.plan)} adds the summary's next steps, every suggestion and design, and your visitors.`;
+  // nothing left out (every plan has what Pro had since plans.json version 10): no box
+  if (!out.length) return "";
+  const what = `${esc(u.plan)} adds ${esc(out.join(", "))}.`;
   return `<table ${TABLE}><tr><td style="height:28px;line-height:28px;font-size:0">&nbsp;</td></tr><tr><td class="gc-box" bgcolor="${C.greenBg}" style="background:${C.greenBg};border:1px solid ${C.green};padding:16px 18px">
 ${title("Part of this report comes with " + u.plan)}${p(what, "margin-top:4px")}${button(u.url, u.trialDays ? `Start the ${u.trialDays}-day free trial` : `Upgrade to ${u.plan}`)}${note(`${esc(u.price)}${u.trialDays ? `, ${u.trialDays} days free to start` : ""}. Cancel any time.`, "margin-top:8px")}</td></tr></table>`;
 }
@@ -604,9 +606,9 @@ export function textOf(r: Report): string {
   if (l.model && r.actionsHidden) out.push(`${plural(r.actionsHidden, "next step", "next steps")} with prompts: with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   // a prompt's link is long and its text is printed in full below
   if (l.button && !l.button.prompt) out.push(`${l.button.label}: ${l.button.href}`, "");
-  if (r.upgrade && r.apps.length && r.kind !== "alert") {
+  if (r.upgrade && r.apps.length && r.kind !== "alert" && leftOut(r).length) {
     const lo = leftOut(r);
-    out.push(`Part of this report comes with ${r.upgrade.plan}.${lo.length ? ` It adds ${lo.join(", ")}.` : ""} ${r.upgrade.price}${r.upgrade.trialDays ? `, ${r.upgrade.trialDays} days free to start` : ""}: ${r.upgrade.url}`, "");
+    out.push(`Part of this report comes with ${r.upgrade.plan}. It adds ${lo.join(", ")}. ${r.upgrade.price}${r.upgrade.trialDays ? `, ${r.upgrade.trialDays} days free to start` : ""}: ${r.upgrade.url}`, "");
   }
   out.push("----", "");
   const now = problemItems(r).filter((i) => i.p <= 1);

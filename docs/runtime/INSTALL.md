@@ -111,13 +111,16 @@ New in `0.3.0`; `init` in `0.2.x` creates no token. On a new setup, once you app
   Saved in .genclass.local (added to .gitignore).
 ```
 
-From `0.3.0-beta.1`, `init` also says after the second line that the dashboard is free; from `0.3.0-beta.2` that
-reads:
+From `0.3.0-beta.1`, `init` also says after the second line that the dashboard is free; from `0.3.0-beta.2` until
+`billing/plans.json` version 10 (2026-12-04) that read:
 
 ```
   Free for every app: what GenClass found, on which pages, and what it did, for the last 7 days. How visitors
   use each page (analytics: true) shows on the Team plan. Print this link again any time: npx @genclass/runtime dashboard
 ```
+
+Since version 10 every plan, Free included, shows every problem with its fix prompt and visitor analytics; what each
+plan includes is on [genclass.dev/pricing](https://genclass.dev/pricing).
 
 The link is saved in `.genclass.local` (with the token) before init writes anything else, so a failed write cannot
 lose it. init asks git whether that file is ignored; if not, it adds it to the project's `.gitignore` (inside a git

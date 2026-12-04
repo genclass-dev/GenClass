@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`init`, `login` and `scan` no longer describe the old Free.** genclass.dev's plans moved up one tier on
+  2026-12-04: Free has every problem with its fix, the genclass command and the full page check. The lines under a
+  dashboard link point to genclass.dev/pricing instead of saying Free shows the totals, and the hosted page check's
+  free view says the rest comes with a free genclass.dev account. Nothing the runtime does or sends changes.
+
 ## 0.3.0-beta.11 (2026-12-03)
 
 - **Live Watch measures how fast every page paints, and where in an element a click lands.** With `watch` on, the

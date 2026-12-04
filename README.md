@@ -30,13 +30,12 @@ take a prerelease. Both lines load the same model. AI coding agents working on t
 ## Quick start
 
 ```bash
-npx genclass   # signs you in, adds GenClass to your app, walks you through the rest, then starts Pro's free trial
+npx genclass   # signs you in (free), adds GenClass to your app and walks you through the rest
 ```
 
-Run it in your web app's folder and press Enter for each step: account, runtime, app plan, dashboard, test workflow,
-GitHub App, coding agent, Pro, suggestions. Setting your app up is free; the rest of the command comes with Pro: 3
-days free, then the price on [genclass.dev/pricing](https://genclass.dev/pricing). The card is asked for on Stripe
-when the trial starts, at the end of the setup, and nothing is charged if you cancel before the 7 days end. Free stays on the website ([pricing](https://genclass.dev/pricing)). A step that does not fit your project is
+Run it in your web app's folder and press Enter for each step: account, runtime, dashboard, test workflow, GitHub
+App, coding agent, suggestions. Every step and every command work on a free account; paid plans add apps, history,
+model runs and a team ([genclass.dev/pricing](https://genclass.dev/pricing)). A step that does not fit your project is
 skipped, Enter also stops any wait, and running it again continues from where things are. It draws nothing on your
 pages. Then:
 
@@ -47,9 +46,8 @@ npx genclass suggest     # what your app is missing, most important first
 
 With a coding agent (Claude Code, Cursor, Codex), tell it to run `npx genclass status --json` and then
 `npx genclass setup --yes`: the command asks nothing when an agent runs it, and prints a link for each thing only you
-can do in your browser: approve the sign-in, start Pro's trial with your card, open a new app's plan page once, and
-install the GitHub App. Without Pro, `setup --yes` stops at the trial with exit code 1 and one line with the checkout
-link: the agent gives you the link, waits while you start the trial, then runs `setup --yes` again. Guide: [genclass.dev/docs/cli](https://genclass.dev/docs/cli);
+can do in your browser: approve the sign-in, install the GitHub App and, for an app past your plan's apps, open its
+plan page. The agent gives you the link, waits, then runs `setup --yes` again. Guide: [genclass.dev/docs/cli](https://genclass.dev/docs/cli);
 package: [`packages/cli`](packages/cli/README.md).
 
 To add only the runtime, with no account:
@@ -204,7 +202,7 @@ GenClass's GitHub App puts what the runtime saw on the pull request it was seen 
 the GenClass fixture, your workflow uploads the race files it writes, and the app posts one check and one comment:
 each finding with its test, the seeds it was flagged in and the evidence line. It reads those files and never your
 source code, it comments only where it is installed, and it is free on public repositories. Private repositories
-come with Pro (US$25 a month; [pricing](https://genclass.dev/pricing)).
+are reviewed too once the installation is connected to a genclass.dev account, on every plan, Free included.
 
 > **Install** at <https://genclass.dev/github> (the app is GenClass.dev, <https://github.com/apps/genclass-dev>). With
 > no change to your tests, one workflow file is the whole setup: the check on your first pull request links to it,
@@ -248,18 +246,17 @@ export const submitOrder = protect("checkout submit", (cart) => fetch("/api/orde
 ```
 
 - **Token and dashboard.** A token (`gc_` plus 22 letters and digits, public) groups your app's diagnostics under a
-  private dashboard link (`https://genclass.dev/dashboard/...`). On Free the dashboard shows an app's totals for the
-  last 7 days, for one app in an account. Pro (US$25 a month, one developer, up to 3 apps in an account) adds every
-  problem with its pages and a fix prompt, visitor analytics, forwarding, export and 90 days of history; Business
-  (US$79 a seat a month, 5 seats or more) adds your team, up to 10 apps and 180 days; more apps come with Enterprise ([pricing](https://genclass.dev/pricing)). Plans bought before 13 November 2026 keep
-  every app they cover (an app paid for on its own does not count toward Pro's 3); Free covers an account's oldest app
-  and locks the others. The runtime itself is never limited by a plan. Get a token at [genclass.dev/start](https://genclass.dev/start), or let `init` create it after you
+  private dashboard link (`https://genclass.dev/dashboard/...`). Free covers up to 3 apps in an account, each with
+  every problem, its pages and a fix prompt, visitor analytics, forwarding, export and 90 days of history; paid plans
+  add apps, history, model runs and a team ([pricing](https://genclass.dev/pricing)). An app past its plan's apps (the
+  oldest are covered first) stays locked until it has a plan; plans bought before 13 November 2026 keep every app
+  they cover. The runtime itself is never limited by a plan. Get a token at [genclass.dev/start](https://genclass.dev/start), or let `init` create it after you
   approve its diff. To keep dashboards in an optional genclass.dev account, `npx @genclass/runtime@beta login` signs in
   from the terminal (device flow) and connects the app in the current folder; `connect`, `whoami` and `logout` do the
   rest, and `npx @genclass/runtime@beta dashboard` prints an app's link again (from `0.3.0-beta.2`). The dashboard
   fills from deployed pages with telemetry on. Local and private hosts (`localhost`, `*.local`, `*.test`, private
   networks) do not send by default; `telemetry: true` or any telemetry options object is an
-  explicit opt-in that sends from them too, with the token. Data is kept for 90 days (a year on Enterprise). Details:
+  explicit opt-in that sends from them too, with the token. Data is kept for 90 days, longer on a paid plan. Details:
   [docs/runtime/DASHBOARD.md](docs/runtime/DASHBOARD.md).
 - **`protect(name, fn)`** returns a function with the same signature (same `this`, arguments, return value and
   errors); decisions about what it causes carry `fn: name`. Without a runtime it just calls `fn`.
@@ -323,7 +320,7 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
   double submit or a write race usually throws nothing, so there is no error to collect. GenClass looks for those
   situations inside the page, decides on the user's device and reports what it saw. It does not replace an error
   tracker: from `0.3.0` its reports can go to your own logging through `sinks` ([SINKS.md](docs/runtime/SINKS.md)),
-  and for apps in a genclass.dev account on Pro or Enterprise the collector can forward likely detections to
+  and for apps in a genclass.dev account, on every plan, the collector can forward likely detections to
   Sentry, PostHog, Datadog, Slack or a signed webhook. An app with no web page for the runtime to run in (a desktop
   app, a server, a script) can list its errors on its GenClass dashboard instead: give its Sentry SDK the project's
   DSN, `https://<project key>@genclass.dev/1`. Only each error's type, message, place and stack frames are kept, and

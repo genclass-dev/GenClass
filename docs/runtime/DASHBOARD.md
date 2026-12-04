@@ -11,14 +11,16 @@ diagnostics and for accounts (what is collected and stored, how long it is kept,
 
 Each web app gets a **project key** (token: `gc_` + 22 letters and digits) that groups its diagnostics on a
 dashboard at genclass.dev. The key is public: it ships in your page and can only add telemetry to its app. Keep the
-dashboards in a GenClass account, or use one private link per app without an account. The dashboard is free for every
-app: what GenClass found, on which pages and what it did, for the last 7 days and up to 3 apps in an account. Pro
-(US$25 a month, one developer, up to 3 apps) adds visitor analytics, forwarding, export and 90 days of history; Business
-(US$79 a seat a month, 5 seats or more) adds members, up to 10 apps and 180 days. Members open your apps' dashboards with their own sign-in (Plan and billing, Team: make an invite link and send
-it; it works once, for 7 days). Enterprise adds a year of history and your own classifier, which a person from
-GenClass trains on your app's traffic, bug reports or labelled examples ([pricing](https://genclass.dev/pricing)).
-Data is kept 90 days on every plan, and visitor analytics are counted while a plan leaves them out, so an upgrade
-shows what was there before it. A collector you host yourself locks nothing.
+dashboards in a GenClass account, or use one private link per app without an account. Free covers up to 3 apps in
+an account, each with everything the dashboard shows: what GenClass found, on which pages, what it did and a fix
+prompt for each problem, visitor analytics, Live Watch (beta), forwarding, export and 90 days of history. Solo Dev,
+for one developer, adds apps, history and model runs; Startup, per seat, adds members, any number of apps, a year of
+history and your own classifier, which a person from GenClass trains on your app's traffic, bug reports or labelled
+examples; Enterprise is Startup on agreed terms ([pricing](https://genclass.dev/pricing)). Members open your apps'
+dashboards with their own sign-in (Plan and billing, Team: make an invite link and send it; it works once, for 7
+days). An app past its plan's apps stays locked until a plan covers it, and it is still counted. Data is kept at
+least 90 days on every plan, so an upgrade shows what was there before it. A collector you host yourself locks
+nothing.
 
 The dashboard reads the same anonymous diagnostics the runtime sends by default; it gets nothing while telemetry is
 off ([Why does my dashboard show no data?](#why-does-my-dashboard-show-no-data)).
@@ -134,7 +136,7 @@ WASM) and latency, runtime and model versions, and recent detections. With `anal
 `0.3.0-beta.0` does not have it; off by default), also how visitors use the app: page
 views, time on page and scroll depth per page, the most clicked elements, and rage and dead clicks
 ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md#interaction-analytics)). Put `data-genclass-name="pricing-cta"` on
-an element to give it a readable name there. Dashboard data is kept for 90 days (1 year on Enterprise).
+an element to give it a readable name there. Dashboard data is kept for 90 days (a year on a paid plan).
 
 ## Why does my dashboard show no data?
 

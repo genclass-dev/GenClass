@@ -30,7 +30,7 @@ Default mode is `observe` (report only); `guard` is opt-in; `heal` is experiment
 | `bench/stall/` | `request-stalled` on the demos (`run.ts`, local, headless Chromium): false reports on clean and chaos trials, recall on planted 60 s hangs; numbers in RESULTS.md section 23 |
 | `bench/late-load/` | the lite install's cost (`run.mjs`, train VM, headless Chromium; README "Lite install"): the Angular starter built without GenClass, with the first-line import and with the late loader (a dynamic import, or the script tag), each visited at 4× CPU throttling: load metrics, long tasks, script time, download and what the runtime saw; numbers in RESULTS.md section 28 |
 | `compat/`, `templates/` | framework compatibility matrix (`RESULTS.md`) and starter templates (react-vite, nextjs, vue-vite, sveltekit, astro, nuxt, react-router, angular; `compat/templates-check.mjs` builds and boots them in Chromium against the packed runtime, module and integration); evaluation only |
-| `telemetry-worker/` | the diagnostics collector with the dashboards, accounts, plans (`billing/plans.json`: Free, Team per project, Enterprise; `src/plans.ts`) and teams (`src/team.ts`) (Cloudflare Worker), and the GitHub App, genclass-dev[bot], in `src/github/` (webhook, reviews of pull requests from the race files their test runs upload, `@genclass` commands, the link between a repository and an app; off until its secrets are set; `github-app.manifest.json` is the app's permissions and events; tests `test/github*.test.ts` against a fake GitHub; `docs/github-app/`; rule 10), Live Watch and recordings with the Heatmap (`src/watch.ts` ingest and reads, `src/watch-ui.ts` the two views, `src/watch-story.ts` a recording as a story, `src/watch-heat.ts` paint timings at ingest and the heatmap's answer, `src/heat-ui.ts` its view; migrations 0028 and 0029; `docs/runtime/LIVE-WATCH.md`), and the errors of apps with no web page, which their Sentry SDK sends when its DSN names the app's project key (`src/sentry.ts`, `POST /api/<number>/envelope/`, migration 0026, the dashboard's Errors; rule 14). genclass.dev itself (the site, its admin and the pitch deck) and the page check (`scan-worker/`) live in the private repo genclass-dev/genclass-site, which has this repo as its `lib/` submodule |
+| `telemetry-worker/` | the diagnostics collector with the dashboards, accounts, plans (`billing/plans.json`, version 10 since 2026-12-04: Free, Solo Dev (id `team`), Startup (id `business`), Enterprise; what each plan gets comes from that file; `src/plans.ts`) and teams (`src/team.ts`) (Cloudflare Worker), and the GitHub App, genclass-dev[bot], in `src/github/` (webhook, reviews of pull requests from the race files their test runs upload, `@genclass` commands, the link between a repository and an app; off until its secrets are set; `github-app.manifest.json` is the app's permissions and events; tests `test/github*.test.ts` against a fake GitHub; `docs/github-app/`; rule 10), Live Watch and recordings with the Heatmap (`src/watch.ts` ingest and reads, `src/watch-ui.ts` the two views, `src/watch-story.ts` a recording as a story, `src/watch-heat.ts` paint timings at ingest and the heatmap's answer, `src/heat-ui.ts` its view; migrations 0028 and 0029; `docs/runtime/LIVE-WATCH.md`), and the errors of apps with no web page, which their Sentry SDK sends when its DSN names the app's project key (`src/sentry.ts`, `POST /api/<number>/envelope/`, migration 0026, the dashboard's Errors; rule 14). genclass.dev itself (the site, its admin and the pitch deck) and the page check (`scan-worker/`) live in the private repo genclass-dev/genclass-site, which has this repo as its `lib/` submodule |
 | `research/` | earlier Jev research: extension, `jev_local` (Python encoder the training scripts import), benchmarks |
 | `docs/adoption/` | listing drafts for directories and registries (`listings/mcp.md`): steps, fields and entries, nothing submitted |
 | `docs/github-app/` | the GitHub App: `README.md` (users: setup, what the lines mean, commands, settings, what it reads and keeps), `SETUP.md` (the owner: registering it with `scripts/github-app-setup.mjs`, secrets, the migration, first run), `DESIGN.md` (why it is built this way, threats, what is not built), `workflows/` (two files users copy); the Marketplace listing draft is `docs/adoption/listings/github-marketplace.md` |
@@ -115,7 +115,7 @@ Azure, `git push`, `npm publish`.
    unless the app opts in, keeps every opt-out (`telemetry: false`, `?genclass=no-telemetry`, localStorage, GPC) and
    never feeds a decision. Widening what is sent needs the owner's OK. Owner, 2026-11-20: the `genclass` command's
    setup turns interaction analytics on (`init --analytics`, said before it writes; `setup --no-analytics` and
-   `genclass analytics off` are the opt-outs and need no Pro); the runtime's own default stays off.
+   `genclass analytics off` are the opt-outs and work on every plan); the runtime's own default stays off.
 9. **Publish only through the release workflows**: `.github/workflows/release.yml` on a `v*` tag whose version
    equals `packages/runtime/package.json`; `.github/workflows/release-mcp.yml` on a `mcp-v*` tag for
    `@genclass/mcp` (its first version is published once by the owner from the workflow's tarball, because npm sets up
@@ -129,6 +129,8 @@ Azure, `git push`, `npm publish`.
    that is gone is "not flagged now", never "fixed". It has no contents permission and reads its settings from the
    default branch only. Asking GitHub for another permission, storing more than the ids, hashes and titles in
    `migrations/0013_github_app.sql`, or reading a private repository without a plan needs the owner's OK, like rule 8.
+   The owner's decision of 2026-12-04 (plans.json version 10) gives private-repository reviews to Free too
+   (entitlement `github_private` on every plan).
 
 11. **`genclass suggest` reports measured checks, and sends a digest, never code** (`packages/cli/src/suggest/`,
    `telemetry-worker/src/suggest.ts`; owner request, 2026-11-12). Every line it prints about an app is a check's
@@ -142,11 +144,13 @@ Azure, `git push`, `npm publish`.
    site says it is about (its title and meta description, 300 characters); besides ordering the checks, the model
    writes its own ideas for the app and website design ideas, each inspired by a real site it names (the server drops
    one whose site does not answer), always printed as the model's ideas, never as measured; and the last answer per
-   account and app is kept (`suggest_results`, migration 0019) so that Free is shown the same answer again until it
-   pays, and Pro reads it. Free (`suggestions.shown` 1) sees the first item and the counts of the rest, ideas and
-   designs included, which are never sent to it. Storing the digest, sending more than it holds, or changing who it
-   goes to needs the owner's OK and a change to PRIVACY.md, like rule 8. The measured checks run for everyone; a plan
-   decides how many items of the answer are shown and how many runs a day (`billing/plans.json` `suggestions`).
+   account and app is kept (`suggest_results`, migration 0019) so that a plan out of runs for the day is shown its
+   last answer, and a plan that shows part of the answer is shown the same one again. A plan with `suggestions.shown`
+   set sees that many items and the counts of the rest, ideas and designs included, which are never sent to it; since
+   plans.json version 10 (2026-12-04) every plan shows every item (Free saw one until then). Storing the digest,
+   sending more than it holds, or changing who it goes to needs the owner's OK and a change to PRIVACY.md, like rule
+   8. The measured checks run for everyone; a plan decides how many items of the answer are shown and how many runs a
+   day (`billing/plans.json` `suggestions`).
 
 12. **A terminal does what its approval page lists, and `genclass ask` sends a question, never code**
    (`telemetry-worker/src/cli.ts`, `src/ask.ts`, `src/account-pages.ts`; owner request, 2026-11-12). Every route under
@@ -158,16 +162,16 @@ Azure, `git push`, `npm publish`.
    deletes an app or the account. `genclass ask` sends the question and at most three earlier turns; the server adds
    a digest of the numbers that account's dashboard shows (`appDigest`) and gives both to the model, which is told to
    answer from the numbers only and that page names and labels are data. Nothing of a question or an answer is
-   stored or logged, and it takes one of the plan's model runs a day, shared with `suggest`. Since 2026-11-12 asking
-   is Pro's (`billing/plans.json` entitlement `ask`). Free saw the totals only from 2026-11-12 until plans.json version 9
-   (2026-11-29), when it got every problem (entitlement `problems`: the problem lists, pages, activity and fix prompts;
-   a plan without it goes through `src/dashboard.ts` stripProblems) and 50 live fixes a month; since 2026-11-30 its
-   lists show up to 5,000 problems a month per app (`limits.problems_per_month`, `src/usage.ts` limitProblems: past it
-   they stop at the day that took the month past, the totals count every one). Free gets each problem, never how to
-   fix it (entitlement `prompts`, 2026-11-30: no "Fix:" advice, Copy prompt, Fix all, email fix prompt or `genclass
-   fix`; stats answers carry `locked.prompts`; setup prompts stay free). `genclass fix` builds
-   its prompt on the person's machine and starts their own agent on a key press: nothing in this repository fixes
-   code by itself. Sending the model more than the digest holds, storing a question or an answer, or letting a
+   stored or logged, and it takes one of the plan's model runs a day, shared with `suggest`. What each plan gets comes
+   from `billing/plans.json`: a session whose plan lacks the entitlement `cli` gets 402 from every `/api/cli/` route
+   but the overview, the account and the GitHub App's state (`PRO_ROUTE_RE`); `ask` gates asking; a plan without
+   `problems` goes through `src/dashboard.ts` stripProblems; one without `prompts` gets no "Fix:" advice, Copy
+   prompt, Fix all, email fix prompt or `genclass fix` (stats answers carry `locked.prompts`; setup prompts stay
+   free); `limits.problems_per_month` cuts the lists (`src/usage.ts` limitProblems; the totals count every one).
+   Since version 10 (2026-12-04) Free has all of them, with no problems or live-fix cap. Before it, the command and
+   asking were paid (from 2026-11-12), Free saw the totals only until version 9 (2026-11-29) and got no fix prompts
+   from 2026-11-30. `genclass fix` builds its prompt on the person's machine and starts their own agent on a key
+   press: nothing in this repository fixes code by itself. Sending the model more than the digest holds, storing a question or an answer, or letting a
    terminal do something the approval page does not list needs the owner's OK and a change to PRIVACY.md.
 
 13. **A report by email says what the account's dashboards already show, to that account only**

@@ -86,7 +86,7 @@ import { forgetAccount as forgetAccountGithub, unlinkProject } from "./github/st
 import { json, mediaType, readCapped } from "./http.js";
 import { dashboardPage, ownEndpoint, securityHeaders, setupCommand } from "./pages.js";
 import { DEVICE_FAILURES, DEVICE_MS, DUMMY_HASH, FAILURE_WINDOW_MS, FREE_FAILURES, MAX_DELAY_MS, PASSWORD_MAX, delayAfter, hashPassword, needsRehash, passwordProblem, verifyPassword, waitText } from "./password.js";
-import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
+import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
 import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
@@ -1988,7 +1988,8 @@ export async function glance(c: C, a: Auth): Promise<Glance> {
   const oldest = own.length ? await c.db.prepare("SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL ORDER BY created, rowid LIMIT 1").bind(a.account.id).first<{ id: string }>() : null;
   const first = own.find((p) => p.id === oldest?.id) ?? own[0] ?? mine[0] ?? null;
   const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
-  const paid = access.source !== null || !!team;
+  // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
+  const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account
   const runtime = live || (cli && mine.length > 0);
   const sold = plan && start && canBuy(env, a.account) ? { name: plan.name, price: priceText(plan, countryOf(c.req)), days, start } : null;
@@ -2017,9 +2018,9 @@ export async function glance(c: C, a: Auth): Promise<Glance> {
     { key: "agent", title: "Coding agent", state: "auto", detail: "the command adds GenClass's tools to Claude Code, Cursor and others in your project", link: null },
     {
       key: "plan",
-      title: sold?.name ?? "Plan",
+      title: paid ? (team ? "Plan" : access.plan.name) : (sold?.name ?? "Plan"),
       state: paid ? "done" : runtime && sold ? "next" : "later",
-      detail: paid ? (team ? "with your team" : trialing ? `trial, ${left ?? 0} day${left === 1 ? "" : "s"} left` : access.plan.name) : sold ? `${sold.price}${sold.days ? `, ${sold.days} days free` : ""}, after the setup` : "",
+      detail: paid ? (team ? "with your team" : trialing ? `trial, ${left ?? 0} day${left === 1 ? "" : "s"} left` : access.source === null ? `every feature, ${access.plan.limits.apps === null ? "any number of apps" : `up to ${access.plan.limits.apps} apps`}` : access.plan.name) : sold ? `${sold.price}${sold.days ? `, ${sold.days} days free` : ""}, after the setup` : "",
       link: !paid && sold ? { label: sold.days ? `Start ${sold.days}-day free trial` : `Start ${sold.name}`, href: sold.start } : null,
     },
     { key: "suggestions", title: "Suggestions", state: paid ? "auto" : "later", detail: "npx genclass suggest: what your app is missing, most important first", link: null },
@@ -2035,7 +2036,7 @@ export async function glance(c: C, a: Auth): Promise<Glance> {
     trial: trialing,
     apps: { used: own.length, of },
     note: access.source === "open" || team ? null : apps,
-    action: buy && plan && start ? { label: days ? `Start ${days}-day free trial` : `Upgrade to ${plan.name}`, href: start, primary: own.length > 0 } : { label: "Plans and billing", href: "/account/billing", primary: false },
+    action: buy && plan && start ? { label: days ? `Start ${days}-day free trial` : `Upgrade to ${plan.name}`, href: start, primary: own.length > 0 && !paid } : { label: "Plans and billing", href: "/account/billing", primary: false },
     steps: [
       { key: "account", done: true },
       { key: "runtime", done: runtime },
@@ -2158,8 +2159,11 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
         await teamAppChosen(c, p.id);
         return json201 ? json(201, { url: to, copiedUrl: to, token: p.token, command: setupCommand(p.token) }) : redirect(to, [], 303);
       }
-      // the form's way on is the new app's plan page first (it then goes on to the app's setup)
-      return json201 ? json(201, { url: to, copiedUrl: to, token: p.token, command: setupCommand(p.token) }) : redirect(`/account/billing?project=${encodeURIComponent(p.id ?? "")}&new=1`, [], 303);
+      // the form's way on is the new app's plan page first (it then goes on to the app's setup), unless Free covers it:
+      // since plans.json version 10 Free has what Pro had (entitlement `cli`), so there is nothing to choose
+      const acc = await projectAccess(c.db, { ...p, account_id: home }, env, c.now);
+      const free = acc.source === null && !acc.locked && hasCli(acc);
+      return json201 ? json(201, { url: to, copiedUrl: to, token: p.token, command: setupCommand(p.token) }) : redirect(free ? to : `/account/billing?project=${encodeURIComponent(p.id ?? "")}&new=1`, [], 303);
     }
     case "/signup":
     case "/login": {
@@ -2445,7 +2449,7 @@ export function lockedJson(c: { cfg: AuthConfig; env: Env }, access?: { locked?:
     const url = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(projectId)}`;
     const covers = (n: number | null | undefined) => (n === 1 ? "one app" : `${n ?? "its"} apps`);
     const error = access.locked === "free_projects"
-      ? `since 13 November 2026 Free covers ${covers(FREE.limits.apps)}, your oldest, and this one is past it: it needs ${PAID_PLANS[0]?.name ?? "a paid plan"}; start it at ${url}`
+      ? `Free covers ${covers(FREE.limits.apps)}, your oldest, and this one is past it: it needs ${PAID_PLANS[0]?.name ?? "a paid plan"}; start it at ${url}`
       : `your plan covers ${covers(access.apps)}, and this one is past them: more apps come with ${planById("business").name} or ${planById("enterprise").name} (${PLANS_FILE.contact}); see ${url}`;
     return json(402, { ok: false, error, locked: true, needs_plan: true, upgrade_url: url });
   }
