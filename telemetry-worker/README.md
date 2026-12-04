@@ -542,8 +542,8 @@ Heatmap says it could not be loaded until the migration is applied.
 genclass.dev's signed-in pages record into GenClass's own app (`src/self.ts`). To keep which account a recording
 belongs to, before or with the collector deploy that has it:
 
-1. PRIVACY.md "GenClass on genclass.dev's own pages" and the site's `/privacy` (`#dashboard-pages`) and `/visual` say
-   so; they go live with the deploy, not after it.
+1. PRIVACY.md "GenClass on genclass.dev's own pages" and the site's `/privacy` (`#dashboard-pages`, genclass-site
+   #140) say so; the site's page goes live with the deploy, not before it and not after.
 2. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`
    (migration 0030, `watch_accounts`; it only creates a table and an index).
 3. `npx --yes wrangler@4 deploy`.
