@@ -768,7 +768,7 @@ describe("Live Watch: the screens always fit, and Esc goes back from anywhere (t
       const height = parseFloat(scr.style.height) + (phone ? 18 : 12) + 2 + (small ? 0 : 26) + 26;
       return { left: parseFloat(el.style.left), top: parseFloat(el.style.top), width: parseFloat(el.style.width), height, screenH: parseFloat(scr.style.height) };
     };
-    return { win, doc, recs, box };
+    return { win, doc, recs, box, socket };
   }
 
   it("1, 6 and 30 visitors: every screen is inside the area, none overlaps, and the screens fill it", async () => {
@@ -832,6 +832,97 @@ describe("Live Watch: the screens always fit, and Esc goes back from anywhere (t
     expect(v.classList.contains("following")).toBe(true);
     (doc.getElementById("lw-all") as any).click();
     expect(v.classList.contains("following")).toBe(false);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
+describe("Live Watch: 30 visitors changing pages stay counted and the rows stay still (30 visitors on genclass.dev, 2026-12-04)", () => {
+  async function dash(n: number) {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#live", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    Object.defineProperty(doc.getElementById("lw-world")!, "clientWidth", { get: () => 1600, configurable: true });
+    Object.defineProperty(doc.getElementById("lw-void")!, "clientWidth", { get: () => 1600, configurable: true });
+    Object.defineProperty(doc.getElementById("lw-void")!, "clientHeight", { get: () => 800, configurable: true });
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: n, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [], live: [], runtime: "0.3.0-beta.11" };
+    const fetchStub = async () => new win.Response(JSON.stringify(answer), { status: 200 });
+    let socket: any = null;
+    class FakeSocket {
+      onopen: any;
+      onmessage: any;
+      onclose: any;
+      onerror: any;
+      readyState = 1;
+      constructor() {
+        socket = this;
+        setTimeout(() => this.onopen && this.onopen(), 0);
+      }
+      send() {}
+      close() {}
+    }
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), FakeSocket);
+    for (let i = 0; i < 50 && !socket; i++) await new Promise((r) => setTimeout(r, 10));
+    const copy = (at: number, id: string) => ["S", at, { url: "https://shop.example/" + id, w: 1440, h: 900, route: "/" + id, dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}], [2, 1, 1, "body", {}], [3, 2, 1, "p", { id }]], [0, 0]];
+    const send = (rec: string, s: number, ev: any[]) => socket.onmessage({ data: JSON.stringify({ t: "chunk", r: rec, s, dev: "desktop", country: "CA", city: "Waterloo", u: "/", ev }) });
+    const recs = Array.from({ length: n }, (_, i) => (i + 1).toString(16).padStart(16, "0"));
+    for (const rec of recs) send(rec, 0, [copy(0, "home")]);
+    await new Promise((r) => setTimeout(r, 60));
+    return { win, doc, recs, send, copy };
+  }
+
+  it("a page's leave that comes in the chunk before the next page's copy never marks a visitor still browsing as gone", async () => {
+    const { win, doc, recs, send, copy } = await dash(30);
+    expect(doc.getElementById("lw-count")!.textContent).toBe("30");
+    // each visitor opens the next page: the leave at the end of chunk 1 (900 ms after its first event), the next
+    // page's copy in chunk 2 at once after it, as the browser sends them
+    for (const rec of recs) {
+      send(rec, 1, [["P", 1000, 10, 10], ["X", 1900]]);
+      send(rec, 2, [copy(2050, "product")]);
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+    // all 30 still on the site, the count says so, and every screen shows the new page
+    expect(doc.getElementById("lw-count")!.textContent).toBe("30");
+    expect(doc.getElementById("lw-split")!.textContent).toContain("30 desktop");
+    expect(doc.querySelectorAll(".lw-tile:not(.gone)").length).toBe(30);
+    await win.happyDOM.abort();
+    win.close();
+  });
+
+  it("a later chunk never plays before what an earlier one still has waiting: a screen's events land in order", async () => {
+    const { win, doc, recs, send } = await dash(1);
+    const tile = doc.querySelector(".lw-tile") as any;
+    // a page change 600 ms into chunk 1, then chunk 2 with the next one at once: chunk 1's plays first
+    send(recs[0]!, 1, [["P", 1000, 5, 5], ["U", 1600, "/products/:id"]]);
+    send(recs[0]!, 2, [["U", 1700, "/cart"]]);
+    expect(tile.querySelector(".lw-url").textContent).toBe("/cart");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tile.querySelector(".lw-url").textContent).toBe("/cart");
+    await win.happyDOM.abort();
+    win.close();
+  });
+
+  it("a screen pressed stays where it is while others arrive; the click follows the screen that was pressed", async () => {
+    const { win, doc, send, copy } = await dash(5);
+    const first = doc.querySelector(".lw-tile") as any;
+    const at = { left: first.style.left, top: first.style.top, width: first.style.width };
+    first.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    // ten more visitors arrive while the button is down: the rows hold still
+    for (let i = 0; i < 10; i++) send((100 + i).toString(16).padStart(16, "0"), 0, [copy(0, "home")]);
+    await new Promise((r) => setTimeout(r, 80));
+    expect({ left: first.style.left, top: first.style.top, width: first.style.width }).toEqual(at);
+    // the button comes up over the gap between screens: the click still follows the one pressed
+    win.dispatchEvent(new win.PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    doc.getElementById("lw-world")!.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    expect(doc.getElementById("lw-void")!.classList.contains("following")).toBe(true);
+    expect(first.classList.contains("focus")).toBe(true);
+    // back to everyone: all 15 laid out, the first one moved to its place among them
+    doc.body.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(doc.querySelectorAll(".lw-tile").length).toBe(15);
+    expect(first.style.width).not.toBe(at.width);
     await win.happyDOM.abort();
     win.close();
   });
