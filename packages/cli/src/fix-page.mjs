@@ -1,15 +1,16 @@
 // `genclass fix <address>`: what genclass.dev's page check found on one page, handed to the person's coding agent. It
 // is step 1 of "How do you fix this?" under a report's score (the owner's call, 2026-11-15: the page check leads to
 // this command). The report is the one genclass.dev shows for that address (GET /api/scan/report?url=, the page check's
-// own cache), asked with this sign-in when there is one, so a Pro account gets the whole of it; with none recent, the
+// own cache), asked with this sign-in when there is one, so a signed-in account gets the whole of it; with none recent, the
 // page is checked first (POST /api/scan, about a minute). Then the same choice as `genclass fix`: Enter starts the
 // agent in this folder with the prompt, c copies it, p prints it, q stops.
 //
 // Invariants:
-// - Free, as the page check is on the website (the owner's call, 2026-11-25, after a visitor would not start a trial
-//   before getting a sample of the problems fixed): no sign-in and no Pro. genclass.dev sends a viewer without Pro
-//   the free view, the three worst findings in full (genclass-site scan-worker gate.ts sampleOf): those go to the
-//   agent, and the screen says how many more come with Pro. A free view with none in full gives no prompt.
+// - No account needed, as the page check on the website (the owner's call, 2026-11-25, after a visitor would not start
+//   a trial before getting a sample of the problems fixed). genclass.dev sends a viewer without an account the free
+//   view, the three worst findings in full (genclass-site scan-worker gate.ts sampleOf): those go to the agent, and
+//   the screen says how many more come with a free account (every plan has all of them since plans.json version 10).
+//   A free view with none in full gives no prompt.
 // - The sign-in (when there is one) and the address go to genclass.dev (GENCLASS_HOST) and nowhere else. A page on
 //   this machine or its network (localhost, a private address, runtime scan.mjs privateHost) is never sent: the page
 //   check could not reach it, and the address is the person's own; the command says how to check it here instead.
@@ -246,19 +247,21 @@ export async function fixPage(o, deps = {}) {
   const r = got.report;
   if (r?.blocked) return fail(`The page check could not see this page: ${flat(r.blocked.message, 200)}`);
   const list = pageFindings(r);
-  // the free view (no Pro on this sign-in, or no sign-in): the worst findings in full, the rest counted only
+  // the free view (no sign-in, or a plan that leaves them out): the worst findings in full, the rest counted only
   let free = null;
+  // where the rest are: a free account signed out; signed in, a plan that has them (genclass.dev decides)
+  const rest = creds ? { words: "a bigger plan", run: "npx genclass upgrade" } : { words: "a free genclass.dev account", run: "npx genclass login" };
   if (r?.gate?.locked) {
     const sev = r.gate.severities ?? {};
     const parts = SEV_ORDER.filter((s) => sev[s]).map((s) => `${sev[s]} ${s}`).join(", ");
     const total = Math.max(Number.isInteger(r.gate.total) ? r.gate.total : 0, list.length);
-    if (!list.length) return fail(`genclass.dev showed ${creds ? "this sign-in" : "you"} the free view: ${total} problems${parts ? ` (${parts})` : ""}. The findings come with Solo Dev: npx genclass upgrade`);
+    if (!list.length) return fail(`genclass.dev showed ${creds ? "this sign-in" : "you"} the free view: ${total} problems${parts ? ` (${parts})` : ""}. The findings come with ${rest.words}: ${rest.run}`);
     free = { shown: list.length, total, line: parts || sevLine(list) };
   }
   const score = Number.isFinite(r?.score?.value) ? r.score.value : null;
   const prompt = list.length ? pagePrompt(r, list, address, free) : null;
   if (o.json) {
-    out(JSON.stringify({ ok: true, url: r?.url ?? address, score, findings: list, prompt, ...(free ? { free: { shown: free.shown, total: free.total, rest: "npx genclass upgrade" } } : {}) }));
+    out(JSON.stringify({ ok: true, url: r?.url ?? address, score, findings: list, prompt, ...(free ? { free: { shown: free.shown, total: free.total, rest: rest.run } } : {}) }));
     return 0;
   }
   if (!list.length) {
@@ -287,7 +290,7 @@ export async function fixPage(o, deps = {}) {
   if (list.length > shown) out(`    ${c.gray(`and ${list.length - shown} more: add --all`)}`);
   if (free && free.total > free.shown) {
     out();
-    note(`The other ${free.total - free.shown} come with Solo Dev, its free trial first: npx genclass upgrade`);
+    note(`The other ${free.total - free.shown} come with ${rest.words}: ${rest.run}`);
   }
   out();
   return handOff(prompt, list.length, o, deps, { check: "the page check", again: "check the page again", command: `npx genclass scan ${clean(address, 80)}` });

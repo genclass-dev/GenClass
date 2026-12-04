@@ -1,8 +1,11 @@
 // The `genclass` command's routes (src/cli.ts, src/suggest.ts): the account's overview, what the GitHub App is doing
-// on one repository, and the suggestions plan (the model, the plan's numbers, what is never stored).
+// on one repository, and the suggestions plan (the model, the plan's numbers, what is never stored). The plans are
+// billing/plans.json's (version 10 since 2026-12-04: Free has 30 runs a day, every item shown, visitor analytics and
+// fix prompts); a plan that shows part of the answer or cuts the dashboard runs on version 9's plans in
+// test/cli-v9.test.ts.
 import { beforeEach, describe, expect, it } from "vitest";
-import { appKey, askModel, byWeight, DEFAULT_MODEL, designsFromAnswer, ideasFromAnswer, keepAnswer, lastAnswer, liveDesigns, MAX_DESIGNS, MAX_IDEAS, MODEL_URL, MODELS_URL, planFromAnswer, readDigest, resetStandIns, siteAddress, standIn, suggestRetention, suggestionLimits } from "../src/suggest.js";
-import { PLANS } from "../src/plans.js";
+import { appKey, askModel, byWeight, DEFAULT_MODEL, designsFromAnswer, ideasFromAnswer, liveDesigns, MAX_DESIGNS, MAX_IDEAS, MODEL_URL, MODELS_URL, planFromAnswer, readDigest, resetStandIns, siteAddress, standIn, suggestionLimits } from "../src/suggest.js";
+import { FREE, PLANS } from "../src/plans.js";
 import { CLI_DASHBOARD_FROM } from "../src/cli.js";
 import { advance, call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setPlan, setup, signedIn } from "./account-helpers.js";
 import { APP_ID, fakeGithub, githubSetup, INSTALLATION, OWNER, REPO } from "./github-helpers.js";
@@ -54,8 +57,10 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     const j = (await r.json()) as any;
     expect(j.account).toEqual({ id: me.account.id, email: "ada@example.com", github_login: null });
     expect(j.plan).toEqual({ id: "free", name: "Free", source: null });
-    // Free is shown one item of the suggestions since 2026-11-12
-    expect(j.suggestions).toEqual({ per_day: 3, shown: 1, used_today: 0, model: false });
+    // Free is shown every item of the suggestions since plans.json version 10 (one from 2026-11-12 until then), with
+    // plans.json's runs a day
+    expect(j.suggestions).toEqual({ per_day: FREE.suggestions!.per_day, shown: null, used_today: 0, model: false });
+    expect(FREE.suggestions!.per_day).toBe(30);
     expect(j.projects.map((p: any) => [p.id, p.name, p.token, p.last_event])).toEqual([[app.id, "Shop", app.token, null]]);
     expect(j.github).toEqual({ app: true, install_url: "https://genclass.dev/github/install", connect_url: "https://genclass.dev/github/connect" });
     expect(j.billing_url).toBe("https://genclass.dev/account/billing");
@@ -78,11 +83,14 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
       trial_days: 7,
       // Pro is flat for the account since version 7, not sold by units of apps
       apps_per_unit: null,
-      // Free covers one app since version 5
-      free: { name: "Free", apps: 1, history_days: 7, suggestions_shown: 1, live_fixes: 50 },
+      // Free's limits in numbers: since version 10, 3 apps, 90 days, every item shown and no live-fix cap (plans.json's)
+      free: { name: "Free", apps: FREE.limits.apps, history_days: FREE.limits.history_days, suggestions_shown: null, live_fixes: null },
     });
-    // each app says its plan, whether Free was chosen for it, and its plan page
-    expect(offered.projects[0]).toMatchObject({ plan: { id: "free", name: "Free", source: null }, needs_plan: false, plan_chosen: false, plan_url: `https://genclass.dev/account/billing?project=${app.id}` });
+    expect([FREE.limits.apps, FREE.limits.history_days, FREE.limits.live_fixes_per_month]).toEqual([3, 90, null]);
+    // each app says its plan, whether its plan was chosen, and its plan page: since version 10 an app Free covers has
+    // what Pro had, so it counts as chosen and the command never stops on its plan page (src/cli.ts withPlans; the
+    // column's own path is test/cli-v9.test.ts)
+    expect(offered.projects[0]).toMatchObject({ plan: { id: "free", name: "Free", source: null }, needs_plan: false, plan_chosen: true, plan_url: `https://genclass.dev/account/billing?project=${app.id}` });
     sql.db.prepare("UPDATE projects SET plan_chosen = '2026-11-12T00:00:00.000Z' WHERE id = ?").run(app.id);
     expect(((await (await call(selling, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any).projects[0].plan_chosen).toBe(true);
     // the app on a subscription of its own (version 4: it gives the account Pro): nothing left to offer
@@ -92,7 +100,9 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     sql.db.prepare("UPDATE projects SET plan = NULL, stripe_mode = NULL, subscription_status = 'canceled' WHERE id = ?").run(app.id);
     expect(((await (await call(selling, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any).offer).toMatchObject({ plan: { name: "Solo Dev" }, trial_days: null });
     sql.db.prepare("UPDATE projects SET plan = NULL, stripe_mode = NULL, subscription_id = NULL, subscription_status = NULL WHERE id = ?").run(app.id);
-    expect(offered.offer.features).toContain("Visitor analytics");
+    // Solo Dev's own lines since version 10: more apps and history (visitor analytics are Free's now)
+    expect(offered.offer.features).toContain("Up to 10 apps");
+    expect(offered.offer.features).not.toContain("Visitor analytics");
     expect(offered.offer.features).toContain("7 days free to start");
     expect(offered.offer.features.join(" ")).not.toContain("Everything in Free");
     // a test key sells only to the accounts on its list
@@ -106,7 +116,9 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     setPlan(sql, me.account.id, "free", { comp_until: FUTURE(), comp_plan: "team" });
     const team = (await (await call({ ...env, OPENAI_API_KEY: KEY }, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any;
     expect(team.plan).toEqual({ id: "team", name: "Solo Dev", source: "comp" });
-    expect(team.suggestions).toEqual({ per_day: 30, shown: null, used_today: 0, model: true });
+    // Solo Dev's runs a day: plans.json's, 60 since version 10
+    expect(team.suggestions).toEqual({ per_day: teamPlan.suggestions!.per_day, shown: null, used_today: 0, model: true });
+    expect(teamPlan.suggestions!.per_day).toBe(60);
     // an account with GenClass's grant is offered none, whatever the server sells: since version 5 a grant covers
     // every app of the account, the account's own or one copied onto an app (migration 0016)
     const offerNow = async () => ((await (await call({ ...selling, OPENAI_API_KEY: KEY }, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any);
@@ -125,10 +137,11 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     const me = await cliUser(env);
     const j = (await (await call(env, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any;
     expect(j.github).toEqual({ app: false, install_url: null, connect_url: null });
+    // plans.json version 10: every plan one tier up, each shown every item
     expect(PLANS.map((p) => [p.id, suggestionLimits(p)])).toEqual([
-      ["free", { per_day: 3, shown: 1 }],
-      ["team", { per_day: 30, shown: null }],
-      ["business", { per_day: 60, shown: null }],
+      ["free", { per_day: 30, shown: null }],
+      ["team", { per_day: 60, shown: null }],
+      ["business", { per_day: 100, shown: null }],
       ["enterprise", { per_day: 100, shown: null }],
     ]);
     // a plan that leaves the numbers out gets 3 runs a day and 3 items (Free's numbers before 2026-11-12)
@@ -227,7 +240,7 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     expect((await post(env, me.bearer, { ...DIGEST, checks: [check("big", 1, { title: "x".repeat(70_000) })] })).status).toBe(413);
   });
 
-  it("without a model the plan is the checks by weight; Free is shown the first one, a plan with more is shown all", async () => {
+  it("without a model the plan is the checks by weight; since plans.json version 10 Free is shown all of it (one item before: test/cli-v9.test.ts)", async () => {
     const { env, sql } = setup();
     const me = await cliUser(env);
     const model = fakeModel(answer([]));
@@ -238,28 +251,24 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
       source: "checks",
       plan: { id: "free", name: "Free" },
       total: 5,
-      items: [{ id: "text-without-js", why: null, step: null, prompt: null }],
-      locked: 4,
-      locked_ids: ["test-keys-live", "description", "canonical", "llms-txt"],
+      items: ["text-without-js", "test-keys-live", "description", "canonical", "llms-txt"].map((id) => ({ id, why: null, step: null, prompt: null })),
+      locked: 0,
+      locked_ids: [],
       ideas: [],
       designs: [],
       ideas_locked: 0,
       designs_locked: 0,
       cached_at: null,
-      // the plan page that starts Pro from the command, and what Pro is
-      upgrade_url: "https://genclass.dev/account/billing?plan=solo-dev&from=cli",
+      // nothing left out, so no plan page to start; the paid plan the command names is still said
+      upgrade_url: null,
       upgrade_plan: { name: "Solo Dev", price: "$25 / month", trial_days: 7 },
-      remaining_today: 3,
+      remaining_today: FREE.suggestions!.per_day,
       limited: false,
     });
     // no model was asked, no run was counted and nothing was kept
     expect(model.calls).toEqual([]);
     expect(sql.rows("SELECT * FROM suggest_usage")).toEqual([]);
     expect(sql.rows("SELECT * FROM suggest_results")).toEqual([]);
-    setPlan(sql, me.account.id, "free", { comp_until: FUTURE(), comp_plan: "team" });
-    const team = (await (await post(env, me.bearer, DIGEST)).json()) as any;
-    expect(team.items.map((i: any) => i.id)).toEqual(["text-without-js", "test-keys-live", "description", "canonical", "llms-txt"]);
-    expect([team.locked, team.locked_ids, team.upgrade_url, team.remaining_today, team.ideas_locked, team.designs_locked]).toEqual([0, [], null, 30, 0, 0]);
     // nothing failed and nothing to go on (no site, no about): an empty plan, and still no model
     expect(await (await post({ ...env, OPENAI_API_KEY: KEY }, me.bearer, { ...DIGEST, app: { name: "polar-parts" }, checks: [] }, model.fetch)).json()).toMatchObject({ source: "checks", total: 0, items: [], locked: 0 });
     expect(model.calls).toEqual([]);
@@ -289,7 +298,8 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     // what the model left out follows in weight order, with no text
     expect(j.items.slice(3)).toEqual([{ id: "canonical", why: null, step: null, prompt: null }, { id: "llms-txt", why: null, step: null, prompt: null }]);
     expect(JSON.stringify(j)).not.toMatch(/invented-finding|\u001b/);
-    expect([j.total, j.locked, j.remaining_today, j.limited]).toEqual([5, 0, 29, false]);
+    // one of Solo Dev's runs a day (plans.json's: 60 since version 10)
+    expect([j.total, j.locked, j.remaining_today, j.limited]).toEqual([5, 0, PLANS.find((p) => p.id === "team")!.suggestions!.per_day - 1, false]);
     // one request, to the model's API, with the key (trimmed) and the default model
     expect(model.calls).toHaveLength(1);
     const sent = model.calls[0]!;
@@ -330,111 +340,6 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     expect(JSON.parse(String(s.sql.rows("SELECT body FROM suggest_results")[0]!.body)).items[0].why).toBe("why canonical");
   });
 
-  it("a plan's runs for the day are counted; when they are used up the checks' own order is the answer, and the next day starts again", async () => {
-    const s = setup({ OPENAI_API_KEY: KEY });
-    const me = await cliUser(s.env);
-    const model = fakeModel(answer(DIGEST.checks.map((c) => ({ id: c.id }))));
-    // Free keeps one answer per app (the next test): each run here is for another app, by its site
-    const at = (n: number) => ({ ...DIGEST, app: { ...DIGEST.app, site: `https://shop${n}.example` } });
-    for (const [n, left] of [[1, 2], [2, 1], [3, 0]] as const) {
-      const j = (await (await post(s.env, me.bearer, at(n), model.fetch)).json()) as any;
-      expect([j.source, j.remaining_today, j.limited, j.items.length, j.locked, j.cached_at]).toEqual(["model", left, false, 1, 4, null]);
-    }
-    const over = (await (await post(s.env, me.bearer, at(4), model.fetch)).json()) as any;
-    expect([over.source, over.remaining_today, over.limited, over.upgrade_url, over.cached_at]).toEqual(["checks", 0, true, "https://genclass.dev/account/billing?plan=solo-dev&from=cli", null]);
-    expect(over.items.map((i: any) => i.id)).toEqual(["text-without-js"]);
-    expect(model.calls).toHaveLength(3);
-    expect(s.sql.rows("SELECT runs FROM suggest_usage")).toEqual([{ runs: 3 }]);
-    expect(((await (await call(s.env, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any).suggestions.used_today).toBe(3);
-    // an app that has its answer kept still gets it with no run left: the model's order, not the checks'
-    const again = (await (await post(s.env, me.bearer, at(1), model.fetch)).json()) as any;
-    expect([again.source, again.remaining_today, again.limited, again.items[0].id, again.cached_at]).toEqual(["model", 0, false, "canonical", now().toISOString()]);
-    expect(model.calls).toHaveLength(3);
-    // another account has its own
-    const eve = await cliUser(s.env, "eve@example.com");
-    expect(((await (await post(s.env, eve.bearer, DIGEST, model.fetch)).json()) as any).source).toBe("model");
-    // the next UTC day: a new app gets a run again; an app with a kept answer is shown it, with no run
-    advance(24 * 3600_000);
-    expect(((await (await post(s.env, me.bearer, at(5), model.fetch)).json()) as any).source).toBe("model");
-    expect(((await (await post(s.env, me.bearer, at(1), model.fetch)).json()) as any).remaining_today).toBe(2);
-    expect(model.calls).toHaveLength(5);
-    // the sweep drops usage rows older than three days; the kept answers stay (they go with the account)
-    advance(4 * 24 * 3600_000);
-    await suggestRetention(s.sql.api, now());
-    expect(s.sql.rows("SELECT * FROM suggest_usage")).toEqual([]);
-    expect(s.sql.rows("SELECT COUNT(*) AS n FROM suggest_results")).toEqual([{ n: 5 }]);
-    await post(s.env, eve.bearer, at(6), model.fetch);
-    expect(s.sql.rows("SELECT account_id FROM suggest_usage")).toEqual([{ account_id: eve.account.id }]);
-  });
-
-  it("Free is shown the answer it got first for an app again, with when it was made and no new model run; Pro sees all of it", async () => {
-    const s = setup({ OPENAI_API_KEY: KEY });
-    const me = await cliUser(s.env);
-    const ids = ["test-keys-live", "text-without-js", "description", "canonical", "llms-txt"];
-    const prompt = (site: string) => `Redesign the home page in the direction of ${site}: a wide grid, a large type scale, a calm palette, generous spacing and a short hero. `.repeat(2);
-    const body = (n: number) =>
-      JSON.stringify({
-        items: ids.map((id) => ({ id, why: `why ${id} ${n}`, step: `step ${id}`, prompt: `prompt ${id}` })),
-        ideas: [1, 2, 3].map((i) => ({ title: `Idea ${i} of run ${n}`, why: "w", step: "s", prompt: "p" })),
-        designs: ["https://linear.app", "https://stripe.com"].map((site) => ({ title: `Like ${site}`, inspired_by: site, why: "w", prompt: prompt(site) })),
-      });
-    const calls: string[] = [];
-    let run = 0;
-    const f = async (url: string, init?: RequestInit) => {
-      calls.push(url);
-      if (url === MODEL_URL) return new Response(JSON.stringify({ choices: [{ message: { content: body(++run) } }] }), { status: 200 });
-      // the design references: their sites answer
-      expect(init?.method).toBe("GET");
-      return new Response("<html></html>", { status: 200 });
-    };
-    const first = (await (await post(s.env, me.bearer, DIGEST, f)).json()) as any;
-    expect(first).toMatchObject({
-      source: "model",
-      total: 5,
-      items: [{ id: "test-keys-live", why: "why test-keys-live 1", step: "step test-keys-live", prompt: "prompt test-keys-live" }],
-      locked: 4,
-      locked_ids: ids.slice(1),
-      ideas: [],
-      designs: [],
-      ideas_locked: 3,
-      designs_locked: 2,
-      cached_at: null,
-      upgrade_url: "https://genclass.dev/account/billing?plan=solo-dev&from=cli",
-      upgrade_plan: { name: "Solo Dev", price: "$25 / month", trial_days: 7 },
-      remaining_today: 2,
-      limited: false,
-    });
-    // what Free does not see is counted, never sent
-    expect(JSON.stringify(first)).not.toMatch(/Idea \d|Redesign|linear\.app|stripe\.com|why text-without-js/);
-    // one model request, and each design's site checked once
-    expect(calls).toEqual([MODEL_URL, "https://linear.app", "https://stripe.com"]);
-    const made = now().toISOString();
-    // later, with other failed checks, and the same site written another way: the same answer, no new run
-    advance(3_600_000);
-    for (const site of ["https://polarparts.example", "https://PolarParts.example/"]) {
-      const again = (await (await post(s.env, me.bearer, { ...DIGEST, app: { ...DIGEST.app, site }, checks: DIGEST.checks.slice(0, 2) }, f)).json()) as any;
-      expect(again).toMatchObject({ source: "model", total: 5, items: [{ id: "test-keys-live", why: "why test-keys-live 1" }], locked: 4, ideas_locked: 3, designs_locked: 2, cached_at: made, remaining_today: 2 });
-    }
-    expect(calls).toHaveLength(3);
-    expect(s.sql.rows("SELECT runs FROM suggest_usage")).toEqual([{ runs: 1 }]);
-    // an app without a site is kept under its name; another app is another answer
-    const other = (await (await post(s.env, me.bearer, { ...DIGEST, app: { ...DIGEST.app, site: null, name: "Other app" } }, f)).json()) as any;
-    expect([other.cached_at, other.items[0].why]).toEqual([null, "why test-keys-live 2"]);
-    expect(s.sql.rows("SELECT COUNT(*) AS n FROM suggest_results WHERE account_id = ?", me.account.id)).toEqual([{ n: 2 }]);
-    // one app of the account on Pro: the whole answer, a new run each time, nothing counted or hidden
-    const app = await createApp(s.env, me.cookie, "Shop");
-    s.sql.db.prepare("UPDATE projects SET plan = 'team', stripe_mode = 'live', subscription_id = 'sub_p', subscription_status = 'active' WHERE id = ?").run(app.id);
-    const pro = (await (await post(s.env, me.bearer, DIGEST, f)).json()) as any;
-    expect(pro).toMatchObject({ source: "model", plan: { id: "team", name: "Solo Dev" }, total: 5, locked: 0, locked_ids: [], ideas_locked: 0, designs_locked: 0, cached_at: null, upgrade_url: null, remaining_today: 27 });
-    expect(pro.items.map((i: any) => i.id)).toEqual(ids);
-    expect(pro.items[0].why).toBe("why test-keys-live 3");
-    expect(pro.ideas).toEqual([1, 2, 3].map((i) => ({ title: `Idea ${i} of run 3`, why: "w", step: "s", prompt: "p" })));
-    expect(pro.designs).toEqual(["https://linear.app", "https://stripe.com"].map((site) => ({ title: `Like ${site}`, inspired_by: site, why: "w", prompt: prompt(site).trim() })));
-    // the kept answer is the newest
-    const kept = await lastAnswer(s.sql.api, me.account.id, await appKey(readDigest(DIGEST) as any));
-    expect(kept).toMatchObject({ created: now().toISOString(), source: "model", ideas: pro.ideas, designs: pro.designs });
-  });
-
   it("the model is asked with no failed checks when the app has a site or says what it is about; never with neither", async () => {
     const s = setup({ OPENAI_API_KEY: KEY });
     const me = await cliUser(s.env);
@@ -445,34 +350,14 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     const about = "Polar Parts sells spare parts for snow machines. " + "x".repeat(400);
     for (const app of [{ name: "with-about", about }, { name: "with-site", site: "https://withsite.example" }]) {
       const j = (await (await post(s.env, me.bearer, { app, checks: [], passed: 20 }, model.fetch)).json()) as any;
-      expect([j.source, j.total, j.items, j.locked, j.ideas, j.ideas_locked, j.upgrade_url], app.name).toEqual(["model", 0, [], 0, [], 1, "https://genclass.dev/account/billing?plan=solo-dev&from=cli"]);
+      // Free is shown the model's ideas since plans.json version 10 (every item; version 9's one item: test/cli-v9.test.ts)
+      expect([j.source, j.total, j.items, j.locked, j.ideas, j.ideas_locked, j.upgrade_url], app.name).toEqual(["model", 0, [], 0, [{ title: "Add a pricing page", why: "w", step: "s", prompt: "p" }], 0, null]);
     }
     expect(model.calls).toHaveLength(2);
     // what the site says it is about goes to the model cut to 300 characters
     const sent = JSON.parse(model.calls[0]!.body.messages[1].content);
     expect(sent.app.about).toBe(about.slice(0, 300));
     expect(sent.failed).toEqual([]);
-  });
-
-  it("on a database without the table of migration 0019 nothing is kept: the answer comes all the same, from the model each time", async () => {
-    const s = setup({ OPENAI_API_KEY: KEY });
-    const me = await cliUser(s.env);
-    s.sql.db.exec("DROP TABLE suggest_results");
-    const model = fakeModel(answer(DIGEST.checks.map((c) => ({ id: c.id }))));
-    for (const n of [1, 2]) {
-      const j = (await (await post(s.env, me.bearer, DIGEST, model.fetch)).json()) as any;
-      expect([j.source, j.cached_at, j.items.length, j.remaining_today], String(n)).toEqual(["model", null, 1, 3 - n]);
-    }
-    expect(model.calls).toHaveLength(2);
-    // and a kept answer that cannot be read is no answer: the model is asked again
-    const t = setup({ OPENAI_API_KEY: KEY });
-    const you = await cliUser(t.env);
-    t.sql.db.prepare("INSERT INTO suggest_results (account_id, app_key, created, body) VALUES (?, ?, ?, ?)").run(you.account.id, await appKey(readDigest(DIGEST) as any), now().toISOString(), "{not json");
-    expect(await lastAnswer(t.sql.api, you.account.id, await appKey(readDigest(DIGEST) as any))).toBeNull();
-    expect(((await (await post(t.env, you.bearer, DIGEST, model.fetch)).json()) as any).cached_at).toBeNull();
-    expect(model.calls).toHaveLength(3);
-    // keepAnswer on a database without the table changes nothing and throws nothing
-    await expect(keepAnswer(s.sql.api, me.account.id, "k", { source: "model", items: [], ideas: [], designs: [] }, now())).resolves.toBeUndefined();
   });
 
   it("deleting the account deletes its kept answers and its counts, and no one else's", async () => {
@@ -537,21 +422,20 @@ describe("genclass command: GET /api/cli/app (src/cli.ts)", () => {
     const j = (await r.json()) as any;
     expect([j.name, j.token, j.range]).toEqual(["Shop", app.token, "7d"]);
     expect(j.dashboard_url).toBe(`https://genclass.dev/account/apps/${app.id}`);
-    // Free sees every problem since plans.json version 9 (the owner, 2026-11-29): the lists, pages and latest events,
-    // as the browser's dashboard shows them
+    // Free sees every problem (plans.json version 9, the owner, 2026-11-29): the lists, pages and latest events, as the
+    // browser's dashboard shows them; since version 10 (2026-12-04) with how to fix them and the visitor analytics too,
+    // so nothing is left out (a plan without them: test/cli-v9.test.ts)
+    expect(FREE.entitlements).toMatchObject({ problems: true, prompts: true, analytics: true });
+    expect(j.plan).toEqual({ id: "free", name: "Free", source: null });
     expect(j.totals.detections).toBe(1);
     expect(j.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 1 }]);
     expect(j.recent.length).toBeGreaterThan(0);
-    expect(j.locked.problems).toBeUndefined();
-    // ...without how to fix them (the owner, 2026-11-30): the command is told which plan has the fix prompts
-    expect(j.locked.prompts).toMatchObject({ plan: "Solo Dev", trial_days: 7 });
+    expect(j.typeSeries.some((b: any) => b.counts.duplicate === 1)).toBe(true);
+    expect(j.locked).toBeUndefined();
     // nothing a page typed, and no session of the account
     expect(JSON.stringify(j)).not.toContain("SECRET PAGE TEXT");
     expect(JSON.stringify(j)).not.toContain(me.bearer);
-    // the Free plan has no visitor analytics: left out here as on the dashboard, with the plan that shows them
-    expect(j.locked.analytics).toEqual({ plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" });
-    expect(j.visits).toEqual({ sessions: 0, pages: 0, bounces: 0, entry: [], exit: [] });
-    // the app on Pro: the same request answers in full
+    // the app on Solo Dev: the same request answers in full
     sql.db.prepare("UPDATE projects SET plan = 'team', stripe_mode = 'live', subscription_id = 'sub_p', subscription_status = 'active' WHERE id = ?").run(app.id);
     const full = (await (await call(env, "GET", path, { bearer: me.bearer, origin: null })).json()) as any;
     expect(full.locked).toBeUndefined();

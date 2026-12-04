@@ -106,7 +106,7 @@ and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@g
 **Live Watch and recordings** (beta, from 0.3.0-beta.8; [LIVE-WATCH.md](LIVE-WATCH.md)). Off by default.
 `watch: true` with a `token` (or a custom `telemetry.endpoint`) records what the visitor's screen shows, as structure,
 not video, for the app's dashboard: Recordings plays a visit back, Live Watch streams every screen on the site while
-someone watches (a paid plan's). **It sends page text**: the page's elements, attributes, text and styles (with the text of each
+someone watches (every plan). **It sends page text**: the page's elements, attributes, text and styles (with the text of each
 linked stylesheet the page can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes (TELEMETRY.md "Live Watch and recordings"). Typed values are
 dots, a password, card or one-time-code field is never read, scripts and handlers are never recorded;
 `data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` change what text is

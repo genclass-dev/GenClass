@@ -3,6 +3,7 @@ import { authRetention } from "../src/auth.js";
 import { resetTokenCache } from "../src/dashboard.js";
 import { maskEmail, MOVE_MS, requestEmail } from "../src/move.js";
 import { resetOwnerCache } from "../src/paid.js";
+import { FREE } from "../src/plans.js";
 import type { EmailMessage } from "../src/report.js";
 import { advance, call, cliToken, createApp, now, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
 
@@ -182,10 +183,23 @@ describe("moving a project to another account (src/move.ts)", () => {
   it("the receiving account is told when its plan would lock the project, and the move still happens", async () => {
     const w = world();
     const { a, b, app } = await two(w);
+    // Free covers 3 apps since plans.json version 10 (test/move-v9.test.ts: version 9's one)
+    const free = FREE.limits.apps!;
+    expect(free).toBe(3);
+    for (let i = 1; i <= free; i++) await createApp(w.env, b.cookie, `Bea's own ${i}`);
+    await ask(w, a.cookie, app.id, b.account.id);
+    const code = codeOf(w.sent[0]!);
+    expect(await (await call(w.env, "GET", `/account/move/${code}`, { cookie: b.cookie })).text()).toContain("Your plan covers 3 projects, and you have that many already. Polar Parts would be locked");
+    expect((await call(w.env, "POST", "/api/account/moves/accept", { body: { code }, cookie: b.cookie })).status).toBe(200);
+  });
+
+  it("the receiving account below its plan's apps is not warned (version 10: Free covers 3)", async () => {
+    const w = world();
+    const { a, b, app } = await two(w);
     await createApp(w.env, b.cookie, "Bea's own");
     await ask(w, a.cookie, app.id, b.account.id);
     const code = codeOf(w.sent[0]!);
-    expect(await (await call(w.env, "GET", `/account/move/${code}`, { cookie: b.cookie })).text()).toContain("Your plan covers 1 project, and you have that many already. Polar Parts would be locked");
+    expect(await (await call(w.env, "GET", `/account/move/${code}`, { cookie: b.cookie })).text()).not.toContain("would be locked");
     expect((await call(w.env, "POST", "/api/account/moves/accept", { body: { code }, cookie: b.cookie })).status).toBe(200);
   });
 

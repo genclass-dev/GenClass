@@ -25,7 +25,7 @@
 import type { Env } from "./collector.js";
 import { appDigest } from "./ask.js";
 import { dayKey, PROJECT_COLUMNS, stats, stripAnalytics, stripProblems, type D1Like, type Project, type Range, type Stats } from "./dashboard.js";
-import { accountProjectsAccess, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasProblems, hasPrompts, pickRange, priceText, problemsLock, viewRanges, type Access } from "./plans.js";
+import { accountProjectsAccess, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasCli, hasProblems, hasPrompts, pickRange, priceText, problemsLock, viewRanges, type Access } from "./plans.js";
 import { agentPrompt, MCP_PKG } from "./pages.js";
 import { line, modelText, type Design } from "./suggest.js";
 import { limitProblems } from "./usage.js";
@@ -173,7 +173,10 @@ export interface AppReport {
   id: string;
   name: string;
   token: string;
-  /** The app's plan is a paid one (not Free): the summary's next steps, every suggestion and design, the design section. */
+  /**
+   * The app's plan has what Pro had: a paid plan, or Free since plans.json version 10 (entitlement `cli`); never a
+   * locked app. It gets the summary's next steps, every suggestion and design, the design section and its visitors.
+   */
   pro: boolean;
   /** The app's plan shows every problem (entitlement `problems`; Free too since plans.json version 9); left out (an older report): as `pro`. */
   problems?: boolean;
@@ -182,7 +185,7 @@ export interface AppReport {
   /** The app's plan by name ("Free", "Solo Dev"); left out (an older report): Free, or "Paid" for a paid one. */
   plan?: string;
   analytics: boolean;
-  /** Free past its apps: no dashboard until it has a plan. */
+  /** Past the apps its account's plan covers: no dashboard, and no problem in the email, until a plan covers it. */
   locked: boolean;
   /** The dashboard shows the recorded demo's estimate for this app (src/demo.ts), not measured numbers: no item comes from them. */
   demo: boolean;
@@ -331,7 +334,9 @@ export function appItems(app: AppReport, s: Stats, series24: Stats | null, origi
 
   // ----- setup first: an app that sends nothing has nothing else to say
   if (app.locked) {
-    add({ p: 1, rule: "setup:locked", title: "This app is past Free's apps, so its dashboard is off", detail: `Free covers ${FREE.limits.apps === null ? "a set number of" : plural(FREE.limits.apps, "app", "apps")} per account. GenClass still counts this one and shows it again once it has a plan.`, pages: [], prompt: null, link: { label: "See the plans", href: `${origin}/account/billing?project=${encodeURIComponent(app.id)}` }, section: "setup" });
+    add({ p: 1, rule: "setup:locked", title: "This app is past your plan's apps, so its dashboard is off", detail: `Your plan covers a set number of apps per account${FREE.limits.apps === null ? "" : ` (Free: ${plural(FREE.limits.apps, "app", "apps")})`}. GenClass still counts this one and shows it again once a plan covers it.`, pages: [], prompt: null, link: { label: "See the plans", href: `${origin}/account/billing?project=${encodeURIComponent(app.id)}` }, section: "setup" });
+    // its dashboard is off, so the email lists nothing else of it
+    return out;
   }
   if (!app.lastEvent) {
     add({
@@ -779,7 +784,7 @@ function visitorsOf(s: Stats): Visitors {
 /** One app's part of a report from its stats. Pure. */
 export function appReport(p: Project, access: Access, s: Stats, origin: string, every: Every): AppReport {
   const t = s.totals, b = s.breakdowns;
-  const pro = access.plan.id !== FREE.id;
+  const pro = !access.locked && (access.plan.id !== FREE.id || hasCli(access));
   const problems = hasProblems(access);
   const h = s.series;
   const last = every === "hourly" && h.length >= 2 ? h[h.length - 2]! : null;
@@ -792,7 +797,7 @@ export function appReport(p: Project, access: Access, s: Stats, origin: string, 
     prompts: hasPrompts(access),
     plan: access.plan.name,
     analytics: hasAnalytics(access),
-    locked: access.locked === "free_projects",
+    locked: !!access.locked,
     demo: !!s.demo,
     created: p.created,
     range: s.range,
@@ -813,8 +818,9 @@ export function appReport(p: Project, access: Access, s: Stats, origin: string, 
     kinds: (b.detect_diagnosis ?? []).filter((x) => x.count > 0).slice(0, 12).map((x) => ({ kind: x.key, name: kindName(x.key), count: x.count })),
     checks: (b.check_kind ?? []).filter((x) => x.count > 0).slice(0, 12).map((x) => ({ kind: x.key, name: checkName(x.key), count: x.count })),
     pages: (b.page_route ?? []).slice(0, 5).map((x) => ({ page: cleanPage(x.key), count: x.count })),
-    visitors: s.demo ? null : hasAnalytics(access) && pro ? visitorsOf(s) : freeVisitors(s),
-    visitorsLimited: !s.demo && !(hasAnalytics(access) && pro),
+    // a locked app's dashboard is off: none of its visitors either
+    visitors: s.demo || access.locked ? null : hasAnalytics(access) && pro ? visitorsOf(s) : freeVisitors(s),
+    visitorsLimited: !s.demo && !access.locked && !(hasAnalytics(access) && pro),
     limit: s.locked?.limit ? { limit: s.locked.limit.limit, held: s.locked.limit.held, from: s.locked.limit.from } : null,
     prs: [],
   };
@@ -875,7 +881,7 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
   }
   items.push(...(await accountEvents(db, a.id, from, origin)));
   if (!(await rowsOf(db, "SELECT 1 AS x FROM github_installations WHERE owner = ? LIMIT 1", a.id)).length && env.GITHUB_APP_ID) {
-    items.push({ p: 2, rule: "setup:github", appId: "", app: "Your GenClass account", title: "Connect GitHub so GenClass reviews your pull requests", detail: "The GitHub App reads your test runs' race files and comments on the pull request that adds a problem, before it ships. Free on public repositories.", pages: [], prompt: null, link: { label: "Add the GitHub App", href: `${origin}/github` }, section: "setup" });
+    items.push({ p: 2, rule: "setup:github", appId: "", app: "Your GenClass account", title: "Connect GitHub so GenClass reviews your pull requests", detail: `The GitHub App reads your test runs' race files and comments on the pull request that adds a problem, before it ships.${FREE.entitlements.github_private === true ? " Free on public and private repositories." : " Free on public repositories."}`, pages: [], prompt: null, link: { label: "Add the GitHub App", href: `${origin}/github` }, section: "setup" });
   }
   items = byPriority(items);
 

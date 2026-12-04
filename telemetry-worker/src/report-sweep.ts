@@ -114,7 +114,8 @@ export async function dueAlerts(env: Env, now: Date, skip: Set<string>): Promise
       if (!acc) continue;
       const s = await stats(db, p, "24h", now);
       const app = appReport(p, acc, s, origin, "daily");
-      // a Free app's alert names the rule, never its pages: the item's kind and pages are Pro's
+      // an app without what Pro had (app.pro: every plan since plans.json version 10 but a locked app) is alerted to the
+      // silent and spike rules only, never a problem's kind and pages
       const p0 = appItems(app, s, null, origin, now).filter((i) => i.p === 0 && (app.pro || i.rule === "silent" || i.rule === "spike"));
       if (!p0.length) continue;
       const sent = await rows<{ rule: string; sent: string }>(db, "SELECT rule, sent FROM report_alerts WHERE project_id = ?", p.id);

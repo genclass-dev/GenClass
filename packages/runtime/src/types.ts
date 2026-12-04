@@ -973,7 +973,7 @@ export interface InitOptions {
    * records what the visitor's screen shows, as structure, not video: a copy of the page (its elements, text, styles,
    * the text of each linked stylesheet it can read, once per recording, and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
    * tab is visible, and flags for rage clicks, errors and GenClass findings. The dashboard plays each recording
-   * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, a paid plan).
+   * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, every plan).
    * Never a script, an inline handler, the query string, a hidden input, a password, card or one-time-code field;
    * typed values are dots of the same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`;
    * e-mail addresses and runs of 9 or more digits in text are dots; `data-genclass-mask` turns an element's text into

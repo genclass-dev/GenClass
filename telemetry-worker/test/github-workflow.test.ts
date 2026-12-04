@@ -256,7 +256,7 @@ describe("github app: what a check with no race files to read says, with the lin
     const unreadable = renderCheck(model({ ci: { ...noEvidence(), state: "ready", inputs: junk }, summary: summaryOf(junk, DEFAULT_SETTINGS) }), give);
     expect(unreadable.title).toBe("No race file could be read");
     const noPlan = renderCheck(model(), { entitled: false, plansUrl: "https://genclass.dev/github#plans", workflowLink: LINK });
-    expect(noPlan.title).toBe("Private repositories need a plan");
+    expect(noPlan.title).toBe("Private repositories need a genclass.dev account");
     const others = [pending, flagged, unreadable, noPlan, renderStopped("superseded", { mention: "genclass-dev", held: false }), renderUnsettled({ ci: noEvidence(), headSha: SHA1, mention: "genclass-dev", settings: DEFAULT_SETTINGS })];
     for (const c of others) expect(`${c.title}\n${c.summary}\n${c.text}`, c.title).not.toMatch(SHOWS_LINK);
     // the summary comment is rendered from the model alone: it is never handed the link

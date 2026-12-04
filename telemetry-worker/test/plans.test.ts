@@ -5,7 +5,7 @@ import SEATS_JSON from "./fixtures/plans-v3-seats.json";
 import { featureRows, LIMIT_LINE } from "../src/billing-pages.js";
 import { resetTokenCache, sha256Hex } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { accessOf, accountProjectsAccess, PLANS_FILE, byAgreement, cleanSeats, firstPaidWith, minSeats, seatsToBuy, yearlyText, firstPlanWith, FREE, GRANT_PLAN, hasAsk, hasProblems, ownedPrice, PAID_PLANS, PLANS, planByLookupKey, planForPrice, priceText, problemsLock, RETIRED_PLAN_IDS, seatsOf, viewRanges, type Plan } from "../src/plans.js";
+import { accessOf, accountProjectsAccess, PLANS_FILE, byAgreement, cleanSeats, firstPaidWith, minSeats, seatsToBuy, yearlyText, firstPlanWith, FREE, GRANT_PLAN, hasAsk, hasCli, hasProblems, ownedPrice, PAID_PLANS, PLANS, planByLookupKey, planForPrice, priceText, problemsLock, RETIRED_PLAN_IDS, seatsOf, viewRanges, type Plan } from "../src/plans.js";
 import { isGenClassSubscription, resetStripeCache, retiredSubscription, subscriptionState } from "../src/stripe.js";
 import {
   call,
@@ -27,15 +27,17 @@ import {
   WEBHOOK_SECRET,
 } from "./account-helpers.js";
 
-// The real plans (billing/plans.json, version 8, 2026-11-29), with no fixture: Free, Pro (id team; named Team until
-// 2026-11-12), Business and Enterprise. Free finds and fixes the problems and shows their totals (one app, 7 days shown,
-// one suggestion); Pro and Business are sold on Stripe Checkout for the account (Pro flat, US$25 a month for one
-// developer and up to 3 apps, 7 days free once per account; Business per seat since version 8, US$79 a seat a month or
-// US$790 a seat a year, 5 to 200 seats, up to 10 apps, no trial), and
-// add the problem lists, genclass ask, every suggestion, visitor analytics, forwarding, export and 90 days (Business
-// 180; test/project-plans.test.ts); Enterprise is agreed by email and given by GenClass's own grant, with the classifier
-// a person trains. A Pro subscription bought per developer under version 5 keeps the seats it pays for; per-seat plans
-// are tested on test/fixtures/plans-v3-seats.json (team tests). The old trial (/account/trial, 2026-10) stays gone.
+// The real plans (billing/plans.json, version 10, 2026-12-04), with no fixture: Free, Solo Dev (id team; named Team until
+// 2026-11-12, Pro until 2026-11-29), Startup (id business; Business until 2026-11-29) and Enterprise. Version 10 moved
+// every plan up one tier: Free has what Solo Dev had in version 9 (3 apps, 90 days, every problem with its fix prompt,
+// no live-fix or problems cap, the genclass command, ask, visitor analytics, forwarding, export, 30 suggestions a
+// day); Solo Dev and Startup are sold on Stripe Checkout for the account (Solo Dev flat, US$25 a month for one developer
+// and up to 10 apps and 180 days, 7 days free once per account; Startup per seat since version 8, US$79 a seat a month
+// or US$790 a seat a year, 5 to 200 seats, any number of apps, a year, no trial, the classifier a person trains);
+// Enterprise is agreed by email and given by GenClass's own grant. A Pro subscription bought per developer under
+// version 5 keeps the seats it pays for; per-seat plans are tested on test/fixtures/plans-v3-seats.json (team tests).
+// The gates that kept version 9's Free to less (stripped stats, 403s, the plan page's trial, the live-fix cap) are
+// tested on test/fixtures/plans-v9.json (test/plans-v9.test.ts). The old trial (/account/trial, 2026-10) stays gone.
 // Selling one paid plan that is not per seat (Individual, until 2026-10-22) is tested on
 // test/fixtures/plans-individual.json (one-paid tests); the machinery that two paid plans or a locked dashboard reach
 // on test/fixtures/plans-two-paid.json (billing, locked, dashboard, auth, export and forward tests).
@@ -54,14 +56,15 @@ const text = async (r: Promise<Response> | Response) => (await r).text();
 const visible = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<!doctype html>/gi, "");
 
 describe("billing/plans.json: the one source of plans", () => {
-  it("has Free, Pro (id team), Business and Enterprise with the owner's prices, limits and entitlements (version 8, 2026-11-29: Pro flat, one developer and 3 apps; Business per seat, 5 to 200 seats, monthly or yearly, no trial)", () => {
+  it("has Free, Solo Dev (id team), Startup (id business) and Enterprise with the owner's prices, limits and entitlements (version 10, 2026-12-04: every plan one tier up; Solo Dev flat, one developer and 10 apps; Startup per seat, 5 to 200 seats, monthly or yearly, no trial)", () => {
     expect(PLANS.map((p) => p.id)).toEqual(["free", "team", "business", "enterprise"]);
-    // the first paid plan keeps its id (Stripe's lookup key, the rows in D1) and is called Pro since 2026-11-12
+    // the first paid plan keeps its id (Stripe's lookup key, the rows in D1) and is called Solo Dev since 2026-11-29
     expect(PLANS.map((p) => p.name)).toEqual(["Free", "Solo Dev", "Startup", "Enterprise"]);
     const [free, team, business, enterprise] = PLANS;
     expect(free!.price_usd_cents).toEqual({ monthly: 0, yearly: null });
-    // US$25 a month for Pro, flat for the account (version 7; Pro was US$50 a developer); Business US$79 a seat a month
-    // or US$790 a seat a year (version 8, the owner's "seat pricing that goes to 4 figures": 13 seats pass US$1,000)
+    // US$25 a month for Solo Dev, flat for the account (version 7; Pro was US$50 a developer); Startup US$79 a seat a
+    // month or US$790 a seat a year (version 8, the owner's "seat pricing that goes to 4 figures": 13 seats pass
+    // US$1,000); version 10 kept every price
     expect(team!.price_usd_cents).toEqual({ monthly: 2500, yearly: null });
     expect(business!.price_usd_cents).toEqual({ monthly: 7900, yearly: 79000 });
     expect(13 * business!.price_usd_cents.monthly!).toBeGreaterThanOrEqual(100000);
@@ -75,59 +78,60 @@ describe("billing/plans.json: the one source of plans", () => {
       { monthly: "genclass_business_monthly", yearly: "genclass_business_yearly" },
       { monthly: null, yearly: null },
     ]);
-    // Free: one person and one app (version 5); since version 9 its lists show up to 5,000 problems a month (the
-    // owner, 2026-11-30) and it fixes 50 live; genclass ask comes with a paid plan, and one suggestion is shown
-    expect(free!.limits).toEqual({ apps: 1, history_days: 7, seats: 1, live_fixes_per_month: 50, problems_per_month: 5000, recordings_per_month: 5 });
-    // Free gets the problem, never how to fix it: the fix advice and prompts are a paid plan's (the owner, 2026-11-30)
-    expect(free!.entitlements).toEqual({ dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: true, ask: false, prompts: false, live_watch: false });
-    // Live Watch (beta, 2026-11-29): recordings on every plan within its monthly limit, watching live on a paid one
-    expect(PLANS.map((p) => p.limits.recordings_per_month)).toEqual([5, 5000, 20000, null]);
-    expect(free!.suggestions).toEqual({ per_day: 3, shown: 1 });
-    expect(free!.summary).toMatch(/^One app\b/);
-    // the owner's words for Free's list (2026-11-13): one app, a limited dashboard, the open-source basics, first
-    expect(free!.features.slice(0, 2).map((x) => x.text)).toEqual(["One app", "Up to 5,000 problems a month, last 7 days"]);
-    expect(free!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Open-source runtime, every mode", "On-device model", "Coding-agent loop on your machine (@genclass/mcp)", "Self-host the collector"]));
-    // Business is sold per seat (version 8); every other plan is flat for the account; none per project
+    // Free since version 10 (the owner, 2026-12-04: "keep pro limits on everything for the Free as well"): version 9's
+    // Solo Dev, one person and up to 3 apps, 90 days, no live-fix or problems cap, 5,000 recordings a month
+    expect(free!.limits).toEqual({ apps: 3, history_days: 90, seats: 1, live_fixes_per_month: null, recordings_per_month: 5000 });
+    // every entitlement but the classifier: the problems with their fix prompts, the genclass command (cli), ask,
+    // visitor analytics, forwarding, export, private repositories and Live Watch
+    expect(free!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: false, github_private: true, problems: true, ask: true, prompts: true, live_watch: true, cli: true });
+    // Live Watch (beta, 2026-11-29): recordings on every plan within its monthly limit; Startup and Enterprise none
+    expect(PLANS.map((p) => p.limits.recordings_per_month)).toEqual([5000, 20000, null, null]);
+    // every suggestion shown on every plan (Free saw one until version 10)
+    expect(free!.suggestions).toEqual({ per_day: 30, shown: null });
+    expect(free!.summary).toBe("Everything for one developer and up to 3 apps.");
+    expect(free!.features.slice(0, 2).map((x) => x.text)).toEqual(["Up to 3 apps", "Every problem, with a prompt for your coding agent to fix it"]);
+    // the open-source basics stay on Free's list, with what Solo Dev had in version 9
+    expect(free!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Open-source runtime, every mode", "On-device model", "Coding-agent loop on your machine (@genclass/mcp)", "Self-host the collector", "The genclass command in your terminal", "Unlimited live fixes", "90 days of history"]));
+    // Startup is sold per seat (version 8); every other plan is flat for the account; none per project
     expect(PLANS.map((p) => p.per_seat)).toEqual([false, false, true, false]);
     expect(PLANS.map((p) => minSeats(p))).toEqual([1, 1, 5, 1]);
     expect(PLANS.map((p) => p.per_project === true)).toEqual([false, false, false, false]);
     expect(PLANS.map((p) => p.apps_per_unit)).toEqual([undefined, undefined, undefined, undefined]);
-    // Pro: one developer and up to 3 apps, with everything it had but the team; Business: 5 to 200 seats, 10 apps
-    expect(team!.summary).toBe("Everything for one developer and up to 3 apps.");
-    expect(team!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Up to 3 apps", "The genclass command in your terminal"]));
-    expect(business!.summary).toBe("For a team with apps in production.");
-    expect(business!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Up to 10 apps", "5 to 200 seats", "180 days of history"]));
-    expect(enterprise!.features.map((x) => x.text)).toContain("Any number of apps");
+    // Solo Dev: one developer and up to 10 apps (version 9's Startup limits); Startup: 5 to 200 seats, any number of apps
+    expect(team!.summary).toBe("Everything in Free, for one developer with up to 10 apps.");
+    expect(team!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Up to 10 apps", "180 days of history", "20,000 recordings a month"]));
+    expect(business!.summary).toBe("For a team: any number of apps, a year and your own classifier.");
+    expect(business!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Any number of apps", "5 to 200 seats", "1 year of history"]));
+    expect(enterprise!.features.map((x) => x.text)).toEqual(["Everything in Startup", "Self-hosting, invoices and a contract"]);
     // no plan speaks of a price per developer any more
     for (const p of PLANS) expect(p.features.map((x) => x.text).join("\n"), p.id).not.toMatch(/per developer/i);
-    expect(team!.limits).toEqual({ apps: 3, history_days: 90, seats: 1, live_fixes_per_month: null, recordings_per_month: 5000 });
-    expect(team!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: false, github_private: true, problems: true, ask: true, prompts: true, live_watch: true });
-    expect(team!.suggestions).toEqual({ per_day: 30, shown: null });
+    expect(team!.limits).toEqual({ apps: 10, history_days: 180, seats: 1, live_fixes_per_month: null, recordings_per_month: 20000 });
+    // Solo Dev has what Free has; the classifier stays Startup's and Enterprise's
+    expect(team!.entitlements).toEqual(free!.entitlements);
+    expect(team!.suggestions).toEqual({ per_day: 60, shown: null });
     expect(team!.features[0]).toEqual({ text: "Everything in Free", available: true });
-    expect(business!.limits).toEqual({ apps: 10, history_days: 180, seats: null, min_seats: 5, live_fixes_per_month: null, recordings_per_month: 20000 });
-    expect(business!.entitlements).toEqual(team!.entitlements);
-    expect(business!.suggestions).toEqual({ per_day: 60, shown: null });
+    expect(business!.limits).toEqual({ apps: null, history_days: 365, seats: null, min_seats: 5, live_fixes_per_month: null, recordings_per_month: null });
+    expect(business!.entitlements).toEqual(enterprise!.entitlements);
+    expect(business!.suggestions).toEqual({ per_day: 100, shown: null });
     expect(business!.features[0]).toEqual({ text: "Everything in Solo Dev", available: true });
-    // Pro starts with 7 days free (once per account: src/billing.ts trialFor); Business (since version 8), Free and
+    // Solo Dev starts with 7 days free (once per account: src/billing.ts trialFor); Startup (since version 8), Free and
     // Enterprise have none
     expect(PLANS.map((p) => p.trial_days)).toEqual([undefined, 7, undefined, undefined]);
     expect(team!.features.map((x) => x.text)).toContain("7 days free to start");
     expect(business!.features.map((x) => x.text).join("\n")).not.toMatch(/days free/);
     expect(enterprise!.limits).toEqual({ apps: null, history_days: 365, seats: null, live_fixes_per_month: null, recordings_per_month: null });
-    expect(enterprise!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: true, github_private: true, problems: true, ask: true, prompts: true, live_watch: true });
+    expect(enterprise!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: true, github_private: true, problems: true, ask: true, prompts: true, live_watch: true, cli: true });
+    expect(enterprise!.suggestions).toEqual({ per_day: 100, shown: null });
     expect(enterprise!.features[0]).toEqual({ text: "Everything in Startup", available: true });
-    // the classifier a person from GenClass trains is in Enterprise only, in the entitlements and in the feature lines
-    expect(PLANS.filter((p) => p.features.some((x) => /Your own classifier/.test(x.text))).map((p) => p.id)).toEqual(["enterprise"]);
+    // the classifier a person from GenClass trains is Startup's since version 10 (Enterprise has everything in Startup):
+    // in the entitlements, and in Startup's feature lines
+    expect(PLANS.filter((p) => p.entitlements.custom_model).map((p) => p.id)).toEqual(["business", "enterprise"]);
+    expect(PLANS.filter((p) => p.features.some((x) => /Your own classifier/.test(x.text))).map((p) => p.id)).toEqual(["business"]);
     // every feature line is available: nothing is listed as coming next
     for (const p of PLANS) expect(p.features.filter((x) => !x.available), p.id).toEqual([]);
-    // short lines (the owner, 2026-11-11: less text): a plan says each thing in a few words, and itself in one line
-    for (const p of PLANS) {
-      expect(p.summary.length, p.id).toBeLessThanOrEqual(70);
-      for (const x of p.features) expect(x.text.length, x.text).toBeLessThanOrEqual(60);
-    }
     expect(PLANS.map((p) => p.managed_payments)).toEqual([false, false, false, false]);
     expect(PLANS.map((p) => p.stripe_tax_code)).toEqual([null, "txcd_10103001", "txcd_10103001", null]);
-    // Pro and Business are sold on the site; Enterprise is agreed by email and is what GenClass's grant gives
+    // Solo Dev and Startup are sold on the site; Enterprise is agreed by email and is what GenClass's grant gives
     expect(PAID_PLANS.map((p) => p.id)).toEqual(["team", "business"]);
     expect(PLANS.filter(byAgreement).map((p) => p.id)).toEqual(["enterprise"]);
     expect(GRANT_PLAN.id).toBe("enterprise");
@@ -143,15 +147,22 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(planByLookupKey("genclass_business_yearly")?.id).toBe("business");
     // Individual (until 2026-10-22) and the plans before it name no plan any more
     for (const k of ["genclass_individual_monthly", "genclass_pro_monthly"]) expect(planByLookupKey(k), k).toBeNull();
-    expect(viewRanges(free!)).toEqual(["24h", "7d"]);
+    // Free and Solo Dev show every range up to 90 days (Solo Dev keeps 180 days); Startup and Enterprise the year too
+    expect(viewRanges(free!)).toEqual(["24h", "7d", "30d", "90d"]);
     expect(viewRanges(team!)).toEqual(["24h", "7d", "30d", "90d"]);
-    // Business keeps 180 days: every range up to 90 days, not the year
-    expect(viewRanges(business!)).toEqual(["24h", "7d", "30d", "90d"]);
+    expect(viewRanges(business!)).toEqual(["24h", "7d", "30d", "90d", "1y"]);
     expect(viewRanges(enterprise!)).toEqual(["24h", "7d", "30d", "90d", "1y"]);
-    expect((PLANS_JSON as any).version).toBe(9);
+    expect((PLANS_JSON as any).version).toBe(10);
     expect((PLANS_JSON as any).footer).toBe("Questions about a plan, Enterprise, your own classifier, self-hosting or invoices? Contact sales.");
     expect((PLANS_JSON as any).grant_plan).toBe("enterprise");
     expect(PLANS_JSON).not.toHaveProperty("trial_days");
+  });
+
+  it("short lines (the owner, 2026-11-11: less text): a plan says each thing in a few words, and itself in one line", () => {
+    for (const p of PLANS) {
+      expect(p.summary.length, p.id).toBeLessThanOrEqual(70);
+      for (const x of p.features) expect(x.text.length, x.text).toBeLessThanOrEqual(60);
+    }
   });
 
   it("feature text follows the voice rules: no em-dashes, no exclamation marks; Pro's trial is said as days free", () => {
@@ -162,9 +173,10 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(PLANS.filter((p) => p.features.some((x) => /days free/.test(x.text))).map((p) => p.id)).toEqual(["team"]);
   });
 
-  it("problems and ask: Free has the problems since version 9 but not ask; Pro, Business and Enterprise both; a plan file without the keys gives them", () => {
+  it("problems, ask and the genclass command: every plan has them since version 10, Free too; a plan file without problems or ask gives them, one without cli does not", () => {
     const of = (plan: Plan) => ({ plan, source: null, seats: null });
-    expect(PLANS.map((p) => [p.id, hasProblems(of(p)), hasAsk(of(p))])).toEqual([["free", true, false], ["team", true, true], ["business", true, true], ["enterprise", true, true]]);
+    // Free had the problems since version 9 and ask and the command since version 10 (entitlement cli, 2026-12-04)
+    expect(PLANS.map((p) => [p.id, hasProblems(of(p)), hasAsk(of(p)), hasCli(of(p))])).toEqual([["free", true, true, true], ["team", true, true, true], ["business", true, true, true], ["enterprise", true, true, true]]);
     // the plan an upgrade names: the first one on sale with it
     expect(firstPaidWith("problems")?.id).toBe("team");
     expect(firstPaidWith("ask")?.id).toBe("team");
@@ -173,10 +185,13 @@ describe("billing/plans.json: the one source of plans", () => {
     const v3 = (SEATS_JSON as any).plans as Plan[];
     expect(v3.every((p) => !("problems" in p.entitlements) && !("ask" in p.entitlements))).toBe(true);
     for (const p of v3) expect([p.id, hasProblems(of(p)), hasAsk(of(p))]).toEqual([p.id, true, true]);
+    // the command is a plan's only with cli: true (src/plans.ts hasCli); a file without the key keeps it paid (src/cli.ts cliVia)
+    for (const p of v3) expect([p.id, hasCli(of(p))]).toEqual([p.id, false]);
     // an explicit true is the same as no key; only false takes them away
     expect(hasProblems(of({ ...FREE, entitlements: { ...FREE.entitlements, problems: true } }))).toBe(true);
-    // analytics still names the first plan that has it (Pro), on sale or not
+    // an upgrade message names the first plan on sale with it, never Free (which has nearly every one since version 10)
     expect(firstPlanWith("analytics")?.name).toBe("Solo Dev");
+    expect(firstPlanWith("custom_model")?.name).toBe("Startup");
   });
 
   it("accessOf: a paid plan or GenClass's grant, whichever plans.json lists later; Free otherwise; and the seats each holds", () => {
@@ -263,57 +278,42 @@ describe("the dashboard is free: every app opens it, with an account or without"
     expect((await call(env, "GET", `/api/projects/${path.split("/").pop()}?range=30d`, { origin: null })).status).toBe(200);
   });
 
-  it("a new account on Free: 3 apps, their dashboards with every problem (version 9), 7 days shown; analytics, export and forwarding answer with the plans", async () => {
-    const { env } = setup(LIVE);
+  it("a new account on Free (version 10): its first 3 apps open their dashboards with everything in them, 90 days shown, visitor analytics, export and forwarding; a 4th app waits for a plan", async () => {
+    // forwarding settings are encrypted at rest (src/forward.ts): a 32-byte key, as test/forward.test.ts sets
+    const { env } = setup({ ...LIVE, INTEGRATIONS_KEY: Buffer.from(new Uint8Array(32).map((_, i) => i * 7 + 1)).toString("base64") });
     const { cookie } = await signedIn(env);
+    // Free covers 3 apps since version 10 (version 9's Solo Dev), the oldest first
+    expect(FREE.limits.apps).toBe(3);
     const apps = [];
     for (const n of ["a", "b", "c"]) apps.push(await createApp(env, cookie, n));
-    // a fourth app is created and waits for a plan of its own (plans per project, version 4: test/project-plans.test.ts)
+    // a fourth app is created and waits for a plan (test/project-plans.test.ts)
     const fourth = await call(env, "POST", "/api/account/projects", { body: { name: "d" }, cookie });
     expect(fourth.status).toBe(201);
-    // the app Free covers opens its dashboard at once, no plan chosen first (set up first, 2026-11-24); the ones past
-    // Free's one app open their plan page
-    const opened = await call(env, "GET", `/account/apps/${apps[0]!.id}`, { cookie });
-    expect(opened.status).toBe(200);
-    expect((await call(env, "GET", `/account/apps/${apps[1]!.id}`, { cookie })).headers.get("location")).toBe(`/account/billing?project=${apps[1]!.id}`);
-    const page = await opened.text();
+    const d = ((await fourth.json()) as any).project;
+    // the apps Free covers open their dashboard at once, no plan chosen first; the one past them opens its plan page
+    for (const app of apps) expect((await call(env, "GET", `/account/apps/${app.id}`, { cookie })).status, app.name).toBe(200);
+    expect((await call(env, "GET", `/account/apps/${d.id}`, { cookie })).headers.get("location")).toBe(`/account/billing?project=${d.id}`);
+    const page = await text(call(env, "GET", `/account/apps/${apps[0]!.id}`, { cookie }));
     expect(page).not.toContain("has no dashboard");
-    // the sections are there and say which plans have them; no forms
-    expect(page).toContain('<p class="intro">Included in Solo Dev, Startup and Enterprise. <a href="/account/billing">See plans</a></p>');
-    // the problem sections give way to one banner with the way to Pro, shown by the page script when the stats say so
-    expect(page).toContain('<div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop">');
-    expect(page).not.toContain('id="exf"');
-    expect(page).not.toContain("data-kind=");
-    // the Visitors view has its upgrade panel, shown by the page script when the stats say analytics are left out
-    expect(page).toContain('<div id="ixlock" class="hidden">');
     const st = await call(env, "GET", `/api/account/projects/${apps[0]!.id}/stats?range=1y`, { cookie });
     expect(st.status).toBe(200);
     const stats = (await st.json()) as any;
-    // a longer ask than Free's 7 days gets the longest it shows
-    expect(stats.range).toBe("7d");
-    // Free sees every problem since plans.json version 9 (the owner, 2026-11-29): visitor analytics are left out, and
-    // how to fix each problem (the owner, 2026-11-30: "they just get the problem") is Solo Dev's
-    expect(stats.locked).toEqual({
-      analytics: { plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" },
-      prompts: { plan: "Solo Dev", upgrade_url: `https://genclass.dev/account/billing?project=${apps[0]!.id}`, trial_days: 7, price: "$25 / month" },
-    });
-    const denied = async (r: Promise<Response>, what: string) => {
-      const res = await r;
-      expect(res.status, what).toBe(403);
-      const j = (await res.json()) as any;
-      expect(j.upgrade_url, what).toBe("https://genclass.dev/account/billing");
-      expect(j.error, what).toContain("part of the Solo Dev, Startup and Enterprise plans");
-    };
-    await denied(call(env, "GET", `/api/account/projects/${apps[0]!.id}/events`, { cookie }), "export");
-    await denied(call(env, "POST", "/api/account/export-keys", { body: {}, cookie }), "export key");
-    await denied(call(env, "PUT", `/api/account/projects/${apps[0]!.id}/integrations/slack`, { body: { url: "https://hooks.slack.com/services/T0/B0/x" }, cookie }), "forwarding");
-    // reading the forwarding settings says they are not in the plan
-    expect(await (await call(env, "GET", `/api/account/projects/${apps[0]!.id}/integrations`, { cookie })).json()).toEqual({ forwarding: false, integrations: [] });
+    // a longer ask than Free's 90 days gets the longest it shows
+    expect(stats.range).toBe("90d");
+    // nothing is left out: visitor analytics, every problem and how to fix it
+    expect(stats.locked).toBeUndefined();
+    // export, an export key and forwarding answer on Free
+    expect((await call(env, "GET", `/api/account/projects/${apps[0]!.id}/events`, { cookie })).status).toBe(200);
+    expect((await call(env, "POST", "/api/account/export-keys", { body: { label: "warehouse" }, cookie })).status).toBe(201);
+    expect((await call(env, "PUT", `/api/account/projects/${apps[0]!.id}/integrations/slack`, { body: { url: "https://hooks.slack.com/services/T0/B0/x" }, cookie })).status).toBe(200);
+    const forwarding = (await (await call(env, "GET", `/api/account/projects/${apps[0]!.id}/integrations`, { cookie })).json()) as any;
+    expect(forwarding.forwarding).toBe(true);
+    expect(forwarding.integrations.map((x: any) => x.kind)).toEqual(["slack"]);
     const account = await text(call(env, "GET", "/account", { cookie }));
     expect(account).not.toContain("has no dashboard");
   });
 
-  it("visitor analytics are counted on Free and left out of its stats; the same request answers in full on Team", async () => {
+  it("visitor analytics are counted and shown on Free since version 10, the same answer as on Solo Dev", async () => {
     const { env, sql } = setup(LIVE);
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "shop");
@@ -321,43 +321,33 @@ describe("the dashboard is free: every app opens it, with an account or without"
     expect((await sendBatch(env, app.token, [view, ...detection()])).status).toBe(202);
     const read = async () => (await (await call(env, "GET", `/api/account/projects/${app.id}/stats?range=7d`, { cookie })).json()) as any;
     const free = await read();
-    expect(free.locked.analytics.plan).toBe("Solo Dev");
-    expect(Object.keys(free.totals).filter((k) => k.startsWith("ix_"))).toEqual([]);
-    expect(Object.keys(free.breakdowns).filter((k) => k.startsWith("ix_"))).toEqual([]);
-    expect(free.visits).toEqual({ sessions: 0, pages: 0, bounces: 0, entry: [], exit: [] });
-    expect(free.series.every((r: any) => r.ix_views === 0 && r.ix_sessions === 0)).toBe(true);
-    // what GenClass found is shown in full on Free since plans.json version 9 (the owner, 2026-11-29)
+    expect(free.locked).toBeUndefined();
+    expect(free.totals.ix_views).toBe(1);
+    expect(free.visits.sessions).toBe(1);
+    expect(free.series.some((r: any) => r.ix_views === 1)).toBe(true);
     expect(free.totals.detections).toBe(1);
-    expect(free.locked.problems).toBeUndefined();
     expect(free.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 1 }]);
-    // the counters were written all the same
-    expect(sql.rows("SELECT COUNT(*) AS n FROM daily WHERE metric = 'ix_views'")[0]!.n).toBeGreaterThan(0);
+    expect(free.recent.length).toBeGreaterThan(0);
     setPlan(sql, account.id, "team", { stripe_mode: "live", seats: 1, subscription_id: "sub_t000000001", subscription_status: "active" });
     const team = await read();
     expect(team.locked).toBeUndefined();
-    expect(team.totals.ix_views).toBe(1);
-    expect(team.visits.sessions).toBe(1);
-    expect(team.totals.detections).toBe(1);
-    expect(team.breakdowns.detect_issue).toEqual([{ key: "duplicate\t/checkout", count: 1 }]);
-    expect(team.recent.length).toBeGreaterThan(0);
+    expect(team.totals).toEqual(free.totals);
+    expect(team.visits).toEqual(free.visits);
+    expect(team.breakdowns).toEqual(free.breakdowns);
   });
 
-  it("a private link shows what Free shows (7 days, every problem, no visitor analytics); a server with PLAN_GATES open shows everything", async () => {
-    for (const [over, range, locked] of [[{}, "7d", true], [{ PLAN_GATES: "open" }, "30d", false]] as const) {
+  it("a private link shows what Free shows since version 10 (the link's 30 days, every problem with its fix, visitor analytics), as a server with PLAN_GATES open does", async () => {
+    for (const [over, label] of [[{}, "free"], [{ PLAN_GATES: "open" }, "open"]] as const) {
       const { env } = setup(over);
       const j = (await (await call(env, "POST", "/api/projects", { body: { name: "shop-web" }, origin: null })).json()) as any;
       const secret = new URL(j.dashboardUrl).pathname.split("/").pop()!;
       await sendBatch(env, j.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("stale", "/search")]);
       const st = (await (await call(env, "GET", `/api/projects/${secret}?range=30d`, { origin: null })).json()) as any;
-      expect(st.range, range).toBe(range);
-      expect(!!st.locked?.analytics, range).toBe(locked);
-      expect(st.totals.detections, range).toBe(1);
-      // every problem on both since plans.json version 9; Free leaves out visitor analytics only
-      expect(st.locked?.problems, range).toBeUndefined();
-      // how to fix them is a paid plan's (the owner, 2026-11-30): Free's link says so, an open server has it
-      expect(!!st.locked?.prompts, range).toBe(locked);
-      expect(st.breakdowns.detect_issue, range).toEqual([{ key: "stale\t/search", count: 1 }]);
-      if (!locked) expect(st.locked).toBeUndefined();
+      // a private link's ranges go up to 30 days (src/collector.ts RANGES), all within Free's 90 since version 10
+      expect(st.range, label).toBe("30d");
+      expect(st.locked, label).toBeUndefined();
+      expect(st.totals.detections, label).toBe(1);
+      expect(st.breakdowns.detect_issue, label).toEqual([{ key: "stale\t/search", count: 1 }]);
     }
     // the sample dashboard is shown whole
     const { env } = setup();
@@ -392,7 +382,7 @@ describe("the old trial stays gone; Pro's 7 days free are offered on the plan pa
     });
   });
 
-  it("the public pages offer no trial and say the dashboard is free; no page links to the old trial; the plan page offers Pro's 7 days free only to an account that never had a subscription", async () => {
+  it("the public pages offer no trial and say the dashboard is free; no page links to the old trial; an app Free covers goes on with Free (version 10), and an app past Free's 3 is offered Solo Dev's 7 days free only by an account that never had a subscription", async () => {
     const { env, sql } = setup(LIVE);
     const pages: [string, string][] = [];
     for (const p of ["/start", "/signup", "/login"]) pages.push([p, await text(call(env, "GET", p, {}))]);
@@ -407,12 +397,24 @@ describe("the old trial stays gone; Pro's 7 days free are offered on the plan pa
     expect(pages[0]![1]).toContain("Free. No sign-up.");
     expect(pages[1]![1]).toContain('<p class="opt">Just trying it? <a href="/start">Create a dashboard without an account</a>.</p>');
     expect(pages[2]![1]).toContain('<p class="opt">Just trying it? <a href="/start">Create a dashboard without an account</a>.</p>');
-    // the app's plan page, for an account that has never had a subscription: the trial, and what follows it
-    const eligible = pages.find(([p]) => p.startsWith("/account/billing?project="))![1];
+    // the plan page of an app Free covers: Free's own card and Continue with Free first, nothing to skip, and Solo Dev
+    // under it with its trial, so upgrading (genclass upgrade, the Apps table) still has somewhere to go
+    const covered = pages.find(([p]) => p.startsWith("/account/billing?project="))![1];
+    expect(covered).toContain('<button class="btn" type="button" data-continue><span>Continue with Free</span></button>');
+    expect(covered).toContain('<p class="price">US$0, no card</p>');
+    expect(covered.indexOf("Continue with Free")).toBeLessThan(covered.indexOf('data-plan="team" data-pick'));
+    expect(covered).toContain('<button class="btn ghost" type="button" data-plan="team" data-pick><span>Start your 7-day free trial</span></button>');
+    expect(covered).not.toContain('id="free"');
+    expect(visible(covered)).not.toMatch(/—|!/);
+    // an app past the 3 Free covers waits on its plan page: the trial, and what follows it, for an account that has
+    // never had a subscription
+    for (const n of ["b", "c"]) await createApp(env, cookie, n);
+    const d = await createApp(env, cookie, "d");
+    const planPage = () => text(call(env, "GET", `/account/billing?project=${d.id}`, { cookie }));
+    const eligible = await planPage();
     expect(eligible).toContain('data-plan="team" data-pick><span>Start your 7-day free trial</span>');
     expect(eligible).toContain('<p class="trialnote">7 days free, then $25 / month. Cancel before the trial ends and you pay nothing.</p>');
     expect(visible(eligible)).not.toMatch(/—|!/);
-    const planPage = () => text(call(env, "GET", `/account/billing?project=${app.id}`, { cookie }));
     const noTrial = (html: string, why: string) => {
       expect(html, why).toContain('data-plan="team" data-pick><span>Start Solo Dev</span>');
       expect(html, why).not.toContain("free trial");
@@ -424,14 +426,13 @@ describe("the old trial stays gone; Pro's 7 days free are offered on the plan pa
     setPlan(sql, account.id, "free", { subscription_id: null, subscription_status: null });
     expect(await planPage()).toContain("Start your 7-day free trial");
     // one of its projects had a subscription (version 4)
-    const other = await createApp(env, cookie, "b");
-    sql.db.prepare("UPDATE projects SET subscription_id = 'sub_b000000001', subscription_status = 'canceled' WHERE id = ?").run(other.id);
+    sql.db.prepare("UPDATE projects SET subscription_id = 'sub_b000000001', subscription_status = 'canceled' WHERE id = ?").run(app.id);
     noTrial(await planPage(), "a project's subscription");
     // an app on GenClass's grant (which covers every app of the account since version 5) goes on with it: no trial
-    sql.db.prepare("UPDATE projects SET subscription_id = NULL, subscription_status = NULL WHERE id = ?").run(other.id);
-    sql.db.prepare("UPDATE projects SET comp_until = '9999-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
+    sql.db.prepare("UPDATE projects SET subscription_id = NULL, subscription_status = NULL WHERE id = ?").run(app.id);
+    sql.db.prepare("UPDATE projects SET comp_until = '9999-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(d.id);
     const granted = await planPage();
-    expect(granted).toContain("Your <b>Solo Dev</b> plan, set up by GenClass, covers <b>a</b>.");
+    expect(granted).toContain("Your <b>Solo Dev</b> plan, set up by GenClass, covers <b>d</b>.");
     expect(granted).toContain('<button class="btn" type="button" data-continue><span>Continue with Solo Dev</span></button>');
     expect(granted).not.toContain("free trial");
     expect(granted).not.toContain("data-pick");
@@ -513,7 +514,7 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     expect(year.has("subscription_data[trial_period_days]")).toBe(false);
   });
 
-  it("the account's subscription: the webhook writes the account; Pro covers the first 3 apps and one developer (more when bought per developer before version 7), Business 10 apps and the seats paid for", async () => {
+  it("the account's subscription: the webhook writes the account; Solo Dev covers the first 10 apps and one developer (more when bought per developer before version 7), Startup any number of apps and the seats paid for (version 10)", async () => {
     const t = setup(LIVE);
     const a = await signedIn(t.env);
     const s = fakeStripe();
@@ -534,25 +535,28 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     };
     const billing = async () => (await (await call(t.env, "GET", "/api/billing", { cookie: a.cookie })).json()) as any;
     expect(await apply(sub())).toEqual({ plan: "team", seats: null });
-    // Pro holds one developer
+    // Solo Dev holds one developer, and shows every range up to 90 days of its 180
     expect(await billing()).toMatchObject({ plan: "team", access: "paid", seats: 1 });
-    expect(((await (await call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=90d`, { cookie: a.cookie })).json()) as any).range).toBe("90d");
+    expect(((await (await call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=1y`, { cookie: a.cookie })).json()) as any).range).toBe("90d");
     // the 4 developers a version-5 subscription pays for stay in, renewal after renewal
     expect(await apply(sub("active", 4))).toEqual({ plan: "team", seats: 4 });
     expect(await billing()).toMatchObject({ plan: "team", access: "paid", seats: 4 });
-    // up to 3 apps, oldest first, however many seats; a 4th is past Pro's
-    for (const n of ["Blog", "Docs", "Extra"]) await createApp(t.env, a.cookie, n);
+    // up to 10 apps (version 10), oldest first, however many seats; the 11th is past Solo Dev's
+    const solo = PLANS.find((p) => p.id === "team")!.limits.apps!;
+    expect(solo).toBe(10);
+    for (let i = 1; i <= solo; i++) await createApp(t.env, a.cookie, `App ${i}`);
     const plans = async () => (await accountProjectsAccess(t.sql.api, a.account.id, t.env, new Date())).map((x) => [x.access.locked ?? x.access.plan.id, x.access.apps]);
-    expect(await plans()).toEqual([["team", 3], ["team", 3], ["team", 3], ["pro_apps", 3]]);
-    // Business: up to 10 apps, the seats paid for (per seat since version 8), monthly or yearly alike
+    expect(await plans()).toEqual([...Array(solo).fill(["team", solo]), ["pro_apps", solo]]);
+    // Startup: any number of apps (version 10), the seats paid for (per seat since version 8), monthly or yearly alike
     expect(subscriptionState(sub("active", 12, "genclass_business_monthly"))).toMatchObject({ plan: "business", priced: "business", seats: 12 });
     expect(subscriptionState(sub("active", 12, "genclass_business_yearly"))).toMatchObject({ plan: "business", priced: "business", seats: 12 });
     expect(await apply(sub("active", 12, "genclass_business_yearly"))).toEqual({ plan: "business", seats: 12 });
     expect(await billing()).toMatchObject({ plan: "business", access: "paid", seats: 12 });
     expect(await apply(sub("active", 5, "genclass_business_monthly"))).toEqual({ plan: "business", seats: 5 });
     expect(await billing()).toMatchObject({ plan: "business", access: "paid", seats: 5 });
-    expect(await plans()).toEqual([["business", 10], ["business", 10], ["business", 10], ["business", 10]]);
-    expect(((await (await call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=1y`, { cookie: a.cookie })).json()) as any).range).toBe("90d");
+    expect(await plans()).toEqual(Array(solo + 1).fill(["business", null]));
+    // and a year of history (version 10): the 1y range
+    expect(((await (await call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=1y`, { cookie: a.cookie })).json()) as any).range).toBe("1y");
     const after = await apply(sub("canceled", 1, "genclass_business_monthly"));
     expect(after!.plan).toBe("free");
     log.mockRestore();
@@ -570,9 +574,10 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       expect(page).toContain("$25<small> a month</small>");
       expect(page).toContain("$79<small> a seat a month</small>");
       // one table: the limits from plans.json as rows (Free is the account's plan, so its column is marked), then a row per feature
-      expect(page).toContain('<tr><th scope="row">Apps</th><td class="cur">1</td><td>3</td><td>10</td><td>Any number</td></tr>');
+      // version 10: Free 3 apps and 90 days, Solo Dev 10 and 180, Startup and Enterprise any number and a year
+      expect(page).toContain('<tr><th scope="row">Apps</th><td class="cur">3</td><td>10</td><td>Any number</td><td>Any number</td></tr>');
       expect(page).toContain('<tr><th scope="row">People</th><td class="cur">Just you</td><td>Just you</td><td>5 to 200 seats</td><td>Your whole team</td></tr>');
-      expect(page).toContain('<tr><th scope="row">History kept</th><td class="cur">7 days</td><td>90 days</td><td>180 days</td><td>1 year</td></tr>');
+      expect(page).toContain('<tr><th scope="row">History kept</th><td class="cur">90 days</td><td>180 days</td><td>1 year</td><td>1 year</td></tr>');
       expect(page.match(/<th scope="row">Your own classifier/g)).toHaveLength(1);
       // nothing is priced per developer; only Business asks how many seats (5 at least) and how it is billed
       expect(visible(page)).not.toMatch(/per developer|\/ developer|a developer/);
@@ -666,13 +671,13 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     }
   });
 
-  it("the billing page: what the account has used against its plan's limits, and every line of plans.json in the plans table", async () => {
+  it("the billing page: what the account has used against its plan's limits (version 10: Free's 3 apps, no live-fix limit, 30 suggestions a day), and every line of plans.json in the plans table", async () => {
     const t = setup(LIVE);
     const a = await signedIn(t.env);
-    // a new account with no app yet sees all four tiles: nothing fixed yet, against Free's 50 a month per app (100 before version 9)
+    // a new account with no app yet sees all four tiles: none of Free's 3 apps, nothing fixed yet and no limit on it
     const fresh = await text(call(t.env, "GET", "/account/billing", { cookie: a.cookie }));
-    expect(fresh).toContain('<p class="ut-v">0<span class="of"> / 1</span></p>');
-    expect(fresh).toContain('<p class="ut-v">0<span class="of"> / 50</span></p><progress class="ut-bar" max="50" value="0" aria-label="Live fixes this month: 0 of 50"></progress>');
+    expect(fresh).toContain('<p class="ut-v">0<span class="of"> / 3</span></p>');
+    expect(fresh).toContain('<p class="ut-v">0</p><span class="ut-track" aria-hidden="true"></span><p class="ut-s">No limit on Free</p>');
     expect(fresh.match(/<div class="ut">/g)).toHaveLength(4);
     const app = await createApp(t.env, a.cookie, "Shop");
     const day = now().toISOString().slice(0, 10);
@@ -683,12 +688,14 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     const page = await text(call(t.env, "GET", "/account/billing", { cookie: a.cookie }));
     expect(page).toContain('<section class="usage" id="usage" aria-label="What you have used">');
     expect(page).toContain('<p class="ut-v name">Free</p>');
-    expect(page).toContain('<p class="ut-v">1<span class="of"> / 1</span></p><progress class="ut-bar" max="1" value="1" aria-label="Apps: 1 of 1"></progress><p class="ut-s">Solo Dev: up to 3</p>');
-    expect(page).toContain('<p class="ut-v">37<span class="of"> / 50</span></p><progress class="ut-bar" max="50" value="37" aria-label="Live fixes this month: 37 of 50"></progress><p class="ut-s">Resets Nov 1</p>');
-    expect(page).toContain('<p class="ut-v">1<span class="of"> / 3</span></p><progress class="ut-bar" max="3" value="1" aria-label="Suggestions today: 1 of 3"></progress><p class="ut-s">Resets at midnight UTC</p>');
-    // at the limit: observe only until the month ends, and the page says problems are still reported
+    expect(page).toContain('<p class="ut-v">1<span class="of"> / 3</span></p><progress class="ut-bar" max="3" value="1" aria-label="Apps: 1 of 3"></progress><p class="ut-s">2 more on Free</p>');
+    expect(page).toContain('<p class="ut-v">37</p><span class="ut-track" aria-hidden="true"></span><p class="ut-s">No limit on Free</p>');
+    expect(page).toContain('<p class="ut-v">1<span class="of"> / 30</span></p><progress class="ut-bar" max="30" value="1" aria-label="Suggestions today: 1 of 30"></progress><p class="ut-s">Resets at midnight UTC</p>');
+    // past the 50 version 9's Free fixed live (test/plans-v9.test.ts): no limit, never observe only
     t.sql.db.prepare("UPDATE daily SET count = 93 WHERE token = ? AND metric = 'intervention'").run(app.token);
-    expect(await text(call(t.env, "GET", "/account/billing", { cookie: a.cookie }))).toContain("Observe only until Nov 1: problems are still reported");
+    const many = await text(call(t.env, "GET", "/account/billing", { cookie: a.cookie }));
+    expect(many).toContain('<p class="ut-v">100</p><span class="ut-track" aria-hidden="true"></span><p class="ut-s">No limit on Free</p>');
+    expect(many).not.toContain("Observe only");
     // every line of every plan is a row of the table, or one the limit rows already say (apps, history, people, ...)
     for (const p of PLANS) for (const f of p.features) expect(LIMIT_LINE.test(f.text) || featureRows().includes(f.text), f.text).toBe(true);
     for (const r of featureRows()) expect(page).toContain(`<th scope="row">${r}</th>`);

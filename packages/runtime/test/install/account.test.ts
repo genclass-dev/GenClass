@@ -475,9 +475,10 @@ describe("whoami and logout", () => {
   });
 });
 
-describe("dashboard: this app's link in the terminal, and what Free and Pro show (2026-11-12: Free the totals)", () => {
-  // the notice says what Free shows and what comes with Pro; it never says something "needs Pro" or offers a trial for analytics
-  const PAYWALL = /needs\s+Pro|trial for analytics/i;
+describe("dashboard: this app's link in the terminal, and what it shows (plans.json version 10, 2026-12-04: no plan named, the plans page)", () => {
+  // the notice says what the dashboard shows and where each plan's is; it never names a plan, says something "needs
+  // Pro" or offers a trial for analytics
+  const PAYWALL = /needs\s+Pro\b|trial for analytics|with Pro\b|Solo Dev|Free shows/i;
   const KEYED = { "src/genclass.config.ts": `// genclass:init\nwindow.GENCLASS_CONFIG = { token: "${SHOP.token}" };\n` };
 
   it("an app init made without an account: prints its private link from .genclass.local, says it is free, contacts nothing", () => {
@@ -485,8 +486,8 @@ describe("dashboard: this app's link in the terminal, and what Free and Pro show
     const r = run(["dashboard", "--cwd", dir]);
     expect(r.code, r.out).toBe(0);
     expect(r.out).toMatch(new RegExp(`Your dashboard\\s+${ANON_LINK}`));
-    expect(r.out).toContain("Free shows this app's totals");
-    expect(r.out.replace(/\s+/g, " ")).toContain("come with Pro (7 days free): https://genclass.dev/pricing");
+    expect(r.out.replace(/\s+/g, " ")).toContain("The dashboard: every problem, the pages it happens on, a fix prompt for each and visitor analytics.");
+    expect(r.out.replace(/\s+/g, " ")).toContain("What each plan shows: https://genclass.dev/pricing");
     expect(r.out).toContain("Keep this link private");
     expect(r.out).not.toMatch(PAYWALL);
     expect(r.calls).toEqual([]);
@@ -533,7 +534,9 @@ describe("dashboard: this app's link in the terminal, and what Free and Pro show
     expect(r.out).toContain(`${CMD} dashboard`);
     expect(r.out).not.toMatch(PAYWALL);
     const who = run(["whoami"], { config: signedIn(), env: { GENCLASS_TEST_PROJECTS: JSON.stringify([SHOP]) } });
-    expect(who.out).toContain("free");
+    expect(who.out).toContain(`${CMD} dashboard`);
+    // no plan claim under the apps (plans.json version 10): "One app's totals are free; the rest comes with Pro" is gone
+    expect(who.out).not.toMatch(/totals are free|comes with Pro/);
     expect(who.out).not.toMatch(PAYWALL);
     const top = run(["--help"]);
     expect(top.out).toContain("genclass-runtime dashboard");

@@ -59,9 +59,10 @@ export async function fetchOverview(creds, opts = {}) {
 }
 
 /**
- * Whether this command works for the account (it is Pro's since 2026-11-13: Pro, its trial, GenClass's grant or a
- * place in a paying team) and, without it, where Pro starts: the plan's name, its price, the trial the account has
- * left, and the page that opens the checkout (on the server's own host; its billing page when it sent another).
+ * Whether this command works for the account (every plan's since genclass.dev's plans.json version 10, Free too; it
+ * was Pro's from 2026-11-13) and, on a server that still sells it, where that plan starts: its name, its price, the
+ * trial the account has left, and the page that opens the checkout (on the server's own host; its billing page when
+ * it sent another). It says nothing about whether the account pays: state.mjs accountPaid reads the plan.
  * Null when the server does not say (an older or self-hosted one): nothing is locked then.
  * `via` (a newer server): why the account has it, "plan" (its own), "team" (a paying team's) or "open" (nothing is
  * sold here); null when the server does not say.

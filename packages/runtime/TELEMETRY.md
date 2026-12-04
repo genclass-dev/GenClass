@@ -514,7 +514,8 @@ spider, Lighthouse, PageSpeed) and browsers driven by automation (`navigator.web
 Recordings, at once; deleting the app or its account deletes all of them. Recordings are kept 30 days, shown only on the
 app's own dashboard (and, as text, to its owner's own terminal and coding agent: the `genclass` command and
 `@genclass/mcp` read what the dashboard shows), never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
-of recordings a month per app (Free 5); past it nothing is recorded until the month ends. **Consent:** GenClass records
+of recordings a month per app (Free 5,000; [pricing](https://genclass.dev/pricing)); past it nothing is recorded until
+the month ends. **Consent:** GenClass records
 no visit from the EU, the EEA, the UK, Switzerland or Quebec: its collector refuses them, from where each request comes
 from, and keeps nothing of them. Anywhere else an app asks first, leave `watch` off and call `runtime.watch.start()`
 once the visitor agrees; `runtime.watch.stop()` stops and forgets the tab's recording. `runtime.watch` reports `{ enabled, reason?, recording }`.
@@ -605,10 +606,10 @@ section 4.5.
   trigger, page route, versions, time; never page text) to the services the owner chose. Not sold, not used for
   advertising.
 - **Retention:** 90 days. An R2 lifecycle rule (`expire-90d`, prefix `events/`) deletes every stored batch 90 days after it
-  was written. For an app on a plan with a year of history (Enterprise, given by GenClass's own grant), a copy of each
-  batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and its
-  dashboard data for 1 year; both are deleted when the grant ends (30 days after the paid period ends, for a paid
-  plan), and at once when the app or its account is deleted. The maintainers may change this later; changes are
+  was written. For an app on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise), a copy of
+  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and
+  its dashboard data for up to 1 year; both are deleted 30 days after a paid period ends (when a grant ends, for
+  Enterprise), and at once when the app or its account is deleted. The maintainers may change this later; changes are
   recorded in the [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md).
 - **Your own endpoint (private mode):** `telemetry: { endpoint: "https://…" }` sends the same batches to a
   collector you run instead, so nothing reaches GenClass: the worker in `telemetry-worker/` deploys to any Cloudflare

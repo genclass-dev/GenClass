@@ -1,11 +1,13 @@
 // Live Watch and recordings, the collector side (src/watch.ts, docs/runtime/LIVE-WATCH.md sections 4 to 6): chunks to
-// R2, one row per recording within the plan's monthly limit (Free 5), live forwarding only on a plan with Live Watch
-// and only while someone watches, the dashboard's reads, retention, the room, the player's frame.
+// R2, one row per recording within the plan's monthly limit (Free 5,000 since plans.json version 10), live forwarding
+// only on a plan with Live Watch (every plan since version 10) and only while someone watches, the dashboard's reads,
+// retention, the room, the player's frame. A plan with 5 and without Live Watch: test/watch-v9.test.ts.
 import { gunzipSync, gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
+import { FREE, planById } from "../src/plans.js";
 import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
@@ -99,20 +101,27 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     expect(JSON.stringify(row)).not.toMatch(/Mozilla|127\.0\.0\.1|Quebec|H2X|45\.5|73\.6|577|YUL/);
   });
 
-  it("Free keeps 5 recordings a month: the 6th is refused and not stored; the next month starts again", async () => {
-    const { env: e, r2: b } = env();
+  // plans.json version 10 (2026-12-04): Free keeps 5,000 recordings a month and has Live Watch; the limit and the
+  // gate on a plan with 5 and without Live Watch run on version 9's plans in test/watch-v9.test.ts
+  it("Free keeps its plan's recordings a month (5,000 since plans.json version 10): past them a new one is refused and not stored; the next month starts again", async () => {
+    const { env: e, sql, r2: b } = env();
     const p = await createProject(e.DB!, "Shop", now());
-    for (let i = 1; i <= 5; i++) expect((await chunk(e, p.token, { rec: REC(i) })).body).toMatchObject({ rec: true });
+    const limit = FREE.limits.recordings_per_month!;
+    expect(limit).toBe(5000);
+    for (let i = 1; i <= 6; i++) expect((await chunk(e, p.token, { rec: REC(i) })).body).toMatchObject({ rec: true });
+    // the month's other recordings, up to the limit
+    const ins = sql.db.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at) VALUES (?, ?, '2026-10', ?, ?)");
+    for (let i = 7; i <= limit; i++) ins.run(p.token, REC(i), now().toISOString(), now().toISOString());
     // a second chunk of a recording already kept is fine
     expect((await chunk(e, p.token, { rec: REC(3), s: 1 })).body).toMatchObject({ rec: true });
-    expect(await chunk(e, p.token, { rec: REC(6) })).toEqual({ status: 200, body: { ok: true, rec: false, reason: "limit" } });
-    expect(b.objects.has(chunkKey(p.token, REC(6), 0))).toBe(false);
+    expect(await chunk(e, p.token, { rec: REC(limit + 1) })).toEqual({ status: 200, body: { ok: true, rec: false, reason: "limit" } });
+    expect(b.objects.has(chunkKey(p.token, REC(limit + 1), 0))).toBe(false);
     resetWatchCaches();
     expect(await ok(e, p.token)).toEqual({ rec: false, live: false });
     setNow(new Date("2026-11-01T00:00:05Z"));
     resetWatchCaches();
     expect(await ok(e, p.token)).toEqual({ rec: true, live: false });
-    expect((await chunk(e, p.token, { rec: REC(7) })).body).toMatchObject({ rec: true });
+    expect((await chunk(e, p.token, { rec: REC(limit + 2) })).body).toMatchObject({ rec: true });
   });
 
   it("the row follows the runtime's summary every few chunks; a chunk of an unknown recording at that point is refused", async () => {
@@ -147,12 +156,12 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     expect(pre.headers.get("access-control-allow-origin")).toBe("*");
   });
 
-  it("forwards chunks live only on a plan with Live Watch and only while someone watches", async () => {
+  it("forwards chunks live on every plan since plans.json version 10, Free too, and only while someone watches", async () => {
     const idle = rooms(0);
     const { env: e, sql } = env({ WATCH: idle.ns });
     const free = await createProject(e.DB!, "Free shop", now());
     expect((await chunk(e, free.token)).body.live).toBe(false);
-    expect(idle.asked).toEqual([]);
+    expect(idle.pushed).toEqual([]);
     const { app } = await proApp(e, sql);
     expect((await chunk(e, app.token)).body.live).toBe(false);
     expect(idle.pushed).toEqual([]);
@@ -167,6 +176,10 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     expect(watching.pushed[0]).toMatchObject({ token: app.token, body: { t: "chunk", r: REC(1), s: 1, dev: "mobile", country: "CA", city: "Toronto", u: "/products/:id" } });
     expect(JSON.stringify(watching.pushed[0]!.body)).not.toContain("M5V");
     expect(watching.pushed[0]!.body.ev[1]).toEqual(["P", 10, 5, 5]);
+    // the Free app too, while someone watches it
+    expect(await ok(e, free.token)).toEqual({ rec: true, live: true });
+    expect((await chunk(e, free.token, { s: 1 })).body).toEqual({ ok: true, rec: true, live: true });
+    expect(watching.pushed.map((x) => x.token)).toEqual([app.token, free.token]);
   });
 });
 
@@ -197,7 +210,7 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     const { cookie, app } = await proApp(e, sql);
     for (let s = 0; s < 45; s++) await chunk(e, app.token, { s, events: [["P", s * 10, s, s]] });
     const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
-    expect(list.plan).toMatchObject({ id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1 });
+    expect(list.plan).toMatchObject({ id: "team", name: "Solo Dev", live_watch: true, limit: planById("team").limits.recordings_per_month, used: 1 });
     expect(list.upgrade).toBeNull();
     expect(list.recordings).toHaveLength(1);
     expect(list.recordings[0]).toMatchObject({ rec: REC(1), device: "mobile", entry: "/products/:id" });
@@ -218,18 +231,19 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     expect((await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie: other.cookie })).status).toBe(404);
   });
 
-  it("Free: its recordings and how many are left; Live Watch answers 402 with the trial", async () => {
-    const { env: e } = env({ WATCH: rooms(1).ns });
+  it("Free: its recordings, how many are left, and Live Watch (plans.json version 10)", async () => {
+    const watching = rooms(1);
+    const { env: e } = env({ WATCH: watching.ns });
     const { cookie } = await signedIn(e);
     const app = await createApp(e, cookie);
     await chunk(e, app.token);
     const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
-    expect(list.plan).toMatchObject({ id: "free", live_watch: false, limit: 5, used: 1 });
-    expect(list.upgrade).toMatchObject({ plan: "Solo Dev", trial_days: 7, limit: 5000 });
-    expect(list.live).toBeNull();
+    expect(list.plan).toMatchObject({ id: "free", live_watch: true, limit: FREE.limits.recordings_per_month, used: 1 });
+    expect(list.upgrade).toBeNull();
+    expect(list.live).toEqual([REC(1)]);
     const sock = await call(e, "GET", `/api/account/projects/${app.id}/watch/live`, { cookie, headers: { upgrade: "websocket" } });
-    expect(sock.status).toBe(402);
-    expect(await sock.json()).toMatchObject({ trial_days: 7 });
+    expect(await sock.text()).toBe("connected");
+    expect(watching.asked).toContain(`${app.token} /connect`);
   });
 
   it("a private link reads its app's recordings (Free's rule); the sample link says to show the sample", async () => {
@@ -238,7 +252,7 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     await chunk(e, p.token);
     const list = (await (await call(e, "GET", `/api/projects/${p.secret}/watch`)).json()) as any;
     expect(list.recordings).toHaveLength(1);
-    expect(list.plan).toMatchObject({ id: "free", limit: 5 });
+    expect(list.plan).toMatchObject({ id: "free", limit: FREE.limits.recordings_per_month });
     const one = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/${REC(1)}`)).json()) as any;
     expect(one.chunks).toHaveLength(1);
     expect((await call(e, "GET", `/api/projects/${p.secret}/watch/${REC(2)}`)).status).toBe(404);

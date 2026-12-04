@@ -4,13 +4,14 @@ Cloudflare Worker that receives the default-on diagnostics batches from `@gencla
 [`packages/runtime/TELEMETRY.md`](../packages/runtime/TELEMETRY.md)) and stores them in R2, that gives every web app
 a token and a private dashboard on genclass.dev, and that holds the optional accounts (Google, an email and a
 password, or GitHub, with passkeys as extra security) which keep several apps in one place and let `npx @genclass/runtime@beta login` connect an app
-([Accounts](#accounts)). There are four plans (`billing/plans.json` version 7, since 2026-11-24), each flat for the account: Free, one app
-with its totals, on the website; Pro (plan id `team`), US$25 a month for one developer and up to 3 apps, with the
-genclass command, every problem, visitor analytics, forwarding, export, 90 days of history and private repositories
-for the GitHub App; Business (id `business`), US$79 a seat a month or US$790 a seat a year, 5 to 200 seats ([Teams](#teams)),
-up to 10 apps and 180 days, with no trial since version 8; Pro starts with 7 days free at the first Checkout (3 until 2026-11-24); and Enterprise, by agreement, with more
-apps and your own classifier, which GenClass trains ([Paid plans](#paid-plans)). What was bought before 13 November
-2026 keeps covering what it covered (migration 0021).
+([Accounts](#accounts)). There are four plans (`billing/plans.json` version 10, since 2026-12-04, when every plan
+moved up one tier): Free, US$0 for one developer and up to 3 apps, with every problem and its fix prompt, the genclass
+command, `genclass ask`, visitor analytics, forwarding, export, Live Watch, private repositories for the GitHub App and
+90 days of history; Solo Dev (plan id `team`), US$25 a month for one developer, up to 10 apps and 180 days, with 7
+days free at the first Checkout; Startup (id `business`), US$79 a seat a month or US$790 a seat a year, 5 to 200 seats
+([Teams](#teams)), any number of apps, a year of history and your own classifier, which GenClass trains, with no
+trial; and Enterprise, Startup on agreed terms (a contract, invoices, self-hosting) ([Paid plans](#paid-plans)). What
+was bought before 13 November 2026 keeps covering what it covered (migration 0021).
 
 - **Deployed:** worker `genclass-telemetry`, account `144bd5f5270b51dbe7faf46227a154f0`.
   - `https://genclass-telemetry.mehar-144.workers.dev` (workers.dev). Runtime `0.2.1` and earlier send to this URL +
@@ -601,6 +602,39 @@ npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "
 
 ## Paid plans
 
+**Version 10 (2026-12-04, the owner: "keep pro limits on everything for the Free as well, and get loads of users",
+then "Make the Solo Dev limits to be the startup limits, and make the startup be the enterprise"): the plans in
+force.** Every plan moved up one tier; prices, seats and trials did not change, and existing subscriptions keep their
+price and get their plan's new limits. The version paragraphs after this one are history where they differ.
+
+| | Free | Solo Dev (`team`) | Startup (`business`) | Enterprise (a grant) |
+|---|---|---|---|---|
+| price | US$0 | US$25 a month, one developer, 7 days free at the first Checkout | US$79 a seat a month or US$790 a year, 5 to 200 seats, no trial | by agreement, no Checkout |
+| apps per account (`limits.apps`) | 3 | 10 | any number (the 200-app abuse cap stays) | any number |
+| history shown (`limits.history_days`) | 90 days | 180 days | a year | a year |
+| recordings a month per app | 5,000 | 20,000 | no limit | no limit |
+| model runs a day (`suggestions.per_day`), every item shown | 30 | 60 | 100 | 100 |
+| live fixes, problems listed | no limit | no limit | no limit | no limit |
+| entitlements | all but `custom_model` | all but `custom_model` | all | all |
+
+- **The genclass command on every plan** (entitlement `cli`): `src/cli.ts` cliVia gives a CLI session the command
+  when its plan has `cli`, so Free no longer gets 402 `needs_pro`. A plan file without the key leaves it off, and the
+  version 5 gate below applies. `GET /api/billing/pro` answers by the same rule (`src/billing.ts` proVia), so the page
+  check's whole report comes with any signed-in genclass.dev account.
+- **Apps past their plan's apps stay locked.** The oldest are covered first (`src/plans.ts` coverage, accessIn); a
+  later app is locked (`free_projects` past Free's 3, `pro_apps` past a paid plan's) until a plan covers it: no
+  dashboard, and its plan page names the plan that covers it. It is still collected and counted. An app the plan
+  covers has nothing to choose: neither the website nor the command stops on its plan page.
+- **Apps with no account** (private links from `/start` or the CLI's `init`) are on Free (`NO_ACCESS`).
+- **Private repositories on Free.** Every plan has `github_private`: the owner's decision of 2026-12-04 is the OK
+  AGENTS.md rule 10 asks for. An installation still needs a GenClass account managing it
+  ([The GitHub App](#the-github-app)).
+- **Startup has `custom_model`**: a paid Startup purchase records a `custom_requests` row and sends the owner the
+  `custom_purchase` notice, as Individual's did.
+- **Kept:** daily counters, recent rows and stored batches 90 days for every app, a year for the apps of accounts on a
+  plan with more history (Solo Dev and up, a grant) and for 30 days after a paid period ends (`src/plans.ts`
+  longRetention).
+
 **Private prices.** The Worker secret `PLANS_PRIVATE` can give a plan more prices than `billing/plans.json` (same
 JSON shape as the plan's own price, with the countries each applies to; `src/plans.ts` usePrivatePlans), and
 `scripts/stripe-setup.mjs` reads the same JSON from `GENCLASS_PLANS_PRIVATE`. It is never committed. Checkout sells the
@@ -635,8 +669,8 @@ subscription's quantity is how many developers (US$15 each a month then, US$50 s
 whatever the number of developers, oldest first (`src/plans.ts` coverage, accessIn). An app past them is locked
 `pro_apps`: its plan page says more apps come with Enterprise, by email (a mailto button, no purchase). A
 subscription bought per project under version 4 still covers its own app (never locked) and gives the account
-Pro. Free covers one app (`free_projects` past it). Every new app of an account opens its plan page once, a paying
-account's too: "Continue with Pro" (`POST /api/billing/projects/<id>/continue` writes `plan_chosen`). Pro's
+Pro. Free covered one app (`free_projects` past it; 3 since version 10). Every new app of an account opened its plan
+page once, a paying account's too: "Continue with Pro" (`POST /api/billing/projects/<id>/continue` writes `plan_chosen`). Pro's
 7-day trial (card up front, once per account) starts on the account's first Checkout (`src/billing.ts` trialFor).
 **Cancelling is on GenClass's own pages** (the owner, 2026-11-18), not in Stripe's portal, whose configuration has
 cancelling switched off (`scripts/stripe-setup.mjs`). "Cancel plan" on the billing page (or on the plan page of an
@@ -651,22 +685,22 @@ nothing is refunded for the days left. A plan set to end later some other way (b
 be resumed until then ("Resume plan"). The owner gets `plan_cancelled`
 and `retention_offer_taken` notices. A trial set to cancel any other way (by hand in the Stripe dashboard) is still
 ended at once by the webhook (`src/stripe.ts` trialCancelled).
-**The genclass command is Pro's** (the owner's "let's make the entire CLI paid"): a CLI session of an account with
-no plan (paid, trialing, a grant) and no active place in a paying team gets 402 `needs_pro` from every `/api/cli`
-route but the overview and the account, which carry `cli` (`src/cli.ts` cliPaid). Nothing is locked for a browser
-session, where nothing is sold to the account (no Stripe key, a test key and an account not listed) or with
-PLAN_GATES open. Free's list (the owner: "1 app connection, limited dashboard, open-source basics", and "keep them
-free"): one app, its problems for 7 days, up to 5,000 a month, without how to fix them (since plans.json version 9,
-2026-11-29 and 30; the totals only before),
-the open-source runtime and model, the coding-agent loop, self-hosting, the GitHub App on public repositories, the
-page check, 50 live fixes a month (100 before version 9). A new account's first screen
-(`/account` with no app, on Free, where Pro is sold) is Pro's trial: "Start your 7-day free trial" large (the
-account's Checkout, `/account/billing?plan=team&start=1`) and a tiny "Skip" on to its first app (the owner: "our
-entire goal is for them to put their credit cards in"). On an app's plan page Free is the same tiny "Skip", and
-the reason popup still comes before it. Both show Pro small and short (the owner: "a tad bit zoomed in and there's
-too much written"): the name, the price, the first 5 lines of the plan (`plans.ts` pitchLines, without "Everything in
-Free" and the trial's own line) and the rest folded under "N more"; a just-added app's page has one line under its
-heading, and the month's live fixes show once there are some.
+**Until version 10 the genclass command was Pro's** (the owner's "let's make the entire CLI paid"): a CLI session of
+an account with no plan (paid, trialing, a grant) and no active place in a paying team got 402 `needs_pro` from every
+`/api/cli` route but the overview, the account and the GitHub App's state, which carry `cli` (`src/cli.ts` cliPaid,
+`PRO_ROUTE_RE`). A plan without the entitlement `cli` still does. Nothing is locked for a browser session, where
+nothing is sold to the account (no Stripe key, a test key and an account not listed) or with PLAN_GATES open. Free's
+list until version 10 (the owner: "1 app connection, limited dashboard, open-source basics", and "keep them free"):
+one app, its problems for 7 days, up to 5,000 a month, without how to fix them (since plans.json version 9,
+2026-11-29 and 30; the totals only before), the open-source runtime and model, the coding-agent loop, self-hosting,
+the GitHub App on public repositories, the page check, 50 live fixes a month (100 before version 9). A new account's
+first screen (`/account` with no app, on Free, where Pro is sold) was Pro's trial: "Start your 7-day free trial"
+large (the account's Checkout, `/account/billing?plan=team&start=1`) and a tiny "Skip" on to its first app (the
+owner: "our entire goal is for them to put their credit cards in"). On an app's plan page Free was the same tiny
+"Skip", and the reason popup still came before it. Both show the plan on offer small and short (the owner: "a tad bit
+zoomed in and there's too much written"): the name, the price, the first 5 lines of the plan (`plans.ts` pitchLines,
+without "Everything in Free" and the trial's own line) and the rest folded under "N more"; a just-added app's page
+has one line under its heading, and the month's live fixes show once there are some.
 
 What was bought before version 5 keeps what it covered (the Terms; migration 0021, applied before the worker that
 reads it is deployed: `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`). A subscription bought per
@@ -675,11 +709,11 @@ count). An account subscription paying when 0021 is applied keeps covering as ma
 (`accounts.apps_kept`) until that subscription ends or another replaces it (the webhook clears it). Every app a paid
 plan or a grant covered then counts as chosen (`projects.plan_chosen`), so it opens its dashboard as before instead of
 "Choose a plan". A paid Pro under GenClass's grant of Pro keeps the grant's room (every app, no seat limit). A Free
-account keeps one app, its oldest (the owner's call); the locked page says that Free covers one app since 13 November
-2026.
+account kept one app, its oldest (the owner's call), from 13 November 2026 until version 10 gave Free 3.
 
-The plans live in [`billing/plans.json`](../billing/plans.json) (version 3, 2026-11-11, the owner: "cut back on
-the free features"; one thing stays free, finding, seeing and fixing the problems):
+The plans live in [`billing/plans.json`](../billing/plans.json). Version 3 (2026-11-11, the owner: "cut back on
+the free features"; one thing stayed free, finding, seeing and fixing the problems) set them out as below; this list
+is history, and version 10 above is what applies:
 
 - **Free** (US$0): the open-source runtime and its on-device model with every mode, the `@genclass/mcp` server for
   coding agents on the developer's machine, the GitHub App on public repositories, and the dashboard's problems (what
@@ -702,18 +736,18 @@ the free features"; one thing stays free, finding, seeing and fixing the problem
 - **Free from 2026-11-12 to plans.json version 9** (the owner's "limit free fully"): the totals only. Since version 9
   (2026-11-29, the owner: "unlimited bugs detection per month for free users, but the fixing is capped at 50 fixes a
   month") Free has the `problems` entitlement and nothing is stripped; the rest of this item is what a plan without it
-  gets. Since 2026-11-30 (the owner: "make it so free shows 5000 errors only") Free's lists show up to 5,000 problems
-  a month per app (`limits.problems_per_month`: detections, measured check findings and Sentry SDK errors in a UTC
+  gets. From 2026-11-30 (the owner: "make it so free shows 5000 errors only") until version 10, Free's lists showed up
+  to 5,000 problems a month per app (`limits.problems_per_month`: detections, measured check findings and Sentry SDK errors in a UTC
   month, from the daily counters). Past it, `src/usage.ts` limitProblems sends the stats through `src/dashboard.ts` holdProblems: the
   problem breakdowns count only the days before the one that took the month past, that day's and later kind bars keep
   their height with one kind, the latest events from that day are left out, and `locked.limit` `{ limit, used, held,
   from, resets, plan, upgrade_url, trial_days, price }` drives the dashboard's banner, the `genclass dashboard` box and
   the email's "counted, not listed" line. Ingest, the totals and the series are unchanged; a paid plan lists every one.
-  Also since 2026-11-30 (the owner: "free doesn't get problem fixes with prompts, they just get the problem"): Free
-  lacks the `prompts` entitlement. Its stats answers carry `locked.prompts` `{ plan, upgrade_url, trial_days, price }`
+  From 2026-11-30 (the owner: "free doesn't get problem fixes with prompts, they just get the problem") until version
+  10, Free lacked the `prompts` entitlement; a plan without it still gets what follows. Its stats answers carry `locked.prompts` `{ plan, upgrade_url, trial_days, price }`
   (src/dashboard.ts lockPrompts); the page script then shows each problem without its "Fix:" line, Copy prompt and Fix
   all (an "Unlock the fix" link instead) under a banner, the email's Free items lose their prompts (`promptsHidden`,
-  with one "comes with Solo Dev" line), and `genclass fix` shows the plan box. Setup prompts stay free. Stats answers for an app without the `problems` entitlement go through `src/dashboard.ts` stripProblems (the browser's dashboard, `/api/cli/app` and private links): every breakdown but visitor analytics', the latest events and the per-kind chart are left out, and `locked.problems` `{ plan, upgrade_url, trial_days, price }` says where Pro starts; the dashboard page shows one banner with the trial button instead of empty lists. An own app on Free with no choice made opens its plan page first.
+  with one "comes with Solo Dev" line), and `genclass fix` shows the plan box. Setup prompts stay free. Stats answers for an app without the `problems` entitlement go through `src/dashboard.ts` stripProblems (the browser's dashboard, `/api/cli/app` and private links): every breakdown but visitor analytics', the latest events and the per-kind chart are left out, and `locked.problems` `{ plan, upgrade_url, trial_days, price }` says where Pro starts; the dashboard page shows one banner with the trial button instead of empty lists. Until version 10 an own app on Free with no choice made opened its plan page first.
 - **Enterprise** (no price: agreed by email with the contact address): everything in Team, a year of history, your
   own classifier (`custom_model`: a person from GenClass trains a model on the app's traffic, bug reports or labelled
   examples and ships it as private model files), and
@@ -722,7 +756,7 @@ the free features"; one thing stays free, finding, seeing and fixing the problem
   terms agreed together. It has no Stripe product;
   an account gets it from GenClass's own grant (below).
 
-Team is the one plan sold on Stripe Checkout. Individual (US$29 a month, lookup key `genclass_individual_monthly`, a year
+Solo Dev (`team`) and Startup (`business`) are the plans sold on Stripe Checkout. Individual (US$29 a month, lookup key `genclass_individual_monthly`, a year
 of history and a classifier a person trained for the buyer) was sold from 2026-10-19 to 2026-10-22; an account still
 stored on `individual` reads as Free, and its data keeps the 30 days of grace after its paid period ends. Its Stripe
 product and prices stay GenClass's own (`billing/plans.json` `retired_plans`, `src/plans.ts` ownedPrice): a
@@ -734,8 +768,9 @@ above 0; the tests run the parts Team does not reach (a plan that is not per sea
 Individual's plans file (`test/fixtures/plans-individual.json`, `test/one-paid.test.ts` and
 `test/stripe-setup.test.ts`).
 
-Each plan has its limits (`apps`, `history_days`, `seats`), entitlements (`dashboard`, `forwarding`, `export`,
-`analytics`, `custom_model`, `github_private`), whether it is sold per seat (`per_seat`), Stripe lookup keys (a yearly price can be added later), product tax code (`stripe_tax_code`) and
+Each plan has its limits (`apps`, `history_days`, `seats`, `min_seats`, `live_fixes_per_month`,
+`problems_per_month`, `recordings_per_month`), entitlements (`dashboard`, `forwarding`, `export`, `analytics`,
+`custom_model`, `github_private`, `problems`, `ask`, `prompts`, `live_watch`, `cli`), its `suggestions`, whether it is sold per seat (`per_seat`), Stripe lookup keys (a yearly price can be added later), product tax code (`stripe_tax_code`) and
 whether it is sold through Stripe Managed Payments (`managed_payments`: no plan is). `grant_plan` names the plan the
 grant gives. Change a price or a limit there; `src/plans.ts` imports the file and `scripts/stripe-setup.mjs` makes
 Stripe match it for the plans priced above 0. Nothing in `src/` names a plan but Free and the grant's: every check reads
@@ -770,30 +805,25 @@ subscription past due (`accounts.past_due_since`), then the account is on Free, 
 settings; `unpaid` and anything else is Free. Entitlements follow the plan. A `pro` or `custom` plan from before
 2026-10-19, or an `individual` one from before 2026-10-22, counts as Free.
 
-The key's prefix sets the mode. With a live key (`sk_live_`) a plan priced above 0 is on sale (none is today). With a test key (`sk_test_`) only
+The key's prefix sets the mode. With a live key (`sk_live_`) a plan priced above 0 is on sale (Solo Dev and Startup). With a test key (`sk_test_`) only
 the accounts listed in `STRIPE_TEST_ACCOUNTS` can buy and nobody else sees a button, so a test pass can run on the
 production worker. The Free plan applies whatever the key. `accounts.stripe_mode` records which mode the Stripe ids
 belong to: a plan bought in test mode counts only while the key is a test key (it is Free once the key is live, and
 that account's next purchase gets a new live customer). A live plan always counts, whatever the key.
 
-| | Free (no plan or grant) | Enterprise (a grant) |
-|---|---|---|
-| dashboard, interaction analytics | yes | yes |
-| apps per account | no plan limit; the 200-app abuse cap stays | the same |
-| dashboard ranges | 24 h, 7, 30, 90 days | and 1 year |
-| kept (daily counters, recent rows, stored batches) | 90 days, as every project before plans | 1 year while the grant runs |
-| forwarding, export | yes | yes |
-| `custom_model` | yes, on request by email (no purchase, so no `custom_requests` row) | yes |
+What each plan gets is the table under version 10 above. A grant of Enterprise gets `custom_model` on request by
+email (no purchase, so no `custom_requests` row) and keeps data a year while the grant runs.
 
-Apps without an account (private links, from `/start` or the CLI's `init`) are on Free: collected, kept 90 days, and
-their link opens the dashboard (24 hours, 7 and 30 days).
+Apps without an account (private links, from `/start` or the CLI's `init`) are on Free (`NO_ACCESS`): collected,
+kept 90 days, and their link opens the dashboard under Free's rules. They have no export and no forwarding, since
+nobody can set them up (`src/paid.ts` afterBatch).
 
 ### Teams
 
 `src/team.ts` (data) and `src/team-routes.ts` (routes); tables `team_members` and `team_invites` (migration 0014).
 
 - **Who is in.** A team is an account and the accounts it added as members. How many people an account holds comes
-  from its plan (`src/plans.ts` accessOf, `seats`): Free 1; Pro 1 since version 7; Business the seats it pays for since version 8 (no limit in version 7); before it, Pro (per developer since version 5) the seats its
+  from its plan (`src/plans.ts` accessOf, `seats`): Free 1; Solo Dev (Pro until 2026-11-29) 1 since version 7; Startup (Business until 2026-11-29) the seats it pays for since version 8 (no limit in version 7); before it, Pro (per developer since version 5) the seats its
   subscription pays for (`accounts.seats`, the subscription item's quantity, written by the webhook with the plan;
   `test/team.test.ts` runs it on `test/fixtures/plans-v3-seats.json`), and no limit while they are not known (a
   subscription bought per project under version 4 included the whole team; a row whose seats the webhook has not
@@ -866,9 +896,10 @@ A CLI token is refused on all of them. Asking and answering take `AUTH_LIMIT`'s 
   one when they are the same; `src/plans.ts` accessOf), so an Enterprise grant covers an account that also pays for
   a plan (cancel that subscription in Stripe if the agreement replaces it). The collector caches each app's plan
   for a minute, so a hand-made change reaches forwarding and export within one.
-- **No trial.** GenClass dropped the 7-day trial of Pro on 2026-10-19, when the dashboard became free. Nothing starts
-  one: `POST /api/billing/trial` answers 410, `GET /account/trial` (genclass.dev's pricing page linked it until
-  then) leads to `/account`, and Checkout never asks Stripe for trial days. The columns the trial used stay (migrations 0006
+- **No trial of GenClass's own.** GenClass dropped the 7-day trial of Pro it ran itself on 2026-10-19, when the
+  dashboard became free: `POST /api/billing/trial` answers 410 and `GET /account/trial` (genclass.dev's pricing page
+  linked it until then) leads to `/account`. The trial since version 3 is Stripe's, at a plan's first Checkout, card
+  up front, once per account (`trial_days`: Solo Dev's 7; `src/billing.ts` trialFor). The columns the old trial used stay (migrations 0006
   and 0008: `trial_started_at`, `trial_ends_at`, `trial_check_failures`, `trial_check_failed_at`) and nothing reads or
   writes them. A subscription in Stripe's `trialing` status (one made by hand in the Stripe dashboard) counts like an
   active one once it has a saved payment method (`src/stripe.ts` `cardOnFile`); a trial from before whose card failed
@@ -887,8 +918,8 @@ A CLI token is refused on all of them. Asking and answering take `AUTH_LIMIT`'s 
 
 ### How a paid plan is sold
 
-None is sold today; this is how Individual was (2026-10-19 to 2026-10-22), and how the worker sells any plan
-`billing/plans.json` prices above 0.
+This is how Individual was sold (2026-10-19 to 2026-10-22) and how the worker sells any plan `billing/plans.json`
+prices above 0 (Solo Dev and Startup in version 10).
 
 A flat monthly price paid up front on Stripe-hosted Checkout, for the account's own GenClass customer, with flexible
 billing mode (`subscription_data[billing_mode][type]=flexible`) and a payment method always collected. Stripe's
@@ -918,8 +949,7 @@ when its latest invoice is paid, or asks for nothing; until then the webhook cha
 invoice, which carries the buyer's name, email and address), fetches the subscription again and grants the plan. A
 purchase of a plan with a custom model (Individual) is recorded on that same event.
 
-**Switching between paid plans** (one plan is sold today, so there is nothing to switch to; the code stays for a
-second paid plan, and the tests run it on the fixture) is a new Checkout for the other plan, never a price change in the
+**Switching between paid plans** (Solo Dev and Startup; the tests also run it on the fixture) is a new Checkout for the other plan, never a price change in the
 portal: a Managed Payments subscription can only hold eligible products and only authorises Managed Payments to charge
 the card, so it cannot take another plan's price (and Checkout is the one path either way). The billing page's Switch
 button posts to `/api/billing/checkout`, which opens a Checkout whose subscription carries `genclass_switch_from=<the
@@ -1021,22 +1051,22 @@ does about it.
 |---|---|
 | `POST /api/billing/checkout` | `{ plan: "<id>", quantity? }` (a plan priced above 0: `team`; `quantity` (or `seats`, read the same) 1 to 200 for a plan sold by quantity becomes the subscription's quantity, which the buyer can change on Stripe's page: the apps for Team, default the apps the account owns, or the seats of a per-seat plan, default 1; Checkout takes promotion codes; Enterprise has no Checkout), browser session and our `Origin` (403 otherwise, also for a CLI token). Creates the account's own Stripe customer once (email, description `GenClass account`, metadata `genclass=1` and `genclass_account`); never looks one up by email. A stored customer is checked first (`GET /v1/customers/<id>`): its metadata must name the account, and every subscription on it must be GenClass's, else 409 with the contact address, nothing opened, and a `shared_customer` notice ("Stripe object ownership" below). Then it asks Stripe, not the database, whether that customer already has a GenClass subscription: one on this plan is a 409, one whose last payment failed (`past_due`, `unpaid`) is a 409 pointing to Manage billing, two at once (a switch still going through) or a paused one is a 409, and an active one on another paid plan is a switch: after the same invoice check as Manage billing, `{ url, switch: true }` of a Checkout for the new plan whose session and subscription carry `genclass_switch_from=<the current subscription>` (success URL `...?done=1&to=<plan>`). Otherwise `{ url }` of a Checkout Session in subscription mode for that customer and the plan's lookup key (metadata `genclass=1`, `genclass_account`, `genclass_plan`; the subscription gets `genclass` and `genclass_account` and flexible billing mode; `client_reference_id` = account id; success `https://genclass.dev/account/billing?done=1`), with `managed_payments[enabled]=true` for a plan marked `managed_payments` (none today) when `MANAGED_PAYMENTS` is `on`. GenClass's open Checkout page of the account for the same plan (and the same switch) is reused, its other open pages are closed first, and any other open page is left alone. 503 unless the account can buy (above). |
 | `POST /api/billing/portal` | browser session and `Origin`; `{ url }` of a Billing Portal session (card, email and tax id, invoices; no plan switch, which is a new Checkout) on GenClass's own portal configuration: the one whose id `STRIPE_PORTAL_CONFIGURATION` (live) or `STRIPE_PORTAL_CONFIGURATION_TEST` (test) names, fetched by that id and checked (metadata `genclass=1`, active, not the default; cached 10 minutes), never the account's default one: without it, 503 ("run scripts/stripe-setup.mjs"). The portal acts on everything on the customer, so first the customer must be the account's (metadata), every subscription on it GenClass's, and each of its latest 100 invoices for a GenClass subscription; otherwise 409 with the contact address, no session, and a `shared_customer` notice. 409 before a first purchase, and when Stripe no longer has the customer (the stored ids are then cleared). |
-| `GET /api/billing/pro` | browser session or the genclass command's token; `{ ok, pro, via, trial_days }`: `pro` with the account's own plan, its trial or GenClass's grant (`via: "plan"`), a seat on a paying team (`"team"`), or where nothing is sold (`"open"`), the same answer as the command's own gate; `trial_days` the days free its first Pro would start with (null with Pro or none left). The page check (genclass-scan) asks it over its `ACCOUNTS` service binding for each report it shows: the score and the whole report are Pro's since 2026-11-15. 401 when not signed in. A Checkout with `next` (`/scan?url=...`, the page check's "Start 7 days free") returns there: success `/account/billing?done=1&next=...` (the plan page waits for the payment, then goes to the report), cancel to the report; `GET /account/billing?next=...` keeps it through the sign-in and sends an account that has Pro straight back. |
+| `GET /api/billing/pro` | browser session or the genclass command's token; `{ ok, pro, via, trial_days }`: `pro` with the account's own plan, its trial, GenClass's grant or a plan with the entitlement `cli` (every plan since version 10, Free too) (`via: "plan"`), a seat on a paying team (`"team"`), or where nothing is sold (`"open"`), the same answer as the command's own gate; `trial_days` the days free its first paid plan would start with (null with one or none left). The page check (genclass-scan) asks it over its `ACCOUNTS` service binding for each report it shows: the whole report comes with any signed-in genclass.dev account since version 10 (it was Pro's from 2026-11-15). 401 when not signed in. A Checkout with `next` (`/scan?url=...`, the page check's "Start 7 days free") returns there: success `/account/billing?done=1&next=...` (the plan page waits for the payment, then goes to the report), cancel to the report; `GET /account/billing?next=...` keeps it through the sign-in and sends an account that has Pro straight back. |
 | `GET /api/billing/cancel[?project=<id>]` | browser session: what the cancel popups say, `{ ok, plan, trial, ends, refund, discount, offer }` (the plan would end that day; `trial`: nothing was charged; `ends`: the day the paid month would have run to; `refund`: the last payment as text when a cancel now gives it back, else null; `discount`: a discount or free months end with it; `offer`: `{ percent_off, months }` or null); nothing changes |
 | `POST /api/billing/cancel/offer` | browser session and `Origin`, `{ project_id? }`: the person stays and the offer's coupon goes on the subscription; 409 when it cannot have it |
 | `POST /api/billing/cancel` | browser session and `Origin`, `{ project_id? }`: the plan ends that day, trial or paid; a cancel within 3 days of a renewal is refunded first; `{ ok, ended: true, ends: null, refunded }` |
 | `POST /api/billing/resume` | browser session and `Origin`, `{ project_id? }`: a plan set to end goes on |
 | `POST /api/billing/webhook` | Stripe only. The raw body must carry a valid `Stripe-Signature` (HMAC-SHA256 of `t.body`, any `v1`, within 5 minutes) under `STRIPE_WEBHOOK_SECRET` with a live key or `STRIPE_WEBHOOK_SECRET_TEST` with a test key; else 400. An event signed with the other mode's secret, or whose `livemode` is not the key's mode, is answered 200 and ignored (a test endpoint left over after going live). Handles `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`, `charge.refunded` and `charge.dispute.created`, and subscribes to nothing else: they arrive for the whole Stripe account, so first, with no Stripe call, the customer must be in `accounts.stripe_customer_id`, and the subscription must look like GenClass's (the one recorded for the account, metadata `genclass=1` on it or copied onto the invoice, or a `genclass_` lookup key on a price). From an invoice only its subscription id is read; a refund or dispute of a GenClass customer's charge sends the owner `charge_refunded` or `charge_disputed` (ids and amounts; a dispute names no customer, so its charge is read first). Then it fetches the subscription (its prices' products, its customer and its latest invoice expanded), which must be provably GenClass's (every price a `genclass_` lookup key on a `genclass_plan` product, or the subscription already recorded for the account) and the account's (its customer's `genclass_account` names the account), and writes the plan, status, `past_due_since`, period end (when it ended, for one cancelled at once), cancel flag and mode. A subscription the account has not been granted yet is written only once its latest invoice is paid (or asks for nothing), never on `active` alone; another subscription than the account's current one never overwrites a live plan unless it was chosen as below. When a subscription starts billing (`created`, `updated` with a status change, or `invoice.paid`), if the customer has two GenClass subscriptions that bill and are paid for (a switch, or two tabs paid), the account keeps one (a switch's new plan; otherwise a live one, then the plan listed later in `billing/plans.json`, then the newest): it is written to the account first, then each other one is refunded to its payment method (a switch's old plan: its unused time; a duplicate: its latest payment in full; once, by the metadata `genclass_refund`) and cancelled at once with no proration, and `NOTIFY_WEBHOOK` gets `plan_switch` or `duplicate_subscription` with the refunds. A new subscription that is never paid (`incomplete`, `incomplete_expired`, or `active` with its invoice unpaid) changes nothing. The end of the subscription recorded for the account is applied even when its customer's metadata is gone (Stripe erasing a buyer's data on request). A purchase of a plan with `custom_model` (Individual) is recorded (`custom_requests`, `NOTIFY_WEBHOOK`, naming the plan) only when Stripe reports that plan's price paid: the subscription's latest invoice is paid and has a positive line on it (a first invoice, a switch included, seen on `invoice.paid` or the subscription's own events). Every other event (another business's subscriptions, in a shared account) is answered 200, logged as `stripe webhook: <type> <id> ignored: <reason>`, not stored, and nothing about it is fetched. The ids of events about GenClass customers are kept 30 days (`billing_events`), so a redelivery changes nothing; a failure answers 500 and Stripe retries. |
 | `GET /api/billing` | browser session: `{ plan, subscription_status, current_period_end, cancel_at_period_end, on_sale, access, seats }` (`on_sale`: a plan is sold and this account can buy it); `access` is `paid`, `comp` (GenClass's grant), `open` (this server's `PLAN_GATES`) or null (Free); `seats`: the people the account holds, null for no limit |
-| `POST /api/billing/trial` | 410: GenClass has no trial any more ([Grants and no trial](#grants-enterprise-and-no-trial)) |
+| `POST /api/billing/trial` | 410: the trial GenClass ran itself ended on 2026-10-19; a plan's trial starts at Checkout ([Grants and no trial](#grants-team-enterprise-and-no-trial)) |
 | `GET /account/trial` | `/account`, through `/signup` when signed out (genclass.dev's pricing page linked here until 2026-10-19) |
-| `GET /account/billing?project=<id>` | one app's plan page (`billing/plans.json` version 5): "Choose a plan for <app>", Pro's card (its name, price, first 5 lines and "N more"), Start your 7-day free trial (the account's Checkout, coming back here) or Continue with Pro for a paying account, and a very small "Skip" under it (Free, after the reason popup; it read "Try for free (limited)" until 2026-11-13), none for an app past what the account's plan covers (Free: since 13 November 2026 one app, the oldest; Pro: Enterprise by email); the app's live fixes this month, once there are some. `&from=cli` (the genclass command's plan step, which waits for the choice; the choice goes on to the app's dashboard), `&new=1` (an app just added on the website, which goes on to its setup), `&start=1` (opens the Checkout at once). `?plan=pro` (links name a plan in lower case, `plans.ts` planParam; its id, `team`, still works) without a project opens the plan page of the account's first app on Free. |
-| `POST /api/billing/projects/<id>/free` | `{ reason, note? }`, browser session and our `Origin`: Free chosen for one app on its plan page, after the popup "What's stopping you from paying?" (`reason` one of `FREE_REASONS` in `src/billing.ts`: price, trying, approval, feature, unsure, other; `note` at most 500 characters). Keeps the answer (`plan_feedback`, migration 0017), writes `projects.plan_chosen` (which `GET /api/cli/overview` reports as `plan_chosen`) and tells the owner (`NOTIFY_WEBHOOK`, kind `free_chosen`). 400 without a reason, 409 for an app past the ones Free covers, 404 for another account's app. Until an own app on Free has a choice (where Team is sold), `/account/apps/<id>` redirects to its plan page. |
-| `GET /account/billing` | the plan, its renewal or end date, the plans side by side (Free, Team and Enterprise), the seats box and Upgrade (and Switch, with two paid plans) buttons, the Team section (members, invite links, the teams the account is in) and Manage billing (only to an account that can buy), Talk to us (a mailto link) for Enterprise, and which plan is sold through Link (Managed Payments; none today). With no plan sold it shows no Upgrade button, no "billed monthly" and no Stripe footer. `?plan=<id>` (a pricing page button) survives the sign-in redirect and highlights and focuses that plan's button. Back from Checkout (`?done=1`) while the plan still reads Free, or back from a switch (`?done=1&to=<plan>`) while the plan is still the old one, it shows no buttons and waits for the webhook. |
+| `GET /account/billing?project=<id>` | one app's plan page (`billing/plans.json` version 5, changed by version 10): for an app its plan covers, Free included since version 10, the plan's card (its name, price, first 5 lines and "N more") with "Continue with <plan>"; otherwise the plan on offer with Start your 7-day free trial (the account's Checkout, coming back here) and, before version 10, a very small "Skip" under it (Free, after the reason popup; it read "Try for free (limited)" until 2026-11-13). An app past what the account's plan covers (Free: 3 apps, the oldest first; Solo Dev: 10) gets no Skip and names the plan that covers it; the app's live fixes this month show once there are some. `&from=cli` (the genclass command's plan step, which waits for the choice; the choice goes on to the app's dashboard), `&new=1` (an app just added on the website, which goes on to its setup), `&start=1` (opens the Checkout at once). `?plan=pro` (links name a plan in lower case, `plans.ts` planParam; its id, `team`, still works) without a project opens the plan page of the account's first app on Free. |
+| `POST /api/billing/projects/<id>/free` | `{ reason, note? }`, browser session and our `Origin`: Free chosen for one app on its plan page, after the popup "What's stopping you from paying?" (`reason` one of `FREE_REASONS` in `src/billing.ts`: price, trying, approval, feature, unsure, other; `note` at most 500 characters). Keeps the answer (`plan_feedback`, migration 0017), writes `projects.plan_chosen` (which `GET /api/cli/overview` reports as `plan_chosen`) and tells the owner (`NOTIFY_WEBHOOK`, kind `free_chosen`). 400 without a reason, 409 for an app past the ones Free covers, 404 for another account's app. Until version 10, an own app on Free with no choice (where a plan is sold) was sent to its plan page first; since then an app Free covers has nothing to choose. |
+| `GET /account/billing` | the plan, its renewal or end date, the plans side by side (Free, Solo Dev, Startup and Enterprise), the seats box and Upgrade (and Switch, with two paid plans) buttons, the Team section (members, invite links, the teams the account is in) and Manage billing (only to an account that can buy), Talk to us (a mailto link) for Enterprise, and which plan is sold through Link (Managed Payments; none today). With no plan sold it shows no Upgrade button, no "billed monthly" and no Stripe footer. `?plan=<id>` (a pricing page button) survives the sign-in redirect and highlights and focuses that plan's button. Back from Checkout (`?done=1`) while the plan still reads Free, or back from a switch (`?done=1&to=<plan>`) while the plan is still the old one, it shows no buttons and waits for the webhook. |
 | `GET /api/account/projects/<id>/integrations` | browser session: the app's forwarding destinations, masked |
-| `PUT /api/account/projects/<id>/integrations/<kind>` | browser session and `Origin`, a plan with forwarding (Team and Enterprise; else 403 with `upgrade_url`), `INTEGRATIONS_KEY` set (503 otherwise). `kind` is `sentry` `{dsn}` (a `sentry.io` host), `posthog` `{key, host}`, `datadog` `{api_key, site}`, `slack` `{url}` or `webhook` `{url}` (https, public host name, default port, not genclass.dev or workers.dev); a new webhook gets a signing secret, returned once as `secret` |
+| `PUT /api/account/projects/<id>/integrations/<kind>` | browser session and `Origin`, a plan with forwarding (every plan since version 10; else 403 with `upgrade_url`), `INTEGRATIONS_KEY` set (503 otherwise). `kind` is `sentry` `{dsn}` (a `sentry.io` host), `posthog` `{key, host}`, `datadog` `{api_key, site}`, `slack` `{url}` or `webhook` `{url}` (https, public host name, default port, not genclass.dev or workers.dev); a new webhook gets a signing secret, returned once as `secret` |
 | `PATCH`, `DELETE` same path; `POST .../<kind>/test` | turn a destination on or off (`{enabled}`), remove it, or send it one test record (502 with the reason when it fails). A test record counts against the app's 60 records an hour (429 when they are used up) |
-| `GET /api/account/projects/<id>/events?from&to&format&limit&cursor` | export (Team and Enterprise; else 403 with `upgrade_url`): an export key (`Authorization: Bearer gce_...`) or the browser session; a CLI token is refused. `from`/`to` take a date or an ISO time (default the last 7 days; `from` is moved up to the plan's history), `format` `jsonl` (default) or `csv`, `limit` 1 to 200 batches. The next page's cursor is in `x-genclass-next-cursor` and `Link: rel="next"`. 120 pages a minute per account (`EXPORT_LIMIT`; 429 with `retry-after: 60`) |
+| `GET /api/account/projects/<id>/events?from&to&format&limit&cursor` | export (every plan since version 10; else 403 with `upgrade_url`): an export key (`Authorization: Bearer gce_...`) or the browser session; a CLI token is refused. `from`/`to` take a date or an ISO time (default the last 7 days; `from` is moved up to the plan's history), `format` `jsonl` (default) or `csv`, `limit` 1 to 200 batches. The next page's cursor is in `x-genclass-next-cursor` and `Link: rel="next"`. 120 pages a minute per account (`EXPORT_LIMIT`; 429 with `retry-after: 60`) |
 | `GET`, `POST /api/account/export-keys`; `DELETE .../<id>` | browser session: list, create (a plan with export, at most 10; the key is shown once, only its SHA-256 is stored) and revoke export keys |
 
 Checkout, the portal, Send test and new export keys share `AUTH_LIMIT`'s 20 a minute per account and route (keyed by a
@@ -1064,7 +1094,7 @@ What GenClass creates in the account, in each mode, and nothing else:
 
 | object | how GenClass recognises it | made by |
 |---|---|---|
-| a product per plan priced above 0 (none today). From plans GenClass no longer sells (`billing/plans.json` `retired_plans`): GenClass Individual (id `genclass_individual`, sold until 2026-10-22; archive it), and GenClass Pro and GenClass Custom (`genclass_pro`, `genclass_custom`, before 2026-10-19, test mode only). The script leaves them alone; the worker still counts their subscriptions as GenClass's (cancelled with the account, Manage billing opens) but gives them no plan | metadata `genclass_plan` (the plan id) and `genclass=1`; statement descriptor `GENCLASS`; tax code `txcd_10203001` | `scripts/stripe-setup.mjs` |
+| a product per plan priced above 0 (Solo Dev and Startup). From plans GenClass no longer sells (`billing/plans.json` `retired_plans`): GenClass Individual (id `genclass_individual`, sold until 2026-10-22; archive it), and GenClass Pro and GenClass Custom (`genclass_pro`, `genclass_custom`, before 2026-10-19, test mode only). The script leaves them alone; the worker still counts their subscriptions as GenClass's (cancelled with the account, Manage billing opens) but gives them no plan | metadata `genclass_plan` (the plan id) and `genclass=1`; statement descriptor `GENCLASS`; tax code `txcd_10203001` | `scripts/stripe-setup.mjs` |
 | its price (none today; `genclass_individual_monthly`, US$29 a month, until 2026-10-22); after a price change, the archived old price keeps `genclass_<plan>_monthly_retired_<price id>` | a lookup key starting with `genclass_`, on a product with `genclass_plan`; metadata `genclass=1`, `genclass_plan` | the script |
 | 1 webhook endpoint, `https://genclass.dev/api/billing/webhook` | that URL and the description `GenClass billing` (metadata `genclass=1`); only `customer.subscription.created`, `.updated`, `.deleted`, `invoice.paid`, `charge.refunded`, `charge.dispute.created` | the script |
 | 1 Billing Portal configuration | metadata `genclass=1`; never the default; headline "Manage your GenClass plan"; no plan switch; its id in `STRIPE_PORTAL_CONFIGURATION` (live) or `STRIPE_PORTAL_CONFIGURATION_TEST` | the script |
@@ -1144,12 +1174,12 @@ saved or sent.
 
 ### Export
 
-Every batch from an app whose account's plan includes export gets an `event_batches` row (Free apps and apps known
-only by a private link get none, so they cost no D1 row), and is written to `export/<token>/dt=<day>/<uuid>.jsonl.gz`;
+Every batch from an app whose account's plan includes export (every plan since version 10) gets an `event_batches`
+row (locked apps and apps known only by a private link get none, so they cost no D1 row), and is written to `export/<token>/dt=<day>/<uuid>.jsonl.gz`;
 the row points there. That prefix needs its own R2 lifecycle rule of 366 days (owner step 2 below), since `events/`
 expires after 90 days. The export streams the stored lines of the app's batches (each line is checked against the
-app's token), so it covers the batches received while the account's plan included export (every plan since 2026-10-19; Pro and
-Custom before). The daily sweep deletes the export copies of apps no longer on a plan with more history once they pass 90 days, and every copy past the longest plan's history,
+app's token), so it covers the batches received while the account's plan included export: for an account on Free
+before version 10, from the day version 10 was deployed. The daily sweep deletes the export copies of apps no longer on a plan with more history once they pass 90 days, and every copy past the longest plan's history,
 in rounds of 1,000 keys (40 rounds a pass), and any index row older than 367 days in one statement (R2's rule has
 removed its object by then).
 
@@ -1371,7 +1401,7 @@ time and cached in memory until 5 minutes before they expire.
 | `GITHUB_MARKETPLACE_WEBHOOK_SECRET` | secret | the listing's webhook. Set it to a value of its own once the listing exists; unset, that endpoint accepts the app's webhook secret |
 | `OPENAI_API_KEY` | secret | `genclass suggest`: the key of the model that writes the plan ([The genclass command](#the-genclass-command)). Without it the plan is ordered by the checks' own weights |
 | `SUGGEST_MODEL` | var | the model asked (default `gpt-6.2-sol`) |
-| `APPSUMO_CODE_SECRET` | secret | AppSumo codes (`src/appsumo.ts`): every code is signed with it, and `/account/appsumo` redeems one (one code: Pro for life, two: Business). `scripts/appsumo-codes.mjs` makes the CSV AppSumo takes with the same secret; without it every code is refused |
+| `APPSUMO_CODE_SECRET` | secret | AppSumo codes (`src/appsumo.ts`): every code is signed with it, and `/account/appsumo` redeems one (one code per account: Solo Dev for life, with Solo Dev's limits; it was "two codes give Business" on 2026-11-24 only). `scripts/appsumo-codes.mjs` makes the CSV AppSumo takes with the same secret; without it every code is refused |
 | `GITHUB_APP_SLUG` | var | the app's URL name (`genclass`): its bot is `<slug>[bot]` and its commands start with `@<slug>` |
 | `GITHUB_APP_PRIVATE_REPOS` | var | `plan` (default) or `open` |
 | `GITHUB_APP_WORKFLOW_LINK` | var | `on`: the check with no race files, and `/github/setup`, link to GitHub's new-file editor with `docs/github-app/workflows/genclass.yml` filled in. Anything else: off |
@@ -1387,9 +1417,9 @@ sign-in, `/api/me`, `/api/account/projects`) and four of its own (`src/cli.ts`; 
 
 | Route | |
 |---|---|
-| `GET /api/cli/overview` | CLI session or browser session: the account, its plan `{ id, name }`, its apps, `suggestions: { per_day, shown, used_today, model }`, where the GitHub App's install and connect pages are, and `cli`: `{ paid: true }`, or `{ paid: false, plan, price, trial_days, checkout_url }` (the account's checkout, `?plan=team&start=1`) for an account the command is locked for. Every other route below but `/api/cli/account` answers such a CLI session `402 { ok: false, needs_pro: true, error, ...cli }` (version 5: the genclass command is Pro's) |
+| `GET /api/cli/overview` | CLI session or browser session: the account, its plan `{ id, name }`, its apps, `suggestions: { per_day, shown, used_today, model }`, where the GitHub App's install and connect pages are, and `cli`: `{ paid: true }`, or `{ paid: false, plan, price, trial_days, checkout_url }` (the account's checkout, `?plan=team&start=1`) for an account whose plan lacks the entitlement `cli` (none since version 10). Every other route below but `/api/cli/account` and `/api/cli/github` answers such a CLI session `402 { ok: false, needs_pro: true, error, ...cli }` (`PRO_ROUTE_RE`; the command was Pro's from version 5 until version 10) |
 | `GET /api/cli/github?repo=owner/name` | CLI session or browser session: what the GitHub App is doing on that repository (`known`, `installed`, `evidence`, `prs`, `last`, `private`, `needs_plan`, `paused`). GitHub is asked nothing: the answer comes from what GitHub told this account in the last 30 minutes (Connect GitHub, or Continue with GitHub after installing). Without such an answer: `known: false` and `connect_url` |
-| `POST /api/cli/suggest` | CLI session only. The body is a digest of the checks that failed on an app (`src/suggest.ts` `readDigest`: at most 60 checks, each an id, area, title, weight and at most 3 evidence lines of 160 characters, plus the app's name, framework, address, payment provider and host; at most 64 KB; anything else is dropped). The answer is the plan: `items` in order, each `{ id, why, step, prompt }`, `locked_ids` for the items the account's plan does not show, `source` (`model` or `checks`), `remaining_today`. Since 2026-11-12 (the owner's call): the digest's `app` also has `about` (the site's title and description, 300 characters); the model also writes `ideas` (up to 20, its own, never shown as measured) and `designs` (up to 4, each `{ title, inspired_by, why, prompt }` with a real site the server checks answers over HTTPS, and a complete prompt for a coding agent); the answer is kept per account and app (`suggest_results`, migration 0019, the app keyed by a hash of its address or name). A plan that shows part of it (Free, `suggestions.shown` 1) gets the kept answer again on later runs (`cached_at`, no new model run), its first item, the rest as `locked`/`locked_ids`, and `ideas_locked`/`designs_locked` as counts with `ideas` and `designs` empty; `upgrade_plan` `{ name, price, trial_days }` and `upgrade_url` say where Pro starts. Pro gets everything |
+| `POST /api/cli/suggest` | CLI session only. The body is a digest of the checks that failed on an app (`src/suggest.ts` `readDigest`: at most 60 checks, each an id, area, title, weight and at most 3 evidence lines of 160 characters, plus the app's name, framework, address, payment provider and host; at most 64 KB; anything else is dropped). The answer is the plan: `items` in order, each `{ id, why, step, prompt }`, `locked_ids` for the items the account's plan does not show, `source` (`model` or `checks`), `remaining_today`. Since 2026-11-12 (the owner's call): the digest's `app` also has `about` (the site's title and description, 300 characters); the model also writes `ideas` (up to 20, its own, never shown as measured) and `designs` (up to 4, each `{ title, inspired_by, why, prompt }` with a real site the server checks answers over HTTPS, and a complete prompt for a coding agent); the answer is kept per account and app (`suggest_results`, migration 0019, the app keyed by a hash of its address or name). A plan that shows part of it (`suggestions.shown` set: Free's was 1 until version 10; no plan's since) gets the kept answer again on later runs (`cached_at`, no new model run), its first items, the rest as `locked`/`locked_ids`, and `ideas_locked`/`designs_locked` as counts with `ideas` and `designs` empty; `upgrade_plan` `{ name, price, trial_days }` and `upgrade_url` say which plan shows them. A plan with `shown` null gets everything |
 | `GET /api/cli/app?id=<app id>&range=7d` | CLI session or browser session: one app's dashboard as data, for `genclass dashboard` and the views beside it (`problems`, `analytics`, `events`, `health`, `agent`, `report`, `fix`). It is what `/api/account/projects/<id>/stats` answers (same plan rules: the ranges a plan shows, visitor analytics left out without them, `402` when the plan has no dashboard), with the 50 most recent findings and `dashboard_url`. The app is the account's own or one of a team it is in; anything else is `404`. A CLI session reads it only if it was created at or after `CLI_DASHBOARD_FROM` (`src/cli.ts`), when the approval page began to say "show your apps' dashboards"; an older one gets `403` with `reauth: true`, and the command asks the person to sign in again. `/api/account/projects/<id>/stats` stays browser only |
 | `GET /api/cli/account` | CLI session approved at or after `CLI_ACCOUNT_FROM` (`src/cli.ts`; the approval page lists what the routes from here down do; an older session gets `403` with `reauth: true`, a browser session `403`). The plan `{ id, name, price, summary }`, why the account has it (`access`), `limits`, what is `used`, what the plan `includes`, the subscription's state, the team (members, open invites, memberships) and, on Free, the plan it can start (`offer`). Nothing about how the account signs in or pays |
 | `POST /api/cli/team/invite` | the same session: a single-use invite link for the account's team, shown once (`src/team.ts createInvite`: the seats, the limits and the errors of `POST /api/team/invites`) |
@@ -1399,7 +1429,7 @@ sign-in, `/api/me`, `/api/account/projects`) and four of its own (`src/cli.ts`; 
 | `PUT /api/cli/funnels?id=<app id>` | the same session, the app's owner: the app's funnels, whole (`src/dashboard.ts putFunnels`; a plan with visitor analytics) |
 | `POST /api/cli/link?id=<app id>` | the same session, the app's owner: a new private dashboard link, shown once; it replaces any earlier one (`src/auth.ts makeLinkFor`) |
 | `GET /api/cli/watch?id=<app id>`, `/api/cli/watch/story?id=&rec=<recording>`, `/api/cli/watch/heat?id=&days=&route=&dev=` | CLI session approved at or after `CLI_WATCH_FROM` (the approval page's line "show your apps' recordings as text"; an older session gets `403` with `reauth: true`), the app's owner or a team member: the recordings list with who is on the site now, one recording as a story, the heatmap, each the dashboard route's own answer (`watchApi`) plus `dashboard_url`. Never a recording's chunks, the live socket or a delete. For `genclass recordings`, `recording`, `live`, `heatmap` |
-| `POST /api/cli/ask` | the same session. `{ id, range?, question, history? }` (a question of at most 600 characters, at most three earlier `{ q, a }` turns, 16 KB; anything else is dropped). The server reads the app's stats under the dashboard's plan rules, sends the question and a digest of them to the model (`src/ask.ts appDigest`: names, page paths and counts; visitor numbers only with the plan that has them; never a key, an email or an id) and answers `{ answer, why, range, remaining_today, per_day, upgrade_url }`; `answer` is null with `why` `no-model`, `limit` or `failed`. One model run of the account's day is taken (the count `suggest` uses); neither the question nor the answer is stored or logged. An app whose plan lacks `ask` (Free since 2026-11-12) gets 403 `{ locked: true, needs_plan: true, plan, upgrade_url, trial_days, price }` and takes no model run |
+| `POST /api/cli/ask` | the same session. `{ id, range?, question, history? }` (a question of at most 600 characters, at most three earlier `{ q, a }` turns, 16 KB; anything else is dropped). The server reads the app's stats under the dashboard's plan rules, sends the question and a digest of them to the model (`src/ask.ts appDigest`: names, page paths and counts; visitor numbers only with the plan that has them; never a key, an email or an id) and answers `{ answer, why, range, remaining_today, per_day, upgrade_url }`; `answer` is null with `why` `no-model`, `limit` or `failed`. One model run of the account's day is taken (the count `suggest` uses); neither the question nor the answer is stored or logged. An app whose plan lacks `ask` (Free from 2026-11-12 until version 10; no plan since) gets 403 `{ locked: true, needs_plan: true, plan, upgrade_url, trial_days, price }` and takes no model run |
 
 What decides the answer:
 
@@ -1413,7 +1443,8 @@ What decides the answer:
   up, or when the model fails, is slow (40 seconds) or answers something else, the plan is the checks by their own
   weights and `source` is `checks`. The route never fails because of the model.
 - **The plan's numbers** (`billing/plans.json` `suggestions`): `per_day`, model runs an account has a UTC day (Free
-  3, Team 30, Enterprise 100), and `shown`, how many items of the plan come back in full (Free 3, the others all).
+  30, Solo Dev 60, Startup and Enterprise 100 since version 10), and `shown`, how many items of the plan come back in
+  full (all, on every plan since version 10).
   The checks themselves run on the person's machine and are free for everyone.
 - **What is stored: a count.** `suggest_usage` (migration 0015) holds runs per account and day, for 3 days. Nothing
   of a digest or an answer is stored or logged; the key is never returned or logged. On a database without the
@@ -1588,7 +1619,7 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
 The dashboard lists them under Errors, on the overview and in Problems: one card per kind with how many in the
 period, the latest message, the place and the stack. They are a fact the app reported, never a model finding, so they
 are never counted as problems or detections. Like every list of problems, the cards come with the `problems`
-entitlement (Pro); Free sees how many there were. `GET /api/projects/<secret>` and the account's stats carry them as
+entitlement (every plan); a plan without it sees how many there were. `GET /api/projects/<secret>` and the account's stats carry them as
 `errors` (the kinds seen in the period, the latest first, at most 50) and `totals.errors`.
 
 Not there: grouping by anything but type and place, more than the latest message and stack per kind, alerts,
@@ -1619,20 +1650,20 @@ text), `src/report-sweep.ts` is the hourly run, `src/report-routes.ts` the pages
   no `report_next` gets its next slot and nothing is sent that run; a due one is claimed (report_next moved on in one
   statement) and sent. An hourly report is sent only when something critical or important is listed, or the last
   hour had a problem. Period: hourly and daily the last 24 hours, weekly 7 days, monthly 30, cut to what the app's
-  plan shows (Free: 7 days).
-- **What is in it, in order.** The model's summary (Pro apps, src/suggest.ts modelText; an hourly report asks at most
+  plan shows.
+- **What is in it, in order.** The model's summary (src/suggest.ts modelText; an hourly report asks at most
   every 6 hours), critical and important items with a prompt for a coding agent each (not for an app on a plan
-  without the `prompts` entitlement, Free since 2026-11-30: its items keep what, where and how often, lose the prompt,
+  without the `prompts` entitlement, Free from 2026-11-30 until version 10: its items keep what, where and how often, lose the prompt,
   and one line says which plan has them; setup items and the "stopped sending data" check keep theirs, and the model
   is told to say no fix when no app on the account has them), the apps' numbers against the
-  period before, the pull requests the GitHub App reviewed on linked repositories, visitors (Pro), security and
+  period before, the pull requests the GitHub App reviewed on linked repositories, visitors (a plan with visitor analytics), security and
   unusual activity (new terminals, passkeys and password changes on the account; request storms, odd behaviour and
   traffic that tripled; no IP addresses, none are stored), setup (no data yet, no data for 3 days, the model failing
-  to load, an app past Free's apps, GitHub not connected), worth a look, the last `genclass suggest` answer, and
+  to load, an app past its plan's apps, GitHub not connected), worth a look, the last `genclass suggest` answer, and
   "Upgrade your website design" (measured contrast and layout checks, the suggest answer's designs with their prompts,
-  and three sites to learn from that day, one of them 3D, `SHOWCASE`). An app on Free gets its totals, its setup items
-  and the P0 rules on its hours (silent, spike), never its problems' kinds, pages or prompts, and the email has Pro's
-  box with the trial.
+  and three sites to learn from that day, one of them 3D, `SHOWCASE`). A locked app (past its plan's apps) gets its
+  setup item only. Until version 10 an app on Free got its totals, its setup items and the P0 rules on its hours
+  (silent, spike), and the email had Pro's box with the trial.
 - **Priorities** are rules in `appItems`, tested in `test/report.test.ts`: P0 a failing endpoint 3 times, a duplicate,
   race or failure on a payment page (checkout, pay, billing, cart, order, subscribe, invoice), a blank page, a page that
   stopped taking clicks or scrolling (3 times), an app silent for 6 hours after 36 page loads spread over at least 12 of the 18 hours before,
@@ -1773,8 +1804,8 @@ npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "
 ```
 
 The dashboard link then returns 404 and later batches with that token are stored in R2 only (the in-memory token cache
-may keep aggregating for up to 5 minutes). Raw R2 objects under `events/` expire after 90 days; an app on a paid plan
-also has copies under `export/<token>/`, deleted with
+may keep aggregating for up to 5 minutes). Raw R2 objects under `events/` expire after 90 days; an app whose plan
+includes export (every plan since version 10) also has copies under `export/<token>/`, deleted with
 `npx --yes wrangler@4 r2 object delete "genclass-telemetry/<key>" --remote` for each key the Cloudflare API lists under
 that prefix.
 
