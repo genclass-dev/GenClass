@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.20
 
 - **Every command works on a free account.** genclass.dev's plans moved up one tier on 2026-12-04 (billing/plans.json
   version 10): Free now has what Solo Dev had, the genclass command included. The command no longer treats "the
