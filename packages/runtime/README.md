@@ -50,7 +50,7 @@ import "@genclass/runtime/auto"; // first line of your entry file (Next.js 15.3+
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.5"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.11"></script>
 ```
 
 That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
@@ -58,8 +58,8 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
-**Versions:** this README describes `0.3.0` with model `@genclass/runtime-model@0.2.0`. The newest line is
-`0.3.0-beta.5`, npm's `beta` dist-tag (`0.3.0-beta.1` to `beta.5` were released between 2026-10-22 and 2026-11-02);
+**Versions:** this README describes `0.3.0` with model `@genclass/runtime-model@0.2.0`. The newest release is
+`0.3.0-beta.11`, npm's `beta` dist-tag (checked 2026-12-03);
 npm's `latest` is still the older `0.2.3` (`npm view @genclass/runtime dist-tags` shows them now). Every npm and npx
 command here names `@beta`: without it npm installs `0.2.x`, which has no token, dashboard, interaction analytics,
 visual checks or agent link and ignores those options without a word (a TypeScript app gets a type error for
@@ -532,7 +532,7 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 **3. One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.5" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.11" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` and loads the model worker and the overlay on demand from the same version; `data-mode`,
@@ -653,7 +653,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.9"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.11"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
