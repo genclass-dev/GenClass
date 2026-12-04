@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: a race's regression test counts page lines.** Explore compares page text as counts, so a product name the
+  page always shows once, on a card, and a stale search result showed a second time was "only in the failing run".
+  The test `genclass_explain` wrote then asserted that the page never shows that name, which the card alone broke:
+  the test stayed red after the fix. It now reads the counts the finding's evidence keeps (`textCounts`): a line the
+  page shows in both orders is asserted by how many times it is there (no more often than with responses in request
+  order; a line the failing order showed less often, no less often), and a line one side never shows is asserted by
+  presence as before. Found rehearsing the flow on the walkthrough's shop, covered by tests.
+
 ## 0.2.3 (2026-12-03)
 
 - **`genclass_sessions` and `genclass_heatmap` say what a visit's problems were.** The list names each visit's

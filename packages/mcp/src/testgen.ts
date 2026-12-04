@@ -3,9 +3,9 @@
 // @genclass/runtime/agent link delivers the responses in exactly the order that produced the bug, on any machine,
 // with or without the MCP bridge running. It asserts the generic fact that made the finding (no response overwrote
 // newer data in that field, no identical request from a second click, the error does not recur, the state and page
-// text the request-order baseline ended with), and leaves a marked place for the domain assertion the developer or
-// agent knows (what the user should see). A test it cannot give a generic assertion fails until one is written: it
-// never passes while asserting nothing.
+// text the request-order baseline ended with, a line both orders show by how many times the page shows it), and
+// leaves a marked place for the domain assertion the developer or agent knows (what the user should see). A test it
+// cannot give a generic assertion fails until one is written: it never passes while asserting nothing.
 //
 // Every string from the page goes into the file as a JSON string literal (never as code); patterns are built at run
 // time with new RegExp from such a literal. Values the page redacted ("[redacted]") become a placeholder.
@@ -233,12 +233,28 @@ export function regressionTest(f: Finding, run: Run | undefined, spec: ScheduleS
     }
     // page lines are compared with the agent's own snapshot (the same line splitting as the recording)
     // a line with an age in it reads differently a minute later: it can be no line a test asserts
-    for (const l of onlyBase.filter((x) => !agesIn(x)).slice(0, 3)) {
-      lines.push(`  expect(snap.text, "the page shows what it shows with responses in request order").toContain(${lit(l)});`);
+    const inBase = onlyBase.filter((x) => !agesIn(x)).slice(0, 3);
+    const inRun = onlyRun.filter((x) => !agesIn(x)).slice(0, 3);
+    // Explore compares lines as counts (compare.ts textCounts), so a line "only" one side shows can be on the other
+    // side's page too, fewer times: a product card's name that a stale result repeats is on the page in every order.
+    // Such a line is asserted by how many times the page shows it; whether it is there says nothing.
+    const counts = (ev.textCounts as Record<string, { baseline?: unknown; run?: unknown }> | undefined) ?? {};
+    // a count goes into the file as code: a whole number or nothing (a snapshot holds at most 300 lines)
+    const times = (l: string, side: "baseline" | "run"): number => {
+      const n = counts[l]?.[side];
+      return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 300) : 0;
+    };
+    const onBoth = (l: string): boolean => times(l, "baseline") > 0 && times(l, "run") > 0;
+    const counted = (l: string): string => `expect(shows(${lit(l)}), "the page shows this line elsewhere too: ${times(l, "baseline")} time(s) with responses in request order, ${times(l, "run")} in the failing order")`;
+    if ([...inBase, ...inRun].some(onBoth)) lines.push(`  const shows = (line: string) => (snap.text ?? []).filter((l: string) => l === line).length;`);
+    for (const l of inBase) {
+      if (onBoth(l)) lines.push(`  ${counted(l)}.toBeGreaterThanOrEqual(${times(l, "baseline")});`);
+      else lines.push(`  expect(snap.text, "the page shows what it shows with responses in request order").toContain(${lit(l)});`);
       asserts++;
     }
-    for (const l of onlyRun.filter((x) => !agesIn(x)).slice(0, 3)) {
-      lines.push(`  expect(snap.text, "the page does not show what only the failing order showed").not.toContain(${lit(l)});`);
+    for (const l of inRun) {
+      if (onBoth(l)) lines.push(`  ${counted(l)}.toBeLessThanOrEqual(${times(l, "baseline")});`);
+      else lines.push(`  expect(snap.text, "the page does not show what only the failing order showed").not.toContain(${lit(l)});`);
       asserts++;
     }
     for (const m of errs.slice(0, 1)) errorAssert(undefined, m);

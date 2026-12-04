@@ -453,7 +453,9 @@ matches by its prefix; a target without a name is flagged for checking; the reco
 that shape, no `identical-in-flight` on that signature, no recurrence of the error (by name and shape), the baseline's
 page lines, form values and request counts for a race and none of the failing run's (compared with the agent's own
 snapshot; store values only when nothing visible differed, so a cache's bookkeeping cannot keep a fixed page failing; a
-line with an age in it is no assertion, a field with a generated name is found by the rest of its name, and a field with nothing but a generated name gets a note instead of a line). A finding it
+line both orders show, one of them more often (a product card's name that a stale result repeats), is asserted by how
+many times the page shows it, from the finding's `textCounts`, because the card alone would fail "the page does not
+show it" on the fixed page too; a line with an age in it is no assertion, a field with a generated name is found by the rest of its name, and a field with nothing but a generated name gets a note instead of a line). A finding it
 cannot give a generic assertion produces a test that fails until the domain assertion is written: it never passes
 while asserting nothing. Page strings enter the file only as JSON string literals.
 
