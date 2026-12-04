@@ -27,7 +27,8 @@
 //   GET  /api/cli/watch/heat?id=<app>&days&route&dev the heatmap: clicks, paint timings, findings (`genclass heatmap`)
 //
 // Invariants:
-// - The genclass command is Pro's (the owner's call, 2026-11-13), its setup is not (2026-11-24: people set their app
+// - Since plans.json version 10 (2026-12-04) every plan has the command (entitlement `cli`), Free too. Before it, and
+//   for a plan file without the key: the genclass command is Pro's (the owner's call, 2026-11-13), its setup is not (2026-11-24: people set their app
 //   up first and start the trial after): a CLI session of an account with neither a plan (paid, in its trial, or
 //   GenClass's grant) nor an active place in a team that has one gets 402 `needs_pro` from every route but the
 //   overview, the account and the GitHub App's state (cliPaid; PRO_ROUTE_RE). The setup reads only those: the
@@ -68,7 +69,7 @@ import { isKind, KINDS } from "./forward.js";
 import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
-import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
+import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
@@ -130,7 +131,9 @@ async function teamPlanJson(c: C, work: { access: Access; owner: string | null }
 async function cliVia(c: C, a: Auth): Promise<"plan" | "team" | "open" | null> {
   if (a.via !== "bearer" || !PAID_PLANS.length || !canBuy(c.env, a.account)) return "open";
   const w = await workingAccess(c, a.account.id);
-  return w.access.source === null ? null : w.access.source === "open" ? "open" : w.team ? "team" : "plan";
+  // a plan whose file gives the command (entitlement `cli`; every plan since plans.json version 10, Free too)
+  if (w.access.source === null) return hasCli(w.access) ? "plan" : null;
+  return w.access.source === "open" ? "open" : w.team ? "team" : "plan";
 }
 
 /** The genclass command works for this session (cliVia). */

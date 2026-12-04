@@ -68,7 +68,7 @@ export type PlanId = "free" | "team" | "business" | "enterprise";
  * fix each problem, the "Fix:" advice and the prompt for a coding agent, on the dashboard, in the email and in the
  * genclass command. A plan file without `problems`, `ask` or `prompts` gives them (hasProblems, hasAsk, hasPrompts).
  */
-export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "prompts" | "live_watch";
+export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "prompts" | "live_watch" | "cli";
 
 export interface Plan {
   id: PlanId;
@@ -106,7 +106,7 @@ export interface Plan {
    */
   suggestions?: { per_day: number; shown: number | null };
   /** A key a plan leaves out counts as false (entitled). */
-  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "prompts" | "live_watch">, boolean>;
+  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "prompts" | "live_watch" | "cli">, boolean>;
   features: { text: string; available: boolean }[];
 }
 
@@ -620,6 +620,11 @@ export const hasProblems = (a: Access): boolean => a.plan.entitlements.problems 
 export const hasAsk = (a: Access): boolean => a.plan.entitlements.ask !== false;
 /** How to fix each problem (the "Fix:" advice and the coding agent's prompt); a plan file without the key gives it. */
 export const hasPrompts = (a: Access): boolean => a.plan.entitlements.prompts !== false;
+/**
+ * The genclass command's routes (src/cli.ts cliVia; plans.json version 10, 2026-12-04: every plan, Free too). A plan
+ * file without the key keeps the rule of version 5 to 9: the command needs a paid plan, its trial or a grant.
+ */
+export const hasCli = (a: Access): boolean => a.plan.entitlements.cli === true;
 /** What a stats answer says when the problems are left out: the plan that shows them, its trial, and where to start it. */
 export const problemsLock = (upgradeUrl: string, country?: string | null, e: "problems" | "prompts" = "problems"): { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null } => {
   const p = firstPaidWith(e);
