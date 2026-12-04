@@ -190,6 +190,12 @@ visitor sends: the diagnostics, and a Live Watch recording of the page (its layo
 scrolling). The text is what your dashboard shows you: your apps' names, their page paths, counts and lists of
 problems.
 
+On the pages you use signed in, the page also tells us which recording is yours: the recording's id, sent to
+genclass.dev with your sign-in and kept with your account's id. People at GenClass use it to see how much each
+account uses the dashboard and to open that account's recordings. It is deleted with the recording, and when you
+delete your account the recordings of your own visits are deleted with it. A recording of the sample dashboard or of
+a public page belongs to no account.
+
 In a recording, e-mail addresses and long numbers are dots, what you type is dots, and a conversation with Cluks is
 dots. Your app keys are dots or an empty box. An agent link, an export key, the setup prompts and commands, and the
 command that signs a terminal in are an empty box: their text is never sent. Not recorded at all: the pages to sign

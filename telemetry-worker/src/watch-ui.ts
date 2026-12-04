@@ -2070,6 +2070,9 @@ function watchClient(): void {
     if (r) await openPlayer(r, null, Number(at) || 0);
   }
   (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession, play: playAt };
+  // a link to one recording: <the app's dashboard>?rec=<id>#recordings opens it from its start
+  const linked = new URLSearchParams(location.search).get("rec");
+  if (linked && /^[0-9a-f]{16}$/.test(linked)) void playAt(linked, 0);
 }
 
 /**
