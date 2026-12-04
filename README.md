@@ -30,8 +30,8 @@ A small model runs on the user's device, in a Web Worker, with no LLM call and n
 Free, with no account:
 
 ```bash
-npx @genclass/runtime@beta init         # adds the runtime to your app: shows the diff and asks before it writes
-npx @genclass/runtime@beta scan <url>   # checks any page for visual bugs and adds nothing to it
+npx @genclass/runtime@beta init         # adds the runtime to your app; shows the diff first
+npx @genclass/runtime@beta scan <url>   # checks any page for visual bugs; adds nothing to it
 ```
 
 - **`init`** finds your framework, installs the package and adds one import first in your entry file. It also creates
@@ -46,19 +46,21 @@ npx @genclass/runtime@beta scan <url>   # checks any page for visual bugs and ad
 For your coding agent:
 
 ```bash
-npx -y @genclass/mcp@0.2.3 init   # Claude Code: adds the server to .mcp.json, then shows the lines for your dev build and asks
+npx -y @genclass/mcp@0.2.3 init   # adds the MCP server to this project (Claude Code)
 ```
 
-[`@genclass/mcp`](packages/mcp) is a free MCP server with no dependencies, for Claude Code, Cursor, VS Code, Codex CLI,
-Gemini CLI and [other clients](packages/mcp/README.md#install). It connects to your app's pages running on your
-machine (development builds, not your users' sessions) and gives the agent what happened in order, runs of your steps
-with the responses arriving in other orders, a replay of the order that broke, and a Playwright test that fails while
-the bug is there ([more below](#new-your-coding-agent-can-see-the-race-replay-it-and-prove-the-fix)).
+[`@genclass/mcp`](packages/mcp) is a free MCP server with no dependencies. It connects to your app's pages running
+on your machine (development builds, not your users' sessions) and gives the agent what happened in order, runs of
+your steps with the responses arriving in other orders, a replay of the order that broke, and a Playwright test that
+fails while the bug is there ([more below](#new-your-coding-agent-can-see-the-race-replay-it-and-prove-the-fix)).
+`init` writes `.mcp.json` and the `genclass` skill, then shows the lines it would add to your app's development build
+and asks first. Cursor, VS Code, Codex CLI, Gemini CLI and other clients:
+[one block each](packages/mcp/README.md#install).
 
 The guided setup, paid after a free trial:
 
 ```bash
-npx genclass   # signs you in, adds GenClass to your app, then walks you through the dashboard, the GitHub App and your coding agent
+npx genclass   # signs you in, adds GenClass to your app and walks you through the rest
 ```
 
 Setting your app up with it is free. Its other commands (`npx genclass dashboard`, `npx genclass suggest` and the
