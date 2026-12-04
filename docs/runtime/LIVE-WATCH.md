@@ -181,7 +181,10 @@ monthly count bound how many.
   last 30, side by side, starting from the latest copy of the page among them, or looking back 60 chunks at a time
   for it; the screen shows as soon as one copy has come and plays forward as the rest does. The store is read ten
   chunks a request, six requests at once (a Worker keeps at most six storage connections open), and each request
-  reads its chunks in parallel. Click a screen (or Tab to it and press Enter) to follow it:
+  reads its chunks in parallel. A screen's events always play in order: what an earlier chunk still has waiting
+  plays at once before the next chunk starts (a page's leave landing after the next page's copy counted a visitor
+  still browsing as gone; 30 visitors on genclass.dev, 2026-12-04). While a screen is pressed the rows hold still,
+  and the click follows the screen that was pressed. Click a screen (or Tab to it and press Enter) to follow it:
   it is shown alone, as large as fits beside a panel that lists the visit and what they do ("Clicked 'Add to cart'",
   from the rebuilt page's own button text), with "2 of 9" and buttons for the previous and next visitor. Esc or
   Everyone goes back, and the arrow keys go to the previous or next visitor, wherever the focus is on the page (not

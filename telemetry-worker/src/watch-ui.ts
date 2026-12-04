@@ -889,6 +889,8 @@ function watchClient(): void {
     /** reading the earlier chunks from the store; live chunks wait in `pending` until it is done */
     catching?: Promise<void>;
     pending?: any[];
+    /** a live chunk's events still waiting for their moment, in order (see play) */
+    queue?: { e: any[]; h: any }[];
   }
   const void_ = $("lw-void");
   const world = $("lw-world");
@@ -905,6 +907,8 @@ function watchClient(): void {
   let locked = false;
   /** The rows need working out again (on the next frame). */
   let dirty = true;
+  /** A screen is pressed: the rows stay where they are until the pointer comes up. */
+  let pressed = false;
 
   const W = (): number => world.clientWidth || void_.clientWidth || 0;
   const H = (): number => void_.clientHeight || 0;
@@ -1136,8 +1140,9 @@ function watchClient(): void {
     (el as any)._dur = dur;
     (el as any)._chip = chip;
     tiles.set(rec, t);
-    // placed before it fades in, so it does not slide in from a corner
-    layout();
+    // placed before it fades in, so it does not slide in from a corner (not while a screen is pressed: then on release)
+    if (pressed) dirty = true;
+    else layout();
     setTimeout(() => el.classList.remove("new"), 40);
     return t;
   }
@@ -1165,10 +1170,13 @@ function watchClient(): void {
     if (e[0] === "S") {
       // its first copy gives the screen its real size: fit the canvas to it (unless the viewer moved it)
       const first = t.el.classList.contains("nosnap");
+      const back = t.state === "left";
       t.el.classList.remove("nosnap");
       t.state = "on";
       t.last = Date.now();
       if (first) dirty = true;
+      // the next page of a visit that had just left: counted again at once
+      if (back) count();
     }
     if (e[0] === "S" && e[2]) {
       if (e[2].route) setRoute(t, e[2].route);
@@ -1199,18 +1207,46 @@ function watchClient(): void {
     (t.el as any)._far.textContent = r;
     if (follow === t) renderSide();
   }
-  /** A chunk's events at the pace they happened (live), or all at once (catching up). */
+  /**
+   * A chunk's events at the pace they happened (live), or all at once (catching up). A screen's events always land in
+   * order: what an earlier chunk still has waiting plays at once before the next chunk starts. A page's leave (X) went
+   * out at the end of its chunk, the next page's copy came about 150 ms later in the next one and played first, and
+   * the leave landing after it marked a visitor still browsing as gone: the count said 17 of 30, and quiet screens
+   * were dropped and added again, so the rows moved under the pointer (30 visitors on genclass.dev, 2026-12-04).
+   */
   function play(t: Tile, ev: any[][], quick: boolean): void {
+    drain(t);
     if (quick || !ev.length) {
       for (const e of ev) applyEvent(t, e, true);
       return;
     }
     const t0 = ev[0]![1];
+    const q = (t.queue = t.queue || []);
     for (const e of ev) {
       const d = Math.min(1500, Math.max(0, e[1] - t0));
-      if (d < 8) applyEvent(t, e, false);
-      else setTimeout(() => tiles.has(t.rec) && applyEvent(t, e, false), d);
+      if (d < 8 && !q.length) {
+        applyEvent(t, e, false);
+        continue;
+      }
+      const item: { e: any[]; h: any } = { e, h: null };
+      item.h = setTimeout(() => {
+        // this one and any before it still waiting, in order
+        const i = q.indexOf(item);
+        if (i < 0) return;
+        const due = q.splice(0, i + 1);
+        for (const x of due) if (x !== item) clearTimeout(x.h);
+        if (tiles.has(t.rec)) for (const x of due) applyEvent(t, x.e, false);
+      }, d);
+      q.push(item);
     }
+  }
+  /** A screen's waiting events, played at once in order (a later chunk is about to play). */
+  function drain(t: Tile): void {
+    const q = t.queue;
+    if (!q || !q.length) return;
+    const due = q.splice(0, q.length);
+    for (const x of due) clearTimeout(x.h);
+    if (tiles.has(t.rec)) for (const x of due) applyEvent(t, x.e, false);
   }
   /**
    * A screen's past from the store: from the last copy of the page on, what is on the screen now. Live chunks that
@@ -1456,13 +1492,31 @@ function watchClient(): void {
       // left (and no next page within 8 s): goes
       if (t.state === "left" && nowMs - t.last > 8000) dropTile(t);
     }
-    if (dirty) layout();
+    if (dirty && !pressed) layout();
   }
   // input
   (function input(): void {
+    // the screen under the pointer when it went down: the one a click follows, even if the rows moved before it came
+    // up (a new visitor arriving between the press and the release moved the screen and the click was lost)
+    let downOn: { t: Tile; at: number } | null = null;
+    world.addEventListener("pointerdown", (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const el = (e.target as any).closest ? (e.target as any).closest(".lw-tile") : null;
+      downOn = el && el._t ? { t: el._t, at: Date.now() } : null;
+      if (downOn) pressed = true;
+    });
+    // the rows catch up on the next frame
+    const release = (): void => {
+      pressed = false;
+    };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
     world.addEventListener("click", (e: MouseEvent) => {
       const el = (e.target as any).closest ? (e.target as any).closest(".lw-tile") : null;
-      if (el && el._t && el._t !== follow) focusTile(el._t);
+      let t: Tile | null = el && el._t ? el._t : null;
+      if (downOn && Date.now() - downOn.at < 1200 && tiles.has(downOn.t.rec)) t = downOn.t;
+      downOn = null;
+      if (t && t !== follow) focusTile(t);
     });
     world.addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.key !== "Enter" && e.key !== " ") return;
