@@ -11,8 +11,8 @@
 // time with new RegExp from such a literal. Values the page redacted ("[redacted]") become a placeholder.
 
 import type { ActStep, Finding, Run, ScheduleSpec } from "./types.js";
-import { agesIn, clean, pathShape, shape } from "./text.js";
-import { shownField, type FieldDiff } from "./compare.js";
+import { agesIn, clean, pathShape, shape, times } from "./text.js";
+import { onBothSides, shownField, type FieldDiff } from "./compare.js";
 
 const lit = (s: unknown): string => JSON.stringify(clean(s, 200));
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -238,23 +238,18 @@ export function regressionTest(f: Finding, run: Run | undefined, spec: ScheduleS
     // Explore compares lines as counts (compare.ts textCounts), so a line "only" one side shows can be on the other
     // side's page too, fewer times: a product card's name that a stale result repeats is on the page in every order.
     // Such a line is asserted by how many times the page shows it; whether it is there says nothing.
-    const counts = (ev.textCounts as Record<string, { baseline?: unknown; run?: unknown }> | undefined) ?? {};
-    // a count goes into the file as code: a whole number or nothing (a snapshot holds at most 300 lines)
-    const times = (l: string, side: "baseline" | "run"): number => {
-      const n = counts[l]?.[side];
-      return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 300) : 0;
-    };
-    const onBoth = (l: string): boolean => times(l, "baseline") > 0 && times(l, "run") > 0;
-    const counted = (l: string): string => `expect(shows(${lit(l)}), "the page shows this line elsewhere too: ${times(l, "baseline")} time(s) with responses in request order, ${times(l, "run")} in the failing order")`;
-    if ([...inBase, ...inRun].some(onBoth)) lines.push(`  const shows = (line: string) => (snap.text ?? []).filter((l: string) => l === line).length;`);
+    // A count goes into the file as code: onBothSides() gives whole numbers or nothing.
+    const both = (l: string) => onBothSides(ev.textCounts, l);
+    const counted = (l: string, n: { baseline: number; run: number }, is: string): string => `  expect(shows(${lit(l)}), "the page shows this line elsewhere too: ${times(n.baseline)} with responses in request order, ${n.run} in the failing order").${is}(${n.baseline});`;
+    if ([...inBase, ...inRun].some((l) => both(l))) lines.push(`  const shows = (line: string) => (snap.text ?? []).filter((l: string) => l === line).length;`);
     for (const l of inBase) {
-      if (onBoth(l)) lines.push(`  ${counted(l)}.toBeGreaterThanOrEqual(${times(l, "baseline")});`);
-      else lines.push(`  expect(snap.text, "the page shows what it shows with responses in request order").toContain(${lit(l)});`);
+      const n = both(l);
+      lines.push(n ? counted(l, n, "toBeGreaterThanOrEqual") : `  expect(snap.text, "the page shows what it shows with responses in request order").toContain(${lit(l)});`);
       asserts++;
     }
     for (const l of inRun) {
-      if (onBoth(l)) lines.push(`  ${counted(l)}.toBeLessThanOrEqual(${times(l, "baseline")});`);
-      else lines.push(`  expect(snap.text, "the page does not show what only the failing order showed").not.toContain(${lit(l)});`);
+      const n = both(l);
+      lines.push(n ? counted(l, n, "toBeLessThanOrEqual") : `  expect(snap.text, "the page does not show what only the failing order showed").not.toContain(${lit(l)});`);
       asserts++;
     }
     for (const m of errs.slice(0, 1)) errorAssert(undefined, m);

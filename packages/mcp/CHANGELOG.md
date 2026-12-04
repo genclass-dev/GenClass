@@ -9,6 +9,12 @@
   page shows in both orders is asserted by how many times it is there (no more often than with responses in request
   order; a line the failing order showed less often, no less often), and a line one side never shows is asserted by
   presence as before. Found rehearsing the flow on the walkthrough's shop, covered by tests.
+- **Fixed: a race's title and report no longer say the baseline lacks a line it shows.** For the same reason the
+  finding read `it shows "Reading lamp", which the baseline does not` while the baseline showed that line once. The
+  title and the report's first line now name a line the other side never shows when there is one (`it shows "Real
+  wood desk", which the baseline does not`), and otherwise say how often each side shows it (`it shows "Reading lamp"
+  2 times, 1 in the baseline`). The lists under "page text only in this run" and in `genclass_explain` add the same
+  to such a line: `"Reading lamp" (2 times in this run, 1 in the baseline)`.
 
 ## 0.2.3 (2026-12-03)
 

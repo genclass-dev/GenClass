@@ -247,6 +247,26 @@ describe("mcp: tools against a live bridge", () => {
     expect(ex.text).toContain('toContain("Results for react")');
   });
 
+  it("explore report and explain: a line the baseline shows too says how often each side shows it, not that the baseline lacks it", async () => {
+    const { c, port } = await start();
+    await call(c, "genclass_explore", { action: "start", runs: 1, route: "/" });
+    // the Tiny Shop: product cards the page always shows, and the search results above them; the seeded run ends on a stale answer
+    const cards = ["Reading lamp", "Retro keyboard"];
+    for (const results of [["React handbook"], ["React handbook"], ["React handbook", "Reading lamp", "Real wood desk"]]) {
+      const p = await page(port, "/");
+      await p.send([{ t: "steps", steps: [act(0, "type", 'input "Search the shop"', "react")], order: [] }, { t: "snapshot", snapshot: snap({}, [...results, ...cards]) }]);
+    }
+    const r = await call(c, "genclass_explore", { action: "report" });
+    expect(r.text).toContain('under seed 1 it shows "Real wood desk", which the baseline does not.');
+    expect(r.text).toContain('page text only in this run: "Reading lamp" (2 times in this run, 1 in the baseline), "Real wood desk"');
+    expect(r.text).not.toContain('it shows "Reading lamp", which the baseline does not');
+    const ex = await call(c, "genclass_explain", { id: "f1" });
+    expect(ex.text).toContain('The page depends on response order: under "seed 1" it shows "Real wood desk", which the baseline does not');
+    expect(ex.text).toContain('- page text in the failing run only: "Reading lamp" (2 times in the failing run, 1 in the baseline)\n');
+    expect(ex.text).toContain('- page text in the failing run only: "Real wood desk"\n');
+    expect(ex.text).toContain('expect(shows("Reading lamp"), "the page shows this line elsewhere too: 1 time with responses in request order, 2 in the failing order").toBeLessThanOrEqual(1);');
+  });
+
   it("explore report: store values that differ while the page is the same are internal state, not a race; 0 compared says so", async () => {
     const { c, port } = await start();
     await call(c, "genclass_explore", { action: "start", runs: 2, route: "/list" });
