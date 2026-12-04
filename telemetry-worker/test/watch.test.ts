@@ -8,7 +8,7 @@ import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
 import { FREE, planById } from "../src/plans.js";
-import { chunkKey, cityOf, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
+import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -458,6 +458,33 @@ describe("Live Watch: the player rebuilds a page with its own styles and images 
     expect(fd.querySelector("link")!.getAttribute("href")).toBe("https://shop.example/_next/static/chunks/a.css");
     await win.happyDOM.abort();
     win.close();
+  });
+});
+
+describe("Recordings: a link to one recording (?rec=<id>#recordings)", () => {
+  it("opens that recording's player on load; an id that is not in the list, or not an id, opens nothing", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const rec = "0123456789abcdef";
+    const at = new Date().toISOString();
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: at, last_at: at, device: "desktop", country: "CA", city: "Toronto", entry: "/account", dur_ms: 3000, pages: 1, clicks: 0, flags: 0, chunks: 1, ended: 1 }], live: [], runtime: "0.3.0-beta.11" };
+    const chunks = { chunks: [{ s: 0, ev: [["S", 0, { url: "https://genclass.dev/account", w: 1280, h: 800, route: "/account", dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}]], [0, 0]]] }], next: null };
+    const opened = async (query: string): Promise<boolean> => {
+      const win = new Window({ url: `https://genclass.dev/account/apps/0123456789abcdef${query}#recordings`, settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+      const doc = win.document;
+      doc.body.innerHTML = `<script type="application/json" id="project">{"name":"GenClass","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+      const fetchStub = async (u: string) => new win.Response(JSON.stringify(String(u).includes(`/watch/${rec}`) ? chunks : answer), { status: 200 });
+      new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+      await new Promise((r) => setTimeout(r, 120));
+      const on = doc.querySelector("#rc-stage iframe") !== null;
+      await win.happyDOM.abort();
+      win.close();
+      return on;
+    };
+    expect(await opened(`?rec=${rec}`)).toBe(true);
+    expect(await opened("")).toBe(false);
+    expect(await opened("?rec=fedcba9876543210")).toBe(false);
+    expect(await opened("?rec=../../x")).toBe(false);
   });
 });
 
@@ -1100,5 +1127,97 @@ describe("Recordings: a row says what its problems were (the owner, 2026-12-02: 
     expect([...doc.querySelectorAll("#rc-mks .mk.f")].map((m) => m.getAttribute("title"))).toEqual(["JS error: TypeError: x is not a function (app.js:120)", "GenClass finding: Stale response: GET /api/search was answered.", "JS error"]);
     await win.happyDOM.abort();
     win.close();
+  });
+});
+
+describe("Live Watch: whose visit, on genclass.dev's own dashboard (migration 0030, src/self.ts)", () => {
+  /** GenClass's own app (SELF_TOKEN) in its owner's account, and two customers signed in beside it. */
+  async function own() {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    e.SELF_TOKEN = app.token;
+    const bo = await signedIn(e, "bo@example.com"), cy = await signedIn(e, "cy@example.com");
+    const say = (who: { cookie: string } | null, rec: unknown, origin?: string) => call(e, "POST", "/api/account/self-watch", { body: { rec }, cookie: who?.cookie, origin });
+    const pairs = () => sql.rows("SELECT rec, account_id FROM watch_accounts ORDER BY rec");
+    const keys = () => [...b.objects.keys()].filter((k) => k.startsWith("watch/")).sort();
+    return { e, sql, app, owner: cookie, bo, cy, say, pairs, keys };
+  }
+
+  it("the page's POST keeps which account a recording is: signed in, our origin, a recording's id; the first to say so", async () => {
+    const { e, sql, app, bo, cy, say, pairs } = await own();
+    expect((await say(null, REC(1))).status).toBe(401);
+    expect((await say(bo, REC(1), "https://evil.example")).status).toBe(403);
+    expect((await call(e, "GET", "/api/account/self-watch", { cookie: bo.cookie })).status).toBe(405);
+    for (const bad of ["", "nope", REC(1).toUpperCase(), `${REC(1)}0`, 7, null]) expect((await say(bo, bad)).status, String(bad)).toBe(400);
+    expect(pairs()).toEqual([]);
+    const ok = await say(bo, REC(1));
+    expect(ok.status).toBe(204);
+    expect(await ok.text()).toBe("");
+    expect(sql.rows("SELECT * FROM watch_accounts")).toEqual([{ token: app.token, rec: REC(1), account_id: bo.account.id, at: now().toISOString() }]);
+    // said again, by them or by someone else: the same answer, and the first row stays as it is
+    const first = now().toISOString();
+    setNow(new Date(now().getTime() + 60_000));
+    expect((await say(bo, REC(1))).status).toBe(204);
+    expect((await say(cy, REC(1))).status).toBe(204);
+    expect(sql.rows("SELECT * FROM watch_accounts")).toEqual([{ token: app.token, rec: REC(1), account_id: bo.account.id, at: first }]);
+    expect((await say(cy, REC(2))).status).toBe(204);
+    expect(pairs()).toEqual([{ rec: REC(1), account_id: bo.account.id }, { rec: REC(2), account_id: cy.account.id }]);
+  });
+
+  it("a collector without SELF_TOKEN (one you host yourself) has no such route and keeps nothing", async () => {
+    const { env: e, sql } = env();
+    const s = await signedIn(e);
+    expect((await call(e, "POST", "/api/account/self-watch", { body: { rec: REC(1) }, cookie: s.cookie })).status).toBe(404);
+    e.SELF_TOKEN = "not-an-app-key";
+    expect((await call(e, "POST", "/api/account/self-watch", { body: { rec: REC(1) }, cookie: s.cookie })).status).toBe(404);
+    expect(sql.rows("SELECT * FROM watch_accounts")).toEqual([]);
+  });
+
+  it(`an account pairs at most ${PAIRS_A_DAY} recordings a day; the answer stays 204`, async () => {
+    const { sql, app, bo, cy, say } = await own();
+    const count = (id: string) => sql.rows("SELECT COUNT(*) AS n FROM watch_accounts WHERE account_id = ?", id)[0]!.n;
+    for (let i = 0; i < PAIRS_A_DAY; i++) sql.db.prepare("INSERT INTO watch_accounts (token, rec, account_id, at) VALUES (?, ?, ?, ?)").run(app.token, `f${String(i).padStart(15, "0")}`, bo.account.id, now().toISOString());
+    expect((await say(bo, REC(1))).status).toBe(204);
+    expect(count(bo.account.id)).toBe(PAIRS_A_DAY);
+    // someone else is not held back by it, and a day later neither are they
+    expect((await say(cy, REC(1))).status).toBe(204);
+    expect(count(cy.account.id)).toBe(1);
+    setNow(new Date(now().getTime() + 86_400_000 + 1000));
+    expect((await say(bo, REC(2))).status).toBe(204);
+    expect(count(bo.account.id)).toBe(PAIRS_A_DAY + 1);
+  });
+
+  it("a pairing goes with its recording: deleted in the dashboard, past its days, never arrived", async () => {
+    const { e, app, owner, bo, say, pairs } = await own();
+    await chunk(e, app.token, { rec: REC(1) });
+    await chunk(e, app.token, { rec: REC(2) });
+    for (const r of [1, 2, 3]) expect((await say(bo, REC(r))).status).toBe(204); // the third recording never arrives
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(2)}`, { cookie: owner })).status).toBe(204);
+    expect(pairs().map((p) => p.rec)).toEqual([REC(1), REC(3)]);
+    await e.DB!.prepare("UPDATE watch_recordings SET last_at = ? WHERE rec = ?").bind(new Date(now().getTime() - (RECORDING_DAYS + 1) * 86_400_000).toISOString(), REC(1)).run();
+    expect(await watchRetention(e.DB!, e.BUCKET, now())).toBe(1);
+    expect(pairs().map((p) => p.rec)).toEqual([REC(3)]);
+    setNow(new Date(now().getTime() + (RECORDING_DAYS + 3) * 86_400_000));
+    await watchRetention(e.DB!, e.BUCKET, now());
+    expect(pairs()).toEqual([]);
+  });
+
+  it("a deleted account takes its own visits with it: their recordings, chunks and pairings; nobody else's", async () => {
+    const { e, sql, app, owner, bo, cy, say, pairs, keys } = await own();
+    for (const r of [1, 2, 3, 4]) await chunk(e, app.token, { rec: REC(r) });
+    await say(bo, REC(1));
+    await say(bo, REC(2));
+    await say(cy, REC(3)); // REC(4): a visit of someone signed out, or before this change
+    expect(keys()).toHaveLength(4);
+    const gone = await call(e, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie: bo.cookie });
+    expect(gone.status).toBeLessThan(300);
+    expect(sql.rows("SELECT rec FROM watch_recordings ORDER BY rec")).toEqual([{ rec: REC(3) }, { rec: REC(4) }]);
+    expect(keys()).toEqual([chunkKey(app.token, REC(3), 0), chunkKey(app.token, REC(4), 0)]);
+    expect(pairs()).toEqual([{ rec: REC(3), account_id: cy.account.id }]);
+    // GenClass's own app deleted: its recordings and every pairing under it
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}`, { body: { confirm: "delete" }, cookie: owner })).status).toBe(204);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
+    expect(pairs()).toEqual([]);
+    expect(keys()).toEqual([]);
   });
 });

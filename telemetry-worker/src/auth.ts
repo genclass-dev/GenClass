@@ -38,7 +38,7 @@
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
-import { forgetRecordings, watchApi } from "./watch.js";
+import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
 import {
@@ -1851,6 +1851,26 @@ async function removeCredential(c: C, id: string): Promise<Response> {
  * sessions, pending sign-in codes and the account row go. Apps created in the account (no private link) are deleted with their stats; apps
  * that still have a private link leave the account and keep working through that link, as before they were added.
  */
+/**
+ * POST /api/account/self-watch { rec }: genclass.dev's own signed-in pages run GenClass and record into GenClass's
+ * app (src/self.ts); the page says here which recording is this account's visit (src/watch.ts pairRecording), so
+ * GenClass can see how each account uses the dashboard. Only where SELF_TOKEN is set; answers 204 whether or not a
+ * row was written.
+ */
+async function selfWatch(c: C): Promise<Response> {
+  const token = c.env.SELF_TOKEN;
+  if (!token || !/^gc_[A-Za-z0-9]{22}$/.test(token)) return fail(404, "not found");
+  if (!originOk(c)) return csrfFail();
+  const a = await webSession(c);
+  if (!a) return signedOut();
+  const body = await readJson(c, 256);
+  if (body instanceof Response) return body;
+  if (typeof body.rec !== "string" || !REC_RE.test(body.rec)) return fail(400, "rec is a recording's id");
+  // a database without migration 0030 has no table yet: nothing is kept, and the page is told nothing went wrong
+  await pairRecording(c.db, token, body.rec, a.account.id, c.now).catch(() => undefined);
+  return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+}
+
 async function deleteAccount(c: C): Promise<Response> {
   const a = await browserWriter(c, "an account can be deleted");
   if (a instanceof Response) return a;
@@ -1894,6 +1914,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
   // their recordings (src/watch.ts)
   await forgetRecordings(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
+  // and its own visits to this dashboard, recorded under GenClass's app (src/self.ts; on its own: migration 0030)
+  await forgetAccountVisits(c.db, c.env.BUCKET, id).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody
   await forgetAccountGithub(c.db, id).catch(() => undefined);
   // requests to move a project from or to it (migration 0027, src/move.ts)
@@ -2316,6 +2338,8 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     }
     case "/api/account":
       return m === "DELETE" ? deleteAccount(c) : method();
+    case "/api/account/self-watch":
+      return post ? selfWatch(c) : method();
     case "/api/account/projects": {
       if (get) {
         const a = await authenticate(c);

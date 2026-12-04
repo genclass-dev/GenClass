@@ -56,7 +56,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/dashboard.ts` | ids and hashing, project creation and lookup, token cache, aggregation of a batch into counters, stats for the dashboard, retention |
 | `src/pages.ts` | HTML/CSS/JS for `/start`, `/start/open-source` and `/dashboard/<secret>`, and the shell and dashboard the account pages reuse (`/account/apps/<id>` is the dashboard in its account mode); the dashboard's views, its Connect dialog (Framework, API Keys, MCP, Analytics), the MCP view and the agent link box, Copy prompt and Copy as Markdown; inline, per-response CSP nonce, fonts from Google Fonts only |
 | `src/cluks.ts`, `src/cluks-ui.ts`, `scripts/cluks-docs.mjs` | Cluks, the dashboard's helper ([Cluks](#cluks-the-dashboards-helper)): its route, the account's facts, the docs search and the checks on its actions; its button and panel on every signed-in Studio page; the docs cut into sections at build time (`generated/cluks-docs.ts`, not committed) |
-| `src/self.ts` | GenClass on its own pages: `handle()` passes every response through `selfPage()`, which adds the runtime's script tag (heal mode, visual fixes, Live Watch, GenClass's own app key `SELF_TOKEN`) first in `<head>` and widens the page's Content-Security-Policy by the runtime's needs, on an allow-list of paths only (`WATCHED`: `/account`, `/account/get-started`, `/account/new`, `/account/apps/<id>`, `/account/github`, `/account/report`, `/dashboard/sample`). Never the sign-in pages, anything to do with paying, a page whose address is a secret (`/dashboard/<secret>`, `/start/<secret>`, move and invite links), `/unsubscribe` or the replay frame. What those pages show once or that works like a password is under `data-genclass-block` in the page's markup (`test/self.test.ts` renders the pages and reads them as the recorder does). Without `SELF_TOKEN` (every self-hosted collector) no page is changed. `SELF_ENDPOINT` names the ingest URL for a collector that is not genclass.dev (a local `wrangler dev` check). |
+| `src/self.ts` | GenClass on its own pages: `handle()` passes every response through `selfPage()`, which adds the runtime's script tag (heal mode, visual fixes, Live Watch, GenClass's own app key `SELF_TOKEN`) first in `<head>` and widens the page's Content-Security-Policy by the runtime's needs, on an allow-list of paths only (`WATCHED`: `/account`, `/account/get-started`, `/account/new`, `/account/apps/<id>`, `/account/github`, `/account/report`, `/dashboard/sample`). Never the sign-in pages, anything to do with paying, a page whose address is a secret (`/dashboard/<secret>`, `/start/<secret>`, move and invite links), `/unsubscribe` or the replay frame. What those pages show once or that works like a password is under `data-genclass-block` in the page's markup (`test/self.test.ts` renders the pages and reads them as the recorder does). Without `SELF_TOKEN` (every self-hosted collector) no page is changed. `SELF_ENDPOINT` names the ingest URL for a collector that is not genclass.dev (a local `wrangler dev` check). Whose visit: on the signed-in pages a second inline script (`selfPair`) posts the recording's id with the session cookie to `POST /api/account/self-watch`, which keeps it with the account (`watch_accounts`, migration 0030; `src/watch.ts` `pairRecording`), so genclass.dev's admin page can show how much each account uses the dashboard; deleted with the recording and with the account. |
 | `src/studio.ts` | the Supabase Studio frame the dashboards and the organization pages use: the 48px header (organization and project switchers, Connect, Feedback, search, help, the account menu), the icon rail that widens on hover, product menus, the dialog and tabs, the command menu (Ctrl/Cmd K), Studio's dark tokens and icons; the copy helpers every page shares |
 | `src/escape.ts` | `esc` and `embed`, for every page module |
 | `src/auth.ts` | accounts: Google, email and password, GitHub, passkeys (sign-in, the passkey step, fresh confirmations), sessions, CSRF, the device flow, owned apps, their routes and their retention |
@@ -537,6 +537,20 @@ The Heatmap (docs/runtime/LIVE-WATCH.md sections 10 to 13) needs, before or with
 
 Without the migration the recordings and Live Watch work as before (ingest ignores the missing table), and the
 Heatmap says it could not be loaded until the migration is applied.
+
+### Whose visit on GenClass's own dashboard: migration 0030 (owner steps)
+
+genclass.dev's signed-in pages record into GenClass's own app (`src/self.ts`). To keep which account a recording
+belongs to, before or with the collector deploy that has it:
+
+1. PRIVACY.md "GenClass on genclass.dev's own pages" and the site's `/privacy` (`#dashboard-pages`, genclass-site
+   #140) say so; the site's page goes live with the deploy, not before it and not after.
+2. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`
+   (migration 0030, `watch_accounts`; it only creates a table and an index).
+3. `npx --yes wrangler@4 deploy`.
+
+Without the migration nothing breaks: the page's POST answers 204 and keeps nothing, and the admin page says it has
+no data. A link to one recording is `/account/apps/<id>?rec=<recording>#recordings`.
 
 ### Migration 0010 (`migrations/0010_visits_funnels.sql`)
 
