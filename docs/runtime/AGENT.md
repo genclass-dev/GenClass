@@ -404,8 +404,12 @@ schedule and can make holds run out: leaving them out of it needs the runtime's 
 
 **The report.** Page lines come in reading order, real content (two words or more) before short labels before counts
 and symbols, in each run's list and in which runs are shown first; the headline names the most telling difference
-(content, then an error, a form value, a label, a write, a count), and so does the finding's title. Beyond what shows,
-a race line lists at most two store values or refetch counts and says how many more there are.
+(content, then an error, a form value, a label, a write, a count), and so does the finding's title. Lines are compared
+as counts, so a line "only in this run" can be on the baseline's page too, fewer times (a product card's name that a
+stale result repeats): the headline names a line the other side never shows before such a line, and the headline, the
+lists and `genclass_explain` say how often each side shows it (`"Reading lamp" (2 times in this run, 1 in the
+baseline)`), never that the baseline does not show it. Beyond what shows, a race line lists at most two store values or
+refetch counts and says how many more there are.
 
 **Scenarios.** Runs are grouped by their actions with element names normalised: digits blanked in typed values and
 names (a title made unique per run, "page 3"), parenthesised counts dropped (`combobox "author (1)"` is
@@ -453,7 +457,9 @@ matches by its prefix; a target without a name is flagged for checking; the reco
 that shape, no `identical-in-flight` on that signature, no recurrence of the error (by name and shape), the baseline's
 page lines, form values and request counts for a race and none of the failing run's (compared with the agent's own
 snapshot; store values only when nothing visible differed, so a cache's bookkeeping cannot keep a fixed page failing; a
-line with an age in it is no assertion, a field with a generated name is found by the rest of its name, and a field with nothing but a generated name gets a note instead of a line). A finding it
+line both orders show, one of them more often (a product card's name that a stale result repeats), is asserted by how
+many times the page shows it, from the finding's `textCounts`, because the card alone would fail "the page does not
+show it" on the fixed page too; a line with an age in it is no assertion, a field with a generated name is found by the rest of its name, and a field with nothing but a generated name gets a note instead of a line). A finding it
 cannot give a generic assertion produces a test that fails until the domain assertion is written: it never passes
 while asserting nothing. Page strings enter the file only as JSON string literals.
 

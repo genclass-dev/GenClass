@@ -3,16 +3,16 @@
 // @genclass/runtime/agent link delivers the responses in exactly the order that produced the bug, on any machine,
 // with or without the MCP bridge running. It asserts the generic fact that made the finding (no response overwrote
 // newer data in that field, no identical request from a second click, the error does not recur, the state and page
-// text the request-order baseline ended with), and leaves a marked place for the domain assertion the developer or
-// agent knows (what the user should see). A test it cannot give a generic assertion fails until one is written: it
-// never passes while asserting nothing.
+// text the request-order baseline ended with, a line both orders show by how many times the page shows it), and
+// leaves a marked place for the domain assertion the developer or agent knows (what the user should see). A test it
+// cannot give a generic assertion fails until one is written: it never passes while asserting nothing.
 //
 // Every string from the page goes into the file as a JSON string literal (never as code); patterns are built at run
 // time with new RegExp from such a literal. Values the page redacted ("[redacted]") become a placeholder.
 
 import type { ActStep, Finding, Run, ScheduleSpec } from "./types.js";
-import { agesIn, clean, pathShape, shape } from "./text.js";
-import { shownField, type FieldDiff } from "./compare.js";
+import { agesIn, clean, pathShape, shape, times } from "./text.js";
+import { onBothSides, shownField, type FieldDiff } from "./compare.js";
 
 const lit = (s: unknown): string => JSON.stringify(clean(s, 200));
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -233,12 +233,23 @@ export function regressionTest(f: Finding, run: Run | undefined, spec: ScheduleS
     }
     // page lines are compared with the agent's own snapshot (the same line splitting as the recording)
     // a line with an age in it reads differently a minute later: it can be no line a test asserts
-    for (const l of onlyBase.filter((x) => !agesIn(x)).slice(0, 3)) {
-      lines.push(`  expect(snap.text, "the page shows what it shows with responses in request order").toContain(${lit(l)});`);
+    const inBase = onlyBase.filter((x) => !agesIn(x)).slice(0, 3);
+    const inRun = onlyRun.filter((x) => !agesIn(x)).slice(0, 3);
+    // Explore compares lines as counts (compare.ts textCounts), so a line "only" one side shows can be on the other
+    // side's page too, fewer times: a product card's name that a stale result repeats is on the page in every order.
+    // Such a line is asserted by how many times the page shows it; whether it is there says nothing.
+    // A count goes into the file as code: onBothSides() gives whole numbers or nothing.
+    const both = (l: string) => onBothSides(ev.textCounts, l);
+    const counted = (l: string, n: { baseline: number; run: number }, is: string): string => `  expect(shows(${lit(l)}), "the page shows this line elsewhere too: ${times(n.baseline)} with responses in request order, ${n.run} in the failing order").${is}(${n.baseline});`;
+    if ([...inBase, ...inRun].some((l) => both(l))) lines.push(`  const shows = (line: string) => (snap.text ?? []).filter((l: string) => l === line).length;`);
+    for (const l of inBase) {
+      const n = both(l);
+      lines.push(n ? counted(l, n, "toBeGreaterThanOrEqual") : `  expect(snap.text, "the page shows what it shows with responses in request order").toContain(${lit(l)});`);
       asserts++;
     }
-    for (const l of onlyRun.filter((x) => !agesIn(x)).slice(0, 3)) {
-      lines.push(`  expect(snap.text, "the page does not show what only the failing order showed").not.toContain(${lit(l)});`);
+    for (const l of inRun) {
+      const n = both(l);
+      lines.push(n ? counted(l, n, "toBeLessThanOrEqual") : `  expect(snap.text, "the page does not show what only the failing order showed").not.toContain(${lit(l)});`);
       asserts++;
     }
     for (const m of errs.slice(0, 1)) errorAssert(undefined, m);

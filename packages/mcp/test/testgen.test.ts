@@ -1,9 +1,10 @@
 // Regression tests from findings (AGENT.md §5.3) and the text rules (§6).
 import { describe, expect, it } from "vitest";
+import { Store, replaySpecOf } from "../src/store.js";
 import { actionLines, locator, parseTarget, regressionTest } from "../src/testgen.js";
 import { clean, pathShape, q } from "../src/text.js";
-import type { Finding, Run } from "../src/types.js";
-import { act } from "./helpers.js";
+import type { Finding, Run, Snapshot } from "../src/types.js";
+import { act, hello, snap } from "./helpers.js";
 
 function run(steps: Run["steps"], url = "http://localhost:5173/search?q=1&genclass-schedule=fifo#/tab"): Run {
   return { id: "r1", started: 0, lastSeen: 0, page: { url, route: "/search" }, schedule: null, steps, lost: 0, order: ["GET /api/search#2", "GET /api/search#1"], forced: 0, witnesses: [], errors: [], detections: [], interventions: [], checks: [], expectations: [], snapshots: 1, ended: false };
@@ -11,6 +12,21 @@ function run(steps: Run["steps"], url = "http://localhost:5173/search?q=1&gencla
 
 function finding(kind: Finding["kind"], evidence: Record<string, unknown>): Finding {
   return { id: "f1", key: "k", kind, title: "t", route: "/search", count: 1, runs: ["r1"], first: 0, last: 0, evidence, replays: [], run: "r1" };
+}
+
+/**
+ * What a generated test says about a page: its assertions (everything after it read the page) run on a snapshot with
+ * vitest's expect, which takes the same calls as Playwright's. Anything but a failed assertion is thrown on.
+ */
+function verdict(test: string, snapshot: Snapshot): "passes" | "fails" {
+  const body = test.slice(test.indexOf("  void witnesses; void errors; void snap;"), test.lastIndexOf("});")).replace(/: (?:string|any)\b/g, "");
+  try {
+    new Function("expect", "snap", "witnesses", "errors", body)(expect, snapshot, [], []);
+    return "passes";
+  } catch (e) {
+    if ((e as Error).name !== "AssertionError") throw e;
+    return "fails";
+  }
 }
 
 describe("testgen (AGENT.md §5.3)", () => {
@@ -145,5 +161,61 @@ describe("testgen (AGENT.md §5.3)", () => {
     expect(t).toContain('toContain("Your appointment: 4:00 PM")');
     expect(t).toContain('not.toContain("Arrives today")');
     expect(t).not.toContain("minutes ago");
+  });
+});
+
+describe("testgen: a race test counts a page line the page shows elsewhere too (AGENT.md §5.3)", () => {
+  // the Tiny Shop (docs/evidence/e2e-walkthrough/app): the page always lists three product cards, and the search lists
+  // products by prefix, so a stale answer to "rea" landing last shows "Reading lamp" a second time, as a result
+  const CARDS = ["Reading lamp", "Retro keyboard", "Red notebook"];
+  const shop = (results: string[]) => ["Search the shop", ...results, ...CARDS, "Cart: 0 items"];
+  const RIGHT = ["React handbook", "Reactive mug"];
+  const STALE = [...RIGHT, "Reading lamp", "Real wood desk"];
+  const state = (query: string, results: string[]) => ({ "search.query": JSON.stringify(query), "search.results": `${results.length} items` });
+  const typed = act(0, "type", 'input "Search the shop"', "react", { count: 5, dur: 274 });
+
+  it("the test passes on the fixed page, where the line is still on a product card, and fails on the failing order's page", () => {
+    const s = new Store();
+    const x = s.armExplore({ runs: 1 });
+    // two baselines (responses in request order) and one seeded run, where the answer to "rea" landed last
+    for (let i = 0; i < 3; i++) {
+      const h = s.hello(hello("/"))!;
+      s.events({ run: h.run, token: h.token, events: [{ t: "steps", steps: [typed], order: [] }, { t: "snapshot", snapshot: i === 2 ? snap(state("rea", STALE), shop(STALE)) : snap(state("react", RIGHT), shop(RIGHT)) }] });
+    }
+    const f = s.reportExplore(x.id)!.findings[0]!;
+    expect(f.kind).toBe("race");
+    expect(f.evidence.textOnlyRun).toEqual(["Reading lamp", "Real wood desk"]);
+    const recorded = s.runs.get(f.run!);
+    const t = regressionTest(f, recorded, replaySpecOf(f, recorded) ?? undefined)!;
+    // the fix: the page shows the baseline's results, and "Reading lamp" once, on its card
+    expect(verdict(t, snap(state("react", RIGHT), shop(RIGHT)))).toBe("passes");
+    // the bug: the failing order's page, and each of its two stale lines alone
+    expect(verdict(t, snap(state("rea", STALE), shop(STALE)))).toBe("fails");
+    expect(verdict(t, snap(state("react", RIGHT), shop([...RIGHT, "Reading lamp"])))).toBe("fails");
+    expect(verdict(t, snap(state("react", RIGHT), shop([...RIGHT, "Real wood desk"])))).toBe("fails");
+    // a line the baseline page shows somewhere is counted; one it shows nowhere must be absent, as before
+    expect(t).not.toContain('not.toContain("Reading lamp")');
+    expect(t).toContain('expect(snap.text, "the page does not show what only the failing order showed").not.toContain("Real wood desk");');
+  });
+
+  it("a line the baseline shows once more than the failing order did is asserted by its count, not by being there", () => {
+    const t = regressionTest(finding("race", { textOnlyBaseline: ["Reading lamp"], textOnlyRun: [], textCounts: { "Reading lamp": { baseline: 2, run: 1 } } }), run([]), { order: "seeded", seed: 2 })!;
+    expect(verdict(t, snap({}, ["Reading lamp", "Reading lamp"]))).toBe("passes");
+    // the card alone is the failing order's page: a test that only looks for the line would pass on the bug
+    expect(verdict(t, snap({}, ["Reading lamp"]))).toBe("fails");
+    expect(t).not.toContain('.toContain("Reading lamp")');
+  });
+
+  it("counts reach the test only as whole numbers, and a finding without them asserts by presence as before", () => {
+    const evil = { textOnlyBaseline: ["Shown"], textOnlyRun: ["Stale"], textCounts: { Stale: { baseline: "1); process.exit(1); (", run: 2 }, Shown: { baseline: 1, run: Number.POSITIVE_INFINITY } } };
+    const t = regressionTest(finding("race", evil), run([]), { order: "seeded", seed: 2 })!;
+    expect(t).not.toContain("process.exit");
+    expect(t).not.toContain("Infinity");
+    expect(t).toContain('not.toContain("Stale")');
+    expect(t).toContain('.toContain("Shown")');
+    const old = regressionTest(finding("race", { textOnlyBaseline: ["Shown"], textOnlyRun: ["Stale"] }), run([]), { order: "seeded", seed: 2 })!;
+    expect(old).toBe(regressionTest(finding("race", { textOnlyBaseline: ["Shown"], textOnlyRun: ["Stale"], textCounts: { Shown: { baseline: 1, run: 0 }, Stale: { baseline: 0, run: 1 } } }), run([]), { order: "seeded", seed: 2 }));
+    expect(verdict(old, snap({}, ["Shown"]))).toBe("passes");
+    expect(verdict(old, snap({}, ["Shown", "Stale"]))).toBe("fails");
   });
 });

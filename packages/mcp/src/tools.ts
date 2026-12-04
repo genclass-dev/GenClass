@@ -7,11 +7,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Api } from "./api.js";
 import { CLIENTS, clientFor, pinned, pinnedRuntime } from "./clients.js";
-import { nameDifference, shownField, strongestFirst, type GroupReport, type RunDiff } from "./compare.js";
+import { nameDifference, onBothSides, shownField, strongestFirst, type GroupReport, type RunDiff } from "./compare.js";
 import { VERSION } from "./http.js";
 import { dashboardTarget, fetchProduction, type ProdStats } from "./production.js";
 import { runScan, type Runner, type ScanReport } from "./scan.js";
-import { ago, clean, cleanBlock, ms, q } from "./text.js";
+import { ago, clean, cleanBlock, ms, q, times } from "./text.js";
 import { fetchHeat, fetchVisit, fetchVisits, heatText, pickVisit, visitsText, visitText } from "./visits.js";
 import type { ActStep, Finding, ScheduleSpec, Step } from "./types.js";
 
@@ -221,6 +221,16 @@ export interface ToolResult {
 
 // ----------------------------------------------------------------------------------------------- rendering helpers
 
+/**
+ * A page line a diff lists as only one side's, quoted. When the other side shows it too, fewer times (lines are
+ * compared as counts: a product card's name that a stale result repeats), it says how often each side shows it, so
+ * "only in this run" is not read as "the baseline does not show it".
+ */
+function countedLine(l: string, counts: unknown, self: string, base: string, max: number): string {
+  const both = onBothSides(counts, l);
+  return both ? `${q(l, max)} (${times(both.run)} in ${self}, ${both.baseline} in ${base})` : q(l, max);
+}
+
 function scheduleText(s: ScheduleSpec | null | undefined): string {
   if (!s) return "natural";
   if (s.order === "seeded") return `seeded ${s.seed ?? 1}${s.focus?.length ? `, focus ${s.focus.map((f) => clean(f, 60)).join(", ")}` : ""}${s.delay ? `, +0-${s.delay.maxMs} ms` : ""}`;
@@ -376,8 +386,9 @@ export async function callTool(name: string, args: Record<string, unknown>, ctx:
         const postCount = (ds: Diff[]) => ds.some((d) => d.tier === "internal" && d.fields.some((f) => f.where === "requests" && /^POST\s/.test(f.name)));
         const diffLines = (d: Diff, label = `run ${d.run} (${clean(d.label, 60)})`, base = "the baseline", self = "this run", baseValue = "baseline") => {
           out.push(`- ${label}${d.forced ? ` (${d.forced} hold(s) ran out)` : ""}:`);
-          if (d.textOnlyBaseline.length) out.push(`    page text only in ${base}: ${d.textOnlyBaseline.slice(0, 4).map((l) => q(l, 80)).join(", ")}${d.textOnlyBaseline.length > 4 ? `, and ${d.textOnlyBaseline.length - 4} more` : ""}`);
-          if (d.textOnlyRun.length) out.push(`    page text only in ${self}: ${d.textOnlyRun.slice(0, 4).map((l) => q(l, 80)).join(", ")}${d.textOnlyRun.length > 4 ? `, and ${d.textOnlyRun.length - 4} more` : ""}`);
+          const line = (l: string) => countedLine(l, d.textCounts, self, base, 80);
+          if (d.textOnlyBaseline.length) out.push(`    page text only in ${base}: ${d.textOnlyBaseline.slice(0, 4).map(line).join(", ")}${d.textOnlyBaseline.length > 4 ? `, and ${d.textOnlyBaseline.length - 4} more` : ""}`);
+          if (d.textOnlyRun.length) out.push(`    page text only in ${self}: ${d.textOnlyRun.slice(0, 4).map(line).join(", ")}${d.textOnlyRun.length > 4 ? `, and ${d.textOnlyRun.length - 4} more` : ""}`);
           const fieldLine = (x: Diff["fields"][number]) => out.push(`    ${x.where === "requests" ? "requests sent to" : x.where} ${q(x.name, 80)}: ${baseValue} ${q(x.baseline, 80)}, ${self} ${q(x.run, 80)}${x.evidence ? ` (${clean(x.evidence, 80)})` : ""}`);
           const shownFields = d.fields.filter(shownField);
           const rest = d.fields.filter((x) => !shownField(x));
@@ -554,8 +565,8 @@ function evidenceLines(f: Finding, ev: Record<string, unknown>): string[] {
       if (ev.delayOnly) out.push(`- Explore ${s("session", 10)}: ${s("differing", 6)} of ${s("of", 6)} slow baselines ended differently from the baseline with no added delay (a slow response alone, no reordering; below, "baseline" is the run with no added delay).`);
       else out.push(`- Explore ${s("session", 10)}: ${(ev.failingRuns as unknown[] | undefined)?.length ?? 1} of ${s("of", 6)} reordered run(s) ended differently from the baseline (responses in request order).`);
       for (const x of ((ev.fields as { where: string; name: string; baseline: string; run: string }[]) ?? []).slice(0, 8)) out.push(`- ${x.where === "requests" ? "requests sent to" : x.where} ${q(x.name, 80)}: baseline ${q(x.baseline, 80)}, failing run ${q(x.run, 80)}`);
-      for (const l of ((ev.textOnlyBaseline as string[]) ?? []).slice(0, 4)) out.push(`- page text in the baseline only: ${q(l, 100)}`);
-      for (const l of ((ev.textOnlyRun as string[]) ?? []).slice(0, 4)) out.push(`- page text in the failing run only: ${q(l, 100)}`);
+      for (const l of ((ev.textOnlyBaseline as string[]) ?? []).slice(0, 4)) out.push(`- page text in the baseline only: ${countedLine(l, ev.textCounts, "the failing run", "the baseline", 100)}`);
+      for (const l of ((ev.textOnlyRun as string[]) ?? []).slice(0, 4)) out.push(`- page text in the failing run only: ${countedLine(l, ev.textCounts, "the failing run", "the baseline", 100)}`);
       for (const w of ((ev.witnesses as string[]) ?? []).slice(0, 4)) out.push(`- witness in the failing run only: ${clean(w, 160)}`);
       for (const e of ((ev.errors as string[]) ?? []).slice(0, 3)) out.push(`- error in the failing run only: ${q(e, 160)}`);
       break;

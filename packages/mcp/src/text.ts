@@ -58,6 +58,11 @@ export function ms(v: number | undefined): string {
   return v >= 1000 ? `${(v / 1000).toFixed(v >= 10_000 ? 0 : 1)} s` : `${Math.round(v)} ms`;
 }
 
+/** "1 time" / "2 times". */
+export function times(n: number): string {
+  return `${n} time${n === 1 ? "" : "s"}`;
+}
+
 /** "3 minutes ago" from wall-clock ms. */
 export function ago(t: number, now: number): string {
   const s = Math.max(0, Math.round((now - t) / 1000));
