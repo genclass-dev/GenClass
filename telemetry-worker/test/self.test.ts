@@ -2,10 +2,11 @@
 // policy that lets it load, which never do, and that what those pages show once or that works like a password sits
 // where Live Watch records an empty box. The last block renders the real pages in happy-dom (already in the repo's
 // dev dependencies, through packages/runtime) and reads them as the recorder does.
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import type { Env } from "../src/collector.js";
-import { SELF_ORT, SELF_RUNTIME, SELF_RUNTIME_SRI, selfPage, selfPolicy, selfTag, selfWatched } from "../src/self.js";
+import { SELF_ORT, SELF_RUNTIME, SELF_RUNTIME_SRI, selfPage, selfPair, selfPolicy, selfTag, selfWatched, WATCH_STORE } from "../src/self.js";
 import { call, createApp, ORIGIN, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
 
 const TOKEN = `gc_${"Selfapp0123".repeat(2)}`;
@@ -67,8 +68,12 @@ describe("GenClass on its own pages: which pages (src/self.ts WATCHED)", () => {
       expect(m[1], pa).toBe(na);
       expect(m[2], pa).toBe(TOKEN);
       expect(ha.match(/<script nonce="[^"]+" src=/g), pa).toHaveLength(1);
+      // whose visit: a signed-in page says which recording is its account's, right after the tag; the sample never does
+      const pair = pa.startsWith("/account") ? selfPair(na, TOKEN) : "";
+      expect(ha.includes(m[0] + pair), pa).toBe(true);
+      expect(ha.split("/api/account/self-watch").length - 1, pa).toBe(pair ? 1 : 0);
       // the rest of the page is unchanged (two accounts differ only in their own ids and keys)
-      const rest = steady(ha.replace(m[0], ""), na).split(appA.id).join("APP").split(appA.token).join("KEY").split(sa.account.id).join("ACCOUNT");
+      const rest = steady(ha.replace(m[0] + pair, ""), na).split(appA.id).join("APP").split(appA.token).join("KEY").split(sa.account.id).join("ACCOUNT");
       const plain = steady(hb, nb).split(appB.id).join("APP").split(appB.token).join("KEY").split(sb.account.id).join("ACCOUNT");
       expect(rest.length, pa).toBe(plain.length);
       // the policy: the page's own, wider by the runtime's needs only
@@ -141,6 +146,69 @@ describe("GenClass on its own pages: the tag and the policy (selfTag, selfPolicy
     expect(SELF_RUNTIME).toMatch(/^\d+\.\d+\.\d+(-[a-z]+\.\d+)?$/);
   });
 
+  it("whose visit (selfPair): reads the recorder's own id and posts it once per recording, same origin, nothing else", async () => {
+    const tag = selfTag("N0nce", TOKEN, null, true);
+    expect(tag).toBe(selfTag("N0nce", TOKEN) + selfPair("N0nce", TOKEN));
+    const html = selfPair("N0nce", TOKEN);
+    expect(html.startsWith('<script nonce="N0nce">') && html.endsWith("</script>\n")).toBe(true);
+    // the key is the runtime's: where its recorder keeps the recording's id (STORE_KEY + the app's key)
+    const runtime = readFileSync(new URL("../../packages/runtime/src/watch/index.ts", import.meta.url), "utf8");
+    expect(runtime).toContain(`export const STORE_KEY = "${WATCH_STORE}";`);
+    expect(runtime).toContain("STORE_KEY + (ctx.token ??");
+    expect(html).toContain(`"${WATCH_STORE}${TOKEN}"`);
+    // one address, on this origin; no other one, no cookie or storage written
+    expect(html.match(/https?:|\/\/[a-z]/g)).toBeNull();
+    expect(html).not.toMatch(/setItem|document\.cookie|localStorage/);
+
+    // the script itself, run against stand-ins: a tab's storage, fetch, timers, the page's visibility
+    const code = html.slice('<script nonce="N0nce">'.length, -"</script>\n".length);
+    const store = new Map<string, string>();
+    const sent: { url: string; init: any }[] = [];
+    const timers: { fn: () => void; ms: number }[] = [];
+    const shown: (() => void)[] = [];
+    const doc = { hidden: false, addEventListener: (type: string, fn: () => void) => type === "visibilitychange" && shown.push(fn) };
+    let fail = false;
+    const fetch = (url: string, init: any) => (sent.push({ url, init }), fail ? Promise.reject(new Error("offline")) : Promise.resolve({ ok: true }));
+    new Function("sessionStorage", "fetch", "setTimeout", "document", code)({ getItem: (k: string) => store.get(k) ?? null }, fetch, (fn: () => void, ms: number) => timers.push({ fn, ms }), doc);
+    expect(timers.map((t) => t.ms)).toEqual([3000, 10000, 30000]);
+    expect(shown).toHaveLength(1);
+    // no recording (an opt-out, a consent region, a blocked CDN): nothing is sent
+    timers[0]!.fn();
+    expect(sent).toEqual([]);
+    // something that is not the recorder's record: nothing either
+    for (const junk of ["{", "null", '{"r":7}', '{"r":"not-an-id"}', '{"r":"A000000000000001"}']) {
+      store.set(`${WATCH_STORE}${TOKEN}`, junk);
+      timers[0]!.fn();
+    }
+    expect(sent).toEqual([]);
+    // the recorder's record: one POST with the id and the session cookie, and not again for the same recording
+    store.set(`${WATCH_STORE}${TOKEN}`, JSON.stringify({ r: "a000000000000001", s: 3, t0: 1 }));
+    timers[1]!.fn();
+    timers[2]!.fn();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("/api/account/self-watch");
+    expect(sent[0]!.init).toEqual({ method: "POST", credentials: "same-origin", keepalive: true, headers: { "content-type": "application/json" }, body: '{"rec":"a000000000000001"}' });
+    // the tab looked at again after a new recording began: the new id, once
+    store.set(`${WATCH_STORE}${TOKEN}`, JSON.stringify({ r: "b000000000000002", s: 0, t0: 2 }));
+    doc.hidden = true;
+    shown[0]!();
+    expect(timers).toHaveLength(3);
+    doc.hidden = false;
+    shown[0]!();
+    expect(timers[3]!.ms).toBe(3000);
+    timers[3]!.fn();
+    timers[3]!.fn();
+    expect(sent.map((x) => x.init.body)).toEqual(['{"rec":"a000000000000001"}', '{"rec":"b000000000000002"}']);
+    // a POST that fails is sent again at the next look
+    fail = true;
+    store.set(`${WATCH_STORE}${TOKEN}`, JSON.stringify({ r: "c000000000000003", s: 0, t0: 3 }));
+    timers[3]!.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    fail = false;
+    timers[3]!.fn();
+    expect(sent.map((x) => x.init.body).slice(2)).toEqual(['{"rec":"c000000000000003"}', '{"rec":"c000000000000003"}']);
+  });
+
   it("the policy keeps the nonce and adds two folders on jsDelivr (never the host), wasm and the model's worker", () => {
     const p = selfPolicy(CSP, ORIGIN)!;
     expect(p).toBe(
@@ -185,7 +253,10 @@ describe("GenClass on its own pages: the tag and the policy (selfTag, selfPolicy
     expect(out.headers.getSetCookie()).toEqual(["a=1; Path=/; Secure; HttpOnly", "b=2; Path=/; Secure; HttpOnly"]);
     expect(out.headers.get("cache-control")).toBe("no-store");
     expect(out.headers.get("x-frame-options")).toBe("DENY");
-    expect(await out.text()).toBe(html.replace('<meta charset="utf-8">\n', `<meta charset="utf-8">\n${selfTag("abc_DEF-123", TOKEN)}`));
+    expect(await out.text()).toBe(html.replace('<meta charset="utf-8">\n', `<meta charset="utf-8">\n${selfTag("abc_DEF-123", TOKEN, null, true)}`));
+    // the sample dashboard has no account: the tag alone
+    const sample = await selfPage(new Request(`${ORIGIN}/dashboard/sample`), { SELF_TOKEN: TOKEN }, new Response(html, { status: 200, headers }));
+    expect(await sample.text()).toBe(html.replace('<meta charset="utf-8">\n', `<meta charset="utf-8">\n${selfTag("abc_DEF-123", TOKEN)}`));
     // a page without the usual first lines keeps its text and its policy
     const odd = "<html><head><title>x</title></head><body>hi</body></html>";
     const same = await selfPage(req, { SELF_TOKEN: TOKEN }, new Response(odd, { status: 200, headers }));
