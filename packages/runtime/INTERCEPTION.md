@@ -271,8 +271,8 @@ proceeds or the chosen action runs. Every action is recorded (`rt.interventions(
 ## Money and identity flows
 
 Automatic intervention in payment, checkout and sign-in flows is not recommended. Keep them observe-only with
-`requests.protect`, which is checked before everything else and covers the request, its response and everything its
-response callbacks cause:
+`requests.protect`, which is checked before everything else and covers the request, its response and what its
+response callbacks cause, as far as the causal context reaches (see the limit below the example):
 
 ```js
 import { GenClass, protectPreset } from "@genclass/runtime";
@@ -289,6 +289,20 @@ names (Stripe, PayPal, Braintree, Adyen, Klarna, Square); `auth` matches `login`
 `oauth`, `token`, `session`, `sso`, `saml`, `oidc`, `mfa`, `otp`, `password`, `verify`. They over-match on purpose
 (protection only removes interventions). Cross-origin requests (a payment provider's own API) are never acted on in
 any case. Alternatively put the routes under a `routes` rule with `mode: "observe"`.
+
+An entry in `requests.protect` (and in `requests.ignore`) matches the URL as the app sent it or with its path as a
+server routes on it: percent-decoded, `;` path parameters dropped, dot segments resolved, repeated slashes collapsed.
+So `"/api/checkout"` and the presets also cover `/api/check%6Fut`, `/api/checkout;jsessionid=1` and
+`//api/./checkout`. Matching is case-sensitive for your own strings (the presets ignore case), and the query string is
+matched as sent.
+
+Where the chain ends: protection follows the causal context, which reaches the response callbacks themselves, their
+promise continuations in the same task, and the `setTimeout` / `setInterval` callbacks they schedule. Work a callback
+defers through an API GenClass does not wrap (`requestAnimationFrame`, `MessageChannel`, `postMessage` and the others
+under "Not wrapped or observed" above) starts a new chain, so a store write made there is an ordinary write: in guard
+or heal it can be held or discarded like any other. If a payment or sign-in page writes its result that way, keep the
+whole page observe-only with a `routes` rule (`{ match: "/checkout", mode: "observe" }`), which covers every write
+made while that page is open.
 
 ## Turning it off and restoring the page
 

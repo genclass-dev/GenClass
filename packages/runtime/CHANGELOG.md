@@ -6,6 +6,23 @@
   2026-12-04: Free has every problem with its fix, the genclass command and the full page check. The lines under a
   dashboard link point to genclass.dev/pricing instead of saying Free shows the totals, and the hosted page check's
   free view says the rest comes with a free genclass.dev account. Nothing the runtime does or sends changes.
+- **Security: `requests.protect` and `requests.ignore` now match the path a server routes on.** Both lists matched the
+  URL exactly as the app sent it, so a request to `/api/check%6Fut`, `/api/checkout;jsessionid=1` or
+  `/api/check%6Fut%2Fconfirm` was not covered by `protect: ["/api/checkout"]` or `"preset:payments"`, although a
+  server decodes those to the same endpoint. In guard or heal mode such a request was an ordinary subject: with a
+  model that asked for it, heal could retry it (with an idempotency key) or block it. Now an entry that does not
+  match the URL as sent is also tried on the URL with its path percent-decoded, `;` path parameters dropped, dot
+  segments resolved and repeated slashes collapsed (the form `routes` rules already used for the page's path;
+  `util/match.ts` `normalizeRequestUrl`). The query string is matched as sent, matching stays case-sensitive, and
+  `requests.labels` are unchanged. Both lists only take interventions away, so the broader match never adds one.
+  Affected: every version with `requests.protect`, 0.2.3 included; `observe` mode never acted on any request.
+  Reported privately (SECURITY.md).
+- **Docs: where a protected request's causal chain ends.** INTERCEPTION.md said protection covers everything a
+  protected response's callbacks cause. That holds for what the causal context reaches: the callbacks themselves,
+  their promise continuations in the same task, and `setTimeout` / `setInterval` callbacks they schedule. Work
+  deferred through an API GenClass does not wrap (`requestAnimationFrame`, `MessageChannel`, `postMessage`, the
+  others in its "Not wrapped or observed" list) starts a new chain: a store write made there is an ordinary write.
+  The page now says so and names the `routes` rule that keeps a whole page observe-only. No behaviour change.
 
 ## 0.3.0-beta.11 (2026-12-03)
 
