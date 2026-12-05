@@ -1962,53 +1962,71 @@ export interface SetupStep {
  * terminal session. Never writes.
  */
 export async function glance(c: C, a: Auth): Promise<Glance> {
+  return (await glanceRead(c, a)).glance;
+}
+
+/**
+ * glance, and the apps it read on the way (Get started's header lists them, so it asks once). Every read that does
+ * not need another's answer goes out at once (the owner, 2026-12-05: Get started took 4.3 s to show anything for a
+ * visitor far from the database, 17 round trips one after another; test/round-trips.test.ts counts them): the
+ * account's plan, its apps, its billing, the apps its plan covers, its teams' owners, a terminal session, the GitHub
+ * App's repository, the oldest app and the trial's days, whether or not the answer turns out to be needed.
+ */
+export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps: Project[] }> {
   const env = c.env;
-  const access = await accountAccess(c.db, a.account.id, env, c.now);
-  const every = (await accountProjects(c, a.account.id)).filter((p) => p.id);
-  const own = every.filter((p) => p.account_id === a.account.id);
-  const billing = await accountBilling(c.db, a.account.id, env);
-  const of = await appsCovered(c.db, a.account.id, env, c.now);
+  const id = a.account.id;
   const plan = PAID_PLANS[0] ?? null;
+  const sellable = !!plan && canBuy(env, a.account);
+  // the GitHub App on a repository linked to one of the account's apps, and whether it has reviewed a pull request
+  // there (a review needs the race files the test workflow uploads: the workflow runs)
+  const gh = async (): Promise<{ repo: string | null; reviewed: boolean }> => {
+    if (!githubApp(env)) return { repo: null, reviewed: false };
+    try {
+      const r = await c.db
+        .prepare(
+          "SELECT full_name, EXISTS (SELECT 1 FROM github_prs WHERE reviews > 0 AND repo_id IN (SELECT repo_id FROM github_repos WHERE project_id IN (SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL))) AS reviewed FROM github_repos WHERE project_id IN (SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL) ORDER BY updated DESC LIMIT 1",
+        )
+        .bind(id, id)
+        .first<{ full_name: string; reviewed: number }>();
+      return { repo: r?.full_name ?? null, reviewed: !!r?.full_name && !!r.reviewed };
+    } catch {
+      /* the GitHub App's tables answer nothing here: its steps stay the command's */
+      return { repo: null, reviewed: false };
+    }
+  };
+  const [access, all, billing, of, owners, cliRow, oldest, ghRead, trialDays] = await Promise.all([
+    accountAccess(c.db, id, env, c.now),
+    accountProjects(c, id),
+    accountBilling(c.db, id, env),
+    appsCovered(c.db, id, env, c.now),
+    // read before knowing it is needed (only without a plan of its own); a failure here is asked again below
+    activeOwners(c.db, env, id, c.now).catch(() => null),
+    c.db.prepare("SELECT 1 AS x FROM auth_sessions WHERE account_id = ? AND kind = 'cli' LIMIT 1").bind(id).first(),
+    // the oldest, in the order plans count apps (src/plans.ts coverage): the one Free covers (own is sorted by name)
+    c.db.prepare("SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL ORDER BY created, rowid LIMIT 1").bind(id).first<{ id: string }>(),
+    gh(),
+    sellable ? trialFor(c.db, id, plan!) : Promise.resolve(0),
+  ]);
+  const every = all.filter((p) => p.id);
+  const own = every.filter((p) => p.account_id === id);
   // a member of a team whose owner has a plan: the team's plan covers them, so nothing is sold to them here, and the
   // team's apps count for their first steps (an app a member adds goes into the team's account)
   let team: string | null = null;
   if (access.source === null) {
-    for (const owner of await activeOwners(c.db, env, a.account.id, c.now)) {
-      const t = await accountAccess(c.db, owner, env, c.now);
-      if (t.source !== null) {
-        team = t.plan.name;
-        break;
-      }
-    }
+    const list = owners ?? (await activeOwners(c.db, env, id, c.now));
+    const theirs = await Promise.all(list.map((owner) => accountAccess(c.db, owner, env, c.now)));
+    team = theirs.find((t) => t.source !== null)?.plan.name ?? null;
   }
   const mine = own.length ? own : team ? every : own;
-  const buy = !!plan && canBuy(env, a.account) && access.source === null && !team;
-  const days = buy ? await trialFor(c.db, a.account.id, plan!) : 0;
+  const buy = sellable && access.source === null && !team;
+  const days = buy ? trialDays : 0;
   const trialing = access.source === "paid" && billing.subscription_status === "trialing";
   const leftMs = billing.current_period_end ? Date.parse(billing.current_period_end) - c.now.getTime() : NaN;
   const left = trialing && Number.isFinite(leftMs) ? Math.max(0, Math.ceil(leftMs / 86400000)) : null;
   const live = mine.some((p) => !!p.first_event);
-  const cli = !!(await c.db.prepare("SELECT 1 AS x FROM auth_sessions WHERE account_id = ? AND kind = 'cli' LIMIT 1").bind(a.account.id).first());
-  // the GitHub App on a repository linked to one of the account's apps, and whether it has reviewed a pull request
-  // there (a review needs the race files the test workflow uploads: the workflow runs)
-  let repo: string | null = null;
-  let reviewed = false;
-  if (githubApp(env)) {
-    try {
-      const r = await c.db.prepare("SELECT full_name FROM github_repos WHERE project_id IN (SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL) ORDER BY updated DESC LIMIT 1").bind(a.account.id).first<{ full_name: string }>();
-      repo = r?.full_name ?? null;
-      if (repo)
-        reviewed = !!(await c.db
-          .prepare("SELECT 1 AS x FROM github_prs WHERE reviews > 0 AND repo_id IN (SELECT repo_id FROM github_repos WHERE project_id IN (SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL)) LIMIT 1")
-          .bind(a.account.id)
-          .first());
-    } catch {
-      /* the GitHub App's tables answer nothing here: its steps stay the command's */
-    }
-  }
-  // the oldest, in the order plans count apps (src/plans.ts coverage): the one Free covers (own is sorted by name)
-  const oldest = own.length ? await c.db.prepare("SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL ORDER BY created, rowid LIMIT 1").bind(a.account.id).first<{ id: string }>() : null;
-  const first = own.find((p) => p.id === oldest?.id) ?? own[0] ?? mine[0] ?? null;
+  const cli = !!cliRow;
+  const { repo, reviewed } = ghRead;
+  const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
   const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
   // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
   const paid = access.source !== null || !!team || hasCli(access);
@@ -2051,7 +2069,7 @@ export async function glance(c: C, a: Auth): Promise<Glance> {
     of !== null && own.length > of
       ? `${own.length} apps, ${of} covered`
       : `${own.length} of ${of === null ? "any number of" : of} app${of === 1 ? "" : "s"}`;
-  return {
+  const g: Glance = {
     ok: true,
     plan: team ?? (access.source === null ? "Free" : trialing ? `${access.plan.name} trial` : access.plan.name),
     status: team ? "with your team" : left !== null ? `${left} day${left === 1 ? "" : "s"} left` : access.source === "comp" ? (access.lifetime ? "for life" : "from GenClass") : "plan",
@@ -2068,6 +2086,19 @@ export async function glance(c: C, a: Auth): Promise<Glance> {
     setup,
     first: first ? { id: first.id!, name: first.name, token: first.token, live: !!first.first_event } : null,
     sold,
+  };
+  return { glance: g, apps: every };
+}
+
+/** The signed-in account as the pages show it (no read: it came with the session). */
+function accountOf(a: Auth): AccountView["account"] {
+  return {
+    id: a.account.id,
+    email: a.account.email,
+    emailVerified: !!a.account.email_verified,
+    google: !!a.account.google_sub,
+    githubLogin: a.account.github_id ? a.account.github_login : null,
+    created: a.account.created,
   };
 }
 
@@ -2091,14 +2122,7 @@ async function accountView(c: C, a: Auth): Promise<AccountView> {
     current: r.id === a.sessionId,
   });
   return {
-    account: {
-      id: a.account.id,
-      email: a.account.email,
-      emailVerified: !!a.account.email_verified,
-      google: !!a.account.google_sub,
-      githubLogin: a.account.github_id ? a.account.github_login : null,
-      created: a.account.created,
-    },
+    account: accountOf(a),
     projects: await (async () => {
       const teams = new Map((await membershipsOf(c.db, c.env, a.account.id, c.now)).map((t) => [t.ownerId, t.email ?? (t.githubLogin ? `@${t.githubLogin}` : "a team")]));
       return (await accountProjects(c, a.account.id)).map((p) => {
@@ -2221,6 +2245,11 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (!get) return method();
       const a = await webSession(c);
       if (!a) return redirect("/login?next=%2Faccount");
+      // where every sign-up lands (?welcome=1): with no app yet, straight on to Get started from here, so a new account
+      // does not wait for this page and then for its script to send it on (one app read instead of the whole page)
+      if (url.searchParams.get("welcome") === "1" && !url.searchParams.has("claim") && !url.searchParams.has("save") && !(await accountProjects(c, a.account.id)).length) {
+        return redirect("/account/get-started");
+      }
       const view = await accountView(c, a);
       view.notice = accountNotice(url);
       // a new account sets its app up first, then the trial (the owner, 2026-11-24: "it should let you set up your
@@ -2235,9 +2264,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (!get) return method();
       const a = await webSession(c);
       if (!a) return redirect("/login?next=%2Faccount%2Fget-started");
-      const view = await accountView(c, a);
-      const g = await glance(c, a);
-      return page(200, (n) => getStartedPage(n, { account: view.account, projects: view.projects.map((p) => ({ id: p.id, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null }));
+      // the glance's own reads give the header's apps too (src/auth.ts glanceRead): no second read of the account
+      const { glance: g, apps } = await glanceRead(c, a);
+      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null }));
     }
     case "/account/new": {
       // Studio's "Create a new project" (the form posts to /api/account/projects, as the CLI does)

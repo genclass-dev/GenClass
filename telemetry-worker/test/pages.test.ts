@@ -2067,18 +2067,18 @@ describe("the site the visitor checked names their first app (the owner, 2026-11
   const site = (o: Record<string, unknown> = {}) => ({ host: "polarparts.ca", name: "polarparts.ca", at: Date.now() - DAY, ...o });
   const firstRun = () => getStartedPage("n", { account, projects: [], glance: glanceOf(), command: null });
 
-  it("Get started: with no app yet, the first step creates the app under the site checked", () => {
+  it("Get started: with no app yet, the name field is filled in with the site checked, and says so", () => {
     const { doc, close } = run(firstRun(), site());
-    expect(doc.querySelector("#gs-new")!.getAttribute("href")).toBe("/account/new?name=polarparts.ca");
-    expect(doc.querySelector("#gs-app-t")!.textContent).toBe("Start with polarparts.ca, the site you checked. You can rename it.");
+    expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("polarparts.ca");
+    expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(false);
     close();
   });
 
-  it("Get started: nothing kept, kept over 14 days ago, a blank or broken value, or storage that throws: the plain step", () => {
+  it("Get started: nothing kept, kept over 14 days ago, a blank or broken value, or storage that throws: an empty field", () => {
     for (const [kept, opts] of [[undefined, {}], [site({ at: Date.now() - 15 * DAY }), {}], [site({ name: "  " }), {}], ["{not json", {}], [site(), { throws: true }]] as const) {
       const { doc, close } = run(firstRun(), kept, opts);
-      expect(doc.querySelector("#gs-new")!.getAttribute("href")).toBe("/account/new");
-      expect(doc.querySelector("#gs-app-t")!.textContent).toBe("Name it. It gets its own key and dashboard, and its page shows the ways to connect it.");
+      expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("");
+      expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(true);
       close();
     }
   });
@@ -2087,7 +2087,7 @@ describe("the site the visitor checked names their first app (the owner, 2026-11
     const g = glanceOf({ first: { id: shop.id, name: "Shop", token: "gc_TestToken0123456789abc", live: false }, steps: [{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: false }] });
     const html = getStartedPage("n", { account, projects: [shop], glance: g, command: "npx genclass init gc_TestToken0123456789abc" });
     expect(html).not.toContain(SITE_CHECKED_JS);
-    expect(html).not.toContain('id="gs-new"');
+    expect(html).not.toContain('id="appname"');
   });
 
   it("Create a new app: an empty name is filled in with the site checked, and says so; the visitor can still change it", () => {
