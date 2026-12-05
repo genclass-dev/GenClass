@@ -776,10 +776,17 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(page).not.toContain('id="skiptrial"');
     expect(page).toContain("<h2>Create your first app</h2>");
     expect(page).toContain('<a class="btn ghost" href="/account/get-started">Get started</a>');
-    // every sign-up lands on /account?welcome=1 (its notice stays on the page, which goes on all the same)
-    const welcome = await text(call(t.env, "GET", "/account?welcome=1", { cookie: t.cookie }));
-    expect(welcome).toContain("Your account is ready.");
-    expect(acfg(welcome).start).toBe(true);
+    // every sign-up lands on /account?welcome=1: with no app, the server sends it straight on to Get started (the
+    // owner, 2026-12-05: no page and script in between for a visitor far from the database)
+    const welcome = await call(t.env, "GET", "/account?welcome=1", { cookie: t.cookie });
+    expect(welcome.status).toBe(302);
+    expect(welcome.headers.get("location")).toBe("/account/get-started");
+    // a link being added stays (?claim, ?save), and an account with an app keeps its page and the notice
+    expect((await call(t.env, "GET", "/account?welcome=1&claim=1", { cookie: t.cookie })).status).toBe(200);
+    await createApp(t.env, t.cookie, "Shop");
+    const back = await call(t.env, "GET", "/account?welcome=1", { cookie: t.cookie });
+    expect(back.status).toBe(200);
+    expect(await back.text()).toContain("Your account is ready.");
     // the trial (Get started's third step) still opens the account's checkout at once (the billing page, go); links
     // name the plan as every screen does (plans.ts planParam), and one sent before, with the plan's id, still works
     expect(await text(call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: t.cookie }))).toContain('"go":true');
