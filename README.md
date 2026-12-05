@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/genclass-dev/GenClass/blob/main/LICENSE)
 [![model](https://img.shields.io/badge/model-runs%20in%20the%20browser-brightgreen)](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md)
 
-**Website and docs: [genclass.dev](https://genclass.dev)** · [Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Benchmarks](https://genclass.dev/benchmarks) · [Pricing](https://genclass.dev/pricing) · [FAQ](FAQ.md) · [Discord](https://discord.gg/kN9kRnFtZm)
+**Website and docs: [genclass.dev](https://genclass.dev)** · [Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Benchmarks](https://genclass.dev/benchmarks) · [Pricing](https://genclass.dev/pricing) · [Enterprise](https://genclass.dev/enterprise) · [FAQ](FAQ.md) · [Discord](https://discord.gg/kN9kRnFtZm)
 
 **GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
@@ -322,7 +322,8 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
   app, a server, a script) can list its errors on its GenClass dashboard instead: give its Sentry SDK the project's
   DSN, `https://<project key>@genclass.dev/1`. Only each error's type, message, place and stack frames are kept, and
   no traces, replays or attachments
-  ([how](telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)).
+  ([how](telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)). Side by side, with Sentry's
+  documentation cited cell by cell: [GenClass and Sentry](https://genclass.dev/compare/sentry).
 - **Product analytics.** Analytics count what users do; GenClass reports what the app got wrong while they did it.
 - **Tests and linters.** These bugs depend on response order and user timing. A test on a fast, ordered network can
   pass while production shows the bug. Use GenClass next to your tests, in development (the console) and in
@@ -461,6 +462,10 @@ your app, what it sends, how big it is, what it costs, how it compares) are in [
 [GitHub Discussions](https://github.com/genclass-dev/GenClass/discussions/categories/q-a) or on
 [Discord](https://discord.gg/kN9kRnFtZm); report bugs and false detections in
 [Issues](https://github.com/genclass-dev/GenClass/issues).
+
+Using GenClass at work: [for a team](https://genclass.dev/startups), [for a company](https://genclass.dev/enterprise)
+(a pilot can start on Free, with no contract), and the [security overview](https://genclass.dev/enterprise/security)
+for your reviewers: what runs where, every field sent, retention, and what is not available yet.
 
 ## Development
 

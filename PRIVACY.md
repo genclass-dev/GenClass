@@ -4,8 +4,7 @@ _Last updated: 2026-12-02._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
-GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below; the app is not
-available yet).
+GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below).
 
 ## Who we are
 

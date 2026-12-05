@@ -31,7 +31,7 @@ There is no bug bounty programme at this time.
 
 ## Supported versions
 
-GenClass is pre-1.0. Security fixes go into the newest published version only; upgrade to receive them.
+GenClass is pre-1.0. Security fixes go into the newest release and the newest `0.2.x` release (the table below); upgrade to receive them.
 
 | package | supported |
 |---|---|
