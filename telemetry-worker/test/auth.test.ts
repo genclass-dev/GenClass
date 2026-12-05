@@ -553,7 +553,7 @@ describe("accounts: device flow for the CLI (RFC 8628)", () => {
     expect(page.indexOf("Approve only a sign-in you started")).toBeGreaterThan(page.indexOf("</details>"));
     expect(page).not.toContain("<dt>Code expires</dt>");
     // the page names the command that asked: the runtime CLI's login here, `npx genclass` for the genclass command
-    expect(page).toContain("If you did not run <code>npx @genclass/runtime@beta login</code> yourself just now");
+    expect(page).toContain("If you did not run <code>npx @genclass/runtime login</code> yourself just now");
     const cli = (await (await call(env, "POST", "/api/device/code", { body: { client_name: "genclass 0.2.2" }, origin: null })).json()) as any;
     const cliPage = await (await call(env, "GET", `/login/device?code=${cli.user_code}`, { cookie })).text();
     expect(cliPage).toContain("genclass 0.2.2");
@@ -693,7 +693,7 @@ describe("accounts: apps owned by an account", () => {
     expect(own.status).toBe(200);
     const html = await own.text();
     expect(html).toContain("Connect to your project");
-    expect(html).toContain("npx @genclass/runtime@beta login"); // latest on npm is 0.2.x until 0.3.0
+    expect(html).toContain("npx @genclass/runtime login"); // latest on npm is 0.2.x until 0.3.0
     // observe, as the prompts start (2026-11-24)
     expect(html).toContain(`GenClass.init({ token: &#34;${project.token}&#34; })`);
     expect(html).toContain(`data-token=&#34;${project.token}&#34;`);
@@ -2672,7 +2672,7 @@ describe("POST /start signed in: the one click puts the app in the account", () 
     const j = await handle(new Request(`${ORIGIN}/start`, { method: "POST", headers }), env, { now: () => clock });
     expect(j.status).toBe(201);
     const body = (await j.json()) as Record<string, string>;
-    expect(body.command).toBe(`npx @genclass/runtime@beta init --token ${body.token} --mode heal`);
+    expect(body.command).toBe(`npx @genclass/runtime init --token ${body.token} --mode heal`);
     expect(body.copiedUrl).toMatch(/^\/account\/apps\/[^/]+#connect$/);
     // no trustworthy Origin (CSRF check): nothing is made, the signed-in form asks
     const before = sql.rows("SELECT COUNT(*) AS n FROM projects")[0]!.n;

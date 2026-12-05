@@ -50,7 +50,7 @@ import "@genclass/runtime/auto"; // first line of your entry file (Next.js 15.3+
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.5"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0"></script>
 ```
 
 That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
@@ -531,7 +531,7 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 **3. One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.5" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` and loads the model worker and the overlay on demand from the same version; `data-mode`,
@@ -652,7 +652,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.9"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);

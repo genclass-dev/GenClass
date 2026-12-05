@@ -118,7 +118,7 @@ describe("github app: its pages", () => {
     const strip = (h: string) => h.replace(/nonce="[^"]+"/g, "");
     expect(strip(await claimed.text())).toBe(strip(plain));
     expect(plain).toContain("genclass-dev[bot] is installed");
-    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime@beta");
+    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime");
     expect(plain).not.toContain(String(INSTALLATION));
     expect(sql.rows("SELECT * FROM github_installations")).toEqual([]);
   });

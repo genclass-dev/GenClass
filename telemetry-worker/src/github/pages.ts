@@ -103,7 +103,7 @@ function steps(slug: string): string {
   return `<div class="steps">
 <div><h3>Use the fixture in your Playwright tests</h3>
 <p>The fixture puts the GenClass runtime on each page under test, in observe mode: it reports and never holds, delays or changes anything your app does. With chaos on, each seed delays and reorders responses differently.</p>
-${snippet("Install", "npm i -D @genclass/playwright @genclass/runtime@beta")}
+${snippet("Install", "npm i -D @genclass/playwright @genclass/runtime")}
 ${snippet("Configure", FIXTURE)}</div>
 <div><h3>Upload the race files from your workflow</h3>
 <p>The fixture writes one small JSON file per test and seed to <code>test-results/genclass</code>. ${esc(slug)}[bot] reads the artifact when the workflow run finishes, also for pull requests from forks, whose own token cannot comment.</p>

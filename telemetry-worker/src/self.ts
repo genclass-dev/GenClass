@@ -37,8 +37,8 @@
 
 /** The runtime these pages load, with the script-tag file's SRI hash (`npx @genclass/runtime@<version> init --dry-run`
  * prints it) and the onnxruntime-web version that runtime depends on (its package.json). Change the three together. */
-export const SELF_RUNTIME = "0.3.0-beta.11";
-export const SELF_RUNTIME_SRI = "sha384-cSpUObr6tezhHnQ7gG2RdTgOATkoTMaWOhHmGr/n/NIZ27kAhQQxWoOHGy1RUFSw";
+export const SELF_RUNTIME = "0.3.0";
+export const SELF_RUNTIME_SRI = "sha384-ogQ2qocSdS1O81cIU/MOFmkWTeQyyovH0cD7AxHuLxhBBk6UyXCsECp0t8tZTY6E";
 export const SELF_ORT = "1.30.0";
 
 const CDN = "https://cdn.jsdelivr.net/npm";

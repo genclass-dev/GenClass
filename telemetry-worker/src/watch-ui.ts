@@ -1765,11 +1765,11 @@ function watchClient(): void {
       (P.token || "") +
       " (on a script tag: data-watch=\"on\"). It needs @genclass/runtime " +
       runtime +
-      " or later: npm install @genclass/runtime@beta. GenClass records no visitor in the EU, the UK, Switzerland or Quebec. If the app asks visitors for consent anywhere else, leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
+      " or later: npm install @genclass/runtime. GenClass records no visitor in the EU, the UK, Switzerland or Quebec. If the app asks visitors for consent anywhere else, leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
     );
   }
   function renderSetup(j: any): void {
-    const runtime = j.runtime || "0.3.0-beta.11";
+    const runtime = j.runtime || "0.3.0";
     const box = mk("section", "blk first rc-setup");
     const h = mk("div", "blk-h");
     h.appendChild(mk("h2", "", "Turn on recording"));
