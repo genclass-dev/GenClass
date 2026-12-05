@@ -45,7 +45,7 @@ private ones with a free genclass.dev account ([Plans](#plans)).
    responses differently ([`packages/playwright`](../../packages/playwright/README.md) has every option).
 
    ```bash
-   npm i -D @genclass/playwright @genclass/runtime@beta
+   npm i -D @genclass/playwright @genclass/runtime
    ```
 
    ```ts

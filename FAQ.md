@@ -1,8 +1,7 @@
 # GenClass Runtime: questions and answers
 
-Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3.0-beta.0 (npm
-`beta`) and 0.2.2 (npm `latest`; the dist-tags on 2026-10-22), both with the model
-`@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
+Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3.0 (npm
+`latest` since 2026-12-05), with the model `@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
 is from
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) (the compatibility
 details from [compat/RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)), which
@@ -154,7 +153,7 @@ session id, versions, mode, device class, and the app's hostname and id-normalis
 opts in. The collector adds a coarse country and stores no IP address or user agent. With an app token (0.3.0) they
 also carry the token and the names of `protect()`ed functions. Opt out with `GenClass.init({ telemetry: false })`
 (script tag: `data-telemetry="off"`; meta tag: `telemetry=off`; or `window.GENCLASS_CONFIG = { telemetry: false }`),
-`npx @genclass/runtime@beta init --no-telemetry`, `?genclass=no-telemetry` or
+`npx @genclass/runtime init --no-telemetry`, `?genclass=no-telemetry` or
 `localStorage.setItem("genclass.telemetry", "off")`; Global Privacy Control is honoured.
 
 Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md),
@@ -199,7 +198,7 @@ Details: [packages/playwright](https://github.com/genclass-dev/GenClass/blob/mai
 
 `?genclass=off` in the URL installs nothing on that page load; `localStorage.genclass = "off"` does the same until
 you remove it. `enabled: false` installs nothing. `rt.disable()` releases anything held and restores what GenClass
-wrapped. `npx @genclass/runtime@beta remove` takes out the lines `init` added to your code and uninstalls the package
+wrapped. `npx @genclass/runtime remove` takes out the lines `init` added to your code and uninstalls the package
 when nothing else imports it (if you edited a marked line, it changes nothing and lists where). It keeps
 `.genclass.local` and its `.gitignore` line, and a dashboard `init` created stays on genclass.dev.
 `?genclass=no-telemetry` turns off only the diagnostics.

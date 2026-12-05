@@ -346,7 +346,7 @@ export async function heatmap(o = {}, deps = {}) {
 /** Every page's first and largest contentful paint: the 75th percentile, exact, with its rating in words. */
 function paint(h, o) {
   title("How fast each page paints", "75th percentile of real loads");
-  if (!h.measured) block(`No paint timing yet. Every page load is measured once your app runs @genclass/runtime ${clean(h.runtime ?? "", 20)} or later: npm install @genclass/runtime@beta`, "    ", "    ", c.gray);
+  if (!h.measured) block(`No paint timing yet. Every page load is measured once your app runs @genclass/runtime ${clean(h.runtime ?? "", 20)} or later: npm install @genclass/runtime`, "    ", "    ", c.gray);
   const shown = o.all ? h.pages.length : Math.min(6, h.pages.length);
   for (const p of h.pages.slice(0, shown)) {
     const loads = p.lcp?.n ?? p.fcp?.n ?? 0;

@@ -378,7 +378,7 @@ function printMoneyAdvice(money, cfgFile) {
 
 /** The scan command (cli-scan): a headless pass of the measured checks over a URL. */
 // inside the `genclass` command it is that command's own scan
-export const SCAN_CMD = HOST_CLI ? `${CMD} scan <url>` : "npx @genclass/runtime@beta scan <url>";
+export const SCAN_CMD = HOST_CLI ? `${CMD} scan <url>` : "npx @genclass/runtime scan <url>";
 
 /** One sentence when the project looks mostly static (issue 94): GenClass has little to find there. */
 function printLittleToWatch(kind) {

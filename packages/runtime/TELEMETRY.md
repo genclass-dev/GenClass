@@ -4,11 +4,10 @@ GenClass Runtime (`@genclass/runtime`), an open-source browser library that repo
 sends anonymous diagnostics about its own decisions to its maintainers, by default on public websites; this page lists
 every event and field it sends, where they are stored and for how long, and every way to turn it off.
 
-> **Version.** Written for `@genclass/runtime` 0.3.0-beta.5 (2026-11-02), the version on GitHub `main`, in
-> `package.json` and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
-> As of 2026-11-02, `npm i @genclass/runtime@beta` installs 0.3.0-beta.5 (the newest line; 0.3.0-beta.1 to beta.5 were
-> released 2026-10-22 to 2026-11-02) and `npm i @genclass/runtime` installs the stable line, 0.2.3 (`latest`,
-> 2026-10-28). Items
+> **Version.** Written for `@genclass/runtime` 0.3.0 (2026-12-05), the version on GitHub `main`, in `package.json`
+> and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
+> `npm i @genclass/runtime` installs 0.3.0 (npm `latest` since 2026-12-05; 0.3.0-beta.0 to beta.11 came before it).
+> Items
 > marked 0.3.0 are not in 0.2.x; interaction analytics are marked 0.3.0-beta.1, visits and navigation paths
 > 0.3.0-beta.2.
 
@@ -16,8 +15,7 @@ Since **`0.1.0-beta.3`**, `GenClass.init()` in a browser sends **anonymous diagn
 decisions to the GenClass maintainers (GenClass, Inc.). We use them to measure and improve the GenClass
 model (accuracy, false interventions, latency, which situations it sees in real apps).
 
-**Turn it off:** `GenClass.init({ telemetry: false })` (or `npx @genclass/runtime@beta init --no-telemetry` while
-0.3.0 is in beta; on 0.2.x, the same without `@beta`), `?genclass=no-telemetry` in the URL, or
+**Turn it off:** `GenClass.init({ telemetry: false })` (or `npx @genclass/runtime init --no-telemetry`), `?genclass=no-telemetry` in the URL, or
 `localStorage.setItem("genclass.telemetry", "off")`. Browsers that send Global Privacy Control are never collected.
 Details under [Opting out](#opting-out).
 
@@ -25,7 +23,7 @@ Details under [Opting out](#opting-out).
 
 | how GenClass starts | default |
 |---|---|
-| `GenClass.init()`, `import "@genclass/runtime/auto"` (and `/auto/*`), the CDN script tag, `npx @genclass/runtime@beta init` setups | **on** in a browser on a public host |
+| `GenClass.init()`, `import "@genclass/runtime/auto"` (and `/auto/*`), the CDN script tag, `npx @genclass/runtime init` setups | **on** in a browser on a public host |
 | the same, on a local or private host (`localhost`, `*.localhost`, `*.local`, `*.test`, `*.internal`, `127.0.0.1`, `::1`, `10/8`, `172.16/12`, `192.168/16`, link-local, `file:`) | off unless `telemetry: true` / `{ ... }` (`0.1.0-beta.3` to `0.2.0`: on, with no local-host rule yet; `0.2.1`: on, by mistake; fixed in `0.2.2`, see the CHANGELOG) |
 | `GenClass.init()` outside a browser (Node, SSR, workers) | off unless `telemetry: true` / `{ ... }` |
 | `createRuntime()` (headless, tests, the simulator) | off unless `telemetry: true` / `{ ... }` |
@@ -384,7 +382,7 @@ GenClass.init({ token: "gc_…", analytics: true });
 ```
 
 (also `data-analytics="on"` on the script tag, `<meta name="genclass" content="analytics=on">`,
-`window.GENCLASS_CONFIG.analytics`). `npx @genclass/runtime@beta init --analytics` (from the release after
+`window.GENCLASS_CONFIG.analytics`). `npx @genclass/runtime init --analytics` (from the release after
 `0.3.0-beta.7`) writes the option for you, and `init --no-analytics` takes it out again. **The `genclass` command's
 setup turns them on** (`npx genclass`, from genclass 0.3.14): it writes `analytics: true` next to the app's token
 unless it is run with `--no-analytics`, says so before writing, and `npx genclass analytics off` turns them off later.
@@ -524,7 +522,7 @@ once the visitor agrees; `runtime.watch.stop()` stops and forgets the tab's reco
 
 New in `0.3.0` (`0.2.x` ignores a token and sends neither `token` nor `fn`). An app can set a **token**
 (`InitOptions.token`, `data-token`, `<meta name="genclass" content="token=...">` or `window.GENCLASS_CONFIG.token`):
-`gc_` followed by 22 letters or digits, created by `init` (`npx @genclass/runtime@beta init` while 0.3.0 is in beta)
+`gc_` followed by 22 letters or digits, created by `init` (`npx @genclass/runtime init`)
 or at https://genclass.dev/start.
 
 - The token is public (it is in the page). It is sent as the batch envelope's top-level `token` and nowhere else; it
@@ -642,7 +640,7 @@ Any one of these turns telemetry off for the page:
 | how | who |
 |---|---|
 | `GenClass.init({ telemetry: false })` (or `window.GENCLASS_CONFIG = { telemetry: false }`, `<meta name="genclass" content="telemetry=off">`, `data-telemetry="off"` on the script tag) | the app developer |
-| `npx @genclass/runtime@beta init --no-telemetry` (0.2.x: `npx @genclass/runtime init --no-telemetry`). It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
+| `npx @genclass/runtime init --no-telemetry`. It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
 | `?genclass=no-telemetry` in the page URL (`?genclass=off` turns GenClass off entirely) | anyone, for one page load |
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |
 | **Global Privacy Control**: `navigator.globalPrivacyControl === true` | the user's browser setting |

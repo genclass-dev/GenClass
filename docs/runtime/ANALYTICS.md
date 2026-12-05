@@ -4,9 +4,9 @@ GenClass interaction analytics count page views, engaged time, scroll depth and 
 clicks) per element, for an app's own dashboard on genclass.dev. They are off by default, need telemetry on and the
 app's token (or a custom telemetry endpoint), are turned off by every telemetry opt-out and Global Privacy Control,
 never record element text, and never reach the model or a decision. Status: merged into `main` on 2026-10-18 and
-shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22, npm's `beta` dist-tag); visits, funnels, navigation paths
-and the version check (sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25); the newest release is
-0.3.0-beta.5 (2026-11-02). npm's `latest`, 0.2.3, has no analytics (section 4.1).
+shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22); visits, funnels, navigation paths and the version check
+(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0, npm's `latest` since 2026-12-05, has all
+of it; 0.2.x has no analytics (section 4.1).
 
 Design written 2026-10-17 and **approved by the owner the same day** with every recommendation in
 [section 9](#9-decisions-for-the-owner) (AGENTS.md rule 8: widening what telemetry sends needs that OK). **Built**
@@ -201,7 +201,7 @@ need: section 4.1), using the page's existing table and card styles:
   and 11) and Funnels (Fig. 4: per step the visits, the share of step 1 and of the step before, where most visits are
   lost, and an editor: a name and one route per line). For an app without analytics the Visitors view is one big
   button, "Copy the prompt for your coding agent" (the same button sits in account mode's Connect panel), that copies
-  a prompt to install `@genclass/runtime@beta`, add `analytics: true` with the app's token to whichever config the app
+  a prompt to install `@genclass/runtime`, add `analytics: true` with the app's token to whichever config the app
   uses, respect consent with `runtime.analytics.start()`, run the dev server once and say where the numbers appear.
 
 The footer stays true and gets one clause: "…and, for apps that turn on interaction analytics, page views, time on
@@ -248,10 +248,9 @@ GenClass.init({ token: "gc_…", analytics: true });
 
 ### 4.1 Which runtime: loud, never silent
 
-Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1**, on npm's `beta` dist-tag (install it with
-`npm install @genclass/runtime@beta`, `npx @genclass/runtime@beta init`, or a script tag pinned to the exact version,
-`@0.3.0-beta.5` on 2026-11-03). npm's `latest` is still `0.2.3` until 0.3.0 is stable, and `0.2.x` and `0.3.0-beta.0`
-have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
+Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1** and are in 0.3.0, npm's `latest` since
+2026-12-05 (install it with `npm install @genclass/runtime`, `npx @genclass/runtime init`, or a script tag pinned to
+the exact version, `@0.3.0`). `0.2.x` and `0.3.0-beta.0` have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
 `runtime.analytics`, nothing sent; a TypeScript app gets a type error for the unknown option). Those releases cannot
 change, so every path that the newest line controls says it instead:
 
@@ -266,7 +265,7 @@ change, so every path that the newest line controls says it instead:
 - **The CLI.** `init` prints its version and the dist-tag it came from, says when npm has a newer release, and
   upgrades an older `@genclass/runtime` in the project instead of keeping it (packages/runtime/README.md, "Which
   version").
-- **`genclass_setup`** (`@genclass/mcp`) prints `npm install @genclass/runtime@beta` for a project on 0.2.x, on a range
+- **`genclass_setup`** (`@genclass/mcp`) prints `npm install @genclass/runtime` for a project on 0.2.x, on a range
   without a version (`*`, `latest`) or with an older installed copy.
 - **The dashboard.** Under the copy-prompt button, the Visitors view of an app without interaction data says that
   analytics need 0.3.0-beta.1 or later with the install line and names the app's older runtime versions from its own
