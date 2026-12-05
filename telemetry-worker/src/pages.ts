@@ -24,13 +24,11 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
 /**
  * The runtime the snippets install: always the newest release on npm, prerelease or not (release.yml: set it with
  * RUNTIME_ON_NPM after each publish). The script tag pins it: the unversioned jsDelivr URL serves npm's `latest`
- * (0.2.x until 0.3.0, which ignores a key and analytics) and may serve an older release from the CDN cache. While it
- * is a prerelease, the npm and npx commands name its dist-tag (`@beta`): without it they install `latest`. At 0.3.0
- * set SNIPPET_RUNTIME to "0.3.0" and RUNTIME_PKG to "@genclass/runtime" (and RUNTIME_ON_NPM in wrangler.toml), then
- * deploy.
+ * and may serve an older release from the CDN cache. 0.3.0 is `latest` (2026-12-05), so the npm and npx commands name
+ * no dist-tag; if a later line ships as prereleases first, RUNTIME_PKG names its tag (`@beta`) until its release.
  */
-export const SNIPPET_RUNTIME = "0.3.0-beta.11";
-export const RUNTIME_PKG = "@genclass/runtime@beta";
+export const SNIPPET_RUNTIME = "0.3.0";
+export const RUNTIME_PKG = "@genclass/runtime";
 export const CDN_SCRIPT = `https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`;
 /** What local and private hosts do, as the runtime behaves (src/telemetry/config.ts) and PRIVACY.md says. */
 const LOCAL_HOSTS =
@@ -65,7 +63,7 @@ export const LOGO =
   `<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`;
 
 /** The MCP server for coding agents, pinned as its own install blocks pin it (packages/mcp/src/clients.ts). */
-export const MCP_PKG = "@genclass/mcp@0.2.3";
+export const MCP_PKG = "@genclass/mcp@0.2.4";
 
 /** The package names and URLs installPrompt names; passed in, so the page script runs the same function. */
 export interface PromptNames {

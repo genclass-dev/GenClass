@@ -167,7 +167,7 @@ During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 **One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.0" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` (since `0.3.0` also `window.GenClass.protect`), discovers the app's state like the

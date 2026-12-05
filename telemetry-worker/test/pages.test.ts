@@ -394,7 +394,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
 });
 
 describe("snippets: the runtime that reads the token", () => {
-  it("the script tag pins an exact version (the unversioned URL serves npm's latest, 0.2.x, which ignores a token)", () => {
+  it("the script tag pins an exact version (the unversioned URL serves npm's latest and the CDN cache may serve an older one)", () => {
     expect(CDN_SCRIPT).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime@\d+\.\d+\.\d+(-[0-9a-z.]+)?$/);
     expect(CDN_SCRIPT).toBe(`https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`);
     // while it is a prerelease the npm and npx commands name its dist-tag (plain `@genclass/runtime` installs latest)
@@ -402,10 +402,10 @@ describe("snippets: the runtime that reads the token", () => {
     for (const html of [setupOf(), setupOf({ runtimeReady: true }), dashboardPage("n", { name: "a", token: "gc_TestToken0123456789abc", created: "", lastEvent: null })]) {
       expect(html).toContain(CDN_SCRIPT);
       expect(html).not.toMatch(/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime["' ]/);
-      // npm and npx name the beta dist-tag while the runtime that reads keys is a prerelease
+      // npm and npx name a dist-tag only while the newest runtime is a prerelease (0.3.0 is latest: none)
       expect(html).toContain(`npx ${RUNTIME_PKG} init`);
       expect(html.includes(`npm i ${RUNTIME_PKG}`) || html.includes(`npm install ${RUNTIME_PKG}`)).toBe(true);
-      expect(html).not.toMatch(/npx @genclass\/runtime (init|login)/);
+      expect(html).not.toContain("@genclass/runtime@beta");
     }
     // until RUNTIME_ON_NPM reaches it, /start and private dashboards say first that it is not on npm yet
     expect(setupOf()).toContain("Not on npm yet.");

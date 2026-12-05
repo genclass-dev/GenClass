@@ -60,10 +60,10 @@ describe("github app: the workflow file a repository adds (docs/github-app/workf
     // a job of its own that is allowed to fail, as the check's sentence says
     expect(WORKFLOW_FILE).toContain("    continue-on-error: true\n");
     // why the link is off until the owner turns it on: the workflow installs this package from npm
-    expect(WORKFLOW_FILE).toContain("@genclass/playwright @genclass/runtime@beta");
+    expect(WORKFLOW_FILE).toContain("@genclass/playwright @genclass/runtime");
     // the measured sizes the cap was chosen against
-    expect(WORKFLOW_FILE).toHaveLength(2495);
-    expect(LINK).toHaveLength(4023);
+    expect(WORKFLOW_FILE).toHaveLength(2490);
+    expect(LINK).toHaveLength(4016);
   });
 });
 
@@ -600,7 +600,7 @@ describe("github app: /github/setup with the link on and off (src/github/pages.t
       expect(html).toContain(`<p class="gh-p">Copy <a href="${SOURCE}"><code>workflows/genclass.yml</code></a> from the GenClass repository to <code>.github/workflows/genclass.yml</code> in yours. It runs your existing Playwright suite under GenClass in a job of its own that is allowed to fail, and uploads the race files.</p>`);
       // the two steps are still there, as the other way
       expect(html).toContain("Or in your own e2e job");
-      expect(html).toContain("npm i -D @genclass/playwright @genclass/runtime@beta");
+      expect(html).toContain("npm i -D @genclass/playwright @genclass/runtime");
     }
     expect(githubSetupPage("n", { slug: "genclass-dev", canConnect: true })).toBe(githubSetupPage("n", { slug: "genclass-dev", canConnect: true, workflowLink: null }));
     // the app's other page has no form either way
