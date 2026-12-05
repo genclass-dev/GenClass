@@ -22,7 +22,12 @@
     "seo",
     "launch-checklist",
     "playwright",
-    "github-app"
+    "github-app",
+    "frontend-monitoring",
+    "coding-agent",
+    "claude-code",
+    "cursor",
+    "website-checker"
   ],
   "bin": {
     "genclass": "./bin/genclass.mjs"
