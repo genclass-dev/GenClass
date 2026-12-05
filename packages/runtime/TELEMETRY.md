@@ -90,7 +90,8 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   ```
 - **Never, in either setting:** typed values of password, payment (`cc-*`), one-time-code or secret-named inputs
   (the runtime never records them in the first place), cookies, request or response headers, request or response
-  bodies, storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
+  bodies (with situation text on, the text can hold a short redacted summary of a small JSON request body or of a
+  WebSocket or EventSource message, at most 60 characters each; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
   selectors, element text, colours, URLs, sizes and messages (only their counts, above), IP addresses or user agents
   (the collector does not store them).
 

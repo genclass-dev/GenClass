@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Docs: TELEMETRY.md says exactly what situation text can hold of a body.** The "never, in either setting" list
+  named request and response bodies without a qualifier; with `include: { situation: true }` the situation text can
+  hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource
+  message, as the runtime has always built it. Nothing the runtime sends changes. SECURITY.md's supported-versions
+  sentence now matches its own table (the newest release and the newest `0.2.x`).
+
 ## 0.3.0 (2026-12-05)
 
 - **0.3.0 is the stable release.** It is 0.3.0-beta.11 plus the changes below, and npm's `latest` moves to it from
