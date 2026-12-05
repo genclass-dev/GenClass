@@ -419,7 +419,7 @@ describe("POST /api/billing/projects/<id>/continue on version 9's plans: Free, w
 });
 
 describe("the website on version 9's plans (Free without the command): set up first, the trial last", () => {
-  it("/account/get-started: one command for the whole setup, the genclass command's steps under it, and the ways without a terminal", async () => {
+  it("/account/get-started: the app's name first, then the ways to add GenClass, the command's steps folded under them", async () => {
     const t = await withApps([]);
     const out = await call(t.env, "GET", "/account/get-started", {});
     expect(out.status).toBe(302);
@@ -431,12 +431,18 @@ describe("the website on version 9's plans (Free without the command): set up fi
       expect(r.status).toBe(200);
       return r.text();
     };
-    // a new account: the command first, then the command's steps with its marks
+    // a new account: the app's name first, nothing else
     const fresh = await page();
     expect(fresh).toContain("<title>Get started | GenClass</title>");
-    expect(fresh).toContain('<span class="gs-prog" id="gs-prog"><b>1</b> of 4 done</span>');
-    expect(fresh).toContain('<button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button>');
-    expect(rows(fresh)).toEqual([
+    expect(fresh).toContain("<h2 id=\"wz-h\">What's your app called?</h2>");
+    expect(fresh).not.toContain('id="ob-make"');
+    // the app made: step 2, and the command's steps folded under it, with their marks
+    const shop = await createApp(t.env, t.cookie, "Shop");
+    const made = await page();
+    expect(made).toContain('<h2 id="wz-h">Add GenClass to Shop</h2>');
+    expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>1</b> of 4 done</span>');
+    expect(made).toContain('<button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button>');
+    expect(rows(made)).toEqual([
       ["account", "done", "✔", "Account"],
       ["runtime", "next", "●", "Runtime"],
       ["dashboard", "later", "○", "Dashboard"],
@@ -447,18 +453,10 @@ describe("the website on version 9's plans (Free without the command): set up fi
       ["suggestions", "later", "○", "Suggestions"],
     ]);
     // the trial is in Pro's row, after the setup
-    expect(fresh).toContain('<span class="ob-d">$25 / month, 7 days free, after the setup</span><a class="ob-a" href="/account/billing?plan=solo-dev&#38;start=1">Start 7-day free trial</a>');
-    // without a terminal: create the app here (the site script names it after a site this browser checked)
-    expect(fresh).toContain('<details class="gs-other" open><summary>No terminal? Two other ways</summary>');
-    expect(fresh).toMatch(/<a class="btn" id="gs-new" href="\/account\/new">.*<span>Create your app<\/span><\/a>/);
-    // an app made here: by hand, its own connect command; the command still has to add GenClass to its code
-    const shop = await createApp(t.env, t.cookie, "Shop");
-    const made = await page();
-    expect(rows(made).map((r) => r.slice(0, 2))).toContainEqual(["runtime", "next"]);
+    expect(made).toContain('<span class="ob-d">$25 / month, 7 days free, after the setup</span><a class="ob-a" href="/account/billing?plan=solo-dev&#38;start=1">Start 7-day free trial</a>');
     expect(made).toContain("Shop is in your account: the command adds GenClass to its code");
-    expect(made).toContain(`<code>${esc(setupCommand(shop.token))}</code>`);
+    expect(made).toContain(`<code id="wz-cmd">${esc(setupCommand(shop.token))}</code>`);
     expect(made).toContain(`aria-label="Copy the command that connects Shop"`);
-    expect(made).not.toContain('id="gs-new"');
     // the terminal signs in and the first page arrives: the runtime and the dashboard done, Pro next
     await cliToken(t.env, t.cookie);
     await sendBatch(t.env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
