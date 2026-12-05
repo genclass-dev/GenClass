@@ -141,7 +141,7 @@ function inShort(privateRepos: "plan" | "open"): string {
 }
 
 /** /github: what the app is and does, for someone who has not installed it. */
-export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open" }): string {
+export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open"; url?: string }): string {
   const bot = `${esc(o.slug)}[bot]`;
   const body = `
 <style nonce="${nonce}">${GH_CSS}</style>
@@ -184,7 +184,9 @@ export function githubLandingPage(nonce: string, o: { slug: string; privateRepos
     <li><b>Private repositories:</b> ${o.privateRepos === "open" ? "included while the app is in beta." : FREE_PRIVATE ? `with any genclass.dev account, Free included (<a href="/account/github">connect it</a>). Without one, a private repository is not read at all.` : `with a paid plan (<a href="/account/billing">the plans</a>). Without one, a private repository is not read at all.`}</li>
   </ul>
 </section>`;
-  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: true });
+  // what a search result and a link preview say about the page (the lead paragraph, shortened)
+  const description = `The ${o.slug}[bot] GitHub App comments on pull requests with what your Playwright tests hit: requests sent twice, older responses applied over newer ones.`;
+  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: true, description, canonical: o.url, image: "https://genclass.dev/og-dark.jpg?v=3" });
 }
 
 /**

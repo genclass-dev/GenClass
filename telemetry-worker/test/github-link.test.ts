@@ -84,6 +84,17 @@ describe("github app: its pages", () => {
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
     const html = await r.text();
     expect(html).toContain('<meta name="robots" content="index, follow">');
+    // a search result and a link preview say what the page is, under its own address
+    const desc = /<meta name="description" content="([^"]+)">/.exec(html)?.[1] ?? "";
+    expect(desc).toContain("genclass-dev[bot] GitHub App comments on pull requests");
+    expect(desc.length).toBeLessThanOrEqual(160);
+    expect(html).toMatch(/<link rel="canonical" href="https:\/\/[^"]+\/github">/);
+    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: genclass-dev[bot]">');
+    expect(html).toContain('<meta property="og:image" content="https://genclass.dev/og-dark.jpg?v=3">');
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+    // the worker's other pages stay out of search: no description, no canonical
+    const login = await (await call(env, "GET", "/login", { origin: null })).text();
+    expect(login).not.toContain('rel="canonical"');
     expect(html).toContain('href="/github/install"');
     expect(html).toContain("genclass-dev[bot] is GenClass's GitHub App.");
     expect(html).toContain("It reads the race files your workflow uploads, never your source code.");
