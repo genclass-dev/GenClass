@@ -646,9 +646,9 @@ export function setupText(cwd: string, client?: string | null): string {
   }
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
   const has = (n: string) => n in deps;
-  // the agent entry (@genclass/runtime/agent) and interaction analytics ship from 0.3.0-beta.1, the newest line (npm
-  // dist-tag beta); npm's `latest` is the older 0.2.x until 0.3.0, so a range without a version ("*", "latest") gets
-  // 0.2.x. The installed copy, when there is one, says what the project really runs.
+  // the agent entry (@genclass/runtime/agent) and interaction analytics ship from 0.3.0-beta.1; 0.2.x has neither, and
+  // a range without a version ("*", "latest") may have resolved to it, so it gets the pinned install line too. The
+  // installed copy, when there is one, says what the project really runs.
   const range = String(deps["@genclass/runtime"] ?? "");
   let have = range;
   try {
@@ -669,7 +669,7 @@ export function setupText(cwd: string, client?: string | null): string {
   const lines = [
     installed
       ? "@genclass/runtime is installed."
-      : `1. Install the newest runtime line (npm tag beta) at the exact version this server was tested with; the agent entry and analytics need 0.3.0-beta.1 or later, and 0.2.x, npm's latest, has neither${has("@genclass/runtime") ? `; this project has ${JSON.stringify(range)}${have !== range ? `, installed ${have}` : ""}` : ""}: npm install ${pinnedRuntime()}`,
+      : `1. Install the runtime at the exact version this server was tested with; the agent entry and analytics need 0.3.0-beta.1 or later, and 0.2.x has neither${has("@genclass/runtime") ? `; this project has ${JSON.stringify(range)}${have !== range ? `, installed ${have}` : ""}` : ""}: npm install ${pinnedRuntime()}`,
     `${installed ? "1" : "2"}. In ${where}:`,
     "```ts",
     `import { GenClass } from "@genclass/runtime";`,

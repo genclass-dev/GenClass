@@ -332,7 +332,7 @@ describe("run: the command, on a fake process", () => {
     expect(await runCommand([], noRuntime)).toBe(2);
     expect(noRuntime.spawned).toEqual([]);
     expect(noRuntime.stderr).toMatch(/^genclass-playwright-run: @genclass\/playwright: runtimeDir .*nowhere has no genclass\.global\.js/);
-    expect(noRuntime.stderr).toContain("Nothing was run. Install @genclass/runtime@beta next to @genclass/playwright, or set GENCLASS_RUNTIME_DIR to its dist/ directory.\n");
+    expect(noRuntime.stderr).toContain("Nothing was run. Install @genclass/runtime next to @genclass/playwright, or set GENCLASS_RUNTIME_DIR to its dist/ directory.\n");
     expect(leftovers(project)).toEqual([]);
   });
 

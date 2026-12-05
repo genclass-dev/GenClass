@@ -193,7 +193,7 @@ function activate(io: RegisterIo, state: RegisterState, note: (line: string) => 
     try {
       runtimeDir = findRuntimeDir(env.options.runtimeDir, io.cwd);
     } catch (e) {
-      throw new Error(`${message(e)} (for a suite run without changes: install @genclass/runtime@beta next to @genclass/playwright, or set ${ENV.runtimeDir} to its dist/ directory)`);
+      throw new Error(`${message(e)} (for a suite run without changes: install @genclass/runtime next to @genclass/playwright, or set ${ENV.runtimeDir} to its dist/ directory)`);
     }
     const pw = io.playwright();
     const wrapper = new Wrapper({ testInfo: () => pw.test.info(), options: { ...env.options, runtimeDir }, note, contexts: state.contexts });

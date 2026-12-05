@@ -28,7 +28,7 @@ endpoint that starts failing at 2 a.m. Stale responses are reported for state it
 ## Quick start
 
 ```bash
-npx @genclass/runtime@beta init   # finds your framework, shows the diff, then adds one import
+npx @genclass/runtime init   # finds your framework, shows the diff, then adds one import
 ```
 
 Once you approve the diff, `init` also creates your app's free dashboard at genclass.dev and sends it your
@@ -38,7 +38,7 @@ genclass.dev ([Your dashboard](#your-dashboard)).
 Or by hand:
 
 ```bash
-npm install @genclass/runtime@beta
+npm install @genclass/runtime
 ```
 
 ```ts
@@ -58,20 +58,19 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
-**Versions:** this README describes `0.3.0` with model `@genclass/runtime-model@0.2.0`. The newest line is
-`0.3.0-beta.5`, npm's `beta` dist-tag (`0.3.0-beta.1` to `beta.5` were released between 2026-10-22 and 2026-11-02);
-npm's `latest` is still the older `0.2.3` (`npm view @genclass/runtime dist-tags` shows them now). Every npm and npx
-command here names `@beta`: without it npm installs `0.2.x`, which has no token, dashboard, interaction analytics,
-visual checks or agent link and ignores those options without a word (a TypeScript app gets a type error for
-`analytics` and `token`), and whose CLI has no `login`, `dashboard`, `scan` or `--sink`. `0.2.x` is the exception,
-for an app that cannot take a prerelease. Pin the script tag: the unversioned URL serves `latest`. A feature marked
+**Versions:** this README describes `0.3.0` with model `@genclass/runtime-model@0.2.0`. `0.3.0` is the
+stable release, npm's `latest` since 2026-12-05 (`0.3.0-beta.0` to `beta.11` came before it; the `beta` dist-tag
+points at `0.3.0` too). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
+and ignores those options without a word (a TypeScript app gets a type error for `analytics` and `token`), and its CLI
+has no `login`, `dashboard`, `scan` or `--sink`: upgrade with `npx @genclass/runtime init`. Pin the script tag: the
+unversioned URL serves `latest`, and the CDN cache may serve an older release. A feature marked
 with a beta number (`0.3.0-beta.2`, say) is not in the betas before it.
 
 > **Anonymous diagnostics are on by default** on public hosts: GenClass's decisions and counts, no text from your
 > page, sent to the GenClass maintainers to improve the model. Off on `localhost` and other local hosts from `0.2.2`
 > (`0.1.0-beta.3` to `0.2.1` send from them too). Opt out with `GenClass.init({ telemetry: false })`,
 > `?genclass=no-telemetry`, `localStorage["genclass.telemetry"] = "off"` or
-> `npx @genclass/runtime@beta init --no-telemetry`; browsers sending Global Privacy Control are never collected.
+> `npx @genclass/runtime init --no-telemetry`; browsers sending Global Privacy Control are never collected.
 > Details: [Privacy and telemetry](#privacy-and-telemetry) and [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
 
 ## Contents
@@ -368,7 +367,7 @@ observing with no download and no worker.
   exact) the trigger, the diagnosis and its confidence, the action and gate, the outcome and latency. The collector
   adds the visitor's coarse country (two letters) and stores no IP address or user agent.
 - **Opt out:** `GenClass.init({ telemetry: false })`, `?genclass=no-telemetry`,
-  `localStorage.setItem("genclass.telemetry", "off")`, or `npx @genclass/runtime@beta init --no-telemetry`, which
+  `localStorage.setItem("genclass.telemetry", "off")`, or `npx @genclass/runtime init --no-telemetry`, which
   writes the opt-out into your project (`telemetry=off` in the meta tag or `data-telemetry="off"` on the script tag
   do the same). Browsers sending Global Privacy Control are never collected. `runtime.telemetry` says whether it is
   on and why not.
@@ -478,10 +477,10 @@ first line of your entry file, and shows you the diff before writing anything. I
 devtools overlay is added only with `--devtools` (development builds only).
 
 ```bash
-npx @genclass/runtime@beta init               # observe; shows the diff, asks, then writes
-npx @genclass/runtime@beta init --mode guard  # let GenClass act (also: --mode heal); run again later to switch
-npx @genclass/runtime@beta init --dry-run     # show the diff, write nothing, send nothing
-npx @genclass/runtime@beta remove             # undo exactly what init added
+npx @genclass/runtime init               # observe; shows the diff, asks, then writes
+npx @genclass/runtime init --mode guard  # let GenClass act (also: --mode heal); run again later to switch
+npx @genclass/runtime init --dry-run     # show the diff, write nothing, send nothing
+npx @genclass/runtime remove             # undo exactly what init added
 ```
 
 Other flags: `--yes`, `--no-telemetry` (`--telemetry` undoes it on a later run and writes no telemetry option, so
@@ -499,13 +498,13 @@ dist-tag it came from, asks npm's dist-tags once (`npm view @genclass/runtime di
 on npm, with the command that runs it:
 
 ```
-  ✔ Version    @genclass/runtime 0.3.0-beta.4 (npm dist-tag beta)
-  ▲ Newer      @genclass/runtime 0.3.0-beta.5 is on npm (dist-tag beta): run npx @genclass/runtime@beta init instead
+  ✔ Version    @genclass/runtime 0.3.0-beta.11 (npm dist-tag beta)
+  ▲ Newer      @genclass/runtime 0.3.0 is on npm (dist-tag latest): run npx @genclass/runtime init instead
 ```
 
-It installs its own version (`@genclass/runtime@^0.3.0-beta.5` today), and a project that already has an older one
-(a `0.2.x` from `npx @genclass/runtime init` without `@beta`) is upgraded, after the same diff and question. Every
-command it prints names `@beta` while it is a prerelease.
+It installs its own version (`@genclass/runtime@^0.3.0` today), and a project that already has an older one (a
+`0.2.x`) is upgraded, after the same diff and question. While a version is a prerelease, every command it prints
+names its dist-tag (`@beta`).
 
 **Plain HTML** (from `0.3.0-beta.2`): `init` writes the script tag with `defer`, so a slow or blocked CDN never holds
 up the page. GenClass then starts once the page is parsed: before your `defer` and `type="module"` scripts and before
@@ -515,7 +514,7 @@ React from a CDN) is not discovered; a click handler's `fetch` is seen either wa
 after `load`. `--sync` writes the blocking tag of earlier versions, which runs before every script. `remove` takes
 the tag out whatever attributes you add to it (`defer`, `async`, `nonce`). When a project looks mostly static (no
 `fetch`, XHR, WebSocket or EventSource call in its sources, or a plain HTML page with one script), `init` says so in
-one sentence and points to the visual checks and the page scan (`npx @genclass/runtime@beta scan <url>`,
+one sentence and points to the visual checks and the page scan (`npx @genclass/runtime scan <url>`,
 [Audit a page](#audit-a-page)).
 
 **2. One import** (any bundler; for Next.js builds that should ship without it, see
@@ -538,13 +537,13 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 It exposes `window.GenClass` and loads the model worker and the overlay on demand from the same version; `data-mode`,
 `data-devtools`, `data-telemetry`, `data-token`, `data-scope`, `data-sink` and more configure it
 ([every attribute](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/INSTALL.md#which-attributes-does-the-script-tag-take)).
-Keep the version pinned: the unversioned URL serves npm's `latest` (the older `0.2.x` until `0.3.0` is stable); on a
+Keep the version pinned: the unversioned URL serves npm's `latest`, and the CDN cache may serve an older release; on a
 plain HTML page `init` writes a pinned jsDelivr URL with SRI and, from `0.3.0-beta.2`, `defer`.
 Nothing is drawn on the page unless you ask: `data-devtools="local"` adds the overlay on local hosts (loopback with
 or without a port, `*.localhost`, `*.local`, `*.test` and `file:`), so also in a Capacitor, Tauri or Electron build
 that ships it: set it per environment.
 
-**4. By hand:** `npm install @genclass/runtime@beta`, then first in your entry file:
+**4. By hand:** `npm install @genclass/runtime`, then first in your entry file:
 
 ```ts
 import { GenClass } from "@genclass/runtime";
@@ -629,7 +628,7 @@ a few lines in your entry file wait for the `load` event and an idle moment, the
 loads (1 in 20 below). It is the same runtime, later and on fewer page loads, not a smaller one, and it sees less
 ([what it does not see](#what-the-lite-install-does-not-see)).
 
-**With a bundler** (`npm install @genclass/runtime@beta`), anywhere in your client entry file:
+**With a bundler** (`npm install @genclass/runtime`), anywhere in your client entry file:
 
 ```ts
 // GenClass, lite install: 1 page load in 20, once the page has loaded and the browser is idle
@@ -712,7 +711,7 @@ neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
 
 ## For AI coding agents installing GenClass
 
-1. Run `npx @genclass/runtime@beta init --dry-run --mode heal` (it shows the diff and sends nothing). Tell the user that
+1. Run `npx @genclass/runtime init --dry-run --mode heal` (it shows the diff and sends nothing). Tell the user that
    anonymous diagnostics are on by default on public hosts, and that applying `init` creates the app's dashboard at
    genclass.dev from `package.json`'s `name` unless they pass `--no-token`.
 2. Apply it with `--yes` only once they agree. Telemetry is the user's decision: add `--no-telemetry` or
@@ -726,7 +725,7 @@ neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
 4. `.genclass.local` holds the private dashboard link and is gitignored: never paste it into code, docs, commits or
    pull requests. The token (`gc_...`) is public and belongs in the code.
 5. Check: the console shows `[GenClass] Model ready (...). Mode: heal.`; undo with
-   `npx @genclass/runtime@beta remove`.
+   `npx @genclass/runtime remove`.
 
 To change GenClass itself, read [AGENTS.md](https://github.com/genclass-dev/GenClass/blob/main/AGENTS.md).
 
@@ -737,8 +736,8 @@ One command checks any page, yours or not, with GenClass's 26 measured visual ch
 suggested CSS fix, worst first. Nothing needs to be installed in the page:
 
 ```bash
-npx @genclass/runtime@beta scan https://example.com          # also: audit; a dev server works too (localhost:5173)
-npx @genclass/runtime@beta scan localhost:5173/pricing --json # the same report as JSON on stdout, for agents and CI
+npx @genclass/runtime scan https://example.com          # also: audit; a dev server works too (localhost:5173)
+npx @genclass/runtime scan localhost:5173/pricing --json # the same report as JSON on stdout, for agents and CI
 ```
 
 ```
@@ -786,7 +785,7 @@ Claude Code and other coding agents, and lets the agent:
 - **keep the proof:** a generated Playwright test that sets the same order and fails while the bug is there.
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.3
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.4
 ```
 
 ```ts
@@ -845,7 +844,7 @@ writes), the meta tag or the script tag.
 **New in `0.3.0`** (`0.2.x` ignores a token). Each web app gets a public **project key** (token: `gc_` + 22 letters and
 digits) that groups its diagnostics on a dashboard at genclass.dev, kept in a GenClass account (the CLI's `login`,
 then `connect`, `whoami`, `logout`) or behind one private link per app (anyone with the link can open it), which
-`init` saves in `.genclass.local` and `npx @genclass/runtime@beta dashboard` prints again (from `0.3.0-beta.2`;
+`init` saves in `.genclass.local` and `npx @genclass/runtime dashboard` prints again (from `0.3.0-beta.2`;
 `--open` opens it). Free covers up to 3 apps in an account, each with every problem, its pages and a fix prompt,
 visitor analytics, forwarding, export, 90 days of history and the `genclass` command, and the `@genclass/mcp` server
 for coding agents is free. Paid plans add apps, history, model runs, your team and your own classifier, which a
@@ -967,7 +966,7 @@ mounts; elsewhere turn them on with `visual: true`. First-load cost is about 0.5
 `load`, read the page in idle slices of 8 ms and send only their counts (from `0.3.0-beta.5`, see
 [Privacy and telemetry](#privacy-and-telemetry)). Opt-in fixes (`visual: { on: true, fix: true }` in
 guard or heal mode) are re-measured and undoable. `checkPage()` from `@genclass/runtime/visual` runs one pass in a
-test; `npx @genclass/runtime@beta scan <url>` checks any URL without one ([Audit a page](#audit-a-page)).
+test; `npx @genclass/runtime scan <url>` checks any URL without one ([Audit a page](#audit-a-page)).
 
 The first pass waits for web fonts (at most 3 s), then for 500 ms with nothing in flight (requests, socket connects,
 `rt.op()` and `protect()` calls) and no DOM change (at most 10 s): it runs about 2 s after `load` on a quiet page, and
@@ -1025,7 +1024,7 @@ if (import.meta.env.DEV) {
 
 In production the console lines print in your users' browsers. Sinks also send every detection, intervention, undo
 and error to your side: JSON console lines for a log shipper (`console-json`), batched POSTs to your endpoint
-(`webhook`), or a function or `{ send }` object of yours. `npx @genclass/runtime@beta init --sink webhook:/genclass`,
+(`webhook`), or a function or `{ send }` object of yours. `npx @genclass/runtime init --sink webhook:/genclass`,
 `data-sink="webhook:/genclass"`, or `sinks: [consoleJson(), webhook({ url: "/genclass" })]` from
 `@genclass/runtime/sinks` (adapters and names: new in `0.3.0`). A sink never gets the situation text, bodies, headers
 or cookies. Forwarding to Sentry, PostHog or Datadog is not part of the runtime: for an app in a GenClass account
@@ -1075,7 +1074,7 @@ const rt = GenClass.init({
 recommended. `requests.protect` is checked first, in every mode, and covers the request, its response and everything
 its response callbacks cause. `protectPreset("payments", "auth")` (in JSON configs, `"preset:payments"`,
 `"preset:auth"`) matches checkout, payment, billing, order, Stripe-style and sign-in URLs;
-`npx @genclass/runtime@beta init` suggests them when your project uses a payment SDK
+`npx @genclass/runtime init` suggests them when your project uses a payment SDK
 ([INTERCEPTION.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/INTERCEPTION.md#money-and-identity-flows)).
 
 **Rollout recipe:** start with `mode: "observe", shadow: "guard"`, then `mode: "guard", sample: 0.05`, and widen
@@ -1141,8 +1140,8 @@ whose `connect-src` does not allow that origin blocks them: GenClass then keeps 
 `connect-src`, or self-host (no third-party origin):
 
 ```bash
-npx @genclass/runtime@beta fetch-model public/genclass-model   # model + ONNX Runtime files (into public/genclass-model/ort/)
-npx @genclass/runtime@beta init --model-url /genclass-model/   # or pass the options yourself:
+npx @genclass/runtime fetch-model public/genclass-model   # model + ONNX Runtime files (into public/genclass-model/ort/)
+npx @genclass/runtime init --model-url /genclass-model/   # or pass the options yourself:
 ```
 
 ```ts
@@ -1162,7 +1161,7 @@ GenClass.init({ model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-m
 
 CLI: `init`, `remove`, `login`, `connect`, `whoami`, `logout`, `dashboard`, `scan <url>` (alias `audit`, from
 `0.3.0-beta.2`: [Audit a page](#audit-a-page)), `fetch-model <dir>` (self-hosting) and `info <dir>`;
-`npx @genclass/runtime@beta --help` lists them, and `init --help` and `login --help` give every flag (Next.js-only
+`npx @genclass/runtime --help` lists them, and `init --help` and `login --help` give every flag (Next.js-only
 `--strategy`: INSTALL.md).
 
 ## Questions

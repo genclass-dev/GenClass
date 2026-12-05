@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.21
+
+- **Installs `@genclass/runtime` 0.3.0 and `@genclass/mcp` 0.2.4.** 0.3.0 is the runtime's stable release (npm's
+  `latest`), with the `requests.protect` path fix; the commands the setup prints no longer name `@beta`.
+
 ## 0.3.20
 
 - **Every command works on a free account.** genclass.dev's plans moved up one tier on 2026-12-04 (billing/plans.json

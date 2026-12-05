@@ -284,7 +284,7 @@ The app is how people who asked for reports get them. That is the whole of its r
 ### Reports before installation
 
 Someone can see what GenClass finds on their app before installing anything: the page check
-(`npx @genclass/runtime@beta scan <url>`, or genclass.dev's page check) loads a public URL and lists what the measured
+(`npx @genclass/runtime scan <url>`, or genclass.dev's page check) loads a public URL and lists what the measured
 checks found. It needs no repository access. What it gives is the visual checks; races need the app's own tests and
 the fixture.
 

@@ -23,7 +23,7 @@ import "@genclass/runtime/auto";
 
 It goes first so GenClass is installed before React and your state exist. That is all the setup: GenClass watches
 fetch, XHR, WebSocket, EventSource, user input and timers, and finds React state on its own (automatic state
-discovery). `npx @genclass/runtime@beta init` writes the same line into an existing app.
+discovery). `npx @genclass/runtime init` writes the same line into an existing app.
 
 ## Observe, then guard
 
@@ -51,7 +51,7 @@ if (import.meta.env.DEV) import("@genclass/runtime/devtools").then((d) => d.moun
 
 - For one page load: add `?genclass=off` to the URL (nothing is installed).
 - For a browser: `localStorage.genclass = "off"`.
-- For good: remove the import (or run `npx @genclass/runtime@beta remove`).
+- For good: remove the import (or run `npx @genclass/runtime remove`).
 
 ## Privacy
 

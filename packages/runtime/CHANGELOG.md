@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-05)
+
+- **0.3.0 is the stable release.** It is 0.3.0-beta.11 plus the changes below, and npm's `latest` moves to it from
+  0.2.3, so `npm install @genclass/runtime` and `npx @genclass/runtime init` install it without `@beta`. The `beta`
+  dist-tag points at 0.3.0 too, so an existing `@beta` line keeps working. Every install line in the READMEs, the
+  docs, the templates and the CLI's printed commands drops `@beta`. `heal` stays experimental and Live Watch stays
+  marked beta: those labels are about the features, not the package. Upgrading from 0.2.x: read the 0.3.0-beta.0 to
+  beta.11 entries below.
 - **`init`, `login` and `scan` no longer describe the old Free.** genclass.dev's plans moved up one tier on
   2026-12-04: Free has every problem with its fix, the genclass command and the full page check. The lines under a
   dashboard link point to genclass.dev/pricing instead of saying Free shows the totals, and the hosted page check's

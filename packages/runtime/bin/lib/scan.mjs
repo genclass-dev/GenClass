@@ -1,4 +1,4 @@
-// `genclass-runtime scan <url>` (alias `audit`; also `npx @genclass/runtime@beta scan <url>`; owner: INSTALL).
+// `genclass-runtime scan <url>` (alias `audit`; also `npx @genclass/runtime scan <url>`; owner: INSTALL).
 //
 // Audits one page with the runtime's measured visual checks (docs/runtime/VISUAL.md) and prints a report: a score,
 // then each finding with its count, the element the runtime describes, its selector and the suggested CSS fix,
@@ -79,7 +79,7 @@ ${
 which also runs accessibility, speed and security audits; localhost and private addresses are never sent there.
 With --local it runs on this computer: headless Chromium through Playwright, at desktop (1280x800) and phone
 (390x844) sizes, with the runtime injected in observe mode (telemetry off, no model; nothing is sent). That
-needs both in the project: npm i -D @genclass/runtime@beta playwright && ${INSTALL_LINE}`
+needs both in the project: npm i -D @genclass/runtime playwright && ${INSTALL_LINE}`
     : `By default it runs on this computer: headless Chromium through Playwright, at desktop (1280x800) and phone
 (390x844) sizes, with the runtime injected in observe mode (telemetry off, no model; nothing is sent). It
 needs Playwright's Chromium: npm i -D playwright && ${INSTALL_LINE}
@@ -411,7 +411,7 @@ export function runtimeDist(cwd, own = join(PKG_DIR, "dist")) {
 async function scanLocal(pw, url, o, notes) {
   const distDir = runtimeDist(o.cwd);
   if (!distDir) {
-    if (HOST_CLI) return { missing: true, reason: "@genclass/runtime is not installed in this folder", install: "npm i -D @genclass/runtime@beta" };
+    if (HOST_CLI) return { missing: true, reason: "@genclass/runtime is not installed in this folder", install: "npm i -D @genclass/runtime" };
     throw new Error(`${join(PKG_DIR, "dist")} has no script-tag build (genclass.global.min.js and visual/index.js); run npm run build -w @genclass/runtime`);
   }
   const mod = await import(pathToFileURL(pw.path).href);

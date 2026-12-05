@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.4 (2026-12-05)
+
+- **Runs and prints `@genclass/runtime` 0.3.0**, the stable release (was 0.3.0-beta.11): the agent's install lines no
+  longer name `@beta`, and 0.3.0 has the `requests.protect` path fix (runtime CHANGELOG).
 - **`genclass_scan` names a free genclass.dev account for the full report**, not GenClass Pro: genclass.dev's plans
   moved up one tier on 2026-12-04 and a signed-in free account sees every finding with its fix.
 

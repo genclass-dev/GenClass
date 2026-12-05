@@ -267,7 +267,7 @@ describe("init / remove on fixture projects", () => {
   it("a mostly static project gets one note naming the visual checks and the scan command (issue 94)", () => {
     const none = cli(project({ "index.html": PAGE, "app.js": "document.title = 'x';\n" }), "init", "--dry-run");
     expect(none.out).toContain("No fetch, XHR, WebSocket or EventSource call was found in your sources");
-    expect(none.out).toContain("npx @genclass/runtime@beta scan <url>");
+    expect(none.out).toContain("npx @genclass/runtime scan <url>");
     const one = cli(project({ "index.html": PAGE.replace("</head>", `  <script src="app.js"></script>\n</head>`), "app.js": "fetch('/weather');\n" }), "init", "--dry-run");
     expect(one.out).toContain("Your page has one script");
     const busy = cli(project({ "index.html": PAGE.replace("</head>", `  <script src="a.js"></script>\n  <script src="b.js"></script>\n</head>`), "a.js": "fetch('/a');\n", "b.js": "new WebSocket('wss://x');\n" }), "init", "--dry-run");

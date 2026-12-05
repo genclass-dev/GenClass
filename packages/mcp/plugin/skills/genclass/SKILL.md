@@ -104,9 +104,9 @@ for ...") is for the user to decide: tell them, and carry on with what was retur
 The tools come from the GenClass MCP server, which runs on the developer's machine. When this session has none of
 them, show the user the line and wait for a yes before running it:
 
-- Add the server and restart the client. Claude Code: `claude mcp add genclass -- npx -y @genclass/mcp@0.2.3`
-  (other clients: `npx -y @genclass/mcp@0.2.3 config <client>` prints their lines).
-- For the visual checks alone, no server needed: `npx @genclass/runtime@0.3.0-beta.11 scan <url> --json --local` in a
+- Add the server and restart the client. Claude Code: `claude mcp add genclass -- npx -y @genclass/mcp@0.2.4`
+  (other clients: `npx -y @genclass/mcp@0.2.4 config <client>` prints their lines).
+- For the visual checks alone, no server needed: `npx @genclass/runtime@0.3.0 scan <url> --json --local` in a
   terminal (`--local`: without Playwright's Chromium it stops instead of sending the URL to the genclass.dev page check).
 - In a chat app with no terminal on that machine, say so and give the developer the install line; GenClass cannot
   run there.

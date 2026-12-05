@@ -2,7 +2,7 @@
 
 How an app's diagnostics reach a dashboard at genclass.dev: the app token (project key), the private dashboard link,
 GenClass accounts, the CLI's `login`, `connect`, `whoami`, `logout` and `dashboard`, and the `.genclass.local` file. For
-`@genclass/runtime` 0.3.0 (`0.3.0-beta.0` on the npm `beta` dist-tag); `0.2.x` ignores a token and has none of these
+`@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`); `0.2.x` ignores a token and has none of these
 commands. What is sent is in [TELEMETRY.md](../../packages/runtime/TELEMETRY.md); the privacy policy for the
 diagnostics and for accounts (what is collected and stored, how long it is kept, your rights) is
 [PRIVACY.md](../../PRIVACY.md).
@@ -35,7 +35,7 @@ off ([Why does my dashboard show no data?](#why-does-my-dashboard-show-no-data))
 
 ## How do I get a dashboard without an account?
 
-Run `npx @genclass/runtime@beta init` while not signed in. After you approve its diff it creates both the token and
+Run `npx @genclass/runtime init` while not signed in. After you approve its diff it creates both the token and
 the link, writes the token into what it adds, prints the link and saves it in `.genclass.local`
 ([INSTALL.md](INSTALL.md#how-does-init-create-a-token-and-a-dashboard)). Or click "Add to my app" at
 [genclass.dev/start](https://genclass.dev/start). A link can be added to an account later (`connect`, or "Add an
@@ -53,7 +53,7 @@ to the host it belongs to.
 ## How do I print my dashboard link again?
 
 ```bash
-npx @genclass/runtime@beta dashboard   # print the link to this app's dashboard (--open: open it in your browser)
+npx @genclass/runtime dashboard   # print the link to this app's dashboard (--open: open it in your browser)
 ```
 
 New in `0.3.0-beta.2`. `dashboard` reads the private link in `.genclass.local` without contacting anything; signed
@@ -63,10 +63,10 @@ in, it finds the app in your account (one `GET /api/me`), or lists your apps' li
 ## How do I keep my dashboards in an account?
 
 ```bash
-npx @genclass/runtime@beta login     # sign in in the browser, then connect the app in this folder
-npx @genclass/runtime@beta connect   # connect an app folder later (or another one)
-npx @genclass/runtime@beta whoami    # your account and its apps
-npx @genclass/runtime@beta logout    # end the CLI session
+npx @genclass/runtime login     # sign in in the browser, then connect the app in this folder
+npx @genclass/runtime connect   # connect an app folder later (or another one)
+npx @genclass/runtime whoami    # your account and its apps
+npx @genclass/runtime logout    # end the CLI session
 ```
 
 `login` prints a code and opens `https://genclass.dev/login/device`, where you sign in (Google, your email and
@@ -107,7 +107,7 @@ new app goes into your account instead of getting a private link (`--yes`: it do
 | `--no-install` | login, connect | do not run the package manager (when connect sets GenClass up) |
 | `--cwd <dir>` | all four | the project directory (default: the current directory) |
 
-`npx @genclass/runtime@beta login --help` prints the same list.
+`npx @genclass/runtime login --help` prints the same list.
 
 ## What does the CLI send to genclass.dev?
 
