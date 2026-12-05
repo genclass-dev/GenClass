@@ -1,0 +1,10 @@
+# Gradle's and Android Studio's output and per-machine state
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.cxx/

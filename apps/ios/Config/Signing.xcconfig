@@ -1,0 +1,4 @@
+// Who signs the app. The simulator needs no team. A real iPhone, TestFlight and the App Store need the paid Apple
+// Developer team: put its 10-character Team ID here (Xcode > Settings > Accounts shows it once that Apple ID is
+// added), and nothing else in the project has to change.
+DEVELOPMENT_TEAM =
