@@ -517,13 +517,18 @@ export interface RouteRule {
 }
 
 export interface RequestScope {
-  /** Pass-through: not observed at all (no op, no hold). */
+  /**
+   * Pass-through: not observed at all (no op, no hold). Like `protect`, an entry matches the URL as sent or with its
+   * path as a server routes on it.
+   */
   ignore?: RequestMatcher[];
   /**
    * Observed and reported, but never held, delayed, retried, replayed, hedged, coalesced, served from cache or
    * discarded; neither are the state writes its response callbacks make (the request's causal chain). Recommended for
    * payment, checkout and sign-in endpoints. A string "preset:payments" or "preset:auth" stands for that preset's
-   * matchers (`protectPreset()`, `PROTECT_PRESETS`), for JSON configs.
+   * matchers (`protectPreset()`, `PROTECT_PRESETS`), for JSON configs. An entry matches the URL as sent or with its
+   * path as a server routes on it (percent-decoded, `;` path parameters dropped, dot segments and repeated slashes
+   * resolved), so "/api/checkout" also covers "/api/check%6Fut" and "/api/checkout;jsessionid=1". Case-sensitive.
    */
   protect?: Array<RequestMatcher | `preset:${string}`>;
   /** Cross-origin requests are always passive; "ignore" also stops observing them. Default "observe". */

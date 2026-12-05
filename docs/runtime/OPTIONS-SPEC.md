@@ -220,6 +220,7 @@ Runtime API:
 - **`util/match.ts`** (new): `compileMatchers(list, onThrow: "match" | "nomatch")`.
   - A string containing `*` is a glob. Any other string is a prefix, matched against the absolute URL and also against the path when it starts with `/`. A RegExp is used as given.
   - Predicates run inside try/catch. `protect` treats a throw as a match, while `ignore`, `labels` and routes treat it as no match.
+  - `compileMatchers(list, onThrow, secondForm)`: with `secondForm` (`ignore` and `protect`), an entry that does not match the URL as sent is also tried on `normalizeRequestUrl(url)`: the same URL with its path percent-decoded, `;` path parameters dropped, dot segments resolved and repeated slashes collapsed (`normalizeRoute`, §4.3), a trailing slash kept, the origin, query and fragment as sent. A server routes on that path, so `/api/check%6Fut` and `/api/checkout;jsessionid=1` are `/api/checkout` to both lists. They only take interventions away, so the broader match is safe. Matching stays case-sensitive. `labels` match the URL as sent.
   - Results go in an LRU cache keyed by `method+" "+url`, 256 entries. Matchers are compiled once, in the `runtime.ts` constructor.
 - **`OpRec.scope`**: `{ mode, aggressiveness, protected, crossOrigin, label?, route?, correlationId? }`, set in `NetHost.startOp`.
 - **`runtime.ts computeScope()`** runs on init, on nav, on `setMode`/`setAggressiveness`, on a breaker trip or reset, and when `enabled` changes. It stores `this.scope`, which is snapshotted per op or mutation.
@@ -305,6 +306,7 @@ Runtime API:
 
 **Tests.**
 - An ignored URL → no OpRec and no added microtask.
+- `/api/check%6Fut`, `/api/checkout;jsessionid=1`, `/api/check%6Fut%2Fconfirm` and `//api/./checkout` are protected by `"/api/checkout"` and by `"preset:payments"`; `/api/tr%61ck` is ignored by `"/api/track"`; `/api/products?next=%2Fapi%2Fcheckout` is neither (the query is matched as sent).
 - A protected POST in heal with `retry`@0.99 → passive with `protected`, and timing equal to baseline ±1 ms.
 - A protected WS message is never discarded.
 - A throwing protect predicate → protected.

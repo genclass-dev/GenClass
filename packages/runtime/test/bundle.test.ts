@@ -102,7 +102,11 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // Live Watch (branch feat/live-watch, owner request 2026-11-29, limits pending the owner's OK in the PR): the
   // first-load stub (src/watch/start.ts; the recorder is the lazy dist/watch/index.js, 5.9 KB) adds 0.14 KB to /auto
   // and 0.12 KB to the main entry (this Mac, Node 22: 108.96 -> 109.09 KB and 100.68 -> 100.80 KB); the limits follow.
-  const LIMIT_KB: Record<string, number> = { "auto.js": 109.2, "index.js": 100.85 };
+  // Security fix (branch fix/protect-normalised-path, owner OK 2026-11-18 for a 0.1 KB raise): requests.protect and
+  // requests.ignore also match the path a server routes on (util/match.ts normalizeRequestUrl and the second-form loop
+  // in compileValued): +0.08 KB to /auto (109.09 -> 109.17 KB, under its limit) and +0.12 KB to the main entry
+  // (100.80 -> 100.92 KB; Node 22.23 on this Mac, against main 0ad6fcf1); the main entry's limit follows.
+  const LIMIT_KB: Record<string, number> = { "auto.js": 109.2, "index.js": 100.95 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");
     const uses: Record<string, string> = { "auto.js": "", "index.js": "GenClass.init({});" };

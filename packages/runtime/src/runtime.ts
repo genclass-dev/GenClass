@@ -549,9 +549,11 @@ export class RuntimeImpl implements Runtime {
     // routes, requests
     this.routes = Array.isArray(o.routes) ? o.routes : [];
     this.requestsOpt = o.requests ?? {};
-    this.mIgnore = compileMatchers(this.requestsOpt.ignore as never, "nomatch");
+    // ignore and protect also match the path a server routes on (util/match.ts normalizeRequestUrl): both only take
+    // interventions away, and "/api/check%6Fut" or "/api/checkout;jsessionid=1" reach the same handler as "/api/checkout"
+    this.mIgnore = compileMatchers(this.requestsOpt.ignore as never, "nomatch", true);
     // "preset:payments" / "preset:auth" strings stand for those presets' matchers (src/presets.ts)
-    this.mProtect = compileMatchers(expandPresets(this.requestsOpt.protect, (m) => this.warn(m)) as never, "match");
+    this.mProtect = compileMatchers(expandPresets(this.requestsOpt.protect, (m) => this.warn(m)) as never, "match", true);
     const labels: { match: never; value: string }[] = [];
     let labelWarned = false;
     for (const l of this.requestsOpt.labels ?? []) {

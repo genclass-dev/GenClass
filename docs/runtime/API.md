@@ -182,6 +182,8 @@ interface InitOptions {
     ignore?: RequestMatcher[];                          // not observed at all (native pass-through)
     protect?: (RequestMatcher | `preset:${string}`)[];  // observed, never held/retried/cached/discarded, nor what its response causes;
                                                         // a throwing predicate = protected; "preset:payments" / "preset:auth" = protectPreset(...)
+                                                        // ignore and protect match the URL as sent or with its path as a server routes on it
+                                                        // (percent-decoded, no ;params, dot segments and // resolved): /api/check%6Fut is /api/checkout
     crossOrigin?: "observe" | "ignore";                 // ["observe"]; cross-origin is always passive
     labels?: { match: RequestMatcher; label: string }[];// names for reports/sinks ([A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars)
     labelsToModel?: boolean;                            // [false] labels appear in situation text only when true
