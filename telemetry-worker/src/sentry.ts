@@ -46,7 +46,7 @@ export const TEXT_MAX = 2000;
  * A string as one line (line breaks and tabs, which separate counter keys, become a space), from its first TEXT_MAX
  * characters; a word that cut ran through is left out, so half an address never ends the text. undefined when empty.
  */
-const line = (v: unknown): string | undefined => {
+export const line = (v: unknown): string | undefined => {
   if (typeof v !== "string") return undefined;
   const long = v.length > TEXT_MAX;
   // eslint-disable-next-line no-control-regex
@@ -57,7 +57,8 @@ const line = (v: unknown): string | undefined => {
   }
   return s || undefined;
 };
-const cut = (s: string, n: number): string => [...s].slice(0, n).join("").trim();
+/** The first n characters of a text (whole code points), trimmed. */
+export const cut = (s: string, n: number): string => [...s].slice(0, n).join("").trim();
 
 /** `/api/<number>/envelope` or `/api/<number>/store`, as an SDK builds it from the DSN (the trailing slash cut). */
 export const SENTRY_PATH = /^\/api\/\d{1,20}\/(envelope|store)$/;
@@ -401,7 +402,7 @@ function pathParts(s: string): string[] {
  * The path's rules are applied until they change nothing, so a file that was kept is the same when it is read again.
  * An address is taken apart by hand: the URL parser's time grows with the square of a long host's length.
  */
-function filePath(v: unknown): string | undefined {
+export function filePath(v: unknown): string | undefined {
   let s = line(v);
   if (!s) return undefined;
   s = s.replace(/^(?:blob:){1,8}(?=[a-z][a-z0-9+.-]{0,30}:\/\/)/i, "");

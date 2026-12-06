@@ -1,0 +1,700 @@
+// The platform's record model (owner request, 2026-12-05; AGENTS.md rule 15): what an app reports beyond the browser
+// runtime's own batches. Errors with their stack, spans of a trace, log lines, metrics, check-ins of scheduled jobs,
+// sessions of a release and page-speed measurements, from any SDK: GenClass's own (`genclass-ingest/1`, POST
+// /v1/ingest: the browser runtime's monitor chunk, @genclass/node, the Python package), a Sentry SDK (its envelope,
+// src/platform/sentry-items.ts) or an OpenTelemetry exporter (OTLP, src/platform/otlp.ts).
+//
+// Invariants:
+// - Every dialect is first mapped to the raw shape below and then goes through the cleaners here. Nothing reaches a
+//   store that a cleaner did not make: this file is the one place that decides what is kept of a record.
+// - What is kept is cut down. Text the app wrote (an error's message, a log line, a span's name, a database
+//   statement) is scrubbed on a best effort with src/sentry.ts scrub (addresses, query strings, what a secret-named
+//   setting is set to, signed tokens, e-mail addresses, the name in a home directory's path); a frame's file goes
+//   through src/sentry.ts filePath; a route's parts that name one thing become `:id`; a database statement loses its
+//   literals. Never kept, whatever an SDK sent: local variables, source lines, request and response bodies, headers,
+//   cookies, IP addresses, a user's identity, and any attribute that is not in SPAN_ATTRS.
+// - The work per record is bounded: every string is read through `line` (TEXT_MAX characters), every list has a
+//   limit, and every pattern here has bounded repeats.
+// - Pure and synchronous: no clock but the `now` passed in, no storage, no network. Same input, same output.
+
+import { cut, filePath, line, scrub, scrubName } from "../sentry.js";
+
+export const INGEST_SCHEMA = "genclass-ingest/1";
+
+// --------------------------------------------------------------------------------------------- limits
+
+/** Records of each kind one request may carry; what is past a limit is dropped and counted in `dropped`. */
+export const LIMITS = { errors: 20, spans: 500, logs: 500, metrics: 500, checkins: 20, sessions: 50, vitals: 60 } as const;
+export const FRAMES_MAX = 50;
+export const CRUMBS_MAX = 30;
+export const MESSAGE_MAX = 300;
+export const LOG_BODY_MAX = 1000;
+export const NAME_MAX = 120;
+export const ATTRS_MAX = 16;
+/** A record's time may lie this far behind or ahead of the collector's clock; else the collector's time is used. */
+export const PAST_MS = 7 * 86_400_000;
+export const AHEAD_MS = 5 * 60_000;
+
+// --------------------------------------------------------------------------------------------- types
+
+export const SOURCES = ["browser", "node", "python", "sentry", "otlp", "other"] as const;
+export type Source = (typeof SOURCES)[number];
+export const LEVELS = ["fatal", "error", "warning", "info", "debug", "trace"] as const;
+export type Level = (typeof LEVELS)[number];
+
+/** One stack frame as it is kept: the caller first in a list, the frame that raised last (Sentry's order). */
+export interface PFrame {
+  fn?: string;
+  file?: string;
+  line?: number;
+  col?: number;
+  /** The frame is the app's own code (not a library's). */
+  app?: true;
+}
+
+export const CRUMB_KINDS = ["nav", "click", "input", "request", "log", "error", "other"] as const;
+/** What happened shortly before an error: a kind and a short label, never page text or a typed value. */
+export interface PCrumb {
+  /** Milliseconds before the error. */
+  ago: number;
+  kind: (typeof CRUMB_KINDS)[number];
+  /** A route for a navigation, an element's tag or test id for a click, "GET /api/:id" for a request, a level for a log. */
+  label: string;
+  /** A request's HTTP status (0: no response). */
+  status?: number;
+  /** A request's duration. */
+  ms?: number;
+}
+
+export interface PError {
+  type: string;
+  message: string | null;
+  level: Level;
+  /** false: the app did not catch it; null when the SDK did not say. */
+  handled: boolean | null;
+  frames: PFrame[];
+  /** Epoch milliseconds. */
+  ts: number;
+  /** The page route or the server route it happened on. */
+  route?: string;
+  traceId?: string;
+  spanId?: string;
+  /** The Live Watch recording it happened in, and the milliseconds into it. */
+  rec?: string;
+  recAt?: number;
+  /** The first of its kind in this page load or request: counts one affected session. */
+  first?: true;
+  crumbs?: PCrumb[];
+  /** Source-map debug ids by a frame's file. */
+  debugIds?: Record<string, string>;
+  /** Grouping set by the app, in place of the default (type and place). */
+  fingerprint?: string[];
+}
+
+export const SPAN_KINDS = ["server", "client", "internal", "producer", "consumer", "browser"] as const;
+/**
+ * The attributes of a span that are kept, by their short name. An adapter maps its dialect's names to these
+ * (OTEL_ATTRS); any other attribute is dropped.
+ */
+export const SPAN_ATTRS = [
+  "method", // HTTP method
+  "route", // route template or id-normalised path
+  "status", // HTTP status code
+  "host", // the server's host name, no port
+  "db", // database system: postgresql, mysql, redis...
+  "db.op", // SELECT, INSERT, GET...
+  "db.query", // the statement without its literals
+  "db.name",
+  "rows", // rows returned or affected
+  "msg.system",
+  "msg.dest",
+  "rpc.system",
+  "rpc.method",
+  "error", // error type
+  "bytes", // response size
+  "cache", // hit | miss
+  "fn", // function or handler name
+  "retry", // attempt number
+  "cold", // serverless cold start
+] as const;
+export type SpanAttr = (typeof SPAN_ATTRS)[number];
+
+/** OpenTelemetry attribute names (current and older) to SPAN_ATTRS names. */
+export const OTEL_ATTRS: Record<string, SpanAttr> = {
+  "http.request.method": "method",
+  "http.method": "method",
+  "http.route": "route",
+  "url.path": "route",
+  "http.target": "route",
+  "http.response.status_code": "status",
+  "http.status_code": "status",
+  "server.address": "host",
+  "net.peer.name": "host",
+  "http.host": "host",
+  "db.system.name": "db",
+  "db.system": "db",
+  "db.operation.name": "db.op",
+  "db.operation": "db.op",
+  "db.query.text": "db.query",
+  "db.statement": "db.query",
+  "db.namespace": "db.name",
+  "db.name": "db.name",
+  "db.response.returned_rows": "rows",
+  "messaging.system": "msg.system",
+  "messaging.destination.name": "msg.dest",
+  "messaging.destination": "msg.dest",
+  "rpc.system": "rpc.system",
+  "rpc.method": "rpc.method",
+  "error.type": "error",
+  "http.response.body.size": "bytes",
+  "http.response_content_length": "bytes",
+  "code.function.name": "fn",
+  "code.function": "fn",
+  "http.request.resend_count": "retry",
+  "faas.coldstart": "cold",
+};
+
+export interface PSpan {
+  /** 32 hex characters. */
+  traceId: string;
+  /** 16 hex characters. */
+  spanId: string;
+  parentId?: string;
+  /** A span of another trace this one continues: a browser request's span links the server's span that answered it. */
+  link?: { traceId: string; spanId: string };
+  name: string;
+  kind: (typeof SPAN_KINDS)[number];
+  /** A short operation class: http, db, pageload, navigation, render, queue, function... */
+  op?: string;
+  /** Epoch milliseconds (may hold fractions) and the duration in milliseconds. */
+  start: number;
+  ms: number;
+  status: "ok" | "error";
+  service?: string;
+  attrs?: Partial<Record<SpanAttr, string | number | boolean>>;
+}
+
+export interface PLog {
+  ts: number;
+  level: Level;
+  body: string;
+  attrs?: Record<string, string | number | boolean>;
+  traceId?: string;
+  spanId?: string;
+}
+
+export const METRIC_TYPES = ["counter", "gauge", "distribution"] as const;
+export interface PMetric {
+  name: string;
+  type: (typeof METRIC_TYPES)[number];
+  value: number;
+  unit?: string;
+  tags?: Record<string, string>;
+  ts: number;
+}
+
+export const CHECKIN_STATUSES = ["in_progress", "ok", "error"] as const;
+/** One report of a scheduled job: it started, it finished, or it failed. */
+export interface PCheckIn {
+  /** The job's name as the app gave it: lowercase letters, digits, `-` and `_`. */
+  slug: string;
+  status: (typeof CHECKIN_STATUSES)[number];
+  /** Ties a job's start to its end. */
+  id?: string;
+  /** How long the job ran. */
+  ms?: number;
+  ts: number;
+  /** When the job is expected: sets the monitor up, or changes it. */
+  config?: {
+    schedule?: { type: "crontab"; value: string } | { type: "interval"; value: number; unit: "minute" | "hour" | "day" | "week" | "month" };
+    /** Minutes a start may be late before the job counts as missed. */
+    marginMin?: number;
+    /** Minutes a run may take before it counts as failed. */
+    maxRuntimeMin?: number;
+    timezone?: string;
+  };
+}
+
+export const SESSION_STATUSES = ["ok", "errored", "crashed", "abnormal"] as const;
+/** Sessions of a release that ended one way: release health. */
+export interface PSession {
+  status: (typeof SESSION_STATUSES)[number];
+  count: number;
+  ts: number;
+}
+
+export const VITALS = ["LCP", "INP", "CLS", "FCP", "TTFB", "FREEZE", "MEM", "RENDERS"] as const;
+/**
+ * One page-speed measurement with what caused it. LCP, INP, FCP, TTFB and FREEZE (the page did not respond) are
+ * milliseconds, CLS is its score, MEM is megabytes of script memory, RENDERS is the most renders a framework made in
+ * one second.
+ */
+export interface PVital {
+  name: (typeof VITALS)[number];
+  value: number;
+  route: string;
+  ts: number;
+  device?: "mobile" | "tablet" | "desktop";
+  /** The element behind it as a short selector (tag, id, test id, classes), never its text. */
+  target?: string;
+  /** The file behind it (an image for LCP), as a frame's file is kept. */
+  file?: string;
+  /** Its parts in milliseconds: LCP {ttfb, loadDelay, loadTime, renderDelay}, INP {inputDelay, processing, presentation}. */
+  parts?: Record<string, number>;
+  /** The scripts that held the page up, longest first. */
+  scripts?: { file?: string; fn?: string; ms: number }[];
+}
+
+/** One request's records, cleaned. */
+export interface PBatch {
+  source: Source;
+  sdk: string | null;
+  service: string | null;
+  release: string | null;
+  environment: string | null;
+  platform: string | null;
+  errors: PError[];
+  spans: PSpan[];
+  logs: PLog[];
+  metrics: PMetric[];
+  checkins: PCheckIn[];
+  sessions: PSession[];
+  vitals: PVital[];
+  /** Records left out because a limit was reached or a record was not valid, by kind. */
+  dropped: Record<string, number>;
+}
+
+// --------------------------------------------------------------------------------------------- small helpers
+
+type Obj = Record<string, unknown>;
+export const obj = (v: unknown): Obj => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | undefined => (typeof v === "string" && (list as readonly string[]).includes(v) ? (v as T) : undefined);
+const num = (v: unknown, min: number, max: number): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : undefined);
+const int = (v: unknown, min: number, max: number): number | undefined => {
+  const n = num(v, min, max);
+  return n === undefined ? undefined : Math.round(n);
+};
+
+/** A name as it is kept (a type, a service, a release, a metric): one line, addresses out, cut. */
+export const cleanName = (v: unknown, max = NAME_MAX): string | undefined => {
+  const s = line(v);
+  return (s && cut(scrubName(s), max)) || undefined;
+};
+
+/** Text the app wrote as it is kept: one line, scrubbed on a best effort, cut. */
+export const cleanText = (v: unknown, max: number): string | undefined => {
+  const s = line(v);
+  return (s && cut(scrub(s), max)) || undefined;
+};
+
+/** A trace id (32 hex) or a span id (16 hex) in lower case; undefined for anything else, all zeros included. */
+export const hexId = (v: unknown, len: 16 | 32): string | undefined => {
+  if (typeof v !== "string" || v.length !== len) return undefined;
+  const s = v.toLowerCase();
+  return /^[0-9a-f]+$/.test(s) && !/^0+$/.test(s) ? s : undefined;
+};
+
+/** A record's time in epoch milliseconds: the SDK's when it lies near the collector's clock, else the collector's. */
+export const cleanTime = (v: unknown, now: number): number => {
+  const t = num(v, 0, Number.MAX_SAFE_INTEGER);
+  return t !== undefined && t >= now - PAST_MS && t <= now + AHEAD_MS ? t : now;
+};
+
+/** A part of a path that names one thing, not a kind of thing (a number, an id, a token, an address). */
+const ID_PART = /^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{32,}|[a-z0-9_-]{24,}|.*(?:@|%40).*)$/i;
+
+/**
+ * A route as it is kept: the path only (no host, query or fragment), at most 12 parts of at most 60 characters, a
+ * part that names one thing as `:id`. A route template (`/users/:id`, `/users/{id}`, `/users/[id]`) stays as it is.
+ */
+export const cleanRoute = (v: unknown): string | undefined => {
+  let s = line(v);
+  if (!s) return undefined;
+  s = s.replace(/^[a-z][a-z0-9+.-]{0,30}:\/\/[^/?#]{0,300}/i, "");
+  const end = s.search(/[?#]/);
+  if (end >= 0) s = s.slice(0, end);
+  if (!s.startsWith("/")) s = `/${s}`;
+  const parts = s
+    .split("/")
+    .filter(Boolean)
+    .slice(0, 12)
+    .map((p) => (/^[:{[*<]/.test(p) ? cut(p, 60) : ID_PART.test(p) ? ":id" : cut(p, 60)));
+  return `/${parts.join("/")}`;
+};
+
+/**
+ * A database statement without its literals: quoted text and numbers become `?`, a list of them one `?`, cut to 300
+ * characters. What is left names tables and columns, never a row's values.
+ */
+export const sqlShape = (v: unknown): string | undefined => {
+  const s = line(v);
+  if (!s) return undefined;
+  const shaped = s
+    .replace(/'(?:[^'\\]|\\.|''){0,2000}'/g, "?")
+    .replace(/"(?:[^"\\]|\\.){0,2000}"/g, (m) => (/^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$/.test(m) ? m : "?"))
+    .replace(/\b0x[0-9a-f]{1,64}\b/gi, "?")
+    .replace(/(?<![A-Za-z_$.])-?\d{1,40}(?:\.\d{1,40})?(?:e[+-]?\d{1,4})?\b/gi, "?")
+    .replace(/\(\s?\?(?:\s?,\s?\?){1,2000}\s?\)/g, "(?)")
+    .replace(/\$\d{1,4}\b/g, "?");
+  return cut(scrub(shaped), 300) || undefined;
+};
+
+/** A short selector for an element (tag, #id, [data-testid], .classes): no text, no attribute values but a test id. */
+export const cleanTarget = (v: unknown): string | undefined => {
+  const s = line(v);
+  if (!s) return undefined;
+  const kept = s.replace(/\[(?!data-testid=)[^\]]{0,200}\]/g, "").replace(/[^A-Za-z0-9_\-#.>\s[\]="':()]/g, "");
+  return cut(kept.replace(/\s+/g, " "), 100) || undefined;
+};
+
+const LEVEL_ALIASES: Record<string, Level> = { warn: "warning", critical: "fatal", err: "error", log: "info", notice: "info" };
+export const cleanLevel = (v: unknown, fallback: Level): Level => {
+  if (typeof v !== "string") return fallback;
+  const s = v.toLowerCase();
+  return oneOf(s, LEVELS) ?? LEVEL_ALIASES[s] ?? fallback;
+};
+
+// --------------------------------------------------------------------------------------------- cleaners
+
+/** Frames as they are kept: the last FRAMES_MAX, each with a function or a file. */
+export function cleanFrames(v: unknown): PFrame[] {
+  const out: PFrame[] = [];
+  for (const f0 of arr(v).slice(-FRAMES_MAX)) {
+    const f = obj(f0);
+    const fn = cleanName(f.fn, 100);
+    const file = filePath(f.file);
+    if (!fn && !file) continue;
+    const ln = int(f.line, 1, 9_999_999);
+    const col = int(f.col, 1, 9_999_999);
+    out.push({ ...(fn ? { fn } : {}), ...(file ? { file } : {}), ...(ln ? { line: ln } : {}), ...(ln && col ? { col } : {}), ...(f.app === true ? { app: true as const } : {}) });
+  }
+  return out;
+}
+
+function cleanCrumbs(v: unknown): PCrumb[] {
+  const out: PCrumb[] = [];
+  for (const c0 of arr(v).slice(-CRUMBS_MAX)) {
+    const c = obj(c0);
+    const kind = oneOf(c.kind, CRUMB_KINDS) ?? "other";
+    const raw = kind === "nav" ? cleanRoute(c.label) : kind === "request" ? requestLabel(c.label) : kind === "click" || kind === "input" ? cleanTarget(c.label) : cleanName(c.label, 60);
+    if (!raw) continue;
+    const status = int(c.status, 0, 999);
+    const ms = int(c.ms, 0, 3_600_000);
+    out.push({ ago: int(c.ago, 0, 3_600_000) ?? 0, kind, label: raw, ...(status !== undefined ? { status } : {}), ...(ms !== undefined ? { ms } : {}) });
+  }
+  return out;
+}
+
+/** "GET /api/orders/123?x=1" as "GET /api/orders/:id". */
+function requestLabel(v: unknown): string | undefined {
+  const s = line(v);
+  if (!s) return undefined;
+  const m = /^([A-Za-z]{1,10})\s+(\S{1,2000})/.exec(s);
+  const route = cleanRoute(m ? m[2] : s);
+  return route ? cut(`${m ? m[1]!.toUpperCase() : "GET"} ${route}`, NAME_MAX) : undefined;
+}
+
+/** One error as it is kept; null without a type and a message. */
+export function cleanError(raw: unknown, now: number): PError | null {
+  const e = obj(raw);
+  const message = cleanText(e.message, MESSAGE_MAX) ?? null;
+  const type = cleanName(e.type, 60) ?? (message ? "Error" : undefined);
+  if (!type) return null;
+  const frames = cleanFrames(e.frames);
+  const route = cleanRoute(e.route);
+  const traceId = hexId(e.traceId, 32);
+  const spanId = hexId(e.spanId, 16);
+  const rec = typeof e.rec === "string" && /^[0-9a-f]{16}$/.test(e.rec) ? e.rec : undefined;
+  const recAt = rec ? int(e.recAt, 0, 4 * 3_600_000) : undefined;
+  const crumbs = cleanCrumbs(e.crumbs);
+  const ids: Record<string, string> = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(obj(e.debugIds))) {
+    if (n++ >= FRAMES_MAX) break;
+    const file = filePath(k);
+    if (file && typeof v === "string" && /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(v)) ids[file] = v.toLowerCase();
+  }
+  const fingerprint = arr(e.fingerprint)
+    .slice(0, 4)
+    .map((p) => cleanName(p, 80))
+    .filter((p): p is string => !!p);
+  return {
+    type,
+    message,
+    level: cleanLevel(e.level, "error"),
+    handled: typeof e.handled === "boolean" ? e.handled : null,
+    frames,
+    ts: cleanTime(e.ts, now),
+    ...(route ? { route } : {}),
+    ...(traceId ? { traceId } : {}),
+    ...(traceId && spanId ? { spanId } : {}),
+    ...(rec ? { rec } : {}),
+    ...(rec && recAt !== undefined ? { recAt } : {}),
+    ...(e.first === true ? { first: true as const } : {}),
+    ...(crumbs.length ? { crumbs } : {}),
+    ...(Object.keys(ids).length ? { debugIds: ids } : {}),
+    ...(fingerprint.length ? { fingerprint } : {}),
+  };
+}
+
+/** A span attribute's value as it is kept, by its short name. */
+function attrValue(key: SpanAttr, v: unknown): string | number | boolean | undefined {
+  switch (key) {
+    case "route":
+      return cleanRoute(v);
+    case "db.query":
+      return sqlShape(v);
+    case "status":
+      return int(typeof v === "string" ? Number(v) : v, 0, 999);
+    case "rows":
+    case "bytes":
+    case "retry":
+      return int(typeof v === "string" ? Number(v) : v, 0, Number.MAX_SAFE_INTEGER);
+    case "cold":
+      return typeof v === "boolean" ? v : undefined;
+    case "host": {
+      const s = line(v);
+      const host = s && /^[A-Za-z0-9.-]{1,253}/.exec(s.replace(/^[a-z][a-z0-9+.-]{0,30}:\/\//i, "").replace(/^[^@/]{0,200}@/, ""));
+      return host ? host[0].toLowerCase() : undefined;
+    }
+    case "method": {
+      const s = line(v);
+      return s && /^[A-Za-z]{1,10}$/.test(s) ? s.toUpperCase() : undefined;
+    }
+    default:
+      return cleanName(v, 80);
+  }
+}
+
+/** The attributes of a span that are kept: SPAN_ATTRS names (or the OpenTelemetry names in OTEL_ATTRS), cleaned. */
+export function cleanAttrs(v: unknown): PSpan["attrs"] {
+  const out: Partial<Record<SpanAttr, string | number | boolean>> = {};
+  let seen = 0;
+  for (const [k, val] of Object.entries(obj(v))) {
+    if (seen++ >= 200) break;
+    const key = (SPAN_ATTRS as readonly string[]).includes(k) ? (k as SpanAttr) : OTEL_ATTRS[k];
+    if (!key || out[key] !== undefined) continue;
+    const kept = attrValue(key, val);
+    if (kept !== undefined && kept !== "") out[key] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** One span as it is kept; null without valid ids or a name. */
+export function cleanSpan(raw: unknown, now: number): PSpan | null {
+  const s = obj(raw);
+  const traceId = hexId(s.traceId, 32);
+  const spanId = hexId(s.spanId, 16);
+  const attrs = cleanAttrs(s.attrs);
+  const op = cleanName(s.op, 24);
+  // an HTTP span's name is its method and route when it has them: a name an SDK built from a raw address is not kept
+  const http = attrs?.method && attrs.route ? `${attrs.method} ${attrs.route}` : undefined;
+  const name = http ?? (attrs?.["db.query"] && (op === "db" || attrs.db) ? String(attrs["db.query"]) : cleanText(s.name, NAME_MAX));
+  if (!traceId || !spanId || !name) return null;
+  const parentId = hexId(s.parentId, 16);
+  const l = obj(s.link);
+  const linkTrace = hexId(l.traceId, 32);
+  const linkSpan = hexId(l.spanId, 16);
+  const start = num(s.start, 0, Number.MAX_SAFE_INTEGER);
+  const service = cleanName(s.service, 60);
+  return {
+    traceId,
+    spanId,
+    ...(parentId && parentId !== spanId ? { parentId } : {}),
+    ...(linkTrace && linkSpan ? { link: { traceId: linkTrace, spanId: linkSpan } } : {}),
+    name: cut(name, NAME_MAX),
+    kind: oneOf(s.kind, SPAN_KINDS) ?? "internal",
+    ...(op ? { op } : {}),
+    start: start !== undefined && start >= now - PAST_MS && start <= now + AHEAD_MS ? start : now,
+    ms: num(s.ms, 0, 86_400_000) ?? 0,
+    status: s.status === "error" ? "error" : "ok",
+    ...(service ? { service } : {}),
+    ...(attrs ? { attrs } : {}),
+  };
+}
+
+/** A small set of named values (a log's attributes, a metric's tags): short keys, scrubbed or numeric values. */
+function cleanPairs(v: unknown, max: number, textOnly: boolean): Record<string, string | number | boolean> | undefined {
+  const out: Record<string, string | number | boolean> = {};
+  let kept = 0;
+  let seen = 0;
+  for (const [k, val] of Object.entries(obj(v))) {
+    if (seen++ >= 200 || kept >= max) break;
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,39}$/.test(k)) continue;
+    let x: string | number | boolean | undefined;
+    if (typeof val === "string") x = cleanText(val, textOnly ? 60 : 200);
+    else if (!textOnly && typeof val === "number" && Number.isFinite(val)) x = val;
+    else if (!textOnly && typeof val === "boolean") x = val;
+    else if (textOnly && (typeof val === "number" || typeof val === "boolean")) x = String(val);
+    if (x === undefined) continue;
+    out[k] = x;
+    kept++;
+  }
+  return kept ? out : undefined;
+}
+
+/** One log line as it is kept; null without a body. */
+export function cleanLog(raw: unknown, now: number): PLog | null {
+  const l = obj(raw);
+  const body = cleanText(l.body, LOG_BODY_MAX);
+  if (!body) return null;
+  const attrs = cleanPairs(l.attrs, ATTRS_MAX, false);
+  const traceId = hexId(l.traceId, 32);
+  const spanId = hexId(l.spanId, 16);
+  return { ts: cleanTime(l.ts, now), level: cleanLevel(l.level, "info"), body, ...(attrs ? { attrs } : {}), ...(traceId ? { traceId } : {}), ...(traceId && spanId ? { spanId } : {}) };
+}
+
+/** One metric point as it is kept; null without a name or a finite value. */
+export function cleanMetric(raw: unknown, now: number): PMetric | null {
+  const m = obj(raw);
+  const name = typeof m.name === "string" && /^[A-Za-z_][A-Za-z0-9_.:/-]{0,99}$/.test(m.name) ? m.name : undefined;
+  const value = num(m.value, -Number.MAX_VALUE, Number.MAX_VALUE);
+  if (!name || value === undefined) return null;
+  const unit = typeof m.unit === "string" && /^[A-Za-z%/_.{}0-9-]{1,24}$/.test(m.unit) ? m.unit : undefined;
+  const tags = cleanPairs(m.tags, 8, true) as Record<string, string> | undefined;
+  return { name, type: oneOf(m.type, METRIC_TYPES) ?? "counter", value, ...(unit ? { unit } : {}), ...(tags ? { tags } : {}), ts: cleanTime(m.ts, now) };
+}
+
+/** One check-in as it is kept; null without a valid slug or status. */
+export function cleanCheckIn(raw: unknown, now: number): PCheckIn | null {
+  const c = obj(raw);
+  const slug = typeof c.slug === "string" ? c.slug.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) : "";
+  const status = oneOf(c.status, CHECKIN_STATUSES);
+  if (!slug || !status) return null;
+  const id = typeof c.id === "string" && /^[0-9a-f-]{8,36}$/i.test(c.id) ? c.id.toLowerCase().replace(/-/g, "") : undefined;
+  const ms = int(c.ms, 0, 30 * 86_400_000);
+  const cfg = obj(c.config);
+  const sch = obj(cfg.schedule);
+  let schedule: NonNullable<PCheckIn["config"]>["schedule"];
+  if (sch.type === "crontab" && typeof sch.value === "string" && /^[0-9A-Za-z*/,\-? #LW]{1,100}(?: [0-9A-Za-z*/,\-?#LW]{1,40}){4,5}$|^@(?:yearly|annually|monthly|weekly|daily|midnight|hourly)$/.test(sch.value.trim())) {
+    schedule = { type: "crontab", value: sch.value.trim() };
+  } else if (sch.type === "interval") {
+    const value = int(sch.value, 1, 100_000);
+    const unit = oneOf(sch.unit, ["minute", "hour", "day", "week", "month"] as const);
+    if (value && unit) schedule = { type: "interval", value, unit };
+  }
+  const marginMin = int(cfg.marginMin, 1, 40_320);
+  const maxRuntimeMin = int(cfg.maxRuntimeMin, 1, 40_320);
+  const timezone = typeof cfg.timezone === "string" && /^[A-Za-z0-9_+\-/]{1,64}$/.test(cfg.timezone) ? cfg.timezone : undefined;
+  const config = schedule || marginMin || maxRuntimeMin || timezone ? { ...(schedule ? { schedule } : {}), ...(marginMin ? { marginMin } : {}), ...(maxRuntimeMin ? { maxRuntimeMin } : {}), ...(timezone ? { timezone } : {}) } : undefined;
+  return { slug, status, ...(id ? { id } : {}), ...(ms !== undefined ? { ms } : {}), ts: cleanTime(c.ts, now), ...(config ? { config } : {}) };
+}
+
+/** Sessions of one outcome as they are kept; null without a valid status. */
+export function cleanSession(raw: unknown, now: number): PSession | null {
+  const s = obj(raw);
+  const status = oneOf(s.status, SESSION_STATUSES);
+  if (!status) return null;
+  return { status, count: int(s.count, 1, 1_000_000) ?? 1, ts: cleanTime(s.ts, now) };
+}
+
+/** One page-speed measurement as it is kept; null without a known name, a value or a route. */
+export function cleanVital(raw: unknown, now: number): PVital | null {
+  const v = obj(raw);
+  const name = oneOf(v.name, VITALS);
+  const value = num(v.value, 0, name === "CLS" ? 100 : 3_600_000);
+  const route = cleanRoute(v.route);
+  if (!name || value === undefined || !route) return null;
+  const target = cleanTarget(v.target);
+  const file = filePath(v.file);
+  const parts: Record<string, number> = {};
+  let n = 0;
+  for (const [k, x] of Object.entries(obj(v.parts))) {
+    if (n >= 6) break;
+    const ms = num(x, 0, 3_600_000);
+    if (/^[A-Za-z]{1,20}$/.test(k) && ms !== undefined) {
+      parts[k] = Math.round(ms * 100) / 100;
+      n++;
+    }
+  }
+  const scripts: NonNullable<PVital["scripts"]> = [];
+  for (const s0 of arr(v.scripts).slice(0, 3)) {
+    const s = obj(s0);
+    const ms = num(s.ms, 0, 3_600_000);
+    const f = filePath(s.file);
+    const fn = cleanName(s.fn, 100);
+    if (ms !== undefined && (f || fn)) scripts.push({ ...(f ? { file: f } : {}), ...(fn ? { fn } : {}), ms: Math.round(ms) });
+  }
+  const device = oneOf(v.device, ["mobile", "tablet", "desktop"] as const);
+  return {
+    name,
+    value: name === "CLS" ? Math.round(value * 10_000) / 10_000 : Math.round(value * 10) / 10,
+    route,
+    ts: cleanTime(v.ts, now),
+    ...(device ? { device } : {}),
+    ...(target ? { target } : {}),
+    ...(file ? { file } : {}),
+    ...(n ? { parts } : {}),
+    ...(scripts.length ? { scripts } : {}),
+  };
+}
+
+/** A batch with its header fields cleaned and no records yet. */
+export function emptyBatch(source: Source, head: { sdk?: unknown; service?: unknown; release?: unknown; environment?: unknown; platform?: unknown } = {}): PBatch {
+  return {
+    source,
+    sdk: cleanName(head.sdk, 48) ?? null,
+    service: cleanName(head.service, 60) ?? null,
+    release: cleanName(head.release, 64) ?? null,
+    environment: cleanName(head.environment, 40) ?? null,
+    platform: cleanName(head.platform, 24) ?? null,
+    errors: [],
+    spans: [],
+    logs: [],
+    metrics: [],
+    checkins: [],
+    sessions: [],
+    vitals: [],
+    dropped: {},
+  };
+}
+
+const KINDS = [
+  ["errors", cleanError],
+  ["spans", cleanSpan],
+  ["logs", cleanLog],
+  ["metrics", cleanMetric],
+  ["checkins", cleanCheckIn],
+  ["sessions", cleanSession],
+  ["vitals", cleanVital],
+] as const;
+
+/**
+ * Raw records of each kind added to a batch through their cleaner, up to LIMITS; what is not valid or is past a
+ * limit is counted in `dropped`. An adapter calls this with what it mapped from its dialect.
+ */
+export function addRecords(batch: PBatch, raw: { [K in keyof typeof LIMITS]?: unknown }, now: number): PBatch {
+  for (const [kind, clean] of KINDS) {
+    const list = batch[kind] as unknown[];
+    for (const r of arr(raw[kind])) {
+      if (list.length >= LIMITS[kind]) {
+        batch.dropped[kind] = (batch.dropped[kind] ?? 0) + 1;
+        continue;
+      }
+      let kept: unknown = null;
+      try {
+        kept = clean(r, now);
+      } catch {
+        kept = null;
+      }
+      if (kept) list.push(kept);
+      else batch.dropped[kind] = (batch.dropped[kind] ?? 0) + 1;
+    }
+  }
+  return batch;
+}
+
+/**
+ * A `genclass-ingest/1` body as a batch: what GenClass's own SDKs post (docs/platform/PROTOCOL.md). null when it is
+ * not an object of that schema. `source` is the SDK's own word for where it runs, "other" when it is not a known one.
+ */
+export function readIngest(body: unknown, now: number): PBatch | null {
+  const b = obj(body);
+  if (b.schema !== INGEST_SCHEMA) return null;
+  const batch = emptyBatch(oneOf(b.source, SOURCES) ?? "other", { sdk: b.sdk, service: b.service, release: b.release, environment: b.environment, platform: b.platform });
+  return addRecords(batch, b, now);
+}
+
+/** How many records a batch holds. */
+export const batchSize = (b: PBatch): number => b.errors.length + b.spans.length + b.logs.length + b.metrics.length + b.checkins.length + b.sessions.length + b.vitals.length;
