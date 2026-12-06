@@ -509,6 +509,72 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     expect(ok.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["uptime.up"]);
   });
 
+  it("a monthly job that fails for longer than its alert's row is kept: its recovery is still told, once", async () => {
+    const JAN = new Date("2027-01-01T00:00:30Z");
+    setNow(JAN);
+    const w = await world();
+    const glob = recorder();
+    vi.stubGlobal("fetch", glob.f);
+    const monthly = (status: string, at: Date) => ({
+      schema: INGEST_SCHEMA,
+      source: "node",
+      service: "api",
+      checkins: [{ slug: "invoices", status, ts: at.getTime() - 1000, config: { schedule: { type: "crontab", value: "0 0 1 * *" }, marginMin: 5 } }],
+    });
+    expect((await w.ingest(monthly("error", JAN), JAN)).status).toBe(202);
+    expect(w.out.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["job.failed"]);
+    expect(w.rows("SELECT rule, subject, state FROM platform_alerts")).toEqual([{ rule: "job", subject: "invoices", state: "failing" }]);
+    // the last daily run before its next run (30 days and 3 hours on): the row is past the 30 days alertRetention keeps
+    await cron(w.env, DAILY, new Date("2027-01-31T03:17:00Z"));
+    expect(w.rows("SELECT rule FROM platform_alerts")).toEqual([]);
+    // its next run is fine: the recovery goes to Slack and the webhook (where the failure went is no longer known), not by email
+    const FEB = new Date("2027-02-01T00:00:30Z");
+    expect((await w.ingest(monthly("ok", FEB), FEB)).status).toBe(202);
+    expect(w.rows("SELECT state FROM monitors WHERE slug = 'invoices'")).toEqual([{ state: "ok" }]);
+    expect(w.out.hooks().map((s) => JSON.parse(s.body))).toEqual([
+      expect.objectContaining({ rule: "job.failed" }),
+      expect.objectContaining({ rule: "job.recovered", title: "Job recovered: invoices", link: `https://genclass.dev/account/apps/${w.app.id}#monitors/invoices` }),
+    ]);
+    expect(w.out.slack().map((s) => JSON.parse(s.body).text)).toEqual([expect.stringMatching(/^\*Job failed: invoices\*/), expect.stringMatching(/^\*Job recovered: invoices\*/)]);
+    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job failed: invoices"]);
+    expect(w.rows("SELECT rule, subject, state, sent FROM platform_alerts")).toEqual([{ rule: "job", subject: "invoices", state: "ok", sent: FEB.toISOString() }]);
+    // a second recovery for the same job (as if monitors.ts reported it twice) is not told again
+    const again = new Date(FEB.getTime() + MIN);
+    await expect(monitorAlerts(w.env, [{ token: w.app.token, slug: "invoices", kind: "cron", change: "recovered", was: "failing", at: again.toISOString(), detail: "The job finished without an error." }], again, w.out.f)).resolves.toMatchObject({ alerts: 0, forwarded: 0 });
+    expect(w.out.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["job.failed", "job.recovered"]);
+    // and its next failure is told again
+    const MAR = new Date("2027-03-01T00:00:30Z");
+    await w.ingest(monthly("error", MAR), MAR);
+    expect(w.out.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["job.failed", "job.recovered", "job.failed"]);
+  });
+
+  it("an uptime check down for longer than its alert's row is kept: its up is still told, once", async () => {
+    const w = await world();
+    const up = await upsertUptime(w.env.DB!, w.app.token, { url: "https://shop.example.com/health", intervalMin: 1 }, ["shop.example.com"], NOW);
+    if (!up.ok) throw new Error(up.reason);
+    let status = 503;
+    const glob = recorder((u) => (u.startsWith("https://shop.example.com/") ? status : 200));
+    vi.stubGlobal("fetch", glob.f);
+    for (let i = 1; i <= 3; i++) await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
+    expect(glob.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["uptime.down"]);
+    // still down 31 days later, when the daily run deletes the alert's row
+    await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + 31 * DAY));
+    await cron(w.env, DAILY, new Date(NOW.getTime() + 31 * DAY + MIN));
+    expect(w.rows("SELECT rule FROM platform_alerts")).toEqual([]);
+    expect(w.rows("SELECT state FROM monitors WHERE slug = ?", up.slug)).toEqual([{ state: "down" }]);
+    status = 200;
+    await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + 31 * DAY + 3 * MIN));
+    expect(w.rows("SELECT state FROM monitors WHERE slug = ?", up.slug)).toEqual([{ state: "ok" }]);
+    expect(glob.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["uptime.down", "uptime.up"]);
+    expect(w.box.sent.map((m) => m.subject)).toEqual([`[P0] Acme shop: Uptime check down: ${up.slug}`]);
+    // it stays up, and an up reported again for it is not told twice
+    await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + 31 * DAY + 4 * MIN));
+    const again = new Date(NOW.getTime() + 31 * DAY + 5 * MIN);
+    await monitorAlerts(w.env, [{ token: w.app.token, slug: up.slug, kind: "uptime", change: "up", was: "down", at: again.toISOString(), detail: "" }], again, glob.f);
+    expect(glob.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["uptime.down", "uptime.up"]);
+    expect(w.rows("SELECT state FROM platform_alerts")).toEqual([{ state: "ok" }]);
+  });
+
   it("perf.regression from the daily cron: forwarded once per release, never emailed", async () => {
     const w = await world();
     const span = (ms: number, i: number, at: Date) => ({

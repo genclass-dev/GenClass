@@ -10,14 +10,15 @@
   `telemetry.transport` carries its batches. It sends `genclass-ingest/1` batches to `/v1/ingest` next
   to the telemetry endpoint: uncaught errors and rejections, errors passed to `reportError` (handled) and failed
   requests (500 or more, or no answer) as `RequestFailed`, with V8, SpiderMonkey and JavaScriptCore frames, a scrubbed
-  message and the last 30 steps (routes, clicks and changed fields as selectors, requests as method and route; never text or values);
+  message (a thrown, rejected or reported value that is not an `Error`, a string included, is sent as
+  `Non-Error value (<its class>)`) and the last 30 steps (routes, clicks and changed fields as selectors, requests as method and route; never text or values);
   LCP, CLS, FCP and TTFB once per page load and INP per view, with their element, parts and longest scripts; freezes
   of 200 ms or more; spans for the page load, route changes and failed, slow, server-linked or sampled requests (a
   server's `Server-Timing: traceparent` links them; an app-set `traceparent` or `sentry-trace` header joins that
   trace); errors carry the trace id and, while Live Watch records, the recording and the offset. It adds no header,
   holds and changes nothing and writes nothing to the event log (a test checks that history, decisions and situation
   text are the same with it on and off). The work is a lazy chunk (`dist/monitor/index.js`, 11.8 KB gzip); the
-  first load grows by 0.46 KB (`/auto`) and 0.43 KB (main entry), and keeps the first 5 errors until the chunk loads.
+  first load grows by 0.49 KB (`/auto`) and 0.47 KB (main entry), and keeps the first 5 errors until the chunk loads.
   Page config: `data-monitor`, `data-release`, `monitor=` and `release=` in the meta tag, and
   `<meta name="genclass-release">`. Live Watch's recorder now exposes the offset into its recording (`at()`) to it.
 

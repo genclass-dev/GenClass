@@ -99,6 +99,6 @@ describe("private mode: a self-hosted collector's snippets name its own endpoint
     // the reports' email binding sends as report@genclass.dev only: a self-hosted collector has none, and sends no email
     expect(names(self, /^name = "([A-Z_]+)"/gm)).toEqual(names(prod, /^name = "([A-Z_]+)"/gm).filter((b) => b !== "EMAIL"));
     expect(self).toMatch(/^migrations_dir = "migrations"$/m);
-    expect(self).toMatch(/^crons = \["17 3 \* \* \*", "\* \* \* \* \*"\]$/m);
+    expect(self).toMatch(/^crons = \["17 3 \* \* \*", "7 \* \* \* \*", "\* \* \* \* \*"\]$/m);
   });
 });

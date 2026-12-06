@@ -13,6 +13,10 @@
 #   credentials or port, a method of letters only, a statement without literals, other text scrubbed of addresses.
 # - One `genclass.span(...)` object may be entered by several threads or tasks at once: each exit closes the span its
 #   own context opened.
+# - The locks are re-entrant, so a thread never waits on itself: a signal handler (run by Python in the main thread
+#   between two steps of whatever it was doing) or a finalizer may end a span or capture an error in the middle of
+#   Tracer.ended. Such a call never touches a trace mid-decision: it is held (at most LATER_MAX) and applied, in order,
+#   when the decision in progress ends.
 
 from __future__ import annotations
 
@@ -20,16 +24,19 @@ import functools
 import inspect
 import re
 import threading
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, TypeVar
+from collections import deque
+from typing import Any, Callable, Deque, Dict, List, NamedTuple, Optional, Tuple, TypeVar
 
 from . import _state
 from ._scrub import scrub, scrub_name
-from ._util import Clock, Ids, clean_route, one_line, span_attrs, sql_shape
+from ._util import Clock, Ids, clean_route, one_line, reentry_check, span_attrs, sql_shape
 
 #: A server span that took this long makes its trace sent whatever the sample rate.
 SLOW_MS = 1000.0
 #: Finished spans held per trace until it is decided.
 HELD_MAX = 300
+#: Span ends and forced traces held while a decision they re-entered is in progress (see the header).
+LATER_MAX = 1000
 
 SPAN_KINDS = ("server", "client", "internal", "producer", "consumer")
 
@@ -39,8 +46,10 @@ _HOST_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]{0,30}://", re.IGNORECASE)
 _HOST_USERINFO = re.compile(r"^[^@/]{0,200}@")
 _HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}")
 
-# Entries of SpanScope objects are taken under this lock (one object may be used by several threads).
-_SCOPES_LOCK = threading.Lock()
+# Entries of SpanScope objects are taken under this lock (one object may be used by several threads). Re-entrant: a
+# signal handler may enter a span while its thread is in `_take`; it appends and takes its own entry, so the list is
+# as it was when the handler returns.
+_SCOPES_LOCK = threading.RLock()
 
 
 def attr_text(key: str, value: str) -> str:
@@ -133,7 +142,15 @@ class Tracer:
         self.clock = clock
         self._emit = emit
         self._slow_ms = slow_ms
-        self._lock = threading.Lock()
+        self.reset_after_fork()
+
+    def reset_after_fork(self) -> None:
+        """A fresh lock and nothing held (also how the lock is first made)."""
+        self._lock = threading.RLock()
+        #: True when this thread holds the lock already: the call re-entered a decision in progress.
+        self._reentered = reentry_check(self._lock)
+        #: (span, record) of a span that ended, or (None, trace) of a trace forced, during a decision in progress.
+        self._later: Deque[Tuple[Any, Any]] = deque()
 
     def begin(self, incoming: Optional[Incoming] = None) -> Trace:
         """A new trace, or the caller's when a valid `traceparent` came in."""
@@ -171,34 +188,71 @@ class Tracer:
 
     def ended(self, span: "Span", record: Dict[str, Any]) -> None:
         """A span has ended: it is sent, held or left out as its trace is decided."""
+        if self._reentered():
+            self._defer((span, record))
+            return
         out: List[Dict[str, Any]] = []
-        trace = span.trace
         with self._lock:
-            if record.get("status") == "error":
-                out.extend(self._force_locked(trace))
-            if trace.keep is True:
-                out.append(record)
-            elif trace.keep is None:
-                if len(trace.held) < HELD_MAX:
-                    trace.held.append(record)
-                if span.root:
-                    keep = trace.sampled or (span.kind == "server" and record.get("ms", 0) >= self._slow_ms)
-                    trace.keep = keep
-                    held, trace.held = trace.held, []
-                    if keep:
-                        out.extend(held)
-        for r in out:
             try:
-                self._emit(r)
-            except Exception:
-                pass
+                self._end_locked(span, record, out)
+            finally:
+                self._settle_locked(out)
+        self._send(out)
 
     def force(self, trace: Optional[Trace]) -> None:
         """An error was seen in the trace: what is held is sent, and so is every span that ends from now on."""
         if trace is None:
             return
+        if self._reentered():
+            self._defer((None, trace))
+            return
+        out: List[Dict[str, Any]] = []
         with self._lock:
-            out = self._force_locked(trace)
+            try:
+                out.extend(self._force_locked(trace))
+            finally:
+                self._settle_locked(out)
+        self._send(out)
+
+    def _end_locked(self, span: "Span", record: Dict[str, Any], out: List[Dict[str, Any]]) -> None:
+        trace = span.trace
+        if record.get("status") == "error":
+            out.extend(self._force_locked(trace))
+        if trace.keep is True:
+            out.append(record)
+        elif trace.keep is None:
+            if len(trace.held) < HELD_MAX:
+                trace.held.append(record)
+            if span.root:
+                keep = trace.sampled or (span.kind == "server" and record.get("ms", 0) >= self._slow_ms)
+                trace.keep = keep
+                held, trace.held = trace.held, []
+                if keep:
+                    out.extend(held)
+
+    def _defer(self, item: Tuple[Any, Any]) -> None:
+        """A span end or a force that re-entered a decision in progress on this thread: applied when it ends."""
+        if len(self._later) < LATER_MAX:
+            self._later.append(item)
+
+    def _settle_locked(self, out: List[Dict[str, Any]]) -> None:
+        """Ends a decision: the span ends and forces that re-entered it are applied now, in order."""
+        later = self._later
+        while later:
+            try:
+                span, value = later.popleft()
+                if span is None:
+                    out.extend(self._force_locked(value))
+                else:
+                    self._end_locked(span, value, out)
+            except Exception:
+                pass
+
+    def _send(self, out: List[Dict[str, Any]]) -> None:
+        """Hands the spans on, with the lock let go; first applies what re-entered after the last look at `_later`."""
+        while self._later and not self._reentered():
+            with self._lock:
+                self._settle_locked(out)
         for r in out:
             try:
                 self._emit(r)

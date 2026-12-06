@@ -15,9 +15,14 @@
 # - Work per request is bounded: an arriving request looks at the identical requests in flight newest first and stops
 #   at the first one older than the window (at most SCAN_MAX of them); leaving is one dictionary removal.
 # - Time comes from the client's injected clock. Nothing here raises into the app.
+# - The lock is re-entrant (a signal handler or a finalizer may run while its thread holds it). Each change under it is
+#   one dictionary operation, and the requests in flight are read from a copy (one that a re-entered call changed
+#   while it was being made is not looked at), so a call that re-enters between two steps finds every dictionary
+#   whole and nothing raises; at worst a duplicate is missed or reported twice.
 
 from __future__ import annotations
 
+import itertools
 import re
 import threading
 from typing import Any, Dict, List, Optional, Tuple
@@ -70,7 +75,7 @@ class Checks:
 
     def __init__(self, client: Any) -> None:
         self._client = client
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._inflight: Dict[int, Any] = {}
         # identical requests in flight by their key, in the order they arrived
         self._by_key: Dict[Tuple[Any, ...], Dict[int, Any]] = {}
@@ -87,9 +92,13 @@ class Checks:
             key = req.dup_key
             if key is not None:
                 same = self._by_key.setdefault(key, {})
-                for looked, other in enumerate(reversed(same.values())):
-                    if looked >= SCAN_MAX:
-                        break
+                try:
+                    # the newest SCAN_MAX, copied before they are looked at
+                    newest = list(itertools.islice(reversed(same.values()), SCAN_MAX))
+                except RuntimeError:
+                    # changed meanwhile by a call that re-entered (dictionary changed size): not looked at this time
+                    newest = []
+                for other in newest:
                     gap = now - other.arrival
                     if gap > DUPLICATE_WINDOW_SECONDS:
                         # the ones before it arrived earlier still
@@ -115,8 +124,9 @@ class Checks:
                 same = self._by_key.get(key)
                 if same is not None:
                     same.pop(id(req), None)
-                    if not same:
-                        del self._by_key[key]
+                    # a leave that re-entered after the line above may have removed this dict (and an arrive put a new one)
+                    if not same and self._by_key.get(key) is same:
+                        self._by_key.pop(key, None)
         try:
             self._client.transport.watch(-1)
         except Exception:
@@ -129,7 +139,7 @@ class Checks:
         now = self._client.clock.monotonic()
         stalled: List[Any] = []
         with self._lock:
-            for req in self._inflight.values():
+            for req in list(self._inflight.values()):
                 if not req.responded and not req.stall_reported and not req.done and now - req.arrival >= STALL_SECONDS:
                     req.stall_reported = True
                     stalled.append(req)

@@ -5,6 +5,10 @@
 # - Every call goes to the real connection or cursor with the app's own arguments, and its result or exception is
 #   passed on unchanged (a cursor's execute that returns the cursor itself returns the wrapper, so chained calls stay
 #   traced). Attributes are read and set on the real object; the wrappers report its class for isinstance.
+# - The one thing the wrappers cannot pass for: a driver function written in C that checks the real type of a
+#   connection or cursor it is given (sqlite3's Connection.backup, psycopg2's extensions.register_type,
+#   extras.register_uuid, extras.register_default_json, extensions.quote_ident, sql.Composable.as_string) raises
+#   TypeError with one. `__wrapped__` is the real object for those calls (README "Database spans").
 # - A span is made only inside a trace (a span is open in the context).
 # - The span carries the statement without its literals (the collector does the same again), the system's name, the
 #   statement's first word and the rows the cursor reports. Never the parameters.
@@ -88,6 +92,11 @@ class TracedCursor:
     def __class__(self) -> Any:  # noqa: D105
         return self._genclass_cursor.__class__
 
+    @property
+    def __wrapped__(self) -> Any:
+        """The real cursor, for a driver function that checks its type in C (its calls make no span)."""
+        return self._genclass_cursor
+
     def __getattr__(self, name: str) -> Any:
         real = self._genclass_cursor
         value = getattr(real, name)
@@ -145,6 +154,15 @@ class TracedConnection:
     @property  # type: ignore[misc]
     def __class__(self) -> Any:  # noqa: D105
         return self._genclass_conn.__class__
+
+    @property
+    def __wrapped__(self) -> Any:
+        """
+        The real connection, for a driver function that checks its type in C: sqlite3's `backup(target)`, psycopg2's
+        `register_type(oid, conn)`, `register_uuid(conn_or_curs=conn)`, `quote_ident(s, conn)`, `as_string(conn)`.
+        What runs on it directly makes no span.
+        """
+        return self._genclass_conn
 
     def cursor(self, *args: Any, **kwargs: Any) -> Any:
         real = self._genclass_conn.cursor(*args, **kwargs)

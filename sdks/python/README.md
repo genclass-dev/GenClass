@@ -5,8 +5,10 @@ Reports a Python app's errors, traces, log lines, metrics and scheduled-job runs
 `<endpoint>/v1/ingest`.
 
 - Python 3.9 or later. Standard library only: no dependencies.
-- It never changes what the app does and never raises into it. Hooks are chained, never replaced. Sending happens in
-  one daemon thread. A collector that is slow or down costs dropped records, nothing else.
+- It never changes what the app does and never raises into it, with one exception you opt into: the connection
+  `instrument_dbapi` returns is a stand-in that some driver functions refuse (see Database spans). Hooks are chained,
+  never replaced. Sending happens in one daemon thread. A collector that is slow or down costs dropped records,
+  nothing else.
 - Without a project key it does nothing at all: no thread, no hook, no patch.
 
 ## Install
@@ -98,7 +100,7 @@ with genclass.span("charge card", op="payment", cache="miss"):  # also `async wi
 genclass.set_route("/orders/{id}")                              # names the current request's route
 
 genclass.instrument_http()                     # client spans for http.client, urllib, urllib3 and requests
-conn = genclass.instrument_dbapi(psycopg2.connect(...), "postgresql")   # database spans for a DB-API connection
+conn = genclass.instrument_dbapi(psycopg2.connect(...), "postgresql")   # database spans (see Database spans)
 
 genclass.count("orders.placed", tags={"plan": "pro"})   # summed per name, unit and tags until the next send
 genclass.gauge("queue.depth", 12)                        # the last value is sent
@@ -116,6 +118,25 @@ Span attributes that are kept: `method`, `route`, `status`, `host`, `db`, `db.op
 dropped, and these are cut as the collector cuts them: a route keeps its template parts, loses its query and gets
 `:id` for a part that names one thing; a host keeps only its name (no address, credentials or port); a method is
 letters only. A `schedule` is a crontab text or a pair such as `(15, "minute")`.
+
+### Database spans
+
+`instrument_dbapi(conn, system)` returns a stand-in for the connection: every call goes to the real connection, its
+cursors make a span for each `execute`, and `isinstance` sees the real class. A driver function written in C that
+checks the real type of the connection or cursor it is given still sees the stand-in and raises `TypeError`. Give
+those functions `conn.__wrapped__`, the real connection (a cursor has `__wrapped__` too). Calls made on it directly
+make no span. Known cases:
+
+- sqlite3: `Connection.backup(target)` when the target is the stand-in (backing up from it works).
+- psycopg2: `extensions.register_type(oid, conn)`, `extras.register_uuid(conn_or_curs=conn)`,
+  `extras.register_default_json(conn)`, `extensions.quote_ident(s, conn)`, `sql.Identifier(...).as_string(conn)`.
+  SQLAlchemy's psycopg2 dialect calls `register_uuid` on every new connection, so an engine whose `creator` returns
+  the stand-in fails to connect: do not hand the stand-in to SQLAlchemy.
+
+```python
+conn = genclass.instrument_dbapi(psycopg2.connect(...), "postgresql")
+psycopg2.extras.register_uuid(conn_or_curs=conn.__wrapped__)
+```
 
 ## What is sent, and what is never sent
 
@@ -183,6 +204,11 @@ what it means. `checks=False` turns them off.
   (doubling up to an hour); records are dropped meanwhile. Redirects are not followed, so the key goes only to the
   configured endpoint.
 - After a fork the child starts with an empty queue and its own sender thread.
+- A signal handler may log (also through `logging_handler`), count, end a span, flush or close. The SDK's locks are
+  re-entrant, so the handler never waits on its own thread. When the signal lands while that thread is in the middle
+  of a change inside the SDK, the handler's call is held and applied as soon as the change ends. Neither `flush` nor
+  `close` can wait there: a `flush` made then returns False at once, and a `close` made then stops the sender when the
+  change ends without sending what is held.
 
 ## Without this SDK
 

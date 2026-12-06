@@ -185,7 +185,7 @@ interface InitOptions {
                                                         // (0.3.0-beta.2); navigation within a page load (how each view was reached, the previous route,
                                                         // the first interaction, the end and the path); needs telemetry and the token
   monitor?: boolean | { errors?: boolean; vitals?: boolean; requests?: boolean; sessions?: boolean; traces?: number; release?: string };
-                                                        // (unreleased) [on with telemetry and the token; off with a custom telemetry.transport unless set]
+                                                        // (unreleased) [off] true or an object turns it on while telemetry is on with the token (or a custom endpoint); a custom telemetry.transport carries its batches
                                                         // errors, page speed, traces and sessions for the app's dashboard (TELEMETRY.md "Monitor"); traces [0.1]
   release?: string;                                     // (unreleased) the build's name for the monitor's batches, at most 64 characters
   scope?: "app" | "functions";                          // (0.3.0) ["app"]; "functions": decisions and standing questions only for activity inside protect()ed functions (rt.ask() still answered)

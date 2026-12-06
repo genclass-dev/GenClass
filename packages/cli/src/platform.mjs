@@ -330,10 +330,18 @@ function issueRow(i, k, now) {
 
 const ISSUE_STATUS = (o) => (o.resolved ? "resolved" : o.ignored ? "ignored" : o.all ? "all" : "open");
 const STATUS_WORD = { open: "open", resolved: "resolved", ignored: "ignored", all: "every status" };
+/** The flag that shows a status's list in `genclass issues` ("" for the open list, the default). */
+const STATUS_FLAG = { open: "", resolved: " --resolved", ignored: " --ignored", all: " --all" };
+/**
+ * The list `genclass issues` reads for a status, the most affected first: 20 open ones (10 shown, the rest with
+ * --all), or 100 of the others. A number typed after it counts in the same list (findIssue).
+ */
+const issueList = (status) => ({ status, sort: "impact", limit: status === "open" ? 20 : 100 });
 
 /**
  * `genclass issues [--all | --resolved | --ignored]`: the errors the app reported, grouped into issues, the most
- * affected first. Exit code 0; 1 when they could not be read.
+ * affected first. A row's number is typed with the same flag (`npx genclass reopen 1 --resolved`): issue, resolve,
+ * ignore and reopen count it in this list. Exit code 0; 1 when they could not be read.
  * @param {{ cwd?: string, app?: string, all?: boolean, resolved?: boolean, ignored?: boolean, json?: boolean }} o
  * @param {{ fetchFn?: typeof fetch, now?: number }} [deps]
  */
@@ -342,7 +350,7 @@ export async function issues(o = {}, deps = {}) {
   const picked = await open(o, deps, "issues");
   if ("code" in picked) return picked.code;
   const { target } = picked;
-  const { r, creds } = await ask(o, picked.creds, (cr) => platformCall(cr, target.id, "issues", { status, sort: "impact", limit: status === "open" && !o.all ? 20 : 100 }, deps), deps);
+  const { r, creds } = await ask(o, picked.creds, (cr) => platformCall(cr, target.id, "issues", issueList(status), deps), deps);
   if (!r.ok) return refuse(r, { what: "Issues", command: "issues", browserUrl: target.dashboard_url, json: o.json, list: true });
   const list = arr(r.json.issues).filter((x) => x && typeof x.id === "string" && HEX16.test(x.id));
   const counts = obj(r.json.counts);
@@ -379,10 +387,12 @@ export async function issues(o = {}, deps = {}) {
   const total = status === "open" ? Math.max(list.length, num(counts.open)) : list.length;
   if (total > shown.length) out(`      ${c.gray(`and ${n(total - shown.length)} more: add --all`)}`);
   out();
-  if (status === "open") {
-    hintLine("The first one in full", "npx genclass issue 1");
-    hintLine("Mark it resolved", "npx genclass resolve 1");
-  }
+  // a row's number works in issue, resolve, ignore and reopen with this list's flag (findIssue counts in the same list)
+  const flag = STATUS_FLAG[status];
+  hintLine("The first one in full", `npx genclass issue 1${flag}`);
+  if (status === "open") hintLine("Mark it resolved", "npx genclass resolve 1");
+  else if (status === "all") hintLine("Its status, by number", "npx genclass resolve 1 --all");
+  else hintLine("Open it again", `npx genclass reopen 1${flag}`);
   linkLine("In the browser", target.dashboard_url ?? `${creds.host}/account`);
   out();
   return 0;
@@ -390,11 +400,13 @@ export async function issues(o = {}, deps = {}) {
 
 /**
  * The issue a word names: an id (16 hex), a number in a list (`numbered`: the open list by default, as `genclass
- * issues` shows it), the start of an id, or nothing (on a terminal it asks; else the most affected open issue).
- * Resolves { id, creds } or { code } after saying why there is none.
+ * issues` shows it; issueList), the start of an id, or nothing (on a terminal it asks; else the list's most affected
+ * issue). Resolves { id, creds } or { code } after saying why there is none.
  */
-async function findIssue(o, picked, word, deps, cmd, numbered = { status: "open", sort: "impact", limit: 20 }) {
+async function findIssue(o, picked, word, deps, cmd, numbered = issueList("open")) {
   const { target } = picked;
+  // the command that shows the list a number counts in
+  const listCmd = `npx genclass issues${STATUS_FLAG[numbered.status] ?? ""}`;
   const w = String(word ?? "")
     .trim()
     .toLowerCase();
@@ -409,7 +421,7 @@ async function findIssue(o, picked, word, deps, cmd, numbered = { status: "open"
   let several = 0;
   if (!w) {
     if (list.length > 1 && !o.json && !o.print && interactive()) {
-      title("Open issues", "the most affected first");
+      title(numbered.status === "all" ? "Issues" : `${numbered.status[0].toUpperCase()}${numbered.status.slice(1)} issues`, "the most affected first");
       out();
       list.slice(0, 10).forEach((i, k) => {
         const tags = issueTags(i, deps.now);
@@ -428,12 +440,13 @@ async function findIssue(o, picked, word, deps, cmd, numbered = { status: "open"
     several = hits.length > 1 ? hits.length : 0;
   }
   if (hit) return { id: hit.id, creds };
-  const said = !w && !list.length ? "No open issue." : several ? `${n(several)} issues' ids start with "${clean(w, 20)}". Type more of the id, or a number from npx genclass issues.` : `No issue "${clean(w, 20)}" in the list. Use a number from npx genclass issues, or an issue's id.`;
-  if (o.json) out(JSON.stringify({ ok: false, error: said, run: "npx genclass issues" }));
+  const none = numbered.status === "all" ? "No issue yet." : `No ${numbered.status} issue.`;
+  const said = !w && !list.length ? none : several ? `${n(several)} issues' ids start with "${clean(w, 20)}". Type more of the id, or a number from ${listCmd}.` : `No issue "${clean(w, 20)}" in the list. Use a number from ${listCmd}, or an issue's id.`;
+  if (o.json) out(JSON.stringify({ ok: false, error: said, run: listCmd }));
   else {
     out();
     warn(said);
-    if (list.length) out(`    ${c.cyan("npx genclass issues")}`);
+    if (list.length) out(`    ${c.cyan(listCmd)}`);
     out();
   }
   return { code: !w && !list.length ? 0 : 2 };
@@ -473,8 +486,21 @@ function contextRows(orig) {
   return Number.isFinite(indent) && indent > 0 ? rows.map(([no, t, here]) => [no, t.slice(indent), here]) : rows;
 }
 
+/**
+ * What more there is, and the command that shows it: on one line when it fits, else the command under it. In an
+ * issue's view the command names the issue's id, never its number: with --all a number counts in the list of every
+ * status, so the same number with --all could be another issue.
+ */
+const moreLine = (label, cmd) => {
+  if (4 + visible(label) + 2 + cmd.length <= room()) out(`    ${c.gray(label)}  ${c.cyan(cmd)}`);
+  else {
+    out(`    ${c.gray(label)}`);
+    out(`      ${c.cyan(cmd)}`);
+  }
+};
+
 /** The stack, the frame that raised it first: library frames folded unless --all, source lines for two frames. */
-function stackRows(frames, o) {
+function stackRows(frames, o, allCmd) {
   const list = [...frames].reverse();
   const anyApp = anyAppFrame(list);
   let hidden = 0;
@@ -495,7 +521,7 @@ function stackRows(frames, o) {
     const avail = Math.max(10, room() - 11 - w);
     for (const [no, text, here] of rows) out(`      ${here ? c.red(">") : " "} ${c.gray(String(no).padStart(w))} ${c.gray("|")} ${here ? codeLine(text, avail) : c.gray(codeLine(text, avail))}`.trimEnd());
   }
-  if (hidden) out(`    ${c.gray(`and ${many(hidden, "library frame")}: add --all`)}`);
+  if (hidden) moreLine(`and ${many(hidden, "library frame")}:`, allCmd);
 }
 
 const CRUMB = { nav: "page", click: "click", input: "input", request: "request", log: "log", error: "error", other: "other" };
@@ -506,10 +532,10 @@ const crumbsOf = (sample) =>
 const crumbText = (b) => [clean(b.label, 160), b.status ? clean(String(b.status), 10) : null, num(b.ms) ? dur(b.ms) : null].filter(Boolean).join(" · ");
 
 /** What happened before the error, oldest first: the 10 closest to it unless --all. */
-function crumbRows(sample, o) {
+function crumbRows(sample, o, allCmd) {
   const list = crumbsOf(sample);
   const shown = o.all ? list : list.slice(-10);
-  if (list.length > shown.length) out(`    ${c.gray(`${many(list.length - shown.length, "earlier step")}: add --all`)}`);
+  if (list.length > shown.length) moreLine(`${many(list.length - shown.length, "earlier step")}:`, allCmd);
   const whenW = Math.max(...shown.map((b) => `${dur(b.ago)} before`.length));
   for (const b of shown) {
     const lead = `    ${c.gray(`${dur(b.ago)} before`.padStart(whenW))}  ${(CRUMB[b.kind] ?? "other").padEnd(7)}  `;
@@ -627,9 +653,10 @@ async function handOff(prompt, o, deps, id) {
 /**
  * `genclass issue [number | id]`: one issue: what it is, how often, its stack with the source lines (from the app's
  * source maps), what happened before it, the trace it was in, the visit it happened in; then the prompt for the
- * person's coding agent (--print: the prompt alone; --copy: copied). Exit code 0; 1 when it could not be read; 2
- * when the word names no issue.
- * @param {{ words?: string[], cwd?: string, app?: string, all?: boolean, json?: boolean, print?: boolean, copy?: boolean, agent?: string }} o
+ * person's coding agent (--print: the prompt alone; --copy: copied). A number is a row of `genclass issues` with the
+ * same flag: --resolved, --ignored, or --all (every status; it also shows every frame and step). Exit code 0; 1 when
+ * it could not be read; 2 when the word names no issue.
+ * @param {{ words?: string[], cwd?: string, app?: string, all?: boolean, resolved?: boolean, ignored?: boolean, json?: boolean, print?: boolean, copy?: boolean, agent?: string }} o
  * @param {{ fetchFn?: typeof fetch, now?: number, agents?: Function, start?: Function, copy?: Function }} [deps]
  */
 export async function issue(o = {}, deps = {}) {
@@ -637,7 +664,8 @@ export async function issue(o = {}, deps = {}) {
   const picked = await open(o, deps, ["issue", word].filter(Boolean).join(" "));
   if ("code" in picked) return picked.code;
   const { target } = picked;
-  const found = await findIssue(o, picked, word, deps, "issue");
+  // a number counts in the list `genclass issues` shows with the same flag (--all: every status, and every frame)
+  const found = await findIssue(o, picked, word, deps, "issue", issueList(ISSUE_STATUS(o)));
   if ("code" in found) return found.code;
   const { r, creds } = await ask(o, found.creds, (cr) => platformCall(cr, target.id, `issues/${found.id}`, {}, deps), deps);
   if (!r.ok) return r.notFound && !r.problems ? noIssue(found.id, o) : refuse(r, { what: "The issue", command: `issue ${found.id}`, browserUrl: target.dashboard_url, json: o.json });
@@ -660,7 +688,7 @@ export async function issue(o = {}, deps = {}) {
     else process.stderr.write(`genclass issue: the prompt comes with ${clean(lock.plan ?? "a paid plan", 20)} (npx genclass upgrade)\n`);
     return prompt ? 0 : 1;
   }
-  showIssue(d, frames, num(r.json.mapped), traceId, trace, rec, o, deps);
+  showIssue(d, frames, num(r.json.mapped), traceId, trace, rec, o, deps, `npx genclass issue ${HEX16.test(String(d.id ?? "")) ? d.id : found.id} --all`);
   if (lock) {
     proBox(`A prompt for your coding agent, to fix this error, comes with ${clean(lock.plan ?? "a paid plan", 20)}.`, lock);
     out();
@@ -676,8 +704,11 @@ export async function issue(o = {}, deps = {}) {
   return handOff(prompt, o, deps, d.id ?? found.id);
 }
 
-/** An issue on screen: what, how often, the stack, what came before, the trace, the visit. */
-function showIssue(d, frames, mapped, traceId, trace, rec, o, deps) {
+/**
+ * An issue on screen: what, how often, the stack, what came before, the trace, the visit. `allCmd`: the command that
+ * shows every frame and step (by the issue's id).
+ */
+function showIssue(d, frames, mapped, traceId, trace, rec, o, deps, allCmd) {
   const now = deps.now;
   const sample = obj(arr(d.samples)[0]);
   const tags = issueTags(d, now);
@@ -699,7 +730,7 @@ function showIssue(d, frames, mapped, traceId, trace, rec, o, deps) {
   if (trend) out(`  ${c.gray("Last 14 days")}  ${c.cyan(trend)}`);
   title("Stack", "the frame that raised it first");
   if (!frames.length) block("No stack was sent with this error.", "    ", "    ", c.gray);
-  else stackRows(frames, o);
+  else stackRows(frames, o, allCmd);
   const anyApp = anyAppFrame(frames);
   // built JavaScript of the app's own (not a library's), not mapped: its source maps would give the source's lines
   if (frames.length && !mapped && frames.some((f) => !isLibFrame(f, anyApp) && /\.(?:m|c)?js$/.test(String(f.file ?? "")))) {
@@ -708,7 +739,7 @@ function showIssue(d, frames, mapped, traceId, trace, rec, o, deps) {
   }
   if (crumbsOf(sample).length) {
     title("Before it", "oldest first");
-    crumbRows(sample, o);
+    crumbRows(sample, o, allCmd);
   }
   if (traceId) {
     title("The trace it was in");
@@ -744,8 +775,10 @@ async function setStatus(o, deps, status, cmd) {
   if ("code" in picked) return picked.code;
   const { target } = picked;
   if (target.shared) return ownerOnly(target, o, "An issue's status");
-  // a number names a row of the list it is typed after: the open list, or for reopen every status
-  const found = await findIssue(o, picked, word, deps, cmd, status === "open" ? { status: "all", sort: "impact", limit: 100 } : undefined);
+  // a number names a row of the list it is typed after: with --all, --resolved or --ignored the list `genclass issues`
+  // shows with that flag; without one the open list, or for reopen every status
+  const listed = ISSUE_STATUS(o);
+  const found = await findIssue(o, picked, word, deps, cmd, issueList(listed !== "open" ? listed : status === "open" ? "all" : "open"));
   if ("code" in found) return found.code;
   const release = status === "resolved" && typeof o.release === "string" && o.release.trim() ? o.release.trim().slice(0, 64) : null;
   const { r, creds } = await ask(o, found.creds, (cr) => platformCall(cr, target.id, `issues/${found.id}`, {}, { ...deps, method: "POST", body: { status, ...(release ? { release } : {}) } }), deps);
@@ -766,14 +799,21 @@ async function setStatus(o, deps, status, cmd) {
 }
 
 /**
- * `genclass resolve <number | id> [--release <name>]`: marks an issue resolved. Exit code 0; 1 when it could not be
- * changed; 2 when the word names no issue.
+ * `genclass resolve <number | id> [--release <name>] [--all | --resolved | --ignored]`: marks an issue resolved. A
+ * number is a row of `genclass issues` with the same flag (without one, the open list). Exit code 0; 1 when it could
+ * not be changed; 2 when the word names no issue.
  */
 const resolveIssue = (o = {}, deps = {}) => setStatus(o, deps, "resolved", "resolve");
 export { resolveIssue as resolve };
-/** `genclass ignore <number | id>`: the issue keeps counting and is not set open again. */
+/**
+ * `genclass ignore <number | id> [--all | --resolved | --ignored]`: the issue keeps counting and is not set open
+ * again. A number is a row of `genclass issues` with the same flag (without one, the open list).
+ */
 export const ignore = (o = {}, deps = {}) => setStatus(o, deps, "ignored", "ignore");
-/** `genclass reopen <number | id>`: the issue is open again (a number from `genclass issues --all`). */
+/**
+ * `genclass reopen <number | id> [--all | --resolved | --ignored]`: the issue is open again. A number is a row of
+ * `genclass issues` with the same flag (`reopen 1 --resolved`); without one, of `genclass issues --all`.
+ */
 export const reopen = (o = {}, deps = {}) => setStatus(o, deps, "open", "reopen");
 
 // --------------------------------------------------------------------------------------------- traces
@@ -1438,9 +1478,9 @@ const SECRET_RE = /^[A-Za-z0-9]{32}$/;
 
 /**
  * `genclass sourcemaps`: the app's uploaded source maps. `sourcemaps upload <dir> [--release <name>]` sends every
- * map under the folder (with GENCLASS_SECRET_KEY, the app's secret key, from CI without a sign-in);
- * `sourcemaps delete <id>` deletes one. Exit code 0; 1 when something could not be read or sent; 2 for a key or a
- * folder that is not one.
+ * map under the folder (with GENCLASS_SECRET_KEY, the app's secret key, from CI without a sign-in: the key decides
+ * the app, so --app with it is refused); `sourcemaps delete <id>` deletes one. Exit code 0; 1 when something could
+ * not be read or sent; 2 for a key or a folder that is not one, or --app with GENCLASS_SECRET_KEY.
  * @param {{ words?: string[], release?: string, cwd?: string, app?: string, all?: boolean, json?: boolean }} o
  * @param {{ fetchFn?: typeof fetch, env?: Record<string, string | undefined>, host?: string, now?: number }} [deps]
  */
@@ -1490,6 +1530,13 @@ async function upload(o, deps, dir) {
     process.stderr.write(
       `genclass sourcemaps: ${secret.startsWith("gc_") ? "GENCLASS_SECRET_KEY takes the app's secret key, never its project key (gc_...)." : "GENCLASS_SECRET_KEY is not an app's secret key."} The secret key is the 32 letters and digits at the end of the app's private dashboard link.\n`,
     );
+    return 2;
+  }
+  // the key belongs to one app and decides where the maps go: --app would be ignored, so the upload is refused
+  if (secret && typeof o.app === "string" && o.app.trim()) {
+    const said = "GENCLASS_SECRET_KEY decides the app: drop --app, or unset GENCLASS_SECRET_KEY to upload with your sign-in.";
+    process.stderr.write(`genclass sourcemaps: ${said}\n`);
+    if (o.json) out(JSON.stringify({ ok: false, code: "key_decides_app", error: said, sent: [], failed: [] }));
     return 2;
   }
   const root = resolve(o.cwd ?? process.cwd(), dir ?? ".");

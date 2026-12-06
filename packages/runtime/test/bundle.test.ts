@@ -108,9 +108,10 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // (100.80 -> 100.92 KB; Node 22.23 on this Mac, against main 0ad6fcf1); the main entry's limit follows.
   // Monitor (branch feat/platform-parity, TELEMETRY.md "Monitor"; limits pending the owner's OK): the first-load stub
   // (src/monitor/start.ts: the gate, the early error listeners, the reportError wrapper, the loader; the console notice
-  // and everything else are the lazy dist/monitor/index.js) and the monitor and release page-config keys add 0.46 KB
-  // to /auto and 0.43 KB to the main entry (test/first-load-size.mjs against main's dist, Node 22.23 on this Mac:
-  // 109.15 -> 109.61 KB and 100.91 -> 101.34 KB). The limits are those sizes plus 0.05 / 0.07 KB, as before.
+  // and everything else are the lazy dist/monitor/index.js) and the monitor and release page-config keys add 0.49 KB
+  // to /auto and 0.47 KB to the main entry (test/first-load-size.mjs against main's dist, Node 22.23 on this Mac:
+  // 109.15 -> 109.64 KB and 100.91 -> 101.37 KB; RESULTS.md section 30). The limits were set at an earlier build of
+  // the stub (109.61 and 101.34 KB) plus 0.05 / 0.07 KB, as before.
   const LIMIT_KB: Record<string, number> = { "auto.js": 109.66, "index.js": 101.4 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");

@@ -2,8 +2,8 @@
 // while the main thread waits), the process ends exactly as Node ends it without the SDK, and a report that cannot
 // be sent is kept on disk for the next start. Needs the build (dist/index.cjs): `npx tsup` first.
 
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ const DIST = fileURLToPath(new URL("../dist/index.cjs", import.meta.url));
 
 interface Run {
   code: number | null;
+  signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
   ms: number;
@@ -33,7 +34,7 @@ function run(mode: string, env: Record<string, string> = {}): Promise<Run> {
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
-    child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - t0 }));
+    child.on("close", (code, signal) => resolve({ code, signal, stdout, stderr, ms: Date.now() - t0 }));
   });
 }
 
@@ -234,5 +235,146 @@ describe("ending without a crash", () => {
     } finally {
       await hang.close();
     }
+  });
+});
+
+describe("the app's own handlers: what they take is sent, even when they end the process at once", () => {
+  const EXITS = [
+    ["handler-exit", "Error", "thrown in a timer, the app's handler exits"],
+    ["handler-exit-reject", "TypeError", "rejected in a timer, the app's handler exits"],
+    ["rejection-handler-exit", "TypeError", "rejected in a timer, the app's handler exits"],
+  ] as const;
+  for (const [mode, type, message] of EXITS) {
+    it(`${mode}: process.exit(1) in the handler; the error leaves before the process ends, which ends as without the SDK`, async () => {
+      const plain = await run(mode);
+      const withSdk = await run(mode, sdkEnv());
+      expect(plain.code).toBe(1);
+      expect(plain.stderr).toContain(message);
+      expect(withSdk.code).toBe(plain.code);
+      expect(withSdk.stderr).toBe(plain.stderr);
+      expect(withSdk.stdout).toBe(plain.stdout);
+      await collector.until((rs) => rs.length > 0, 3000);
+      expect(collector.all<SentError>("errors")).toMatchObject([{ type, message, level: "error", handled: false }]);
+      expect(readdirSync(tmp)).not.toContain("genclass-node");
+    });
+  }
+
+  const STAYS = [
+    ["handler-stays", "Error", "thrown in a timer, the app's handler stays"],
+    ["rejection-handler-stays", "TypeError", "rejected in a timer, the app's handler stays"],
+  ] as const;
+  for (const [mode, type, message] of STAYS) {
+    it(`${mode}: the error leaves at once, not with the next regular send, and the process is not held`, async () => {
+      // killed with SIGKILL 1 s after the error, so no exit handler runs; the regular send is 5 s away
+      const killed = await run(mode, { ...sdkEnv(), HOLD: "1000" });
+      expect(killed.signal).toBe("SIGKILL");
+      await collector.until((rs) => rs.length > 0, 3000);
+      expect(collector.all<SentError>("errors")).toMatchObject([{ type, message, level: "error", handled: false }]);
+      await collector.reset();
+      // with nothing else to do, the process ends by itself as it does without the SDK
+      const plain = await run(mode);
+      const r = await run(mode, sdkEnv());
+      expect(plain.code).toBe(0);
+      expect(r.code).toBe(0);
+      expect(r.stderr).toBe(plain.stderr);
+      expect(r.ms).toBeLessThan(plain.ms + 900);
+      await collector.until((rs) => rs.length > 0, 3000);
+      expect(collector.all<SentError>("errors")).toMatchObject([{ type, message, handled: false }]);
+    });
+  }
+
+  it("a rejection the app's listener throws again is a crash: reported once, at level fatal, as without that listener", async () => {
+    const plain = await run("rejection-handler-rethrows");
+    const withSdk = await run("rejection-handler-rethrows", sdkEnv());
+    expect(plain.code).toBe(1);
+    expect(plain.stderr).toContain("the app's listener throws it again");
+    expect(withSdk.code).toBe(plain.code);
+    expect(withSdk.stderr).toBe(plain.stderr);
+    expect(collector.received).toHaveLength(1);
+    expect(collector.all<SentError>("errors")).toMatchObject([{ type: "TypeError", message: "rejected in a timer, the app's listener throws it again", level: "fatal", handled: false }]);
+    expect(collector.all("sessions")).toEqual([{ status: "crashed", count: 1, ts: expect.any(Number) }]);
+  });
+
+  it("two copies of the package (two versions, a client each) never count each other's listener as the app's", () => {
+    // another version of the package: its own registry, so its client stays active next to this one
+    const other = join(tmp, "other-version.cjs");
+    const src = readFileSync(DIST, "utf8");
+    const changed = src.replace(/\bVERSION = "[^"]+"/, 'VERSION = "0.0.0-other"');
+    expect(changed).not.toBe(src);
+    writeFileSync(other, changed);
+    const opts = JSON.stringify({ key: KEY, endpoint: "http://127.0.0.1:9", checks: false, crashFlushMs: 0 });
+    const script = [
+      `"use strict";`,
+      `const a = require(${JSON.stringify(DIST)});`,
+      `const b = require(${JSON.stringify(other)});`,
+      `const n = () => process.listenerCount("unhandledRejection");`,
+      `const ca = a.init(${opts});`,
+      `const cb = b.init(${opts});`,
+      `const app = () => undefined;`,
+      `const out = { active: [ca.active, cb.active], before: n() };`,
+      `process.on("unhandledRejection", app);`,
+      `out.withApp = [n(), process.listeners("unhandledRejection").indexOf(app)];`,
+      `process.off("unhandledRejection", app);`,
+      `out.appGone = n();`,
+      `process.stdout.write(JSON.stringify(out));`,
+      // with no listener of the app's, a rejection still ends the process
+      `Promise.reject(new Error("still ends the process"));`,
+    ].join("\n");
+    const r = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", TMPDIR: tmp } });
+    expect(JSON.parse(r.stdout)).toEqual({ active: [true, true], before: 0, withApp: [3, 2], appGone: 0 });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("still ends the process");
+  });
+
+  it("the SDK listens on unhandledRejection only while the app does, ahead of the app's listener; close takes it off", () => {
+    const opts = JSON.stringify({ key: KEY, endpoint: "http://127.0.0.1:9", checks: false });
+    const script = [
+      `"use strict";`,
+      `const sdk = require(${JSON.stringify(DIST)});`,
+      `const n = () => process.listenerCount("unhandledRejection");`,
+      `const second = () => process.listeners("unhandledRejection")[1] === app;`,
+      `const meta = () => process.listenerCount("newListener") + "," + process.listenerCount("removeListener");`,
+      `const app = () => undefined;`,
+      `const out = { before: n() };`,
+      `const metaBefore = meta();`,
+      `let c = sdk.init(${opts});`,
+      `out.alone = n();`,
+      `process.on("unhandledRejection", app);`,
+      `out.withApp = [n(), second()];`,
+      `process.off("unhandledRejection", app);`,
+      `out.appGone = n();`,
+      `process.once("unhandledRejection", app);`,
+      `out.once = [n(), second()];`,
+      `process.removeAllListeners("unhandledRejection");`,
+      `out.cleared = n();`,
+      `process.on("unhandledRejection", app);`,
+      `c.close(0)`,
+      `  .then(() => {`,
+      `    out.closed = n();`,
+      `    c = sdk.init(${opts});`,
+      `    out.appFirst = [n(), second()];`,
+      `    return c.close(0);`,
+      `  })`,
+      `  .then(() => {`,
+      `    out.closedAgain = n();`,
+      `    out.metaSame = meta() === metaBefore;`,
+      `    process.stdout.write(JSON.stringify(out));`,
+      `  });`,
+    ].join("\n");
+    const r = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", TMPDIR: tmp } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({
+      before: 0,
+      // a listener of the SDK's alone would stop Node from ending the process on a rejection: there is none
+      alone: 0,
+      withApp: [2, true],
+      appGone: 0,
+      once: [2, true],
+      cleared: 0,
+      closed: 1,
+      appFirst: [2, true],
+      closedAgain: 1,
+      metaSame: true,
+    });
   });
 });

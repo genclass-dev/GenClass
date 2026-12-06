@@ -15,6 +15,10 @@
 //   written in code is named, with the value to put there.
 // - The app's Sentry DSN is set in the browser only: a terminal's route refuses it (telemetry-worker/src/platform/
 //   api.ts upstream, AGENTS.md rule 12). Step 1 links the app's page; nothing here sends a Sentry DSN anywhere.
+// - A variable is named (in the plan, and --json's `variables` and `lines`) only when it holds the DSN: an init call's
+//   read that is its DSN's whole expression (perhaps with a fallback such as || ""), an .env file's Sentry DSN, or
+//   SENTRY_DSN where an init names none. A read inside a condition (NODE_ENV === "production" ? ... : undefined) is
+//   shown as the code has it, never as a variable to set.
 // - A Sentry DSN found in a file is never printed whole: its key is masked.
 // - Reads at most WALK_MAX files of at most FILE_MAX bytes, 8 folders deep, never in node_modules, build output or a
 //   virtual environment.
@@ -112,23 +116,104 @@ function callText(text, open) {
   return text.slice(open, end);
 }
 
-/** Where an init call's DSN comes from: an environment variable, a DSN written in the code, something else, or none. */
-export function dsnSource(call) {
-  const short = /[{,(]\s*dsn\s*[,}]/.exec(call);
-  const m = /\bdsn\s*[:=]\s*([^,\n}]+)/.exec(call);
-  if (!m) return short ? { kind: "other", text: "dsn" } : { kind: "none" };
-  const expr = m[1].trim();
-  const env =
-    /process\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]\s*\])/.exec(expr) ??
-    /import\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)/.exec(expr) ??
-    /os\.environ(?:\.get)?\s*[[(]\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/.exec(expr) ??
-    /(?:os\.)?getenv\s*\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/.exec(expr) ??
-    /^([A-Z][A-Z0-9_]*DSN[A-Z0-9_]*)\b/.exec(expr);
-  if (env) return { kind: "env", name: env[1] ?? env[2] };
+/**
+ * The expression that starts at `from` in an init call's text, up to the comma, bracket or parenthesis that ends it
+ * (strings, nested brackets and comments skipped: `//` and `/* *\/`, and `#` in Python), on one line. Reads at most
+ * 400 characters.
+ */
+function exprAt(text, from, hashComments = false) {
+  let depth = 0;
+  let quote = null;
+  let s = "";
+  const end = Math.min(text.length, from + 400);
+  const lineEnd = (i) => {
+    const nl = text.indexOf("\n", i);
+    return nl < 0 || nl >= end ? end : nl - 1;
+  };
+  for (let i = from; i < end; i++) {
+    const ch = text[i];
+    if (quote) {
+      s += ch;
+      if (ch === "\\" && i + 1 < end) s += text[++i];
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if ((ch === "/" && text[i + 1] === "/") || (ch === "#" && hashComments)) {
+      i = lineEnd(i);
+      s += " ";
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      i = close < 0 || close >= end ? end : close + 1;
+      s += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      if (depth === 0) break;
+      depth--;
+    } else if (ch === "," && depth === 0) break;
+    s += ch;
+  }
+  return s.replace(/\s+/g, " ").trim();
+}
+
+// What may follow an environment read in an expression that is still only that read: TypeScript's `!` or `as string`,
+// then one fallback that holds no DSN of its own (|| "", ?? undefined, Python's or "" / or None), then `as string`.
+// A fallback with an address in it (|| "https://<key>@...") is a DSN written in the code: that expression is "other",
+// shown with its key masked, so the plan names the DSN the code holds (the module's invariants)
+const NO_URL_STR = String.raw`(?:"(?![^"]*:\/\/)[^"]*"|'(?![^']*:\/\/)[^']*')`;
+const TAIL = String.raw`(?:\s*!|\s+as\s+string)?(?:\s*(?:\|\||\?\?|\bor\b)\s*(?:${NO_URL_STR}|\x60(?![^\x60]*:\/\/)[^\x60$]*\x60|undefined|null|None))?(?:\s+as\s+string)?$`;
+const NAME_RE = "([A-Za-z_][A-Za-z0-9_]*)";
+/** An expression that is one environment variable's read, whole (with TAIL): the variable's name is group 1. */
+const ENV_READS = [
+  new RegExp(String.raw`^process\.env\.${NAME_RE}${TAIL}`),
+  new RegExp(String.raw`^process\.env\[\s*["'\x60]${NAME_RE}["'\x60]\s*\]${TAIL}`),
+  new RegExp(String.raw`^import\.meta\.env\.${NAME_RE}${TAIL}`),
+  new RegExp(String.raw`^os\.environ\[\s*["']${NAME_RE}["']\s*\]${TAIL}`),
+  new RegExp(String.raw`^(?:os\.environ\.get|(?:os\.)?getenv)\s*\(\s*["']${NAME_RE}["']\s*(?:,\s*(?:${NO_URL_STR}|None)\s*)?\)${TAIL}`),
+  // a name the framework puts in the code (SvelteKit's $env/static: PUBLIC_SENTRY_DSN)
+  new RegExp(String.raw`^([A-Z][A-Z0-9_]*DSN[A-Z0-9_]*)${TAIL}`),
+];
+
+/** Where a DSN expression's value comes from: one environment variable read whole, a DSN written there, or something else. */
+function sourceOf(expr) {
+  for (const re of ENV_READS) {
+    const env = re.exec(expr);
+    if (env) return { kind: "env", name: env[1] };
+  }
   const lit = /^["'`](https?:\/\/[^"'`\s]+)["'`]/.exec(expr);
   if (lit) return { kind: "literal", masked: maskDsn(lit[1]) };
-  // a DSN can sit inside the expression (isProd ? "https://<key>@..." : undefined): its key is masked too
-  return { kind: "other", text: clean(maskKeys(expr), 60) };
+  // a read inside a larger expression (NODE_ENV === "production" ? ... : undefined) does not hold the DSN, and a DSN
+  // can sit inside one (isProd ? "https://<key>@..." : undefined): the expression is shown, its keys masked, long
+  // enough that the variable a condition picks shows too (NODE_ENV === "production" ? process.env.<the DSN's> : ...)
+  return { kind: "other", text: clean(maskKeys(expr), 120) };
+}
+
+/**
+ * Where an init call's DSN comes from: an environment variable, a DSN written in the code, something else, or none.
+ * `call` is the call's text from its opening parenthesis. An environment variable is named only when its read is the
+ * whole expression (perhaps with a fallback such as `|| ""`); a read inside a larger one (a condition on NODE_ENV)
+ * is "other". Python's sentry_sdk.init also takes the DSN as its first argument; the JavaScript SDKs take an options
+ * object only (`lang` "js": that form is not read).
+ * @param {string} call
+ * @param {"js" | "python"} [lang]
+ */
+export function dsnSource(call, lang) {
+  const text = String(call ?? "");
+  const py = lang === "python";
+  if (lang !== "js" && text.startsWith("(")) {
+    const first = exprAt(text, 1, py);
+    // the first argument, when it is not a keyword argument, **options or an object
+    if (first && !/^[A-Za-z_][A-Za-z0-9_]*\s*=(?!=)/.test(first) && !/^[*{]/.test(first)) return sourceOf(first);
+  }
+  const short = /[{,(]\s*dsn\s*[,}]/.exec(text);
+  const m = /\bdsn\s*[:=](?!=)\s*/.exec(text);
+  if (!m) return short ? { kind: "other", text: "dsn" } : { kind: "none" };
+  const expr = exprAt(text, m.index + m[0].length, py);
+  return expr ? sourceOf(expr) : { kind: "none" };
 }
 
 /** An .env file's definitions, the last of each name: { name: value } (quotes off, a trailing comment off). */
@@ -174,7 +259,8 @@ export function detectSentry(cwd) {
     if (!text || !/(?:Sentry|sentry_sdk)\s*\.\s*init\s*\(/.test(text)) continue;
     for (const m of text.matchAll(/\b(Sentry|sentry_sdk)\s*\.\s*init\s*\(/g)) {
       const open = m.index + m[0].length - 1;
-      inits.push({ file: rel(p), line: text.slice(0, m.index).split("\n").length, lang: p.endsWith(".py") ? "python" : "js", dsn: dsnSource(callText(text, open)) });
+      const lang = p.endsWith(".py") ? "python" : "js";
+      inits.push({ file: rel(p), line: text.slice(0, m.index).split("\n").length, lang, dsn: dsnSource(callText(text, open), lang) });
       if (inits.length >= 50) break;
     }
   }
@@ -192,14 +278,18 @@ export function detectSentry(cwd) {
   return { packages, python, inits, env };
 }
 
-/** The variables the DSN is read from: the init calls', the Sentry DSN variables of the .env files, else SENTRY_DSN. */
+/**
+ * The variables the DSN is read from: the init calls' (only a read that is the DSN's whole expression), the Sentry DSN
+ * variables of the .env files, and SENTRY_DSN where an init names no DSN or no init was found. Empty when every init
+ * has its DSN in the code or in an expression: no variable is named that does not hold the DSN.
+ */
 function variablesOf(found) {
   const vars = new Set();
   for (const i of found.inits) if (i.dsn.kind === "env" && NAME.test(i.dsn.name)) vars.add(i.dsn.name);
   for (const e of found.env) if (e.sentry && /SENTRY/i.test(e.name)) vars.add(e.name);
   // the Node and Python SDKs read SENTRY_DSN when init names no DSN
   const plain = found.inits.some((i) => i.dsn.kind === "none") || (!found.inits.length && (found.packages.length || found.python.length));
-  if (plain || !vars.size) vars.add("SENTRY_DSN");
+  if (plain || (!vars.size && !found.inits.length)) vars.add("SENTRY_DSN");
   return [...vars];
 }
 
@@ -346,6 +436,11 @@ function steps(found, vars, dsn, page, edits, shared = false) {
     c.gray,
   );
   step(2, "Point the SDK at GenClass");
+  // no variable holds the DSN (it is written in the code, or in an expression): the value alone, for the lines below
+  if (!vars.length) {
+    block("This app's GenClass DSN:", "     ", "     ", c.gray);
+    out(`     ${c.cyan(dsn)}`);
+  }
   for (const v of vars) {
     const files = found.env.filter((e) => e.name === v && e.sentry).map((e) => e.file);
     block(files.length ? `In ${files.join(", ")}, and where your host sets ${v}:` : `Where your environment sets ${v} (your host's or CI's settings, or an .env file):`, "     ", "     ", c.gray);

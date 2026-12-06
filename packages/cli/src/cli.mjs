@@ -60,7 +60,7 @@ const HELP = [
   ["Monitor", [
     ["npx genclass issues", "the errors your app reported, grouped, the most affected first (--all, --resolved, --ignored)"],
     ["npx genclass issue <id>", "one error: its stack with the source lines, what happened before it, its trace; hands the fix to your coding agent (--print, --copy)"],
-    ["npx genclass resolve <id>", "mark an issue resolved (--release <name>: the release with the fix); ignore <id>, reopen <id>"],
+    ["npx genclass resolve <id>", "mark an issue resolved (--release <name>: the release with the fix); ignore <id>, reopen <id>. A number is a row of the list issues shows: after --resolved, --ignored or --all there, add the same flag, as in npx genclass reopen 1 --resolved"],
     ["npx genclass traces", "requests and jobs, step by step, the newest first (--slow, --errors; trace <id>: one as a waterfall with its measured checks)"],
     ["npx genclass speed", "Web Vitals per page with their causes, the slowest routes, and what got slower with a release (--range, --device phone)"],
     ["npx genclass logs [words]", "log lines, newest first; words search them (--level warn)"],
@@ -357,15 +357,21 @@ export async function run(argv, ctx = {}) {
     err(`genclass ${cmd}: ${text}`);
     return 2;
   };
-  const OWN = { resolved: ["issues"], ignored: ["issues"], slow: ["traces"], errors: ["traces"], dryRun: ["migrate"], level: ["logs"], release: ["resolve", "sourcemaps"], every: ["monitors"] };
+  // --resolved and --ignored (and --all, every command's) name the list of `issues` that a number counts in, so the
+  // commands that take an issue's number take them too (platform.mjs findIssue)
+  const ISSUE_CMDS = ["issues", "issue", "resolve", "ignore", "reopen"];
+  const OWN = { resolved: ISSUE_CMDS, ignored: ISSUE_CMDS, slow: ["traces"], errors: ["traces"], dryRun: ["migrate"], level: ["logs"], release: ["resolve", "sourcemaps"], every: ["monitors"] };
   const FLAG = { resolved: "--resolved", ignored: "--ignored", slow: "--slow", errors: "--errors", dryRun: "--dry-run", level: "--level", release: "--release", every: "--every" };
   const stray = Object.keys(OWN).find((k) => o[k] !== undefined && !OWN[k].includes(cmd));
-  if (stray) return usageErr(`${FLAG[stray]} is for ${OWN[stray].map((x) => `genclass ${x}`).join(" and ")}`);
-  if (cmd === "issues" && [o.all, o.resolved, o.ignored].filter(Boolean).length > 1) return usageErr("one of --all, --resolved and --ignored");
+  if (stray) return usageErr(`${FLAG[stray]} is for ${OWN[stray].length > 2 ? `genclass ${OWN[stray].join(", ")}` : OWN[stray].map((x) => `genclass ${x}`).join(" and ")}`);
+  if (ISSUE_CMDS.includes(cmd) && [o.all, o.resolved, o.ignored].filter(Boolean).length > 1) return usageErr("one of --all, --resolved and --ignored");
   if (cmd === "traces" && o.slow && o.errors) return usageErr("one of --slow and --errors");
   const ISSUE_WORD = /^(\d{1,3}|[0-9a-f]{4,16})$/i;
-  if (cmd === "issue" && (words.length > 1 || (words[0] && !ISSUE_WORD.test(words[0])))) return usageErr(`name one issue by its number in ${c.cyan("npx genclass issues")}, or by its id. Try ${c.cyan("npx genclass issue 1")}`);
-  if (["resolve", "ignore", "reopen"].includes(cmd) && (words.length !== 1 || !ISSUE_WORD.test(words[0]))) return usageErr(`name one issue by its number in ${c.cyan(cmd === "reopen" ? "npx genclass issues --all" : "npx genclass issues")}, or by its id. Try ${c.cyan(`npx genclass ${cmd} 1`)}`);
+  // the list a number counts in: the flag's, else the open one (reopen's: every status)
+  const listFlag = o.resolved ? " --resolved" : o.ignored ? " --ignored" : o.all ? " --all" : "";
+  const listCmd = `npx genclass issues${listFlag || (cmd === "reopen" ? " --all" : "")}`;
+  if (cmd === "issue" && (words.length > 1 || (words[0] && !ISSUE_WORD.test(words[0])))) return usageErr(`name one issue by its number in ${c.cyan(listCmd)}, or by its id. Try ${c.cyan(`npx genclass issue 1${listFlag}`)}`);
+  if (["resolve", "ignore", "reopen"].includes(cmd) && (words.length !== 1 || !ISSUE_WORD.test(words[0]))) return usageErr(`name one issue by its number in ${c.cyan(listCmd)}, or by its id. Try ${c.cyan(`npx genclass ${cmd} 1${listFlag}`)}`);
   if (cmd === "trace" && (words.length > 1 || (words[0] && !/^[0-9a-f]{6,32}$/i.test(words[0])))) return usageErr(`name one trace by its id from ${c.cyan("npx genclass traces")}`);
   if (cmd === "logs" && o.level && !["fatal", "error", "warning", "warn", "info", "debug", "trace"].includes(String(o.level).toLowerCase())) return usageErr("--level is fatal, error, warn, info, debug or trace");
   if (cmd === "speed" && o.device && !["desktop", "phone", "mobile", "tablet"].includes(String(o.device).toLowerCase())) return usageErr("--device is desktop, phone or tablet");

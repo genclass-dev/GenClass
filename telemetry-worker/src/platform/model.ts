@@ -12,7 +12,8 @@
 //   setting is set to, signed tokens, e-mail addresses, the name in a home directory's path); a frame's file goes
 //   through src/sentry.ts filePath; a route's parts that name one thing become `:id`; a database statement loses its
 //   literals. Never kept, whatever an SDK sent: local variables, source lines, request and response bodies, headers,
-//   cookies, IP addresses, a user's identity, and any attribute that is not in SPAN_ATTRS.
+//   cookies, IP addresses, a user's identity, any span attribute that is not in SPAN_ATTRS, and any log attribute or
+//   metric tag whose name PRIVATE_KEY matches (cleanPairs, for every dialect).
 // - The work per record is bounded: every string is read through `line` (TEXT_MAX characters), every list has a
 //   limit, and every pattern here has bounded repeats.
 // - Pure and synchronous: no clock but the `now` passed in, no storage, no network. Same input, same output.
@@ -160,6 +161,17 @@ export const OTEL_ATTRS: Record<string, SpanAttr> = {
   "http.request.resend_count": "retry",
   "faas.coldstart": "cold",
 };
+
+/**
+ * Names of a log line's attributes and a metric's tags that are never kept, from any SDK (cleanPairs): Sentry's own,
+ * a user's identity, the client, headers, cookies and bodies, an address (a peer's or a socket's too, as OpenTelemetry
+ * names them, and as Node apps and proxies name them: remoteAddress, clientIp, x-forwarded-for), the machine, and
+ * settings whose name says they are secret. A best effort: a name that does not say what it holds is kept (its value
+ * is scrubbed as text, and a bare IP address in it is not). Anchored alternatives and fixed words with no nested
+ * repeat, tried on a name of at most 100 characters (cleanPairs' are at most 40): bounded work.
+ */
+export const PRIVATE_KEY =
+  /^(?:sentry|user|user_agent|enduser|client|session|host|os|browser|device|process|thread|cookie)[._]|^(?:server\.address|url\.full|url\.query|network\.(?:peer|local)\.|net\.(?:peer|host|sock)\.|http\.(?:request|response)\.(?:header|cookies?|body))|(?:^|[._-])(?:ip|ip_?addr(?:ess)?|remote_?addr(?:ess)?|client_?ip|(?:x_?)?forwarded(?:_?for)?|user_?(?:id|name|e_?mail)|email|e_?mail|phone|cookies?|password|passwd|pwd|secret|token|api_?key|access_?key|private_?key|authorization|auth|credentials?|signature|session_?id)(?:$|[._-])/i;
 
 export interface PSpan {
   /** 32 hex characters. */
@@ -577,14 +589,17 @@ export function cleanSpan(raw: unknown, now: number): PSpan | null {
   };
 }
 
-/** A small set of named values (a log's attributes, a metric's tags): short keys, scrubbed or numeric values. */
+/**
+ * A small set of named values (a log's attributes, a metric's tags): short keys, scrubbed or numeric values. A name
+ * PRIVATE_KEY matches is dropped, whichever SDK sent it.
+ */
 function cleanPairs(v: unknown, max: number, textOnly: boolean): Record<string, string | number | boolean> | undefined {
   const out: Record<string, string | number | boolean> = {};
   let kept = 0;
   let seen = 0;
   for (const [k, val] of Object.entries(obj(v))) {
     if (seen++ >= 200 || kept >= max) break;
-    if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,39}$/.test(k)) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,39}$/.test(k) || PRIVATE_KEY.test(k)) continue;
     let x: string | number | boolean | undefined;
     if (typeof val === "string") x = cleanText(val, textOnly ? 60 : 200);
     else if (!textOnly && typeof val === "number" && Number.isFinite(val)) x = val;

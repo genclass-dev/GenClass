@@ -1,7 +1,8 @@
 // The platform's scheduled work and its part of deleting an app (PRIVACY.md "Errors, traces, logs and monitoring";
 // AGENTS.md rule 15): the minute run that checks jobs and uptime (MONITOR_CRON), the daily retention of every store,
-// and forgetPlatform, which deletes an app's rows and source maps with the app, its settings row (the sealed Sentry
-// DSN, upstream.ts) and its alert rows (alerts.ts) included.
+// the hourly run of the sweeps that delete a bounded number of rows per call, and forgetPlatform, which deletes an
+// app's rows and source maps with the app, its settings row (the sealed Sentry DSN, upstream.ts) and its alert rows
+// (alerts.ts) included.
 //
 // Invariants:
 // - Each store's sweep and forget runs on its own: one whose table is missing (a database without its migration) or
@@ -10,7 +11,10 @@
 //   lines 7, metrics 30, page speed, request timings, releases and the runs of jobs and uptime checks 90; a source map
 //   90 days after it was last used.
 // - Bounded work per run: a sweep that says it has more is called again at most SWEEP_ROUNDS times; the rest waits
-//   for the next day.
+//   for the next run. The sweeps with a cap per call across every app (traces, log lines, metric points, source maps:
+//   platformSweeps) run every hour as well as daily (src/index.ts): 25 runs a day can delete 12.5 million log lines,
+//   5 million traces and 5 million metric point rows, what about 60 apps write at their own caps all day (logs.ts
+//   LOG_QUOTA, traces.ts TRACE_BUDGET). Past that the oldest rows wait for the next run.
 
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
@@ -31,8 +35,18 @@ export const MONITOR_CRON = "* * * * *";
 /** Days each store keeps, as PRIVACY.md says. */
 export const KEEP_DAYS = { issues: 90, traces: 14, logs: 7, metrics: 30, perf: 90, releases: 90, monitorRuns: 90 } as const;
 
-/** The most times one daily run calls a sweep that has more to delete. */
+/** The most times one run (hourly or daily) calls a sweep that has more to delete. */
 export const SWEEP_ROUNDS = 10;
+
+/**
+ * The most rows one call of a capped sweep deletes: traces (traces.ts SWEEP_MAX), log lines (logs.ts LOG_SWEEP_MAX)
+ * and metric point rows (metrics.ts METRIC_SWEEP_MAX) when not given. Tests pass small ones.
+ */
+export interface SweepMax {
+  traces?: number;
+  logs?: number;
+  metrics?: number;
+}
 
 const quiet = <T>(p: Promise<T>): Promise<T | undefined> => p.catch(() => undefined);
 
@@ -53,17 +67,28 @@ export async function platformMinute(db: D1Like, now: Date, onChanges?: (changes
   return changes;
 }
 
-/** The daily retention of every platform store. Never throws. */
-export async function platformRetention(db: D1Like, bucket: BucketLike | undefined, now: Date): Promise<void> {
+/**
+ * The sweeps that delete at most a fixed number of rows per call across every app: traces, log lines, metric point
+ * rows and, with a bucket, source maps unused for 90 days, each called again while it has more, at most SWEEP_ROUNDS
+ * times. Run every hour (src/index.ts, REPORT_CRON) and by the daily retention. Never throws.
+ */
+export async function platformSweeps(db: D1Like, bucket: BucketLike | undefined, now: Date, max: SweepMax = {}): Promise<void> {
+  await Promise.all([
+    rounds(() => sweepTraces(db, now, KEEP_DAYS.traces, max.traces)),
+    rounds(() => sweepLogs(db, now, KEEP_DAYS.logs, max.logs)),
+    rounds(() => sweepMetrics(db, now, KEEP_DAYS.metrics, max.metrics)),
+    bucket ? rounds(() => sweepSourceMaps(db, bucket, now)) : Promise.resolve(),
+  ]);
+}
+
+/** The daily retention of every platform store, platformSweeps' included. Never throws. */
+export async function platformRetention(db: D1Like, bucket: BucketLike | undefined, now: Date, max: SweepMax = {}): Promise<void> {
   await Promise.all([
     quiet(sweepIssues(db, now, KEEP_DAYS.issues)),
-    rounds(() => sweepTraces(db, now, KEEP_DAYS.traces)),
-    rounds(() => sweepLogs(db, now, KEEP_DAYS.logs)),
-    rounds(() => sweepMetrics(db, now, KEEP_DAYS.metrics)),
+    platformSweeps(db, bucket, now, max),
     quiet(sweepPerf(db, now, KEEP_DAYS.perf)),
     quiet(sweepReleases(db, now, KEEP_DAYS.releases)),
     quiet(sweepMonitorRows(db, now, KEEP_DAYS.monitorRuns)),
-    bucket ? rounds(() => sweepSourceMaps(db, bucket, now)) : Promise.resolve(),
   ]);
 }
 

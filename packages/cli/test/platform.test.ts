@@ -205,7 +205,9 @@ describe("genclass issues, issue, resolve, ignore and reopen against the collect
     expect(text).toContain("Stack the frame that raised it first");
     // the collector keeps a frame's file without its leading slash, and a library's from node_modules on
     expect(text).toContain("totalOf srv/app/src/orders.ts:42:7");
-    expect(text).toContain("and 1 library frame: add --all");
+    // the command that shows every frame names the issue's id: with --all a number counts in the list of every status
+    expect(text).toMatch(/and 1 library frame: npx genclass issue [0-9a-f]{16} --all/);
+    expect(text).not.toContain("add --all");
     expect(text).toContain("on /api/orders/:id");
     // the app's own frame is TypeScript and the library's is not the app's: no source-map hint
     expect(text).not.toContain("source maps are uploaded");
@@ -505,6 +507,37 @@ describe("genclass sourcemaps against the collector (src/platform.mjs)", () => {
     const noFolder = await errOf(async () => expect(await platform.sourcemaps({ cwd: dir, words: ["upload", "build"] }, ci(SECRET))).toBe(2));
     expect(noFolder).toContain("build is not a folder.");
   });
+
+  it("with GENCLASS_SECRET_KEY, --app is refused: the key decides the app, and nothing is sent", async () => {
+    const dir = tempDir();
+    build(dir);
+    const sent: string[] = [];
+    const fetchFn = (async (input: string | URL) => (sent.push(String(input)), new Response("{}", { status: 200, headers: { "content-type": "application/json" } }))) as unknown as typeof fetch;
+    const ci = { env: { GENCLASS_SECRET_KEY: SECRET }, fetchFn, host: HOST };
+    const SAID = "genclass sourcemaps: GENCLASS_SECRET_KEY decides the app: drop --app, or unset GENCLASS_SECRET_KEY to upload with your sign-in.";
+    const err = await errOf(async () => expect(await platform.sourcemaps({ cwd: dir, app: "web", words: ["upload", "dist"], release: "web@1.2.0" }, ci)).toBe(2));
+    expect(err).toContain(SAID);
+    let j: unknown = null;
+    await errOf(async () => {
+      j = await jsonOf(() => platform.sourcemaps({ cwd: dir, app: "web", words: ["upload", "dist"], json: true }, ci));
+    });
+    expect(j).toEqual({ ok: false, code: "key_decides_app", error: SAID.replace("genclass sourcemaps: ", ""), sent: [], failed: [] });
+    expect(sent).toEqual([]);
+    // through the command line: no sign-in is asked for, and nothing is sent
+    const before = process.env.GENCLASS_SECRET_KEY;
+    process.env.GENCLASS_SECRET_KEY = SECRET;
+    try {
+      const said2 = await errOf(async () => expect(await run(["sourcemaps", "upload", "dist", "--app", "web", "--cwd", dir])).toBe(2));
+      expect(said2).toContain(SAID);
+    } finally {
+      if (before === undefined) delete process.env.GENCLASS_SECRET_KEY;
+      else process.env.GENCLASS_SECRET_KEY = before;
+    }
+    // without --app the same key uploads, as before
+    const ok = await said(() => platform.sourcemaps({ cwd: dir, words: ["upload", "dist"] }, ci));
+    expect(flat(ok.text)).toContain("Source maps with the app's secret key");
+    expect(sent.length).toBe(1);
+  });
 });
 
 describe("genclass's platform commands against a stand-in (src/platform.mjs)", () => {
@@ -533,6 +566,73 @@ describe("genclass's platform commands against a stand-in (src/platform.mjs)", (
     expect(flat(r.text)).toContain("Issues come with Startup");
     expect(flat(r.text)).toContain("This app has 4 open.");
     expect(flat(r.text)).toContain("Start: npx genclass upgrade");
+  });
+
+  it("a number typed with --resolved, --ignored or --all counts in the list issues shows with that flag; without one, where it did", async () => {
+    const A = "aaaaaaaaaaaaaaaa";
+    const B = "bbbbbbbbbbbbbbbb";
+    const C = "cccccccccccccccc";
+    const all = [
+      { id: A, title: "OpenErrorA", status: "open", impact: 80, events: 8, sessions: 4 },
+      { id: B, title: "ResolvedB", status: "resolved", impact: 40, events: 4, sessions: 2 },
+      { id: C, title: "ResolvedC", status: "resolved", impact: 30, events: 3, sessions: 1 },
+    ];
+    // genclass.dev's list: the status asked for, the most affected first, as many as the limit
+    const list = (url: URL) => {
+      const status = url.searchParams.get("status") ?? "open";
+      const issues = all
+        .filter((i) => status === "all" || i.status === status)
+        .sort((a, b) => b.impact - a.impact)
+        .slice(0, Number(url.searchParams.get("limit") ?? 20));
+      return { json: { issues, counts: { open: 1 }, status, sort: url.searchParams.get("sort") } };
+    };
+    const routes: Record<string, unknown> = { "GET /api/cli/platform/issues": list };
+    for (const i of all) {
+      routes[`GET /api/cli/platform/issues/${i.id}`] = { json: { issue: i, frames: [] } };
+      routes[`POST /api/cli/platform/issues/${i.id}`] = { json: { ok: true } };
+    }
+    const s = standIn(routes as never);
+    const listQueries = () => s.calls.filter((x) => x.method === "GET" && x.path === "/api/cli/platform/issues").map((x) => x.query);
+    const posted = () => s.calls.filter((x) => x.method === "POST").map((x) => [x.path.split("/").pop(), x.body]);
+
+    // the resolved list, numbered, says how to type its numbers
+    const shown = await said(() => platform.issues({ ...s.o, resolved: true }, s.deps));
+    expect(shown.code).toBe(0);
+    expect(tooWide(shown.text)).toEqual([]);
+    expect(flat(shown.text)).toMatch(/1 ResolvedB .* 2 ResolvedC/);
+    expect(flat(shown.text)).toContain("Open it again npx genclass reopen 1 --resolved");
+    expect(flat(shown.text)).toContain("The first one in full npx genclass issue 1 --resolved");
+    expect(flat(shown.text)).not.toContain("npx genclass resolve 1");
+    const resolvedQuery = listQueries().at(-1);
+
+    // reopen 1 --resolved reopens B, the first row on that screen, read the same way
+    const re = await said(() => platform.reopen({ ...s.o, words: ["1"], resolved: true }, s.deps));
+    expect(re.code).toBe(0);
+    expect(flat(re.text)).toContain("Open again: ResolvedB");
+    expect(posted()).toEqual([[B, { status: "open" }]]);
+    expect(listQueries().at(-1)).toBe(resolvedQuery);
+    expect(new URLSearchParams(resolvedQuery).get("status")).toBe("resolved");
+    expect(await jsonOf(() => platform.reopen({ ...s.o, words: ["2"], resolved: true, json: true }, s.deps))).toEqual({ ok: true, app: "shop", id: C, status: "open" });
+    expect((await jsonOf(() => platform.issue({ ...s.o, words: ["2"], resolved: true, json: true }, s.deps))).issue.id).toBe(C);
+
+    // --all: every status, as issues --all lists it (A, B, C); its screen says how
+    const allShown = await said(() => platform.issues({ ...s.o, all: true }, s.deps));
+    expect(tooWide(allShown.text)).toEqual([]);
+    expect(flat(allShown.text)).toContain("Its status, by number npx genclass resolve 1 --all");
+    const allQuery = listQueries().at(-1);
+    expect(await jsonOf(() => platform.ignore({ ...s.o, words: ["2"], all: true, json: true }, s.deps))).toMatchObject({ id: B, status: "ignored" });
+    expect(listQueries().at(-1)).toBe(allQuery);
+
+    // without a flag, as before: resolve and ignore count in the open list, reopen in every status
+    expect(await jsonOf(() => platform.resolve({ ...s.o, words: ["1"], json: true }, s.deps))).toMatchObject({ id: A, status: "resolved" });
+    expect(new URLSearchParams(listQueries().at(-1)).get("status")).toBe("open");
+    expect(await jsonOf(() => platform.reopen({ ...s.o, words: ["1"], json: true }, s.deps))).toMatchObject({ id: A, status: "open" });
+    expect(listQueries().at(-1)).toBe(allQuery);
+
+    // a number past the list names the list's own command
+    const past = await said(() => platform.reopen({ ...s.o, words: ["3"], ignored: true }, s.deps));
+    expect(past.code).toBe(2);
+    expect(flat(past.text)).toContain('No issue "3" in the list. Use a number from npx genclass issues --ignored, or an issue\'s id.');
   });
 
   it("a team member's terminal reads, and is told that changes are the owner's before anything is asked", async () => {
@@ -809,6 +909,70 @@ describe("genclass migrate sentry (src/migrate.mjs)", () => {
     expect(dsnSource("({ tracesSampleRate: 1 })")).toEqual({ kind: "none" });
   });
 
+  it("names a variable only when the DSN is its whole value, perhaps with a fallback; Python's DSN as the first argument is a DSN in the code (dsnSource)", () => {
+    // a read inside a condition does not hold the DSN: the expression is shown, never NODE_ENV or PROD as its variable
+    const nodeEnv = dsnSource('({ dsn: process.env.NODE_ENV === "production" ? process.env.NEXT_PUBLIC_SENTRY_DSN : undefined })', "js");
+    // shown whole, so the variable the condition picks is there to read
+    expect(nodeEnv).toEqual({ kind: "other", text: 'process.env.NODE_ENV === "production" ? process.env.NEXT_PUBLIC_SENTRY_DSN : undefined' });
+    expect(dsnSource('({ dsn: import.meta.env.PROD ? import.meta.env.VITE_SENTRY_DSN : "" })', "js")).toEqual({ kind: "other", text: 'import.meta.env.PROD ? import.meta.env.VITE_SENTRY_DSN : ""' });
+    // over several lines, with a comment
+    expect(dsnSource('({\n  dsn: process.env.NODE_ENV === "production"\n    ? process.env.NEXT_PUBLIC_SENTRY_DSN // the public one\n    : undefined,\n  tracesSampleRate: 1,\n})', "js").kind).toBe("other");
+    expect(dsnSource("({ dsn: process.env.APP_ENV && process.env.SENTRY_DSN })", "js").kind).toBe("other");
+    // the read whole, with a fallback that holds no DSN, a TypeScript cast or a comment after it, names its variable
+    for (const call of ['({ dsn: process.env.SENTRY_DSN || "" })', "({ dsn: process.env.SENTRY_DSN ?? undefined })", "({ dsn: process.env.SENTRY_DSN as string })", "({ dsn: process.env.SENTRY_DSN! })", '({ dsn: process.env["SENTRY_DSN"] })', "({\n  dsn: process.env.SENTRY_DSN, // from the host\n  tracesSampleRate: 1,\n})"]) {
+      expect(dsnSource(call, "js"), call).toEqual({ kind: "env", name: "SENTRY_DSN" });
+    }
+    for (const call of ['(dsn=os.getenv("SENTRY_DSN", ""), traces_sample_rate=1.0)', '(dsn=os.environ.get("SENTRY_DSN") or "")', '(dsn=os.environ["SENTRY_DSN"])', '(\n    dsn=os.environ.get("SENTRY_DSN"),  # the DSN\n    traces_sample_rate=1.0,\n)', '(os.environ["SENTRY_DSN"], traces_sample_rate=1.0)']) {
+      expect(dsnSource(call, "python"), call).toEqual({ kind: "env", name: "SENTRY_DSN" });
+    }
+    // a fallback that is a DSN is a DSN written in the code: the expression is shown, its key masked
+    expect(dsnSource('({ dsn: process.env.SENTRY_DSN || "https://abc123def456@o1.ingest.sentry.io/42" })', "js")).toEqual({ kind: "other", text: 'process.env.SENTRY_DSN || "https://…@o1.ingest.sentry.io/42"' });
+    expect(dsnSource("(dsn=os.getenv('SENTRY_DSN', 'https://abc123def456@o1.ingest.sentry.io/42'))", "python")).toEqual({ kind: "other", text: "os.getenv('SENTRY_DSN', 'https://…@o1.ingest.sentry.io/42')" });
+    // Python's sentry_sdk.init takes the DSN as its first argument; the JavaScript SDKs take an options object only
+    expect(dsnSource('("https://abc123def456@o1.ingest.sentry.io/42", traces_sample_rate=1.0)')).toEqual({ kind: "literal", masked: "https://…@o1.ingest.sentry.io/42" });
+    expect(dsnSource('("https://abc123def456@o1.ingest.sentry.io/42", traces_sample_rate=1.0)', "python")).toEqual({ kind: "literal", masked: "https://…@o1.ingest.sentry.io/42" });
+    expect(dsnSource("(settings.SENTRY_URL)", "python")).toEqual({ kind: "other", text: "settings.SENTRY_URL" });
+    expect(dsnSource("(**options)", "python")).toEqual({ kind: "none" });
+    expect(dsnSource("(traces_sample_rate=1.0)", "python")).toEqual({ kind: "none" });
+    expect(dsnSource('("https://abc123def456@o1.ingest.sentry.io/42")', "js")).toEqual({ kind: "none" });
+  });
+
+  it("the plan and --json never name a variable that does not hold the DSN: a condition on NODE_ENV, Python's DSN as the first argument", async () => {
+    const w = await world();
+    write(w.dir, {
+      "package.json": JSON.stringify({ name: "shop", dependencies: { "@sentry/nextjs": "^11.0.0" } }),
+      "src/instrument.ts": 'import * as Sentry from "@sentry/nextjs";\nSentry.init({ dsn: process.env.NODE_ENV === "production" ? process.env.NEXT_PUBLIC_SENTRY_DSN : undefined });\n',
+      "api/main.py": 'import sentry_sdk\nsentry_sdk.init("https://abc123def456@o1.ingest.sentry.io/42", traces_sample_rate=1.0)\n',
+      "requirements.txt": "sentry-sdk==2.19.0\n",
+    });
+    const j = await jsonOf(() => migrate({ ...w.o, json: true }, w.deps));
+    expect(j.variables).toEqual([]);
+    expect(j.lines).toEqual([]);
+    expect(j.dsn).toBe(`https://${w.app.token}@genclass.dev/1`);
+    expect(j.found.inits.map((i: { file: string; dsn: { kind: string } }) => [i.file, i.dsn.kind])).toEqual([
+      ["api/main.py", "literal"],
+      ["src/instrument.ts", "other"],
+    ]);
+    expect(JSON.stringify(j)).not.toMatch(/NODE_ENV=|abc123def456/);
+    const r = await said(() => migrate({ ...w.o, dryRun: true }, w.deps));
+    expect(r.code).toBe(0);
+    expect(tooWide(r.text)).toEqual([]);
+    const text = flat(r.text);
+    expect(text).not.toMatch(/NODE_ENV=|SENTRY_DSN=|Where your environment sets/);
+    expect(text).toContain(`This app's GenClass DSN: https://${w.app.token}@genclass.dev/1`);
+    expect(text).toContain("api/main.py:2 sentry_sdk.init has its DSN in the code (https://…@o1.ingest.sentry.io/42)");
+    // the whole condition, so the variable it picks (the one to set) can be read
+    expect(text).toContain('src/instrument.ts:2 Sentry.init takes its DSN from process.env.NODE_ENV === "production" ? process.env.NEXT_PUBLIC_SENTRY_DSN : undefined');
+    expect(text).toContain('src/instrument.ts:2 takes its DSN from process.env.NODE_ENV === "production" ? process.env.NEXT_PUBLIC_SENTRY_DSN : undefined: set it to the value above.');
+    expect(text).toContain("set it to the value above. This command never edits code.");
+    expect(r.text).not.toContain("abc123def456");
+    // the variable read whole, with a fallback, is named, with its line
+    write(w.dir, { "src/instrument.ts": 'import * as Sentry from "@sentry/nextjs";\nSentry.init({ dsn: process.env.SENTRY_DSN || "" });\n' });
+    const named = await jsonOf(() => migrate({ ...w.o, json: true }, w.deps));
+    expect(named.variables).toEqual(["SENTRY_DSN"]);
+    expect(named.lines).toEqual([`SENTRY_DSN=https://${w.app.token}@genclass.dev/1`]);
+  });
+
   it("--dry-run prints the plan, side by side first, with the exact lines, and writes nothing; without a terminal nothing either", async () => {
     const w = await world();
     sentryApp(w.dir);
@@ -951,6 +1115,24 @@ describe("genclass: the platform's commands in the command line (src/cli.mjs, sr
     expect(said2).toContain("genclass migrate: GenClass moves apps from Sentry. Try npx genclass migrate sentry");
     expect(said2).toContain("genclass dashboard: --slow is for genclass traces");
     expect(said2).toContain("Did you mean npx genclass issues?");
+  });
+
+  it("issue, resolve, ignore and reopen take --all, --resolved and --ignored, one of them, as issues does", async () => {
+    const said2 = await errOf(async () => {
+      expect(await run(["reopen", "1", "--resolved", "--all"])).toBe(2);
+      expect(await run(["issue", "1", "--ignored", "--resolved"])).toBe(2);
+      expect(await run(["reopen", "first", "--resolved"])).toBe(2);
+      expect(await run(["reopen"])).toBe(2);
+      expect(await run(["traces", "--resolved"])).toBe(2);
+    });
+    expect(said2).toContain("genclass reopen: one of --all, --resolved and --ignored");
+    expect(said2).toContain("genclass issue: one of --all, --resolved and --ignored");
+    expect(said2).toContain("genclass reopen: name one issue by its number in npx genclass issues --resolved, or by its id. Try npx genclass reopen 1 --resolved");
+    expect(said2).toContain("genclass reopen: name one issue by its number in npx genclass issues --all, or by its id. Try npx genclass reopen 1\n");
+    expect(said2).toContain("genclass traces: --resolved is for genclass issues, issue, resolve, ignore, reopen");
+    const help = usage(58);
+    expect(help).toContain("npx genclass reopen 1 --resolved");
+    expect(help.split("\n").filter((l) => l.length > 58)).toEqual([]);
   });
 
   it("a source-map upload with GENCLASS_SECRET_KEY needs no sign-in: the key itself is checked first", async () => {

@@ -5,11 +5,15 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
+import signal
+import subprocess
+import sys
 import time
 import unittest
 from email.utils import formatdate
 
-from collector_stub import KEY, FakeClock, Stub, closed_port
+from collector_stub import HERE, KEY, SRC, FakeClock, Stub, closed_port
 
 from genclass import _transport
 from genclass._transport import Transport
@@ -238,6 +242,128 @@ class TransportThreadTest(unittest.TestCase):
             self.assertLess(time.monotonic() - start, 1.5)
         finally:
             stub.close()
+
+
+# Run in a child process: a deadlock there cannot hang the suite (the child is killed with SIGKILL at the timeout; a
+# SIGTERM would only run the same handler again).
+REENTRY_SCRIPT = r"""
+import json, logging, signal, sys, time
+import genclass
+from genclass import _trace
+from collector_stub import KEY, Stub
+
+def owned(lock):
+    check = getattr(lock, "_is_owned", None)
+    return bool(check()) if check is not None else bool(lock.locked())
+
+stub = Stub()
+client = genclass.Client(key=KEY, endpoint=stub.url, flush_seconds=60, traces_sample_rate=1.0, checks=False).install()
+t, tracer = client.transport, client.tracer
+log = logging.getLogger("reentry")
+log.propagate = False
+log.addHandler(genclass.logging_handler())
+took, held = [], []
+
+def on_term(signum, frame):
+    start = time.monotonic()
+    held.append([owned(t._cond), owned(tracer._lock)])
+    log.warning("shutting down %d", len(took))
+    genclass.log("warning", "handler line", n=len(took))
+    genclass.count("handler.count")
+    with genclass.span("handler span"):
+        genclass.capture_exception(ValueError("in the handler"))
+    genclass.flush(0.2)
+    took.append(time.monotonic() - start)
+
+signal.signal(signal.SIGTERM, on_term)
+
+# 1. every lock the handler's calls take, held by the main thread
+with t._cond, tracer._lock, _trace._SCOPES_LOCK, client._lock:
+    signal.raise_signal(signal.SIGTERM)
+
+# 2. the main thread in the middle of Transport.add: the record is in the queue, its send not scheduled yet
+schedule = t._schedule_locked
+def schedule_hooked(early):
+    t._schedule_locked = schedule
+    signal.raise_signal(signal.SIGTERM)
+    return schedule(early)
+t._schedule_locked = schedule_hooked
+genclass.log("info", "outer line")
+
+# 3. the main thread in the middle of Tracer.ended: a failed span's trace is being forced
+force = tracer._force_locked
+def force_hooked(trace):
+    tracer._force_locked = force
+    signal.raise_signal(signal.SIGTERM)
+    return force(trace)
+tracer._force_locked = force_hooked
+try:
+    with genclass.span("outer span"):
+        raise KeyError("sku")
+except KeyError:
+    pass
+
+flushed = genclass.flush(5)
+out = {"took": took, "held": held, "flushed": flushed, "dropped": dict(t.dropped)}
+for kind in ("logs", "metrics", "spans", "errors"):
+    out[kind] = stub.records(kind)
+
+# 4. a close made in the middle of a change returns at once; the sender stops when the change ends
+def close_hooked(early):
+    t._schedule_locked = schedule
+    start = time.monotonic()
+    genclass.close(5)
+    out["close_took"] = time.monotonic() - start
+    out["closed_inside"] = t._closed
+    return schedule(early)
+t._schedule_locked = close_hooked
+genclass.log("info", "last line")
+out["closed_after"] = t._closed
+t._thread.join(2)
+out["sender_alive"] = t._thread.is_alive()
+stub.close()
+print(json.dumps(out))
+"""
+
+
+@unittest.skipUnless(hasattr(signal, "SIGTERM") and hasattr(signal, "raise_signal") and sys.platform != "win32", "needs POSIX signals")
+class ReentryTest(unittest.TestCase):
+    """A signal handler that logs, counts, ends a span or flushes while the main thread holds the SDK's locks."""
+
+    def test_a_signal_handler_that_logs_returns_while_the_main_thread_holds_the_locks(self) -> None:
+        env = dict(os.environ)
+        for name in ("GENCLASS_KEY", "GENCLASS_ENDPOINT", "PYTHONWARNINGS"):
+            env.pop(name, None)
+        env["PYTHONPATH"] = os.pathsep.join([SRC, HERE])
+        done = None
+        try:
+            done = subprocess.run([sys.executable, "-W", "error", "-c", REENTRY_SCRIPT], env=env, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        if done is None:
+            self.fail("the signal handler never returned: a lock the SDK holds is not re-entrant")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["held"], [[True, True], [True, False], [False, True]], "each handler ran while the locks were held")
+        self.assertEqual(len(out["took"]), 3)
+        for took in out["took"]:
+            self.assertLess(took, 1.0)
+        self.assertTrue(out["flushed"])
+        self.assertEqual(out["dropped"], {})
+        # what the handlers sent while a change was in progress is applied once it ends: nothing is lost or doubled
+        bodies = sorted(r["body"] for r in out["logs"])
+        self.assertEqual(bodies, sorted(["outer line"] + ["handler line"] * 3 + ["shutting down %d" % i for i in range(3)]))
+        self.assertEqual({m["name"] for m in out["metrics"]}, {"handler.count"})
+        self.assertEqual(sum(m["value"] for m in out["metrics"]), 3, "a counter is summed per send; none is lost")
+        self.assertEqual(sorted(s["name"] for s in out["spans"]), ["handler span"] * 3 + ["outer span"])
+        outer = [s for s in out["spans"] if s["name"] == "outer span"][0]
+        inner = [s for s in out["spans"] if s["name"] == "handler span" and s.get("parentId") == outer["spanId"]]
+        self.assertEqual(len(inner), 1, "the span ended in the handler during the outer span's end is kept with its trace")
+        self.assertEqual([e["type"] for e in out["errors"]], ["ValueError"] * 3)
+        self.assertLess(out["close_took"], 1.0, "a close in the middle of a change does not wait")
+        self.assertFalse(out["closed_inside"], "the change in progress is not cut short")
+        self.assertTrue(out["closed_after"])
+        self.assertFalse(out["sender_alive"])
 
 
 if __name__ == "__main__":

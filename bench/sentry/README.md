@@ -126,8 +126,9 @@ Paced at 1,000 requests a second (`--rate 1000 --repeats 5`, one load client), s
 | `@genclass/node`, tracing | 125.0 / 183.4 | 0.17 | 0.84 / 0.70 | 112 / 112 | 8.5 | 57 | 26, 438 |
 
 CPU per 1,000 requests at this rate moves a lot between runs (none: 74.8 to 141.9; `@genclass/node` tracing: 110.0
-to 196.9; `@sentry/node` tracing: 356.9 to 588.3), so a gap under about 50 ms is not a measured difference. Memory and
-start-up hardly move (RSS within 5 MB in every paced variant but Sentry tracing, 172 to 248). What is measured here:
+to 196.9; `@sentry/node` tracing: 356.9 to 588.3), so a gap under about 50 ms is not a measured difference. Start-up
+hardly moves; RSS stays within 5 MB across runs except `@sentry/node` errors with the same error (142.7 to 156.0
+MB), `@genclass/node` tracing with the same error (106.5 to 112.8 MB) and `@sentry/node` tracing (172 to 248 MB). What is measured here:
 `@sentry/node` 11 with tracing on costs this app about 3 times the CPU of no SDK and sends one request per trace
 (span streaming); `@genclass/node` sends one batch about every 5 s; at saturation it keeps 70 to 82% of the app's
 throughput where `@sentry/node` keeps 55% (errors only) and 14 to 17% (tracing). Not measured: other machines, other

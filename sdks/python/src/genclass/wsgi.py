@@ -5,6 +5,13 @@
 #   result is returned as it is when it is a list, a tuple or the server's file wrapper, else wrapped only to know
 #   when the body ends. What the app raises (when called, while its body is read, or in close) is reported and
 #   raised again unchanged.
+# - The server's file wrapper: one that is a class (gunicorn, wsgiref, Waitress) is told by isinstance and left alone.
+#   One that is a function (uWSGI's returns the file itself, and uWSGI uses sendfile only when the app returns that
+#   very object) is, for the app's call only, a per-request stand-in in the same environ dict: it calls the server's
+#   function with the app's own arguments and remembers what it returned, and a result that is one of those is
+#   returned as it is. The same dict, not a copy, so what the app or an inner middleware writes to the environ is
+#   seen by the server and the outer middlewares as before. Once the app returns, the server's function is put back
+#   (unless the app set a wrapper of its own), so a server that reads the environ again finds what it put there.
 # - The only change to a response is one added header, `Server-Timing: traceparent;desc="..."`, when server_timing is
 #   on and the app did not set a traceparent metric itself.
 # - With no active client the app is called directly, with nothing added.
@@ -17,7 +24,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Any, Callable, Iterable, Iterator, Optional, Tuple
+from typing import Any, Callable, Iterable, Iterator, List, Optional, Tuple
 
 from . import _state
 from ._checks import duplicate_key
@@ -26,6 +33,60 @@ from ._server import Request, begin, finish, note_caught, respond, server_timing
 __all__ = ["Middleware"]
 
 _flask_listening = False
+
+#: Objects a function-style file wrapper returned that one request remembers.
+FILES_MAX = 8
+
+
+class _FileWrapper:
+    """
+    The server's `wsgi.file_wrapper` when it is a function (uWSGI), for one request: calls it with the app's own
+    arguments, returns what it returned, and remembers that object so the app's result can be recognised by identity.
+    """
+
+    __slots__ = ("wrapper", "returned")
+
+    def __init__(self, wrapper: Callable[..., Any]) -> None:
+        self.wrapper = wrapper
+        self.returned: List[Any] = []
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        out = self.wrapper(*args, **kwargs)
+        try:
+            if len(self.returned) < FILES_MAX:
+                self.returned.append(out)
+        except Exception:
+            pass
+        return out
+
+    def gave(self, result: Any) -> bool:
+        """Whether `result` is an object the server's wrapper returned in this request."""
+        return any(result is r for r in self.returned)
+
+
+def _stand_in(environ: Any) -> Tuple[Optional[_FileWrapper], Any]:
+    """Puts a per-request stand-in for a function-style wsgi.file_wrapper in the environ: (the stand-in, the server's)."""
+    try:
+        if isinstance(environ, dict):
+            server = environ.get("wsgi.file_wrapper")
+            if server is not None and callable(server) and not isinstance(server, type):
+                shim = _FileWrapper(server)
+                environ["wsgi.file_wrapper"] = shim
+                return shim, server
+    except Exception:
+        pass
+    return None, None
+
+
+def _put_back(environ: Any, shim: Optional[_FileWrapper], server: Any) -> None:
+    """The server's own wrapper back in the environ, unless the app replaced the stand-in with a wrapper of its own."""
+    if shim is None:
+        return
+    try:
+        if environ.get("wsgi.file_wrapper") is shim:
+            environ["wsgi.file_wrapper"] = server
+    except Exception:
+        pass
 
 
 def _on_flask_exception(sender: Any, exception: Any = None, **extra: Any) -> None:
@@ -203,6 +264,7 @@ class Middleware:
                 pass
             return start_response(status, headers, *rest)
 
+        shim, server_wrapper = _stand_in(environ)
         tokens = _enter(req)
         try:
             try:
@@ -210,9 +272,15 @@ class Middleware:
             except BaseException as exc:
                 _finish(req, exc)
                 raise
+            finally:
+                _put_back(environ, shim, server_wrapper)
             try:
                 wrapper = environ.get("wsgi.file_wrapper") if isinstance(environ, dict) else None
-                plain = isinstance(result, (list, tuple)) or (isinstance(wrapper, type) and isinstance(result, wrapper))
+                plain = (
+                    isinstance(result, (list, tuple))
+                    or (isinstance(wrapper, type) and isinstance(result, wrapper))
+                    or (shim is not None and shim.gave(result))
+                )
             except Exception:
                 plain = False
             if plain:

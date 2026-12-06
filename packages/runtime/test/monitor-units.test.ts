@@ -87,13 +87,24 @@ describe("stack frames (TELEMETRY.md Monitor: errors with their stack)", () => {
     expect(n.type).toBe("RangeError");
     expect(n.message).toBe("bad size for [email] at https://shop.example/x");
     expect(n.frames.length).toBeGreaterThan(0);
-    expect(normalizeError("plain words", { filename: "https://shop.example/app.js?v=1", lineno: 4, colno: 2 }, O)).toEqual({ type: "Error", message: "plain words", frames: [{ file: "https://shop.example/app.js", line: 4, col: 2, app: true }] });
+    expect(normalizeError("plain words", { message: "plain words", filename: "https://shop.example/app.js?v=1", lineno: 4, colno: 2 }, O)).toEqual({ type: "Error", message: "plain words", frames: [{ file: "https://shop.example/app.js", line: 4, col: 2, app: true }] });
     expect(normalizeError({ secret: "card 4242" }, undefined, O)).toEqual({ type: "Error", message: "Non-Error value (object)", frames: [] });
     expect(normalizeError(42, undefined, O)?.message).toBe("Non-Error value (number)");
     expect(normalizeError(null, undefined, O)?.message).toBe("Non-Error value (null)");
-    expect(normalizeError("Script error.", {}, O)).toBeUndefined();
+    expect(normalizeError("Script error.", { message: "Script error.", error: null }, O)).toBeUndefined();
     const odd = Object.assign(new Error("m"), { name: "not a <type>" });
     expect(normalizeError(odd, undefined, O)?.type).toBe("Error");
+  });
+
+  it("a string the app threw, rejected with or reported is named by its class only; the browser's own message is sent", () => {
+    // `throw "..."`: the ErrorEvent carries the string as its error value
+    expect(normalizeError("card 4242 4242 4242 4242 declined", { message: "Uncaught card 4242 4242 4242 4242 declined", error: "card 4242 4242 4242 4242 declined" }, O)?.message).toBe("Non-Error value (string)");
+    // Promise.reject("..."), reportError("..."): no event
+    expect(normalizeError("user Alice Smith not allowed", undefined, O)?.message).toBe("Non-Error value (string)");
+    // an event whose message is not the value
+    expect(normalizeError("order 991", { message: "something else" }, O)?.message).toBe("Non-Error value (string)");
+    // the browser's own text, with no error value
+    expect(normalizeError("ResizeObserver loop completed", { message: "ResizeObserver loop completed", error: null }, O)?.message).toBe("ResizeObserver loop completed");
   });
 
   // review fixes: what is not code never comes back as a frame or a message

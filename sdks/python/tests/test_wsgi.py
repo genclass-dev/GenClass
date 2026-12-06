@@ -245,7 +245,68 @@ class WsgiTest(unittest.TestCase):
             return body if env["PATH_INFO"] == "/list" else wrapped
 
         self.assertIs(wsgi.Middleware(app)(environ("/list"), Recorder()), body)
-        self.assertIs(wsgi.Middleware(app)(environ("/file", **{"wsgi.file_wrapper": FileWrapper}), Recorder()), wrapped)
+        env = environ("/file", **{"wsgi.file_wrapper": FileWrapper})
+        self.assertIs(wsgi.Middleware(app)(env, Recorder()), wrapped)
+        self.assertIs(env["wsgi.file_wrapper"], FileWrapper, "a class-style wrapper is left in the environ as it is")
+
+    def test_a_function_style_file_wrapper_result_is_returned_as_it_is(self) -> None:
+        # uWSGI's wsgi.file_wrapper is a function that returns the file itself, and it sends with sendfile only when
+        # the app returns that very object (Flask's send_file and Django's FileResponse return it)
+        calls: List[Tuple[Any, ...]] = []
+
+        def server_file_wrapper(filelike: Any, block_size: int = 8192) -> Any:
+            calls.append((filelike, block_size))
+            return filelike
+
+        class File:
+            def read(self, n: int = -1) -> bytes:
+                return b""
+
+            def close(self) -> None:
+                pass
+
+        the_file = File()
+        seen: Dict[str, Any] = {}
+
+        def app(env: Dict[str, Any], start_response: Any) -> Any:
+            seen["wrapper"] = env["wsgi.file_wrapper"]
+            start_response("200 OK", [("Content-Type", "application/octet-stream")])
+            if env["PATH_INFO"] == "/stream":
+                return iter([b"not the file"])
+            return env["wsgi.file_wrapper"](the_file, 4096)
+
+        env = environ("/download/7", **{"wsgi.file_wrapper": server_file_wrapper})
+        result = wsgi.Middleware(app)(env, Recorder())
+        self.assertIs(result, the_file, "the object the server's wrapper returned, unchanged")
+        self.assertEqual(calls, [(the_file, 4096)], "the server's own wrapper was called with the app's arguments")
+        self.assertIsNot(seen["wrapper"], server_file_wrapper, "the app was given the per-request stand-in")
+        self.assertIs(env["wsgi.file_wrapper"], server_file_wrapper, "the server's wrapper is back once the app returned")
+        self.flushed()
+        (span,) = self.stub.records("spans")
+        self.assertEqual(span["name"], "GET /download/:id")
+        self.assertEqual(span["attrs"]["status"], 200)
+        self.assertEqual([s["status"] for s in self.stub.records("sessions")], ["ok"])
+
+        # an app that does not return what the wrapper gave is read through as before
+        env = environ("/stream", **{"wsgi.file_wrapper": server_file_wrapper})
+        rec = Recorder()
+        result = wsgi.Middleware(app)(env, rec)
+        self.assertIsInstance(result, wsgi._Body)
+        self.assertEqual(b"".join(result), b"not the file")
+        result.close()
+
+        # a wrapper the app put in the environ itself stays there
+        def own_wrapper(filelike: Any, block_size: int = 8192) -> Any:
+            return filelike
+
+        def replacing(env: Dict[str, Any], start_response: Any) -> List[bytes]:
+            env["wsgi.file_wrapper"] = own_wrapper
+            start_response("200 OK", [])
+            return [b""]
+
+        env = environ("/own", **{"wsgi.file_wrapper": server_file_wrapper})
+        wsgi.Middleware(replacing)(env, Recorder())
+        self.assertIs(env["wsgi.file_wrapper"], own_wrapper)
 
     def test_start_response_gets_the_apps_own_arguments(self) -> None:
         import sys

@@ -175,6 +175,53 @@ class DuplicateBoundsTest(unittest.TestCase):
         checks.arrive(third)
         self.assertEqual(third.dup_gap, 1.0, "compared with the first, which is still in flight")
 
+    def test_a_call_that_re_enters_finds_the_dictionaries_whole(self) -> None:
+        # a signal handler or a finalizer may finish or start a request with the same key while its thread is inside
+        # arrive or leave (the lock is re-entrant): nothing raises, and every request is counted in and out once
+        watched: List[int] = []
+        clock = FakeClock()
+        client = types.SimpleNamespace(clock=clock, transport=types.SimpleNamespace(watch=watched.append), capture_check=lambda *a: True)
+        checks = Checks(client)
+        key = ("POST", "/orders", "", "10", "203.0.113.9", 0)
+        first, second = self.fake_request(clock, key), self.fake_request(clock, key)
+        checks.arrive(first)
+        checks.arrive(second)
+        second.dup_gap = None
+
+        class LeavesInPop(dict):
+            def pop(self, *args: Any) -> Any:
+                out = dict.pop(self, *args)
+                if args[0] == id(first):
+                    checks.leave(second)  # the same key, after the outer leave took its own request out
+                return out
+
+        checks._by_key[key] = LeavesInPop(checks._by_key[key])
+        checks.leave(first)
+        self.assertEqual((checks._by_key, checks._inflight), ({}, {}))
+        self.assertEqual(watched, [1, 1, -1, -1])
+
+        third, fourth = self.fake_request(clock, key), self.fake_request(clock, key)
+        checks.arrive(third)
+
+        class ArrivesInValues(dict):
+            def values(self) -> Any:
+                outer = self
+
+                class View:
+                    def __reversed__(self) -> Any:
+                        newest = reversed(dict.values(outer))
+                        outer[id(fourth)] = fourth  # an arrival between making the iterator and reading it
+                        return newest
+
+                return View()
+
+        checks._by_key[key] = ArrivesInValues(checks._by_key[key])
+        late = self.fake_request(clock, key)
+        checks.arrive(late)
+        self.assertIsNone(late.dup_gap, "a copy that changed while it was made is not looked at")
+        self.assertIn(id(late), checks._inflight)
+        self.assertIs(checks._by_key[key][id(late)], late)
+
     def test_a_length_that_is_not_a_number_is_not_compared(self) -> None:
         self.assertIsNone(duplicate_key("POST", "/o", "", "bob@example.com", None, None, "203.0.113.9", None, None, None))
         self.assertIsNone(duplicate_key("POST", "/o", "", "1" * 21, None, None, "203.0.113.9", None, None, None))

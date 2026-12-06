@@ -1,6 +1,7 @@
 // The platform's record model (src/platform/model.ts): what is kept of a record, whatever dialect sent it.
 import { describe, expect, it } from "vitest";
-import { addRecords, batchSize, cleanAttrs, cleanCheckIn, cleanError, cleanFrames, cleanLog, cleanMetric, cleanRoute, cleanSession, cleanSpan, cleanTarget, cleanTime, cleanVital, emptyBatch, hexId, INGEST_SCHEMA, LIMITS, PAST_MS, readIngest, sidDigest, sqlShape } from "../src/platform/model.js";
+import { addRecords, batchSize, cleanAttrs, cleanCheckIn, cleanError, cleanFrames, cleanLog, cleanMetric, cleanRoute, cleanSession, cleanSpan, cleanTarget, cleanTime, cleanVital, emptyBatch, hexId, INGEST_SCHEMA, LIMITS, PAST_MS, PRIVATE_KEY, readIngest, sidDigest, sqlShape } from "../src/platform/model.js";
+import { otlpToBatches } from "../src/platform/otlp.js";
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
 const TRACE = "0af7651916cd43dd8448eb211c80319c";
@@ -320,6 +321,75 @@ describe("platform model: what the reviews found", () => {
     expect(performance.now() - t0).toBeLessThan(2000);
     expect(b.logs).toHaveLength(500);
     expect(String(b.logs[0]!.attrs!.k0).length).toBeGreaterThan(190);
+  });
+});
+
+describe("platform model: log attributes and metric tags that name a person, a client or a secret (PRIVACY.md; rule 15)", () => {
+  /** Who is using the app, and what their browser sent: none of it is ever kept, from any SDK. */
+  const PRIVATE: Record<string, string> = {
+    "client.address": "203.0.113.7",
+    "enduser.id": "alice-1234",
+    "user.name": "Alice Smith",
+    "http.request.header.cookie": "sid=abcdef123456",
+    "http.request.header.authorization": "Basic YWxpY2U6aHVudGVyMg==",
+    "user_agent.original": "Mozilla/5.0 (Macintosh)",
+    // the one-word forms a Node app logs (pino-http's req.remoteAddress): a bare IP address in a value is not scrubbed
+    "req.remoteAddress": "198.51.100.4",
+    userId: "bob-5678",
+  };
+  const ORDINARY = { region: "eu", "payment.provider": "stripe" };
+  const SECRETS = /203\.0\.113\.7|198\.51\.100\.4|alice|Alice|bob-|sid=|Basic|Mozilla/;
+  const otlpAttrs = (o: Record<string, string>) => Object.entries(o).map(([key, v]) => ({ key, value: { stringValue: v } }));
+  const nanos = String(BigInt(NOW) * 1_000_000n);
+
+  it("PRIVATE_KEY matches each of them, and not the names apps use for what they measure", () => {
+    for (const k of Object.keys(PRIVATE)) expect(PRIVATE_KEY.test(k), k).toBe(true);
+    // the other examples docs/platform/PROTOCOL.md section 4 gives
+    for (const k of ["session.id", "host.name", "client_ip", "user_email", "auth.token", "db.password", "stripe.api_key"]) expect(PRIVATE_KEY.test(k), k).toBe(true);
+    // an address or a person in one word, as Node apps and proxies name them
+    for (const k of ["remoteAddress", "remote_address", "clientIp", "req.clientIp", "x-forwarded-for", "xForwardedFor", "userId", "req.userId", "userName", "username", "userEmail"]) expect(PRIVATE_KEY.test(k), k).toBe(true);
+    for (const k of ["region", "payment.provider", "order.id", "attempt", "retry", "duration.ms", "env", "button", "code", "db", "job", "route", "method", "status", "host", "url", "zip", "shipping", "forwarding", "userCount", "remote", "address.country"]) expect(PRIVATE_KEY.test(k), k).toBe(false);
+    // bounded: the longest name it is tried on (100 characters), made of the separators every alternative reads
+    const t0 = performance.now();
+    for (let i = 0; i < 2000; i++) PRIVATE_KEY.test("._-i".repeat(25));
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it("from genclass-ingest/1 (the runtime, @genclass/node, the Python package): dropped from log attributes and metric tags", () => {
+    const b = readIngest(
+      {
+        schema: INGEST_SCHEMA,
+        source: "node",
+        logs: [{ body: "login", attrs: { ...PRIVATE, ...ORDINARY } }],
+        metrics: [{ name: "logins", value: 1, tags: { ...PRIVATE, ...ORDINARY } }],
+      },
+      NOW,
+    )!;
+    expect(b.logs[0]!.attrs).toEqual(ORDINARY);
+    expect(b.metrics[0]!.tags).toEqual(ORDINARY);
+    expect(JSON.stringify(b)).not.toMatch(SECRETS);
+    // the cleaners themselves, whatever the dialect handed them
+    expect(cleanLog({ body: "x", attrs: PRIVATE }, NOW)!.attrs).toBeUndefined();
+    expect(cleanMetric({ name: "x", value: 1, tags: PRIVATE }, NOW)!.tags).toBeUndefined();
+  });
+
+  it("from an OpenTelemetry exporter (otlp.ts): dropped from log attributes and metric data points' attributes", () => {
+    const logs = otlpToBatches(
+      "logs",
+      { resourceLogs: [{ resource: { attributes: otlpAttrs({ "service.name": "api" }) }, scopeLogs: [{ logRecords: [{ timeUnixNano: nanos, severityNumber: 9, body: { stringValue: "request handled" }, attributes: otlpAttrs({ ...PRIVATE, ...ORDINARY }) }] }] }] },
+      NOW,
+    );
+    expect(logs[0]!.logs).toHaveLength(1);
+    expect(logs[0]!.logs[0]!.attrs).toEqual(ORDINARY);
+    expect(JSON.stringify(logs)).not.toMatch(SECRETS);
+    const metrics = otlpToBatches(
+      "metrics",
+      { resourceMetrics: [{ resource: { attributes: [] }, scopeMetrics: [{ metrics: [{ name: "logins", sum: { aggregationTemporality: 1, dataPoints: [{ asInt: "1", timeUnixNano: nanos, attributes: otlpAttrs({ ...PRIVATE, ...ORDINARY }) }] } }] }] }] },
+      NOW,
+    );
+    expect(metrics[0]!.metrics).toHaveLength(1);
+    expect(metrics[0]!.metrics[0]!.tags).toEqual(ORDINARY);
+    expect(JSON.stringify(metrics)).not.toMatch(SECRETS);
   });
 });
 

@@ -17,6 +17,14 @@ CommonJS builds.
   through `uncaughtExceptionMonitor`: the report is sent by a worker thread while the main thread waits for at most
   `crashFlushMs` (1500 ms), else written to a spool file under `os.tmpdir()` that the next start sends. The process
   ends with the same exit code and stderr as without the SDK.
+- **Errors the app's own handler takes** (`process.on("uncaughtException")`, `process.on("unhandledRejection")`) are
+  reported with `handled: false` and sent on the event loop's next turn, not in the same emit. A handler that calls
+  `process.exit()` at once, as Node's documentation suggests, now finds the error still held, and it is sent the way a
+  crash report is. Before, its send started at once and took it out of the queue, the exit cut that send off, and the
+  report was neither sent nor written to the spool. While the app has its own `unhandledRejection` listener (Node
+  then tells `uncaughtExceptionMonitor` nothing), the SDK listens there too, ahead of it; it never listens there alone,
+  so whether a rejection ends the process stays Node's decision. A rejection that listener throws again is a crash,
+  reported once at level `fatal`.
 - **Tracing** from Node's diagnostics channels, with no module patched: server spans for inbound requests (Express
   route templates, `setRoute` for anything else, an incoming `traceparent` continued), client spans for `fetch` and
   `http.request` with a `traceparent` header for hosts `propagateTo` allows (private names by default),

@@ -65,7 +65,7 @@
 // the server's name; the installed modules; a breadcrumb's message and data (but a click's or an input's selector, a
 // request's method, address and status, a navigation's target and a console line's level); and of log and metric
 // attributes Sentry's own (`sentry.*`) and those that name the user, the client, a header, a cookie, an address, the
-// machine or a secret (PRIVATE_KEY).
+// machine or a secret (model.ts PRIVATE_KEY, which model.ts's cleaner applies to every dialect too).
 //
 // Bounded work, whatever the envelope holds: one pass over the body to frame it; each payload parsed at most once and
 // only up to SENTRY_MAX_EVENT bytes (the body itself is at most SENTRY_MAX_DECODED); of each record kind at most twice
@@ -77,7 +77,7 @@
 // Pure: no clock but `now`, no storage (so no retention sweep: nothing is kept here), no network. It never throws.
 
 import { SENTRY_MAX_EVENT, SENTRY_MAX_HEADER, SENTRY_MAX_ITEMS } from "../sentry.js";
-import { ADDRESS_ATTRS, addRecords, cleanLevel, cleanRoute, CRUMBS_MAX, emptyBatch, FRAMES_MAX, LIMITS, obj, OTEL_ATTRS, type PBatch } from "./model.js";
+import { ADDRESS_ATTRS, addRecords, cleanLevel, cleanRoute, CRUMBS_MAX, emptyBatch, FRAMES_MAX, LIMITS, obj, OTEL_ATTRS, PRIVATE_KEY, type PBatch } from "./model.js";
 
 type Obj = Record<string, unknown>;
 type Kind = keyof typeof LIMITS;
@@ -220,15 +220,7 @@ function attrsOf(v: unknown): Obj {
   return out;
 }
 
-/**
- * Attribute names of a log line or a metric that are never kept: Sentry's own, a user's identity, the client, headers,
- * cookies and bodies, an address (a peer's or a socket's too, as OpenTelemetry names them), the machine, and settings
- * whose name says they are secret.
- */
-const PRIVATE_KEY =
-  /^(?:sentry|user|user_agent|enduser|client|session|host|os|browser|device|process|thread|cookie)[._]|^(?:server\.address|url\.full|url\.query|network\.(?:peer|local)\.|net\.(?:peer|host|sock)\.|http\.(?:request|response)\.(?:header|cookies?|body))|(?:^|[._-])(?:ip|ip_?addr(?:ess)?|remote_?addr|email|e_?mail|phone|cookies?|password|passwd|pwd|secret|token|api_?key|access_?key|private_?key|authorization|auth|credentials?|signature|session_?id)(?:$|[._-])/i;
-
-/** The attributes of a log line or a metric that an app set, without the PRIVATE_KEY ones. */
+/** The attributes of a log line or a metric that an app set, without the PRIVATE_KEY ones (model.ts's cleaner drops them too). */
 function appAttrs(a: Obj): Obj {
   const out: Obj = {};
   for (const k in a) if (k.length <= 100 && !PRIVATE_KEY.test(k)) out[k] = a[k];

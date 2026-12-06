@@ -81,12 +81,13 @@ them; a database span is named by its statement without its literals.
 ### 2.3 `logs`
 
 `ts`, `level` (as errors, plus `trace`), `body` (at most 1,000 characters, scrubbed), `attrs` (at most 16 short
-values), `traceId`, `spanId`.
+values; a name that says it holds a person's identity, the client, a header, a cookie, an address, the machine or a
+secret is dropped on a best effort, section 4), `traceId`, `spanId`.
 
 ### 2.4 `metrics`
 
 `name` (letters, digits, `_ . : / -`), `type` (`counter`, `gauge`, `distribution`), `value`, `unit`, `tags` (at most 8
-short values), `ts`.
+short values; the same names are dropped as from a log line's `attrs`), `ts`.
 
 ### 2.5 `checkins`
 
@@ -144,10 +145,17 @@ The collector cuts every record down before it stores anything, whatever the SDK
   A database statement loses its literals.
 - Never kept: local variables, source lines, request and response bodies, headers, cookies, IP addresses, a user's
   identity, and span attributes outside the list in 2.2.
+- A log line's `attrs` and a metric's `tags` lose, on a best effort, the names that say they hold a person's identity,
+  the client, a header, a cookie, a body, an address, the machine or a secret, from every SDK and format
+  (`src/platform/model.ts` `PRIVATE_KEY`, a pattern on the name): for example `client.address`, `enduser.id`,
+  `user.name`, `userId`, `user_agent.original`, `session.id`, `host.name`, `remoteAddress`, `x-forwarded-for`,
+  `http.request.header.cookie`, `http.request.header.authorization` and any name with a part such as `ip`, `email`,
+  `token`, `password` or `api_key`. A name that does not say what it holds is kept, and its value is scrubbed as text.
 
 SDKs follow the same rules before sending where they can, so less leaves the app in the first place.
 
-How long it is kept, on every plan (`src/platform/lifecycle.ts` `KEEP_DAYS`, swept daily):
+How long it is kept, on every plan (`src/platform/lifecycle.ts` `KEEP_DAYS`, swept daily; traces, log lines, metric
+points and source maps every hour too):
 
 | kind | kept |
 |---|---|

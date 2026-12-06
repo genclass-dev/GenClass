@@ -11,7 +11,7 @@ import { REPORT_CRON } from "./report.js";
 import { reportRetention, reportSweep } from "./report-sweep.js";
 import { watchRetention } from "./watch.js";
 import { storySweep } from "./watch-heat.js";
-import { MONITOR_CRON, platformMinute, platformRetention } from "./platform/lifecycle.js";
+import { MONITOR_CRON, platformMinute, platformRetention, platformSweeps } from "./platform/lifecycle.js";
 import { dailyAlerts, monitorAlerts } from "./platform/alerts.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
 export { WatchRoom } from "./watch.js";
@@ -36,7 +36,9 @@ export default {
    * Every minute (MONITOR_CRON): jobs whose check-in is late, runs that never ended and uptime checks that are due
    * (src/platform/monitors.ts), and the alerts for what changed (src/platform/alerts.ts monitorAlerts).
    *
-   * At 7 minutes past every hour (REPORT_CRON): GenClass reports that are due and P0 alerts (src/report-sweep.ts).
+   * At 7 minutes past every hour (REPORT_CRON): GenClass reports that are due and P0 alerts (src/report-sweep.ts), and
+   * the platform's sweeps of traces, log lines, metric points and source maps past their retention, which delete at
+   * most a fixed number of rows per call (src/platform/lifecycle.ts platformSweeps; the daily run has them too).
    *
    * Every 20 minutes (SWEEP_CRON): the GitHub App's owed reviews (src/github/handlers.ts githubSweep), which is what
    * finishes a check that an unfinished job left in progress, and the stories of recordings that ended or went quiet
@@ -48,7 +50,7 @@ export default {
    * App no longer needs (handled delivery ids, closed pull requests' rows), and the platform's records past their
    * retention (src/platform/lifecycle.ts). Then the GitHub App's owed reviews, as above, and the alerts for page speed
    * and request times that got worse with a release, and their quiet periods' retention (src/platform/alerts.ts
-   * dailyAlerts).
+   * dailyAlerts). Every one of them runs to its end; the run fails afterwards when one failed.
    */
   async scheduled(event: { cron?: string } | null | undefined, env: Env, ctx: Ctx): Promise<void> {
     const db = env.DB;
@@ -66,12 +68,39 @@ export default {
       return;
     }
     if (event?.cron === REPORT_CRON) {
+      const now = new Date();
       // GenClass reports and P0 alerts by email (src/report-sweep.ts); nothing without the EMAIL binding
-      ctx.waitUntil(reportSweep(env, new Date()).catch(() => undefined));
+      ctx.waitUntil(reportSweep(env, now).catch(() => undefined));
+      // the platform's sweeps with a cap per call across every app, every hour as well as daily, so that what they
+      // delete keeps up with what apps may write (src/platform/lifecycle.ts)
+      ctx.waitUntil(platformSweeps(db, env.BUCKET, now).catch(() => undefined));
       return;
     }
     const now = new Date();
-    // each sweep on its own: the GitHub App's tables may not exist yet on a database whose migration 0013 is not applied
-    ctx.waitUntil(Promise.all([planRetention(db, now, env.BUCKET, stripeMode(env)), authRetention(db, now).catch(() => undefined), githubRetention(db, now).catch(() => undefined), suggestRetention(db, now).catch(() => undefined), reportRetention(db, now).catch(() => undefined), watchRetention(db, env.BUCKET, now).catch(() => undefined), platformRetention(db, env.BUCKET, now), githubSweep(env).catch(() => undefined), dailyAlerts(env, now).catch(() => undefined)]));
+    // each sweep on its own: the GitHub App's tables may not exist yet on a database whose migration 0013 is not
+    // applied, and one that fails (planRetention rethrows) ends none of the others early
+    ctx.waitUntil(
+      allSettled([
+        planRetention(db, now, env.BUCKET, stripeMode(env)),
+        authRetention(db, now).catch(() => undefined),
+        githubRetention(db, now).catch(() => undefined),
+        suggestRetention(db, now).catch(() => undefined),
+        reportRetention(db, now).catch(() => undefined),
+        watchRetention(db, env.BUCKET, now).catch(() => undefined),
+        platformRetention(db, env.BUCKET, now),
+        githubSweep(env).catch(() => undefined),
+        dailyAlerts(env, now).catch(() => undefined),
+      ]),
+    );
   },
 };
+
+/**
+ * Waits for every task to end, then rejects with the first failure, if any: the run still counts as failed, and a
+ * failure cannot settle the promise given to waitUntil while other work runs (the runtime may then cancel it).
+ */
+async function allSettled(tasks: Promise<unknown>[]): Promise<void> {
+  const out = await Promise.allSettled(tasks);
+  const failed = out.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) throw failed.reason;
+}

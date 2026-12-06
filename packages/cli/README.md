@@ -227,6 +227,10 @@ npx genclass releases          # each release's sessions and crash-free rate
 npx genclass sourcemaps        # uploaded source maps (upload <dir>, delete <id>)
 ```
 
+- A number is a row of the list `issues` shows: after `issues --resolved`, `--ignored` or `--all`, give `issue`,
+  `resolve`, `ignore` and `reopen` the same flag (`npx genclass reopen 1 --resolved`), and the screen says so. Without
+  a flag a number counts in the open list (`reopen`'s in `--all`, every status). `issue <n> --all` also shows every
+  frame and step.
 - `issue` hands the error to your coding agent with a prompt (Enter starts it, `c` copies, `p` prints; `--print`,
   `--copy`, `--agent <name>`), only on a plan with fix prompts; on other plans it shows the issue and says which plan
   has the prompt. The app's text in the prompt (messages, file names, source lines) is marked as data. GenClass
@@ -259,6 +263,9 @@ sign-in:
 GENCLASS_SECRET_KEY=... npx genclass sourcemaps upload dist --release "$RELEASE"
 ```
 
+The key decides the app, so `--app` with it is refused (exit code 2; `--json` gives `"code": "key_decides_app"`):
+drop `--app`, or unset `GENCLASS_SECRET_KEY` to upload with your sign-in.
+
 The command has no deploy step of its own. To mark a deploy from CI, post to genclass.dev with the same key:
 
 ```bash
@@ -284,7 +291,10 @@ whole), then prints three steps:
    GenClass's server address, not your users': an IP address or country it reads from the request is not theirs.
 2. **Point the SDK at GenClass.** The DSN line for each variable. At a terminal, once you say step 1 is done, it
    offers to add those lines to the `.env` files that set the DSN, as a marked block at the end of each. It never
-   edits code: a DSN written in code is named, with the value to put there.
+   edits code: a DSN written in code (`dsn: "https://..."`, or Python's `sentry_sdk.init("https://...")`) is named,
+   with the value to put there. A variable is named only when the DSN is that variable's value, perhaps with an
+   empty fallback (`process.env.SENTRY_DSN || ""`); a DSN chosen by a condition (`NODE_ENV === "production" ? ... :
+   undefined`) or with a DSN as its fallback is shown as the code has it, its key masked, for you to change.
 3. **Deploy**, and set the same values where your host or CI sets them.
 
 `npx genclass remove`, run in the same folder, takes the block out again and gives each `.env` file back byte for
@@ -411,8 +421,8 @@ first step and the agent prompt, with the model's own ideas and website designs.
 | `npx genclass live` | who is on your site right now (Live Watch) |
 | `npx genclass heatmap [/page]` | where visitors click, every page's FCP and LCP, what to fix (`--device phone`, `--print`, `--copy`, `--agent <name>`) |
 | `npx genclass issues` | the errors your app reported, grouped, the most affected first (`--all`, `--resolved`, `--ignored`) |
-| `npx genclass issue [number or id]` | one error: its stack, what happened before it, its trace; the fix prompt on a plan with prompts (`--print`, `--copy`, `--agent <name>`) |
-| `npx genclass resolve <id>`, `ignore <id>`, `reopen <id>` | an issue's status (`resolve --release <name>`: the release with the fix) |
+| `npx genclass issue [number or id]` | one error: its stack, what happened before it, its trace; the fix prompt on a plan with prompts (`--print`, `--copy`, `--agent <name>`; a number from `issues --resolved`, `--ignored` or `--all` takes the same flag) |
+| `npx genclass resolve <id>`, `ignore <id>`, `reopen <id>` | an issue's status (`resolve --release <name>`: the release with the fix; a number from `issues --resolved`, `--ignored` or `--all` takes the same flag) |
 | `npx genclass traces`, `trace <id>` | requests and jobs, step by step (`--slow`, `--errors`); one as a waterfall |
 | `npx genclass speed` | Web Vitals per page, the slowest routes, what got slower with a release (`--range`, `--device phone`) |
 | `npx genclass logs [words]` | log lines, newest first (`--level warn`) |

@@ -12,7 +12,14 @@
 // - Timers are unref'd, so the SDK never keeps a process alive; nothing blocks the event loop except the bounded wait
 //   for a crash report (`crashFlushMs`) or, at an explicit process.exit with errors or check-ins still held.
 // - Crash behaviour is Node's own: the SDK listens on `uncaughtExceptionMonitor`, which changes nothing about how
-//   the process ends, and writes nothing to stdout or stderr unless `debug` is on.
+//   the process ends, and writes nothing to stdout or stderr unless `debug` is on. It listens on `unhandledRejection`
+//   only while the app has a listener there too (put first, so it runs before an app listener that exits): a
+//   listener of its own alone would stop Node from ending the process on a rejection. A listener of another copy of
+//   this package never counts as the app's. A rejection the app's listener throws again is a crash, reported once,
+//   at level `fatal`.
+// - An error the app's own handler takes (`uncaughtException`, `unhandledRejection`) is sent on a later turn of the
+//   event loop, never in the same emit: a handler that ends the process at once (process.exit) finds it still held,
+//   and the `exit` listener sends it as it sends a crash report.
 
 import * as dc from "node:diagnostics_channel";
 import { gzipSync } from "node:zlib";
@@ -117,6 +124,14 @@ const METRIC_NAME = /^[A-Za-z_][A-Za-z0-9_.:/-]{0,99}$/;
 const METRIC_UNIT = /^[A-Za-z%/_.{}0-9-]{1,24}$/;
 const ATTR_KEY = /^[A-Za-z_][A-Za-z0-9_.-]{0,39}$/;
 const CHECKIN_ID = /^[0-9a-f-]{8,36}$/i;
+/**
+ * Marks the SDK's own `unhandledRejection` listener in every copy and version of this package, so that no copy counts
+ * another's as the app's: two copies would otherwise keep each other on the process after the app's listener is gone,
+ * and Node would stop ending the process on a rejection.
+ */
+const REJECTION_MARK = Symbol.for("@genclass/node:unhandledRejection");
+
+const isSdkRejectionListener = (fn: unknown): boolean => typeof fn === "function" && (fn as { [REJECTION_MARK]?: unknown })[REJECTION_MARK] === true;
 
 /** A console argument as text without calling the app's inspect hooks: objects become a short tag. */
 function argText(v: unknown): string {
@@ -164,6 +179,10 @@ export class Client {
   private consoleSaved: [("warn" | "error"), (...a: unknown[]) => void, (...a: unknown[]) => void][] = [];
   private inConsole = false;
   private crashed = false;
+  /** The SDK's `unhandledRejection` listener, on the process only while the app has one there (syncRejections). */
+  private readonly rejection = Object.assign((reason: unknown): void => this.onRejection(reason), { [REJECTION_MARK]: true });
+  /** The rejection that listener took last and its record, until the next turn of the event loop (onMonitor). */
+  private rejected: { reason: unknown; rec: ErrorRecord } | null = null;
   /** Until this time the SDK starts no request of its own (the process was about to end; see onBeforeExit). */
   private quietUntil = 0;
 
@@ -241,6 +260,10 @@ export class Client {
     on("uncaughtExceptionMonitor", (err: never, origin: never) => this.onMonitor(err, origin));
     on("beforeExit", () => this.onBeforeExit());
     on("exit", () => this.onExit());
+    // the app's own unhandledRejection listeners come and go: the SDK's is on the process exactly while one of theirs is
+    on("newListener", (event: never, fn: never) => this.onListeners(event, fn, 1));
+    on("removeListener", (event: never, fn: never) => this.onListeners(event, fn, 0));
+    this.syncRejections(0);
 
     const every = (ms: number, fn: () => void): void => {
       const t = setInterval(() => {
@@ -282,10 +305,12 @@ export class Client {
       this.subs = [];
       for (const [event, fn] of this.procs) process.removeListener(event as "exit", fn as () => void);
       this.procs = [];
+      process.removeListener("unhandledRejection", this.rejection);
       for (const t of this.timers) clearInterval(t);
       this.timers = [];
       if (this.soon) clearTimeout(this.soon);
       this.soon = null;
+      this.rejected = null;
       this.loop?.disable();
       this.loop = null;
       this.unpatchConsole();
@@ -334,10 +359,23 @@ export class Client {
   }
 
   private flushIfFull(): void {
-    if (this.soon || !this.queue.full()) return;
+    if (this.queue.full()) this.flushSoon();
+  }
+
+  /**
+   * Starts a send on a later turn of the event loop (an unref'd timer), after what runs now has finished: an app
+   * handler that ends the process in the same emit finds the record still held, and onExit sends it.
+   */
+  private flushSoon(): void {
+    if (this.soon) return;
     this.soon = setTimeout(() => {
       this.soon = null;
-      if (this.mayStart()) void this.sender?.flush();
+      this.rejected = null;
+      try {
+        if (this.active && this.mayStart()) void this.sender?.flush();
+      } catch {
+        /* the next regular send takes it */
+      }
     }, 0);
     this.soon.unref();
   }
@@ -621,23 +659,31 @@ export class Client {
 
   /** Reports an error. See `captureException` in index.ts. */
   captureException(err: unknown, opts: CaptureOptions = {}): void {
+    this.capture(err, opts);
+  }
+
+  /** captureException's work: the record it put in the queue, or null when it put none. Never throws. */
+  private capture(err: unknown, opts: CaptureOptions): ErrorRecord | null {
     try {
-      if (!this.accepting()) return;
+      if (!this.accepting()) return null;
       if (isObject(err)) {
-        if (this.captured.has(err)) return;
+        if (this.captured.has(err)) return null;
         this.captured.add(err);
       }
       const c = activeCtx();
       const o = isObject(opts) ? opts : {};
       const rec = this.errorRecord(err, o, c);
-      if (this.queue.add("errors", rec)) this.flushIfFull();
+      const held = this.queue.add("errors", rec);
+      if (held) this.flushIfFull();
       if (rec.level === "error" || rec.level === "fatal") {
         if (c?.req) c.req.errored = true;
         if (c?.trace) this.tracer!.force(c.trace);
       }
       this.seen(c?.req);
+      return held ? rec : null;
     } catch {
       /* a report that cannot be made is dropped */
+      return null;
     }
   }
 
@@ -667,18 +713,70 @@ export class Client {
       if (!this.active) return;
       const fatal = process.listenerCount("uncaughtException") === 0 && !process.hasUncaughtExceptionCaptureCallback();
       if (!fatal) {
+        // the app's handler runs next and may call process.exit at once: the record stays held until a later turn,
+        // so onExit still finds it (a send started now would have taken it out of the queue)
         this.captureException(err, { handled: false });
-        if (this.mayStart()) void this.sender?.flush();
+        this.flushSoon();
         return;
       }
       this.crashed = true;
       const c = activeCtx();
-      const rec = isObject(err) && this.captured.has(err) ? null : this.errorRecord(err, { handled: false, level: "fatal" }, c);
+      // a rejection the SDK's unhandledRejection listener took that the app's own listener threw again (a common way
+      // to make rejections crash): its record, still held, is the crash's, as it was before the SDK listened there
+      const r = this.rejected;
+      this.rejected = null;
+      const i = r && Object.is(r.reason, err) ? this.queue.errors.indexOf(r.rec) : -1;
+      let rec: ErrorRecord | null = null;
+      if (r && i >= 0) {
+        this.queue.errors.splice(i, 1);
+        rec = { ...r.rec, level: "fatal" };
+      } else if (!(isObject(err) && this.captured.has(err))) rec = this.errorRecord(err, { handled: false, level: "fatal" }, c);
       const json = this.sender!.last(rec, true);
       if (json) this.sendNow(json);
       this.debug(`crash (${str(origin)}): the report was handed over`);
     } catch {
       /* the process ends as it would without the SDK */
+    }
+  }
+
+  /**
+   * A rejection the app's own `unhandledRejection` listener takes (Node then neither ends the process nor emits
+   * `uncaughtExceptionMonitor`): reported like an uncaught exception the app handles, and sent on a later turn.
+   */
+  private onRejection(reason: unknown): void {
+    try {
+      if (!this.active) return;
+      const rec = this.capture(reason, { handled: false });
+      // kept until the next turn, in case the app's listener, which runs next, throws it again (onMonitor)
+      this.rejected = rec ? { reason, rec } : null;
+      this.flushSoon();
+    } catch {
+      /* dropped */
+    }
+  }
+
+  /** A listener was added (`coming` 1, before the add) or removed (0, after it): keeps syncRejections true. */
+  private onListeners(event: unknown, fn: unknown, coming: number): void {
+    if (event === "unhandledRejection" && !isSdkRejectionListener(fn)) this.syncRejections(coming);
+  }
+
+  /**
+   * Puts the SDK's `unhandledRejection` listener on the process, first, while the app has a listener there, and takes
+   * it off when the app has none or the client is closed. Whether a rejection ends the process stays Node's decision:
+   * the SDK's listener is never the only one, and the listener of another copy of this package (another version,
+   * with a client of its own) never counts as the app's. `coming`: an app listener about to be added. Never throws:
+   * it runs inside the app's own `process.on` and `process.off`.
+   */
+  private syncRejections(coming: number): void {
+    try {
+      const all = process.listeners("unhandledRejection");
+      const mine = all.includes(this.rejection);
+      const theirs = all.filter((fn) => !isSdkRejectionListener(fn)).length + coming;
+      if (this.active && theirs > 0) {
+        if (!mine) process.prependListener("unhandledRejection", this.rejection);
+      } else if (mine) process.removeListener("unhandledRejection", this.rejection);
+    } catch {
+      /* left as it is */
     }
   }
 

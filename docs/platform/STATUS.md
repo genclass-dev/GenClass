@@ -64,21 +64,38 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 | `genclass` for Python: the same records; WSGI, ASGI, Django, DB-API, `logging`; standard library only; default endpoint `https://genclass.dev/api` | `sdks/python/`, workflow `sdk-python.yml` | `sdks/python/tests/` (its own tests only; no end-to-end run against a Sentry or OpenTelemetry Python SDK) |
 | Side-by-side checks with the published Sentry SDKs | `bench/sentry/e2e.mjs`, `e2e-browser.mjs`, `browser-size.mjs`, `server-overhead.mjs` | tables in `bench/sentry/README.md` |
 
-Last full runs (2026-12-06, before the commit that closes the last review items): worker 81 files, 1,925 tests;
-`@genclass/node` 125; Python 141; `genclass` CLI 303; `@genclass/mcp` 370; worker, node, MCP and runtime type checks
-clean; the runtime builds; the collector bundles (`wrangler deploy --dry-run`).
+Last full runs (2026-12-06, on the commit that closes the final review): worker 82 files, 1,933 tests; `@genclass/node`
+133; Python 146 (3.14 and 3.9); `genclass` CLI 308; `@genclass/mcp` 370; runtime 1,417 (16 skipped); worker, node, MCP
+and runtime type checks clean; the runtime builds.
 
-## In progress
+## Site and review
 
-- genclass-site, branch `feat/platform-parity` (uncommitted until checked): the Sentry comparison, the PostHog and
-  LogRocket comparisons, the compare hub, a new docs page `docs/monitoring`, the privacy page's new section, and the
-  claims ledger (`growth/claims-ledger.md` sections 1n to 1p). Five other pages still say GenClass is not an error
-  tracker (`about`, `integrations`, `guides/mcp-servers-for-frontend-debugging`, `compare/microsoft-clarity`,
-  `compare/datadog-rum`); they are being changed to say what the platform does.
+- genclass-site, branch `feat/platform-parity` (committed, not pushed): the Sentry, PostHog, LogRocket, Datadog RUM,
+  Microsoft Clarity and Replay.io comparisons, the compare hub, `about`, `integrations` (a section for servers), the
+  MCP guide, a new docs page `docs/monitoring`, the privacy page's new section and the claims ledger
+  (`growth/claims-ledger.md`). Every comparison follows the owner's rule of 2026-12-06: GenClass's strengths first,
+  described at the same level as the other product's, nothing claimed that the repository does not back.
 - A review of the whole branch against `main` (correctness, privacy rules 8 and 13 to 15, the SDKs' safety inside the
-  host app, docs against code).
+  host app, docs against code) found 22 items; 17 held up. Each is fixed with a test, and each fix was reviewed again
+  by someone who did not write it:
+  - a job's or uptime check's recovery is still sent, once, after its failure's alert row was swept (30 days);
+  - traces, log lines, metric points and source maps are swept every hour as well as daily (25 runs a day, also in
+    `wrangler.selfhost.toml`), and one failing daily task no longer stops the others;
+  - the private-name filter (identity, client address, headers, cookies, secrets) covers log attributes and metric
+    tags from every source, not only Sentry's;
+  - `@genclass/node`: an app whose own `uncaughtException` handler calls `process.exit` still gets its crash sent;
+    a rejection the app's own listener takes is reported, and one it throws again is a crash;
+  - Python: re-entrant locks, so a signal handler that logs cannot deadlock (checked with signal storms on Python 3.9
+    to 3.14); `__wrapped__` on the DB-API proxies; a function-style `wsgi.file_wrapper` result is returned unchanged;
+  - CLI: `migrate sentry` names only a variable that holds the DSN and reads Python's positional DSN; issue numbers
+    follow the list's flag (`reopen 1 --resolved`); `sourcemaps upload --app` with `GENCLASS_SECRET_KEY` set exits 2
+    (`key_decides_app`) instead of uploading to the key's app;
+  - runtime monitor: a string the app throws, rejects with or reports is sent as `Non-Error value (string)`; only the
+    browser's own message (a cross-origin `Script error.`) is sent as is;
+  - docs: PRIVACY.md's trace attributes match `SPAN_ATTRS`; the SDKs' READMEs and CHANGELOGs say which options come
+    from the environment (key, endpoint, service, release, environment).
 
-## Not built, and said so wherever GenClass is compared
+## Not built yet (comparisons leave these out rather than say "no")
 
 - SDKs of GenClass's own for React Native, iOS, Android, Go, Java and .NET. Those apps can send through their Sentry
   SDK or an OpenTelemetry exporter today, and the collector maps both, but only the Sentry Node and browser SDKs and
@@ -141,6 +158,21 @@ clean; the runtime builds; the collector bundles (`wrangler deploy --dry-run`).
 - The dashboard's platform views add about 23 KB gzipped inline to every dashboard page; they can be split and loaded
   later like Live Watch's chunks.
 - Inbox is the second view of the rail; Project overview stays first so existing users land where they did.
+- Sweeps: 25 runs a day delete up to 12.5 million log lines and 5 million traces and metric points. About 62 apps
+  writing `LOG_QUOTA` every day, or 69 at `TRACE_BUDGET` all day, would outrun that. Following ingest instead means a
+  time budget in place of the fixed `SWEEP_ROUNDS`.
+- The private-name filter errs toward privacy: it also drops ordinary names such as `user_count`, `os.version`,
+  `device.type`, `token_count` and `auth.method` from log attributes and metric tags, from every source. Narrowing it
+  changes the Sentry path too.
+- A recovery whose failure was never sent anywhere (no destination at the time) now goes to destinations added since,
+  which never heard of the failure. Telling the two apart needs alert rows kept longer (rule 15).
+- `@genclass/node`: an app that exits on a later turn (`setTimeout(() => process.exit(1), 0)`, an async logger's
+  flush) can lose the batch being sent; the README says `await flush()` first. Under
+  `--unhandled-rejections=strict` a rejection with a non-Error value can be reported twice. Rejections the app's own
+  listener takes are now reported, each sent promptly with at most one request in flight.
+- Python: the module-level locks (`_http`, `_hosts`, `_trace`'s scopes) are not made again after `fork`, as before
+  this branch. `conn.__wrapped__` on a traced connection now returns the real connection one level down; an app that
+  read `__wrapped__` through another library's proxy before gets that proxy.
 - Rule 15, rule 13's widening, the Sentry copy and PRIVACY.md's new section "Errors, traces, logs and monitoring" (it
   replaces "Errors from apps with no web page" and widens what is kept of a Sentry SDK's data).
 

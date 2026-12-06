@@ -1,7 +1,9 @@
-# Shared pieces of the SDK: the clock, the id source, and the cuts made to a record's values before it is queued.
+# Shared pieces of the SDK: the clock, the id source, the re-entry check of a lock, and the cuts made to a record's
+# values before it is queued.
 #
 # Invariants:
-# - Every function here is pure apart from Clock and Ids, takes any input, and never raises.
+# - Every function here is pure apart from Clock, Ids and the check `reentry_check` returns, takes any input, and never
+#   raises.
 # - The cuts mirror what the collector keeps (docs/platform/PROTOCOL.md section 4), so less leaves the app: a route is
 #   a path with no host, query or fragment and with `:id` for a part that names one thing; a database statement has
 #   no literals; text and lists have a length limit. The collector cleans every record again.
@@ -15,7 +17,7 @@ import re
 import sys
 import time
 import uuid
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 TEXT_MAX = 2000
 MESSAGE_MAX = 300
@@ -74,6 +76,21 @@ class Ids:
     def span_id(self) -> str:
         value = os.urandom(8).hex()
         return value if value != "0" * 16 else "0" * 15 + "1"
+
+
+def _never() -> bool:
+    return False
+
+
+def reentry_check(lock: Any) -> Callable[[], bool]:
+    """
+    For a threading.RLock: a function that says whether this thread holds it already. Called before the lock is taken,
+    True means the call re-entered a change in progress on this thread: a signal handler (Python runs them in the main
+    thread between two steps of whatever it was doing) or a finalizer that runs in the middle of it. Without the lock's
+    own check (another Python) the answer is always False, and the re-entered call takes the re-entrant lock as usual.
+    """
+    check = getattr(lock, "_is_owned", None)
+    return check if callable(check) else _never
 
 
 def debug(enabled: bool, message: str) -> None:

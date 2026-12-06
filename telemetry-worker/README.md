@@ -1676,9 +1676,17 @@ dashboard's views of it all: `ui.ts`. Alerts: `alerts.ts`.
 - Every minute (`* * * * *`, `lifecycle.ts` `MONITOR_CRON`): `platformMinute` checks jobs whose check-in is late,
   runs that never ended and uptime checks that are due (`monitors.ts` `sweepMonitors`), then `alerts.ts`
   `monitorAlerts` sends what changed.
+- Every hour (`7 * * * *`, with `reportSweep`): `platformSweeps` deletes traces, log lines, metric points and unused
+  source maps past their retention. Each of these sweeps deletes at most a fixed number of rows per call across every
+  app (`SWEEP_ROUNDS` calls per run), so one daily run could fall behind what apps may write; 25 runs a day can delete
+  12.5 million log lines and 5 million traces and metric point rows. `wrangler.selfhost.toml` has this trigger too; a
+  collector whose `crons` list drops it runs them daily only, at most 500,000 log lines and 200,000 traces and metric
+  point rows a day.
 - Daily (`17 3 * * *`, with the rest of the daily work): `platformRetention` deletes each store's rows past their
-  retention (`lifecycle.ts` `KEEP_DAYS`), and `alerts.ts` `dailyAlerts` sends the page-speed and request-time
-  regressions, then deletes `platform_alerts` rows past their quiet periods.
+  retention (`lifecycle.ts` `KEEP_DAYS`), `platformSweeps` included, and `alerts.ts` `dailyAlerts` sends the
+  page-speed and request-time regressions, then deletes `platform_alerts` rows past their quiet periods (a job's or an
+  uptime check's 30 days after its last change; its recovery is still told once when it comes later). Every task of
+  the daily run goes to its end; the run fails afterwards when one of them failed.
 
 Deleting an app runs `lifecycle.ts` `forgetPlatform`: every store's rows, its source maps, its settings row and its
 alert rows.

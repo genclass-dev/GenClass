@@ -45,6 +45,22 @@
 - In the home's full list the new commands come after `remove` (28 to 35), so every older command keeps its number.
 - A hint with one of the new commands, or with `--level`, `--release` or `--every` and its value, is never broken
   across lines.
+- **An issue's number is a row of the list on screen.** `issue`, `resolve`, `ignore` and `reopen` take the same
+  `--all`, `--resolved` and `--ignored` as `issues` and count a number in that list, with its order and length; the
+  `--resolved`, `--ignored` and `--all` screens say how (`npx genclass reopen 1 --resolved`). Without a flag a number
+  counts where it did (the open list; `reopen`'s, every status). `reopen 1` typed after `issues --resolved` used to
+  reopen the first issue of every status instead. An issue's view names its id in the command that shows every frame
+  and step (`npx genclass issue <id> --all`), since `--all` with a number now counts in the list of every status.
+- **`sourcemaps upload --app <name>` with `GENCLASS_SECRET_KEY` set is refused** (exit code 2, `--json`: code
+  `key_decides_app`): the key decides the app, and the maps used to go to the key's app without a word. Drop
+  `--app`, or unset the key to upload with your sign-in.
+- **`migrate sentry` names a variable only when the DSN is its value.** A read inside a condition
+  (`process.env.NODE_ENV === "production" ? process.env.NEXT_PUBLIC_SENTRY_DSN : undefined`) is shown as the code
+  has it, its key masked, and the plan no longer says to set NODE_ENV (or Vite's PROD) to GenClass's DSN; a read
+  with a fallback (`process.env.SENTRY_DSN || ""`, `os.getenv("SENTRY_DSN", "")`, `or ""`) still names its variable,
+  and one whose fallback is a DSN (`|| "https://..."`) is shown as the code has it too. Python's `sentry_sdk.init("https://...")`, the DSN as the first argument, is a DSN in the code (it was "names no
+  DSN", with SENTRY_DSN to set, which that SDK ignores then). When no variable holds the DSN, the plan names none
+  and prints the DSN itself.
 
 ## 0.3.21
 

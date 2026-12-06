@@ -132,8 +132,9 @@ this before anything is stored:
   with Live Watch on, the recording it happened in and the second it happened at.
 - **Traces:** for each step of a request or a page load, its name, kind, start, duration and outcome, and these facts
   about it when the app reports them: HTTP method, route and status, the server's host name, the database kind,
-  operation and statement with its values taken out, rows, the message queue's name, the function's name, the size
-  of the answer, whether it came from a cache, and retries.
+  name, operation and statement with its values taken out, rows, the message queue's kind and name, the remote call's
+  system and method, the function's name and whether it started cold, the size of the answer, whether it came from a
+  cache, retries, and the type of the error that ended it.
 - **Page speed:** how long a page took to show its main content and to answer a click, how much it moved while
   loading, when it froze and for how long, with the kind of element and the script file and function behind each.
 - **Log lines** (at most 1,000 characters each, with up to 16 short values), **metrics** (a name, a number and up to

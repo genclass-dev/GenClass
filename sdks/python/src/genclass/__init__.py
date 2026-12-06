@@ -2,7 +2,9 @@
 # collector in `genclass-ingest/1` (docs/platform/PROTOCOL.md). Standard library only.
 #
 # Invariants:
-# - The SDK never changes what the app does and never raises into it. Every function here returns at once and does
+# - The SDK never changes what the app does and never raises into it, with one exception the app opts into:
+#   instrument_dbapi returns a stand-in for the connection, which a driver function that checks the real type in C
+#   refuses (`conn.__wrapped__` is the real one; genclass._dbapi). Every function here returns at once and does
 #   nothing while no client is installed or the installed one is inert (no key, enabled=False).
 # - Hooks are chained, never replaced; patches call the original; a failing collector costs dropped records only.
 # - Sending happens in one daemon thread; nothing here waits on the network, except flush() and close(), whose wait is
@@ -67,10 +69,11 @@ def init(
     checks: bool = True,
 ) -> Client:
     """
-    Starts reporting. Every option falls back to its environment variable (GENCLASS_KEY, GENCLASS_ENDPOINT,
-    GENCLASS_SERVICE, GENCLASS_RELEASE, GENCLASS_ENVIRONMENT); the endpoint defaults to https://genclass.dev/api
-    (records go to <endpoint>/v1/ingest). Without a key the client is inert. Chains sys.excepthook, threading.excepthook and the running asyncio loop's handler, and
-    flushes at exit (waiting at most 2 s). Returns the client: client.flush(timeout), client.close().
+    Starts reporting. key, endpoint, service, release and environment fall back to GENCLASS_KEY, GENCLASS_ENDPOINT,
+    GENCLASS_SERVICE, GENCLASS_RELEASE and GENCLASS_ENVIRONMENT; the other options have no environment variable. The
+    endpoint defaults to https://genclass.dev/api (records go to <endpoint>/v1/ingest). Without a key the client is
+    inert. Chains sys.excepthook, threading.excepthook and the running asyncio loop's handler, and flushes at exit
+    (waiting at most 2 s). Returns the client: client.flush(timeout), client.close().
     """
     try:
         client = Client(
@@ -172,7 +175,12 @@ def instrument_http() -> bool:
 
 
 def instrument_dbapi(connection: Any, system: str) -> Any:
-    """A DB-API connection whose cursors make database spans (system: "postgresql", "mysql", "sqlite"...)."""
+    """
+    A stand-in for a DB-API connection whose cursors make database spans (system: "postgresql", "mysql", "sqlite"...).
+    It passes isinstance, but a driver function written in C that checks the connection's real type (sqlite3's
+    backup, psycopg2's register_type, register_uuid, quote_ident, as_string) raises TypeError with it: give those
+    `conn.__wrapped__`, the real connection (a cursor has `__wrapped__` too).
+    """
     return _dbapi.instrument(connection, system)
 
 

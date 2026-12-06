@@ -9,6 +9,9 @@
 #   line are read (genclass._frames). Never local variables, never source lines, never request data.
 # - install() chains sys.excepthook and threading.excepthook (and the running asyncio loop's handler), registers one
 #   atexit flush (EXIT_FLUSH_SECONDS); close() undoes all of it and sends what is held, with a bounded wait.
+# - Every lock the SDK takes on the app's threads is re-entrant, so a signal handler that logs, counts, ends a span,
+#   flushes or closes never waits on its own thread (genclass._transport and genclass._trace say how a call that
+#   re-enters a change in progress is held until it ends).
 
 from __future__ import annotations
 
@@ -211,7 +214,10 @@ class Client:
         self.http_on = False
         self._closed = False
         self._installed = False
-        self._lock = threading.Lock()
+        # re-entrant: a signal handler that logs an exception or closes the client may run while this thread holds it.
+        # What it guards stays consistent after every step: the exit wait and the kinds seen are single assignments,
+        # and a close that re-enters close only repeats undoing that is idempotent.
+        self._lock = threading.RLock()
         self._kinds: Set[Tuple[Any, ...]] = set()
         #: When the exit wait that is running ends (the client's monotonic clock), or None.
         self._exit_until: Optional[float] = None
@@ -258,8 +264,8 @@ class Client:
 
     def _reset_after_fork(self) -> None:
         """In a forked child: fresh locks, and no request of the parent counted as in flight."""
-        self._lock = threading.Lock()
-        self.tracer._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self.tracer.reset_after_fork()
         if self.checks is not None:
             self.checks = Checks(self)
 

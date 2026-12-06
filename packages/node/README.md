@@ -32,7 +32,8 @@ CommonJS works the same: `require("@genclass/node").init()`.
 
 ## Options
 
-Every option can also come from an environment variable. An option passed to `init` wins.
+`key`, `endpoint`, `service`, `release` and `environment` can also come from the environment variables in the
+table; the other options are read from `init` only. An option passed to `init` wins.
 
 | option | environment | default | what it does |
 |---|---|---|---|
@@ -87,7 +88,10 @@ app.use((err, req, res, next) => {
 ### Crashes
 
 The SDK listens on `process.on("uncaughtExceptionMonitor")`, which does not change how a process ends. It sees
-uncaught exceptions and the unhandled rejections that end the process.
+uncaught exceptions and the unhandled rejections that end the process. A rejection your own
+`process.on("unhandledRejection")` listener takes never reaches that monitor, so while your app has such a listener,
+the SDK listens there too, ahead of yours. It never listens there alone: a listener of its own would stop Node from
+ending the process on a rejection.
 
 When the process is about to end, the report has to leave before it does. A worker thread sends it while the main
 thread waits, for at most `crashFlushMs` (1500 ms by default). The report carries the error at level `fatal`, the
@@ -102,8 +106,12 @@ dispatcher or proxy your app set, and they follow a redirect, which the SDK's ot
 Then Node ends the process as it would without the SDK: same exit code, same output on stderr. The SDK writes
 nothing to stdout or stderr unless `debug` is on.
 
-If your app has its own `process.on("uncaughtException")` handler, the process does not end, so it is not a crash:
-the error is reported with `handled: false` and sent with the next request.
+If your app has its own `process.on("uncaughtException")` or `process.on("unhandledRejection")` handler, Node does
+not end the process for what that handler takes, so it is not a crash: the error is reported with `handled: false`
+and sent on the event loop's next turn. A handler that ends the process at once with `process.exit()`, as Node's
+documentation suggests, still finds it held, and it is sent the way a crash report is (above). A handler that exits
+on a later turn can cut that send off while it is under way: `await flush()` before `process.exit()` waits for it.
+An `unhandledRejection` listener that throws the rejection again makes it a crash, reported once at level `fatal`.
 
 When the process ends by itself (`beforeExit`), what is held is sent the way a crash report is: a worker thread sends
 it while the main thread waits, for at most `crashFlushMs`, else it goes to the spool. Starting that worker makes Node

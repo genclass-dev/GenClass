@@ -29,14 +29,16 @@
 // job already was in tells nothing, and one that changes it is always told, whatever platform_alerts holds (a
 // recovery whose call was lost leaves its row "failing" and must not silence the next failure); a change without
 // `was` is told once per change of the state last told. An uptime check's down every time monitors.ts reports it,
-// which is once per change of the check's own state; a recovery always closes the open alert, whatever it can send;
-// perf.regression once per (app, release).
+// which is once per change of the check's own state; a recovery always closes the open alert, whatever it can send,
+// and is told once, also when that alert's row is gone (alertRetention deletes it 30 days after it was told, and a
+// job that runs monthly can fail for longer), by writing its row closed; perf.regression once per (app, release).
 //
 // Delivery.
 // - Forwarding: Slack and webhooks only (forward.ts ALERT_KINDS), for an app whose owner's plan has `forwarding`
 //   (paid.ts ownerOf, the check forwarding makes), one record of the app's HOURLY_CAP per alert (forward_log, shared
 //   with detections), the outcome on the destination's row (last_sent, last_error). A recovery goes only where the
-//   alert it closes went.
+//   alert it closes went; when that alert's row is gone, where it went is not known, and the recovery goes to every
+//   destination, as a problem does.
 // - E-mail (rule 13): only the rules that say something is broken (EMAIL_RULES: not a recovery, and not
 //   perf.regression, which an alert email's "[P0]" subject would overstate), only to the account's own address, only
 //   with alerts on and reports not 'off', only for an app its plan covers (not locked; the issue rules also need
@@ -363,7 +365,9 @@ async function spikesOf(db: D1Like, token: string, watch: Watched[], now: Date):
  * told ("set"); a row left at failing (its recovery lost) never silences the next failure. One without `was` is told
  * once per change of the state last told ("state"). An uptime check's down comes once per change of the check's own
  * state, so it is always told ("set"): a row left at down (its up lost, or the check removed while down and added
- * again) never silences the next one.
+ * again) never silences the next one. A recovery closes the open row ("close"), or writes the row closed when there is
+ * none (alertRetention deletes a job's or an uptime check's row 30 days after its last change, which a job that runs
+ * monthly outlasts while it fails), so it is told once either way; a row already closed tells nothing.
  */
 function quietOf(a: Alert): { rule: string; how: "hour" | "state" | "set" | "close" | "once"; state: string } {
   switch (a.rule) {
@@ -385,7 +389,15 @@ function quietOf(a: Alert): { rule: string; how: "hour" | "state" | "set" | "clo
   }
 }
 
-/** The claim of one alert: a row back when its quiet period let it through (with `via`, where the alert it closes went). */
+/** Where an alert went, as platform_alerts.via counts it. */
+const VIA_FORWARD = 1;
+const VIA_EMAIL = 2;
+
+/**
+ * The claim of one alert: a row back when its quiet period let it through (with `via`, where the alert it closes
+ * went). A recovery whose open row is gone writes its row with `via` VIA_FORWARD: where the alert it closes went is no
+ * longer known, so it goes to the app's destinations, as a problem does.
+ */
 function claimStmt(db: D1Like, a: Alert, at: string, nowMs: number): D1Stmt {
   const q = quietOf(a);
   switch (q.how) {
@@ -411,17 +423,19 @@ function claimStmt(db: D1Like, a: Alert, at: string, nowMs: number): D1Stmt {
         )
         .bind(a.token, q.rule, a.subject, q.state, at);
     case "close":
-      return db.prepare("UPDATE platform_alerts SET state = 'ok', sent = ?4 WHERE token = ?1 AND rule = ?2 AND subject = ?3 AND state <> 'ok' RETURNING via").bind(a.token, q.rule, a.subject, at);
+      // the open row closed (its `via` kept), or a closed row written where none is left; nothing when it is closed already
+      return db
+        .prepare(
+          "INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?1, ?2, ?3, 'ok', ?4, ?5) " +
+            "ON CONFLICT (token, rule, subject) DO UPDATE SET state = 'ok', sent = excluded.sent WHERE platform_alerts.state <> 'ok' RETURNING via",
+        )
+        .bind(a.token, q.rule, a.subject, at, VIA_FORWARD);
     case "once":
       return db
         .prepare("INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?1, ?2, ?3, 'sent', ?4, 0) ON CONFLICT (token, rule, subject) DO NOTHING RETURNING via")
         .bind(a.token, q.rule, a.subject, at);
   }
 }
-
-/** Where an alert went, as platform_alerts.via counts it. */
-const VIA_FORWARD = 1;
-const VIA_EMAIL = 2;
 
 // --------------------------------------------------------------------------------------------- delivery
 

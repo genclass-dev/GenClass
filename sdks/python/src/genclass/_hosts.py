@@ -95,7 +95,8 @@ def host_matcher(rules: Optional[Sequence[HostRule]]) -> Callable[[Any], bool]:
         return False
 
     known: Dict[str, bool] = {}
-    lock = threading.Lock()
+    # re-entrant: a signal handler may send a request while its thread holds it; each step is one dict operation
+    lock = threading.RLock()
 
     def match(host: Any) -> bool:
         try:

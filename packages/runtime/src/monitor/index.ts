@@ -193,8 +193,12 @@ export function normalizeError(raw: unknown, ev: unknown, origin: string | undef
       stack = r.stack;
       // a value that is not an Error is named by its class only: its own fields (a `name` too) are the app's data
     } else message = `Non-Error value (${TYPE_RE.test(ctor) ? ctor : "object"})`;
-  } else if (typeof raw === "string") message = raw;
-  else message = `Non-Error value (${raw === null ? "null" : typeof raw})`;
+  } else if (typeof raw === "string") {
+    // the browser's own message (an ErrorEvent with no error value: a cross-origin script) is sent; a string the app
+    // threw, rejected with or reported is the app's data, named by its class only (TELEMETRY.md)
+    const e = ev && typeof ev === "object" ? (ev as { error?: unknown; message?: unknown }) : undefined;
+    message = e && e.error == null && e.message === raw ? raw : "Non-Error value (string)";
+  } else message = `Non-Error value (${raw === null ? "null" : typeof raw})`;
   if (!TYPE_RE.test(type)) type = "Error";
   message = scrubMessage(message);
   let frames = parseStack(stack, origin);

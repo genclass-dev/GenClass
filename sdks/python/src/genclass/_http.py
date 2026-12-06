@@ -35,7 +35,8 @@ _SET_ATTR = "_genclass_traceparent_set"
 _HOST_ATTR = "_genclass_host"
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]{0,30}$")
 
-_lock = threading.Lock()
+# re-entrant: a signal handler that closes the client (uninstall) may run while its thread is in install
+_lock = threading.RLock()
 _originals: Dict[str, Callable[..., Any]] = {}
 _wrappers: Dict[str, Callable[..., Any]] = {}
 _inside = threading.local()
