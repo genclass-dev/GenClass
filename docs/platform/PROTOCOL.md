@@ -90,7 +90,15 @@ short values), `ts`.
 
 ### 2.6 `sessions`
 
-`status` (`ok`, `errored`, `crashed`, `abnormal`), `count`, `ts`. They count toward the batch's `release`.
+`status` (`ok`, `errored`, `crashed`, `abnormal`), `count`, `ts`, `update`, `sid`. They count toward the batch's
+`release`.
+
+- Without `sid`, each record is `count` sessions that ended as `status`. `update: true` marks sessions already
+  counted as `ok` when they started that turned out worse: they move from `ok` to `status`; they are not new sessions.
+- With `sid` (the SDK's own random session id, 32 hex characters; never a user's), each record is one session and
+  `count` is ignored. The collector keeps only a one-way digest of the id, for 3 days, so that the session is counted
+  once, on the release and day of its first record, and a later record can only move it to a worse outcome
+  (`ok` < `errored` < `abnormal`, `crashed`). A Sentry SDK's sessions are read this way.
 
 ### 2.7 `vitals`
 
@@ -99,6 +107,11 @@ megabytes; RENDERS the most renders in one second),
 `route`, `ts`, `device`, `target` (a short selector, never text), `file`, `parts` (for LCP `ttfb`, `loadDelay`,
 `loadTime`, `renderDelay`; for INP `inputDelay`, `processing`, `presentation`), `scripts` (the scripts that held the
 page up: `file`, `fn`, `ms`).
+
+A measurement sent without its `route` may carry `traceId` (the trace it was measured in) instead: the collector
+gives it the route of that trace's root span, from the same request or from the trace it already kept, and drops it
+when the trace has none. The trace id is used for that only and is not kept with the measurement. A Sentry SDK's LCP,
+CLS and INP spans arrive this way.
 
 ## 3. Answer
 
@@ -127,6 +140,22 @@ The collector cuts every record down before it stores anything, whatever the SDK
   identity, and span attributes outside the list in 2.2.
 
 SDKs follow the same rules before sending where they can, so less leaves the app in the first place.
+
+How long it is kept, on every plan (`src/platform/lifecycle.ts` `KEEP_DAYS`, swept daily):
+
+| kind | kept |
+|---|---|
+| an issue (a kind of error) and its events | 90 days after it was last seen |
+| traces and their spans | 14 days |
+| log lines | 7 days |
+| metric series' points | 30 days |
+| page-speed and server timings, per release | 90 days |
+| releases and their sessions | 90 days |
+| check-in runs | 90 days |
+| a session id's digest | 3 days |
+| a source map | 90 days after it was last used |
+
+An app's rows go with the app.
 
 ## 5. Linking a browser request to the server's trace
 

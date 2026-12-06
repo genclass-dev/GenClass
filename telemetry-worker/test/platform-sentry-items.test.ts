@@ -595,6 +595,45 @@ describe("sentry items: transactions and spans", () => {
     for (const s of ["SECRET", "jo@example.com", "203.0.113"]) expect(text(batch), s).not.toContain(s);
   });
 
+  it("Sentry 11's browser spans: the page load named by its page, and LCP, CLS and INP sent apart with only their trace", () => {
+    const attr = (value: unknown) => ({ type: typeof value === "number" ? "double" : "string", value });
+    // as @sentry/browser 11.23 sends them in Chromium (bench/sentry/e2e-browser.mjs): the page load's own envelope,
+    // then later envelopes whose vital spans name the page load only by its span id and "Pageload"
+    const items = (list: unknown[]) => [{ type: "span", item_count: list.length, content_type: "application/vnd.sentry.items.span.v2+json" }, { version: 2, items: list }] as Item;
+    const pageloadEnv = items([
+      {
+        trace_id: TRACE,
+        span_id: ROOT,
+        name: "Pageload",
+        status: "ok",
+        is_segment: true,
+        start_timestamp: S - 3,
+        end_timestamp: S - 1.75,
+        attributes: { "sentry.op": attr("pageload"), "sentry.segment.name": attr("Pageload"), "sentry.segment.name.source": attr("url"), "url.path": attr("/checkout/77812"), "url.full": attr("https://shop.example.com/checkout/77812?token=SECRETTOKEN"), "browser.web_vital.ttfb.value": attr(42.5), "browser.web_vital.fcp.value": attr(180) },
+      },
+    ]);
+    const later = items([
+      { trace_id: TRACE, span_id: CHILD, parent_span_id: ROOT, name: "Largest contentful paint", status: "ok", is_segment: false, start_timestamp: S - 2.9, end_timestamp: S - 2.9, attributes: { "sentry.op": attr("ui.webvital.lcp"), "sentry.segment.name": attr("Pageload"), "sentry.segment.id": attr(ROOT), "browser.web_vital.lcp.value": attr(812), "browser.web_vital.lcp.element": attr("body > p") } },
+      { trace_id: TRACE, span_id: "9999999999999999", parent_span_id: ROOT, name: "Layout shift", status: "ok", is_segment: false, start_timestamp: S - 1, end_timestamp: S - 1, attributes: { "sentry.op": attr("ui.webvital.cls"), "sentry.segment.name": attr("Pageload"), "browser.web_vital.cls.value": attr(0.04) } },
+    ]);
+    const first = map(jsEnvelope({ sdk: { name: "sentry.javascript.browser", version: "11.23.0" } }, [pageloadEnv])).batch;
+    // a span envelope names no platform: the browser SDK's name gives it, so its requests count as a browser's
+    expect([first.platform, first.sdk]).toEqual(["javascript", "sentry.javascript.browser/11.23.0"]);
+    expect(map(jsEnvelope({ sdk: { name: "sentry.javascript.nextjs", version: "11.23.0" } }, [pageloadEnv])).batch.platform).toBeNull();
+    expect(first.spans.map((s) => [s.name, s.kind, s.op, s.attrs?.route])).toEqual([["/checkout/:id", "browser", "pageload", "/checkout/:id"]]);
+    expect(first.vitals.map((v) => [v.name, v.route, v.traceId])).toEqual([
+      ["FCP", "/checkout/:id", undefined],
+      ["TTFB", "/checkout/:id", undefined],
+    ]);
+    const second = map(jsEnvelope({}, [later])).batch;
+    // no page in these spans: each vital carries its trace, which the vitals store turns into the page load's route
+    expect(second.vitals).toEqual([
+      { name: "LCP", value: 812, route: "", traceId: TRACE, ts: (S - 2.9) * 1000, target: "body > p" },
+      { name: "CLS", value: 0.04, route: "", traceId: TRACE, ts: (S - 1) * 1000 },
+    ]);
+    for (const b of [first, second]) for (const x of ["SECRET", "77812", "?token"]) expect(text(b), x).not.toContain(x);
+  });
+
   it("the older single span item (sentry-javascript's standalone INP span) is read the same way", () => {
     const span = { span_id: CHILD, trace_id: TRACE, op: "ui.interaction.click", description: "body > button.buy", start_timestamp: S - 1, timestamp: S - 0.8, data: { transaction: "/cart/:id", "sentry.op": "ui.interaction.click" }, measurements: { inp: { value: 200, unit: "millisecond" } }, exclusive_time: 200 };
     const { batch } = map(jsEnvelope({}, [[{ type: "span" }, span]]));
@@ -830,7 +869,8 @@ describe("sentry items: sessions, check-ins, logs and metrics", () => {
 describe("sentry items: the batch's names and the rate-limit header", () => {
   it("names come from the event first, then the envelope header (sdk, trace.release, trace.environment), then any other item", () => {
     const fromHeader = map(jsEnvelope(jsHeader, [[{ type: "session" }, { init: true, status: "ok", attrs: { release: "other@9", environment: "other" } }]])).batch;
-    expect([fromHeader.sdk, fromHeader.release, fromHeader.environment, fromHeader.platform]).toEqual(["sentry.javascript.browser/11.23.0", "shop@2.4.1", "production", null]);
+    // no item names a platform: the browser SDK's name gives "javascript", as its events say
+    expect([fromHeader.sdk, fromHeader.release, fromHeader.environment, fromHeader.platform]).toEqual(["sentry.javascript.browser/11.23.0", "shop@2.4.1", "production", "javascript"]);
     const fromItem = map(jsEnvelope({}, [[{ type: "session" }, { init: true, status: "ok", attrs: { release: "other@9", environment: "other" } }]])).batch;
     expect([fromItem.sdk, fromItem.release, fromItem.environment]).toEqual([null, "other@9", "other"]);
     const named = map(jsEnvelope({ trace: { release: "https://ci.example.com/job?token=SECRET" } }, [])).batch;

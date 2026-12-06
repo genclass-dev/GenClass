@@ -41,15 +41,15 @@
 //   A name that is an address or a path is kept as a route (model.ts cleanRoute), so an id in it is not kept; a cache
 //   span is named by its op, never by its keys.
 // - span: the span v2 container ({ items: [...] }, typed attributes) and the older single span, mapped the same way;
-//   web-vital attributes (`browser.web_vital.<name>.value`, the documented one is INP's) become vitals.
-// - session: a session counts once when it starts (`init`), with its outcome when it already has one, else ok; an
-//   update after that counts only an outcome that is not ok (crashed, abnormal, unhandled or errored as errored, and
-//   ok or exited with errors as errored), each time it is sent: an update carries no state, so a session that sends
-//   two unhealthy updates (a first error, then its exit with that error) counts twice. A session that crashed after it
-//   started is so counted as ok and as crashed, as Sentry counts sessions (started, and the unhealthy among them).
-//   model.ts and releases.ts read a session record as one session by how it ended, so for these records releases.ts
-//   counts too many sessions, a crash-free share above Sentry's and an errored share below it (an open point of the
-//   review, 2026-12-05; session aggregates below are counted once each). `exited` is ok, or errored when it had errors.
+//   web-vital attributes (`browser.web_vital.<name>.value`) become vitals. Sentry 11 sends LCP, CLS and INP as spans
+//   of their own, in envelopes after the page load's, that name no page: such a vital carries its trace id and the
+//   vitals store gives it the route of that trace (perf.ts routeVitals). A page load or navigation segment whose name
+//   is a word ("Pageload") is named by its page.
+// - session: its outcome (crashed and abnormal as they are; unhandled and errored as errored; ok and exited as ok, or
+//   errored when it had errors) with its id (`sid`): the collector keeps a digest of the id and counts the session
+//   once, on its first record's release and day, then moves it only to a worse outcome (releases.ts "Sessions with an
+//   id"). Without an id: counted once at its start (`init`), and an update after that counts only an outcome that is
+//   not ok, as a move from ok (model.ts PSession.update).
 // - sessions (aggregates): their counts as they are, exited as ok and unhandled as errored, added up per outcome and
 //   UTC day of the item.
 // - check_in: slug, status, id, duration (seconds to milliseconds) and monitor_config (schedule as crontab or interval,
@@ -517,7 +517,7 @@ function vitalValue(v: unknown, unit: unknown, score: boolean): number | undefin
  * or the span-streaming attributes `browser.web_vital.<name>.value`. The element behind LCP, CLS and INP and the
  * file behind LCP come from the attributes or tags Sentry's browser SDK sets for them.
  */
-function vitalsOf(c: Ctx, measurements: Obj, attrs: Obj, tags: Obj, route: string | undefined, ts: number | undefined): void {
+function vitalsOf(c: Ctx, measurements: Obj, attrs: Obj, tags: Obj, route: string | undefined, ts: number | undefined, traceId?: unknown): void {
   for (const [key, name] of VITAL_KEYS) {
     const m = measurements[key];
     const value = (isObj(m) ? vitalValue(m.value, m.unit, name === "CLS") : undefined) ?? vitalValue(attrs[`browser.web_vital.${key}.value`], undefined, name === "CLS");
@@ -531,7 +531,8 @@ function vitalsOf(c: Ctx, measurements: Obj, attrs: Obj, tags: Obj, route: strin
             ? attrs["browser.web_vital.inp.target"]
             : undefined;
     const file = name === "LCP" ? (attrs["lcp.url"] ?? tags["lcp.url"]) : undefined;
-    add(c, "vitals", { name, value, route, ts, target, file });
+    // without its page (Sentry's LCP, CLS and INP spans name only the page load's span): its trace finds the route
+    add(c, "vitals", { name, value, route, ...(route === undefined ? { traceId } : {}), ts, target, file });
   }
 }
 
@@ -550,7 +551,7 @@ function readTransaction(c: Ctx, t: Obj): void {
     const sp = obj(x);
     return spanOf({ traceId: sp.trace_id ?? tc.trace_id, spanId: sp.span_id, parentId: sp.parent_span_id, name: sp.description, op: sp.op, start: msOf(sp.start_timestamp), end: msOf(sp.timestamp), status: sp.status, data: obj(sp.data), links: sp.links, code: obj(sp.tags)["http.status_code"] });
   });
-  vitalsOf(c, obj(t.measurements), data, tags, route, end ?? start);
+  vitalsOf(c, obj(t.measurements), data, tags, route, end ?? start, tc.trace_id);
 }
 
 /** A `span` item: the v2 container (typed attributes) or the older single span (a transaction's child span's shape). */
@@ -564,7 +565,7 @@ function readSpans(c: Ctx, item: SentryItem, p: Obj | null): void {
     const end = msOf(p.timestamp);
     add(c, "spans", spanOf({ traceId: p.trace_id, spanId: p.span_id, parentId: p.parent_span_id, name: p.description, op: p.op, start, end, status: p.status, data, links: p.links }));
     const route = pathPart(data.transaction) ?? pathPart(data["sentry.segment.name"]) ?? str(data["url.path"]);
-    vitalsOf(c, obj(p.measurements), data, {}, route, end ?? start);
+    vitalsOf(c, obj(p.measurements), data, {}, route, end ?? start, p.trace_id);
     return;
   }
   each(c, "spans", p.items, (x) => {
@@ -579,8 +580,11 @@ function readSpans(c: Ctx, item: SentryItem, p: Obj | null): void {
     const route = str(a["http.route"]) ?? str(a["url.template"]) ?? str(a["url.path"]) ?? pathPart(a["sentry.segment.name"]) ?? pathPart(a.transaction);
     // a segment (the root of a service's part of a trace) is named by its route
     const own = sp.is_segment === true ? (pathPart(sp.name) ?? route) : undefined;
-    const raw = spanOf({ traceId: sp.trace_id, spanId: sp.span_id, parentId: sp.parent_span_id, name: sp.name, op: a["sentry.op"], start, end, status: sp.status, data: a, links: sp.links, route: own });
-    vitalsOf(c, {}, a, {}, route, end ?? start);
+    // a page load or navigation whose name is a word (Sentry 11 names every one "Pageload" or "Navigation") is named
+    // by its page, as GenClass's own page loads are
+    const page = own && kindOf((str(a["sentry.op"], 100) ?? "").toLowerCase()) === "browser" && !pathPart(sp.name) ? own : undefined;
+    const raw = spanOf({ traceId: sp.trace_id, spanId: sp.span_id, parentId: sp.parent_span_id, name: page ?? sp.name, op: a["sentry.op"], start, end, status: sp.status, data: a, links: sp.links, route: own });
+    vitalsOf(c, {}, a, {}, route, end ?? start, sp.trace_id);
     return raw;
   });
 }
@@ -837,6 +841,9 @@ function readItem(c: Ctx, item: SentryItem, firstId: { id: string | null }): voi
   }
 }
 
+/** Sentry's SDKs that run only in a browser, by their name. */
+const BROWSER_SDK = /^sentry\.javascript\.(?:browser|react|vue|angular|svelte|ember|solid|gatsby)$/;
+
 /**
  * An envelope's items as one batch of the platform's records (source "sentry"), the event id to answer with (the
  * envelope header's, else the first event's or transaction's; null when none names one), and the items that were not
@@ -862,6 +869,9 @@ export function sentryToBatch(envelope: { header: Obj; items: SentryItem[]; trun
     }
   }
   if (envelope?.truncated) c.skipped.truncated = 1;
+  // span and session envelopes name no platform; a browser-only SDK's name says it ("javascript", as its events do),
+  // so its requests count as a browser's (perf.ts recordTimings). Meta-frameworks (nextjs, nuxt...) run on both sides.
+  offer(c, 2, "platform", BROWSER_SDK.test(str(obj(header.sdk).name, 100) ?? "") ? "javascript" : undefined);
   const pick = (f: keyof Head): string | undefined => c.heads[0][f] ?? c.heads[1][f] ?? c.heads[2][f];
   const head = emptyBatch("sentry", { sdk: pick("sdk"), release: pick("release"), environment: pick("environment"), platform: pick("platform") });
   c.batch.sdk = head.sdk;

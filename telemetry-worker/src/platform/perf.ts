@@ -13,7 +13,8 @@
 //   are written per call, and what is past a limit is dropped and counted in the answer (PerfWrite). A cell is one row
 //   for all releases and one more for the batch's release. Statements per call: recordVitals at most 9 (1 release,
 //   1 list, 4 histogram, 3 causes), recordTimings at most 6 (1 release, 1 list, 4 histogram), none at all when
-//   nothing counts. The release's statement reads at most RELEASES_MAX + NEW_RELEASES_PER_DAY index entries.
+//   nothing counts. recordVitals reads traces once before that when a measurement came with its trace and no route
+//   (routeVitals, at most TRACE_LOOKUPS_MAX traces). The release's statement reads at most RELEASES_MAX + NEW_RELEASES_PER_DAY index entries.
 // - The per-app cap. What an app may add per UTC day is a list (perf_keys) of at most `cap` (KEYS_MAX, 10,000, by
 //   default; a parameter) entries: a histogram key under one release copy ('' for all releases, or the release it was
 //   written under), or a cause. An entry on the day's list is always written; a new one joins while the list, with the
@@ -60,7 +61,7 @@
 
 import type { D1Like, D1Stmt } from "../dashboard.js";
 import { cleanRoute, LIMITS, VITALS } from "./model.js";
-import type { PBatch, PSpan } from "./model.js";
+import type { PBatch, PSpan, PVital } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits and thresholds
 
@@ -487,7 +488,7 @@ async function write(db: D1Like, token: string, batch: PBatch, now: Date, cells:
  * of at most 9 statements; no round trip when the batch has no usable measurement.
  */
 export async function recordVitals(db: D1Like, token: string, batch: PBatch, now: Date, cap: number = KEYS_MAX): Promise<PerfWrite> {
-  const list = Array.isArray(batch?.vitals) ? batch.vitals : [];
+  const list = await routeVitals(db, token, batch);
   const cells = new Map<string, Cell>();
   const causes = new Map<string, Cause>();
   const looked = Math.min(list.length, LIMITS.vitals);
@@ -539,6 +540,45 @@ export async function recordVitals(db: D1Like, token: string, batch: PBatch, now
   if (!cells.size) return { samples, dropped, causesDropped };
   const left = await write(db, token, batch, now, [...cells.values()], [...causes.values()], capOf(cap));
   return { samples: samples - left.dropped, dropped: dropped + left.dropped, causesDropped: causesDropped + left.causesDropped };
+}
+
+/** The most traces one call looks up for measurements that came without their route. */
+export const TRACE_LOOKUPS_MAX = 20;
+
+/**
+ * The batch's measurements, each with a route: one that came with only its trace (model.ts PVital.traceId; a Sentry
+ * SDK's LCP, CLS and INP spans arrive after the page load's own span, and without its address) takes the route of
+ * that trace's root, from a root span of the same batch, else from the trace the traces store already kept (one read
+ * of at most TRACE_LOOKUPS_MAX traces). One whose trace has no route yet keeps an empty route, so recordVitals drops
+ * and counts it. The trace id goes no further than this. A failed read leaves them empty; never throws.
+ */
+export async function routeVitals(db: D1Like, token: string, batch: PBatch): Promise<PVital[]> {
+  const list = Array.isArray(batch?.vitals) ? batch.vitals : [];
+  const wanted = new Set<string>();
+  for (const v of list) if (v && !text(v.route) && text(v.traceId)) wanted.add(text(v.traceId));
+  if (!wanted.size) return list;
+  const routes = new Map<string, string>();
+  for (const sp of Array.isArray(batch.spans) ? batch.spans : []) {
+    const r = text(sp?.attrs?.route);
+    if (r && !sp.parentId && wanted.has(sp.traceId) && !routes.has(sp.traceId)) routes.set(sp.traceId, r);
+  }
+  const ask = [...wanted].filter((t) => !routes.has(t)).slice(0, TRACE_LOOKUPS_MAX);
+  if (ask.length) {
+    try {
+      const { results } = await db
+        .prepare(`SELECT trace_id, route FROM traces WHERE token = ? AND trace_id IN (${ask.map(() => "?").join(", ")}) AND route IS NOT NULL`)
+        .bind(token, ...ask)
+        .all<{ trace_id: string; route: string }>();
+      for (const r of results ?? []) if (text(r.route)) routes.set(r.trace_id, text(r.route));
+    } catch {
+      /* the measurements stay without a route and are counted as dropped */
+    }
+  }
+  return list.map((v) => {
+    if (!v || text(v.route) || !text(v.traceId)) return v;
+    const { traceId, ...rest } = v;
+    return { ...rest, route: routes.get(traceId as string) ?? "" };
+  });
 }
 
 /**

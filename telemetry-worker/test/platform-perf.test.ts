@@ -34,7 +34,9 @@ import {
   slowRoutes,
   sweepPerf,
   THRESHOLDS,
+  TRACE_LOOKUPS_MAX,
 } from "../src/platform/perf.js";
+import { recordSpans } from "../src/platform/traces.js";
 import type { HistBucket } from "../src/platform/perf.js";
 import { d1 } from "./d1.js";
 
@@ -1427,5 +1429,58 @@ describe("perf releases: an old release that is still sent", () => {
     await sweepPerf(busy.api, NOW, 90);
     expect(Number(busy.rows("SELECT COUNT(*) AS n FROM perf_releases WHERE release LIKE 'new%'")[0]!.n)).toBe(20);
     expect(Number(busy.rows("SELECT COUNT(*) AS n FROM perf_releases")[0]!.n)).toBe(RELEASE_NAMES_MAX + RELEASES_MAX); // 200 seen latest, and the 20 newest
+  });
+});
+
+describe("perf writes: a measurement that came with its trace and no route (Sentry 11's LCP, CLS and INP spans)", () => {
+  const T = "771a43a4192642f0b136d5159a501700";
+  const root: PSpan = { traceId: T, spanId: "a1b2c3d4e5f60718", name: "/checkout/:id", kind: "browser", op: "pageload", start: NOW.getTime() - 3000, ms: 1250, status: "ok", attrs: { route: "/checkout/:id" } };
+  const lone = (name: PVital["name"], value: number, traceId = T): PVital => ({ name, value, route: "", traceId, ts: NOW.getTime() });
+  const keys = (sql: ReturnType<typeof d1>) => sql.rows("SELECT DISTINCT key FROM perf_hist WHERE token = ? AND scope = 'vital' AND release = '' ORDER BY key", TOK).map((r) => String(r.key));
+
+  it("takes the route of the page load in the same batch, with no read", async () => {
+    const sql = d1();
+    const { db, seen } = counted(sql.api);
+    const w = await recordVitals(db, TOK, batchOf({ spans: [root], vitals: [lone("LCP", 812)] }), NOW);
+    expect([w.samples, w.dropped]).toEqual([1, 0]);
+    expect(keys(sql)).toEqual(["/checkout/:id\tLCP\t"]);
+    expect(seen.trips).toBe(1); // the write only
+  });
+
+  it("takes the route of the trace the traces store kept from an earlier request, in one read", async () => {
+    const sql = d1();
+    await recordSpans(sql.api, TOK, batchOf({ spans: [root] }), NOW);
+    const { db, seen } = counted(sql.api);
+    const w = await recordVitals(db, TOK, batchOf({ vitals: [lone("LCP", 812), lone("CLS", 0.04), lone("INP", 120)] }), NOW);
+    expect([w.samples, w.dropped]).toEqual([3, 0]);
+    expect(keys(sql)).toEqual(["/checkout/:id\tCLS\t", "/checkout/:id\tINP\t", "/checkout/:id\tLCP\t"]);
+    expect(seen.trips).toBe(2); // one read, one write
+    // the trace id is used to find the route and kept nowhere in page speed
+    for (const t of ["perf_hist", "perf_causes", "perf_keys"]) expect(JSON.stringify(sql.rows(`SELECT * FROM ${t}`)), t).not.toContain(T);
+  });
+
+  it("a trace of another app, or one not kept, gives no route: the measurement is dropped and counted", async () => {
+    const sql = d1();
+    await recordSpans(sql.api, OTHER, batchOf({ spans: [root] }), NOW);
+    const w = await recordVitals(sql.api, TOK, batchOf({ vitals: [lone("LCP", 812), lone("LCP", 900, "0af7651916cd43dd8448eb211c80319c")] }), NOW);
+    expect([w.samples, w.dropped]).toEqual([0, 2]);
+    expect(keys(sql)).toEqual([]);
+  });
+
+  it("looks up at most TRACE_LOOKUPS_MAX traces in one call, with at most that many bound values and the key", async () => {
+    const sql = d1();
+    const { db, seen } = counted(sql.api);
+    const ids = many(TRACE_LOOKUPS_MAX + 5, (i) => (i + 1).toString(16).padStart(32, "b"));
+    const w = await recordVitals(db, TOK, batchOf({ vitals: ids.map((id) => lone("LCP", 500, id)) }), NOW);
+    expect(w.dropped).toBe(ids.length);
+    expect(seen.trips).toBe(1);
+    expect(Math.max(...seen.binds)).toBe(TRACE_LOOKUPS_MAX + 1);
+  });
+
+  it("a failed read drops them and never throws", async () => {
+    const sql = d1();
+    const broken: D1Like = { prepare: () => ({ bind: () => ({ all: async () => { throw new Error("D1 down"); } }) }) as unknown as D1Stmt, batch: sql.api.batch };
+    const w = await recordVitals(broken, TOK, batchOf({ vitals: [lone("LCP", 812)] }), NOW);
+    expect([w.samples, w.dropped]).toEqual([0, 1]);
   });
 });

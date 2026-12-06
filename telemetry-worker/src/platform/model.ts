@@ -251,7 +251,14 @@ export const VITALS = ["LCP", "INP", "CLS", "FCP", "TTFB", "FREEZE", "MEM", "REN
 export interface PVital {
   name: (typeof VITALS)[number];
   value: number;
+  /**
+   * The page's route. Empty only with `traceId`: the SDK sent the measurement without its page (a Sentry SDK's LCP, CLS
+   * and INP spans, sent after the page load's own span), and the vitals store takes the route of that trace's root
+   * (perf.ts routeVitals) or drops it.
+   */
   route: string;
+  /** The trace it was measured in, only when `route` is empty: used to find the route, never stored. */
+  traceId?: string;
   ts: number;
   device?: "mobile" | "tablet" | "desktop";
   /** The element behind it as a short selector (tag, id, test id, classes), never its text. */
@@ -654,7 +661,8 @@ export function cleanVital(raw: unknown, now: number): PVital | null {
   const name = oneOf(v.name, VITALS);
   const value = num(v.value, 0, name === "CLS" ? 100 : 3_600_000);
   const route = cleanRoute(v.route);
-  if (!name || value === undefined || !route) return null;
+  const traceId = route ? undefined : hexId(v.traceId, 32);
+  if (!name || value === undefined || (!route && !traceId)) return null;
   const target = cleanTarget(v.target);
   const file = filePath(v.file);
   const parts: Record<string, number> = {};
@@ -679,7 +687,8 @@ export function cleanVital(raw: unknown, now: number): PVital | null {
   return {
     name,
     value: name === "CLS" ? Math.round(value * 10_000) / 10_000 : Math.round(value * 10) / 10,
-    route,
+    route: route ?? "",
+    ...(traceId ? { traceId } : {}),
     ts: cleanTime(v.ts, now),
     ...(device ? { device } : {}),
     ...(target ? { target } : {}),
