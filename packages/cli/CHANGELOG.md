@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex
+  and Cursor to Ollama and Aider, plus ChatGPT and Claude data exports with `--import`), asks before reading, then
+  counts tokens (input, output, reasoning, cache), conversations, messages, models, sessions, peak hours, streaks and
+  tool calls, and prices them at list API prices. Duplicates are dropped and estimated figures are marked. Nothing is
+  uploaded: it prints a summary card that never shows a line of your messages, keeps the year in
+  `~/.genclass/wrapped` (readable by you only) and opens genclass.dev/wrapped with the year in the address fragment,
+  which browsers never send. Free, no account. `--last` reopens it, `--no-quotes` keeps no lines of messages.
+
 - **npm description and author.** The description starts with "The genclass command:", and `package.json` names the
   author, GenClass, Inc. Nothing the command does changes.
 

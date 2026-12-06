@@ -49,6 +49,7 @@ export const COMMANDS = [
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
+  ["wrapped", "AI Wrapped: your year in AI", false],
 ];
 
 const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];

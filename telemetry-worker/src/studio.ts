@@ -316,6 +316,17 @@ body.sb{min-height:100vh}
 .sb-cr .ic{color:var(--ink3)}
 .sb-cr.static{cursor:default}.sb-cr.static:hover{background:none}
 .sb-acts{display:flex;align-items:center;gap:8px;margin-left:10px;flex:none}
+/* AI Wrapped '26 (WRAPPED_BUTTON): colours that keep moving, a glow that changes hue, dots rising out of it */
+.sb-wr{position:relative;display:inline-flex;align-items:center;gap:.28em;height:30px;padding:0 13px;margin-left:10px;flex:none;border-radius:999px;font:700 13px var(--sans);letter-spacing:-.01em;color:#160B3A;text-decoration:none;white-space:nowrap;background:linear-gradient(90deg,#FF4D8D,#FFB627,#5BD46A,#3FA9FF,#C38BFF,#FF4D8D);background-size:300% 100%;animation:sb-wr-shift 6s linear infinite,sb-wr-glow 3.6s ease-in-out infinite}
+.sb-wr::before,.sb-wr::after{content:"";position:absolute;bottom:3px;width:3px;height:3px;border-radius:50%;pointer-events:none;opacity:0;animation:sb-wr-dot 2.4s ease-out infinite}
+.sb-wr::before{left:14%;background:#FFB627;box-shadow:24px 2px 0 #FF4D8D,52px -2px 0 #3FA9FF,80px 1px 0 #5BD46A}
+.sb-wr::after{left:24%;background:#C38BFF;box-shadow:22px -1px 0 #FFB627,48px 2px 0 #FF4D8D,70px -2px 0 #3FA9FF;animation-delay:1.2s}
+.sb-wr:hover{filter:brightness(1.08)}
+.sb-wr:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+@keyframes sb-wr-shift{to{background-position:300% 0}}
+@keyframes sb-wr-glow{0%,100%{box-shadow:0 0 12px 0 #FF4D8D99}33%{box-shadow:0 0 16px 1px #FFB62799}66%{box-shadow:0 0 16px 1px #3FA9FF99}}
+@keyframes sb-wr-dot{0%{opacity:0;transform:translateY(0)}25%{opacity:1}100%{opacity:0;transform:translateY(-24px)}}
+@media (prefers-reduced-motion:reduce){.sb-wr{animation:none;box-shadow:0 0 12px #FF4D8D66}.sb-wr::before,.sb-wr::after{display:none}}
 .sb-right{display:flex;align-items:center;gap:8px;flex:none}
 /* the search, in the middle of the header: wide, easy to see */
 .sb-mid{flex:1 1 auto;display:flex;justify-content:center;min-width:0;padding:0 20px}
@@ -492,10 +503,11 @@ main.wrap{flex:1;min-width:0}
   .sb-cr .nm{max-width:140px}
   .sb-acts .btn span{display:none}
   .sb-acts .btn{padding:0 8px}
+  .sb-wr .l{display:none}
 }
 @media (max-width:767px){.sb-page{padding:20px 16px 48px}.sb-crumbs .bdg{display:none}}
 /* a phone: the header's groups closer together, so they fit from 360px without pushing the page sideways */
-@media (max-width:480px){.sb-top{gap:2px;padding-right:8px}.sb-acts{margin-left:4px;gap:4px}.sb-right{gap:4px}.sb-mid{padding:0 2px}}
+@media (max-width:480px){.sb-wr{display:none}.sb-top{gap:2px;padding-right:8px}.sb-acts{margin-left:4px;gap:4px}.sb-right{gap:4px}.sb-mid{padding:0 2px}}
 /* the narrowest phones: the theme follows the phone's own setting, so its button gives its room to Sign in and the menus */
 @media (max-width:400px){.sb-right>span:first-child{display:none}}
 /* a phone: fields at 16px so iOS does not zoom the page on focus, small labels at 12px */
@@ -919,6 +931,14 @@ function workspace(o: StudioOptions): string {
     : `<div class="sb-ws"><span class="sb-cr static sb-org">${o.link?.locked ? `<span class="sb-lk" title="Protected">${icon("lock", 13)}</span>` : ""}<span class="nm">Private link</span>${badge("Free")}</span></div>`;
 }
 
+/**
+ * GenClass AI Wrapped 2026 (genclass.dev/wrapped, lib packages/wrapped): a signed-in header's one coloured, moving
+ * thing, by the owner's request (a glowing button whose colours shift, with a few rising dots). Still under reduced
+ * motion; phones under 481px keep it in the account menu instead, so the header still fits from 360px.
+ */
+const WRAPPED_URL = "https://genclass.dev/wrapped";
+const WRAPPED_BUTTON = `<a class="sb-wr" href="${WRAPPED_URL}"><span class="l">AI</span><span>Wrapped '26</span></a>\n`;
+
 /** The header: the project switcher (or the page's name), Connect; search, the theme, help and the account. */
 function header(o: StudioOptions): string {
   const p = o.project;
@@ -954,7 +974,7 @@ function header(o: StudioOptions): string {
   const me = o.user
     ? `<div class="dd"><button class="sb-av" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Account">${esc((o.user.label.replace(/^@/, "").charAt(0) || "?").toUpperCase())}</button><div class="dd-m end" role="menu" hidden><div class="who">${esc(
         o.user.label,
-      )}${o.user.sub ? `<small>${esc(o.user.sub)}</small>` : ""}</div><hr><a href="/account">${icon("box", 14)}All apps</a><a href="/account#settings">${icon("settings", 14)}Account settings</a><a href="/account/billing">${icon(
+      )}${o.user.sub ? `<small>${esc(o.user.sub)}</small>` : ""}</div><hr><a href="/account">${icon("box", 14)}All apps</a><a href="${WRAPPED_URL}">${icon("sparkles", 14)}AI Wrapped 2026</a><a href="/account#settings">${icon("settings", 14)}Account settings</a><a href="/account/billing">${icon(
         "receipt",
         14,
       )}Billing</a><hr><form method="post" action="/logout"><button type="submit">${icon("logout", 14)}Sign out</button></form></div></div>`
@@ -963,7 +983,7 @@ function header(o: StudioOptions): string {
 <button class="sb-ib sb-burger" type="button" data-burger aria-label="Menu" aria-expanded="false">${icon("menu", 15)}</button>
 <a class="sb-home" href="${o.user ? "/account" : "https://genclass.dev/"}" aria-label="${o.user ? "All apps" : "GenClass"}">${MARK}</a>
 <nav class="sb-crumbs" aria-label="Breadcrumb">${projectMenu}</nav>
-${acts}
+${o.user ? WRAPPED_BUTTON : ""}${acts}
 <div class="sb-mid"><button class="sb-search" type="button" data-open="m-cmd" aria-label="Search">${icon("search", 15)}<span>Search pages, problems, settings…</span><kbd>⌘K</kbd></button></div>
 <div class="sb-right">
 <span>${themeButton("sb-ib")}</span>

@@ -1,0 +1,23 @@
+{
+  "name": "@genclass/wrapped",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GenClass AI Wrapped: a year of AI use, read on your own machine, as a story, a roast and a card to share. The core (stats, roasts, characters, estimates, share model), the local collectors the genclass CLI runs, and the browser app genclass.dev/wrapped serves.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    "./core": "./src/core/index.mjs",
+    "./collect": "./src/collect/index.mjs"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0",
+    "vitest": "^5.0.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
