@@ -19,7 +19,7 @@ npm run build -w @genclass/runtime && npm run build -w @genclass/node
 node bench/sentry/e2e.mjs
 node bench/sentry/e2e-browser.mjs          # CHROMIUM_PATH=<chromium> for a browser Playwright did not install
 node bench/sentry/browser-size.mjs
-node bench/sentry/server-overhead.mjs --repeats 3 && node bench/sentry/server-overhead.mjs --rate 1000 --repeats 3
+node bench/sentry/server-overhead.mjs --repeats 5 && node bench/sentry/server-overhead.mjs --rate 1000 --repeats 5
 ```
 
 ## What each collector kept (2026-12-05, Node 22.23.4, Chromium 159 headless shell, macOS arm64)
@@ -80,17 +80,67 @@ actions, the situation engine and the policy gate), not error monitoring alone. 
 the first load (`docs/runtime/RESULTS.md` section 30) and 9.2 KB loaded after the page starts, only when the app
 turns it on.
 
-## Server overhead
+## Server overhead (2026-12-06, Apple M6, 12 cores, Node 22.23.4)
 
-Not measured yet on a quiet machine: the full numbers are still to come. `server-overhead.mjs` runs the same
-`node:http` app (`server-app.mjs`) with no SDK, with `@sentry/node` (errors only; tracing) and with `@genclass/node`
-(errors only; tracing), each in its own process, against a local sink that answers at once. One request in 20 goes to
-a route that throws a `TypeError` and reports it.
+`server-overhead.mjs` runs the same `node:http` app (`server-app.mjs`) with no SDK, with `@sentry/node` (errors only;
+tracing) and with `@genclass/node` (errors only; tracing), each in its own process, against a local sink that answers
+at once. One request in 20 goes to a route that throws a `TypeError` and reports it. The setups are one line each
+(`variants/`): `Sentry.init({ dsn })`, with `tracesSampleRate: 1` for tracing; `init({ tracesSampleRate: 0 })` and
+`init({ tracesSampleRate: 1 })` for `@genclass/node`, which still sends the trace of a request whose error it captured
+(its README, "Sampling"), so its errors-only rows deliver one span per error.
+
+Measured builds: `@sentry/node` 11.23.0; `@genclass/node` 0.1.0 at commit 08c7a77f, no uncommitted changes, dist sha256
+`daaf50a115b6...` (each JSON's `sdks`). Five repeats of every variant, in rotation, 8 s each after 2 s of warm-up. No run
+was client-bound. The machine was otherwise idle but not dedicated (load average 2.3 to 4.0 during the runs), and the
+app with no SDK served between 60,013 and 85,909 requests a second across the 10 unpaced runs, so compare variants
+within one table, not across tables. Each cell is the median of 5, with the range under it in the JSON.
+
+As fast as the server answers (`--repeats 5`, 32 connections from 4 load clients; the app's process at 93 to 99% of
+one core with no SDK):
+
+| variant | req/s, same error (vs none) | req/s, distinct errors (vs none) | p99 ms, same / distinct | RSS MB, same / distinct | errors delivered / failed, distinct | spans delivered / requests, same error |
+|---|---|---|---|---|---|---|
+| none | 78,139 | 62,132 | 0.93 / 1.14 | 96 / 90 | | |
+| `@sentry/node`, errors | 43,279 (-44.6%) | 34,121 (-45.1%) | 1.64 / 2.17 | 148 / 150 | 16,450 / 16,450 | |
+| `@sentry/node`, tracing | 10,758 (-86.2%) | 10,653 (-82.9%) | 5.88 / 5.25 | 530 / 505 | 2,511 / 5,030 | 94,307 / 109,146 |
+| `@genclass/node`, errors | 55,021 (-29.6%) | 50,750 (-18.3%) | 1.58 / 1.72 | 139 / 138 | 25,111 / 25,128 | |
+| `@genclass/node`, tracing | 55,090 (-29.5%) | 47,718 (-23.2%) | 1.53 / 1.86 | 140 / 141 | 22,992 / 22,992 | 546,380 / 546,549 |
+
+Ranges over the 5 runs, req/s: none 70,217 to 85,909 and 60,013 to 74,397; Sentry errors 37,716 to 46,371 and 26,587
+to 35,174; Sentry tracing 10,296 to 11,766 and 8,394 to 10,845; GenClass errors 52,130 to 59,497 and 36,107 to
+53,517; GenClass tracing 50,602 to 58,788 and 40,168 to 51,124. At this load `@sentry/node` with tracing delivered 86%
+of its spans and, with distinct errors, half of its errors (its transport holds 64 sends in flight and drops the rest);
+`@genclass/node` delivered all but what it still held when memory was read (it sends every 5 s, or at 20 errors or
+500 spans). With the same error every time, `@sentry/node` sent one (its `Dedupe` integration) where `@genclass/node`
+sent each. The GenClass process uses more than one core at this load (114 to 127%) because it gzips off the main
+thread.
+
+Paced at 1,000 requests a second (`--rate 1000 --repeats 5`, one load client), so every variant does the same work:
+
+| variant | CPU ms per 1,000 req, same / distinct | p50 ms, same error | p99 ms, same / distinct | RSS MB, same / distinct | JS heap MB | start-up ms | sent in 10 s (requests, KB), distinct |
+|---|---|---|---|---|---|---|---|
+| none | 110.6 / 120.9 | 0.16 | 0.51 / 0.51 | 71 / 71 | 7.1 | 51 | |
+| `@sentry/node`, errors | 195.3 / 241.3 | 0.23 | 0.95 / 1.27 | 144 / 144 | 21.1 | 232 | 500, 4,450 |
+| `@sentry/node`, tracing | 403.5 / 473.7 | 0.25 | 1.58 / 1.90 | 183 / 224 | 21.6 | 224 | 10,500, 45,997 |
+| `@genclass/node`, errors | 140.4 / 140.0 | 0.19 | 0.66 / 0.61 | 112 / 112 | 8.5 | 62 | 26, 45 |
+| `@genclass/node`, tracing | 125.0 / 183.4 | 0.17 | 0.84 / 0.70 | 112 / 112 | 8.5 | 57 | 26, 438 |
+
+CPU per 1,000 requests at this rate moves a lot between runs (none: 74.8 to 141.9; `@genclass/node` tracing: 110.0
+to 196.9; `@sentry/node` tracing: 356.9 to 588.3), so a gap under about 50 ms is not a measured difference. Memory and
+start-up hardly move (RSS within 5 MB in every paced variant but Sentry tracing, 172 to 248). What is measured here:
+`@sentry/node` 11 with tracing on costs this app about 3 times the CPU of no SDK and sends one request per trace
+(span streaming); `@genclass/node` sends one batch about every 5 s; at saturation it keeps 70 to 82% of the app's
+throughput where `@sentry/node` keeps 55% (errors only) and 14 to 17% (tracing). Not measured: other machines, other
+frameworks than `node:http`, real network latency to a collector, and Sentry configured with a lower trace sample
+rate (`BENCH_SAMPLE=0.1` runs the tracing variants at 10%).
+
+How it runs:
 
 ```bash
-node bench/sentry/server-overhead.mjs --repeats 3                          # results/server-overhead.json
-node bench/sentry/server-overhead.mjs --rate 1000 --repeats 3              # results/server-overhead-rate-1000.json
-node bench/sentry/server-overhead.mjs --rate 1000 --repeats 3 --distinct   # results/server-overhead-rate-1000-distinct.json
+node bench/sentry/server-overhead.mjs --repeats 5                          # results/server-overhead.json
+node bench/sentry/server-overhead.mjs --repeats 5 --distinct               # results/server-overhead-distinct.json
+node bench/sentry/server-overhead.mjs --rate 1000 --repeats 5              # results/server-overhead-rate-1000.json
+node bench/sentry/server-overhead.mjs --rate 1000 --repeats 5 --distinct   # results/server-overhead-rate-1000-distinct.json
 ```
 
 The load comes from `--clients` worker threads that share the `--concurrency` keep-alive connections (32): 4 clients
@@ -135,11 +185,3 @@ even), and every count from one run, the one with the median requests (the lower
 is named with the number of runs it has. The JSON's `sdks` names the builds measured: `@sentry/node`'s version, and
 `@genclass/node`'s version, the commit, whether its `src` or `package.json` had uncommitted changes and its dist's
 sha256 (with `distSha256AtEnd` when the dist was rebuilt during the run); the table's heading prints the same.
-
-The first paced run (`results/server-overhead-rate-1000.json`) must be run again, whole, before any column of it is
-quoted. It counted delivered records the earlier way (from the end of the warm-up until the process had ended, next to
-the measured run's failed requests, while requests and kilobytes sent were counted from spawn), so it counted warm-up
-records sent after the warm-up, missed what GenClass still held at the end, and showed Sentry's one error as sent but
-not delivered. And the `@genclass/node` build it measured has since been replaced (its transport changed after that
-run), while the file does not say which build it was. Numbers go here and in `docs/runtime/RESULTS.md` once they are
-measured.

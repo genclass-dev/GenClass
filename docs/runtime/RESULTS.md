@@ -1697,3 +1697,24 @@ GenClass's first load is larger than any of Sentry's because it carries the whol
 engine, the policy gate), not only monitoring; Live Watch and the model load later, on their own conditions. Not measured yet:
 the chunk's CPU and memory on real pages, and the collector's cost per page load. This is not a detection feature:
 there is no recall or false-intervention rate to report.
+
+## 31. Server SDK overhead next to `@sentry/node` (development Mac, Node 22.23.4, 2026-12-06, branch `feat/platform-parity`)
+
+`bench/sentry/server-overhead.mjs`: the same `node:http` app with no SDK, `@sentry/node` 11.23.0 and `@genclass/node`
+0.1.0 (commit 08c7a77f), errors only and with every trace sampled, against a local sink; one request in 20 throws.
+Medians of 5 runs each; the ranges, the method and the delivered counts are in `bench/sentry/README.md` and
+`bench/sentry/results/server-overhead*.json`. The machine was not dedicated: the app with no SDK served 60,013 to
+85,909 requests a second across runs, so compare the rows of one column, not one column with another.
+
+| variant | throughput vs no SDK, unpaced, same error / distinct errors | CPU ms per 1,000 requests at 1,000 req/s, same / distinct | p99 ms at 1,000 req/s, same / distinct | RSS MB at 1,000 req/s |
+|---|---|---|---|---|
+| no SDK | 78,139 / 62,132 req/s | 110.6 / 120.9 | 0.51 / 0.51 | 71 |
+| `@sentry/node`, errors | -44.6% / -45.1% | 195.3 / 241.3 | 0.95 / 1.27 | 144 |
+| `@sentry/node`, tracing | -86.2% / -82.9% | 403.5 / 473.7 | 1.58 / 1.90 | 183 / 224 |
+| `@genclass/node`, errors | -29.6% / -18.3% | 140.4 / 140.0 | 0.66 / 0.61 | 112 |
+| `@genclass/node`, tracing | -29.5% / -23.2% | 125.0 / 183.4 | 0.84 / 0.70 | 112 |
+
+CPU per 1,000 requests at the paced rate moves a lot between runs of one variant (no SDK: 74.8 to 141.9), so of
+those gaps only the Sentry tracing rows' is a measured difference. Unpaced, `@sentry/node` with tracing delivered 86% of its spans and,
+with distinct errors, half of its errors; `@genclass/node` delivered all but what it still held when memory was read.
+This is not a detection feature: there is no recall or false-intervention rate to report.
