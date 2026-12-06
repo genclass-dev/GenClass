@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { CHAPTERS, buildWrapped } from "../src/core/index.mjs";
 import { INTENSITIES } from "../src/core/roast-engine.mjs";
-import { CHAR_POSITIONS, FORMATS, PRESETS, THEMES, buildPublic, defaultSelection, validatePublic } from "../src/core/share.mjs";
+import { CHAR_POSITIONS, FORMATS, IMPACT, PRESETS, STATS, THEMES, buildPublic, defaultSelection, validatePublic } from "../src/core/share.mjs";
 import { SIZES, renderCard, renderSingle, renderVersus, stampSample } from "../src/core/cards.mjs";
 import { environment, bill, ENERGY_WH, WATER_L_PER_KWH, CO2_KG_PER_KWH } from "../src/core/estimate.mjs";
 import { PRICES_AS_OF, priceOf, priceReply } from "../src/core/pricing.mjs";
@@ -72,6 +72,40 @@ describe("cards: every format, theme and character position", () => {
     }
     if (pub.roasts?.length) expectSvg(renderSingle(pub, "roast", 0), `${name}/single roast`);
     if (pub.achievements?.length) expectSvg(renderSingle(pub, "achievement", 0), `${name}/single achievement`);
+  });
+
+  it("the first message the person shared goes on the story, square, portrait and (with room) print cards, whole", () => {
+    // 211 characters, the length of a real report; plus markup that must come out escaped
+    const long = "ok so the checkout total still shows the old price after I change the quantity and press back, and the <b>coupon</b> box clears itself when I tab out, can you please look at both before the demo tomorrow ok";
+    for (const name of PERSONAS) {
+      const v = buildWrapped(persona(name), { intensity: "cook", seed: 5 });
+      const full = { ...defaultSelection(v), stats: STATS.map((x: any) => x.key), impact: IMPACT.map((x: any) => x.key) };
+      for (const sel of [defaultSelection(v), full]) {
+        const base = validatePublic(buildPublic(v, sel)).value!;
+        expect(base.insights, name).toBeUndefined();
+        const pub = validatePublic({ ...base, insights: { quotes: [{ text: long }, { text: "second one stays off the cards" }] } }).value!;
+        for (const format of ["story", "square", "portrait"]) {
+          const svg = renderCard(pub, format);
+          expectSvg(svg, `${name}/${format}`);
+          expect(svg, `${name}/${format}`).toContain('<g class="msg">');
+          expect(svg).toContain("ACTUAL MESSAGE");
+          expect(svg, `${name}/${format}: the last words are on the card`).toContain("demo tomorrow ok”");
+          expect(svg).toContain("&lt;b&gt;coupon&lt;/b&gt;");
+          expect(svg).not.toContain("second one stays off");
+          // without a message there is no bubble
+          expect(renderCard(base, format), `${name}/${format}`).not.toContain('class="msg"');
+        }
+      }
+      const print = renderCard(validatePublic({ ...validatePublic(buildPublic(v, defaultSelection(v))).value!, insights: { quotes: [{ text: long }] } }).value!, "print");
+      expectSvg(print, `${name}/print`);
+      if (print.includes("IN THEIR OWN WORDS")) expect(print).toContain("demo tomorrow ok”");
+    }
+    // the link preview and the character poster stay as they were
+    const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
+    const base = validatePublic(buildPublic(v, defaultSelection(v))).value!;
+    const pub = validatePublic({ ...base, insights: { quotes: [{ text: long }] } }).value!;
+    for (const format of ["landscape", "poster"]) expect(renderCard(pub, format)).toBe(renderCard(base, format));
+    expect(renderCard(pub, "print")).toContain("IN THEIR OWN WORDS");
   });
 
   it("a message the person shared gets its own card", () => {
