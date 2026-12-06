@@ -48,7 +48,7 @@ export function startMonitor(rt: RuntimeImpl, opt: unknown, release: unknown, te
         ? "telemetry-off"
         : !t.token && t.endpoint == DEFAULT_TELEMETRY_ENDPOINT
           ? "no-token"
-          : typeof g.addEventListener != "function" || typeof g.removeEventListener != "function"
+          : !g.addEventListener || !g.removeEventListener
             ? "unsupported"
             : undefined,
   };
@@ -57,7 +57,7 @@ export function startMonitor(rt: RuntimeImpl, opt: unknown, release: unknown, te
   const early: EarlyError[] = [];
   let c: MonitorController | undefined;
   let dead = false;
-  /** The raw value the window listeners saw last: the runtime's own error observer reports it again. */
+  /** A raw value one of the two paths (the window listeners, the runtime's observer) saw and the other has not yet. */
   let last: unknown;
   const feed = (handled: boolean, raw: unknown, ev?: unknown): void => {
     try {
@@ -69,8 +69,12 @@ export function startMonitor(rt: RuntimeImpl, opt: unknown, release: unknown, te
     }
   };
   // a failed image or script fires a plain "error" Event with no message: not an error here
-  const onError = (e: ErrorEvent) => (typeof e.message == "string" || e.error) && feed(false, (last = e.error ?? e.message), e);
-  const onRejection = (e: PromiseRejectionEvent) => feed(false, (last = e.reason));
+  const seen = (raw: unknown, ev?: unknown): void => {
+    last = raw === last ? undefined : raw;
+    feed(false, raw, ev);
+  };
+  const onError = (e: ErrorEvent) => (typeof e.message == "string" || e.error) && seen(e.error ?? e.message, e);
+  const onRejection = (e: PromiseRejectionEvent) => seen(e.reason);
   const lo = { capture: true, passive: true };
   const report = rt.reportError;
   const off = (): void => {
@@ -80,12 +84,16 @@ export function startMonitor(rt: RuntimeImpl, opt: unknown, release: unknown, te
     if (rt.reportError == wrapped) rt.reportError = report;
   };
   const wrapped = (e: unknown, i?: { source?: string }): void => {
-    if (e !== last) feed(true, e);
-    last = undefined;
+    const ev = (g as { event?: { error?: unknown; message?: unknown; reason?: unknown } }).event;
+    if (e === last) last = undefined;
+    // called while the window dispatches this very error or rejection: the runtime's own observer, not the app
+    else if (ev && (ev.reason ?? ev.error ?? ev.message) === e) last = e;
+    else feed(true, e);
     report.call(rt, e, i);
   };
-  // capture phase: at the window these run before the runtime's own error observer (src/observe/errors.ts), which
-  // reports the same value again through reportError; `last` keeps that from counting as a second, handled error
+  // The runtime's own error observer (src/observe/errors.ts) reports every window error and rejection again through
+  // reportError, after these listeners or before them (Chromium runs it first at the window, though these capture):
+  // each counts once, as unhandled: whichever sees it first sets `last`, the other clears it
   g.addEventListener("error", onError as never, lo);
   g.addEventListener("unhandledrejection", onRejection as never, lo);
   rt.reportError = wrapped;

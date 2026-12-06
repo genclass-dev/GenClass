@@ -1685,13 +1685,15 @@ after `GenClass.init` when the app turned it on.
 
 | what | measured |
 |---|---|
-| first load, `/auto`, minified + gzip (`test/first-load-size.mjs` against main at `b09c45e2`, built the same way) | 109.604 KB, main 109.149 KB: +0.454 KB |
-| first load, main entry | 101.324 KB, main 100.906 KB: +0.418 KB |
-| the chunk, `dist/monitor/index.js`, gzip -9 | 12.09 KB (38.3 KB raw) |
+| first load, `/auto`, minified + gzip (`test/first-load-size.mjs` against main at `b09c45e2`, built the same way) | 109.640 KB, main 109.149 KB: +0.490 KB |
+| first load, main entry | 101.373 KB, main 100.906 KB: +0.467 KB |
+| the chunk as an app's bundler ships it (`bench/sentry/browser-size.mjs`: esbuild 0.27.7, minified, gzip -9) | 9.16 KB; the unminified `dist/monitor/index.js` is 12.09 KB gzip (38.3 KB raw) |
 
-`test/bundle.test.ts` now holds the first load under 109.66 KB and 101.4 KB. For scale, not a like-for-like
-comparison: Sentry's documented browser bundle sizes (gzip) are about 33 KB for errors alone and 55 KB with tracing,
-and those load up front; GenClass's first load is larger than either because it carries the runtime itself
-(observation, the situation engine, the policy gate), and the monitor adds the numbers above on top. Not measured yet:
+`test/bundle.test.ts` now holds the first load under 109.66 KB and 101.4 KB. Next to Sentry, measured the same way
+(`bench/sentry/browser-size.mjs`, `@sentry/browser` 11.23.0, the same esbuild settings): Sentry's first load is 31.47 KB
+for errors, 55.83 KB with tracing, 76.00 KB with Session Replay and 96.79 KB with both; GenClass's is 109.6 KB
+(`/auto`) and 101.4 KB (`GenClass.init({ token, monitor: true })`), with the monitor's 9.2 KB after the page starts.
+GenClass's first load is larger than any of Sentry's because it carries the whole runtime (observation, the situation
+engine, the policy gate), not only monitoring; Live Watch and the model load later, on their own conditions. Not measured yet:
 the chunk's CPU and memory on real pages, and the collector's cost per page load. This is not a detection feature:
 there is no recall or false-intervention rate to report.

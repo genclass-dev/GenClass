@@ -64,13 +64,20 @@ class Target {
       (this.ls.get(type) ?? []).filter((x) => !(x.fn === fn && x.capture === capture)),
     );
   }
-  dispatch(type: string, e: Record<string, unknown> = {}) {
+  /** The event being dispatched, as browsers expose it (window.event). */
+  event: unknown;
+  /** `bubbleFirst`: non-capture listeners first, as Chromium runs the window's error listeners. */
+  dispatch(type: string, e: Record<string, unknown> = {}, bubbleFirst = false) {
     const ev = { type, target: this, ...e };
     const list = this.ls.get(type) ?? [];
-    for (const x of [...list.filter((l) => l.capture), ...list.filter((l) => !l.capture)]) {
+    const cap = list.filter((l) => l.capture);
+    const bub = list.filter((l) => !l.capture);
+    this.event = ev;
+    for (const x of bubbleFirst ? [...bub, ...cap] : [...cap, ...bub]) {
       if (x.once) this.removeEventListener(type, x.fn, { capture: x.capture });
       x.fn(ev);
     }
+    this.event = undefined;
     return ev;
   }
   count(type: string, capture?: boolean) {
@@ -348,6 +355,29 @@ describe("errors with their stack (TELEMETRY.md Monitor: errors)", () => {
     expect(errors[0].spanId).toMatch(/^[0-9a-f]{16}$/);
     // the runtime's own error handling saw it as before
     expect(p.rt.history().filter((x) => x.kind === "error").length).toBe(1);
+  });
+
+  it("the runtime's observer before the window listener (as Chromium runs them): still once, unhandled; a later reportError of it is handled", async () => {
+    const p = await page();
+    const e = new TypeError("Cannot read properties of undefined (reading 'total')");
+    const r = new RangeError("order total out of range");
+    p.win.dispatch("error", { message: e.message, error: e }, true);
+    p.win.dispatch("unhandledrejection", { reason: r }, true);
+    await p.clock.advance(2_000);
+    expect(p.all("errors").map((x) => [x.type, x.handled])).toEqual([
+      ["TypeError", false],
+      ["RangeError", false],
+    ]);
+    // the runtime saw each once too
+    expect(p.rt.history().filter((x) => x.kind === "error").length).toBe(2);
+    // the app passing the same error to reportError later is a handled report of its own
+    p.rt.reportError(e, { source: "app" });
+    await p.clock.advance(2_000);
+    expect(p.all("errors").map((x) => [x.type, x.handled])).toEqual([
+      ["TypeError", false],
+      ["RangeError", false],
+      ["TypeError", true],
+    ]);
   });
 
   it("an unhandled rejection is unhandled; runtime.reportError is handled; a failed image (no message) is nothing", async () => {
