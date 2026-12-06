@@ -18,6 +18,7 @@ import {
   runtimeHasTokens,
   safeNext,
   secretFromLink,
+  SIGNED_IN_HOME,
   USER_CODE_RE,
 } from "../src/auth.js";
 import { decodeCbor, decodeFirst } from "../src/cbor.js";
@@ -403,6 +404,26 @@ describe("accounts: passkeys (WebAuthn, attestation none), added to an account a
 
 // ------------------------------------------------------------------------------------------------- sessions
 
+describe("accounts: a visitor already signed in sees the account, not Get started", () => {
+  it("/signup, /login and a Google start without ?next open the Apps view, which an account with no app keeps", async () => {
+    const { env, sql } = setup(GOOGLE);
+    const { cookie } = await signedIn(env);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM projects")[0]!.n).toBe(0);
+    expect(SIGNED_IN_HOME).toBe("/account#projects");
+    for (const path of ["/signup", "/login", "/auth/google"]) {
+      const r = await call(env, "GET", path, { cookie, origin: null });
+      expect(r.status, path).toBe(302);
+      expect(r.headers.get("location"), path).toBe(SIGNED_IN_HOME);
+    }
+    // the hash is what keeps it there: the page's script sends only a bare /account on to Get started
+    const html = await (await call(env, "GET", "/account", { cookie })).text();
+    expect(html).toContain('if (cfg.start && !location.hash) { location.replace("/account/get-started"); return; }');
+    expect(html).toContain('<div id="projects" data-v="projects">');
+    // a ?next still wins, and a sign-in that just finished still lands on /account (tested with each provider)
+    expect((await call(env, "GET", "/login?next=%2Faccount%2Fbilling", { cookie })).headers.get("location")).toBe("/account/billing");
+  });
+});
+
 describe("accounts: sessions, logout and CSRF", () => {
   it("stores only a hash of the session cookie, expires after 30 days, and logout revokes it", async () => {
     const { env, sql } = setup();
@@ -481,7 +502,7 @@ describe("accounts: sessions, logout and CSRF", () => {
     expect(html).not.toMatch(/ style="/);
 
     const { cookie } = await signedIn(env);
-    expect((await call(env, "GET", "/login", { cookie })).headers.get("location")).toBe("/account");
+    expect((await call(env, "GET", "/login", { cookie })).headers.get("location")).toBe(SIGNED_IN_HOME);
     expect((await call(env, "GET", "/signup?next=/login/device?code=BCDF-GHJK", { cookie })).headers.get("location")).toBe("/login/device?code=BCDF-GHJK");
     const made = (await (await call(env, "POST", "/api/account/projects", { body: { name: "</script><img src=x onerror=alert(1)>" }, cookie })).json()) as any;
     for (const path of ["/account", `/account/apps/${made.project.id}`]) {
@@ -2235,7 +2256,7 @@ describe("accounts: email and password sign-in", () => {
     expect((await pwLogin(env, "ada@example.com", PW, { next: "//evil.example" })).json.next).toBe("/account");
     expect((await pwLogin(env)).json.next).toBe("/account");
     // a signed-in visitor of /login goes straight on
-    expect((await call(env, "GET", "/login", { cookie: sessionOf(r.res) })).headers.get("location")).toBe("/account");
+    expect((await call(env, "GET", "/login", { cookie: sessionOf(r.res) })).headers.get("location")).toBe(SIGNED_IN_HOME);
   });
 
   it("a wrong password and an unknown email get the same answer after the same work (600,000 iterations, in WebCrypto calls of at most 100,000)", async () => {
