@@ -674,7 +674,7 @@ GenClass.init({
     include: { situation: true },    // also send the redacted situation text (default: off)
   },
   analytics: true,                   // 0.3.0-beta.1: interaction analytics for the app's dashboard (default: off; needs the token; visits and navigation paths from 0.3.0-beta.2)
-  monitor: { traces: 0.1 },          // unreleased: errors, page speed, traces (default: off; on with the token once set; "Monitor" above)
+  monitor: { traces: 0.1 },          // unreleased: errors, page speed, traces (default: off; needs the token; "Monitor" above)
   release: "web@1.4.2",              // unreleased: the monitor's release name
 });
 ```

@@ -606,3 +606,32 @@ anything" (section 13), on these terms:
   maps no fact to a diagnosis or an action. Model-visible text is unchanged (`situation-v2.3`).
 - **Nothing leaves the machine.** It talks only to a loopback URL; telemetry is unchanged.
 - **Determinism (section 0 rule 3).** Timing uses the injected `Clock`; schedules are hashes of a seed and a request key.
+
+## 17. The monitor (added 2026-12-05; owner to confirm before merge)
+
+`src/monitor/` (protocol: `docs/platform/PROTOCOL.md`; what is sent: TELEMETRY.md "Monitor"). Error monitoring,
+page speed and request spans for the app's dashboard, not a detector:
+
+- **Opt-in.** Off unless the app sets `monitor: true` (or an object, or its script-tag and meta forms), and only while
+  telemetry is on with the app's token or a custom endpoint. Every telemetry opt-out turns it off. Off means nothing:
+  no listener, no import, no request.
+- **Read-only (section 0 rules 1 and 2, section 13).** A first-load stub adds two passive capture listeners (`error`,
+  `unhandledrejection`) that never call `preventDefault`, and wraps `runtime.reportError` and `runtime.scopeOf` only to
+  read their arguments; both then run unchanged. The lazy chunk uses passive listeners and PerformanceObservers. No
+  header is added and no request, response or page is held, delayed or changed: a browser request is linked to the
+  server's trace by reading the response's `Server-Timing` from its resource timing entry, or by joining a
+  `traceparent` or `sentry-trace` header the app's own code already sent.
+- **Never model input.** It never calls `rt.user`, `rt.emit` or `rt.op` and never writes to the event log; nothing it
+  computes reaches a situation, a fact, the gate or the model. Model-visible text is unchanged (`situation-v2.3`). Its
+  checks (freezes, failed and slow requests) are measurements with fixed thresholds, never a diagnosis.
+- **What is sent.** `genclass-ingest/1` batches to `/v1/ingest` next to the telemetry endpoint: errors with their
+  frames and the last steps before them (kinds and labels, never page text or typed values), page-speed measurements
+  with their causes (elements by selector, scripts by file and function), request spans by method and normalised
+  route, one session per page load. Messages are scrubbed before sending; the collector cleans every record again
+  (`telemetry-worker/src/platform/model.ts`). Bounded per page load (requests, bytes, errors, spans).
+- **Determinism (section 0 rule 3), with one exception.** Times use the injected `Clock`. Trace and span ids and the
+  traces sample come from `crypto.getRandomValues`, because W3C trace ids must be unique across machines; they never
+  reach a situation, the event log or the model, so situations stay byte-identical for the same inputs.
+- **Cost.** The stub adds at most 0.5 KB to the first load (`test/first-load-size.mjs`, RESULTS.md section 30); the
+  rest is a chunk loaded after the page starts.
+

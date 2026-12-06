@@ -1,6 +1,7 @@
 // Error monitoring, page speed and traces: the lazy chunk (TELEMETRY.md "Monitor", docs/platform/PROTOCOL.md). Loaded by
-// src/monitor/start.ts when telemetry runs with the app's token (or a custom endpoint) and the app did not turn the
-// monitor off. It sends genclass-ingest/1 batches to the collector's /v1/ingest, next to the telemetry endpoint.
+// src/monitor/start.ts when the app turned the monitor on (`monitor: true`; off by default) and telemetry runs with the
+// app's token (or a custom endpoint). It sends genclass-ingest/1 batches to the collector's /v1/ingest, next to the
+// telemetry endpoint.
 //
 // What it reports, per page load:
 // - Errors: unhandled errors and rejections (from the stub's capture listeners), errors passed to runtime.reportError
