@@ -276,6 +276,12 @@ export interface ShellOptions {
    * the `noindex, nofollow` every other page of this worker carries. The response must send the same X-Robots-Tag.
    */
   index?: boolean;
+  /** An indexed page's search snippet: a meta description (also its og:description). */
+  description?: string;
+  /** An indexed page's own address: its canonical link and og:url, with the Open Graph and X card tags. */
+  canonical?: string;
+  /** The picture a link preview shows (og:image), with canonical. */
+  image?: string;
 }
 
 /** genclass.dev's sign-in backdrop script; bump ?v= with site/public/signin-mesh.js (assets are cached immutably). */
@@ -286,6 +292,21 @@ const DEFAULT_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a h
 
 /** The nav of /start itself and the unlock page: no button to the page you are on. */
 export const QUIET_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login">Sign in</a>${themeButton("thm")}`;
+
+/** The description, canonical link and link-preview tags of a page meant to be found (opts.index); nothing otherwise. */
+function searchMeta(title: string, opts: ShellOptions): string {
+  if (!opts.index) return "";
+  const lines: string[] = [];
+  if (opts.description) lines.push(`<meta name="description" content="${esc(opts.description)}">`);
+  if (opts.canonical) {
+    lines.push(`<link rel="canonical" href="${esc(opts.canonical)}">`, '<meta property="og:type" content="website">', '<meta property="og:site_name" content="GenClass">',
+      `<meta property="og:url" content="${esc(opts.canonical)}">`, `<meta property="og:title" content="${esc(title)}">`);
+    if (opts.description) lines.push(`<meta property="og:description" content="${esc(opts.description)}">`);
+    if (opts.image) lines.push(`<meta property="og:image" content="${esc(opts.image)}">`);
+    lines.push(`<meta name="twitter:card" content="${opts.image ? "summary_large_image" : "summary"}">`);
+  }
+  return lines.map((l) => `${l}\n`).join("");
+}
 
 /** The page frame shared by every page this worker serves. */
 export function shell(nonce: string, title: string, body: string, script: string, opts: ShellOptions = {}): string {
@@ -300,7 +321,7 @@ export function shell(nonce: string, title: string, body: string, script: string
 <meta name="robots" content="${opts.index ? "index, follow" : "noindex, nofollow"}">
 <meta name="referrer" content="${opts.account ? "same-origin" : "no-referrer"}">
 <title>${esc(title)}</title>
-${ICON_LINKS}
+${searchMeta(title, opts)}${ICON_LINKS}
 ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
 <script nonce="${nonce}">${THEME_HEAD_JS}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

@@ -652,8 +652,11 @@ export async function routeGithub(request: Request, url: URL, path: string, env:
   if (path === "/github") {
     if (!get) return fail(405, "method not allowed");
     const nonce = randomBase62(22);
-    // the one page of this worker meant to be found: what the app is, before anyone installs it
-    return html(200, githubLandingPage(nonce, { slug: cfg.slug, privateRepos: cfg.privateRepos }), nonce, { "x-robots-tag": "index, follow" });
+    // the one page of this worker meant to be found: what the app is, before anyone installs it. It is listed at one
+    // address, this server's own (AUTH_ORIGIN, genclass.dev unless set): the same page reached through another host
+    // (the worker's workers.dev name) says noindex, so a search engine never holds two copies of it
+    const listed = new URL(request.url).origin === cfg.origin;
+    return html(200, githubLandingPage(nonce, { slug: cfg.slug, privateRepos: cfg.privateRepos, url: `${cfg.origin}/github`, listed }), nonce, { "x-robots-tag": listed ? "index, follow" : "noindex, nofollow" });
   }
   if (path === "/github/install") return get ? redirect(installUrl(cfg)) : fail(405, "method not allowed");
   if (path === "/github/setup") {
