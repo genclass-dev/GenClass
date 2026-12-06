@@ -836,16 +836,30 @@ function printCard(pub, T0) {
   const row = (k, v, yy) => `<text x="${P}" y="${yy}" font-family="${T.body}" font-size="28" fill="${T.sub}">${esc(k)}</text><text x="${W - P}" y="${yy}" text-anchor="end" font-family="${T.body}" font-weight="800" font-size="28" fill="${T.ink}">${esc(v)}</text><line x1="${P}" y1="${yy + 16}" x2="${W - P}" y2="${yy + 16}" stroke="${T.line}" stroke-width="2"/>`;
   const sect = (t, yy) => `<text x="${P}" y="${yy}" font-family="${MONO}" font-weight="700" font-size="22" letter-spacing="3" fill="${T.a1}">${esc(t)}</text>`;
   const stats = statsOf(pub);
+  const impact = impactOf(pub);
+  const msg = firstMessage(pub);
+  const MSG = { size: 28, lh: 38, max: 4 };
+  const msgLines = msg ? wrapText(`“${msg}”`, MSG.size, (W - 2 * P) * 0.92, MSG.max) : [];
+  const msgH = msg ? 46 + msgLines.length * MSG.lh + 30 : 0;
+  const invoiceH = impact.length ? 46 + impact.length * 50 + 50 : 0;
+  const end = H - 150; // the last text line ends above the footer
+  // a shared message makes room for itself: when one row per stat would leave it no room, the stats go in a grid
+  const grid = !!msg && stats.length > 0 && y + 46 + stats.length * 50 + 20 + invoiceH + msgH > end;
   if (stats.length) {
     body += sect("USAGE", y);
     y += 46;
-    for (const s of stats) {
-      body += row(s.label, s.value, y);
-      y += 50;
+    if (grid) {
+      const s = statList(T, stats, P, y, W - 2 * P, 3, { label: 18, value: 34, gapY: 18 });
+      body += s.svg;
+      y += s.h + 56;
+    } else {
+      for (const s of stats) {
+        body += row(s.label, s.value, y);
+        y += 50;
+      }
+      y += 20;
     }
-    y += 20;
   }
-  const impact = impactOf(pub);
   if (impact.length) {
     body += sect("THE INVOICE (ESTIMATES)", y);
     y += 46;
@@ -856,13 +870,14 @@ function printCard(pub, T0) {
     body += `<text x="${P}" y="${y + 4}" font-family="${T.body}" font-size="20" fill="${T.sub}">Ranges from published measurements; method and sources at genclass.dev/wrapped#method.</text>`;
     y += 50;
   }
-  const msg = firstMessage(pub);
-  if (msg && y < H - 300) {
+  // as many lines as fit above the footer; a cut message ends with …
+  const fit = msg ? Math.min(msgLines.length, Math.floor((end - 8 - y - 46) / MSG.lh) + 1) : 0;
+  if (msg && fit >= Math.min(2, msgLines.length)) {
     body += sect("IN THEIR OWN WORDS", y);
     y += 46;
-    const ls = wrapText(`“${msg}”`, 28, (W - 2 * P) * 0.92, 4);
-    body += lines(ls, P, y, 28, 38, `font-family="${T.body}" font-weight="700" fill="${T.ink}"`);
-    y += ls.length * 38 + 30;
+    const ls = fit < msgLines.length ? wrapText(`“${msg}”`, MSG.size, (W - 2 * P) * 0.92, fit) : msgLines;
+    body += lines(ls, P, y, MSG.size, MSG.lh, `font-family="${T.body}" font-weight="700" fill="${T.ink}"`);
+    y += ls.length * MSG.lh + 30;
   }
   const items = [...(pub.achievements ?? []).map((a) => `${a.title}: ${a.text}`), ...(pub.roasts ?? []).map((x) => x.text)];
   if (pub.verdict) items.push(`Verdict: ${pub.verdict}`);

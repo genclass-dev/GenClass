@@ -74,7 +74,7 @@ describe("cards: every format, theme and character position", () => {
     if (pub.achievements?.length) expectSvg(renderSingle(pub, "achievement", 0), `${name}/single achievement`);
   });
 
-  it("the first message the person shared goes on the story, square, portrait and (with room) print cards, whole", () => {
+  it("the first message the person shared goes on the story, square, portrait and print cards, whole", () => {
     // 211 characters, the length of a real report; plus markup that must come out escaped
     const long = "ok so the checkout total still shows the old price after I change the quantity and press back, and the <b>coupon</b> box clears itself when I tab out, can you please look at both before the demo tomorrow ok";
     for (const name of PERSONAS) {
@@ -96,16 +96,21 @@ describe("cards: every format, theme and character position", () => {
           expect(renderCard(base, format), `${name}/${format}`).not.toContain('class="msg"');
         }
       }
-      const print = renderCard(validatePublic({ ...validatePublic(buildPublic(v, defaultSelection(v))).value!, insights: { quotes: [{ text: long }] } }).value!, "print");
-      expectSvg(print, `${name}/print`);
-      if (print.includes("IN THEIR OWN WORDS")) expect(print).toContain("demo tomorrow ok”");
+      // the printable report too, with every stat and cost ticked (the stats then go in a grid)
+      for (const sel of [defaultSelection(v), full]) {
+        const base = validatePublic(buildPublic(v, sel)).value!;
+        const print = renderCard(validatePublic({ ...base, insights: { quotes: [{ text: long }] } }).value!, "print");
+        expectSvg(print, `${name}/print`);
+        expect(print, `${name}/print`).toContain("IN THEIR OWN WORDS");
+        expect(print, `${name}/print`).toContain("demo tomorrow ok”");
+        expect(renderCard(base, "print"), `${name}/print`).not.toContain("IN THEIR OWN WORDS");
+      }
     }
     // the link preview and the character poster stay as they were
     const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
     const base = validatePublic(buildPublic(v, defaultSelection(v))).value!;
     const pub = validatePublic({ ...base, insights: { quotes: [{ text: long }] } }).value!;
     for (const format of ["landscape", "poster"]) expect(renderCard(pub, format)).toBe(renderCard(base, format));
-    expect(renderCard(pub, "print")).toContain("IN THEIR OWN WORDS");
   });
 
   it("a message the person shared gets its own card", () => {
