@@ -131,7 +131,7 @@ v0.1 GenClass model (q8, WASM, pages cross-origin isolated), common random numbe
 What this says, plainly:
 
 - The apps' latent bugs are real and only show under chaos: with GenClass Off every demo is bug-free on clean runs.
-- With the v0.1 model (a general classifier, not trained for runtime decisions) GenClass did not prevent these bugs.
+- With the v0.1 model (a general-purpose model, not trained for runtime decisions) GenClass did not prevent these bugs.
   Guard executed no action at all (the model's non-passive mass never reached 0.9); Heal executed 156 actions in
   chaos runs (mostly `block`) and lowered no bug rate. No demo had a false intervention on a clean run.
 - Holding writes makes correct behaviour worse even with zero actions: a held write can land after the user's newer
@@ -174,7 +174,7 @@ detections, interventions with what they changed, decisions that were not execut
 - **Model decision p50**: how long the runtime waited for the model. Writes and requests are held for at most
   `holdBudgetMs` (300 ms); a decision that arrives later runs the passive action ("arrived after the hold budget").
 
-The v0.1 GenClass model is a general classifier, not trained for runtime situations; with it these demos measure
+The v0.1 GenClass model is a general-purpose model, not trained for runtime situations; with it these demos measure
 the runtime, the integration and the harness.
 
 ## Honesty rules the demos follow

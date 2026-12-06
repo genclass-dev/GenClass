@@ -541,7 +541,7 @@ a new tag and regenerated data (`training/curriculum/rt.py` mirrors the renderer
 | [`training`](training) | Vocabulary pruning, curriculum (`curriculum/rt.py` mirrors the runtime's renderer), multi-node CPU training on Azure, ONNX export, evaluation ([EVAL.md](training/EVAL.md)) |
 | [`telemetry-worker`](telemetry-worker) | The diagnostics collector, the dashboards, the accounts and the GitHub App, genclass-dev[bot] ([`src/github`](telemetry-worker/src/github), [guide](docs/github-app/README.md)) (Cloudflare Worker). The genclass.dev site and the page check are in a separate, private repository. |
 | [`billing`](billing) | `plans.json`, the one place the genclass.dev plans are defined; the collector and the pricing page read it |
-| [`research`](research) | Earlier GenClass/Jev research (voice-control Chrome extension, the `jev_local` encoder and server, classifier benchmarks); the training scripts still use `jev_local` ([README](research/README.md)) |
+| [`research`](research) | Earlier GenClass/Jev research (voice-control Chrome extension, the `jev_local` encoder and server, model benchmarks); the training scripts still use `jev_local` ([README](research/README.md)) |
 | [`scripts`](scripts) | Azure VM helpers for training runs |
 | [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to work in this repository |
 
