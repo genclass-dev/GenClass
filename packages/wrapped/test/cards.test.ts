@@ -125,6 +125,27 @@ describe("cards: every format, theme and character position", () => {
     expect(renderSingle(base, "quote", 0)).toBeNull();
   });
 
+  it("an estimate's range that would run past its column goes on a line of its own, and stays on the card", () => {
+    // the owner's electricity range ran past the story card's right edge (2026-12-06); measured in Chrome over every
+    // persona, theme and format: 402 strip lines past their column before, 0 after
+    const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
+    const base = validatePublic(buildPublic(v, { ...defaultSelection(v), impact: IMPACT.map((x: any) => x.key) })).value!;
+    const impact = { cost: 61.2, water: { low: 210, mid: 1100, high: 9800 }, energy: { low: 116, mid: 560, high: 2703 }, carbon: { low: 45, mid: 220, high: 1050 } };
+    const pub = validatePublic({ ...base, impact }).value!;
+    for (const theme of THEMES) {
+      // story and portrait: three estimates a row, the electricity range on its own line
+      for (const format of ["story", "portrait"]) {
+        const svg = renderCard({ ...pub, theme }, format);
+        expectSvg(svg, `${theme}/${format}`);
+        expect(svg, `${theme}/${format}`).toContain(">ELECTRICITY (EST.)</text>");
+        expect(svg, `${theme}/${format}`).toContain(">116 to 2,703 kWh</text>");
+        expect(svg, `${theme}/${format}`).not.toContain("ELECTRICITY (EST.)  116");
+      }
+      // square: two estimates in wide columns, so the water range still fits next to its label, unchanged
+      expect(renderCard({ ...pub, theme }, "square"), theme).toContain(">WATER (EST.)  210 to 9,800 L</text>");
+    }
+  });
+
   it("a card is drawn at its format's size", () => {
     const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
     const pub = validatePublic(buildPublic(v, defaultSelection(v))).value!;
