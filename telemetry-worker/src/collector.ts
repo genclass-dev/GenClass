@@ -70,6 +70,9 @@ import { routeCluks } from "./cluks.js";
 import { json, readCapped } from "./http.js";
 import { afterBatch } from "./paid.js";
 import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
+import { finish as platformFinish, INGEST_PATH, ingestRoute, OTLP_PATH, otlpRoute, type IngestOptions } from "./platform/ingest.js";
+import { PLATFORM_STORES } from "./platform/stores.js";
+import { readItems, sentryRateLimitHeader, sentryToBatch } from "./platform/sentry-items.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
 import { selfPage, type SelfEnv } from "./self.js";
@@ -277,7 +280,20 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
     opts.waitUntil?.(res.catch(() => undefined));
     return res;
   }
-  // what a Sentry SDK sends, for an app with no web page (src/sentry.ts): /api/<number>/envelope and /store
+  // the platform (src/platform/): what GenClass's own SDKs send (genclass-ingest/1) and what an OpenTelemetry exporter
+  // sends (OTLP/HTTP), held by waitUntil as batches are
+  if (INGEST_PATH.test(path)) {
+    const res = ingestRoute(request, url, env, platformOptions(env, opts));
+    opts.waitUntil?.(res.catch(() => undefined));
+    return res;
+  }
+  const otlp = OTLP_PATH.exec(path);
+  if (otlp) {
+    const res = otlpRoute(request, url, otlp[1] as "traces" | "logs" | "metrics", env, platformOptions(env, opts));
+    opts.waitUntil?.(res.catch(() => undefined));
+    return res;
+  }
+  // what a Sentry SDK sends (src/sentry.ts): /api/<number>/envelope and /store
   const sentry = SENTRY_PATH.exec(path);
   if (sentry) {
     const res = sentryIngest(request, url, sentry[1] === "store", env, opts);
@@ -325,6 +341,15 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
     return opts.passthrough(request);
   }
   return reply(404, { ok: false, error: "not found" });
+}
+
+/**
+ * How the platform's routes store: every store, the request's time, and the batches' ceiling per client address (LIMIT,
+ * 1,200 a minute) keyed by the app and a hash of the address, so many pages or servers behind one address share it
+ * per app. A Sentry SDK sends one envelope per transaction; past the ceiling it is told which categories to hold.
+ */
+function platformOptions(env: Env, opts: HandleOptions): IngestOptions {
+  return { now: (opts.now ?? (() => new Date()))(), stores: PLATFORM_STORES, limiter: env.LIMIT, ...(opts.waitUntil ? { waitUntil: opts.waitUntil } : {}) };
 }
 
 /** One limiter check. A missing or failing limiter lets the request through (the limiters are best effort). */
@@ -422,7 +447,7 @@ async function ingest(request: Request, env: Env, opts: HandleOptions): Promise<
  */
 async function sentryIngest(request: Request, url: URL, store: boolean, env: Env, opts: HandleOptions): Promise<Response> {
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: { ...CORS, "access-control-allow-headers": "content-type, content-encoding, x-sentry-auth" } });
+    return new Response(null, { status: 204, headers: { ...CORS, "access-control-allow-headers": "content-type, content-encoding, x-sentry-auth", "access-control-expose-headers": "x-sentry-rate-limits, retry-after" } });
   }
   if (request.method !== "POST") return reply(405, { ok: false, error: "method not allowed" });
   const slow = (): Response => reply(429, { ok: false, error: "too many events; slow down" }, { "retry-after": "60" });
@@ -474,6 +499,25 @@ async function sentryIngest(request: Request, url: URL, store: boolean, env: Env
     } catch {
       return unavailable();
     }
+  }
+  // The platform's stores (src/platform/, AGENTS.md rule 15): every item kind model.ts keeps (errors as issues,
+  // transactions and spans, logs, metrics, check-ins, sessions), through its cleaners. The errors table above is
+  // filled exactly as before; a store that fails never changes the answer the SDK gets for it.
+  const items = store ? { header: {}, items: [{ type: "event", headers: {}, payload: body }], truncated: false } : readItems(body);
+  if (items) {
+    const { batch } = sentryToBatch(items, now.getTime());
+    const limits = { "access-control-expose-headers": "x-sentry-rate-limits, retry-after" };
+    const answered = await platformFinish(request, env, token, [batch], platformOptions(env, opts), (status, t) => {
+      if (status === 429) {
+        const kinds = Object.fromEntries(Object.entries(t.accepted).map(([k, n]) => [k, n || 1]));
+        const header = sentryRateLimitHeader(kinds, 60);
+        return reply(429, { ok: false, error: "too many events; slow down" }, { "retry-after": "60", ...limits, ...(header ? { "x-sentry-rate-limits": header } : {}) });
+      }
+      return reply(200, { id }, limits);
+    });
+    // an error event was counted above: a limiter's refusal here is the platform's, and the SDK keeps sending errors
+    if (answered.status === 429 && read.events.length) return reply(200, { id }, limits);
+    return answered;
   }
   return reply(200, { id });
 }

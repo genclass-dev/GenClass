@@ -276,3 +276,39 @@ describe("platform model: batches", () => {
     expect(b.spans).toHaveLength(500);
   });
 });
+
+describe("platform model: what the reviews found", () => {
+  it("never takes an inherited name for an attribute", () => {
+    expect(cleanAttrs(JSON.parse('{"__proto__":"x","constructor":"y","toString":"z","method":"get"}'))).toEqual({ method: "GET" });
+  });
+
+  it("reads a numbered placeholder as one value", () => {
+    expect(sqlShape("SELECT * FROM t WHERE a = $12 AND b = 7 AND c3 = $1")).toBe("SELECT * FROM t WHERE a = ? AND b = ? AND c3 = ?");
+  });
+
+  it("gives an OpenTelemetry fetch span its route and host from its address, never the address", () => {
+    const s = cleanSpan({ traceId: TRACE, spanId: SPAN, name: "HTTP GET", kind: "client", attrs: { "http.method": "GET", "url.full": "https://api.example.com/orders/48213?token=abc" } }, NOW)!;
+    expect(s.name).toBe("GET /orders/:id");
+    expect(s.attrs).toEqual({ method: "GET", route: "/orders/:id", host: "api.example.com" });
+    expect(JSON.stringify(s)).not.toMatch(/48213|token/);
+    // a template wins over the address, and an explicit route over both
+    expect(cleanAttrs({ "url.full": "https://x.example/orders/1", "url.template": "/orders/{id}" })!.route).toBe("/orders/{id}");
+    expect(cleanAttrs({ "url.full": "https://x.example/orders/1", "http.route": "/orders/:orderId" })!.route).toBe("/orders/:orderId");
+  });
+
+  it("reads no more of a long field than it can keep", () => {
+    // a real body is at most 4 MiB once decoded: the most text the cleaners can be given at once
+    const big = "a b ".repeat(50_000);
+    const body = JSON.stringify({
+      schema: INGEST_SCHEMA,
+      logs: Array.from({ length: 500 }, () => ({ body: big.slice(0, 2000), attrs: Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`k${i}`, big.slice(0, 380)])) })),
+    });
+    expect(body.length).toBeLessThan(4 * 1024 * 1024);
+    const t0 = performance.now();
+    const b = readIngest(JSON.parse(body), NOW)!;
+    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(b.logs).toHaveLength(500);
+    expect(String(b.logs[0]!.attrs!.k0).length).toBeGreaterThan(190);
+  });
+});
+

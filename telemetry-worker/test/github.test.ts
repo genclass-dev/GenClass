@@ -1872,9 +1872,10 @@ describe("github app: the sweep's own limits and its cron triggers (docs/github-
     // collector's keeps the daily one, which runs everything
     const prod = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
     expect(SWEEP_CRON).toBe("*/20 * * * *");
-    expect(prod).toMatch(/^crons = \["17 3 \* \* \*", "\*\/20 \* \* \* \*", "7 \* \* \* \*"\]$/m);
+    // and the platform's minute trigger for jobs and uptime checks (src/platform/lifecycle.ts MONITOR_CRON)
+    expect(prod).toMatch(/^crons = \["17 3 \* \* \*", "\*\/20 \* \* \* \*", "7 \* \* \* \*", "\* \* \* \* \*"\]$/m);
     expect(prod).toContain(`"${SWEEP_CRON}"`);
-    expect(readFileSync(new URL("../wrangler.selfhost.toml", import.meta.url), "utf8")).toMatch(/^crons = \["17 3 \* \* \*"\]$/m);
+    expect(readFileSync(new URL("../wrangler.selfhost.toml", import.meta.url), "utf8")).toMatch(/^crons = \["17 3 \* \* \*", "\* \* \* \* \*"\]$/m);
 
     /** A pull request whose check is in progress on a commit that starts no workflow (only the sweep ends that), and rows the daily retention deletes. */
     const scene = async () => {

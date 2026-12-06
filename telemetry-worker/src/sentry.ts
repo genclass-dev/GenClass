@@ -43,14 +43,15 @@ const obj = (v: unknown): Obj => (v !== null && typeof v === "object" && !Array.
 export const TEXT_MAX = 2000;
 
 /**
- * A string as one line (line breaks and tabs, which separate counter keys, become a space), from its first TEXT_MAX
- * characters; a word that cut ran through is left out, so half an address never ends the text. undefined when empty.
+ * A string as one line (line breaks and tabs, which separate counter keys, become a space), from its first `window`
+ * characters (TEXT_MAX unless a caller keeps less); a word that cut ran through is left out, so half an address never
+ * ends the text. undefined when empty.
  */
-export const line = (v: unknown): string | undefined => {
+export const line = (v: unknown, window = TEXT_MAX): string | undefined => {
   if (typeof v !== "string") return undefined;
-  const long = v.length > TEXT_MAX;
+  const long = v.length > window;
   // eslint-disable-next-line no-control-regex
-  let s = (long ? v.slice(0, TEXT_MAX) : v).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  let s = (long ? v.slice(0, window) : v).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
   if (long) {
     const i = s.lastIndexOf(" ");
     if (i > 0) s = s.slice(0, i);

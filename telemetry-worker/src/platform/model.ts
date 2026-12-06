@@ -17,7 +17,7 @@
 //   limit, and every pattern here has bounded repeats.
 // - Pure and synchronous: no clock but the `now` passed in, no storage, no network. Same input, same output.
 
-import { cut, filePath, line, scrub, scrubName } from "../sentry.js";
+import { cut, filePath, line, scrub, scrubName, TEXT_MAX } from "../sentry.js";
 
 export const INGEST_SCHEMA = "genclass-ingest/1";
 
@@ -118,6 +118,13 @@ export const SPAN_ATTRS = [
   "cold", // serverless cold start
 ] as const;
 export type SpanAttr = (typeof SPAN_ATTRS)[number];
+
+/**
+ * OpenTelemetry attributes that hold a request's address or its template. They give a span its route (the path
+ * only, ids as :id: cleanRoute) and its host when it has no route or host attribute of its own; the address itself is
+ * never kept.
+ */
+export const ADDRESS_ATTRS: Record<string, true> = { "url.template": true, "url.full": true, "http.url": true };
 
 /** OpenTelemetry attribute names (current and older) to SPAN_ATTRS names. */
 export const OTEL_ATTRS: Record<string, SpanAttr> = {
@@ -221,6 +228,11 @@ export interface PSession {
   status: (typeof SESSION_STATUSES)[number];
   count: number;
   ts: number;
+  /**
+   * A later update of sessions already counted as ok when they started (a Sentry SDK sends one when a session's first
+   * error or its crash happens): they move from ok to `status`, they are not new sessions. Never set for ok.
+   */
+  update?: true;
 }
 
 export const VITALS = ["LCP", "INP", "CLS", "FCP", "TTFB", "FREEZE", "MEM", "RENDERS"] as const;
@@ -276,15 +288,22 @@ const int = (v: unknown, min: number, max: number): number | undefined => {
   return n === undefined ? undefined : Math.round(n);
 };
 
+/**
+ * How much of a string is read for a field kept at `max` characters: four times as much and a little more, so what
+ * scrubbing takes out (an address becomes `<url>`) still leaves `max` to keep, and no more than TEXT_MAX. The scrub's
+ * time follows what is read, so a batch of short fields costs little however long the strings sent were.
+ */
+const windowFor = (max: number): number => Math.min(TEXT_MAX, max * 4 + 256);
+
 /** A name as it is kept (a type, a service, a release, a metric): one line, addresses out, cut. */
 export const cleanName = (v: unknown, max = NAME_MAX): string | undefined => {
-  const s = line(v);
+  const s = line(v, windowFor(max));
   return (s && cut(scrubName(s), max)) || undefined;
 };
 
 /** Text the app wrote as it is kept: one line, scrubbed on a best effort, cut. */
 export const cleanText = (v: unknown, max: number): string | undefined => {
-  const s = line(v);
+  const s = line(v, windowFor(max));
   return (s && cut(scrub(s), max)) || undefined;
 };
 
@@ -334,9 +353,10 @@ export const sqlShape = (v: unknown): string | undefined => {
     .replace(/'(?:[^'\\]|\\.|''){0,2000}'/g, "?")
     .replace(/"(?:[^"\\]|\\.){0,2000}"/g, (m) => (/^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$/.test(m) ? m : "?"))
     .replace(/\b0x[0-9a-f]{1,64}\b/gi, "?")
-    .replace(/(?<![A-Za-z_$.])-?\d{1,40}(?:\.\d{1,40})?(?:e[+-]?\d{1,4})?\b/gi, "?")
-    .replace(/\(\s?\?(?:\s?,\s?\?){1,2000}\s?\)/g, "(?)")
-    .replace(/\$\d{1,4}\b/g, "?");
+    // a placeholder ($1) before the numbers, so "$12" is one "?", not "$?" or "??"
+    .replace(/\$\d{1,4}\b/g, "?")
+    .replace(/(?<![A-Za-z0-9_$.])-?\d{1,40}(?:\.\d{1,40})?(?:e[+-]?\d{1,4})?\b/gi, "?")
+    .replace(/\(\s?\?(?:\s?,\s?\?){1,2000}\s?\)/g, "(?)");
   return cut(scrub(shaped), 300) || undefined;
 };
 
@@ -471,12 +491,26 @@ function attrValue(key: SpanAttr, v: unknown): string | number | boolean | undef
 export function cleanAttrs(v: unknown): PSpan["attrs"] {
   const out: Partial<Record<SpanAttr, string | number | boolean>> = {};
   let seen = 0;
+  let address: unknown;
   for (const [k, val] of Object.entries(obj(v))) {
     if (seen++ >= 200) break;
-    const key = (SPAN_ATTRS as readonly string[]).includes(k) ? (k as SpanAttr) : OTEL_ATTRS[k];
+    // own names only: "__proto__" or "constructor" is no attribute of ours
+    const key = (SPAN_ATTRS as readonly string[]).includes(k) ? (k as SpanAttr) : Object.hasOwn(OTEL_ATTRS, k) ? OTEL_ATTRS[k] : undefined;
+    if (Object.hasOwn(ADDRESS_ATTRS, k) && (address === undefined || k === "url.template")) address = val;
     if (!key || out[key] !== undefined) continue;
     const kept = attrValue(key, val);
     if (kept !== undefined && kept !== "") out[key] = kept;
+  }
+  // a client span that names only its address (an OpenTelemetry fetch span: url.full): its route and host from it
+  if (address !== undefined) {
+    if (out.route === undefined) {
+      const route = attrValue("route", address);
+      if (route !== undefined && route !== "") out.route = route;
+    }
+    if (out.host === undefined && typeof address === "string" && /^[a-z][a-z0-9+.-]{0,30}:\/\//i.test(address)) {
+      const host = attrValue("host", address);
+      if (host !== undefined && host !== "") out.host = host;
+    }
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -586,7 +620,7 @@ export function cleanSession(raw: unknown, now: number): PSession | null {
   const s = obj(raw);
   const status = oneOf(s.status, SESSION_STATUSES);
   if (!status) return null;
-  return { status, count: int(s.count, 1, 1_000_000) ?? 1, ts: cleanTime(s.ts, now) };
+  return { status, count: int(s.count, 1, 1_000_000) ?? 1, ts: cleanTime(s.ts, now), ...(s.update === true && status !== "ok" ? { update: true as const } : {}) };
 }
 
 /** One page-speed measurement as it is kept; null without a known name, a value or a route. */

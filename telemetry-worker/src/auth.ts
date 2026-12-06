@@ -38,6 +38,7 @@
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
+import { forgetPlatform } from "./platform/lifecycle.js";
 import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -1782,6 +1783,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
   await forgetRecordings(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
+  // and what the platform kept for it (src/platform/: issues, traces, logs, metrics, page speed, releases, jobs, source maps)
+  await forgetPlatform(c.db, c.env.BUCKET, [p.token]);
   forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   // a repository linked to it by the GitHub App is unlinked (on its own: its tables come with migration 0013)
@@ -1914,6 +1917,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
   // their recordings (src/watch.ts)
   await forgetRecordings(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
+  // what the platform kept for them (src/platform/lifecycle.ts)
+  await forgetPlatform(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token));
   // and its own visits to this dashboard, recorded under GenClass's app (src/self.ts; on its own: migration 0030)
   await forgetAccountVisits(c.db, c.env.BUCKET, id).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody

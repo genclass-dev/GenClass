@@ -157,8 +157,10 @@ service = "genclass-site"
 # "*/20 * * * *": every 20 minutes, the GitHub App's owed reviews only (src/github/handlers.ts SWEEP_CRON and
 # githubSweep: at most 20 pull requests a run). Without it an owed review waits for the daily run.
 # "7 * * * *": GenClass reports by email that are due, and P0 alerts (src/report-sweep.ts REPORT_CRON).
+# "* * * * *": jobs whose check-in is late and uptime checks that are due, and their alerts (src/platform/lifecycle.ts
+# MONITOR_CRON): at most 20 uptime requests and 3 D1 round trips a run.
 [triggers]
-crons = ["17 3 * * *", "*/20 * * * *", "7 * * * *"]
+crons = ["17 3 * * *", "*/20 * * * *", "7 * * * *", "* * * * *"]
 
 # GenClass reports and alerts by email (src/report.ts), through Cloudflare Email Sending. genclass.dev is onboarded
 # for sending (wrangler email sending list); the binding may send only from report@genclass.dev. Without it (a
