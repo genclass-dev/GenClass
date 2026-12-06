@@ -82,6 +82,64 @@ turns it on.
 
 ## Server overhead
 
-Not measured yet on a quiet machine. `server-overhead.mjs` writes `results/server-overhead.json` (as fast as the
-server answers) and `results/server-overhead-rate-<N>.json` (paced, the same work for every variant, so CPU per 1,000
-requests compares the SDKs' own cost); numbers go here and in `docs/runtime/RESULTS.md` once they are.
+Not measured yet on a quiet machine: the full numbers are still to come. `server-overhead.mjs` runs the same
+`node:http` app (`server-app.mjs`) with no SDK, with `@sentry/node` (errors only; tracing) and with `@genclass/node`
+(errors only; tracing), each in its own process, against a local sink that answers at once. One request in 20 goes to
+a route that throws a `TypeError` and reports it.
+
+```bash
+node bench/sentry/server-overhead.mjs --repeats 3                          # results/server-overhead.json
+node bench/sentry/server-overhead.mjs --rate 1000 --repeats 3              # results/server-overhead-rate-1000.json
+node bench/sentry/server-overhead.mjs --rate 1000 --repeats 3 --distinct   # results/server-overhead-rate-1000-distinct.json
+```
+
+The load comes from `--clients` worker threads that share the `--concurrency` keep-alive connections (32): 4 clients
+by default when unpaced, 1 when paced. The sink runs on the main thread, so what it does with an SDK's sends never delays a request a client
+times. Each run records how busy the busiest client's event loop was (`clientLoop`), how busy the sink's thread was
+(`sinkLoop`) and the server process's CPU time as a share of one core (`serverCpu`). A run whose busiest client is
+above 0.9 busy is marked client-bound, in the JSON and under the table: its requests a second are then the clients'
+limit, not the server's, so run it again with more `--clients`. In short probes on this machine, one client was that
+limit for the app with no SDK, and with four the server process was.
+
+Two loads:
+
+- As fast as the server answers (`--rate 0`, the default). Requests a second, and "vs none" next to the app with no
+  SDK, show what each SDK costs in throughput, as long as no run is client-bound.
+- Paced at N requests a second (`--rate N`): exactly N × seconds requests when the server keeps up, so every variant
+  does the same work. Requests a second is then the offered rate and "vs none" is not shown; the SDKs' cost is in CPU
+  per 1,000 requests and in latency.
+
+Two kinds of error on the failing route:
+
+- The same error every time (the default, the workload of the first runs): the same message and stack on every failed
+  request. Sentry's default `Dedupe` integration drops an event that repeats the one before, after Sentry has built it
+  from the exception. So `@sentry/node` serialises and sends one error where `@genclass/node` sends every one.
+- A distinct error per failed request (`--distinct`, or `BENCH_DISTINCT=1`; the app gets `BENCH_DISTINCT` either way):
+  the message ends with a counter (`Cannot read properties of undefined (reading 'total') in order 123`), so Dedupe
+  drops nothing and both SDKs send every error. The results file's name ends in `-distinct`. Comparing the two modes
+  shows what sending every error costs each SDK.
+
+Each run: requests a second, latency, CPU per 1,000 requests and the loads above over the measured run; RSS and the JS
+heap 1.5 s after it, after a GC; the time from spawn to listening; and, from spawn to the memory read (warm-up
+included), the requests and kilobytes the sink received, the errors in them next to the failed requests, and the
+spans in them next to all requests. An error is a captured exception: `@genclass/node`'s measured-check records go in
+the same list of a batch but are counted apart, as `checks` in `kinds`. Each run has its own sink. Records an SDK still
+holds when memory is read are not counted as delivered: `@genclass/node` sends when it holds 20 errors or 500 spans,
+and every 5 s; `@sentry/node` 11 sends each error in its own envelope, and a trace's spans (span streaming) 500 ms
+after the request's span ends. `kinds` in each run of the JSON says what arrived: a Sentry envelope's items by type, a
+GenClass batch's records by kind.
+
+Each variant's row is the median of each timed column on its own (the mean of the two middle runs when their number is
+even), and every count from one run, the one with the median requests (the lower of the two middle ones when even;
+`countsFrom` in the summary), so a row's delivered and failed come from the same run. A variant with a run that failed
+is named with the number of runs it has. The JSON's `sdks` names the builds measured: `@sentry/node`'s version, and
+`@genclass/node`'s version, the commit, whether its `src` or `package.json` had uncommitted changes and its dist's
+sha256 (with `distSha256AtEnd` when the dist was rebuilt during the run); the table's heading prints the same.
+
+The first paced run (`results/server-overhead-rate-1000.json`) must be run again, whole, before any column of it is
+quoted. It counted delivered records the earlier way (from the end of the warm-up until the process had ended, next to
+the measured run's failed requests, while requests and kilobytes sent were counted from spawn), so it counted warm-up
+records sent after the warm-up, missed what GenClass still held at the end, and showed Sentry's one error as sent but
+not delivered. And the `@genclass/node` build it measured has since been replaced (its transport changed after that
+run), while the file does not say which build it was. Numbers go here and in `docs/runtime/RESULTS.md` once they are
+measured.
