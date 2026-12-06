@@ -230,7 +230,8 @@ export async function wrapped(argv, deps = {}) {
     }
     const nums = `${size(last.bytes ?? 0)} · ${core.fmtTokens ? core.fmtTokens(last.tokens ?? 0) : last.tokens} tokens · ${(last.prompts ?? 0).toLocaleString("en-US")} messages`;
     if (tty()) {
-      process.stdout.write(`\r\u001b[2K  ${c.magenta(FRAMES[tick % FRAMES.length])} ${fitLine(`${lastJoke} ${c.gray(nums)}`)}`);
+      // the numbers first: on a narrow window the joke is what gets cut, never what has been read
+      process.stdout.write(`\r\u001b[2K  ${c.magenta(FRAMES[tick % FRAMES.length])} ${fitLine(`${nums}  ${c.gray(lastJoke)}`)}`);
     }
   };
   const onProgress = (p) => {
