@@ -23,7 +23,7 @@ endpoint that starts failing at 2 a.m. Stale responses are reported for state it
 [Measured results](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) ·
 [API](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md) ·
 [Changelog](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md) ·
-[Discord](https://discord.gg/kN9kRnFtZm)
+[Discord](https://discord.gg/KyKbg6HR76)
 
 ## Quick start
 
@@ -1170,7 +1170,7 @@ Short answers to the common questions (how to find race conditions in a React ap
 does, how accurate it is, what it costs, what it sends) are in the
 [FAQ](https://github.com/genclass-dev/GenClass/blob/main/FAQ.md). Ask anything else, or report a bug or a false
 detection, on [GitHub Issues](https://github.com/genclass-dev/GenClass/issues) or
-[Discord](https://discord.gg/kN9kRnFtZm). Security reports:
+[Discord](https://discord.gg/KyKbg6HR76). Security reports:
 [SECURITY.md](https://github.com/genclass-dev/GenClass/blob/main/SECURITY.md).
 
 ## Documentation
