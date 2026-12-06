@@ -112,6 +112,10 @@ Wave 2 (a workflow of build and review agents, uncommitted in the worktree until
 - `CLI_PLATFORM_FROM`: set to the deploy date so that only CLI sessions approved after the approval page lists the
   platform routes can read them (rule 12).
 - The monitor stays opt-in (`monitor: true`), so no existing app sends anything new until its developer asks.
+- One meaning for a page with an uncaught error: the monitor counts that session crashed, while a Sentry SDK's
+  `unhandled` session is stored as errored, so the same page gets two crash-free rates depending on the SDK. Either
+  the monitor says errored (Sentry 11's reading: the page did not crash), or the model gains an `unhandled` outcome
+  (a new value, rule 15) and both keep it.
 - `forgetLogs` and `forgetMetrics` delete an app's rows in one statement each: fine for today's sizes; an app with
   millions of rows needs them in rounds like the daily sweep.
 - Rule 15 and PRIVACY.md's new section "Errors, traces, logs and monitoring" (it replaces "Errors from apps with no

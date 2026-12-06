@@ -1184,7 +1184,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Inbox", "Issues", "Traces", "Performance", "Logs", "Metrics", "Jobs and uptime", "Releases", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Source maps", "Sentry", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu

@@ -110,36 +110,64 @@ when data first and last arrived, a one-way hash of the dashboard link's secret,
 any. These records are kept until the owner
 asks us to delete them (contact below, with the token); the dashboard data itself is deleted after 90 days.
 
-## Errors from apps with no web page
+## Errors, traces, logs and monitoring
 
-An app with no web page (a desktop app, a server, a script) cannot run the GenClass runtime. Its developer can
-instead point the Sentry SDK in that app at GenClass, by giving it an address that holds the app's GenClass token.
-Nothing is sent this way unless the developer set that up. The SDK is Sentry's software, not ours, and it decides
-what it sends. Of what arrives, we keep only this:
+An app's developer can have GenClass report the app's errors, how long its pages and requests take, its log lines,
+its metrics and its scheduled jobs, so they can see what breaks and why. This comes from four places, and nothing is
+sent from any of them unless the developer set it up with the app's GenClass project key:
 
-- **For each error or logged message:** its type (for example `ValueError`), its message (at most 200 characters),
-  the function and file where it happened, up to 30 lines of its stack (function, file and line number), its level,
-  whether the app caught it, and the names of the platform, the SDK, and the app's release and environment.
-- **What we take out of that text, where we recognise it:** web addresses, the part of an address after a `?`, what a
-  setting with a name like "token" or "password" is set to, signed sign-in tokens, e-mail addresses, and the user
-  name in a home folder's path. Of a file we keep its last few folders, without the home folder's, the drive's or
-  the volume's name. This is a best effort, not a guarantee: the rest of a message is kept as the app wrote it, so it
-  can still hold a name or another value the app put into it.
-- **We do not keep**, even when the SDK sends them: the values of the app's variables, lines of its source code, the
-  stack's full file paths, the trail of earlier actions ("breadcrumbs"), anything about the person using the app
-  (IDs, e-mail, IP address), request data (addresses, headers, cookies, bodies), tags and extra data, the computer's
-  name, device and system details, the list of installed packages, performance traces, recordings, attachments and
-  screenshots. These are dropped before anything is stored.
+- **The GenClass runtime in a web page**, only when the developer turned its monitor on (`monitor: true`; it is off
+  by default), the page has the app's project key and diagnostics are on (every way of turning diagnostics off,
+  listed under "How to turn it off", turns this off too).
+- **GenClass's server packages** (`@genclass/node` for Node.js, `genclass` for Python), added to the app's code.
+- **A Sentry SDK** the developer pointed at GenClass, by giving it an address that holds the app's project key.
+- **An OpenTelemetry exporter** the developer pointed at GenClass.
 
-We keep one record per kind of error (its type and place) with the latest message and stack, and counts per day. We
-show them only on that app's dashboard. We delete a record 90 days after that kind of error was last seen, and a
-day's counts per type and place 90 days after that day, on every plan; only the number of errors a day, with no text,
-is kept as long as the plan's history. We delete all of an app's records when the app or its account is deleted (an
-error that arrives in the minutes after that is deleted, with its counts, within a day). We do not use them to train or evaluate the model, and we do not send them to anyone
-else. We do not store the address the error was sent from.
+The SDKs of the last two are other people's software and decide what they send. Whatever arrives, we cut it down to
+this before anything is stored:
 
-To stop: remove the address from the app's Sentry setup. A developer who sets this up is responsible for telling the
-app's users, as with any error reporting.
+- **Errors:** the type, the message (at most 300 characters), up to 50 lines of the stack (function, file, line and
+  column), the level, whether the app caught it, the page or server route, the trace it happened in, and up to 30
+  earlier steps (a page's route, the kind of element clicked, a request's method, route, status and time). For a page
+  with Live Watch on, the recording it happened in and the second it happened at.
+- **Traces:** for each step of a request or a page load, its name, kind, start, duration and outcome, and these facts
+  about it when the app reports them: HTTP method, route and status, the server's host name, the database kind,
+  operation and statement with its values taken out, rows, the message queue's name, the function's name, the size
+  of the answer, whether it came from a cache, and retries.
+- **Page speed:** how long a page took to show its main content and to answer a click, how much it moved while
+  loading, when it froze and for how long, with the kind of element and the script file and function behind each.
+- **Log lines** (at most 1,000 characters each, with up to 16 short values), **metrics** (a name, a number and up to
+  8 short labels), **scheduled jobs** (its name, when it started and ended, and whether it succeeded), and how many
+  sessions of each release ended well, with an error or with a crash. When an SDK names each session by its own
+  random id (a Sentry SDK does), we keep a one-way digest of that id for 3 days so the session is counted once; never
+  the id itself, and it is not a user's.
+- **Uptime checks** the developer adds: GenClass asks the address they gave, at the interval they chose, with a plain
+  `GET` that says who it is (`GenClass-Uptime/1 (+https://genclass.dev)`), and keeps only the status code and how long
+  the answer took, never the answer.
+- **What we take out of all text, where we recognise it:** web addresses' hosts and the part after a `?`, what a
+  setting with a name like "token" or "password" is set to, signed sign-in tokens, e-mail addresses, the user name in
+  a home folder's path, the ids in a route (`/orders/123` is kept as `/orders/:id`), and the values in a database
+  statement. This is a best effort, not a guarantee: the rest of a message or a log line is kept as the app wrote it,
+  so it can still hold a name or another value the app put into it.
+- **We never keep**, even when an SDK sends them: the values of the app's variables, lines of its source code,
+  request and response bodies, headers, cookies, IP addresses, anything that identifies the person using the app,
+  the text of the page or of what was typed, and any trace detail not listed above.
+
+Source maps a developer uploads are kept only to turn a stack's file and line back into the app's own source, for
+that app's dashboard; they are deleted after 90 days without use, or when the developer deletes them.
+
+We show all of this only on that app's dashboard and through the app's own tools (its dashboard link, its account,
+the `genclass` command and the MCP server, all with the app's own credentials). If the developer turned on
+forwarding, a new or returning error is sent as a short record (its title, place, counts and a link, never a stack or
+a message) to the destinations they chose, and an app that asked for it can have its Sentry SDK's data passed on
+unchanged to its own Sentry project. We keep: errors 90 days after that kind of error was last seen, traces 14 days,
+log lines 7 days, metrics 30 days, page speed and release counts 90 days, the last 30 runs of a scheduled job or
+uptime check for at most 90 days. We
+delete all of an app's records when the app or its account is deleted. We do not use any of it to train or evaluate
+the model. We do not store the address it was sent from.
+
+To stop: remove the project key from the app's setup, or turn diagnostics off in the page. A developer who sets this
+up is responsible for telling the app's users, as with any error reporting.
 
 ## Accounts on genclass.dev
 
@@ -430,7 +458,7 @@ once a day at most.
 
 Data is sent to our collector on Cloudflare and stored in Cloudflare R2. It is deleted automatically after
 **90 days**; dashboard data is deleted after 90 days too (visit records 90 days after the visit started; an app's
-errors, which are kept with the dashboard data only, 90 days after that kind of error was last seen). Only GenClass maintainers can access the stored data, and
+errors, traces, logs and the rest of what "Errors, traces, logs and monitoring" lists, for the times given there). Only GenClass maintainers can access the stored data, and
 the owner of a website's dashboard link can see that website's dashboard. Cloudflare processes it on our behalf. What
 the GitHub App stores is kept in the same Cloudflare account, for the times given in its section above.
 

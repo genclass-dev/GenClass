@@ -34,6 +34,14 @@ export const COMMANDS = [
   ["recordings", "visits, each one as a story", false],
   ["heatmap", "where they click, FCP and LCP per page", false],
   ["live", "who is on your site right now", false],
+  ["issues", "the errors your app reported", false],
+  ["traces", "requests and jobs, step by step", false],
+  ["speed", "Web Vitals and the slowest routes", false],
+  ["logs", "log lines, newest first", false],
+  ["monitors", "scheduled jobs and uptime checks", false],
+  ["releases", "sessions and crashes per release", false],
+  ["sourcemaps", "source maps, for readable stacks", false],
+  ["migrate", "keep Sentry, see its errors here too", false],
   ["health", "how GenClass runs on your pages", false],
   ["report", "the period as Markdown", false],
   ["export", "every stored event, as a file", false],
@@ -51,7 +59,7 @@ export const COMMANDS = [
   ["remove", "take GenClass out of this app", false],
 ];
 
-const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
+const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "issue", "resolve", "ignore", "reopen", "trace", "logout", "whoami", "version", "connect", "init", "audit"];
 
 /**
  * The short list signed out, or on a server that still sells the command (cli.paid false): the commands that work

@@ -72,7 +72,10 @@ import { afterBatch } from "./paid.js";
 import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
 import { finish as platformFinish, INGEST_PATH, ingestRoute, OTLP_PATH, otlpRoute, type IngestOptions } from "./platform/ingest.js";
 import { PLATFORM_STORES } from "./platform/stores.js";
+import { platformAlerts } from "./platform/alerts.js";
 import { readItems, sentryRateLimitHeader, sentryToBatch } from "./platform/sentry-items.js";
+import { routePlatform } from "./platform/api.js";
+import { teeUpstream } from "./platform/upstream.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
 import { selfPage, type SelfEnv } from "./self.js";
@@ -312,6 +315,10 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
   const cli = await routeCli(request, url, path, env, opts);
   if (cli) return cli;
+  // the platform's reads and settings (src/platform/api.ts): /api/account/projects/<id>/platform/*,
+  // /api/projects/<secret>/platform/* and CI's /api/platform/*, before the account and private-link routes take them
+  const platform = await routePlatform(request, url, path, env, opts);
+  if (platform) return platform;
   // Cluks, the dashboard's helper (src/cluks.ts): /api/cluks
   const cluks = await routeCluks(request, url, path, env, opts);
   if (cluks) return cluks;
@@ -349,7 +356,14 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
  * per app. A Sentry SDK sends one envelope per transaction; past the ceiling it is told which categories to hold.
  */
 function platformOptions(env: Env, opts: HandleOptions): IngestOptions {
-  return { now: (opts.now ?? (() => new Date()))(), stores: PLATFORM_STORES, limiter: env.LIMIT, ...(opts.waitUntil ? { waitUntil: opts.waitUntil } : {}) };
+  return {
+    now: (opts.now ?? (() => new Date()))(),
+    stores: PLATFORM_STORES,
+    limiter: env.LIMIT,
+    // what the stores saw that the app's owner may want at once (src/platform/alerts.ts; after the answer, never failing it)
+    onChanges: async (ctx, changes) => void (await platformAlerts(ctx.env, changes, ctx.now, opts.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i)))),
+    ...(opts.waitUntil ? { waitUntil: opts.waitUntil } : {}),
+  };
 }
 
 /** One limiter check. A missing or failing limiter lets the request through (the limiters are best effort). */
@@ -486,6 +500,8 @@ async function sentryIngest(request: Request, url: URL, store: boolean, env: Env
   // else the envelope's own header may carry the DSN
   token ??= await appOf(sentryKey(request, url, envelope.header));
   if (!token) return refused();
+  // the app's own Sentry project gets the body as it came, whatever GenClass keeps of it or answers (src/platform/upstream.ts)
+  await teeUpstream(request, raw, store, env, db, token, now, opts);
 
   const read = readEvents(envelope);
   if (store && read.bad) return reply(400, { ok: false, error: "invalid JSON" });

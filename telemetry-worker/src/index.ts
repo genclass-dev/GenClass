@@ -12,6 +12,7 @@ import { reportRetention, reportSweep } from "./report-sweep.js";
 import { watchRetention } from "./watch.js";
 import { storySweep } from "./watch-heat.js";
 import { MONITOR_CRON, platformMinute, platformRetention } from "./platform/lifecycle.js";
+import { dailyAlerts, monitorAlerts } from "./platform/alerts.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
 export { WatchRoom } from "./watch.js";
 
@@ -33,7 +34,7 @@ export default {
    * Four cron triggers (wrangler.toml `crons`), told apart by the trigger's own expression (`event.cron`).
    *
    * Every minute (MONITOR_CRON): jobs whose check-in is late, runs that never ended and uptime checks that are due
-   * (src/platform/monitors.ts).
+   * (src/platform/monitors.ts), and the alerts for what changed (src/platform/alerts.ts monitorAlerts).
    *
    * At 7 minutes past every hour (REPORT_CRON): GenClass reports that are due and P0 alerts (src/report-sweep.ts).
    *
@@ -45,7 +46,9 @@ export default {
    * export copies and their index past each plan's retention (src/plans.ts; R2's lifecycle rules expire events/ after
    * 90 days and export/ after a year), and expired sign-in challenges, device codes and sessions, and what the GitHub
    * App no longer needs (handled delivery ids, closed pull requests' rows), and the platform's records past their
-   * retention (src/platform/lifecycle.ts). Then the GitHub App's owed reviews, as above.
+   * retention (src/platform/lifecycle.ts). Then the GitHub App's owed reviews, as above, and the alerts for page speed
+   * and request times that got worse with a release, and their quiet periods' retention (src/platform/alerts.ts
+   * dailyAlerts).
    */
   async scheduled(event: { cron?: string } | null | undefined, env: Env, ctx: Ctx): Promise<void> {
     const db = env.DB;
@@ -57,8 +60,9 @@ export default {
       return;
     }
     if (event?.cron === MONITOR_CRON) {
-      // jobs whose check-in is late and uptime checks that are due (src/platform/monitors.ts)
-      ctx.waitUntil(platformMinute(db, new Date()).catch(() => undefined));
+      // jobs whose check-in is late and uptime checks that are due (src/platform/monitors.ts), then their alerts
+      const now = new Date();
+      ctx.waitUntil(platformMinute(db, now, async (changes) => void (await monitorAlerts(env, changes, now))).catch(() => undefined));
       return;
     }
     if (event?.cron === REPORT_CRON) {
@@ -68,6 +72,6 @@ export default {
     }
     const now = new Date();
     // each sweep on its own: the GitHub App's tables may not exist yet on a database whose migration 0013 is not applied
-    ctx.waitUntil(Promise.all([planRetention(db, now, env.BUCKET, stripeMode(env)), authRetention(db, now).catch(() => undefined), githubRetention(db, now).catch(() => undefined), suggestRetention(db, now).catch(() => undefined), reportRetention(db, now).catch(() => undefined), watchRetention(db, env.BUCKET, now).catch(() => undefined), platformRetention(db, env.BUCKET, now), githubSweep(env).catch(() => undefined)]));
+    ctx.waitUntil(Promise.all([planRetention(db, now, env.BUCKET, stripeMode(env)), authRetention(db, now).catch(() => undefined), githubRetention(db, now).catch(() => undefined), suggestRetention(db, now).catch(() => undefined), reportRetention(db, now).catch(() => undefined), watchRetention(db, env.BUCKET, now).catch(() => undefined), platformRetention(db, env.BUCKET, now), githubSweep(env).catch(() => undefined), dailyAlerts(env, now).catch(() => undefined)]));
   },
 };

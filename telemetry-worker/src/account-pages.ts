@@ -670,6 +670,7 @@ ${signInWays({ ...v.providers, next: v.next })}
   <li>list and create apps, add an app from its private dashboard link, and write a project key into your project</li>
   <li>show your apps' dashboards, visitor analytics and stored events</li>
   <li>show your apps' recordings as text: what a visitor did on each page, where visitors click, how fast pages paint, and who is on the site now</li>
+  <li>show your apps' errors, traces, page speed, logs, metrics, monitors and releases; resolve, ignore or reopen an error, add an uptime check, remove a monitor, mark a deploy, and upload or delete source maps</li>
   <li>ask GenClass's model about an app (your question and the app's numbers go to the model)</li>
   <li>show and change where an app's alerts are sent, its funnels, and its private dashboard link</li>
   <li>show your plan and your team, and make a team invite link</li>

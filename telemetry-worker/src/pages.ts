@@ -9,6 +9,7 @@
 // nonce; dynamic text is inserted with textContent in scripts and escaped (esc) in server-rendered HTML.
 
 import { HEAT_CSS, HEAT_JS, heatSections } from "./heat-ui.js";
+import { PLATFORM_CSS, PLATFORM_JS, platformSections } from "./platform/ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
@@ -2572,13 +2573,15 @@ const DASH_JS = `
   (function(){
     var VIEW = { top: "overview", trend: "overview", usage: "overview", advisor: "overview", getc: "overview", found: "problems", "possible-s": "problems", where: "pages", did: "pages",
       "recent-s": "activity", visits: "visitors", "ix-sources": "visitors", "ix-devices": "visitors", "ix-sessions": "visitors", "ix-entry": "visitors", "ix-funnels": "visitors", clicks: "visitors", moves: "visitors",
-      "health-s": "health", adv: "health", loop: "loop", live: "live", recordings: "recordings", heat: "heat", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
+      "health-s": "health", adv: "health", loop: "loop", live: "live", recordings: "recordings", heat: "heat", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export",
+      inbox: "inbox", "pf-issues": "issues", traces: "traces", perf: "perf", logs: "logs", metrics: "metrics", monitors: "monitors", releases: "releases", sourcemaps: "sourcemaps", sentry: "sentry" };
     // each view's title; a second entry would be a one-line description under it (none today)
     var TITLE = {
       problems: ["Problems"], pages: ["Pages and actions"], activity: ["Activity"], visitors: ["Visitors"], health: ["Health"],
-      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], heat: ["Heatmap", "Where visitors click, and how fast every page paints."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
+      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], heat: ["Heatmap", "Where visitors click, and how fast every page paints."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"],
+      inbox: ["Inbox"], issues: ["Issues"], traces: ["Traces"], perf: ["Performance"], logs: ["Logs"], metrics: ["Metrics"], monitors: ["Jobs and uptime"], releases: ["Releases"], sourcemaps: ["Source maps"], sentry: ["Sentry"]
     };
-    var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
+    var PARENT = { "export": "settings", sourcemaps: "settings", sentry: "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
     var parts = [].slice.call(document.querySelectorAll("[data-v]"));
     var current = null;
@@ -3143,6 +3146,16 @@ ${
   const rail: RailItem[][] = [
     [{ href: "#top", label: "Project overview", icon: "home", count: "c-trend" }],
     [
+      { href: "#inbox", label: "Inbox", icon: "box" },
+      { href: "#pf-issues", label: "Issues", icon: "code" },
+      { href: "#traces", label: "Traces", icon: "link" },
+      { href: "#perf", label: "Performance", icon: "compass" },
+      { href: "#logs", label: "Logs", icon: "terminal" },
+      { href: "#metrics", label: "Metrics", icon: "chart" },
+      { href: "#monitors", label: "Jobs and uptime", icon: "monitor" },
+      { href: "#releases", label: "Releases", icon: "rocket" },
+    ],
+    [
       { href: "#live", label: "Live Watch", icon: "eye", tag: "Beta", count: "c-live", tour: "30|Live Watch|See every visitor's screen as it happens. It is in beta.", tourView: "live" },
       { href: "#recordings", label: "Recordings", icon: "video", tour: "40|Recordings|Replay any visit page by page, with typed text hidden.", tourView: "recordings" },
       { href: "#heat", label: "Heatmap", icon: "flame" },
@@ -3161,6 +3174,9 @@ ${
       { href: "#mcp", label: "MCP", icon: "bot" },
       { href: "#loop", label: "Closed loop", icon: "loop" },
       ...(opts.extra ? [{ href: "#forwarding", label: "Integrations", icon: "blocks" } as RailItem, { href: "#export", label: "Export", icon: "download", phoneOnly: true } as RailItem] : []),
+      // Project Settings' Monitoring pages, in the rail where its product menu is hidden (below 901px)
+      { href: "#sourcemaps", label: "Source maps", icon: "file", phoneOnly: true },
+      { href: "#sentry", label: "Sentry", icon: "plug", phoneOnly: true },
     ],
   ];
   const menus: ProductMenu[] = [
@@ -3192,9 +3208,10 @@ ${
     },
     {
       title: "Project Settings",
-      view: "settings forwarding export",
+      view: "settings forwarding export sourcemaps sentry",
       groups: [
         { label: "Configuration", items: [{ href: "#settings", label: "General" }, { href: "#keys", label: "API keys" }] },
+        { label: "Monitoring", items: [{ href: "#sourcemaps", label: "Source maps" }, { href: "#sentry", label: "Sentry" }] },
         ...(opts.extra ? [{ label: "Data", items: [{ href: "#forwarding", label: "Integrations" }, { href: "#export", label: "Export" }] }] : []),
         ...(owner ? [{ label: "Danger zone", items: [...(acct ? [{ href: "#moveproj", label: "Move project" }] : []), { href: "#delproj", label: "Delete project" }] }] : []),
       ],
@@ -3340,6 +3357,7 @@ ${connect}
 </div>
 ${watchSections()}
 ${heatSections()}
+${platformSections({ token: project.token, endpoint: opts.endpoint ?? null })}
 ${mcpView(!!acct, !!opts.privateLink, member)}
 ${settings}
 ${opts.extra?.html ?? ""}
@@ -3363,9 +3381,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WATCH_CSS + HEAT_CSS,
+    css: DASH_CSS + WATCH_CSS + HEAT_CSS + PLATFORM_CSS,
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS) + WATCH_JS + HEAT_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS) + WATCH_JS + HEAT_JS + PLATFORM_JS,
     tour: "dashboard",
     link: acct ? null : (opts.link ?? null),
   });

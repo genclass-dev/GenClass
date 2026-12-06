@@ -52,6 +52,18 @@ const HELP = [
     ["npx genclass report", "the period as Markdown (--out report.md)"],
     ["npx genclass export", "every stored event, as a file (--from, --to, --format csv, --out)"],
   ]],
+  ["Monitor", [
+    ["npx genclass issues", "the errors your app reported, grouped, the most affected first (--all, --resolved, --ignored)"],
+    ["npx genclass issue <id>", "one error: its stack with the source lines, what happened before it, its trace; hands the fix to your coding agent (--print, --copy)"],
+    ["npx genclass resolve <id>", "mark an issue resolved (--release <name>: the release with the fix); ignore <id>, reopen <id>"],
+    ["npx genclass traces", "requests and jobs, step by step, the newest first (--slow, --errors; trace <id>: one as a waterfall with its measured checks)"],
+    ["npx genclass speed", "Web Vitals per page with their causes, the slowest routes, and what got slower with a release (--range, --device phone)"],
+    ["npx genclass logs [words]", "log lines, newest first; words search them (--level warn)"],
+    ["npx genclass monitors", "scheduled jobs and uptime checks (monitors add <address> --every 5 | monitors remove <name>)"],
+    ["npx genclass releases", "each release's sessions, crash-free rate and share of the last day"],
+    ["npx genclass sourcemaps", "uploaded source maps (sourcemaps upload <dir> --release <name>; from CI with GENCLASS_SECRET_KEY, the app's secret key; sourcemaps delete <id>)"],
+    ["npx genclass migrate sentry", "keep Sentry and see its errors here too: what was found, the plan, the DSN line for each variable (--dry-run)"],
+  ]],
   ["Act", [
     ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini)"],
     ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
@@ -115,8 +127,8 @@ export function usage(cols = width()) {
 /** The help at the default width (80 columns), for tests and anything that wants it as one string. */
 export const USAGE = usage(80);
 
-const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
-const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device" };
+const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy", resolved: "resolved", ignored: "ignored", slow: "slow", errors: "errors", "dry-run": "dryRun" };
+const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", level: "level", release: "release", every: "every" };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -291,7 +303,7 @@ export async function run(argv, ctx = {}) {
   // the commands that take words after their name: sections, picks, subcommands, a question
   const words = rest.filter((a) => !a.startsWith("-"));
   const flags = rest.filter((a) => a.startsWith("-"));
-  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "heatmap"];
+  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "heatmap", "issue", "resolve", "ignore", "reopen", "trace", "logs", "monitors", "sourcemaps", "migrate"];
   if (flags.length || (words.length && !WORDY.includes(cmd))) {
     const bad = flags[0] ?? words[0];
     err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}\n\n${usage()}`);
@@ -335,6 +347,37 @@ export async function run(argv, ctx = {}) {
     err(`genclass heatmap: --device is desktop, phone or tablet`);
     return 2;
   }
+  // the platform's commands (platform.mjs, migrate.mjs): each flag on the commands that take it, the words they take
+  const usageErr = (text) => {
+    err(`genclass ${cmd}: ${text}`);
+    return 2;
+  };
+  const OWN = { resolved: ["issues"], ignored: ["issues"], slow: ["traces"], errors: ["traces"], dryRun: ["migrate"], level: ["logs"], release: ["resolve", "sourcemaps"], every: ["monitors"] };
+  const FLAG = { resolved: "--resolved", ignored: "--ignored", slow: "--slow", errors: "--errors", dryRun: "--dry-run", level: "--level", release: "--release", every: "--every" };
+  const stray = Object.keys(OWN).find((k) => o[k] !== undefined && !OWN[k].includes(cmd));
+  if (stray) return usageErr(`${FLAG[stray]} is for ${OWN[stray].map((x) => `genclass ${x}`).join(" and ")}`);
+  if (cmd === "issues" && [o.all, o.resolved, o.ignored].filter(Boolean).length > 1) return usageErr("one of --all, --resolved and --ignored");
+  if (cmd === "traces" && o.slow && o.errors) return usageErr("one of --slow and --errors");
+  const ISSUE_WORD = /^(\d{1,3}|[0-9a-f]{4,16})$/i;
+  if (cmd === "issue" && (words.length > 1 || (words[0] && !ISSUE_WORD.test(words[0])))) return usageErr(`name one issue by its number in ${c.cyan("npx genclass issues")}, or by its id. Try ${c.cyan("npx genclass issue 1")}`);
+  if (["resolve", "ignore", "reopen"].includes(cmd) && (words.length !== 1 || !ISSUE_WORD.test(words[0]))) return usageErr(`name one issue by its number in ${c.cyan(cmd === "reopen" ? "npx genclass issues --all" : "npx genclass issues")}, or by its id. Try ${c.cyan(`npx genclass ${cmd} 1`)}`);
+  if (cmd === "trace" && (words.length > 1 || (words[0] && !/^[0-9a-f]{6,32}$/i.test(words[0])))) return usageErr(`name one trace by its id from ${c.cyan("npx genclass traces")}`);
+  if (cmd === "logs" && o.level && !["fatal", "error", "warning", "warn", "info", "debug", "trace"].includes(String(o.level).toLowerCase())) return usageErr("--level is fatal, error, warn, info, debug or trace");
+  if (cmd === "speed" && o.device && !["desktop", "phone", "mobile", "tablet"].includes(String(o.device).toLowerCase())) return usageErr("--device is desktop, phone or tablet");
+  if (["speed", "releases"].includes(cmd) && o.range && !["24h", "7d", "30d", "90d", ...(cmd === "speed" ? ["1y"] : [])].includes(o.range)) return usageErr(`--range is 24h, 7d, 30d${cmd === "speed" ? ", 90d or 1y" : " or 90d"}`);
+  if (cmd === "monitors" && words.length) {
+    if (words[0] === "add" && (words.length !== 2 || !/^https:\/\/\S+$/i.test(words[1]))) return usageErr(`give one https address on your site. Try ${c.cyan("npx genclass monitors add https://example.com/health")}`);
+    if (words[0] === "remove" && (words.length !== 2 || !/^[a-z0-9_-]{1,64}$/.test(words[1]))) return usageErr(`name one monitor as ${c.cyan("npx genclass monitors")} lists it`);
+    if (!["add", "remove"].includes(words[0])) return usageErr(`there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass monitors")}, ${c.cyan("monitors add <address>")} or ${c.cyan("monitors remove <name>")}`);
+  }
+  if (o.every !== undefined && !(words[0] === "add" && /^\d{1,2}$/.test(String(o.every)) && Number(o.every) >= 1 && Number(o.every) <= 60)) return usageErr("--every is a number of minutes from 1 to 60, with monitors add");
+  if (cmd === "sourcemaps" && words.length) {
+    if (words[0] === "upload" && words.length !== 2) return usageErr(`name the build's folder. Try ${c.cyan("npx genclass sourcemaps upload dist")}`);
+    if (words[0] === "delete" && (words.length !== 2 || !/^[0-9a-f]{32}$/.test(words[1]))) return usageErr(`name one map by its id from ${c.cyan("npx genclass sourcemaps")}`);
+    if (!["upload", "delete"].includes(words[0])) return usageErr(`there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass sourcemaps upload dist")}`);
+  }
+  if (cmd === "sourcemaps" && o.release !== undefined && words[0] !== "upload") return usageErr("--release is for sourcemaps upload");
+  if (cmd === "migrate" && (words.length > 1 || (words[0] && words[0].toLowerCase() !== "sentry"))) return usageErr(`GenClass moves apps from Sentry. Try ${c.cyan("npx genclass migrate sentry")}`);
   // signed out, the runtime CLI's own command still knows an app's private dashboard link (.genclass.local): it is
   // printed as before, with no sign-in and no Pro (it is on this machine already)
   const fallback = async () => (await import("../../runtime/bin/lib/login.mjs")).run("dashboard", [...(o.cwd ? ["--cwd", o.cwd] : []), ...(o.open ? ["--open"] : [])]);
@@ -342,7 +385,9 @@ export async function run(argv, ctx = {}) {
   // `fix <address>` needs no account, as the page check on the website: the three worst findings without one, all signed in
   // (a local address too: it gets its own answer there, never a Pro card for the production problems)
   const pageFix = cmd === "fix" && words.length === 1 && (await import("./fix-page.mjs").then((m) => m.isAddress(words[0]) || m.isLocalPage(words[0])));
-  if (cmd !== null && !["setup", "status"].includes(cmd) && !pageFix) {
+  // a source-map upload from CI carries the app's secret key, not a sign-in: genclass.dev checks the key
+  const ciUpload = cmd === "sourcemaps" && words[0] === "upload" && !!process.env.GENCLASS_SECRET_KEY?.trim();
+  if (cmd !== null && !["setup", "status"].includes(cmd) && !pageFix && !ciUpload) {
     const gate = await paid();
     if (gate !== 0) return gate;
   }
@@ -350,6 +395,8 @@ export async function run(argv, ctx = {}) {
   if (["problems", "events", "health", "report"].includes(cmd)) return upsold((await import("./views.mjs"))[cmd](o), cmd !== "report");
   if (cmd === "analytics") return upsold((await import("./views.mjs")).analytics({ ...o, section: words[0] ?? null }));
   if (["recordings", "recording", "live", "heatmap"].includes(cmd)) return upsold((await import("./watch.mjs"))[cmd]({ ...o, what: words[0] ?? null }), !o.print);
+  if (["issues", "issue", "resolve", "ignore", "reopen", "traces", "trace", "speed", "logs", "monitors", "releases", "sourcemaps"].includes(cmd)) return upsold((await import("./platform.mjs"))[cmd]({ ...o, words }), !o.print && !ciUpload);
+  if (cmd === "migrate") return upsold((await import("./migrate.mjs")).migrate({ ...o, what: words[0] ?? "sentry" }));
   if (cmd === "agent") {
     if (words[0] === "link") return (await import("./manage.mjs")).agentLink(o);
     return (await import("./views.mjs")).agent(o);
@@ -518,6 +565,8 @@ export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 export const COMMANDS = [
   "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
   "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version",
+  // the platform's last, so that a mistyped older command keeps its meaning on a tie ("logn" is login, not logs)
+  "issues", "issue", "resolve", "ignore", "reopen", "traces", "trace", "speed", "logs", "monitors", "releases", "sourcemaps", "migrate",
 ];
 
 /** The command a mistyped one is closest to (at most two edits away), or null. */
