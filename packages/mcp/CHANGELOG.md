@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **An icon in the MCP Registry entry, a shorter npm description, an author.** `server.json` lists
+  `https://genclass.dev/brand/mark-512.png` (PNG, 512x512) under `icons`, which the registry takes at the next
+  release. The npm description starts with "GenClass MCP server:", and `package.json` names the author,
+  GenClass, Inc. Nothing the server does changes.
+
 From a coding agent's real run (2026-11-13: a fresh Claude agent given only `genclass fix stale --print` reproduced,
 fixed and proved a stale-search race with these tools, and lost time on each of the points below):
 

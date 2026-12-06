@@ -15,7 +15,7 @@ dashboards in a GenClass account, or use one private link per app without an acc
 an account, each with everything the dashboard shows: what GenClass found, on which pages, what it did and a fix
 prompt for each problem, visitor analytics, Live Watch (beta), forwarding, export and 90 days of history. Solo Dev,
 for one developer, adds apps, history and model runs; Startup, per seat, adds members, any number of apps, a year of
-history and your own classifier, which a person from GenClass trains on your app's traffic, bug reports or labelled
+history and a custom model, which a person from GenClass trains on your app's traffic, bug reports or labelled
 examples; Enterprise is Startup on agreed terms ([pricing](https://genclass.dev/pricing)). Members open your apps'
 dashboards with their own sign-in (Plan and billing, Team: make an invite link and send it; it works once, for 7
 days). An app past its plan's apps stays locked until a plan covers it, and it is still counted. Data is kept at

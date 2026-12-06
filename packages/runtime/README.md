@@ -23,7 +23,7 @@ endpoint that starts failing at 2 a.m. Stale responses are reported for state it
 [Measured results](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) ·
 [API](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md) ·
 [Changelog](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md) ·
-[Discord](https://discord.gg/kN9kRnFtZm)
+[Discord](https://discord.gg/KyKbg6HR76)
 
 ## Quick start
 
@@ -866,7 +866,7 @@ then `connect`, `whoami`, `logout`) or behind one private link per app (anyone w
 `init` saves in `.genclass.local` and `npx @genclass/runtime dashboard` prints again (from `0.3.0-beta.2`;
 `--open` opens it). Free covers up to 3 apps in an account, each with every problem, its pages and a fix prompt,
 visitor analytics, forwarding, export, 90 days of history and the `genclass` command, and the `@genclass/mcp` server
-for coding agents is free. Paid plans add apps, history, model runs, your team and your own classifier, which a
+for coding agents is free. Paid plans add apps, history, model runs, your team and a custom model, which a
 person from GenClass trains ([pricing](https://genclass.dev/pricing)). An app past its plan's apps (the oldest are
 covered first) stays locked until it has a plan; plans bought before 13 November 2026 keep every app they cover. No
 plan limits the runtime, and it needs no account. It needs
@@ -1190,7 +1190,7 @@ Short answers to the common questions (how to find race conditions in a React ap
 does, how accurate it is, what it costs, what it sends) are in the
 [FAQ](https://github.com/genclass-dev/GenClass/blob/main/FAQ.md). Ask anything else, or report a bug or a false
 detection, on [GitHub Issues](https://github.com/genclass-dev/GenClass/issues) or
-[Discord](https://discord.gg/kN9kRnFtZm). Security reports:
+[Discord](https://discord.gg/KyKbg6HR76). Security reports:
 [SECURITY.md](https://github.com/genclass-dev/GenClass/blob/main/SECURITY.md).
 
 ## Documentation

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Like, D1Stmt } from "../src/dashboard.js";
 import { RETRY_WAIT_MS, RETRY_WITHIN_MS } from "../src/github/http.js";
 import { workflowLink, workflowLinkData } from "../src/github/workflow-file.js";
+import { handle } from "../src/collector.js";
 import { advance, call, cliToken, createApp, now, refusingLimiter, resetClock, setPlan, signedIn } from "./account-helpers.js";
 import { APP_ID, CLIENT_ID, deliver, fakeGithub, githubSetup, INSTALLATION, installationCreated, OWNER, pullRequest, REPO, result, SHA1, SHA2, signature, WEBHOOK_SECRET } from "./github-helpers.js";
 
@@ -84,6 +85,17 @@ describe("github app: its pages", () => {
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
     const html = await r.text();
     expect(html).toContain('<meta name="robots" content="index, follow">');
+    // a search result and a link preview say what the page is, under its own address
+    const desc = /<meta name="description" content="([^"]+)">/.exec(html)?.[1] ?? "";
+    expect(desc).toContain("genclass-dev[bot] GitHub App comments on pull requests");
+    expect(desc.length).toBeLessThanOrEqual(160);
+    expect(html).toContain('<link rel="canonical" href="https://genclass.dev/github">');
+    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: genclass-dev[bot]">');
+    expect(html).toContain('<meta property="og:image" content="https://genclass.dev/og-dark.jpg?v=3">');
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+    // the worker's other pages stay out of search: no description, no canonical
+    const login = await (await call(env, "GET", "/login", { origin: null })).text();
+    expect(login).not.toContain('rel="canonical"');
     expect(html).toContain('href="/github/install"');
     expect(html).toContain("genclass-dev[bot] is GenClass's GitHub App.");
     expect(html).toContain("It reads the race files your workflow uploads, never your source code.");
@@ -98,6 +110,25 @@ describe("github app: its pages", () => {
     expect(install.status).toBe(302);
     expect(install.headers.get("location")).toBe("https://github.com/apps/genclass-dev/installations/new");
     expect((await call(env, "POST", "/github", { body: {} })).status).toBe(405);
+  });
+
+  it("/github is listed at one address: the same page through another host says noindex", async () => {
+    const { env } = githubSetup();
+    for (const host of ["genclass-telemetry.example.workers.dev", "www.genclass.dev"]) {
+      const r = await handle(new Request(`https://${host}/github`), env, { now });
+      expect(r.status, host).toBe(200);
+      expect(r.headers.get("x-robots-tag"), host).toBe("noindex, nofollow");
+      const html = await r.text();
+      expect(html, host).toContain('<meta name="robots" content="noindex, nofollow">');
+      expect(html, host).not.toContain('rel="canonical"');
+      expect(html, host).toContain("genclass-dev[bot] is GenClass's GitHub App.");
+    }
+    // a server that runs under another address (AUTH_ORIGIN) lists its own page there
+    const own = githubSetup({ AUTH_ORIGIN: "https://races.example.com" });
+    const mine = await handle(new Request("https://races.example.com/github"), own.env, { now });
+    expect(mine.headers.get("x-robots-tag")).toBe("index, follow");
+    expect(await mine.text()).toContain('<link rel="canonical" href="https://races.example.com/github">');
+    expect((await handle(new Request("https://genclass.dev/github"), own.env, { now })).headers.get("x-robots-tag")).toBe("noindex, nofollow");
   });
 
   it("an app under another name is shown under that name, and an open server says private repositories are included", async () => {

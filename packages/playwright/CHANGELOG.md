@@ -5,6 +5,8 @@ Changes to `@genclass/playwright`, the Playwright reporter for
 
 ## Unreleased
 
+- The npm description says "the GenClass runtime" and leaves out the implementation details, and `package.json`
+  names the author, GenClass, Inc.
 - The package's `homepage` is https://genclass.dev/github (the GitHub App page, which reads this package's race
   files), so npm links to GenClass's site instead of a folder on GitHub.
 

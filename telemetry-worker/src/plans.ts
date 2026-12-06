@@ -8,7 +8,7 @@
 // - Since plans.json version 3 (2026-11-11) there are three plans. Free is what finds, shows and fixes the problems: the
 //   dashboard's problems for one person, 3 apps and the last 7 days shown. Team (US$15 a month per seat, sold on Stripe
 //   Checkout) adds visitor analytics, forwarding, export, 90 days shown, private repositories for the GitHub App and
-//   members (src/team.ts). Enterprise (by agreement) adds the classifier a person trains (custom_model) and a year.
+//   members (src/team.ts). Enterprise (by agreement) adds the custom model a person trains (custom_model) and a year.
 //   Individual, US$29 a month, ended on 2026-10-22: a stored "individual" reads as Free, while its Stripe prices stay
 //   GenClass's (ownedPrice, plans.json retired_plans). Every plan includes the dashboard; the locked paths
 //   (hasDashboard false) are kept for a plan file that leaves it out, and the tests run them on a fixture

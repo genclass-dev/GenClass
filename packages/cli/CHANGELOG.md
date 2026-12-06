@@ -32,6 +32,8 @@ Heatmap in the terminal, and `@genclass/runtime` 0.3.0 as the runtime it install
 - An installed `genclass` is no longer updated after `privacy`, `doctor` or `flake`, which install nothing and ask
   nothing of npm beyond doctor's own two dist-tag reads (none with `--offline`); the once-a-day update runs after the
   other commands on a terminal.
+- **npm description and author.** The description starts with "The genclass command:", and `package.json` names the
+  author, GenClass, Inc. Nothing the command does changes.
 
 ## 0.4.0-alpha.0 (genclass-alpha)
 
