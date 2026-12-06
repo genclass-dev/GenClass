@@ -1,7 +1,8 @@
-// The SDK never changes what the app does: inert without a key, never throws when the collector is down or fetch
-// fails, init twice replaces the first, and the ES module and CommonJS builds share one client.
+// The SDK never changes what the app does: inert without a key, never throws when the collector is down or its
+// request fails, init twice replaces the first, and the ES module and CommonJS builds share one client.
 
 import * as dc from "node:diagnostics_channel";
+import http from "node:http";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -163,17 +164,17 @@ describe("never throws into the app", () => {
     }
   });
 
-  it("when fetch itself throws, nothing reaches the app, and sending resumes when it works again", async () => {
-    const realFetch = globalThis.fetch;
+  it("when http.request itself throws, nothing reaches the app, and sending resumes when it works again", async () => {
+    const realRequest = http.request;
     client = init({ key: KEY, endpoint: collector.url, flushMs: 60_000, checks: false });
-    globalThis.fetch = (() => {
-      throw new Error("fetch is broken");
-    }) as typeof fetch;
+    http.request = (() => {
+      throw new Error("http.request is broken");
+    }) as typeof http.request;
     try {
-      captureException(new Error("while fetch was broken"));
+      captureException(new Error("while http.request was broken"));
       expect(await client.flush(300)).toBe(false);
     } finally {
-      globalThis.fetch = realFetch;
+      http.request = realRequest;
     }
     await new Promise((r) => setTimeout(r, 1100));
     captureException(new Error("after"));

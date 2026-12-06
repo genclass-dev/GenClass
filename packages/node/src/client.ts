@@ -325,8 +325,9 @@ export class Client {
 
   /**
    * Whether the SDK may start a request by itself now. Not in the moments after `beforeExit`: an async request then
-   * would keep a process that was about to end alive until it is answered (an address that drops packets: Node's
-   * 10 s connect timeout). What `flush` and `close` send for the app is not held back.
+   * would keep a process that was about to end alive until it is answered (an address that drops packets: the
+   * request's time limit, 5 s, which cuts a connect still under way too). What `flush` and `close` send for the app is
+   * not held back.
    */
   private mayStart(): boolean {
     return !this.crashed && this.now() >= this.quietUntil;
@@ -707,7 +708,7 @@ export class Client {
    * does: a worker thread sends it while the main thread waits (at most crashFlushMs), else it goes to the spool.
    * No request is started on the main thread here or in the next QUIET_MS (mayStart), so a collector that does not
    * answer holds the process for crashFlushMs at most; an async request to an address that drops packets would hold
-   * it until Node's 10 s connect timeout. Starting the worker makes Node turn the loop once more, so the app's own
+   * it until the request's time limit (5 s). Starting the worker makes Node turn the loop once more, so the app's own
    * `beforeExit` listeners run once more, as they would after any async work in a `beforeExit` listener.
    */
   private onBeforeExit(): void {

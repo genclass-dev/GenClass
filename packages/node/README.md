@@ -96,7 +96,8 @@ records still held, and one crashed session. If it cannot be sent in time, it is
 the endpoint and key, never the key), and the next start with the same key sends it, from a worker thread that does
 not keep a short script running. Files older than 7 days are deleted unread. The directory is used only when it is a
 real directory owned by your user that no one else can write to, and a file in it is read only when it is a regular
-file (not a link). These sends from a worker thread do not go through a dispatcher or proxy your app set for `fetch`.
+file (not a link). These sends from a worker thread use the worker's own `fetch`, so they do not go through an agent,
+dispatcher or proxy your app set, and they follow a redirect, which the SDK's other requests do not.
 
 Then Node ends the process as it would without the SDK: same exit code, same output on stderr. The SDK writes
 nothing to stdout or stderr unless `debug` is on.
@@ -108,9 +109,9 @@ When the process ends by itself (`beforeExit`), what is held is sent the way a c
 it while the main thread waits, for at most `crashFlushMs`, else it goes to the spool. Starting that worker makes Node
 turn the event loop once more, so your own `beforeExit` listeners run a second time, as they do after any async work
 in a `beforeExit` listener. A regular send already in flight when the app finishes (every `flushMs`) is waited for:
-a collector that never answers can hold the process up to the 5 s request time limit, and an address that drops
-packets up to Node's 10 s connect timeout. On an explicit `process.exit()` with errors or check-ins still held, they
-are sent the same way as a crash report, with the same `crashFlushMs` limit.
+a collector that never answers, or an address that drops packets, can hold the process up to the 5 s request time
+limit, when the request and its connection are cut. On an explicit `process.exit()` with errors or check-ins still
+held, they are sent the same way as a crash report, with the same `crashFlushMs` limit.
 
 ## Tracing
 
@@ -255,6 +256,19 @@ init({
 Each request is a JSON body in `genclass-ingest/1` (gzipped when over 1 KiB, at most 1 MiB of UTF-8 before gzip, so
 within the collector's limits), posted to `<endpoint>/v1/ingest` with the key in the `authorization` header. At most one request is in flight. The collector cuts every record down again
 before it stores anything.
+
+The requests are made with `node:http` or `node:https` (by the endpoint's protocol, each loaded at its first
+request), not with `fetch`, so the SDK's sends do not load undici into a process that does not use `fetch` itself
+(only the worker thread of a report sent as the process ends, or of one kept on disk, uses `fetch`; see Crashes).
+They go through an agent of the SDK's own for that protocol, with the settings of Node's global agent: connections
+are kept alive, an idle one is closed after 5 s and never keeps the process running, and `NODE_USE_ENV_PROXY` applies
+as it does to the global agent. Your app's own pool is not used, so the SDK's connection never counts against the
+`maxSockets` or `maxTotalSockets` you set, and TLS settings you gave your own agent (`rejectUnauthorized: false`, a
+CA) never apply to the SDK's requests. One exception: if your app replaced `http.globalAgent` or `https.globalAgent`
+with an agent of another kind (a proxy agent), the SDK uses it, with all its settings, TLS included. undici's
+`setGlobalDispatcher` does not apply to the SDK's requests. Each request has a 5 s time limit that covers the answer
+too, and a redirect is not followed. A server that answers before it has read the whole body ends the request at
+once.
 
 Sent: errors (type, message, frames, level, route, trace ids), spans (ids, name, kind, duration, status and the
 attributes listed under Tracing), log lines and their attributes, metrics, check-ins, session counts, and the

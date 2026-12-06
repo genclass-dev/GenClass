@@ -30,6 +30,22 @@ CommonJS builds.
   1 MiB of UTF-8 before gzip), gzip over 1 KiB,
   one request in flight, `retry-after` honoured on 429 and 503, at most one retry, and a pause after 3 failures in a
   row.
+- **Requests with `node:http` and `node:https`**, not `fetch`, each module loaded at the first request, through an
+  agent of the SDK's own per protocol with the settings of Node's global agent (keep-alive, an idle socket closed
+  after 5 s, `NODE_USE_ENV_PROXY` honoured): never the app's pool, so the SDK's socket never counts against the app's
+  `maxSockets` or `maxTotalSockets`, and TLS settings the app gave its own agent (`rejectUnauthorized: false`) never
+  apply to the SDK's key and records. An agent of another kind the app put on `http.globalAgent` or
+  `https.globalAgent` (a proxy agent) is used, with its settings; undici's `setGlobalDispatcher` is not. A 5 s time
+  limit covers the whole request, its answer included, and cuts the connection, a connect still under way too, until
+  the request has let go of its socket; a server that answers before reading the whole body ends the request at once,
+  and a write that fails after it never reaches the app as an unhandled `error`. Redirects are not followed (the
+  collector never sends one); the worker's `fetch` below still follows them. Measured on one Mac (Node 22.23.4,
+  `--expose-gc`, a GC before each reading, medians of 5 runs each, alternating), resident memory after `init` and 26
+  sends of a 20 KB gzipped body to a local sink: in a process with no server, checks off and `tracesSampleRate: 0`,
+  56.1 MB with `node:http` and 91.9 MB with `fetch` (39.3 to 39.7 MB before the SDK was imported); in a process that
+  already ran a `node:http` server, with the SDK's defaults, 68.4 MB and 88.1 MB (58.4 to 59.1 MB before); in such a
+  process that had also made 26 `fetch` calls of its own, 86.5 MB and 89.3 MB (82.3 to 82.5 MB before). Only the
+  worker thread of a report sent as the process ends, or of one kept on disk, still uses `fetch`.
 - **Ending**: a process that ends by itself sends what is held from a worker thread, waiting at most `crashFlushMs`,
   else it goes to the spool; reports kept from an earlier start are sent from a worker that does not hold a short
   script. The spool directory is used only when it is the user's own and writable by no one else; links in it are
