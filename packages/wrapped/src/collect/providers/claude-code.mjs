@@ -1,5 +1,6 @@
 // Claude Code: ~/.claude/projects/<project>/<session>.jsonl (and ~/.config/claude/projects, and CLAUDE_CONFIG_DIR),
-// one JSON object per line. Subagents write <session>/subagents/*.jsonl. What is read:
+// one JSON object per line. Subagents write <session>/subagents/*.jsonl and workflow agents
+// <session>/subagents/workflows/<run>/*.jsonl (the search goes 8 folders deep; neither has prompts). What is read:
 // - "assistant" lines: message.usage (input, output, cache read, cache write and how much of it was 1-hour, speed,
 //   inference_geo), message.model, the tool_use blocks.
 //   One API response is written as several lines (one per content block) carrying the same message.id and requestId,
@@ -40,7 +41,7 @@ export function roots() {
 export async function discover() {
   const out = [];
   for (const root of roots()) {
-    const files = walk(root, { match: (n) => n.endsWith(".jsonl"), maxDepth: 4, skip: new Set() });
+    const files = walk(root, { match: (n) => n.endsWith(".jsonl"), maxDepth: 8, skip: new Set() });
     if (files.length) out.push({ provider, label: "Claude Code sessions", path: root, files, bytes: sumBytes(files) });
   }
   return out;
