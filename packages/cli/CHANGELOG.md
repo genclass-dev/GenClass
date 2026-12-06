@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.22
 
 - **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex
   and Cursor to Ollama and Aider, plus ChatGPT and Claude data exports with `--import`), asks before reading, then

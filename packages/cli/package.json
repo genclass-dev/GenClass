@@ -1,6 +1,6 @@
 {
   "name": "genclass",
-  "version": "0.3.21",
+  "version": "0.3.22",
   "description": "The genclass command: sets GenClass up in your web app with one command, shows its problems, analytics and events in the terminal, and hands a problem to your coding agent.",
   "type": "module",
   "license": "Apache-2.0",
