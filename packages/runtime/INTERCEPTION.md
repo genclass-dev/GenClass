@@ -1,7 +1,7 @@
 # GenClass interception surface: every browser API @genclass/runtime wraps
 
 Everything `@genclass/runtime` wraps, replaces or listens to in a page, what each mode may change, what it never
-does, how every action can be undone, and how everything is put back. The source is the code; each row names the file
+does, which actions can be undone, and how everything is put back. The source is the code; each row names the file
 and function. `test/interception.test.ts` checks this page against the code: it installs the runtime on a synthetic
 browser global, compares what changed with the inventory at the end of this page, checks that `destroy()` restores it,
 and counts the patch sites in `src/` (a new `addEventListener`, `defineProperty` or global assignment fails the test
