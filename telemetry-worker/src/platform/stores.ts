@@ -31,7 +31,7 @@ export interface StoreResult {
   changes?: PlatformChange[];
 }
 
-/** Grouped errors: issues, with counts, samples and the regression rule (issues.ts, migration 0031). */
+/** Grouped errors: issues, with counts, samples and the regression rule (issues.ts, migration 0032). */
 export const issuesStore: Store = {
   name: "issues",
   wants: (b) => b.errors.length > 0,
@@ -41,7 +41,7 @@ export const issuesStore: Store = {
   },
 };
 
-/** Traces: spans by trace, with the keep rule and the hourly budget (traces.ts, migration 0032). */
+/** Traces: spans by trace, with the keep rule and the hourly budget (traces.ts, migration 0033). */
 export const tracesStore: Store = {
   name: "traces",
   wants: (b) => b.spans.length > 0,
@@ -51,7 +51,7 @@ export const tracesStore: Store = {
   },
 };
 
-/** Page speed and request timings: histograms with causes (perf.ts, migration 0036). */
+/** Page speed and request timings: histograms with causes (perf.ts, migration 0037). */
 export const perfStore: Store = {
   name: "perf",
   wants: (b) => b.vitals.length > 0 || b.spans.length > 0,
@@ -65,7 +65,7 @@ export const perfStore: Store = {
   },
 };
 
-/** Log lines, with the daily quota (logs.ts, migration 0033). */
+/** Log lines, with the daily quota (logs.ts, migration 0034). */
 export const logsStore: Store = {
   name: "logs",
   wants: (b) => b.logs.length > 0,
@@ -75,7 +75,7 @@ export const logsStore: Store = {
   },
 };
 
-/** Metrics, with the series cap (metrics.ts, migration 0033). */
+/** Metrics, with the series cap (metrics.ts, migration 0034). */
 export const metricsStore: Store = {
   name: "metrics",
   wants: (b) => b.metrics.length > 0,
@@ -85,7 +85,7 @@ export const metricsStore: Store = {
   },
 };
 
-/** Job check-ins (monitors.ts, migration 0034); uptime checks run from the minute cron, not from ingest. */
+/** Job check-ins (monitors.ts, migration 0035); uptime checks run from the minute cron, not from ingest. */
 export const monitorsStore: Store = {
   name: "monitors",
   wants: (b) => b.checkins.length > 0,
@@ -95,7 +95,7 @@ export const monitorsStore: Store = {
   },
 };
 
-/** Releases and how their sessions ended (releases.ts, migration 0034). */
+/** Releases and how their sessions ended (releases.ts, migration 0035). */
 export const releasesStore: Store = {
   name: "releases",
   wants: (b) => b.sessions.length > 0 || b.release !== null,

@@ -1,4 +1,4 @@
-// Page speed and route latency (src/platform/perf.ts, migration 0036): the scales and their error, histograms that
+// Page speed and route latency (src/platform/perf.ts, migration 0037): the scales and their error, histograms that
 // add up, causes, ratings, trends, regressions between releases, the limits of a write and of a read, the per-app cap
 // for a day, text that is not well-formed, and retention.
 import { describe, expect, it } from "vitest";

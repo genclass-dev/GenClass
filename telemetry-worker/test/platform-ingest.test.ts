@@ -213,7 +213,7 @@ describe("an app's platform rows go with the app; the crons sweep and check (lif
     const other = await createProject(w.sql.api, "Other", NOW);
     await w.post("/v1/ingest", JSON.stringify(nodeBody()), bearer(w.p.token));
     await w.post("/v1/ingest", JSON.stringify(nodeBody()), bearer(other.token));
-    // the app's settings row (a sealed Sentry DSN, migration 0037) and its alert rows (migration 0038)
+    // the app's settings row (a sealed Sentry DSN, migration 0038) and its alert rows (migration 0039)
     for (const token of [w.p.token, other.token]) {
       w.sql.db.prepare("INSERT INTO platform_settings (token, upstream, upstream_account, upstream_host, upstream_project, upstream_set) VALUES (?, 'v1.sealed', 'acct', 'o1.ingest.sentry.io', '42', ?)").run(token, NOW.toISOString());
       w.sql.db.prepare("INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?, 'job', 'nightly-export', 'failing', ?, 1)").run(token, NOW.toISOString());

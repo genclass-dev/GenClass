@@ -1,5 +1,5 @@
 // Release health: the releases an app's records name, when each was first and last seen and deployed, and how its
-// sessions ended (docs/platform/PROTOCOL.md 2.6; migrations/0034_monitors_releases.sql). From these come a release's
+// sessions ended (docs/platform/PROTOCOL.md 2.6; migrations/0035_monitors_releases.sql). From these come a release's
 // crash-free share, its errored share and its adoption (its share of the app's sessions in the last 24 hours).
 //
 // Invariants:
@@ -25,10 +25,10 @@
 // at most the overlap too high. A window that holds the update but not the start counts that session's crash alone.
 //
 // Sessions with an id (a Sentry SDK's single sessions; model.ts PSession.sid). The first record of an id counts one
-// session at its outcome and keeps that outcome in session_state (migrations/0039) for SESSION_STATE_DAYS; a later
+// session at its outcome and keeps that outcome in session_state (migrations/0040) for SESSION_STATE_DAYS; a later
 // record moves it only to a worse outcome (ok, then errored, then crashed or abnormal), on the release and the day it
 // was counted on, so each session is counted once at its worst outcome, whatever its first record said. A record whose
-// id is no longer kept counts as a new session. Without the table (a database before migration 0039) these records
+// id is no longer kept counts as a new session. Without the table (a database before migration 0040) these records
 // count as the Updates rule above says.
 //
 // Shares. crashFree: the percent of sessions that did not end in a crash (an abnormal end, such as the app being
@@ -398,7 +398,7 @@ export async function sweepReleases(db: D1Like, now: Date, keepDays: number): Pr
     db.prepare(`DELETE FROM release_hours WHERE (token, release) IN (${gone})`).bind(cut),
     db.prepare("DELETE FROM releases WHERE last_seen < ?1").bind(cut),
   ]);
-  // on its own: a database before migration 0039 has no session_state
+  // on its own: a database before migration 0040 has no session_state
   await db
     .prepare("DELETE FROM session_state WHERE at < ?1")
     .bind(nowMs - SESSION_STATE_DAYS * DAY_MS)

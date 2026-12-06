@@ -1,4 +1,4 @@
-// An app's platform settings (migration 0037, platform_settings): the app's own Sentry DSN, to which each Sentry
+// An app's platform settings (migration 0038, platform_settings): the app's own Sentry DSN, to which each Sentry
 // envelope GenClass accepts from the app is passed on unchanged (sentry-tee.ts teeEnvelope, called by collector.ts
 // sentryIngest through teeUpstream; an envelope refused before that, too large, not an envelope or over the limit per
 // address, is not passed on), and the flag that the app's old `errors` rows were copied into issues once.

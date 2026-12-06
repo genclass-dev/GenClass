@@ -1016,7 +1016,7 @@ export function billingPage(nonce: string, v: BillingView): string {
     : "";
   const custom =
     PAID_PLANS.includes(plan) && entitled(plan, "custom_model") && !!v.billing.subscription_id
-      ? `<p class="status">A person from GenClass emails ${a.email ? esc(a.email) : "you"} within 1 business day of your purchase to start training your classifier. You can also write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>`
+      ? `<p class="status">A person from GenClass emails ${a.email ? esc(a.email) : "you"} within 1 business day of your purchase to start training your custom model. You can also write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>`
       : "";
   const test =
     v.testMode && v.live

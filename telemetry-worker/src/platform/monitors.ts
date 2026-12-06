@@ -1,5 +1,5 @@
 // Monitors: the check-ins of an app's scheduled jobs and uptime checks of its own site (docs/platform/PROTOCOL.md
-// 2.5; migrations/0034_monitors_releases.sql). A job reports that it started, finished or failed; this module works
+// 2.5; migrations/0035_monitors_releases.sql). A job reports that it started, finished or failed; this module works
 // out when the next run is expected and says when one failed, did not start, ran too long or came back. An uptime
 // check requests one address of the app's own site every few minutes and says when it stops answering.
 //

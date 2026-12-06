@@ -90,8 +90,12 @@ website's developer can remove it by turning analytics off for that visitor.
 
 ## Why we collect it
 
-To measure how well the model works and to train better versions of it, and to show website owners how GenClass
-works on their own site. We do not sell the data, use it for advertising, or try to identify individual people.
+To measure how well the model works and to train better versions of it, and to show website owners how GenClass works on
+their own site. Combined totals across the apps in genclass.dev accounts are shown on genclass.dev's home page and
+updated once a day: how many problems GenClass found, how many of its actions ran and were not undone, and the share of
+problems that were the same request or change repeated. They are counts only, from public hosts, with test and preview
+hosts left out; no app, site, page or visitor is named. We do not sell the data, use it for advertising, or try to
+identify individual people.
 
 ## Dashboards for website owners
 
@@ -223,8 +227,10 @@ later) can keep their apps in one place. An account stores:
   passwords. Forgotten when you change your password, when you delete your account, or after 400 days unused.
 - **Your passkeys' public keys** and, for each, when it was added and last used and how the browser said it connects
   (for example "this device"). The private key never leaves your device.
-- **Your Google account id** (the OpenID `sub`) if you sign in with Google, and **your GitHub user id and login** if
-  you sign in with GitHub. Google and GitHub sign-in tokens are used once and not kept.
+- **Your Google account id** (the OpenID `sub`) and **the address of your Google profile picture** if you sign in
+  with Google (updated at each Google sign-in; genclass.dev shows that picture in its header while you are signed in,
+  fetching it itself so your browser does not contact Google), and **your GitHub user id and login** if you sign in
+  with GitHub. Google and GitHub sign-in tokens are used once and not kept.
 - **Your sign-in sessions:** for the browser and for each terminal you signed in with the CLI, a one-way hash of the
   session secret, when it was created, last used and expires, when it last used a passkey, and the name the CLI gave
   itself (such as "genclass-runtime 0.3.0").
@@ -306,8 +312,8 @@ policy (stripe.com/privacy) and keeps your invoices and receipts, which you can 
 billing page.
 
 GenClass stores only your Stripe customer id, your subscription id, the subscription's status and renewal or end date,
-and your plan. Never card numbers, bank details or billing addresses. For a purchase of a plan with your own
-classifier (Startup since 4 December 2026; the Individual plan until 22 October 2026) we also keep a record of the
+and your plan. Never card numbers, bank details or billing addresses. For a purchase of a plan with a custom
+model trained by GenClass (Startup since 4 December 2026; the Individual plan until 22 October 2026) we also keep a record of the
 purchase (account id, email, subscription id, time) so that a person from GenClass can write to the buyer to start the
 work.
 

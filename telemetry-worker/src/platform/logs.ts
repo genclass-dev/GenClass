@@ -1,4 +1,4 @@
-// Structured logs of the platform (owner request, 2026-12-05; migration 0033): the log lines an app's SDKs report,
+// Structured logs of the platform (owner request, 2026-12-05; migration 0034): the log lines an app's SDKs report,
 // kept per app for a few days, read newest first with filters and a cursor, and counted per hour and level for a
 // small chart. What arrives is a PBatch that src/platform/model.ts already cut down (a body scrubbed and cut to 1,000
 // characters, at most 16 short attributes); nothing is stored here that is not in it, and nothing is scrubbed again.

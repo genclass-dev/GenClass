@@ -52,6 +52,7 @@ export const COMMANDS = [
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
+  ["wrapped", "AI Wrapped: your year in AI", false],
   // added after the rows above, never between them: people type these numbers, so a row keeps its number
   ["issues", "the errors your app reported", false],
   ["traces", "requests and jobs, step by step", false],

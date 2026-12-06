@@ -1,4 +1,4 @@
-// Application metrics of the platform (owner request, 2026-12-05; migration 0033): the counters, gauges and
+// Application metrics of the platform (owner request, 2026-12-05; migration 0034): the counters, gauges and
 // distributions an app's SDKs report, added up at ingest per series and hour, listed, and read back as a series for a
 // chart, with percentiles for distributions. What arrives is a PBatch that src/platform/model.ts already cut down (a
 // name of safe characters, at most 8 short tags); nothing is stored here that is not in it, and nothing is scrubbed

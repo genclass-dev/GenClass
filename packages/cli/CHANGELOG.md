@@ -42,7 +42,7 @@
 - **`genclass remove` takes out what `migrate sentry` wrote**, run in the folder `migrate sentry` ran in (a folder
   with no `package.json` below the app's included): each `.env` file gets back the bytes it had, line breaks included
   (LF or CRLF, with or without a last one). A block you edited stays, and is named.
-- In the home's full list the new commands come after `remove` (28 to 35), so every older command keeps its number.
+- In the home's full list the new commands come after `remove` and `wrapped` (29 to 36), so every older command keeps its number.
 - A hint with one of the new commands, or with `--level`, `--release` or `--every` and its value, is never broken
   across lines.
 - **An issue's number is a row of the list on screen.** `issue`, `resolve`, `ignore` and `reopen` take the same
@@ -61,6 +61,19 @@
   and one whose fallback is a DSN (`|| "https://..."`) is shown as the code has it too. Python's `sentry_sdk.init("https://...")`, the DSN as the first argument, is a DSN in the code (it was "names no
   DSN", with SENTRY_DSN to set, which that SDK ignores then). When no variable holds the DSN, the plan names none
   and prints the DSN itself.
+
+## 0.3.22
+
+- **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex
+  and Cursor to Ollama and Aider, plus ChatGPT and Claude data exports with `--import`), asks before reading, then
+  counts tokens (input, output, reasoning, cache), conversations, messages, models, sessions, peak hours, streaks and
+  tool calls, and prices them at list API prices. Duplicates are dropped and estimated figures are marked. Nothing is
+  uploaded: it prints a summary card that never shows a line of your messages, keeps the year in
+  `~/.genclass/wrapped` (readable by you only) and opens genclass.dev/wrapped with the year in the address fragment,
+  which browsers never send. Free, no account. `--last` reopens it, `--no-quotes` keeps no lines of messages.
+
+- **npm description and author.** The description starts with "The genclass command:", and `package.json` names the
+  author, GenClass, Inc. Nothing the command does changes.
 
 ## 0.3.21
 

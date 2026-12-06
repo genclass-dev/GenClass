@@ -385,7 +385,7 @@ async function monitorDelete(w: Way, slug: string): Promise<Response> {
   if (!SLUG_RE.test(slug)) return notFound();
   return change(w, async () => {
     if (!(await deleteMonitor(w.db, w.p.token, slug))) return notFound();
-    // its alert rows go with it, apart from the monitor's batch: a database without platform_alerts (migration 0038)
+    // its alert rows go with it, apart from the monitor's batch: a database without platform_alerts (migration 0039)
     // still deletes the monitor
     await forgetMonitorAlerts(w.db, w.p.token, slug).catch(() => undefined);
     return json(200, { ok: true });

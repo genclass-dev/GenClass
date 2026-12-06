@@ -1,4 +1,4 @@
-// Structured logs (src/platform/logs.ts, migration 0033) against the real SQL in node:sqlite: what a line keeps, the
+// Structured logs (src/platform/logs.ts, migration 0034) against the real SQL in node:sqlite: what a line keeps, the
 // daily quota at its edges and under calls at the same time, the cursor walking every line once, LIKE escaping, the
 // filters, the hourly counts, retention, and that the work per call stays bounded whatever arrives.
 import { describe, expect, it } from "vitest";

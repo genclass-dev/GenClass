@@ -122,6 +122,13 @@ export const MFA_MS = 5 * MINUTE;
 export const FRESH_MS = 5 * MINUTE;
 /** Where to write about an account whose passkeys are all lost, or whose password is forgotten (no email reset yet). */
 export const RECOVERY_CONTACT = "mehar@genclass.dev";
+/**
+ * Where a visitor who is already signed in goes from /signup, /login or a Google or GitHub start without ?next (owner,
+ * 2026-12-05: someone already signed in sees their account, not Get started). The hash names the account page's Apps
+ * view, so an account with no app stays on its account page instead of being sent on to Get started (the page's script
+ * does that only for a bare /account). A sign-in that just finished still lands on /account.
+ */
+export const SIGNED_IN_HOME = "/account#projects";
 /** Global ceiling on apps created in accounts per minute (anonymous creation has its own, collector.ts). */
 const MAX_ACCOUNT_PROJECTS_PER_MINUTE = 60;
 
@@ -847,6 +854,22 @@ interface Identity {
   email: string | null;
   emailVerified: boolean;
   login: string | null;
+  /** Google's picture address (googlePicture), null for GitHub and when Google gave none */
+  picture: string | null;
+}
+
+/**
+ * The `picture` claim of a checked Google id_token when it is an https address on googleusercontent.com (where Google
+ * keeps profile pictures), else null. genclass.dev's site worker fetches it for the header (migration 0031).
+ */
+export function googlePicture(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 1000) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !u.username && !u.password && !u.port && /(^|\.)googleusercontent\.com$/.test(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One OAuth flow in progress, as stored server-side (challenges, kind `oauth:<provider>`). */
@@ -899,7 +922,7 @@ async function oauthStart(c: C): Promise<{ next: string | null; link: string | n
     if (!session) return redirect(`/login?next=${encodeURIComponent("/account")}`);
     return { next: "/account", link: session.account.id, sid: session.sessionId };
   }
-  if (session) return redirect(next ?? "/account");
+  if (session) return redirect(next ?? SIGNED_IN_HOME);
   // every start stores a row, so starts are rate limited like the passkey options
   if (await overLimit(c, "oauth")) return tooManyPage();
   return { next, link: null, sid: null };
@@ -1009,6 +1032,7 @@ async function googleCallback(c: C): Promise<Response> {
     email,
     emailVerified: !!email && (claims.email_verified === true || claims.email_verified === "true"),
     login: null,
+    picture: googlePicture(claims.picture),
   };
   return done(await finishProvider(c, ident, st));
 }
@@ -1066,7 +1090,7 @@ async function githubCallback(c: C): Promise<Response> {
   const id = user.id;
   const login = typeof user.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(user.login) ? user.login : null;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || !login) return bad(400, "GitHub's answer did not pass our checks. Start again.");
-  return done(await finishProvider(c, { provider: "github", sub: String(id), email: null, emailVerified: false, login }, st));
+  return done(await finishProvider(c, { provider: "github", sub: String(id), email: null, emailVerified: false, login, picture: null }, st));
 }
 
 /** After Google or GitHub vouched for an identity: link it, sign in to its account, or create one (see the header). */
@@ -1080,7 +1104,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
     }
     if (owner && owner.id !== session.account.id) return redirect(`/account?error=${ident.provider}_taken`);
     if (ident.provider === "google") {
-      await c.db.prepare("UPDATE accounts SET google_sub = ? WHERE id = ?").bind(ident.sub, session.account.id).run();
+      await c.db.prepare("UPDATE accounts SET google_sub = ?, google_picture = ? WHERE id = ?").bind(ident.sub, ident.picture, session.account.id).run();
     } else {
       await c.db.prepare("UPDATE accounts SET github_id = ?, github_login = ? WHERE id = ?").bind(ident.sub, ident.login, session.account.id).run();
     }
@@ -1088,6 +1112,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
   }
   if (owner) {
     if (ident.provider === "github") await c.db.prepare("UPDATE accounts SET github_login = ? WHERE id = ?").bind(ident.login, owner.id).run();
+    else await c.db.prepare("UPDATE accounts SET google_picture = ? WHERE id = ?").bind(ident.picture, owner.id).run();
     // an account with a passkey: the passkey step first, then the session
     return signInTo(c, owner.id, st.next, ident.provider);
   }
@@ -1113,7 +1138,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
  */
 export async function signInWithGithubIdentity(c: C, who: { id: number; login: string }, next: string): Promise<{ response: Response; accountId: string | null }> {
   const sub = String(who.id);
-  const response = await finishProvider(c, { provider: "github", sub, email: null, emailVerified: false, login: who.login }, { s: "", next: safeNext(next), link: null, sid: null });
+  const response = await finishProvider(c, { provider: "github", sub, email: null, emailVerified: false, login: who.login, picture: null }, { s: "", next: safeNext(next), link: null, sid: null });
   const row = await c.db.prepare("SELECT id FROM accounts WHERE github_id = ?").bind(sub).first<{ id: string }>();
   return { response, accountId: row?.id ?? null };
 }
@@ -1129,7 +1154,7 @@ export async function oauthStartLimited(c: C): Promise<Response | null> {
 async function createProviderAccount(c: C, ident: Identity): Promise<string> {
   const id = randomBase62(22);
   await c.db
-    .prepare("INSERT INTO accounts (id, email, email_verified, google_sub, github_id, github_login, created) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .prepare("INSERT INTO accounts (id, email, email_verified, google_sub, github_id, github_login, google_picture, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(
       id,
       ident.email,
@@ -1137,6 +1162,7 @@ async function createProviderAccount(c: C, ident: Identity): Promise<string> {
       ident.provider === "google" ? ident.sub : null,
       ident.provider === "github" ? ident.sub : null,
       ident.provider === "github" ? ident.login : null,
+      ident.provider === "google" ? ident.picture : null,
       c.now.toISOString(),
     )
     .run();
@@ -1153,7 +1179,7 @@ async function confirmPending(c: C): Promise<Response> {
   if (!ch) return withCookies(fail(400, "this sign-in expired; start again"), [clear]);
   const d = ch.data;
   if ((d.provider !== "google" && d.provider !== "github") || typeof d.sub !== "string") return withCookies(fail(400, "this sign-in expired; start again"), [clear]);
-  const ident: Identity = { provider: d.provider, sub: d.sub, email: cleanEmail(d.email), emailVerified: d.emailVerified === true, login: typeof d.login === "string" ? d.login : null };
+  const ident: Identity = { provider: d.provider, sub: d.sub, email: cleanEmail(d.email), emailVerified: d.emailVerified === true, login: typeof d.login === "string" ? d.login : null, picture: d.provider === "google" ? googlePicture(d.picture) : null };
   const col = ident.provider === "google" ? "google_sub" : "github_id";
   const owner = await c.db.prepare(`SELECT id FROM accounts WHERE ${col} = ?`).bind(ident.sub).first<{ id: string }>();
   const next = safeNext(typeof d.next === "string" ? d.next : null);
@@ -1918,7 +1944,7 @@ async function deleteAccount(c: C): Promise<Response> {
     c.db.prepare("DELETE FROM accounts WHERE id = ?").bind(id),
   ]);
   for (const p of gone.results ?? []) forgetToken(p.token);
-  // the Sentry DSN this account saved for an app that leaves is not kept (platform_settings, migration 0037; as a
+  // the Sentry DSN this account saved for an app that leaves is not kept (platform_settings, migration 0038; as a
   // move does, src/move.ts): each on its own, so a database without the table still deletes the account
   for (const p of leaving.results ?? []) await removeUpstream(c.db, p.token).catch(() => undefined);
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
@@ -2227,7 +2253,7 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     case "/login": {
       if (!get) return method();
       const next = safeNext(url.searchParams.get("next"));
-      if (await webSession(c)) return redirect(next ?? "/account");
+      if (await webSession(c)) return redirect(next ?? SIGNED_IN_HOME);
       const notice = path === "/login" ? loginNotice(url) : null;
       const o = { google: c.cfg.google, github: c.cfg.github, next, notice };
       return page(200, (n) => (path === "/login" ? loginPage(n, o) : signupPage(n, o)));

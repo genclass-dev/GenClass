@@ -21,7 +21,14 @@
   first load grows by 0.49 KB (`/auto`) and 0.47 KB (main entry), and keeps the first 5 errors until the chunk loads.
   Page config: `data-monitor`, `data-release`, `monitor=` and `release=` in the meta tag, and
   `<meta name="genclass-release">`. Live Watch's recorder now exposes the offset into its recording (`at()`) to it.
-
+- **Docs: diagnostics also feed combined totals on genclass.dev.** TELEMETRY.md, PRIVACY.md and both READMEs now
+  say that genclass.dev's home page shows combined totals across the apps in genclass.dev accounts, updated once a
+  day: problems found, actions that ran and were not undone, and the share of problems that were the same request or
+  change repeated. Counts only, test and preview hosts left out, no app, site, page or visitor named. Nothing the
+  runtime sends changes; the console notice still names only the model and changes at the next release.
+- **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
+  says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
+  says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.
 - **Docs: TELEMETRY.md says exactly what situation text can hold of a body.** The "never, in either setting" list
   named request and response bodies without a qualifier; with `include: { situation: true }` the situation text can
   hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource

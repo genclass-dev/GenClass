@@ -27,6 +27,7 @@
     "duplicate-request",
     "model-card"
   ],
+  "author": "GenClass, Inc. (https://genclass.dev)",
   "files": [
     "files/",
     "MODEL_CARD.md",

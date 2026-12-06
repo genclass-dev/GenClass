@@ -167,7 +167,7 @@ everything for one developer and up to 3 apps: every problem with a fix prompt f
 command, asking about your app in plain words, visitor analytics, Live Watch (beta), alerts, export, the GitHub App
 on public and private repositories and 90 days of history. Solo Dev, for one developer, adds more apps, longer
 history, more recordings and more model runs a day. Startup, sold per seat, adds your team, any number of apps, a
-year of history and your own classifier, which GenClass trains. Enterprise is Startup on agreed terms: a contract,
+year of history and a custom model trained by GenClass. Enterprise is Startup on agreed terms: a contract,
 invoices and self-hosting. Your data is kept at least 90 days on every plan, so an upgrade shows what was counted
 before it. A collector you host yourself locks nothing. The pricing page shows the plans in force, with their prices
 and limits.
@@ -217,6 +217,6 @@ Details: [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/ru
 ## Where can I ask something else?
 
 In [GitHub Discussions](https://github.com/genclass-dev/GenClass/discussions/categories/q-a) or on
-[Discord](https://discord.gg/kN9kRnFtZm). Report bugs and false detections in
+[Discord](https://discord.gg/KyKbg6HR76). Report bugs and false detections in
 [Issues](https://github.com/genclass-dev/GenClass/issues); the false-detection template asks for the console
 group and `rt.explain(id)`.

@@ -1,4 +1,4 @@
-// Source maps (src/platform/sourcemaps.ts, migration 0035): decoding maps built here with a small VLQ encoder,
+// Source maps (src/platform/sourcemaps.ts, migration 0036): decoding maps built here with a small VLQ encoder,
 // lookups at segment edges, index maps, broken input and its time; the upload with its limits and replacement;
 // symbolication (the three ways a map is found and their order, the limit per call, the cache, context lines,
 // last_used); listing, deleting, the sweep and forgetting an app. Real SQL through node:sqlite, R2 as a Map.

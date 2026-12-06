@@ -5,7 +5,7 @@ metrics, check-ins, uptime, release health, alerting, server SDKs, Sentry and Op
 GenClass already does). Updated as work lands. Branch `feat/platform-parity` in this repository (worktree
 `.claude/worktrees/platform`) and in genclass-site (worktree `~/jev/genclass-site-platform`).
 
-Nothing here is deployed, pushed or published. Deploys, migrations 0031 to 0039 on the production database and
+Nothing here is deployed, pushed or published. Deploys, migrations 0032 to 0040 on the production database and
 package releases wait for the owner.
 
 ## Continuation point
@@ -13,7 +13,7 @@ package releases wait for the owner.
 Last updated 2026-12-06. What is left, in order:
 
 1. The owner reads this file, the diff of both branches and the decisions below, and decides each one.
-2. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0031 to 0039; deploy the
+2. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0032 to 0040; deploy the
    collector (set `CLI_PLATFORM_FROM` in `telemetry-worker/src/cli.ts` to that deploy's time first); release
    `@genclass/runtime` (the monitor), `@genclass/node` (first release, needs its npm trusted publishing set up like
    `@genclass/mcp`'s), `genclass` for Python (first release on PyPI), the `genclass` CLI and `@genclass/mcp` (its
@@ -42,19 +42,19 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 |---|---|---|
 | Record model and cleaners, the one place that decides what is kept | `telemetry-worker/src/platform/model.ts` | `test/platform-model.test.ts` |
 | Ingest protocol `genclass-ingest/1`, Sentry and OTLP mappings, retention | `docs/platform/PROTOCOL.md` | |
-| Issues: grouping (fingerprints, frames, messages), states, regressions, samples, trends | `src/platform/issues.ts`, migration 0031 | `test/platform-issues.test.ts` |
-| Traces: spans by trace, keep rule, hourly budget, links between traces, slow and repeated-query checks | `traces.ts`, 0032 | `test/platform-traces.test.ts` |
-| Logs and metrics with quotas and caps | `logs.ts`, `metrics.ts`, 0033 | `test/platform-logs.test.ts`, `test/platform-metrics.test.ts` |
-| Monitors: job check-ins (crontab, interval, margins, max runtime, time zones), missed and late runs, uptime checks | `monitors.ts`, 0034 | `test/platform-monitors.test.ts` |
-| Releases and sessions; Sentry sessions counted once each by id (one-way digest, 3 days) | `releases.ts`, 0034, 0039 | `test/platform-releases.test.ts` |
-| Source maps: upload, R2 storage, symbolication, unused for 90 days deleted | `sourcemaps.ts`, `stack.ts`, 0035 | `test/platform-sourcemaps.test.ts`, `test/platform-stack.test.ts` |
-| Page speed: vitals and route latency histograms with causes, ratings, regressions by release | `perf.ts`, 0036 | `test/platform-perf.test.ts` |
+| Issues: grouping (fingerprints, frames, messages), states, regressions, samples, trends | `src/platform/issues.ts`, migration 0032 | `test/platform-issues.test.ts` |
+| Traces: spans by trace, keep rule, hourly budget, links between traces, slow and repeated-query checks | `traces.ts`, 0033 | `test/platform-traces.test.ts` |
+| Logs and metrics with quotas and caps | `logs.ts`, `metrics.ts`, 0034 | `test/platform-logs.test.ts`, `test/platform-metrics.test.ts` |
+| Monitors: job check-ins (crontab, interval, margins, max runtime, time zones), missed and late runs, uptime checks | `monitors.ts`, 0035 | `test/platform-monitors.test.ts` |
+| Releases and sessions; Sentry sessions counted once each by id (one-way digest, 3 days) | `releases.ts`, 0035, 0040 | `test/platform-releases.test.ts` |
+| Source maps: upload, R2 storage, symbolication, unused for 90 days deleted | `sourcemaps.ts`, `stack.ts`, 0036 | `test/platform-sourcemaps.test.ts`, `test/platform-stack.test.ts` |
+| Page speed: vitals and route latency histograms with causes, ratings, regressions by release | `perf.ts`, 0037 | `test/platform-perf.test.ts` |
 | OTLP over HTTP, JSON and protobuf (traces, logs, metrics) | `otlp.ts`, `protobuf.ts` | `test/platform-otlp.test.ts`; `bench/otel/e2e.mjs` with the published OpenTelemetry Node SDK, both encodings |
 | Sentry envelopes: event, transaction, span (v1 and v2), log, metrics, session(s), check-in; Sentry 11's streamed vitals | `sentry-items.ts` | `test/platform-sentry-items.test.ts`; `bench/sentry/e2e*.mjs` with the published SDKs |
-| Copy of each accepted Sentry envelope, unchanged, to the app's own Sentry project (owner's setting, sealed DSN, bound to the account that saved it) | `sentry-tee.ts`, `upstream.ts`, 0037 | `test/platform-sentry-tee.test.ts`, `test/platform-api.test.ts` |
+| Copy of each accepted Sentry envelope, unchanged, to the app's own Sentry project (owner's setting, sealed DSN, bound to the account that saved it) | `sentry-tee.ts`, `upstream.ts`, 0038 | `test/platform-sentry-tee.test.ts`, `test/platform-api.test.ts` |
 | Ingest routes, the stores together, the minute and daily crons, deletion with the app (settings and alerts included), a move clears the old owner's DSN | `ingest.ts`, `stores.ts`, `lifecycle.ts`, `collector.ts`, `move.ts` | `test/platform-ingest.test.ts`, `test/move.test.ts` |
 | The account's reads of the platform: overview (what is happening, breaking, what caused it, what was resolved, what needs attention), issues, traces, page speed, logs, metrics, monitors, releases, source maps, the Sentry copy; through the browser, the private link (read only), the CLI (`CLI_PLATFORM_FROM`) and CI writes (deploy marks, source maps) | `src/platform/api.ts`, `docs/platform/API.md` | `test/platform-api.test.ts` |
-| Alerts: a new, returning or spiking error (fatal and error levels), a job failed, missed or timed out and its recovery, an uptime check down and up, a page-speed or request-time regression after a release; to Slack and webhooks, and problems by e-mail once a day per app and rule | `src/platform/alerts.ts`, 0038, `forward.ts`, `report.ts` | `test/platform-alerts.test.ts` |
+| Alerts: a new, returning or spiking error (fatal and error levels), a job failed, missed or timed out and its recovery, an uptime check down and up, a page-speed or request-time regression after a release; to Slack and webhooks, and problems by e-mail once a day per app and rule | `src/platform/alerts.ts`, 0039, `forward.ts`, `report.ts` | `test/platform-alerts.test.ts` |
 | Dashboard views: Inbox, Issues (stack with source context, breadcrumbs, fix prompt), Traces (waterfall, checks), Performance, Logs, Metrics, Jobs and uptime, Releases, Source maps, Sentry; recorded masked when GenClass records its own pages | `src/platform/ui.ts`, `pages.ts` | `test/platform-ui.test.ts` (happy-dom), `test/pages.test.ts` |
 | `genclass` CLI: `issues`, `issue`, `resolve`/`ignore`/`reopen`, `traces`, `trace`, `speed`, `logs`, `monitors`, `releases`, `sourcemaps`, `migrate sentry` (and `remove` undoes it) | `packages/cli/src/platform.mjs`, `migrate.mjs` | `packages/cli/test/platform.test.ts`, `remove.test.ts` (against the collector in process) |
 | `@genclass/mcp`: `genclass_issues`, `genclass_issue`, `genclass_trace`, `genclass_performance`, read only through the private link | `packages/mcp/src/platform.ts` | `packages/mcp/test/platform.test.ts` |
@@ -64,12 +64,14 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 | `genclass` for Python: the same records; WSGI, ASGI, Django, DB-API, `logging`; standard library only; default endpoint `https://genclass.dev/api` | `sdks/python/`, workflow `sdk-python.yml` | `sdks/python/tests/` (its own tests only; no end-to-end run against a Sentry or OpenTelemetry Python SDK) |
 | Side-by-side checks with the published Sentry SDKs | `bench/sentry/e2e.mjs`, `e2e-browser.mjs`, `browser-size.mjs`, `server-overhead.mjs` | tables in `bench/sentry/README.md` |
 
-Last full runs (2026-12-06, on the commit that closes the final review): worker 82 files, 1,933 tests; `@genclass/node`
-133; Python 146 (3.14 and 3.9); `genclass` CLI 308; `@genclass/mcp` 370; runtime 1,417 (16 skipped); worker, node, MCP
-and runtime type checks clean; the runtime builds.
+Last full runs (2026-12-06, after merging main): worker 82 files, 1,937 tests; `@genclass/node` 133; Python 146 (3.14
+and 3.9); `genclass` CLI 318; `@genclass/wrapped` 142; `@genclass/mcp` 370; runtime 1,417 (16 skipped); worker, node,
+MCP and runtime type checks clean; the runtime builds.
 
 ## Site and review
 
+- main merged in on 2026-12-06: main's `0031_google_picture.sql` took number 0031, so the platform's nine
+  migrations are now 0032 to 0040 (none of them was ever applied anywhere, so nothing else changes).
 - genclass-site, branch `feat/platform-parity` (committed, not pushed): the Sentry, PostHog, LogRocket, Datadog RUM,
   Microsoft Clarity and Replay.io comparisons, the compare hub, `about`, `integrations` (a section for servers), the
   MCP guide, a new docs page `docs/monitoring`, the privacy page's new section and the claims ledger

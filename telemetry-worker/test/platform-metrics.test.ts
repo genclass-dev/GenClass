@@ -1,4 +1,4 @@
-// Application metrics (src/platform/metrics.ts, migration 0033) against the real SQL in node:sqlite: folding per
+// Application metrics (src/platform/metrics.ts, migration 0034) against the real SQL in node:sqlite: folding per
 // series and hour, the series cap at its edges and under calls at the same time, sums that add up, gauges that keep
 // the last value by time, percentile accuracy, the reads, retention, and that the work per call stays bounded.
 import { describe, expect, it } from "vitest";

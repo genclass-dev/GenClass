@@ -225,7 +225,7 @@ describe("moving a project to another account (src/move.ts)", () => {
     expect(seen.upstream).toMatchObject({ set: false, host: null });
   });
 
-  it("a database without the platform's settings table (migration 0037 not applied) still moves the project", async () => {
+  it("a database without the platform's settings table (migration 0038 not applied) still moves the project", async () => {
     const w = world();
     const { a, b, app } = await two(w);
     w.sql.db.exec("DROP TABLE platform_settings");

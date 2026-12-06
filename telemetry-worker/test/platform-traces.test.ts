@@ -1,4 +1,4 @@
-// The trace store and the trace view (src/platform/traces.ts, migration 0032): parts that add up in any order and
+// The trace store and the trace view (src/platform/traces.ts, migration 0033): parts that add up in any order and
 // from any service, the limits of a trace and of a request, the hourly keep rule (the same decision for one trace id
 // in every request and service), linked traces both ways, each measured check with a case that finds it and one that
 // does not, a 1,000-span trace within time bounds, hostile input, the list's filters, retention and round trips.
@@ -132,7 +132,7 @@ function checkout(id: string) {
 
 const ROW = "SELECT trace_id, started, ended, ms, name, kind, op, root_ms, root_rank, route, services, spans, errors, parts, dropped, flags FROM traces WHERE token = ? AND trace_id = ?";
 
-describe("traces: storage (migration 0032)", () => {
+describe("traces: storage (migration 0033)", () => {
   it("costs one batch, one row per trace and one part per trace and request, never a row per span", async () => {
     const sql = d1();
     const { db, log } = counting(sql.api);

@@ -1,4 +1,4 @@
-// The trace store and the trace view (owner request, 2026-12-05; migration 0032): the spans an app's SDKs report,
+// The trace store and the trace view (owner request, 2026-12-05; migration 0033): the spans an app's SDKs report,
 // kept per trace, listed, and shown as one tree with measured checks on it. What arrives is a PBatch that
 // src/platform/model.ts already cut down; nothing is stored here that is not in it, and nothing is scrubbed again.
 //

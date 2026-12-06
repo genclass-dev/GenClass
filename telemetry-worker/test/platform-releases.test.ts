@@ -1,4 +1,4 @@
-// Release health (src/platform/releases.ts, migration 0034): first and last seen, deploy marks, sessions that add up,
+// Release health (src/platform/releases.ts, migration 0035): first and last seen, deploy marks, sessions that add up,
 // the 200-release cap, crash-free and errored shares, adoption, the order of releases, retention, and the work per
 // call.
 import { describe, expect, it } from "vitest";
@@ -394,7 +394,7 @@ describe("listReleases: session updates (a Sentry SDK's first error or crash aft
   });
 });
 
-describe("sessions with an id (a Sentry SDK's single sessions; releases.ts \"Sessions with an id\", migration 0039)", () => {
+describe("sessions with an id (a Sentry SDK's single sessions; releases.ts \"Sessions with an id\", migration 0040)", () => {
   const SID = (i: number): string => i.toString(16).padStart(32, "a");
   /** Session records with ids: [status, sid, ts, later] (later: not the session's first record). */
   function byId(release: string | null, list: [PSession["status"], string, number, boolean?][]): PBatch {
@@ -451,7 +451,7 @@ describe("sessions with an id (a Sentry SDK's single sessions; releases.ts \"Ses
     expect((await listReleases(sql.api, OTHER, { now: NOW }))[0]).toMatchObject({ counts: { ok: 0, errored: 1 } });
   });
 
-  it("without the session_state table (before migration 0039) the Updates rule counts them, and nothing throws", async () => {
+  it("without the session_state table (before migration 0040) the Updates rule counts them, and nothing throws", async () => {
     const sql = d1();
     sql.db.exec("DROP TABLE session_state");
     const n = NOW.getTime();

@@ -4,6 +4,15 @@
   "title": "GenClass",
   "description": "Find race conditions in your web app by reordering its responses, replay one, prove the fix.",
   "websiteUrl": "https://genclass.dev",
+  "icons": [
+    {
+      "src": "https://genclass.dev/brand/mark-512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
   "repository": {
     "url": "https://github.com/genclass-dev/GenClass",
     "source": "github",

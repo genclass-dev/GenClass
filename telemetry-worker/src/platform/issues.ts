@@ -1,6 +1,6 @@
 // The issues engine (owner request, 2026-12-05; docs/platform/STATUS.md): the errors an app reports, from every
 // source, become issues. An issue is one kind of error of one app. It is counted, it has a lifecycle (open, resolved,
-// ignored, open again when it comes back) and it keeps its latest events as samples. Tables: migration 0031.
+// ignored, open again when it comes back) and it keeps its latest events as samples. Tables: migration 0032.
 //
 // Invariants:
 // - Only what src/platform/model.ts kept of a record is stored: a PBatch's errors and its header fields. Nothing is

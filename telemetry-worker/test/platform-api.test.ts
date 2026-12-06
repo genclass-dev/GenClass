@@ -1,5 +1,5 @@
 // The platform's read API and settings end to end through the worker's own handler (src/platform/api.ts,
-// src/platform/upstream.ts, migration 0037; collector.ts routes them and tees Sentry envelopes; cli.ts the terminal's
+// src/platform/upstream.ts, migration 0038; collector.ts routes them and tees Sentry envelopes; cli.ts the terminal's
 // routes): the four ways in and who each lets read or change what, every resource on data an SDK sent, the overview,
 // the plan rules, the one-time copy of `errors` into issues, the app's own Sentry DSN (sealed, masked, the copy of
 // each envelope), and the round trips the overview waits for.
@@ -357,7 +357,7 @@ describe("platform API: changes through the account", () => {
     const left = () => w.sql.rows("SELECT token, rule, subject FROM platform_alerts").map((r) => `${r.token === w.app.token ? "app" : "other"} ${r.rule} ${r.subject}`).sort();
     expect((await call(w.env, "DELETE", `${w.base}/monitors/nightly-export`, { cookie: w.s.cookie })).status).toBe(200);
     expect(left()).toEqual(["app issue.new nightly-export", "app job billing-sync", "other job nightly-export"]);
-    // a database without migration 0038: the monitor goes all the same
+    // a database without migration 0039: the monitor goes all the same
     await ingest(w.env, w.app.token, nodeBody());
     w.sql.db.exec("DROP TABLE platform_alerts");
     expect((await call(w.env, "DELETE", `${w.base}/monitors/nightly-export`, { cookie: w.s.cookie })).status).toBe(200);
@@ -616,7 +616,7 @@ describe("platform API: the genclass command (/api/cli/platform, CLI_PLATFORM_FR
   });
 });
 
-describe("platform API: the app's own Sentry DSN (upstream.ts, migration 0037)", () => {
+describe("platform API: the app's own Sentry DSN (upstream.ts, migration 0038)", () => {
   it("is saved sealed and shown masked, in the browser, only with INTEGRATIONS_KEY", async () => {
     const plain = await world();
     const url = `${plain.base}/upstream`;

@@ -9,7 +9,7 @@ moved up one tier): Free, US$0 for one developer and up to 3 apps, with every pr
 command, `genclass ask`, visitor analytics, forwarding, export, Live Watch, private repositories for the GitHub App and
 90 days of history; Solo Dev (plan id `team`), US$25 a month for one developer, up to 10 apps and 180 days, with 7
 days free at the first Checkout; Startup (id `business`), US$79 a seat a month or US$790 a seat a year, 5 to 200 seats
-([Teams](#teams)), any number of apps, a year of history and your own classifier, which GenClass trains, with no
+([Teams](#teams)), any number of apps, a year of history and a custom model trained by GenClass, with no
 trial; and Enterprise, Startup on agreed terms (a contract, invoices, self-hosting) ([Paid plans](#paid-plans)). What
 was bought before 13 November 2026 keeps covering what it covered (migration 0021).
 
@@ -218,7 +218,7 @@ table.
 
 Accounts add only what [Accounts](#accounts) lists: an email (as typed, or as Google returned it) and whether Google
 verified it, a password's PBKDF2 hash string and its wrong-password counter, hashes of the device cookies of browsers
-where a password was right, passkey public keys, the Google `sub` and the GitHub id and login when used, session
+where a password was right, passkey public keys, the Google `sub` and profile picture address and the GitHub id and login when used, session
 records (hashes, times, a label), and which apps an account owns. A password is never stored or logged in readable
 form; Google and GitHub access tokens are used once during sign-in and never stored; the client IP is only a hashed
 rate-limit key.
@@ -748,8 +748,8 @@ is history, and version 10 above is what applies:
   (src/dashboard.ts lockPrompts); the page script then shows each problem without its "Fix:" line, Copy prompt and Fix
   all (an "Unlock the fix" link instead) under a banner, the email's Free items lose their prompts (`promptsHidden`,
   with one "comes with Solo Dev" line), and `genclass fix` shows the plan box. Setup prompts stay free. Stats answers for an app without the `problems` entitlement go through `src/dashboard.ts` stripProblems (the browser's dashboard, `/api/cli/app` and private links): every breakdown but visitor analytics', the latest events and the per-kind chart are left out, and `locked.problems` `{ plan, upgrade_url, trial_days, price }` says where Pro starts; the dashboard page shows one banner with the trial button instead of empty lists. Until version 10 an own app on Free with no choice made opened its plan page first.
-- **Enterprise** (no price: agreed by email with the contact address): everything in Team, a year of history, your
-  own classifier (`custom_model`: a person from GenClass trains a model on the app's traffic, bug reports or labelled
+- **Enterprise** (no price: agreed by email with the contact address): everything in Team, a year of history, a
+  custom model (`custom_model`: a person from GenClass trains a model on the app's traffic, bug reports or labelled
   examples and ships it as private model files), and
   GenClass's models run in GenClass's cloud for the buyer's apps, and closed-loop development as a service (the MCP
   server, collector and dashboard run for the buyer's developers, hosted by GenClass or inside their network), on
@@ -757,13 +757,13 @@ is history, and version 10 above is what applies:
   an account gets it from GenClass's own grant (below).
 
 Solo Dev (`team`) and Startup (`business`) are the plans sold on Stripe Checkout. Individual (US$29 a month, lookup key `genclass_individual_monthly`, a year
-of history and a classifier a person trained for the buyer) was sold from 2026-10-19 to 2026-10-22; an account still
+of history and a custom model a person trained for the buyer) was sold from 2026-10-19 to 2026-10-22; an account still
 stored on `individual` reads as Free, and its data keeps the 30 days of grace after its paid period ends. Its Stripe
 product and prices stay GenClass's own (`billing/plans.json` `retired_plans`, `src/plans.ts` ownedPrice): a
 subscription to it is cancelled when its account is deleted, opens Manage billing, shows on the billing page as still
 billing (or as cancelled, once it is), and sends the owner a `retired_plan_billing` notice each time a payment of it
 clears (`invoice.paid`: its start and each renewal), but gives no plan. Its
-classifier is in Enterprise now. The Stripe code and `scripts/stripe-setup.mjs` sell any plan given a monthly price
+custom model is in Enterprise now. The Stripe code and `scripts/stripe-setup.mjs` sell any plan given a monthly price
 above 0; the tests run the parts Team does not reach (a plan that is not per seat, a custom model's purchase) on
 Individual's plans file (`test/fixtures/plans-individual.json`, `test/one-paid.test.ts` and
 `test/stripe-setup.test.ts`).
@@ -775,7 +775,7 @@ whether it is sold through Stripe Managed Payments (`managed_payments`: no plan 
 grant gives. Change a price or a limit there; `src/plans.ts` imports the file and `scripts/stripe-setup.mjs` makes
 Stripe match it for the plans priced above 0. Nothing in `src/` names a plan but Free and the grant's: every check reads
 an entitlement or a limit, so the pages say which plans include something from the file. Until 2026-10-19 the plans
-were Free without a dashboard, Pro (US$99, the dashboard) and Custom (US$599, a trained classifier), with a 7-day
+were Free without a dashboard, Pro (US$99, the dashboard) and Custom (US$599, a model trained for the buyer), with a 7-day
 trial of Pro; the tests keep that file as a fixture (`test/fixtures/plans-two-paid.json`, loaded with `vi.mock`), so
 the code that only two paid plans or a locked dashboard reach (switches, duplicates, Managed Payments, the locked
 pages) stays tested. `test/plans.test.ts` checks the real file.
@@ -1661,15 +1661,15 @@ dashboard's views of it all: `ui.ts`. Alerts: `alerts.ts`.
 
 | migration | tables | written by |
 |---|---|---|
-| `0031_issues.sql` | `issues`, `issue_counts`, `issue_events`, `issue_overflow` | `issues.ts` |
-| `0032_traces.sql` | `traces`, `trace_parts`, `trace_links`, `trace_hours` | `traces.ts` |
-| `0033_logs_metrics.sql` | `logs`, `log_quota`, `metric_points`, `metric_buckets`, `metric_series`, `metric_usage` | `logs.ts`, `metrics.ts` |
-| `0034_monitors_releases.sql` | `monitors`, `monitor_runs`, `releases`, `release_sessions`, `release_hours` | `monitors.ts`, `releases.ts` |
-| `0035_sourcemaps.sql` | `sourcemaps` (the maps themselves are in R2 under `sourcemaps/<token>/`) | `sourcemaps.ts` |
-| `0036_perf.sql` | `perf_hist`, `perf_causes`, `perf_releases`, `perf_keys` | `perf.ts` |
-| `0037_platform_settings.sql` | `platform_settings`: the app's Sentry DSN, sealed with `INTEGRATIONS_KEY`, and the one-time copy of `errors` | `upstream.ts` |
-| `0038_platform_alerts.sql` | `platform_alerts`: each alert's quiet period | `alerts.ts` |
-| `0039_session_state.sql` | `session_state`: a Sentry session id's digest, 3 days | `releases.ts` |
+| `0032_issues.sql` | `issues`, `issue_counts`, `issue_events`, `issue_overflow` | `issues.ts` |
+| `0033_traces.sql` | `traces`, `trace_parts`, `trace_links`, `trace_hours` | `traces.ts` |
+| `0034_logs_metrics.sql` | `logs`, `log_quota`, `metric_points`, `metric_buckets`, `metric_series`, `metric_usage` | `logs.ts`, `metrics.ts` |
+| `0035_monitors_releases.sql` | `monitors`, `monitor_runs`, `releases`, `release_sessions`, `release_hours` | `monitors.ts`, `releases.ts` |
+| `0036_sourcemaps.sql` | `sourcemaps` (the maps themselves are in R2 under `sourcemaps/<token>/`) | `sourcemaps.ts` |
+| `0037_perf.sql` | `perf_hist`, `perf_causes`, `perf_releases`, `perf_keys` | `perf.ts` |
+| `0038_platform_settings.sql` | `platform_settings`: the app's Sentry DSN, sealed with `INTEGRATIONS_KEY`, and the one-time copy of `errors` | `upstream.ts` |
+| `0039_platform_alerts.sql` | `platform_alerts`: each alert's quiet period | `alerts.ts` |
+| `0040_session_state.sql` | `session_state`: a Sentry session id's digest, 3 days | `releases.ts` |
 
 **Crons** (`wrangler.toml` `crons`, `src/index.ts`):
 

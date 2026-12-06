@@ -1,6 +1,6 @@
 // Source maps (owner request, 2026-12-05; docs/platform/STATUS.md): an app uploads the maps of its built files, and a
 // minified frame of an error is shown as the place in the app's own source. Decoding (pure), storage (D1 rows,
-// migration 0035, and the maps in R2) and symbolication.
+// migration 0036, and the maps in R2) and symbolication.
 //
 // Decoding (buildSourceMapIndex, parseSourceMap; ECMA-426, https://tc39.es/ecma426/):
 // - A version 3 map, or an index map with `sections` (each section a regular map at an offset; an index map inside a
@@ -30,7 +30,7 @@
 //
 // Storage:
 // - A map is stored gzip-compressed in R2 under "sourcemaps/<token>/<id>.json.gz", as it was uploaded when it was
-//   gzip already. Its row (migration 0035) holds its debug id, the generated file's name as a frame keeps it
+//   gzip already. Its row (migration 0036) holds its debug id, the generated file's name as a frame keeps it
 //   (src/sentry.ts filePath) and the last part of it (`base`), the release (as src/platform/model.ts cleans a batch's
 //   release), the stored and the decoded size, the upload's time and when a frame was last looked up in it.
 // - The id is the first 32 hex characters of a SHA-256 over the app's token, the debug id, the release, the file and

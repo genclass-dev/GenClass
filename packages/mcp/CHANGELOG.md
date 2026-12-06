@@ -13,6 +13,10 @@
   `genclass_performance` gives Web Vitals per page with their rating, trend and causes, the slowest server routes and
   browser requests, and what got slower with the newest release. What the app's plan leaves out is said with the plan
   that has it; text the app wrote is quoted as data.
+- **An icon in the MCP Registry entry, a shorter npm description, an author.** `server.json` lists
+  `https://genclass.dev/brand/mark-512.png` (PNG, 512x512) under `icons`, which the registry takes at the next
+  release. The npm description starts with "GenClass MCP server:", and `package.json` names the author,
+  GenClass, Inc. Nothing the server does changes.
 
 ## 0.2.4 (2026-12-05)
 

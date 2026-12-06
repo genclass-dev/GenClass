@@ -1,16 +1,16 @@
 # Listing `@genclass/mcp`: every directory, ready to send
 
-Submission steps, required fields and a draft entry in each list's own format, for the day `@genclass/mcp` is on npm.
+Submission steps, required fields and a draft entry in each list's own format, for `@genclass/mcp`.
 Checked against each directory's own pages on 2026-10-24; each section names its source. Nothing here has been
 submitted.
 
 ## What is true today (keep every entry to this)
 
-- **Not released yet.** `@genclass/mcp` 0.1.0 is not on npm: its first version is published by the owner from the
-  `mcp-tarball` artifact of `.github/workflows/release-mcp.yml` (AGENTS.md rule 9). The page side,
-  `@genclass/runtime` 0.3.0-beta.1 (the agent link, `@genclass/runtime/agent`), is waiting on its release approval.
-  Until both are out, no install line below works. Send nothing before then, except where a section says the
-  listing reads only the repository.
+- **Released.** `@genclass/mcp` 0.2.4 is on npm as `latest`, and the official MCP Registry lists it as the latest
+  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.4 are there; both checked 2026-12-05 with
+  `npm view @genclass/mcp version` and `https://registry.modelcontextprotocol.io/v0/servers?search=genclass`). The
+  page side, `@genclass/runtime` 0.3.0 with the agent link (`@genclass/runtime/agent`), is on npm as `latest`. New
+  versions go out only through `.github/workflows/release-mcp.yml` (AGENTS.md rule 9).
 - **Measured on one page.** In headless Chromium (`packages/mcp/test/e2e/race.e2e.mjs`, docs/runtime/AGENT.md
   section 7): a search page whose results are written by each response, on an in-order backend that answers in
   40 ms. `genclass_explore` (2 baselines, 6 reordered runs, `slow_ms: 600`) found the race in **5 of 6** reordered
@@ -72,9 +72,9 @@ issue modelcontextprotocol/registry#1468.
 
 - **How.** No form or pull request: `mcp-publisher publish` with `packages/mcp/server.json`. The `registry` job of
   `release-mcp.yml` does it after the npm publish: pinned `mcp-publisher` v1.8.1 (sha256 checked), `mcp-publisher
-  validate`, `mcp-publisher login github-oidc`, `mcp-publisher publish`, then it reads the entry back. For the first
-  version, which the owner publishes to npm by hand, the tag's run stops at npm; run the workflow by hand on the same
-  tag (Actions, Release MCP, Run workflow, "Use workflow from: Tags: mcp-v0.1.0") and it runs the registry job alone.
+  validate`, `mcp-publisher login github-oidc`, `mcp-publisher publish`, then it reads the entry back. If a version
+  is on npm but its registry job failed, run the workflow by hand on the same tag (Actions, Release MCP, Run
+  workflow, "Use workflow from: Tags: mcp-v<version>") and it runs the registry job alone.
 - **Requirements.** The npm version exists first; `package.json` `mcpName` equals `server.json` `name`
   (`io.github.genclass-dev/genclass`); `description` at most 100 characters (`packages/mcp/test/schemas.test.ts`
   checks it against the 2025-12-11 schema, and `mcp-publisher validate` against the live registry accepted this file
@@ -224,7 +224,7 @@ Source: glama.ai/mcp/faq; glama.ai/blog/2025-07-08-what-is-glamajson; schema gla
   schema in `schemas.test.ts`); add the other maintainers' GitHub usernames before claiming, then run Claim
   ownership again after any change to the file.
 - **Build.** The score needs the server to start and answer introspection. Glama takes a Dockerfile in its own admin
-  page, not from the repository. This one works for a stdio server from npm (paste it there once 0.1.0 is on npm):
+  page, not from the repository. This one works for a stdio server from npm:
 
 ```dockerfile
 FROM node:22-alpine
@@ -307,7 +307,7 @@ Source: cursor.com/docs/reference/plugins ("Submitting a plugin").
 Source: google-gemini/gemini-cli `docs/extensions/releasing.md` and `docs/extensions/reference.md`.
 
 - **How.** No submission: a daily crawler lists public repositories with the GitHub topic `gemini-cli-extension`
-  whose root holds `gemini-extension.json`. Add the topic to `genclass-dev/GenClass` once 0.1.0 is on npm. The
+  whose root holds `gemini-extension.json`. The topic is set on `genclass-dev/GenClass`. The
   committed `gemini-extension.json` starts `npx -y @genclass/mcp@0.2.4` (kept equal to the package version by
   `manifests.test.ts`).
 - **Install line for the entry.** `gemini extensions install https://github.com/genclass-dev/GenClass`. This
@@ -322,7 +322,7 @@ Source: smithery.ai/docs/build/publish ("Local (MCPB Bundle)"), smithery.ai/docs
   (`npm run bundle -w @genclass/mcp`, `mcp-bundle` artifact: `genclass-<version>.mcpb` and its sha256; the bundle
   was built, validated with `mcpb validate` and its unpacked server answered an MCP initialize). The owner publishes
   it: `npm install -g smithery@latest`, `smithery auth login`,
-  `smithery mcp publish genclass-0.1.0.mcpb -n genclass/genclass` (the qualified name is the owner's choice), then
+  `smithery mcp publish genclass-<version>.mcpb -n genclass/genclass` (the qualified name is the owner's choice), then
   completes the publishing flow on the site.
 
 ## 13. hesreallyhim/awesome-claude-code
@@ -369,8 +369,7 @@ Source: mxschmitt/awesome-playwright `README.md` (section "AI & Agents", alphabe
 - [GenClass MCP](https://github.com/genclass-dev/GenClass/tree/main/packages/mcp) - MCP server that lets coding agents find race conditions in a web app by re-running a page with responses delivered in different orders, replay one exact order, and generate a Playwright test that fails while the bug is there.
 ```
 
-  `@genclass/playwright` (the race-file reporter) would go under `## Reporters` in the same format once it is
-  released.
+  `@genclass/playwright` (the race-file reporter, 0.1.0 on npm) would go under `## Reporters` in the same format.
 
 ## Skill and plugin directories (2026-10-28)
 

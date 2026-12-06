@@ -1,4 +1,4 @@
-// The platform's alert engine (src/platform/alerts.ts; migration 0038): what the stores saw becomes an alert to the
+// The platform's alert engine (src/platform/alerts.ts; migration 0039): what the stores saw becomes an alert to the
 // app's Slack and webhook destinations and, for what says something is broken, an email to the account's own address
 // (AGENTS.md rule 13). End to end through the worker's own handler for ingest and through index.ts scheduled() for the
 // crons, with a stubbed fetch and a stubbed EMAIL binding: the measured rules and their thresholds, the quiet periods,
@@ -712,7 +712,7 @@ describe("alerts: a slow destination, the reads per call and the email's items (
 
 // --------------------------------------------------------------------------------------------- retention
 
-describe("platform_alerts retention (migration 0038)", () => {
+describe("platform_alerts retention (migration 0039)", () => {
   it("issue rows after 2 days, job and uptime rows after 30, any after 90, and the rows of apps that no longer exist", async () => {
     const w = await world();
     const put = (token: string, rule: string, subject: string, ago: number) =>

@@ -1,4 +1,4 @@
-// The issues engine (src/platform/issues.ts, migration 0031): grouping that holds across releases, the app's own
+// The issues engine (src/platform/issues.ts, migration 0032): grouping that holds across releases, the app's own
 // fingerprint, the limit of 400 issues, the ring of 5 samples, counters that add up when requests come at once, every
 // path of the lifecycle (the old-release rule included), the sweep's auto-resolve and retention, the carry-over of
 // the `errors` table, impact ordering, the reads, the limits of every call and hostile input.
@@ -159,7 +159,7 @@ const sentryEvent = (type: string, value: string, frames: { fn?: string; file?: 
 
 // --------------------------------------------------------------------------------------------- the migration
 
-describe("migration 0031", () => {
+describe("migration 0032", () => {
   it("makes the four tables, WITHOUT ROWID where the key is the way in, and runs again without harm", () => {
     const sql = d1();
     const tables = sql.rows("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN ('issues', 'issue_counts', 'issue_events', 'issue_overflow') ORDER BY name");
@@ -170,7 +170,7 @@ describe("migration 0031", () => {
     expect(by.issue_overflow).toContain("WITHOUT ROWID");
     expect(by.issue_events).not.toContain("WITHOUT ROWID");
     // additive and repeatable
-    sql.db.exec(readFileSync(new URL("../migrations/0031_issues.sql", import.meta.url), "utf8"));
+    sql.db.exec(readFileSync(new URL("../migrations/0032_issues.sql", import.meta.url), "utf8"));
   });
 });
 

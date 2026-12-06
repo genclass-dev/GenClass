@@ -400,6 +400,19 @@ what was sent.
 **What every plan shows.** Every check, with its evidence, and the plan for all of them: why it matters for your app, the
 first step and the agent prompt, with the model's own ideas and website designs.
 
+## AI Wrapped
+
+```bash
+npx genclass wrapped
+```
+
+Your year in AI, from the AI tools on this computer: tokens, conversations, models, the hours you keep and an
+API-equivalent bill, as a story with a character, a roast and a card to share. It asks before it reads anything,
+reads only on this computer and uploads nothing: the year opens at genclass.dev/wrapped in the part of the address
+browsers never send. A link is made only when you press Publish, with only the stats you ticked. It reads 23 tools
+(Claude Code, Codex, Cursor, Copilot, Gemini CLI and more) and ChatGPT or Claude data exports (`--import <zip>`).
+Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped).
+
 ## Commands
 
 `npx` runs the command without installing it. The first run on a terminal installs it, so you can type just
@@ -445,6 +458,7 @@ first step and the agent prompt, with the model's own ideas and website designs.
 | `npx genclass profile`, `upgrade` | your account and each app's plan; start a paid plan |
 | `npx genclass login`, `logout`, `whoami` | your account |
 | `npx genclass remove` | take GenClass out of the app again, with the `.env` lines `migrate sentry` wrote |
+| `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
 Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
 

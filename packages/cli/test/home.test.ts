@@ -197,7 +197,7 @@ describe("genclass: the home (src/home.mjs)", () => {
 
   it("a row keeps its number: commands added later come after every older row (people type these numbers)", () => {
     // the full list as it stood before the platform's commands, in order: each keeps its number
-    const before = ["dashboard", "problems", "analytics", "events", "fix", "ask", "connections", "suggest", "profile", "recordings", "heatmap", "live", "health", "report", "export", "agent", "funnels", "scan <url>", "site <url>", "apps", "plan", "upgrade", "team", "status", "setup", "login", "remove"];
+    const before = ["dashboard", "problems", "analytics", "events", "fix", "ask", "connections", "suggest", "profile", "recordings", "heatmap", "live", "health", "report", "export", "agent", "funnels", "scan <url>", "site <url>", "apps", "plan", "upgrade", "team", "status", "setup", "login", "remove", "wrapped"];
     expect(COMMANDS.slice(0, before.length).map(([n]) => n)).toEqual(before);
     before.forEach((name, i) => expect(read(String(i + 1)), `${i + 1}`).toEqual({ command: [name.split(" ")[0]] }));
     // the platform's come after them, each with a number of its own

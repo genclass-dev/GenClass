@@ -9,7 +9,7 @@
   "offers": {
     "6363e1f8f33a501b160cdabd80f1defa50ae03ecbe2d99fc84af8860fe8440de": { "plan": "team", "trial_days": 14, "until": null, "note": "Solo Dev, 14 days free instead of 7 (the owner, 2026-12-01)" }
   },
-  "footer": "Questions about a plan, Enterprise, your own classifier, self-hosting or invoices? Contact sales.",
+  "footer": "Questions about a plan, Enterprise, a custom model, self-hosting or invoices? Contact sales.",
   "plans": [
     {
       "id": "free",
@@ -68,7 +68,7 @@
     {
       "id": "business",
       "name": "Startup",
-      "summary": "For a team: any number of apps, a year and your own classifier.",
+      "summary": "For a team: any number of apps, a year and a custom model.",
       "price_usd_cents": { "monthly": 7900, "yearly": 79000 },
       "stripe_lookup_keys": { "monthly": "genclass_business_monthly", "yearly": "genclass_business_yearly" },
       "stripe_tax_code": "txcd_10103001",
@@ -81,7 +81,7 @@
         { "text": "Everything in Solo Dev", "available": true },
         { "text": "Any number of apps", "available": true },
         { "text": "5 to 200 seats", "available": true },
-        { "text": "Your own classifier, trained by us", "available": true },
+        { "text": "A custom model trained by GenClass", "available": true },
         { "text": "Our models in our cloud", "available": true },
         { "text": "1 year of history", "available": true },
         { "text": "Recordings without a monthly limit", "available": true },

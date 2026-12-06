@@ -761,7 +761,7 @@ button, sends a request with no timeout, and re-enables the button in `finally`;
 - Not in `checkPage()` (no runtime, no requests to watch).
 ### 3.25 `ad-heavy`
 
-Added 2026-10-25 at the owner's request ("the classifier should detect strange sites, like too many ads, warped text").
+Added 2026-10-25 at the owner's request: detect strange sites, such as pages with too many ads or warped text.
 It is a measured check like the others: geometry of elements the markup names as ad slots, against fixed shares taken
 from the Coalition for Better Ads standards. It does not judge whether an ad is good, and it never feeds the model.
 
