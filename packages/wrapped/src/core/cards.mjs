@@ -87,6 +87,25 @@ function short(v) {
 
 export const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+/**
+ * The personal picks of a public artifact (`insights`: the person's own approved messages, conversation awards, the
+ * Wall of Shame, topics, phrases, project names) as HTML for the share page and the studio's preview: the cards leave
+ * them out, so they are shown next to the card. Every string escaped; "" when the artifact has none.
+ */
+export function insightsHtml(pub) {
+  const ins = pub?.insights;
+  if (!ins || typeof ins !== "object") return "";
+  const parts = [];
+  if (ins.quotes?.length) parts.push(`<h2>In their own words</h2>${ins.quotes.map((q) => `<blockquote>${esc(q.text)}</blockquote>`).join("")}`);
+  for (const [k, title] of [["awards", "Conversation awards"], ["shame", "Wall of Shame"]]) {
+    if (ins[k]?.length) parts.push(`<h2>${title}</h2><ul>${ins[k].map((x) => `<li>${x.title ? `<b>${esc(x.title)}</b> ` : ""}${esc(x.text)}</li>`).join("")}</ul>`);
+  }
+  for (const [k, title] of [["topics", "What they talked about"], ["phrases", "Favourite phrases"], ["projects", "Projects"]]) {
+    if (ins[k]?.length) parts.push(`<h2>${title}</h2><ul class="tags">${ins[k].map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`);
+  }
+  return parts.length ? `<section class="said">${parts.join("")}</section>` : "";
+}
+
 /** Approximate advance width of `text` at `size` px: wide for the display face, narrower for body text. */
 export function textWidth(text, size, face = "body") {
   const k = face === "display" ? 0.68 : face === "mono" ? 0.6 : 0.53;
@@ -798,28 +817,34 @@ function printCard(pub, T0) {
 }
 
 /**
- * One roast or one achievement on its own square card. `kind`: "roast" | "achievement"; `index` into that list.
+ * One roast, one achievement or one of the person's approved messages on its own square card.
+ * `kind`: "roast" | "achievement" | "quote" (pub.insights.quotes); `index` into that list.
  */
 export function renderSingle(pub, kind, index = 0) {
   const T = THEME_COLORS[pub.theme] ?? THEME_COLORS.arcade;
   const [W, H] = SIZES.single;
   const P = 70;
-  const item = kind === "achievement" ? pub.achievements?.[index] : pub.roasts?.[index];
+  const item = kind === "achievement" ? pub.achievements?.[index] : kind === "quote" ? pub.insights?.quotes?.[index] : pub.roasts?.[index];
   if (!item) return null;
   let body = background(T, pub.bg, W, H, seedOf(pub) + index, W / 2, H / 2);
   body += wordmark(T, P, P + 44, 46, pub.year);
-  const label = kind === "achievement" ? "ACHIEVEMENT UNLOCKED" : "FROM THE WALL OF SHAME";
-  body += chip(T, P, P + 120, label, kind === "achievement" ? T.a4 : T.a1, 24).svg;
-  const text = kind === "achievement" ? item.text : item.text;
+  const label = kind === "achievement" ? "ACHIEVEMENT UNLOCKED" : kind === "quote" ? "AN ACTUAL MESSAGE" : "FROM THE WALL OF SHAME";
+  body += chip(T, P, P + 120, label, kind === "achievement" ? T.a4 : kind === "quote" ? T.a2 : T.a1, 24).svg;
+  const text = kind === "quote" ? `“${item.text}”` : item.text;
   let y = P + 200;
   if (kind === "achievement" && item.title) {
     const ls = wrapText(item.title.toUpperCase(), 72, W - 2 * P, 3, "display");
     body += lines(ls, P, y + 64, 72, 82, `font-family="${DISPLAY}" font-weight="900" ${accentText(T, T.a2, 72)}`);
     y += ls.length * 82 + 40;
   }
-  const size = text.length > 180 ? 44 : text.length > 110 ? 52 : 62;
-  const ls = wrapText(text, size, W - 2 * P, 8);
-  body += lines(ls, P, y + size, size, size * 1.25, `font-family="${T.body}" font-weight="800" fill="${T.ink}"`);
+  const size = text.length > 230 ? 40 : text.length > 180 ? 44 : text.length > 110 ? 52 : 62;
+  const lh = size * 1.25;
+  // the text ends above the character in the corner (or the footer); what does not fit is cut with …
+  const limit = hasArt(pub) ? H - P - 340 : H - P - 70;
+  const fit = Math.max(1, Math.min(8, Math.floor((limit - y - lh) / lh) + 1));
+  // set at weight 800, which runs about an eighth wider than textWidth guesses: wrap with that room to spare
+  const ls = wrapText(text, size, (W - 2 * P) * 0.85, fit);
+  body += lines(ls, P, y + size, size, lh, `font-family="${T.body}" font-weight="800" fill="${T.ink}"`);
   if (hasArt(pub)) body += portrait(pub.character.id, W - P - 220, H - P - 330, 220, 275, `single${index}`);
   body += footer(T, W, H, P, 26);
   return wrapSvg(W, H, body, label);

@@ -416,6 +416,15 @@ h3 { margin: 0 0 10px; font-size: 14px; letter-spacing: 0.14em; text-transform: 
 .share-top a { text-decoration: none; }
 .singles ul { list-style: none; padding: 0; display: grid; gap: 6px; }
 .singles li { display: flex; gap: 10px; justify-content: space-between; align-items: center; font-size: 14px; }
+/* the personal picks (cards.mjs insightsHtml): on the share page and under the studio's preview */
+.said { display: grid; gap: 10px; }
+.said h2 { margin: 8px 0 0; font-family: var(--mono); font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--sub); }
+.said blockquote { margin: 0; padding: 12px 14px; background: var(--panel); border-left: 4px solid var(--a2); border-radius: 0 10px 10px 0; font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; }
+.said ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 15px; line-height: 1.4; }
+.said ul.tags { display: flex; flex-wrap: wrap; }
+.said ul.tags li { background: var(--panel); border-radius: 8px; padding: 4px 10px; font-size: 14px; }
+.pv-said { width: 100%; max-width: 640px; display: grid; gap: 8px; }
+.pv-said:empty { display: none; }
 
 /* ---------- toast ---------- */
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); background: #fff; color: #111; font-weight: 700; padding: 10px 16px; border-radius: 999px; box-shadow: 0 10px 30px #0008; opacity: 0; transition: 0.25s; z-index: 50; max-width: 90vw; text-align: center; }

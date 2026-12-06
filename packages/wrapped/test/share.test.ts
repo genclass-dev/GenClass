@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { buildWrapped } from "../src/core/index.mjs";
 import { CHARACTER_PARTS, IMPACT, INSIGHTS, MAX_PUBLIC_BYTES, PRESETS, STATS, buildPublic, defaultSelection, describePublic, validatePublic } from "../src/core/share.mjs";
-import { SIZES } from "../src/core/cards.mjs";
+import { SIZES, esc } from "../src/core/cards.mjs";
 import { ASSET_VERSION, handleWrapped, memoryStore, pngSize } from "../src/server/shares.mjs";
 import { PERSONAS, persona } from "./personas.mjs";
 
@@ -202,6 +202,36 @@ describe("share server", () => {
     expect((await handleWrapped(get(`/wrapped/s/${id}`), e))!.status).toBe(404);
     expect((await handleWrapped(get(`/wrapped/s/${id}/card.png`), e))!.status).toBe(404);
     expect((await handleWrapped(get(`/wrapped/api/shares/${id}`), e))!.status).toBe(404);
+  });
+
+  it("shows the messages and other personal picks the owner chose next to the card, escaped", async () => {
+    const e = env();
+    const v = view("heavy");
+    const quote = v.quotes?.[0];
+    const sel = { ...defaultSelection(v), insights: { ...defaultSelection(v).insights, quotes: [quote.id] } };
+    // a message picked and approved in the studio reaches the page as its own text
+    const picked = validatePublic(buildPublic(v, sel, { approvedQuotes: [quote.id] })).value!;
+    const { id: one } = await (await handleWrapped(upload(picked), e))!.json();
+    const said1 = /<section class="said">([\s\S]*?)<\/section>/.exec(await (await handleWrapped(get(`/wrapped/s/${one}`), e))!.text());
+    expect(said1, "the page has a section for the picks").toBeTruthy();
+    expect(said1![1]).toContain("In their own words");
+    expect(said1![1]).toContain(`<blockquote>${esc(picked.insights!.quotes![0].text)}</blockquote>`);
+
+    const base = validatePublic(buildPublic(v, defaultSelection(v))).value!;
+    const pub = validatePublic({ ...base, insights: { quotes: [{ text: "why is <b>this</b> & that broken" }, { text: "line one\nline two" }], topics: ["css"], awards: [{ title: "Night owl", text: "3 am again" }], shame: [{ title: "", text: "asked twice" }] } }).value!;
+    const { id } = await (await handleWrapped(upload(pub), e))!.json();
+    const html = await (await handleWrapped(get(`/wrapped/s/${id}`), e))!.text();
+    const said = /<section class="said">([\s\S]*?)<\/section>/.exec(html)![1];
+    expect(said).toContain("<blockquote>why is &lt;b&gt;this&lt;/b&gt; &amp; that broken</blockquote>");
+    expect(said).not.toContain("<b>this</b>");
+    // the whitelist folds whitespace: a message is one line
+    expect(said).toContain("<blockquote>line one line two</blockquote>");
+    expect(said).toContain("<h2>What they talked about</h2><ul class=\"tags\"><li>css</li></ul>");
+    expect(said).toContain("<li><b>Night owl</b> 3 am again</li>");
+    expect(said).toContain("<li>asked twice</li>");
+    // no picks, no section
+    const { id: none } = await (await handleWrapped(upload(base), e))!.json();
+    expect(await (await handleWrapped(get(`/wrapped/s/${none}`), e))!.text()).not.toContain('class="said"');
   });
 
   it("stores the whitelisted artifact, not what was sent", async () => {
