@@ -1,0 +1,12 @@
+{
+  "name": "genclass-bench-sentry",
+  "private": true,
+  "version": "0.0.0",
+  "description": "GenClass next to the Sentry SDK on the same apps and faults: what each reports, what each costs. Not a workspace: its own lockfile, so the repository's lockfile never carries Sentry.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@sentry/node": "11.23.0",
+    "@sentry/browser": "11.23.0"
+  }
+}

@@ -90,12 +90,13 @@ const SINK_ENTRIES = {
 // inlines dynamic imports in IIFE output, which would put the whole chunk in the script tag: the stub's
 // `import("./index.js")` stays external there (never called: src/cdn/global.ts registers a loader that fetches
 // dist/visual/index.js from the script's base URL, as for the devtools overlay).
-// The interaction analytics chunk (dist/analytics/index.js, docs/runtime/ANALYTICS.md) is kept out the same way.
+// The interaction analytics chunk (dist/analytics/index.js, docs/runtime/ANALYTICS.md) is kept out the same way, and
+// so are Live Watch's recorder and the monitor (dist/monitor/index.js, TELEMETRY.md "Monitor").
 const visualExternal = {
   name: "genclass-visual-external",
   setup(build: { onResolve(o: { filter: RegExp }, cb: (a: { path: string; importer: string }) => { path: string; external: boolean } | undefined): void }) {
     build.onResolve({ filter: /^\.\/index\.js$/ }, (args) => {
-      for (const dir of ["visual", "analytics", "watch"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
+      for (const dir of ["visual", "analytics", "watch", "monitor"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
       return undefined;
     });
   },
@@ -141,6 +142,8 @@ export default defineConfig([
       "analytics/index": "src/analytics/index.ts",
       // Live Watch and recordings (docs/runtime/LIVE-WATCH.md): the lazy recorder, loaded only when an app turns it on
       "watch/index": "src/watch/index.ts",
+      // errors, page speed and traces (TELEMETRY.md "Monitor"): the lazy chunk, no static imports of runtime code
+      "monitor/index": "src/monitor/index.ts",
       // the coding-agent link (docs/runtime/AGENT.md): one file, no static imports of runtime code (only types), so it
       // shares no chunk with the first load; apps import it from a development-only branch
       agent: "src/agent/index.ts",

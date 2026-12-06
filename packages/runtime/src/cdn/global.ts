@@ -27,6 +27,8 @@ import { analyticsRegistry } from "../analytics/start.js";
 import { analyticsLoader } from "./analytics-loader.js";
 import type { WatchChunk } from "../watch/index.js";
 import { watchRegistry } from "../watch/start.js";
+import type { MonitorChunk } from "../monitor/index.js";
+import { monitorRegistry } from "../monitor/start.js";
 import { devtoolsOptions, fromDataset, isKilled, mergeConfig, readMetaConfig, readWindowConfig, splitConfig, whenBody, type PageConfig } from "./config.js";
 import { applySinks, type SinkResolver } from "./sinks.js";
 import { fanout, type SinkModule } from "./sinks-fanout.js";
@@ -128,6 +130,13 @@ function install(): void {
   watchRegistry.loader = () =>
     (load("watch/index.js") as Promise<WatchChunk>).catch((e: unknown) => {
       console.warn(`[GenClass] watch: ${base}watch/index.js (@genclass/runtime ${VERSION}) did not load; nothing is recorded.`);
+      throw e;
+    });
+
+  // errors, page speed and traces (TELEMETRY.md "Monitor")
+  monitorRegistry.loader = () =>
+    (load("monitor/index.js") as Promise<MonitorChunk>).catch((e: unknown) => {
+      console.warn(`[GenClass] monitor: ${base}monitor/index.js (@genclass/runtime ${VERSION}) did not load; nothing is reported.`);
       throw e;
     });
 

@@ -106,7 +106,13 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // requests.ignore also match the path a server routes on (util/match.ts normalizeRequestUrl and the second-form loop
   // in compileValued): +0.08 KB to /auto (109.09 -> 109.17 KB, under its limit) and +0.12 KB to the main entry
   // (100.80 -> 100.92 KB; Node 22.23 on this Mac, against main 0ad6fcf1); the main entry's limit follows.
-  const LIMIT_KB: Record<string, number> = { "auto.js": 109.2, "index.js": 100.95 };
+  // Monitor (branch feat/platform-parity, TELEMETRY.md "Monitor"; limits pending the owner's OK): the first-load stub
+  // (src/monitor/start.ts: the gate, the early error listeners, the reportError wrapper, the loader; the console notice
+  // and everything else are the lazy dist/monitor/index.js) and the monitor and release page-config keys add 0.49 KB
+  // to /auto and 0.47 KB to the main entry (test/first-load-size.mjs against main's dist, Node 22.23 on this Mac:
+  // 109.15 -> 109.64 KB and 100.91 -> 101.37 KB; RESULTS.md section 30). The limits were set at an earlier build of
+  // the stub (109.61 and 101.34 KB) plus 0.05 / 0.07 KB, as before.
+  const LIMIT_KB: Record<string, number> = { "auto.js": 109.66, "index.js": 101.4 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");
     const uses: Record<string, string> = { "auto.js": "", "index.js": "GenClass.init({});" };
@@ -171,6 +177,8 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
       expect(code, entry).toContain("genclass-visual");
       // interaction analytics stay out of first load too: only the stub (ANALYTICS.md section 2)
       for (const marker of ANALYTICS_MARKERS) expect(code, `${entry}: ${marker}`).not.toContain(marker);
+      // the monitor too: only its stub (src/monitor/start.ts)
+      for (const marker of MONITOR_MARKERS) expect(code, `${entry}: ${marker}`).not.toContain(marker);
     }
   });
 
@@ -204,6 +212,23 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
       const g = readFileSync(join(DIST, f), "utf8");
       for (const marker of ANALYTICS_MARKERS) expect(g, `${f}: ${marker}`).not.toContain(marker);
       expect(g, f).toContain("analytics/index.js");
+    }
+  });
+
+  // strings only the monitor chunk has (src/monitor/index.ts, src/monitor/text.ts)
+  const MONITOR_MARKERS = ["genclass-ingest/1", "Monitoring is on", "RequestFailed"];
+
+  it("the monitor is one lazy file (dist/monitor/index.js) the script tag loads by URL", async () => {
+    const { readFileSync } = await import("node:fs");
+    const chunk = readFileSync(join(DIST, "monitor", "index.js"), "utf8");
+    for (const marker of MONITOR_MARKERS) expect(chunk).toContain(marker);
+    // no static import of a shared chunk: the script-tag build loads this file alone from its base URL
+    expect(chunk).not.toMatch(/^\s*import\s[^;]*?from\s*["']\.{1,2}\//m);
+    expect(chunk).not.toMatch(/^\s*import\s*["']\.{1,2}\//m);
+    for (const f of ["genclass.global.js", "genclass.global.min.js"]) {
+      const g = readFileSync(join(DIST, f), "utf8");
+      for (const marker of MONITOR_MARKERS) expect(g, `${f}: ${marker}`).not.toContain(marker);
+      expect(g, f).toContain("monitor/index.js");
     }
   });
 

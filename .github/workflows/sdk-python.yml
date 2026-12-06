@@ -1,0 +1,75 @@
+name: Python SDK
+
+# genclass for Python (sdks/python): the standard library's unittest on Python 3.9 to 3.14, warnings as errors. The
+# SDK has no dependencies and the tests install none (Django and ASGI servers are stood in for by objects of the same
+# shape); they send only to a collector stub on 127.0.0.1 inside the runner. A separate workflow from ci.yml so it
+# never blocks the main CI job. Publishing is not part of it.
+
+on:
+  push:
+    paths:
+      - "sdks/python/**"
+      - ".github/workflows/sdk-python.yml"
+  pull_request:
+    paths:
+      - "sdks/python/**"
+      - ".github/workflows/sdk-python.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-python-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: "genclass (Python ${{ matrix.python }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Tests
+        working-directory: sdks/python
+        env:
+          PYTHONPATH: src
+        run: python -W error -m unittest discover -s tests -v
+
+      - name: Build the wheel and sdist (not uploaded)
+        working-directory: sdks/python
+        run: |
+          python -m pip install --upgrade build
+          python -m build --outdir /tmp/dist .
+          ls -l /tmp/dist
+
+  # setup-python has no 3.9 for ubuntu-latest (Ubuntu 26.04), so 3.9 runs in Python's own image.
+  test-39:
+    name: "genclass (Python 3.9)"
+    runs-on: ubuntu-latest
+    container: python:3.9-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tests
+        working-directory: sdks/python
+        env:
+          PYTHONPATH: src
+        run: python -W error -m unittest discover -s tests -v
+
+      - name: Build the wheel and sdist (not uploaded)
+        working-directory: sdks/python
+        run: |
+          python -m pip install --upgrade build
+          python -m build --outdir /tmp/dist .
+          ls -l /tmp/dist

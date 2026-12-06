@@ -19,6 +19,8 @@
 // - A report goes to the account's own email and nobody else; the account changes how often, or stops it, from the
 //   email's links (signed with a key derived from INTEGRATIONS_KEY) or from /account/report. 'off' stops alerts too.
 //   At most REPORT_DAILY_CAP emails an account a day, everything included; an alert is sent once a day per app and rule.
+//   The platform's alert engine (src/platform/alerts.ts) sends its alerts through the same path (alertReport,
+//   sendReport) under the same limits, with rule ids of its own ("platform:...").
 // - The sweep never throws into the cron: each account's report runs in its own try/catch. Without the EMAIL binding
 //   or the database nothing is sent (a self-hosted collector).
 
@@ -922,8 +924,6 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
   const actionsHidden = summary && !anyPro ? summary.actions.length : 0;
   if (summary && !anyPro) summary = { ...summary, actions: [] };
 
-  const settingsToken = await accountToken(env, a.id);
-  const q = settingsToken ? `a=${encodeURIComponent(a.id)}&t=${encodeURIComponent(settingsToken)}` : null;
   const report: Report = {
     kind: o.kind,
     every,
@@ -941,13 +941,7 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
     designsHidden: designsAll.length - shownDesigns.length,
     showcase: showcaseFor(now),
     upgrade: freeApp && lock ? { plan: lock.name, trialDays: lock.trial_days ?? null, price: priceText(lock), url: `${origin}/account/billing?project=${encodeURIComponent(freeApp.app.id)}` } : null,
-    links: {
-      origin,
-      settings: q ? `${origin}/account/report/email?${q}` : null,
-      unsubscribe: q ? `${origin}/api/report/unsubscribe?${q}` : null,
-      account: `${origin}/account/report`,
-      promptBase: settingsToken ? `${origin}/account/report/prompt` : null,
-    },
+    links: await linksOf(env, a.id, origin),
     promptLinks: {},
   };
   // a link per prompt (the page copies it, or opens it in a coding agent), signed so the page shows only GenClass's
@@ -965,6 +959,48 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
     }
   }
   return { report, stats: apps.map((x) => ({ app: x.app, stats: x.stats })) };
+}
+
+/** An account's own links in every email: change how often and one-click unsubscribe (signed; none without a key), its report settings. */
+async function linksOf(env: Env, accountId: string, origin: string): Promise<Report["links"]> {
+  const settingsToken = await accountToken(env, accountId);
+  const q = settingsToken ? `a=${encodeURIComponent(accountId)}&t=${encodeURIComponent(settingsToken)}` : null;
+  return {
+    origin,
+    settings: q ? `${origin}/account/report/email?${q}` : null,
+    unsubscribe: q ? `${origin}/api/report/unsubscribe?${q}` : null,
+    account: `${origin}/account/report`,
+    promptBase: settingsToken ? `${origin}/account/report/prompt` : null,
+  };
+}
+
+/**
+ * An alert email from items another part of the collector wrote (src/platform/alerts.ts): kind "alert", those P0
+ * items and the account's own links, nothing else read. The caller has checked rule 13: the items say only what the
+ * app's dashboard shows, the account wants alerts, and each (app, rule) is claimed for the day. Null without an email.
+ */
+export async function alertReport(env: Env, a: AccountRow, items: Item[], now: Date): Promise<Report | null> {
+  if (!a.email || !items.length) return null;
+  return {
+    kind: "alert",
+    every: everyOf(a.report_every),
+    generated: now.toISOString(),
+    account: { id: a.id, email: a.email, verified: !!a.email_verified },
+    apps: [],
+    items,
+    summary: null,
+    actionsHidden: 0,
+    problemsHidden: [],
+    promptsHidden: 0,
+    suggestions: [],
+    suggestionsHidden: 0,
+    designs: [],
+    designsHidden: 0,
+    showcase: [],
+    upgrade: null,
+    links: await linksOf(env, a.id, originOf(env)),
+    promptLinks: {},
+  };
 }
 
 /** Whether an hourly report has anything to say: a critical or important item, or anything in the last hour. */

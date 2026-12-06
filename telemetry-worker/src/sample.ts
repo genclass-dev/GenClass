@@ -8,6 +8,17 @@
 // as an app with `visual: { on: true, fix: true }` in guard mode sends them.
 
 import { dayKey, hourKey, RANGES, type Range, type Stats } from "./dashboard.js";
+import type { BreakingItem, IssueCause } from "./platform/api.js";
+import { impactOf, type IssueDetail, type IssueSample, type IssueSummary } from "./platform/issues.js";
+import type { LogHour, LogLine } from "./platform/logs.js";
+import type { MetricInfo, MetricPeriod } from "./platform/metrics.js";
+import type { PCrumb, PSpan } from "./platform/model.js";
+import type { MonitorRun, MonitorView } from "./platform/monitors.js";
+import { rate, type PageSpeed, type PerfRegression, type SlowRoutes, type SpeedCause, type SpeedPart, type VitalSpeed } from "./platform/perf.js";
+import type { ReleaseView } from "./platform/releases.js";
+import type { MappedFrame, SourceMapInfo } from "./platform/sourcemaps.js";
+import { analyse, type TraceService, type TraceSpan, type TraceSummary, type TraceView } from "./platform/traces.js";
+import type { UpstreamView } from "./platform/upstream.js";
 
 export const SAMPLE_SECRET = "sample";
 export const SAMPLE_PROJECT = { name: "Sample storefront (simulated data)", token: "gc_SAMPLEsampleSAMPLE00", created: "2026-10-01T00:00:00.000Z" };
@@ -380,4 +391,725 @@ function sampleAgent(now: Date): Stats["agent"] {
     row(310, "found", f3),
   ];
   return { findings, counts: { found: 3, reproduced: 2, tested: 2, proven: 1 }, stages: { found: 3, explained: 2, reproduced: 2, fixed: 1, closed: 1, open: 2, continued: 1 }, log, last: t(12) };
+}
+
+// --------------------------------------------------------------------------------------------- the platform's views
+
+/** One answer of GET .../platform/issues/<id> (src/platform/api.ts issueOne). */
+export interface SampleIssueAnswer {
+  issue: IssueDetail;
+  frames: MappedFrame[];
+  mapped: number;
+  traceId: string | null;
+  trace: string | null;
+  recording: { id: string; at: number | null } | null;
+}
+
+/** The overview's answer (src/platform/api.ts overview), as the sample storefront's. */
+export interface SampleOverview {
+  app: { id: string | null; name: string };
+  generated: string;
+  happening: { errors24h: number; issuesOpen: number; newIssues24h: number; regressed7d: number; tracesKept1h: number; sessions24h?: number };
+  breaking: BreakingItem[];
+  cause: IssueCause[];
+  fixed: {
+    resolved7d: number;
+    resolvedByPerson7d: number | null;
+    closedQuiet7d: number | null;
+    resolved: { id: string; title: string; culprit: string; resolvedAt: string | null; resolvedBy: string | null; release: string | null; link: string }[];
+    corrections7d: number;
+  };
+  attention: BreakingItem[];
+}
+
+/**
+ * Every answer the dashboard's platform views read (src/platform/ui.ts), for the sample storefront: the answers of
+ * src/platform/api.ts's resources, built from the stores' own types. On the sample dashboard the platform routes
+ * answer { sample: true } and the views read these instead (with the filters applied in the page).
+ */
+export interface SamplePlatform {
+  overview: SampleOverview;
+  /** Every issue, whatever its status; the view filters and sorts them as the route does. */
+  issues: IssueSummary[];
+  counts: { open: number; new24h: number; regressed7d: number; unhandledOpen: number; overflow: number };
+  issue: Record<string, SampleIssueAnswer>;
+  traces: TraceSummary[];
+  usage: { hour: string; kept: number; dropped: number; budget: number; share: number };
+  trace: Record<string, TraceView>;
+  /** Page speed for every device together ("") and per device. */
+  speed: Record<"" | "mobile" | "tablet" | "desktop", PageSpeed>;
+  slow: { server: SlowRoutes; browser: SlowRoutes };
+  regressions: PerfRegression[];
+  /** Newest first. */
+  logs: LogLine[];
+  hours: LogHour[];
+  metrics: MetricInfo[];
+  metric: Record<string, { hour: MetricPeriod[]; day: MetricPeriod[] }>;
+  monitors: MonitorView[];
+  releases: ReleaseView[];
+  sourcemaps: { maps: SourceMapInfo[]; count: number; bytes: number };
+  upstream: UpstreamView;
+}
+
+const MIN_MS = 60_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+const LINK = "/api/projects/sample/platform/";
+const RELEASES = ["shop@2.14.0", "shop@2.13.2", "shop@2.13.1"] as const;
+
+/** A fixed id of `len` hex characters from a name (FNV-1a, salted per 8 characters): the same name, the same id. */
+function hexOf(name: string, len: number): string {
+  let out = "";
+  for (let salt = 0; out.length < len; salt++) {
+    let h = 0x811c9dc5 ^ salt;
+    for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+    out += (h >>> 0).toString(16).padStart(8, "0");
+  }
+  return out.slice(0, len);
+}
+
+/** Days of a trend ending today: the counts given for the last days, zeros before them. */
+const trendOf = (last: number[]): number[] => [...new Array(Math.max(0, 14 - last.length)).fill(0), ...last.slice(-14)];
+
+interface SpanDef {
+  id: string;
+  parent?: string;
+  name: string;
+  kind: PSpan["kind"];
+  op?: string;
+  /** Ms from the trace's start, and the duration. */
+  at: number;
+  ms: number;
+  error?: boolean;
+  service: string;
+  attrs?: PSpan["attrs"];
+}
+
+/** A sample trace from its spans: the list's row and the view (tree order, depth, offset, own time, services, checks). */
+function sampleTrace(key: string, start: number, defs: SpanDef[], release: string): { summary: TraceSummary; view: TraceView } {
+  const traceId = hexOf(`trace ${key}`, 32);
+  const sid = (id: string): string => hexOf(`span ${key} ${id}`, 16);
+  const spans: PSpan[] = defs.map((d) => ({
+    traceId,
+    spanId: sid(d.id),
+    ...(d.parent ? { parentId: sid(d.parent) } : {}),
+    name: d.name,
+    kind: d.kind,
+    ...(d.op ? { op: d.op } : {}),
+    start: start + d.at,
+    ms: d.ms,
+    status: d.error ? ("error" as const) : ("ok" as const),
+    service: d.service,
+    ...(d.attrs ? { attrs: d.attrs } : {}),
+  }));
+  const kids = (parent: string | undefined): SpanDef[] => defs.filter((d) => d.parent === parent).sort((a, b) => a.at - b.at);
+  const ordered: TraceSpan[] = [];
+  const walk = (d: SpanDef, depth: number): void => {
+    const children = kids(d.id);
+    // own time: its duration less the union of its children's time inside it
+    let covered = 0;
+    let reach = d.at;
+    for (const c of children) {
+      const from = Math.max(reach, c.at);
+      const to = Math.min(d.at + d.ms, c.at + c.ms);
+      if (to > from) covered += to - from;
+      reach = Math.max(reach, to);
+    }
+    const s = spans[defs.indexOf(d)]!;
+    ordered.push({ ...s, depth, offset: d.at, self: Math.max(0, d.ms - covered), ...(d.parent ? { under: sid(d.parent) } : {}) });
+    for (const c of children) walk(c, depth + 1);
+  };
+  for (const r of kids(undefined)) walk(r, 0);
+  const root = defs.find((d) => !d.parent)!;
+  const end = Math.max(...defs.map((d) => d.at + d.ms));
+  const byService = new Map<string, TraceService>();
+  for (const s of ordered) {
+    const name = s.service ?? "";
+    const sv = byService.get(name) ?? { name, spans: 0, errors: 0, ms: 0, release, environment: "production" };
+    sv.spans++;
+    if (s.status === "error") sv.errors++;
+    sv.ms += s.self;
+    byService.set(name, sv);
+  }
+  const services = [...byService.values()].sort((a, b) => b.ms - a.ms);
+  const errors = ordered.filter((s) => s.status === "error").length;
+  const summary: TraceSummary = {
+    traceId,
+    started: start,
+    ms: end,
+    name: root.name,
+    kind: root.kind,
+    op: root.op ?? null,
+    rootMs: root.ms,
+    route: typeof root.attrs?.route === "string" ? root.attrs.route : null,
+    services: services.map((s) => s.name).sort(),
+    spans: ordered.length,
+    errors,
+    dropped: 0,
+    parts: 1,
+    slow: root.ms >= 1000,
+    cut: false,
+    linked: false,
+    received: start + end + 1500,
+  };
+  return {
+    summary,
+    view: { traceId, summary, started: start, ms: end, spans: ordered, linked: [], services, totals: { spans: ordered.length, errors, traces: 1, orphans: 0, dropped: 0 }, findings: analyse(spans) },
+  };
+}
+
+/** The sample storefront's traces: an N+1 on a product page, a failed checkout, a search made of requests one after another, and three quiet ones. */
+function sampleTraces(nowMs: number): { summary: TraceSummary; view: TraceView }[] {
+  const db = (q: string, op: string): PSpan["attrs"] => ({ db: "postgresql", "db.op": op, "db.query": q });
+  const http = (method: string, route: string, status: number): PSpan["attrs"] => ({ method, route, status });
+  const reviews: SpanDef[] = Array.from({ length: 9 }, (_, i) => ({ id: `rv${i}`, parent: "srv", name: "SELECT reviews", kind: "client", op: "db", at: 232 + i * 72, ms: 68, service: "api", attrs: db("SELECT * FROM reviews WHERE product_id = ? AND page = ?", "SELECT") }));
+  return [
+    sampleTrace("cart", nowMs - 14 * MIN_MS, [
+      { id: "root", name: "GET /cart", kind: "browser", op: "pageload", at: 0, ms: 820, service: "web", attrs: { route: "/cart" } },
+      { id: "req", parent: "root", name: "GET /api/cart", kind: "browser", op: "http", at: 120, ms: 140, service: "web", attrs: http("GET", "/api/cart", 200) },
+      { id: "srv", parent: "req", name: "GET /api/cart", kind: "server", op: "http", at: 130, ms: 110, service: "api", attrs: http("GET", "/api/cart", 200) },
+      { id: "q", parent: "srv", name: "SELECT cart_items", kind: "client", op: "db", at: 140, ms: 30, service: "api", attrs: db("SELECT * FROM cart_items WHERE cart_id = ?", "SELECT") },
+      { id: "render", parent: "root", name: "render Cart", kind: "browser", op: "render", at: 300, ms: 90, error: true, service: "web", attrs: { error: "TypeError", fn: "Cart" } },
+    ], RELEASES[0]),
+    sampleTrace("home", nowMs - 26 * MIN_MS, [
+      { id: "root", name: "GET /", kind: "browser", op: "pageload", at: 0, ms: 640, service: "web", attrs: { route: "/" } },
+      { id: "req", parent: "root", name: "GET /api/featured", kind: "browser", op: "http", at: 90, ms: 120, service: "web", attrs: http("GET", "/api/featured", 200) },
+      { id: "srv", parent: "req", name: "GET /api/featured", kind: "server", op: "http", at: 100, ms: 90, service: "api", attrs: http("GET", "/api/featured", 200) },
+      { id: "q", parent: "srv", name: "SELECT products", kind: "client", op: "db", at: 110, ms: 20, service: "api", attrs: db("SELECT * FROM products WHERE featured = ? LIMIT ?", "SELECT") },
+    ], RELEASES[0]),
+    sampleTrace("checkout", nowMs - 41 * MIN_MS, [
+      { id: "root", name: "submit order", kind: "browser", op: "ui.action", at: 0, ms: 2650, service: "web", attrs: { route: "/checkout" } },
+      { id: "req", parent: "root", name: "POST /api/orders", kind: "browser", op: "http", at: 20, ms: 2600, error: true, service: "web", attrs: http("POST", "/api/orders", 502) },
+      { id: "srv", parent: "req", name: "POST /api/orders", kind: "server", op: "http", at: 40, ms: 2540, error: true, service: "api", attrs: http("POST", "/api/orders", 502) },
+      { id: "cart", parent: "srv", name: "SELECT carts", kind: "client", op: "db", at: 50, ms: 22, service: "api", attrs: db("SELECT * FROM carts WHERE id = ?", "SELECT") },
+      { id: "fn", parent: "srv", name: "reserveStock", kind: "internal", op: "function", at: 80, ms: 2380, error: true, service: "api", attrs: { fn: "reserveStock", error: "DatabaseError" } },
+      { id: "q", parent: "fn", name: "UPDATE stock", kind: "client", op: "db", at: 90, ms: 2310, error: true, service: "api", attrs: { ...db("UPDATE stock SET reserved = reserved + ? WHERE sku = ?", "UPDATE"), error: "DatabaseError" } },
+    ], RELEASES[0]),
+    sampleTrace("add", nowMs - 52 * MIN_MS, [
+      { id: "root", name: "add to cart", kind: "browser", op: "ui.action", at: 0, ms: 210, service: "web", attrs: { route: "/products/:id" } },
+      { id: "req", parent: "root", name: "POST /api/cart", kind: "browser", op: "http", at: 10, ms: 182, service: "web", attrs: http("POST", "/api/cart", 200) },
+      { id: "srv", parent: "req", name: "POST /api/cart", kind: "server", op: "http", at: 25, ms: 150, service: "api", attrs: http("POST", "/api/cart", 200) },
+      { id: "q1", parent: "srv", name: "INSERT cart_items", kind: "client", op: "db", at: 40, ms: 12, service: "api", attrs: db("INSERT INTO cart_items (cart_id, sku, quantity) VALUES (?, ?, ?)", "INSERT") },
+      { id: "q2", parent: "srv", name: "UPDATE carts", kind: "client", op: "db", at: 60, ms: 9, service: "api", attrs: db("UPDATE carts SET updated_at = ? WHERE id = ?", "UPDATE") },
+    ], RELEASES[0]),
+    sampleTrace("product", nowMs - 2 * HOUR_MS - 7 * MIN_MS, [
+      { id: "root", name: "GET /products/:id", kind: "browser", op: "pageload", at: 0, ms: 1420, service: "web", attrs: { route: "/products/:id" } },
+      { id: "req", parent: "root", name: "GET /api/products/:id", kind: "browser", op: "http", at: 180, ms: 960, service: "web", attrs: http("GET", "/api/products/:id", 200) },
+      { id: "srv", parent: "req", name: "GET /api/products/:id", kind: "server", op: "http", at: 200, ms: 900, service: "api", attrs: http("GET", "/api/products/:id", 200) },
+      { id: "p", parent: "srv", name: "SELECT products", kind: "client", op: "db", at: 210, ms: 18, service: "api", attrs: db("SELECT * FROM products WHERE id = ?", "SELECT") },
+      ...reviews,
+      { id: "tpl", parent: "srv", name: "renderProduct", kind: "internal", op: "function", at: 890, ms: 190, service: "api", attrs: { fn: "renderProduct" } },
+      { id: "paint", parent: "root", name: "render ProductPage", kind: "browser", op: "render", at: 1160, ms: 240, service: "web" },
+    ], RELEASES[0]),
+    sampleTrace("search", nowMs - 3 * HOUR_MS - 12 * MIN_MS, [
+      { id: "root", name: "GET /search", kind: "browser", op: "navigation", at: 0, ms: 1180, service: "web", attrs: { route: "/search" } },
+      { id: "a", parent: "root", name: "GET /api/search", kind: "browser", op: "http", at: 40, ms: 320, service: "web", attrs: http("GET", "/api/search", 200) },
+      { id: "srv", parent: "a", name: "GET /api/search", kind: "server", op: "http", at: 50, ms: 290, service: "api", attrs: http("GET", "/api/search", 200) },
+      { id: "q", parent: "srv", name: "SELECT products", kind: "client", op: "db", at: 60, ms: 240, service: "api", attrs: db("SELECT id, name FROM products WHERE search @@ to_tsquery(?)", "SELECT") },
+      { id: "b", parent: "root", name: "GET /api/search/facets", kind: "browser", op: "http", at: 361, ms: 280, service: "web", attrs: http("GET", "/api/search/facets", 200) },
+      { id: "c", parent: "root", name: "GET /api/recommendations", kind: "browser", op: "http", at: 642, ms: 410, service: "web", attrs: http("GET", "/api/recommendations", 200) },
+      { id: "paint", parent: "root", name: "render SearchResults", kind: "browser", op: "render", at: 1060, ms: 110, service: "web" },
+    ], RELEASES[1]),
+  ];
+}
+
+interface IssueDef {
+  key: string;
+  title: string;
+  message: string | null;
+  culprit: string;
+  level: IssueSummary["level"];
+  handled: boolean | null;
+  status: IssueSummary["status"];
+  source: IssueSummary["source"];
+  platform: string;
+  service: string;
+  sdk: string;
+  release: string;
+  firstRelease: string;
+  /** Ms ago first and last seen. */
+  first: number;
+  last: number;
+  events: number;
+  sessions: number;
+  events24h: number;
+  events7d: number;
+  sessions7d: number;
+  trend: number[];
+  regressedAgo?: number;
+  resolved?: { ago: number; by: "user" | "auto"; release: string | null };
+  route: string;
+  trace?: string;
+  frames: MappedFrame[];
+  crumbs?: PCrumb[];
+}
+
+/** Lines of the sample app's own source around one line, as an uploaded map's sourcesContent gives them. */
+const ctx = (pre: string[], line: string, post: string[]) => ({ pre, line, post });
+
+function sampleIssueDefs(): IssueDef[] {
+  const web = { source: "browser" as const, platform: "javascript", service: "web", sdk: "sentry.javascript.browser" };
+  const api = { source: "sentry" as const, platform: "node", service: "api", sdk: "sentry.javascript.node" };
+  const vendor = (fn: string, col: number, ofn: string, line: number): MappedFrame => ({ fn, file: "/assets/vendor-4f3a2b1c.js", line: 2, col, orig: { file: "node_modules/react-dom/cjs/react-dom.production.js", line, col: 22, fn: ofn, lib: true } });
+  return [
+    {
+      key: "cart-price", title: "TypeError", message: "Cannot read properties of undefined (reading 'price')", culprit: "renderLineItem (src/cart/LineItem.tsx)",
+      level: "error", handled: false, status: "open", ...web, release: RELEASES[0], firstRelease: RELEASES[0], first: 3 * DAY_MS + 2 * HOUR_MS, last: 12 * MIN_MS,
+      events: 412, sessions: 188, events24h: 96, events7d: 412, sessions7d: 188, trend: trendOf([40, 120, 156, 96]), route: "/cart", trace: "cart",
+      frames: [
+        vendor("Bn", 51200, "renderWithHooks", 8432),
+        vendor("Zt", 48011, "updateFunctionComponent", 9120),
+        { fn: "Cart", file: "/assets/index-9c1d7e2a.js", line: 1, col: 18822, app: true, orig: { file: "src/cart/Cart.tsx", line: 41, col: 9, fn: "Cart", context: ctx(["  const { items } = useCart();", "  return ("], "    <ul>{items.map((item) => renderLineItem(item))}</ul>", ["  );", "}"]) } },
+        {
+          fn: "Li", file: "/assets/index-9c1d7e2a.js", line: 1, col: 17310, app: true,
+          orig: { file: "src/cart/LineItem.tsx", line: 23, col: 30, fn: "renderLineItem", context: ctx(["export function renderLineItem(item: CartItem) {", "  // a product removed from the shop since it was added"], "  const total = item.product.price * item.quantity;", ["  return <li key={item.sku}>{item.name}: {money(total)}</li>;", "}"]) },
+        },
+      ],
+      crumbs: [
+        { ago: 48_200, kind: "nav", label: "/products/:id" },
+        { ago: 30_400, kind: "click", label: "button#add-to-cart" },
+        { ago: 30_100, kind: "request", label: "POST /api/cart", status: 200, ms: 182 },
+        { ago: 6_300, kind: "nav", label: "/cart" },
+        { ago: 5_900, kind: "request", label: "GET /api/cart", status: 200, ms: 140 },
+      ],
+    },
+    {
+      key: "orders-502", title: "RequestFailed", message: "POST /api/orders answered 502", culprit: "submitOrder (src/checkout/submit.ts)",
+      level: "error", handled: true, status: "open", ...web, release: RELEASES[0], firstRelease: RELEASES[2], first: 11 * DAY_MS, last: 41 * MIN_MS,
+      events: 233, sessions: 141, events24h: 38, events7d: 61, sessions7d: 52, trend: trendOf([9, 14, 3, 0, 0, 0, 0, 0, 0, 6, 17, 38]), regressedAgo: 22 * HOUR_MS,
+      route: "/checkout", trace: "checkout",
+      frames: [
+        { fn: "Pr", file: "/assets/index-9c1d7e2a.js", line: 1, col: 29011, app: true, orig: { file: "src/checkout/CheckoutForm.tsx", line: 64, col: 7, fn: "onSubmit" } },
+        {
+          fn: "So", file: "/assets/index-9c1d7e2a.js", line: 1, col: 30201, app: true,
+          orig: { file: "src/checkout/submit.ts", line: 58, col: 11, fn: "submitOrder", context: ctx(["  const res = await fetch(\"/api/orders\", { method: \"POST\", body: JSON.stringify(order) });", "  if (!res.ok) {"], "    throw new RequestFailed(`POST /api/orders answered ${res.status}`);", ["  }", "  return res.json();"]) },
+        },
+      ],
+      crumbs: [
+        { ago: 21_000, kind: "nav", label: "/checkout" },
+        { ago: 4_100, kind: "input", label: "input#card-name" },
+        { ago: 2_700, kind: "click", label: "button#place-order" },
+        { ago: 20, kind: "request", label: "POST /api/orders", status: 502, ms: 2600 },
+      ],
+    },
+    {
+      key: "deadlock", title: "DatabaseError", message: "deadlock detected", culprit: "reserveStock (src/inventory/reserve.ts)",
+      level: "error", handled: true, status: "open", ...api, release: RELEASES[0], firstRelease: RELEASES[0], first: 5 * HOUR_MS, last: 41 * MIN_MS,
+      events: 17, sessions: 0, events24h: 17, events7d: 17, sessions7d: 0, trend: trendOf([17]), route: "POST /api/orders", trace: "checkout",
+      frames: [
+        { fn: "createOrder", file: "/app/src/orders/create.ts", line: 31, col: 18, app: true },
+        { fn: "reserveStock", file: "/app/src/inventory/reserve.ts", line: 77, col: 13, app: true },
+        { fn: "Client.query", file: "/app/node_modules/pg/lib/client.js", line: 526, col: 17 },
+      ],
+    },
+    {
+      key: "chunk", title: "ChunkLoadError", message: "Loading chunk 812 failed.", culprit: "Loading chunk * failed.",
+      level: "error", handled: false, status: "open", ...web, release: RELEASES[1], firstRelease: RELEASES[1], first: 6 * DAY_MS, last: 9 * HOUR_MS,
+      events: 29, sessions: 27, events24h: 3, events7d: 29, sessions7d: 27, trend: trendOf([2, 9, 6, 4, 3, 2, 3]), route: "/products/:id", frames: [],
+      crumbs: [{ ago: 900, kind: "nav", label: "/products/:id" }],
+    },
+    {
+      key: "search-timeout", title: "TimeoutError", message: "GET /api/search took longer than 10000 ms", culprit: "searchProducts (src/search/api.ts)",
+      level: "warning", handled: true, status: "open", ...web, release: RELEASES[0], firstRelease: RELEASES[1], first: 8 * DAY_MS, last: 3 * HOUR_MS,
+      events: 46, sessions: 39, events24h: 4, events7d: 19, sessions7d: 17, trend: trendOf([3, 2, 4, 1, 0, 2, 3, 1, 1, 2, 3, 4]), route: "/search", trace: "search",
+      frames: [{ fn: "Sq", file: "/assets/index-9c1d7e2a.js", line: 1, col: 40110, app: true, orig: { file: "src/search/api.ts", line: 19, col: 5, fn: "searchProducts" } }],
+    },
+    {
+      key: "json", title: "SyntaxError", message: "Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON", culprit: "loadOrders (src/account/orders.ts)",
+      level: "error", handled: false, status: "resolved", ...web, release: RELEASES[1], firstRelease: RELEASES[2], first: 12 * DAY_MS, last: 3 * DAY_MS,
+      events: 88, sessions: 61, events24h: 0, events7d: 31, sessions7d: 24, trend: trendOf([12, 9, 8, 2, 0, 0, 0]), route: "/orders",
+      resolved: { ago: 2 * DAY_MS + 4 * HOUR_MS, by: "user", release: RELEASES[0] },
+      frames: [{ fn: "Lo", file: "/assets/index-9c1d7e2a.js", line: 1, col: 52011, app: true, orig: { file: "src/account/orders.ts", line: 12, col: 22, fn: "loadOrders" } }],
+    },
+    {
+      key: "date", title: "RangeError", message: "Invalid time value", culprit: "formatDelivery (src/orders/delivery.ts)",
+      level: "error", handled: true, status: "resolved", ...web, release: RELEASES[2], firstRelease: RELEASES[2], first: 20 * DAY_MS, last: 15 * DAY_MS,
+      events: 7, sessions: 6, events24h: 0, events7d: 0, sessions7d: 0, trend: trendOf([]), route: "/orders",
+      resolved: { ago: DAY_MS + 3 * HOUR_MS, by: "auto", release: null },
+      frames: [{ fn: "Fd", file: "/assets/index-9c1d7e2a.js", line: 1, col: 61002, app: true, orig: { file: "src/orders/delivery.ts", line: 8, col: 10, fn: "formatDelivery" } }],
+    },
+    {
+      key: "resize", title: "Error", message: "ResizeObserver loop completed with undelivered notifications.", culprit: "ResizeObserver loop completed with undelivered notifications.",
+      level: "warning", handled: null, status: "ignored", ...web, release: RELEASES[0], firstRelease: RELEASES[2], first: 25 * DAY_MS, last: 2 * HOUR_MS,
+      events: 1310, sessions: 702, events24h: 61, events7d: 402, sessions7d: 233, trend: trendOf([55, 61, 49, 70, 58, 48, 61]), route: "/products", frames: [],
+    },
+  ];
+}
+
+/** The vitals of one sample page: p75s for every device together, a factor for each device. */
+const SPEED_PAGES: [string, number, Record<string, number>][] = [
+  ["/", 2140, { LCP: 1980, INP: 120, CLS: 0.04, FCP: 1150, TTFB: 380 }],
+  ["/products", 1610, { LCP: 2310, INP: 160, CLS: 0.08, FCP: 1290, TTFB: 420 }],
+  ["/products/:id", 2420, { LCP: 3120, INP: 240, CLS: 0.19, FCP: 1580, TTFB: 610 }],
+  ["/search", 880, { LCP: 2260, INP: 310, CLS: 0.03, FCP: 1220, TTFB: 540 }],
+  ["/cart", 610, { LCP: 1720, INP: 140, CLS: 0.02, FCP: 990, TTFB: 300 }],
+  ["/checkout", 390, { LCP: 2050, INP: 520, CLS: 0.06, FCP: 1130, TTFB: 690 }],
+];
+const DEVICE_FACTOR: Record<string, number> = { "": 1, mobile: 1.32, tablet: 1.12, desktop: 0.78 };
+const DEVICE_SHARE: Record<string, number> = { "": 1, mobile: 0.58, tablet: 0.07, desktop: 0.35 };
+
+function sampleSpeed(nowMs: number, device: "" | "mobile" | "tablet" | "desktop"): PageSpeed {
+  const f = DEVICE_FACTOR[device]!;
+  const share = DEVICE_SHARE[device]!;
+  const units: Record<string, VitalSpeed["unit"]> = { LCP: "ms", INP: "ms", CLS: "score", FCP: "ms", TTFB: "ms" };
+  const routes = SPEED_PAGES.map(([route, n, p75s], ri) => {
+    const samples = Math.max(0, Math.round(n * share));
+    const vitals: VitalSpeed[] = Object.entries(p75s).map(([name, base], vi) => {
+      const p75 = name === "CLS" ? Math.round(base * (0.6 + 0.4 * f) * 1000) / 1000 : Math.round(base * f);
+      const previous = name === "CLS" ? Math.round(p75 * 0.9 * 1000) / 1000 : Math.round(p75 * (ri === 2 && name === "LCP" ? 0.76 : 0.97 + vi * 0.01));
+      const changePct = previous ? Math.round(((p75 - previous) / previous) * 1000) / 10 : null;
+      const causes: SpeedCause[] =
+        name === "LCP"
+          ? [{ kind: "target", cause: ri === 2 ? "img.product-photo" : "img.hero", count: Math.round(samples * 0.8), share: 0.8, avg: p75 }, { kind: "file", cause: ri === 2 ? "/images/products/812-2400w.jpg" : "/images/hero-2400w.jpg", count: Math.round(samples * 0.7), share: 0.7, avg: p75 }]
+          : name === "INP"
+            ? [{ kind: "script", cause: ri === 5 ? "validateCard (src/checkout/card.ts)" : "onFilterChange (src/search/filters.ts)", file: ri === 5 ? "src/checkout/card.ts" : "src/search/filters.ts", fn: ri === 5 ? "validateCard" : "onFilterChange", count: Math.round(samples * 0.3), share: 0.3, avg: Math.round(p75 * 0.6) }, { kind: "target", cause: ri === 5 ? "button#place-order" : "input#q", count: Math.round(samples * 0.25), share: 0.25, avg: p75 }]
+            : name === "CLS"
+              ? [{ kind: "target", cause: ri === 2 ? "section.reviews" : "div.banner", count: Math.round(samples * 0.4), share: 0.4, avg: p75 }]
+              : [];
+      const parts: SpeedPart[] =
+        name === "LCP"
+          ? [["loadTime", 0.46], ["ttfb", 0.24], ["renderDelay", 0.18], ["loadDelay", 0.12]].map(([part, s]) => ({ part: part as string, ms: Math.round(p75 * (s as number)), share: s as number }))
+          : name === "INP"
+            ? [["processing", 0.58], ["presentation", 0.27], ["inputDelay", 0.15]].map(([part, s]) => ({ part: part as string, ms: Math.round(p75 * (s as number)), share: s as number }))
+            : [];
+      return {
+        name: name as VitalSpeed["name"],
+        unit: units[name]!,
+        p75,
+        rating: rate(name, p75),
+        samples,
+        trend: samples >= 20 && previous ? { previous, changePct, direction: changePct === null || Math.abs(changePct) < 5 ? "same" : changePct > 0 ? "worse" : "better" } : null,
+        causes,
+        parts,
+        dominant: parts.length ? { part: parts[0]!.part, share: parts[0]!.share } : null,
+      };
+    });
+    return { route, samples, vitals: samples >= 20 ? vitals : [] };
+  }).filter((r) => r.vitals.length);
+  return { days: 7, device: device || null, from: new Date(nowMs - 6 * DAY_MS).toISOString().slice(0, 10), to: new Date(nowMs).toISOString().slice(0, 10), routes };
+}
+
+function sampleSlow(nowMs: number, scope: "server" | "browser"): SlowRoutes {
+  const rows: [string, number, number, number, number, number, number | null][] =
+    scope === "server"
+      ? [["POST /api/orders", 1210, 2300, 3900, 1620, 0.061, 58.6], ["GET /api/products/:id", 410, 880, 1500, 21400, 0.002, 12.4], ["GET /api/search", 190, 290, 760, 6810, 0.004, -3.1], ["GET /api/recommendations", 240, 380, 610, 5220, 0, 1.2], ["POST /api/cart", 90, 150, 290, 4310, 0.001, null], ["GET /api/cart", 70, 110, 220, 9870, 0, -1.8]]
+      : [["POST /api/orders", 1290, 2600, 4200, 1650, 0.061, 54.9], ["GET /api/products/:id", 520, 960, 1700, 21900, 0.003, 10.7], ["GET /api/recommendations", 280, 410, 700, 5300, 0, 2.1], ["GET /api/search", 230, 320, 820, 6900, 0.005, -2.4], ["GET /api/search/facets", 180, 280, 520, 6880, 0, 0.6], ["POST /api/cart", 120, 182, 340, 4390, 0.001, null]];
+  return {
+    scope,
+    days: 7,
+    from: new Date(nowMs - 6 * DAY_MS).toISOString().slice(0, 10),
+    to: new Date(nowMs).toISOString().slice(0, 10),
+    routes: rows.map(([route, p50, p75, p95, count, errorRate, changePct]) => ({
+      key: scope === "server" ? `api\t${route}` : route,
+      service: scope === "server" ? "api" : null,
+      route,
+      p50,
+      p75,
+      p95,
+      count,
+      errorRate,
+      previous: changePct === null ? null : { p75: Math.round(p75 / (1 + changePct / 100)), count: Math.round(count * 0.95) },
+      changePct,
+    })),
+  };
+}
+
+function sampleLogs(nowMs: number, traces: Record<string, string>): { lines: LogLine[]; hours: LogHour[] } {
+  const r = rng(Math.floor(nowMs / DAY_MS) * 7 + 3);
+  const kinds: [LogLine["level"], string, string, Record<string, string | number | boolean>, string?][] = [
+    ["info", "api", "order created", { orders: 1, total_cents: 5480 }],
+    ["info", "api", "cart updated", { items: 3 }],
+    ["debug", "api", "cache miss for product 812", { cache: "miss" }],
+    ["info", "web", "page view /products/:id", { route: "/products/:id" }],
+    ["warning", "api", "stock reservation took 2,140 ms", { sku: "SKU-0812", ms: 2140 }, "checkout"],
+    ["error", "api", "payment provider answered 502", { provider: "payments", status: 502 }, "checkout"],
+    ["error", "api", "deadlock detected while reserving stock", { sku: "SKU-0812" }, "checkout"],
+    ["info", "api", "search answered 24 results", { results: 24 }, "search"],
+    ["warning", "web", "image /images/products/812-2400w.jpg is 1.8 MB", { bytes: 1_843_000 }],
+    ["info", "api", "nightly-export finished", { rows: 18_204 }],
+  ];
+  const lines: LogLine[] = [];
+  let t = nowMs - 40_000;
+  for (let i = 0; i < 80 && t > nowMs - DAY_MS; i++) {
+    const [level, service, body, attrs, trace] = kinds[Math.floor(r() * kinds.length)]!;
+    lines.push({ ts: Math.round(t), seq: i, level, body, attrs, service, release: RELEASES[0], environment: "production", ...(trace && traces[trace] ? { traceId: traces[trace] } : {}) });
+    t -= 120_000 + r() * 1_800_000;
+  }
+  const hours: LogHour[] = [];
+  const top = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
+  for (let h = 23; h >= 0; h--) {
+    const start = top - h * HOUR_MS;
+    const row: LogHour = { t: start, fatal: 0, error: 0, warning: 0, info: 0, debug: 0, trace: 0 };
+    for (const l of lines) if (l.ts >= start && l.ts < start + HOUR_MS) row[l.level]++;
+    hours.push(row);
+  }
+  return { lines, hours };
+}
+
+function sampleMetrics(nowMs: number): { metrics: MetricInfo[]; metric: SamplePlatform["metric"] } {
+  const defs: [string, MetricInfo["type"], string, string[], number, number][] = [
+    ["orders.created", "counter", "", ["payment"], 14, 0.5],
+    ["checkout.duration", "distribution", "millisecond", ["step"], 1850, 0.25],
+    ["cart.items", "gauge", "", [], 3.2, 0.15],
+    ["queue.depth", "gauge", "", ["queue"], 42, 0.6],
+  ];
+  const metrics: MetricInfo[] = [];
+  const metric: SamplePlatform["metric"] = {};
+  const top = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
+  const today = Math.floor(nowMs / DAY_MS) * DAY_MS;
+  for (const [name, type, unit, tagKeys, base, wave] of defs) {
+    const r = rng(name.length * 977 + Math.floor(nowMs / DAY_MS));
+    const period = (t: number, hours: number): MetricPeriod => {
+      const daily = 1 + wave * Math.sin(((t / HOUR_MS) % 24) / 24 * Math.PI * 2 - 1.2);
+      const v = Math.max(0, base * daily * (0.85 + r() * 0.3));
+      const count = type === "counter" ? Math.round(v * hours) : Math.round((type === "distribution" ? 30 : 12) * hours * daily);
+      const round = (x: number): number => Math.round(x * 10) / 10;
+      const avg = type === "counter" ? 1 : round(v);
+      return {
+        t,
+        count,
+        sum: type === "counter" ? count : round(v * count),
+        min: type === "counter" ? 1 : round(v * 0.4),
+        max: type === "counter" ? 1 : round(v * (type === "distribution" ? 3.1 : 1.6)),
+        avg,
+        last: type === "counter" ? 1 : round(v * (0.9 + r() * 0.2)),
+        ...(type === "distribution" ? { p50: round(v * 0.82), p75: round(v * 1.15), p95: round(v * 2.2) } : {}),
+      };
+    };
+    const hour = Array.from({ length: 24 }, (_, i) => period(top - (23 - i) * HOUR_MS, 1));
+    const day = Array.from({ length: 14 }, (_, i) => period(today - (13 - i) * DAY_MS, 24));
+    metric[name] = { hour, day };
+    const lastP = hour[hour.length - 1]!;
+    metrics.push({ name, type, unit, tagKeys, series: tagKeys.length ? 3 : 1, last: lastP.last, lastTs: nowMs - 2 * MIN_MS });
+  }
+  return { metrics, metric };
+}
+
+function sampleMonitors(nowMs: number): MonitorView[] {
+  const iso = (ms: number): string => new Date(ms).toISOString();
+  const runs = (slug: string, every: number, n: number, fail: (i: number) => boolean, ms: (i: number) => number, uptime: boolean): MonitorRun[] =>
+    Array.from({ length: n }, (_, k) => {
+      const i = n - 1 - k;
+      const failed = fail(i);
+      return { id: hexOf(`${slug} ${i}`, 16), at: iso(nowMs - (i + 1) * every + 20_000), status: failed ? "error" : "ok", ms: ms(i), code: uptime ? (failed ? 503 : 200) : null };
+    });
+  const view = (v: Partial<MonitorView> & Pick<MonitorView, "slug" | "kind" | "state" | "schedule" | "runs">): MonitorView => ({
+    since: v.runs[0]?.at ?? iso(nowMs),
+    cron: null,
+    timezone: null,
+    marginMin: 5,
+    maxRuntimeMin: 30,
+    url: null,
+    intervalMin: null,
+    nextExpected: null,
+    overdue: false,
+    fails: 0,
+    lastRun: v.runs[v.runs.length - 1] ?? null,
+    uptime: null,
+    created: iso(nowMs - 30 * DAY_MS),
+    ...v,
+  });
+  const nightly = runs("nightly-export", DAY_MS, 14, () => false, (i) => 41_000 + i * 900, false);
+  const sync = runs("sync-inventory", 15 * MIN_MS, 30, (i) => i < 2, (i) => (i < 2 ? 9_400 : 3_100 + (i % 5) * 120), false);
+  const home = runs("shop-home", 5 * MIN_MS, 30, () => false, (i) => 180 + (i % 7) * 11, true);
+  const health = runs("shop-health", MIN_MS, 30, (i) => i === 17, (i) => 95 + (i % 4) * 6, true);
+  return [
+    view({ slug: "nightly-export", kind: "cron", state: "ok", schedule: "every day at 03:00 UTC", cron: { type: "crontab", value: "0 3 * * *" }, timezone: "UTC", nextExpected: iso(Math.ceil(nowMs / DAY_MS) * DAY_MS + 3 * HOUR_MS), runs: nightly, since: nightly[0]!.at }),
+    view({ slug: "sync-inventory", kind: "cron", state: "failing", schedule: "every 15 minutes", cron: { type: "interval", value: 15, unit: "minute" }, fails: 2, nextExpected: iso(nowMs + 9 * MIN_MS), runs: sync, since: sync[sync.length - 2]!.at }),
+    view({ slug: "shop-home", kind: "uptime", state: "ok", schedule: "every 5 minutes", url: "https://shop.example/", intervalMin: 5, nextExpected: iso(nowMs + 2 * MIN_MS), uptime: 100, runs: home }),
+    view({ slug: "shop-health", kind: "uptime", state: "ok", schedule: "every minute", url: "https://shop.example/api/health", intervalMin: 1, nextExpected: iso(nowMs + 40_000), uptime: 96.7, runs: health }),
+  ];
+}
+
+function sampleReleases(nowMs: number): ReleaseView[] {
+  const iso = (ms: number): string => new Date(ms).toISOString();
+  const rel = (release: string, first: number, last: number, deployed: number | null, counts: ReleaseView["counts"], adoption: number | null): ReleaseView => {
+    const sessions = counts.ok + counts.errored + counts.crashed + counts.abnormal;
+    const pct = (n: number): number => Math.round((n / sessions) * 10_000) / 100;
+    return { release, firstSeen: iso(nowMs - first), lastSeen: iso(nowMs - last), deployedAt: deployed === null ? null : iso(nowMs - deployed), environment: "production", sessions, counts, crashFree: sessions >= 20 ? pct(sessions - counts.crashed) : null, errored: sessions >= 20 ? pct(counts.errored) : null, adoption };
+  };
+  return [
+    rel(RELEASES[0], 26 * HOUR_MS, 2 * MIN_MS, 26 * HOUR_MS + 4 * MIN_MS, { ok: 2911, errored: 162, crashed: 98, abnormal: 4 }, 91.4),
+    rel(RELEASES[1], 5 * DAY_MS, 3 * HOUR_MS, 5 * DAY_MS + 9 * MIN_MS, { ok: 6120, errored: 151, crashed: 22, abnormal: 9 }, 8.6),
+    rel(RELEASES[2], 12 * DAY_MS, 5 * DAY_MS, 12 * DAY_MS + 6 * MIN_MS, { ok: 4310, errored: 98, crashed: 15, abnormal: 3 }, null),
+  ];
+}
+
+/**
+ * The platform's answers for the sample storefront, relative to `now`: issues of every state (one not caught, one
+ * back after a resolve, one new on the server, resolved and ignored ones), traces whose measured checks are the
+ * traces store's own (analyse), page speed per page and device rated as perf.ts rates it, logs, metrics, two jobs and
+ * two uptime checks, three releases, source maps and a Sentry copy that is set. Simulated: nothing is stored.
+ */
+export function samplePlatform(now: Date): SamplePlatform {
+  const nowMs = now.getTime();
+  const iso = (ms: number): string => new Date(ms).toISOString();
+  const built = sampleTraces(nowMs);
+  const traceIds: Record<string, string> = {};
+  for (const [k, t] of [["cart", built[0]!], ["home", built[1]!], ["checkout", built[2]!], ["add", built[3]!], ["product", built[4]!], ["search", built[5]!]] as const) traceIds[k] = t.summary.traceId;
+  const trace: Record<string, TraceView> = {};
+  for (const t of built) trace[t.summary.traceId] = t.view;
+
+  const defs = sampleIssueDefs();
+  const issues: IssueSummary[] = [];
+  const issue: Record<string, SampleIssueAnswer> = {};
+  for (const d of defs) {
+    const id = hexOf(`issue ${d.key}`, 16);
+    const regressedAt = d.regressedAgo !== undefined ? iso(nowMs - d.regressedAgo) : null;
+    const isNew = d.first < DAY_MS;
+    const summary: IssueSummary = {
+      id, title: d.title, culprit: d.culprit, message: d.message, level: d.level, handled: d.handled, status: d.status, source: d.source, platform: d.platform, release: d.release,
+      firstSeen: iso(nowMs - d.first), lastSeen: iso(nowMs - d.last), events: d.events, sessions: d.sessions, events24h: d.events24h, events7d: d.events7d, sessions7d: d.sessions7d,
+      trend: d.trend, isNew, regressedAt,
+      impact: impactOf({ events24h: d.events24h, events7d: d.events7d, sessions7d: d.sessions7d, handled: d.handled, level: d.level, isNew, regressed: !!regressedAt && d.regressedAgo! < 7 * DAY_MS }),
+    };
+    issues.push(summary);
+    const traceId = d.trace ? traceIds[d.trace] ?? null : null;
+    const plain = d.frames.map((f) => ({ ...(f.fn ? { fn: f.fn } : {}), ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.col ? { col: f.col } : {}), ...(f.app ? { app: true as const } : {}) }));
+    const samples: IssueSample[] = [0, 1, 2].map((k) => ({
+      id: hexOf(`event ${d.key} ${k}`, 16),
+      at: iso(nowMs - d.last - k * 47 * MIN_MS),
+      ts: nowMs - d.last - k * 47 * MIN_MS - 400,
+      type: d.title,
+      message: d.message,
+      level: d.level,
+      handled: d.handled,
+      release: d.release,
+      environment: "production",
+      route: d.route,
+      ...(traceId && k === 0 ? { traceId } : {}),
+      frames: plain,
+      ...(d.crumbs ? { crumbs: d.crumbs } : {}),
+    }));
+    issue[id] = {
+      issue: {
+        ...summary, environment: "production", sdk: d.sdk, service: d.service, firstRelease: d.firstRelease,
+        resolvedAt: d.resolved ? iso(nowMs - d.resolved.ago) : null, resolvedRelease: d.resolved?.release ?? null, resolvedBy: d.resolved?.by ?? null,
+        regressions: regressedAt ? 1 : 0, samples,
+      },
+      frames: d.frames,
+      mapped: d.frames.filter((f) => f.orig).length,
+      traceId,
+      trace: traceId ? `${LINK}traces/${traceId}` : null,
+      recording: null,
+    };
+  }
+  const open = issues.filter((i) => i.status === "open");
+  const counts = {
+    open: open.length,
+    new24h: issues.filter((i) => i.isNew).length,
+    regressed7d: issues.filter((i) => i.regressedAt && Date.parse(i.regressedAt) >= nowMs - 7 * DAY_MS).length,
+    unhandledOpen: open.filter((i) => i.handled === false).length,
+    overflow: 0,
+  };
+
+  const speed = { "": sampleSpeed(nowMs, ""), mobile: sampleSpeed(nowMs, "mobile"), tablet: sampleSpeed(nowMs, "tablet"), desktop: sampleSpeed(nowMs, "desktop") };
+  const regs: PerfRegression[] = [
+    { kind: "check", scope: "server", key: "api\tPOST /api/orders", release: RELEASES[0], previous: RELEASES[1], before: 1450, after: 2300, changePct: 58.6, samples: 1210 },
+    { kind: "check", scope: "vital", key: "/products/:id\tLCP\tmobile", name: "LCP", route: "/products/:id", device: "mobile", release: RELEASES[0], previous: RELEASES[1], before: 3180, after: 4120, changePct: 29.6, samples: 640 },
+  ];
+  const { lines, hours } = sampleLogs(nowMs, traceIds);
+  const { metrics, metric } = sampleMetrics(nowMs);
+  const monitors = sampleMonitors(nowMs);
+  const releases = sampleReleases(nowMs);
+  // the traces of the current UTC clock hour, as traces.ts traceUsage counts them (the dashboard says "this hour
+  // (UTC)"); the list holds every sample trace
+  const kept = built.filter((t) => t.summary.started >= Math.floor(nowMs / HOUR_MS) * HOUR_MS).length;
+  const usage = { hour: iso(nowMs).slice(0, 13), kept, dropped: 0, budget: 3000, share: 1 };
+
+  // the overview, as src/platform/api.ts overview words it
+  const plural = (n: number, one: string): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
+  const words = { new: "new in the last 24 hours", regressed: "back after it was resolved", unhandled: "not caught by the app" } as const;
+  const issueItems: BreakingItem[] = [];
+  for (const i of [...open].sort((a, b) => b.impact - a.impact)) {
+    const regressed = !!i.regressedAt && Date.parse(i.regressedAt) >= nowMs - 7 * DAY_MS;
+    const why = ([i.isNew ? "new" : null, regressed ? "regressed" : null, i.handled === false && i.events7d > 0 ? "unhandled" : null] as const).filter((x): x is "new" | "regressed" | "unhandled" => x !== null);
+    if (!why.length) continue;
+    const said = why.map((x) => words[x]).join(", ");
+    issueItems.push({
+      kind: "issue", id: i.id, title: i.message ? `${i.title}: ${i.message}`.slice(0, 200) : i.title,
+      detail: `${said.charAt(0).toUpperCase()}${said.slice(1)}. ${plural(i.events24h, "event")} in 24 hours, ${plural(i.sessions7d, "session")} in 7 days.`,
+      since: regressed && !i.isNew ? i.regressedAt : i.firstSeen, link: `${LINK}issues/${i.id}`, why: [...why], impact: i.impact, culprit: i.culprit,
+    });
+  }
+  const jobItems: BreakingItem[] = monitors
+    .filter((m) => m.kind === "cron" && m.state === "failing")
+    .map((m) => ({ kind: "job", id: m.slug, slug: m.slug, title: `${m.slug} is failing`, detail: `${plural(m.fails, "failed run")} in a row (${m.schedule}).`, since: m.since, link: `${LINK}monitors/${m.slug}` }));
+  const checkItems: BreakingItem[] = regs.map((r) => {
+    const v = (x: number): string => `${Math.round(x).toLocaleString("en-US")} ms`;
+    const what = r.scope === "vital" ? `${r.name} on ${r.route}${r.device ? ` (${r.device})` : ""}` : r.key.replace(/\t/g, " ");
+    return { kind: "check", id: r.key, check: r.scope === "vital" ? "page-speed" : "request-time", title: `${what} got slower`, detail: `Measured p75 went from ${v(r.before)} in ${r.previous} to ${v(r.after)} in ${r.release} (+${Math.round(r.changePct ?? 0)}%), over ${plural(r.samples, "sample")}.`, since: null, link: `${LINK}regressions` };
+  });
+  const breaking = [...jobItems, ...issueItems, ...checkItems].slice(0, 10);
+  const cause: IssueCause[] = breaking
+    .filter((b) => b.kind === "issue")
+    .map((b) => {
+      const tid = issue[b.id]?.traceId ?? null;
+      return { issue: b.id, culprit: b.culprit ?? "", traceId: tid, finding: tid ? trace[tid]?.findings[0] ?? null : null };
+    });
+  const week = issues.filter((i) => i.status === "resolved" && issue[i.id]!.issue.resolvedAt && Date.parse(issue[i.id]!.issue.resolvedAt!) >= nowMs - 7 * DAY_MS);
+  const st = sampleStats("7d", now);
+  const corrections7d = (st.totals.interventions ?? 0) + (st.breakdowns.check_fix?.find((x) => x.key === "applied")?.count ?? 0);
+  const overview: SampleOverview = {
+    app: { id: null, name: SAMPLE_PROJECT.name },
+    generated: iso(nowMs),
+    happening: {
+      errors24h: issues.reduce((a, i) => a + i.events24h, 0),
+      issuesOpen: counts.open,
+      newIssues24h: counts.new24h,
+      regressed7d: counts.regressed7d,
+      tracesKept1h: kept,
+      sessions24h: 1842,
+    },
+    breaking,
+    cause,
+    fixed: {
+      resolved7d: week.length,
+      resolvedByPerson7d: week.filter((i) => issue[i.id]!.issue.resolvedBy === "user").length,
+      closedQuiet7d: week.filter((i) => issue[i.id]!.issue.resolvedBy === "auto").length,
+      resolved: week.map((i) => {
+        const d = issue[i.id]!.issue;
+        return { id: i.id, title: i.title, culprit: i.culprit, resolvedAt: d.resolvedAt, resolvedBy: d.resolvedBy, release: d.resolvedRelease, link: `${LINK}issues/${i.id}` };
+      }),
+      corrections7d,
+    },
+    attention: breaking.filter((b) => b.kind === "uptime" || b.kind === "job" || (b.kind === "issue" && (b.why ?? []).some((x) => x === "unhandled" || x === "regressed"))),
+  };
+
+  const maps: SourceMapInfo[] = [
+    ["assets/index-9c1d7e2a.js", RELEASES[0], 26, 1_204_311, 214_880, 12],
+    ["assets/vendor-4f3a2b1c.js", RELEASES[0], 26, 3_811_002, 702_114, 12],
+    ["assets/index-77ab01ce.js", RELEASES[1], 5 * 24, 1_190_884, 212_007, 3 * 24],
+    ["assets/vendor-4f3a2b1c.js", RELEASES[1], 5 * 24, 3_809_440, 701_552, 4 * 24],
+  ].map(([file, release, upH, raw, size, usedH]) => ({
+    id: hexOf(`map ${file} ${release}`, 32),
+    debugId: null,
+    file: file as string,
+    release: release as string,
+    size: size as number,
+    raw: raw as number,
+    uploaded: iso(nowMs - (upH as number) * HOUR_MS),
+    lastUsed: iso(nowMs - (usedH as number) * HOUR_MS),
+  }));
+
+  return {
+    overview,
+    issues,
+    counts,
+    issue,
+    traces: built.map((t) => t.summary).sort((a, b) => b.started - a.started),
+    usage,
+    trace,
+    speed,
+    slow: { server: sampleSlow(nowMs, "server"), browser: sampleSlow(nowMs, "browser") },
+    regressions: regs,
+    logs: lines,
+    hours,
+    metrics,
+    metric,
+    monitors,
+    releases,
+    sourcemaps: { maps, count: maps.length, bytes: maps.reduce((a, m) => a + m.size, 0) },
+    upstream: { set: true, host: "o4508.ingest.sentry.io", project: "4508123", savedAt: iso(nowMs - 9 * DAY_MS), lastSent: iso(nowMs - 12 * MIN_MS), lastError: null, lastErrorAt: null, available: true },
+  };
 }

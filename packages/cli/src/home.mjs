@@ -20,7 +20,10 @@ import { installedVersion, installGlobally, latestOnNpm, newer, readPrefs, saveP
 import { planName } from "./state.mjs";
 import { clean, header, inHome, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
 
-/** The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. */
+/**
+ * The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. A
+ * row's number is its place here and people type it, so a new command goes at the end.
+ */
 export const COMMANDS = [
   ["dashboard", "what GenClass found on your live site", true],
   ["problems", "every problem, by kind and page", true],
@@ -50,9 +53,18 @@ export const COMMANDS = [
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
   ["wrapped", "AI Wrapped: your year in AI", false],
+  // added after the rows above, never between them: people type these numbers, so a row keeps its number
+  ["issues", "the errors your app reported", false],
+  ["traces", "requests and jobs, step by step", false],
+  ["speed", "Web Vitals and the slowest routes", false],
+  ["logs", "log lines, newest first", false],
+  ["monitors", "scheduled jobs and uptime checks", false],
+  ["releases", "sessions and crashes per release", false],
+  ["sourcemaps", "source maps, for readable stacks", false],
+  ["migrate", "keep Sentry, see its errors here too", false],
 ];
 
-const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
+const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "issue", "resolve", "ignore", "reopen", "trace", "logout", "whoami", "version", "connect", "init", "audit"];
 
 /**
  * The short list signed out, or on a server that still sells the command (cli.paid false): the commands that work

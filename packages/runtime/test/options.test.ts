@@ -416,3 +416,28 @@ describe("sample: the stored bucket is read only for the sample it was drawn und
     expect(ss.m.get("genclass:bucket")).toBe("observe@1");
   });
 });
+
+describe("monitor and release (OPTIONS-SPEC 4.22)", () => {
+  const monitorOf = (s: ReturnType<typeof setup>) => (s.rt as unknown as { monitor?: { enabled: boolean; reason?: string } }).monitor;
+  it("the monitor is opt-in: off unless set; set, it still needs telemetry; monitor: false is off on its own", () => {
+    expect(monitorOf(setup({}))).toEqual({ enabled: false, reason: "option" });
+    expect(monitorOf(setup({ monitor: true }))).toEqual({ enabled: false, reason: "telemetry-off" });
+    const quiet = { send: () => Promise.resolve() };
+    const crypto = globalThis.crypto;
+    expect(monitorOf(setup({ token: "gc_abcdefghijklmnopqrstuv", telemetry: { transport: quiet }, monitor: false, extraGlobal: { crypto } }))).toEqual({ enabled: false, reason: "option" });
+    expect(monitorOf(setup({ token: "gc_abcdefghijklmnopqrstuv", telemetry: { transport: quiet }, extraGlobal: { crypto } }))).toEqual({ enabled: false, reason: "option" });
+    const on = setup({ token: "gc_abcdefghijklmnopqrstuv", telemetry: { transport: quiet }, monitor: { traces: 0 }, release: "web@1", extraGlobal: { crypto, addEventListener: () => undefined, removeEventListener: () => undefined } });
+    expect(monitorOf(on)?.enabled).toBe(true);
+    on.rt.destroy();
+  });
+
+  it("page config: monitor and release from the meta tag and data attributes", async () => {
+    const { fromPairs, readMetaConfig, fromDataset } = await import("../src/cdn/config.js");
+    expect(fromPairs({ monitor: "off", release: "web@1.4.2" })).toEqual({ monitor: false, release: "web@1.4.2" });
+    expect(fromPairs({ monitor: "on" })).toEqual({ monitor: true });
+    expect(fromPairs({ release: "x".repeat(80) }).release?.length).toBe(64);
+    const doc = { querySelectorAll: () => [{ getAttribute: () => "monitor=off, release=api@2" }] };
+    expect(readMetaConfig(doc as never)).toMatchObject({ monitor: false, release: "api@2" });
+    expect(fromDataset({ monitor: "off", release: "web@3" })).toMatchObject({ monitor: false, release: "web@3" });
+  });
+});

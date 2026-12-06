@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **`genclass_issues`, `genclass_issue`, `genclass_trace` and `genclass_performance`: your agent reads the app's
+  production errors, traces and page speed** from GenClass's monitoring, through the same private dashboard link
+  (`GENCLASS_DASHBOARD`) and read-only. `genclass_issues` ranks the errors grouped into issues (status, sort, limit),
+  each with where it is raised, whether the app caught it, its counts, when it was first and last seen and its
+  release. `genclass_issue` (`id`, the start of one, or `top`) gives the stack from the frame that raised, mapped to
+  the original file and line with the source lines around it when the app uploaded source maps, the steps before it,
+  the newest event's route and release, the measured checks on its trace, and where to look first from that evidence
+  only. `genclass_trace` draws one trace as a text waterfall under its measured checks, or lists the kept traces.
+  `genclass_performance` gives Web Vitals per page with their rating, trend and causes, the slowest server routes and
+  browser requests, and what got slower with the newest release. What the app's plan leaves out is said with the plan
+  that has it; text the app wrote is quoted as data.
 - **An icon in the MCP Registry entry, a shorter npm description, an author.** `server.json` lists
   `https://genclass.dev/brand/mark-512.png` (PNG, 512x512) under `icons`, which the registry takes at the next
   release. The npm description starts with "GenClass MCP server:", and `package.json` names the author,

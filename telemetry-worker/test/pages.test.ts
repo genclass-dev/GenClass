@@ -1,8 +1,10 @@
 // The dashboard page's own script, rendered against stats JSON in happy-dom (already in the repo's dev dependencies,
 // through packages/runtime): what a developer reads on the page, the possible-issues tier and the display fixes.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
-import { ANALYTICS_RUNTIME, analyticsPrompt, CDN_SCRIPT, DASH_CSS, dashboardPage, DEFAULT_CHOICES, esc, installPrompt, KEY_RUNTIME, MCP_PKG, MESH_SCRIPT, notFoundPage, openSourcePage, openSourcePrompt, orgName, RUNTIME_PKG, securityHeaders, SNIPPET_RUNTIME, setupPage, startPage, type DashboardOptions } from "../src/pages.js";
+import { ANALYTICS_RUNTIME, analyticsPrompt, CDN_SCRIPT, DASH_CSS, dashboardPage, DEFAULT_CHOICES, esc, installPrompt, KEY_RUNTIME, MCP_PKG, MESH_SCRIPT, notFoundPage, openSourcePage, openSourcePrompt, orgName, RUNTIME_PKG, securityHeaders, SNIPPET_RUNTIME, setupPage, startPage, UPSTOP_JS, type DashboardOptions } from "../src/pages.js";
+import { appExtrasHtml } from "../src/billing-pages.js";
 import { FRAME_SCALE, scaleCss, STUDIO_FONTS, THEME_HEAD_JS } from "../src/studio.js";
 import { markSvg } from "../src/mark.js";
 
@@ -11,7 +13,7 @@ import { accountPage, devicePage, forgotPage, getStartedPage, lockedLinkPage, lo
 import type { Glance } from "../src/auth.js";
 import { sampleStats } from "../src/sample.js";
 import { lockPrompts, stripAnalytics, stripProblems, type Stats } from "../src/dashboard.js";
-import { problemsLock } from "../src/plans.js";
+import { PLANS, problemsLock } from "../src/plans.js";
 
 const NOW = new Date("2026-10-13T20:00:00Z");
 const nf = new Intl.NumberFormat();
@@ -1184,7 +1186,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Inbox", "Issues", "Traces", "Performance", "Logs", "Metrics", "Jobs and uptime", "Releases", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Source maps", "Sentry", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -2115,5 +2117,137 @@ describe("the site the visitor checked names their first app (the owner, 2026-11
     const { doc, close } = run(newProjectPage("n", { account, projects: [{ id: shop.id, name: "PolarParts.ca" }] }), site());
     expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("");
     close();
+  });
+});
+
+describe("the platform's words on the dashboard and the plan pages (docs/platform/API.md): keys, tools, alerts, the copies to Sentry", () => {
+  const id = "0123456789abcdef";
+  const account = { apps: [{ id, name: "Shop" }], current: id, email: "dev@example.com" };
+  const live = { account, id, firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true };
+
+  it("Settings > API keys: the Sentry DSN takes every kind of record the Sentry SDK sends, and links to where a copy to your own Sentry is set", async () => {
+    const r = await render(sampleStats("7d", NOW), live);
+    const row = [...r.doc.querySelectorAll("#keys .keyrow")].find((k) => k.querySelector(".k")?.textContent === "Sentry DSN")!;
+    expect(row.querySelector(".kn")!.textContent).toBe(
+      "For the app's Sentry SDK, with or without a web page: its errors, transactions and spans, logs, metrics, sessions and check-ins are kept, cut down to what GenClass keeps of each. A copy to your own Sentry is set under Sentry.",
+    );
+    // the old note said only an error's type, message, place and frames were kept, for an app with no web page
+    expect(row.textContent).not.toContain("Only each error's type");
+    const a = row.querySelector(".kn a")!;
+    expect([a.getAttribute("href"), a.getAttribute("data-goto")]).toEqual(["#sentry", "sentry"]);
+    expect(r.doc.querySelector('[data-v="sentry"]')).not.toBeNull();
+    await r.close();
+  });
+
+  it("MCP: the tools table lists the four platform reads, each read only through the private link, and only tools the MCP server has", async () => {
+    const r = await render(sampleStats("7d", NOW), live);
+    const rows = [...r.doc.querySelectorAll("#mcp-tools tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent ?? ""));
+    for (const n of ["genclass_issues", "genclass_issue", "genclass_trace", "genclass_performance"]) {
+      expect(rows.find((x) => x[0] === n)?.[1]).toMatch(/\. Read only, through the private link$/);
+    }
+    // only the platform's reads say so
+    expect(rows.filter((x) => x[1]!.includes("through the private link")).map((x) => x[0])).toEqual(["genclass_issues", "genclass_issue", "genclass_trace", "genclass_performance"]);
+    const tools = readFileSync(new URL("../../packages/mcp/src/tools.ts", import.meta.url), "utf8");
+    const names = new Set([...tools.matchAll(/name: "(genclass_\w+)"/g)].map((m) => m[1]));
+    expect(rows.map((x) => x[0]).filter((n) => !names.has(n!))).toEqual([]);
+    expect(r.text("#mcp-tools .aside")).toBe(String(rows.length));
+    // the four go through packages/mcp/src/platform.ts, which only reads (GET) with the dashboard's private link
+    const platform = readFileSync(new URL("../../packages/mcp/src/platform.ts", import.meta.url), "utf8");
+    expect(platform).toContain("GENCLASS_DASHBOARD");
+    expect(platform).not.toMatch(/method:\s*"(POST|PUT|PATCH|DELETE)"/);
+    await r.close();
+  });
+
+  it("Agent access: a new agent link replaces the secret key CI uses; the note says so before and after, and the Connect choice too", async () => {
+    // no link yet: the note shows once a link is made (the page's script removes .hidden)
+    const r = await render(sampleStats("7d", NOW), live);
+    const notes = () => [...r.doc.querySelectorAll(".alink-new")];
+    expect(notes()).toHaveLength(2);
+    expect(notes().every((n) => n.classList.contains("hidden"))).toBe(true);
+    expect(notes()[0]!.textContent).toBe("A new agent link also replaces the app's secret key (the link's last 32 characters). CI's source map uploads and deploy marks stop until CI has the new key.");
+    expect(r.text("#cchoices")).toContain("makes an agent link");
+    (r.doc.querySelector("#mcp [data-mklink]") as unknown as HTMLElement).click();
+    await new Promise((x) => setTimeout(x, 10));
+    expect(notes().every((n) => !n.classList.contains("hidden"))).toBe(true);
+    await r.close();
+    // a link already made: the note shows from the start, and the Connect choice says what it replaces
+    const p = await render(sampleStats("7d", NOW), { ...live, privateLink: true });
+    expect([...p.doc.querySelectorAll(".alink-new")].every((n) => !n.classList.contains("hidden"))).toBe(true);
+    expect(p.text("#cchoices")).toContain("Connect my agent to production replaces the agent link and the secret key CI uses");
+    await p.close();
+    // a member makes no link: no note
+    const m = await render(sampleStats("7d", NOW), { ...live, member: true });
+    expect(m.doc.querySelector(".alink-new")).toBeNull();
+    await m.close();
+  });
+
+  /** A locked app's page (lockedDashboardPage through dashboardPage), its UPSTOP_JS run against `answer`. */
+  async function locked(o: { member?: boolean }, answer?: () => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>) {
+    const html = dashboardPage("NONCE", { name: "Shop", token: "gc_TestToken0123456789abc", created: "2026-10-01T00:00:00.000Z", lastEvent: null }, { account, id, locked: true, member: o.member });
+    const { body, script } = page(html);
+    const win = new Window({ url: `https://genclass.dev/account/apps/${id}` });
+    win.document.body.innerHTML = body;
+    const calls: [string, string | undefined][] = [];
+    const fetch = (u: string, init?: { method?: string }) => {
+      calls.push([u, init?.method]);
+      return answer ? answer() : Promise.reject(new Error("no answer"));
+    };
+    if (script.includes(UPSTOP_JS)) new Function("document", "fetch", UPSTOP_JS)(win.document, fetch);
+    const doc = win.document;
+    const say = () => doc.getElementById("upstop-st");
+    const click = async () => {
+      (doc.querySelector("[data-upstop]") as unknown as HTMLElement).click();
+      await new Promise((x) => setTimeout(x, 10));
+      return { text: say()!.textContent, shown: !say()!.classList.contains("hidden"), disabled: (doc.querySelector("[data-upstop]") as unknown as { disabled: boolean }).disabled };
+    };
+    return { html, body, script, doc, calls, say, click, close: () => win.happyDOM.close() };
+  }
+  const answer = (status: number, j: unknown) => () => Promise.resolve({ ok: status < 300, status, json: () => (j === undefined ? Promise.reject(new Error("not JSON")) : Promise.resolve(j)) });
+
+  it("a locked app: its owner can stop the copies to their own Sentry (DELETE .../platform/upstream, every plan) and reads what happened", async () => {
+    const ok = await locked({}, answer(200, { ok: true, upstream: { set: false } }));
+    expect(ok.body).toContain(`data-upstop="${id}"`);
+    expect(ok.doc.querySelector("#upstop h2")!.textContent).toBe("Copies to your Sentry");
+    expect(ok.say()!.classList.contains("hidden")).toBe(true);
+    expect(await ok.click()).toEqual({ text: "Done: no copies go to your Sentry now.", shown: true, disabled: false });
+    expect(ok.calls).toEqual([[`/api/account/projects/${id}/platform/upstream`, "DELETE"]]);
+    ok.close();
+    // refused: the server's own words, one full stop
+    const no = await locked({}, answer(403, { ok: false, error: "only the app's owner can change this." }));
+    expect((await no.click()).text).toBe("Not stopped: only the app's owner can change this.");
+    no.close();
+    // an answer that is not JSON, and no answer at all
+    expect((await (await locked({}, answer(500, undefined))).click()).text).toBe("Not stopped: HTTP 500.");
+    expect((await (await locked({})).click()).text).toBe("Not stopped: no answer. Try again.");
+    // a 200 that does not say the copy is off is not "Done"
+    expect((await (await locked({}, answer(200, { ok: true }))).click()).text).toBe("Not stopped: HTTP 200.");
+  });
+
+  it("a locked app: a member of its team has no control to stop the copies, and the page carries no script for one", async () => {
+    const m = await locked({ member: true });
+    expect(m.doc.querySelector("[data-upstop]")).toBeNull();
+    expect(m.doc.getElementById("upstop")).toBeNull();
+    expect(m.script).not.toContain("data-upstop");
+    m.close();
+  });
+
+  it("Forwarding: Slack and webhooks also get alerts, as genclass.alert with x-genclass-event: alert, never with a key, an address, a stack or a message", () => {
+    const plan = PLANS.find((p) => p.entitlements.forwarding === true)!;
+    const d = { projectId: id, projectName: "Shop", plan, live: true, canSave: true, destinations: [], exportKeys: [], ranges: [], keep: 30 };
+    const { html } = appExtrasHtml("n", d);
+    const win = new Window();
+    win.document.body.innerHTML = html;
+    const text = (sel: string) => (win.document.querySelector(sel)?.textContent ?? "").replace(/\s+/g, " ").trim();
+    expect(text("#forwarding .aside")).toBe("New detections and alerts");
+    expect(text("#fw-alerts")).toBe(
+      "Slack and webhooks also get alerts: an error that is new, came back after it was resolved, or happens far more often than usual; a job that failed, missed its run or ran past its time, and its recovery; an uptime check that went down, and up again; a page or a request that got slower with a release. A webhook gets each as JSON of type genclass.alert with the header x-genclass-event: alert. An alert never carries a key, an e-mail address, a stack or an error's message.",
+    );
+    // the webhook form names every record type forward.ts sends, in the body and in the header
+    expect(html).toContain("Each record is JSON whose <code>type</code> is <code>genclass.detection</code>, <code>genclass.alert</code> or <code>genclass.test</code>, also in the header <code>x-genclass-event</code> (<code>detection</code>, <code>alert</code> or <code>test</code>).");
+    // a plan without forwarding: no word about alerts going anywhere
+    const none = appExtrasHtml("n", { ...d, plan: { ...plan, entitlements: { ...plan.entitlements, forwarding: false } } }).html;
+    expect(none).not.toContain("fw-alerts");
+    expect(none).not.toContain("genclass.alert");
+    win.happyDOM.close();
   });
 });

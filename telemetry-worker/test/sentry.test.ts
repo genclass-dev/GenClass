@@ -1,6 +1,7 @@
 // Errors from apps with no web page, through their Sentry SDK (src/sentry.ts; POST /api/<number>/envelope/): what an
 // SDK sends is accepted as it sends it, only errors and messages are read, only their type, message, place and frames
 // are kept, they are counted for the app whose project key the DSN names, and its dashboard lists them.
+import { platformRetention } from "../src/platform/lifecycle.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { Window } from "happy-dom";
@@ -793,8 +794,10 @@ describe("errors on the app's dashboard: stats, plans, retention, deletion (src/
     await retention(w.sql.api, new Date(NOW.getTime() + 89 * 86_400_000), longer);
     expect(w.errors()).toHaveLength(ERROR_KINDS);
     expect(keyed()).toBeGreaterThan(0);
-    // 90 days on every plan: a longer history is for the counters, never for text an app wrote
+    // 90 days on every plan: a longer history is for the counters, never for text an app wrote. Production's daily
+    // run sweeps the platform's issues (the same errors, grouped: src/platform/issues.ts) with it.
     await retention(w.sql.api, new Date(NOW.getTime() + 91 * 86_400_000), longer);
+    await platformRetention(w.sql.api, undefined, new Date(NOW.getTime() + 91 * 86_400_000));
     expect(w.errors()).toEqual([]);
     // the counters keyed by that text (the type, the type and place) go with it; how many errors there were stays
     expect(keyed()).toBe(0);

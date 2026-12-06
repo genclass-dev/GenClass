@@ -16,8 +16,11 @@
 //   owner sees the other account's address masked (m***@daybot.ca), never whole: an ID tells nobody whose it is.
 // - What moves: the project row's account, so its key, data, dashboards and settings come along and nothing changes
 //   on the site. What does not: its private dashboard link is turned off (whoever held it keeps no way in), its alert
-//   integrations are removed (they deliver to the old owner's Slack, webhook and the like) and a GitHub repository
-//   linked through the old owner's installation is unlinked. The new owner makes their own.
+//   integrations are removed (they deliver to the old owner's Slack, webhook and the like), the Sentry DSN the old
+//   owner saved for it is removed (src/platform/upstream.ts), and a GitHub repository linked through the old owner's
+//   installation is unlinked. The new owner makes their own.
+// - What is removed after the move goes in its own statements, apart from the move's and quietly: a database without
+//   a table (a migration not applied yet) or a failure there never undoes or fails the move.
 // - A project with its own subscription (bought per project) does not move: its billing is the old owner's.
 // - The accept checks again that the project is still the asking owner's, in the same statement that moves it.
 // - The old owner gets a short email when it moves. Without the EMAIL binding a request is refused (503): the email
@@ -33,6 +36,7 @@ import { esc } from "./escape.js";
 import { unlinkProject } from "./github/store.js";
 import { json } from "./http.js";
 import { forgetOwner } from "./paid.js";
+import { removeUpstream } from "./platform/upstream.js";
 import { coverage, planGatesOpen, stripeMode } from "./plans.js";
 
 export const MOVE_MS = 7 * 86_400_000;
@@ -257,6 +261,9 @@ async function answerMove(c: C, what: "accept" | "decline"): Promise<Response> {
     c.db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(p.id),
   ]).catch(() => undefined);
   await unlinkProject(c.db, p.id).catch(() => undefined);
+  // the old owner's sealed Sentry DSN (platform_settings, migration 0038) is not kept for the new owner; on its own,
+  // so that a database without the table still moves the project
+  await removeUpstream(c.db, p.token).catch(() => undefined);
   forgetOwner(p.token);
   const from = await account(c.db, row.from_account);
   if (from?.email && c.env.EMAIL) {

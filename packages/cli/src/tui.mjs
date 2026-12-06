@@ -47,10 +47,16 @@ export const visible = (s) => String(s).replace(COLOUR, "").length;
 
 /** The words that follow `genclass` (or npm) in a command: its commands and their subcommands. */
 const SUBCOMMANDS = new Set(
-  "setup wrapped status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest".split(" "),
+  [
+    "setup wrapped status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest",
+    // the platform's (platform.mjs, migrate.mjs)
+    "issues issue resolve ignore reopen traces trace speed logs monitors releases sourcemaps migrate sentry upload delete",
+  ]
+    .join(" ")
+    .split(" "),
 );
 /** The options of a command that take the word after them. */
-const VALUED = /^--?(cwd|app|range|out|from|to|format|agent|name|mode|token|url|model-url|sink|variant|ort|device)$/;
+const VALUED = /^--?(cwd|app|range|out|from|to|format|agent|name|mode|token|url|model-url|sink|variant|ort|device|level|release|every)$/;
 const plainWord = (w) => w.replace(COLOUR, "");
 /** A word that ends a sentence or a clause (a URL's own last character does not). */
 const closes = (p) => /[.,;:!?)]$/.test(p) && !/^https?:\/\//.test(p);

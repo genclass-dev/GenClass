@@ -13,7 +13,7 @@ import { CLIENT_JS, ORG_CSS, orgRail, pitchList, time } from "./account-pages.js
 import type { Env } from "./collector.js";
 import type { D1Like, Project, Range } from "./dashboard.js";
 import { integrationRows, integrationsKey, KIND_NAMES, KINDS, maskConfig, openConfig, DATADOG_SITES, POSTHOG_HOSTS, type Kind } from "./forward.js";
-import { DASH_CSS, embed, esc, orgName } from "./pages.js";
+import { DASH_CSS, embed, esc, orgName, UPSTOP_JS } from "./pages.js";
 import { studioPage } from "./studio.js";
 import { suggestionLimits } from "./suggest.js";
 import {
@@ -775,6 +775,9 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
   <p class="intro">Or delete ${name} and all its data.</p>
   <div class="acct-form"><button class="btn danger" type="button" id="delproj"><span>Delete ${name}</span></button></div>
   <p class="err" id="delerr" role="alert"></p>
+  <p class="intro">If you set ${name}'s Sentry envelopes to be copied to your own Sentry project, the copies go on whatever the plan. You can stop them here.</p>
+  <div class="acct-form"><button class="btn ghost" type="button" data-upstop="${esc(v.project.id)}">Stop the copies</button></div>
+  <p class="intro hidden" id="upstop-st" role="status"></p>
 </section>`
     : "";
   const body = `
@@ -907,7 +910,8 @@ ${elsewhere}
     railLabel: "Organization",
     css: DASH_CSS + ORG_CSS + BILLING_CSS + ".planpage .sb-ph{text-align:center}.planpage .sb-ph>div{margin:0 auto}.planpage #plan{background:none;border:0;box-shadow:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:0}.planpage #plan .intro{margin:20px auto 0;text-align:center}.planpage #plan .err:empty{display:none}.planpage .notice{max-width:440px;margin-left:auto;margin-right:auto}.planpage .acct-form{justify-content:center}.plan.big{width:100%;max-width:440px;padding:24px 24px 22px;gap:8px}.plan.big h3{font-size:24px;letter-spacing:-.01em}.plan.big .price{font-size:15px;font-weight:600;margin-top:2px}.plan.big ul{margin-top:6px;gap:6px}.plan.big li{font-size:13.5px}.plan.big .pmore{font-size:12.5px}.plan.big .pmore ul{margin-top:6px}.plan.big .act{padding-top:12px}.plan.big .act .btn{width:100%;justify-content:center;padding:11px 16px;font-size:14.5px}.free{margin-top:12px;font-size:11px;width:100%;max-width:440px;text-align:center}.linkish{background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--ink3);text-decoration:underline;cursor:pointer}.linkish:disabled{opacity:.6;cursor:default}.planpage .linkish{display:inline-block;padding:6px 12px;margin:-6px -12px}.trialnote{margin:10px 0 0;font-size:13px;color:var(--ink3);text-align:center;width:100%}dialog.why{margin:auto;max-height:calc(100vh - 32px);overflow:auto;max-width:460px;width:calc(100% - 32px);border:1px solid var(--rule);border-radius:14px;background:var(--paper);color:var(--ink);padding:24px 24px 20px}dialog.why::backdrop{background:rgba(0,0,0,.62)}dialog.why h2{font-size:21px;margin:0 0 4px}dialog.why fieldset{border:0;padding:0;margin:14px 0 6px}dialog.why label{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px;cursor:pointer}dialog.why textarea{margin-top:6px}.why-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.planpage #plan .cx .err:empty{display:none}.planpage .lk-else{max-width:520px;margin:32px auto 0}.planpage .lk-else .acct-form{justify-content:flex-start}.planpage .lk-else .mv-form input{flex:1 1 200px;max-width:300px;font-family:var(--mono)}.planpage .lk-else .err:empty{display:none}" + CANCEL_CSS,
     body,
-    script: CLIENT_JS + CANCEL_JS + script,
+    // a locked app's page: the owner can stop the copies to their own Sentry here too (pages.ts UPSTOP_JS)
+    script: CLIENT_JS + CANCEL_JS + script + (a.locked ? UPSTOP_JS : ""),
   });
 }
 
@@ -1263,10 +1267,12 @@ function destinationForm(kind: Kind, set: boolean, disabled: boolean): string {
       fields = f("fw-webhook-url", "URL", `<input id="fw-webhook-url" name="url" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/hooks/genclass"${dis}>`);
       break;
   }
-  // only the webhook needs a word: how to check its signature
+  // only the webhook needs a word: what each record's type is (forward.ts: detections, alerts and tests) and how to
+  // check its signature
   const help =
     kind === "webhook"
-      ? '<p class="intro">Signed: <code>x-genclass-signature</code> is <code>t=&lt;unix time&gt;,v1=&lt;hex&gt;</code>, the HMAC-SHA256 of <code>t</code>, a dot and the body, with the secret shown once after you save.</p>'
+      ? '<p class="intro">Each record is JSON whose <code>type</code> is <code>genclass.detection</code>, <code>genclass.alert</code> or <code>genclass.test</code>, also in the header <code>x-genclass-event</code> (<code>detection</code>, <code>alert</code> or <code>test</code>).</p>' +
+        '<p class="intro">Signed: <code>x-genclass-signature</code> is <code>t=&lt;unix time&gt;,v1=&lt;hex&gt;</code>, the HMAC-SHA256 of <code>t</code>, a dot and the body, with the secret shown once after you save.</p>'
       : "";
   return `<details class="more" id="fw-${kind}"><summary>${set ? "Change" : "Set up"} ${KIND_NAMES[kind]}</summary>
   ${help}
@@ -1294,11 +1300,13 @@ export function appExtrasHtml(nonce: string, d: AppExtras): { html: string; scri
         : `<a href="#fw-${k}" data-open="${k}">Set up</a>`;
       return `<tr><td>${KIND_NAMES[k]}${x ? `<div class="muted">${esc(x.summary)}</div>` : ""}</td><td data-l="Status">${status}</td><td data-l="Last sent">${x ? time(x.lastSent, "ago", "never") : ""}</td><td class="e" data-l="Last error">${x?.lastError ? esc(x.lastError) : ""}</td><td class="act">${acts}</td></tr>`;
     }).join("\n");
+    // what src/platform/alerts.ts sends to Slack and webhooks (forward.ts ALERT_KINDS), in its header's words
     forwarding = `${d.canSave ? "" : '<p class="caution"><b>Not available on this server yet.</b> No encryption key is set.</p>'}
   <div class="tablewrap"><table class="dt rows"><thead><tr><th>Destination</th><th>Status</th><th>Last sent</th><th>Last error</th><th></th></tr></thead><tbody>
 ${rows}
   </tbody></table></div>
   <p class="err" id="fwerr" role="alert"></p><p class="ok" id="fwok" role="status"></p>
+  <p class="intro" id="fw-alerts">Slack and webhooks also get alerts: an error that is new, came back after it was resolved, or happens far more often than usual; a job that failed, missed its run or ran past its time, and its recovery; an uptime check that went down, and up again; a page or a request that got slower with a release. A webhook gets each as JSON of type <code>genclass.alert</code> with the header <code>x-genclass-event: alert</code>. An alert never carries a key, an e-mail address, a stack or an error's message.</p>
   ${KINDS.map((k) => destinationForm(k, byKind.has(k), !d.canSave)).join("\n")}`;
   }
 
@@ -1331,7 +1339,7 @@ ${rows}
 
   const html = `<style nonce="${nonce}">${EXTRA_CSS}</style>
 <section class="blk paid" id="forwarding" data-v="forwarding">
-  <div class="blk-h"><h2>Forwarding</h2><span class="aside">${fw ? "New detections" : esc(plansWith("forwarding"))}</span></div>
+  <div class="blk-h"><h2>Forwarding</h2><span class="aside">${fw ? "New detections and alerts" : esc(plansWith("forwarding"))}</span></div>
   ${forwarding}
 </section>
 <section class="blk paid" id="export" data-v="export">

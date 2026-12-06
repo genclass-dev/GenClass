@@ -14,6 +14,9 @@
 // - Settings are stored only as AES-GCM ciphertext under the Worker secret INTEGRATIONS_KEY (32 bytes, base64), with
 //   the app id and kind as additional data so a row cannot be moved to another app. Without the key nothing can be
 //   saved or sent. The pages and the API show masked settings only.
+// - Alerts (src/platform/alerts.ts) use the same destinations, entitlement, hourly cap and outcome columns, through
+//   their own record (AlertRecord: the rule, a title, one or two plain sentences, the app and a link to the dashboard
+//   view) and only to Slack and webhooks (ALERT_KINDS). A detection record is built and sent exactly as before.
 
 import type { Env } from "./collector.js";
 import type { D1Like } from "./dashboard.js";
@@ -368,7 +371,11 @@ export async function buildRequest(kind: Kind, c: Record<string, unknown>, r: De
 
 /** Send one record. Resolves on a 2xx answer; otherwise throws an Error whose message is safe to show the owner. */
 export async function send(kind: Kind, c: Record<string, unknown>, r: DetectionRecord, now: Date, f: Fetch): Promise<void> {
-  const { url, init } = await buildRequest(kind, c, r, now);
+  await post(kind, await buildRequest(kind, c, r, now), f);
+}
+
+/** One request to a destination. Resolves on a 2xx answer; otherwise throws an Error whose message is safe to show the owner. */
+async function post(kind: Kind, { url, init }: { url: string; init: RequestInit }, f: Fetch): Promise<void> {
   let res: Response;
   try {
     res = await f(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -401,12 +408,17 @@ export async function integrationRows(db: D1Like, projectId: string): Promise<In
 
 /** Send to one stored destination and record the outcome on its row. Returns the error text, or null on success. */
 export async function deliver(env: Env, db: D1Like, projectId: string, row: Pick<IntegrationRow, "kind" | "config">, r: DetectionRecord, now: Date, f: Fetch): Promise<string | null> {
+  return deliverWith(env, db, projectId, row, now, (c) => send(row.kind, c, r, now, f));
+}
+
+/** Open a destination's settings, run `go` with them, and record the outcome on its row (last_sent or last_error). */
+async function deliverWith(env: Env, db: D1Like, projectId: string, row: Pick<IntegrationRow, "kind" | "config">, now: Date, go: (c: Record<string, unknown>) => Promise<void>): Promise<string | null> {
   let error: string | null = null;
   const c = await openConfig(env, projectId, row.kind, row.config);
   if (!c) error = "the saved settings cannot be read on this server; save them again";
   else {
     try {
-      await send(row.kind, c, r, now, f);
+      await go(c);
     } catch (e) {
       error = e instanceof Error ? e.message : "sending failed";
     }
@@ -420,6 +432,11 @@ export async function deliver(env: Env, db: D1Like, projectId: string, row: Pick
   }
   return error;
 }
+
+/** One record of an app's hourly cap: a row of forward_log for (app, signature, hour) while the hour has fewer than the cap. */
+const CLAIM =
+  "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
+  "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3) < ?4 ON CONFLICT DO NOTHING RETURNING signature";
 
 /**
  * Forward a batch's new detections for one app (already known to be on a plan with forwarding). Dedupe and the hourly
@@ -440,13 +457,10 @@ export async function forwardBatch(
   const unique = new Map<string, DetectionRecord>();
   for (const r of records) if (!unique.has(signature(r))) unique.set(signature(r), r);
   const hour = now.toISOString().slice(0, 13);
-  const claim =
-    "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
-    "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3) < ?4 ON CONFLICT DO NOTHING RETURNING signature";
   const picked: DetectionRecord[] = [];
   for (const [sig, r] of unique) {
     if (picked.length >= PER_BATCH) break;
-    const got = await db.prepare(claim).bind(app.id, sig, hour, HOURLY_CAP).first();
+    const got = await db.prepare(CLAIM).bind(app.id, sig, hour, HOURLY_CAP).first();
     if (got) picked.push(r);
   }
   for (const r of picked) await Promise.allSettled(rows.map((row) => deliver(env, db, app.id, row, r, now, f)));
@@ -458,14 +472,67 @@ export async function forwardBatch(
  * sends cannot be used to post to an address faster than forwarding itself would.
  */
 export async function claimTestSend(db: D1Like, projectId: string, now: Date): Promise<boolean> {
-  const got = await db
-    .prepare(
-      "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
-        "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3) < ?4 ON CONFLICT DO NOTHING RETURNING signature",
-    )
-    .bind(projectId, `test\t${b64url(crypto.getRandomValues(new Uint8Array(9)))}`, now.toISOString().slice(0, 13), HOURLY_CAP)
-    .first();
+  const got = await db.prepare(CLAIM).bind(projectId, `test\t${b64url(crypto.getRandomValues(new Uint8Array(9)))}`, now.toISOString().slice(0, 13), HOURLY_CAP).first();
   return !!got;
+}
+
+// --------------------------------------------------------------------------------------------- alerts
+
+/** The destinations an alert goes to (src/platform/alerts.ts): a chat message and a signed webhook. */
+export const ALERT_KINDS = ["slack", "webhook"] as const satisfies readonly Kind[];
+export type AlertKind = (typeof ALERT_KINDS)[number];
+export const isAlertKind = (v: unknown): v is AlertKind => typeof v === "string" && (ALERT_KINDS as readonly string[]).includes(v);
+
+/**
+ * One alert of the platform's alert engine as a destination receives it. Never a key, an e-mail address, a stack, an
+ * error's message or anything about a person using the app: the engine writes `title` and `detail` from what the
+ * app's dashboard shows (an error's type and place, a job's or check's name, counts, release names).
+ */
+export interface AlertRecord {
+  /** The rule's id: issue.new, issue.regressed, issue.spike, job.failed, job.missed, job.timed-out, job.recovered, uptime.down, uptime.up, perf.regression. */
+  rule: string;
+  title: string;
+  /** One or two plain sentences. */
+  detail: string;
+  app: string;
+  app_id: string;
+  /** The dashboard view it is about (https). */
+  link: string;
+  /** ISO time the collector saw it. */
+  time: string;
+}
+
+/**
+ * The request for one alert to one destination (exported for tests). Slack: one line of text with the link. Webhook:
+ * JSON `{ type: "genclass.alert", ...record }`, header `x-genclass-event: alert`, signed as detections are.
+ */
+export async function alertRequest(kind: AlertKind, c: Record<string, unknown>, r: AlertRecord, now: Date): Promise<{ url: string; init: RequestInit }> {
+  const json = { "content-type": "application/json", "user-agent": "genclass-forwarder/1 (+https://genclass.dev)" };
+  if (kind === "slack") {
+    return {
+      url: String(c.url),
+      init: { method: "POST", headers: json, body: JSON.stringify({ text: `*${slackEscape(r.title)}* in ${slackEscape(r.app)}. ${slackEscape(r.detail)} <${slackEscape(r.link)}|Open the dashboard>` }) },
+    };
+  }
+  const body = JSON.stringify({ type: "genclass.alert", ...r });
+  return {
+    url: String(c.url),
+    init: { method: "POST", headers: { ...json, "x-genclass-event": "alert", "x-genclass-signature": await webhookSignature(String(c.secret), body, Math.floor(now.getTime() / 1000)) }, body },
+  };
+}
+
+/**
+ * Claim one record of the app's hourly cap (HOURLY_CAP, shared with detections) for an alert; false when the hour's
+ * cap is used up. `signature` must be unique per alert: dedupe is the alert engine's own (platform_alerts).
+ */
+export async function claimAlertSend(db: D1Like, projectId: string, signature: string, now: Date): Promise<boolean> {
+  const got = await db.prepare(CLAIM).bind(projectId, `alert\t${signature}`.slice(0, 300), now.toISOString().slice(0, 13), HOURLY_CAP).first();
+  return !!got;
+}
+
+/** Send one alert to one stored destination and record the outcome on its row. Returns the error text, or null on success. */
+export async function deliverAlert(env: Env, db: D1Like, projectId: string, row: { kind: AlertKind; config: string }, r: AlertRecord, now: Date, f: Fetch): Promise<string | null> {
+  return deliverWith(env, db, projectId, row, now, async (c) => post(row.kind, await alertRequest(row.kind, c, r, now), f));
 }
 
 /** The record "Send test" sends. */

@@ -159,6 +159,9 @@ tr.rc-r:hover .rc-play-l{color:var(--ink)}
 .rc-idle[aria-pressed="true"] i::after{transform:translateX(12px)}
 .rc-skip{position:absolute;top:16px;left:50%;transform:translateX(-50%);padding:5px 10px;background:#14171D;border:1px solid #2C323D;font-size:12px;color:#AEB4C2;display:none}
 .rc-skip.on{display:block}
+.rc-miss{display:none;max-width:52ch;text-align:center;font-size:14px;color:#E9EBF1}
+.rc-player.miss .rc-miss{display:block}
+.rc-player.miss .rc-ctl{display:none}
 @media (max-width:640px){.rc-time{min-width:0}.rc-idle span{display:none}}
 `;
 
@@ -198,7 +201,7 @@ export function watchSections(): string {
 </section>
 <div class="rc-player" id="rc-player" role="dialog" aria-modal="true" aria-label="Recording">
   <div class="rc-top"><b id="rc-title">Recording</b><span id="rc-meta"></span><span class="sp"></span><button class="btn sm ghost hidden" type="button" id="rc-del">Delete</button><button class="rc-x" type="button" id="rc-close" aria-label="Close (Esc)">${icon("x", 14)}</button></div>
-  <div class="rc-stage" id="rc-stage"><div class="rc-skip" id="rc-skip">Skipping idle time</div></div>
+  <div class="rc-stage" id="rc-stage"><div class="rc-skip" id="rc-skip">Skipping idle time</div><p class="rc-miss" id="rc-miss" role="status"></p></div>
   <div class="rc-ctl">
     <button class="rc-pp" type="button" id="rc-play" aria-label="Pause">${play}</button>
     <span class="rc-time" id="rc-time">0:00 / 0:00</span>
@@ -1965,7 +1968,7 @@ function watchClient(): void {
   }
   function closePlayer(): void {
     opened++;
-    player.classList.remove("on");
+    player.classList.remove("on", "miss");
     stage.querySelectorAll(".lw-tile").forEach((n: any) => n.remove());
     pl = null;
   }
@@ -2063,11 +2066,37 @@ function watchClient(): void {
   }, 1500);
   void list;
   // what the heatmap's client (src/heat-ui.ts, the next script) uses of this one: the same reads, the same script-free screen
-  // another view asks for one visit at a moment (ms from its start): a problem on Overview, Health or the Heatmap
-  async function playAt(rec: string, at: number): Promise<void> {
-    const j = list && !list.sample && list.recordings ? list : await getJSON(API);
-    const r = j && (j.recordings || []).find((x: any) => x.rec === rec);
-    if (r) await openPlayer(r, null, Number(at) || 0);
+  // another view asks for one visit at a moment (ms from its start): a problem on Overview, Health, the Heatmap or an
+  // issue (src/platform/ui.ts, which passes the list it has just read as `given`, kept as the newest). The recording
+  // is looked up in the newest list this page has (the Recordings view's, or `given`); one missing from it (made after
+  // that list was read) is looked up in the list read again. Still missing, the player says so instead of doing
+  // nothing. true when it plays.
+  async function playAt(rec: string, at: number, given?: any): Promise<boolean> {
+    const has = (j: any): any => (j && !j.sample && Array.isArray(j.recordings) ? j.recordings.find((x: any) => x && x.rec === rec) : null);
+    if (given && !given.sample && Array.isArray(given.recordings)) list = given;
+    let r = has(list);
+    if (!r) {
+      const fresh = await getJSON(API);
+      if (fresh && !fresh.sample && Array.isArray(fresh.recordings)) list = fresh;
+      r = has(fresh);
+      if (!r) {
+        // a sample's answer ({ sample: true }, the sample dashboard) was read too: it holds no such recording
+        missing(fresh && (fresh.sample || Array.isArray(fresh.recordings)) ? "This recording is not in Live Watch's list." : "Could not read Live Watch's list of recordings. Try again.");
+        return false;
+      }
+    }
+    await openPlayer(r, null, Number(at) || 0);
+    return true;
+  }
+  /** The player, open with a note in place of a recording (playAt found none to play). */
+  function missing(text: string): void {
+    closePlayer();
+    openRec = null;
+    $("rc-del").classList.add("hidden");
+    $("rc-title").textContent = "Recording";
+    $("rc-meta").textContent = "";
+    $("rc-miss").textContent = text;
+    player.classList.add("on", "miss");
   }
   (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession, play: playAt };
   // a link to one recording: <the app's dashboard>?rec=<id>#recordings opens it from its start

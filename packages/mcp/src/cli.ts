@@ -52,7 +52,7 @@ const HELP = `genclass-mcp ${VERSION}: GenClass for coding agents
 
 Environment: GENCLASS_AGENT_PORT (default ${DEFAULT_PORT}), GENCLASS_STATE_DIR (default .genclass/agent; "none": memory only),
 GENCLASS_DASHBOARD (your dashboard's private link, for genclass_analytics source "production",
-genclass_sessions and genclass_heatmap),
+genclass_sessions, genclass_heatmap, genclass_issues, genclass_issue, genclass_trace and genclass_performance),
 GENCLASS_REPORT ("on", or a dashboard link: report findings, replay verdicts and written tests to that dashboard's
 Loop view; ids, kinds, pages, verdicts and times only, never page text; off unless set).
 `;

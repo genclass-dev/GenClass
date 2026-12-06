@@ -208,6 +208,99 @@ code. Every plan, Free included, has the numbers, the findings, the prompt and L
 
 A terminal never gets a recording itself, only the story and the numbers.
 
+## Errors, traces, logs and monitors
+
+What your app reports with a Sentry SDK (its DSN set to the app's GenClass DSN) or an OpenTelemetry exporter, as the
+dashboard shows it. With nothing reported yet, `issues`, `traces` and `logs` print the DSN and the exporter's
+settings to use.
+
+```bash
+npx genclass issues            # errors grouped into issues, the most affected first (--all, --resolved, --ignored)
+npx genclass issue 1           # one issue: its stack, what happened before it, its trace (a number, an id, or its start)
+npx genclass resolve 1         # mark it resolved (--release <name>: the release with the fix); ignore 1, reopen 1
+npx genclass traces            # requests and jobs, newest first (--slow: 1 s or longer, --errors)
+npx genclass trace <id>        # one trace as a waterfall, with its measured checks
+npx genclass speed             # Web Vitals per page, the slowest routes, what got slower with a release
+npx genclass logs [words]      # log lines, newest first; words search them (--level warn: warn and above)
+npx genclass monitors          # scheduled jobs and uptime checks
+npx genclass releases          # each release's sessions and crash-free rate
+npx genclass sourcemaps        # uploaded source maps (upload <dir>, delete <id>)
+```
+
+- A number is a row of the list `issues` shows: after `issues --resolved`, `--ignored` or `--all`, give `issue`,
+  `resolve`, `ignore` and `reopen` the same flag (`npx genclass reopen 1 --resolved`), and the screen says so. Without
+  a flag a number counts in the open list (`reopen`'s in `--all`, every status). `issue <n> --all` also shows every
+  frame and step.
+- `issue` hands the error to your coding agent with a prompt (Enter starts it, `c` copies, `p` prints; `--print`,
+  `--copy`, `--agent <name>`), only on a plan with fix prompts; on other plans it shows the issue and says which plan
+  has the prompt. The app's text in the prompt (messages, file names, source lines) is marked as data. GenClass
+  changes no code.
+- `logs`: a search or a level reads windows of the newest lines (up to 10,000 lines each, four windows at most). When
+  none of those match and older lines remain, it says so and points you to the browser, which searches the rest.
+  `--all` lists up to 500 lines.
+- `speed --range 24h|7d|30d|90d|1y` (7 days by default) and `--device phone|tablet|desktop`; `releases --range
+  24h|7d|30d|90d` (30 days by default). A release's crash-free rate is shown from 20 sessions on.
+- `monitors add https://shop.example.com/health --every 5` adds an uptime check (every 1 to 60 minutes, 5 by default)
+  of a page on a host your app has reported from; it is down after 3 failed requests in a row.
+  `monitors remove <name>` removes a job's monitor or an uptime check, with its runs. A scheduled job shows up once
+  your SDK sends its cron check-ins.
+- `sourcemaps upload dist --release <name>` sends every `.map` file under the folder (not CSS's), up to 32 MiB each.
+  The screen names each file, its size and its debug id, never what it holds.
+- Changing an issue's status, adding or removing a monitor, and uploading or deleting a source map are the app
+  owner's; on a team's app you can read. When genclass.dev refuses such a change (403, code `owner_only`), the
+  command says "Only the app's owner can change this.", and `--json` gives `"code": "owner_only"`.
+- `--json` gives each as data, `--app <name>` picks another app of your account. An app that was deleted, or is not
+  on this account, is said as such, with `npx genclass apps` to list yours.
+
+These commands need a sign-in approved after the approval page began to list errors, traces and monitors: an older
+one is asked to sign in once more.
+
+**From CI, with the app's secret key.** Set `GENCLASS_SECRET_KEY` to the app's secret key: the 32 letters and digits
+at the end of its private dashboard link (never its `gc_` project key, which is refused). Then the upload needs no
+sign-in:
+
+```bash
+GENCLASS_SECRET_KEY=... npx genclass sourcemaps upload dist --release "$RELEASE"
+```
+
+The key decides the app, so `--app` with it is refused (exit code 2; `--json` gives `"code": "key_decides_app"`):
+drop `--app`, or unset `GENCLASS_SECRET_KEY` to upload with your sign-in.
+
+The command has no deploy step of its own. To mark a deploy from CI, post to genclass.dev with the same key:
+
+```bash
+curl -sS -X POST "https://genclass.dev/api/platform/releases/deploy" \
+  -H "authorization: Bearer $GENCLASS_SECRET_KEY" \
+  -H "content-type: application/json" \
+  -d "{\"release\": \"$RELEASE\", \"environment\": \"production\"}"
+```
+
+### Moving from Sentry
+
+```bash
+npx genclass migrate sentry --dry-run
+```
+
+Run it in the app's folder. It finds the Sentry SDKs there (`@sentry/*` packages, `sentry-sdk`, the `Sentry.init`
+and `sentry_sdk.init` calls and where each reads its DSN, the `.env` files that set it; a key is never printed
+whole), then prints three steps:
+
+1. **Keep Sentry.** Save your Sentry DSN in the dashboard's Sentry view, under Copy to your Sentry (the browser only;
+   on a team's app, its owner). GenClass then sends Sentry one copy of each envelope it accepts, unchanged, in one
+   try with no retry: when Sentry does not answer or refuses it, that envelope is missing there. Sentry sees
+   GenClass's server address, not your users': an IP address or country it reads from the request is not theirs.
+2. **Point the SDK at GenClass.** The DSN line for each variable. At a terminal, once you say step 1 is done, it
+   offers to add those lines to the `.env` files that set the DSN, as a marked block at the end of each. It never
+   edits code: a DSN written in code (`dsn: "https://..."`, or Python's `sentry_sdk.init("https://...")`) is named,
+   with the value to put there. A variable is named only when the DSN is that variable's value, perhaps with an
+   empty fallback (`process.env.SENTRY_DSN || ""`); a DSN chosen by a condition (`NODE_ENV === "production" ? ... :
+   undefined`) or with a DSN as its fallback is shown as the code has it, its key masked, for you to change.
+3. **Deploy**, and set the same values where your host or CI sets them.
+
+`npx genclass remove`, run in the same folder, takes the block out again and gives each `.env` file back byte for
+byte; a block you edited stays, and is named. Where your host or CI sets the DSN, set it back to Sentry's there. `--json` prints the plan as
+data and writes nothing.
+
 ## Have it fixed
 
 ```bash
@@ -268,10 +361,14 @@ plan (`team invite` makes a single-use invite link).
 
 **What a terminal may do** is listed on the page where you approve its sign-in, and nothing else: read your apps'
 dashboards, analytics and stored events, read recorded visits as stories and the heatmap, ask the model, change where
-alerts go, funnels and the private link, show the plan and the team and make an invite link. It cannot change how you sign in, pay for anything, remove people,
-or delete an app or your account: those stay in the browser, and the command prints the address. A sign-in from
+alerts go, funnels and the private link, show the plan and the team and make an invite link, read your apps' errors,
+traces, page speed, logs, monitors and releases, resolve, ignore or reopen an error, add an uptime check, remove a
+monitor, and upload or delete source maps. It cannot change how you sign in, pay for anything, remove people,
+or delete an app or your account: those stay in the browser, and the command prints the address. Nor can it read
+or set the Sentry DSN that GenClass copies to: that is the browser's too. A sign-in from
 before 0.3.0 was approved for less, so the first command that needs more asks you to sign in once more; so does a
-sign-in from before the page listed recordings, the first time `recordings`, `live` or `heatmap` is run.
+sign-in from before the page listed recordings, the first time `recordings`, `live` or `heatmap` is run, and one
+from before it listed errors, traces and monitors, the first time one of those commands is run.
 
 ## Suggestions
 
@@ -336,6 +433,16 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 | `npx genclass recording [number, id or latest]` | one visit as a story: pages, clicks, what did not answer |
 | `npx genclass live` | who is on your site right now (Live Watch) |
 | `npx genclass heatmap [/page]` | where visitors click, every page's FCP and LCP, what to fix (`--device phone`, `--print`, `--copy`, `--agent <name>`) |
+| `npx genclass issues` | the errors your app reported, grouped, the most affected first (`--all`, `--resolved`, `--ignored`) |
+| `npx genclass issue [number or id]` | one error: its stack, what happened before it, its trace; the fix prompt on a plan with prompts (`--print`, `--copy`, `--agent <name>`; a number from `issues --resolved`, `--ignored` or `--all` takes the same flag) |
+| `npx genclass resolve <id>`, `ignore <id>`, `reopen <id>` | an issue's status (`resolve --release <name>`: the release with the fix; a number from `issues --resolved`, `--ignored` or `--all` takes the same flag) |
+| `npx genclass traces`, `trace <id>` | requests and jobs, step by step (`--slow`, `--errors`); one as a waterfall |
+| `npx genclass speed` | Web Vitals per page, the slowest routes, what got slower with a release (`--range`, `--device phone`) |
+| `npx genclass logs [words]` | log lines, newest first (`--level warn`) |
+| `npx genclass monitors` | scheduled jobs and uptime checks (`monitors add <address> --every 5`, `monitors remove <name>`) |
+| `npx genclass releases` | each release's sessions and crash-free rate (`--range`) |
+| `npx genclass sourcemaps` | uploaded source maps (`sourcemaps upload <dir> --release <name>`, `sourcemaps delete <id>`) |
+| `npx genclass migrate sentry` | keep Sentry and see its errors here too (`--dry-run`) |
 | `npx genclass health` | how GenClass itself runs on your pages |
 | `npx genclass report` | the period as Markdown (`--out <file>`) |
 | `npx genclass export` | every stored event as a file (`--from`, `--to`, `--format csv`, `--out`) |
@@ -350,7 +457,7 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 | `npx genclass apps`, `plan`, `team` | your apps, your plan, the people on it |
 | `npx genclass profile`, `upgrade` | your account and each app's plan; start a paid plan |
 | `npx genclass login`, `logout`, `whoami` | your account |
-| `npx genclass remove` | take GenClass out of the app again |
+| `npx genclass remove` | take GenClass out of the app again, with the `.env` lines `migrate sentry` wrote |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
 Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
@@ -368,6 +475,10 @@ npx genclass problems --json   # the same by kind and page; also analytics, even
 npx genclass fix --print       # the prompt to fix what was found (fix stale --print: one kind)
 npx genclass recordings --json # the recorded visits; recording <id> --json: one visit, what the visitor did
 npx genclass heatmap --json    # clicks per element, FCP and LCP per page, findings (heatmap --print: the fix prompt)
+npx genclass issues --json     # the errors, grouped; issue <id> --json: one with its stack and trace
+npx genclass issue 1 --print   # the prompt to fix it, on a plan with fix prompts
+npx genclass logs --json       # log lines; traces, speed, monitors, releases and sourcemaps take --json too
+npx genclass migrate sentry --json   # what of Sentry is in the folder, and the plan; writes nothing
 npx genclass site shop.example.com --json   # the site check (the site shown to be yours first)
 npx genclass report            # the period as Markdown
 ```
