@@ -13,7 +13,8 @@ every event and field it sends, where they are stored and for how long, and ever
 
 Since **`0.1.0-beta.3`**, `GenClass.init()` in a browser sends **anonymous diagnostics** about GenClass's own
 decisions to the GenClass maintainers (GenClass, Inc.). We use them to measure and improve the GenClass
-model (accuracy, false interventions, latency, which situations it sees in real apps).
+model (accuracy, false interventions, latency, which situations it sees in real apps), and to show combined totals
+on genclass.dev's home page (see **Use** below).
 
 **Turn it off:** `GenClass.init({ telemetry: false })` (or `npx @genclass/runtime init --no-telemetry`), `?genclass=no-telemetry` in the URL, or
 `localStorage.setItem("genclass.telemetry", "off")`. Browsers that send Global Privacy Control are never collected.
@@ -600,10 +601,13 @@ section 4.5.
   batch and the visitor's coarse **country** (two letters, from Cloudflare). It does not store IP addresses, user
   agents, cookies or any request header, and it drops unknown fields.
 - **Use:** model evaluation and training by the GenClass maintainers (never `interactions` events: those are only for
-  the app's dashboard and export), and, for batches that carry a token, that app's dashboard. For an app in a genclass.dev account (any plan, Free included), also what that account's owner
-  turns on: an export of the app's stored batches, and forwarding of each likely detection (problem type, confidence,
-  trigger, page route, versions, time; never page text) to the services the owner chose. Not sold, not used for
-  advertising.
+  the app's dashboard and export), and, for batches that carry a token, that app's dashboard. For an app in a
+  genclass.dev account (any plan, Free included), also what that account's owner turns on: an export of the app's stored
+  batches, and forwarding of each likely detection (problem type, confidence, trigger, page route, versions, time; never
+  page text) to the services the owner chose. Combined totals across the apps in genclass.dev accounts are shown on
+  genclass.dev's home page and updated once a day: how many problems GenClass found, how many of its actions ran and
+  were not undone, and the share of problems that were repeated requests. They are counts only, from public hosts, with
+  test and preview hosts left out; no app, site, page or visitor is named. Not sold, not used for advertising.
 - **Retention:** 90 days. An R2 lifecycle rule (`expire-90d`, prefix `events/`) deletes every stored batch 90 days after it
   was written. For an app on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise), a copy of
   each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and
