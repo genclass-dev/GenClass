@@ -48,6 +48,7 @@ import { json, mediaType, readCapped } from "../http.js";
 import { linkUnlocked, lockedJson as linkLocked } from "../link-lock.js";
 import { countryOf, hasDashboard, hasProblems, problemsLock, projectAccess, type Access } from "../plans.js";
 import { SAMPLE_SECRET } from "../sample.js";
+import { forgetMonitorAlerts } from "./alerts.js";
 import { backfillFromErrors, countsFor, getIssue, ISSUE_STATUSES, LIST_MAX as ISSUES_LIST_MAX, listIssues, setIssueStatus, type IssueStatus, type IssueSummary } from "./issues.js";
 import { LOG_LIST_MAX, logCounts, queryLogs } from "./logs.js";
 import { listMetrics, queryMetric } from "./metrics.js";
@@ -105,7 +106,10 @@ const once = <T>(f: () => Promise<T>): (() => Promise<T>) => {
   return () => (p ??= f());
 };
 
-const notFound = (): Response => fail(404, "not found");
+/** A resource, or a thing of the app's, that does not exist. `code` tells it apart from an app the request cannot read. */
+const notFound = (): Response => json(404, { ok: false, code: "not_found", error: "not found" });
+/** An app id the request cannot read: missing, deleted or another account's, which are never told apart. */
+const appNotFound = (): Response => json(404, { ok: false, code: "app_not_found", error: "This account and its teams have no app with that id." });
 const method = (): Response => fail(405, "method not allowed");
 const unavailable = (): Response => fail(503, "storage unavailable");
 
@@ -284,13 +288,16 @@ async function traceOne(w: Way, id: string): Promise<Response> {
 
 async function speed(w: Way): Promise<Response> {
   const q = w.url.searchParams;
-  const device = oneOf(q.get("device"), ["mobile", "tablet", "desktop", ""] as const, "");
-  if (device === null) return fail(400, "device must be mobile, tablet or desktop");
+  // no ?device (or an empty one) is every device together: pageSpeed reads "" as only the samples whose device was
+  // not known, which would hide every measurement the browser's monitor tagged with one
+  const asked = q.get("device") || null;
+  const device = asked === null ? null : oneOf(asked, ["mobile", "tablet", "desktop"] as const, "mobile");
+  if (asked !== null && device === null) return fail(400, "device must be mobile, tablet or desktop");
   const days = intParam(q.get("days"), 1, DAYS_MAX) ?? 7;
   const route = q.get("route");
   return read(
     w,
-    () => pageSpeed(w.db, w.p.token, { days, device, now: w.now, ...(route ? { route } : {}) }),
+    () => pageSpeed(w.db, w.p.token, { days, now: w.now, ...(device ? { device } : {}), ...(route ? { route } : {}) }),
     (speed) => json(200, { speed }),
   );
 }
@@ -374,7 +381,13 @@ async function uptimeSave(w: Way): Promise<Response> {
 
 async function monitorDelete(w: Way, slug: string): Promise<Response> {
   if (!SLUG_RE.test(slug)) return notFound();
-  return change(w, async () => ((await deleteMonitor(w.db, w.p.token, slug)) ? json(200, { ok: true }) : notFound()));
+  return change(w, async () => {
+    if (!(await deleteMonitor(w.db, w.p.token, slug))) return notFound();
+    // its alert rows go with it, apart from the monitor's batch: a database without platform_alerts (migration 0038)
+    // still deletes the monitor
+    await forgetMonitorAlerts(w.db, w.p.token, slug).catch(() => undefined);
+    return json(200, { ok: true });
+  });
 }
 
 async function releasesList(w: Way): Promise<Response> {
@@ -753,13 +766,15 @@ function writerDeny(c: C, a: Auth, p: Project): Response | null {
 
 /**
  * /api/cli/platform/<sub>?app=<id> for a terminal (src/cli.ts checks the session and its approval date first): the
- * account's app or its team's, the browser's own resources and rules; never the app's Sentry DSN.
+ * account's app or its team's, the browser's own resources and rules; never the app's Sentry DSN. An app id the
+ * session cannot read (missing, deleted, another account's: never told apart) is 404 with `code: "app_not_found"`; a
+ * resource or a thing of the app's that does not exist is 404 with `code: "not_found"`.
  */
 export async function cliPlatform(c: C, a: Auth, sub: string): Promise<Response> {
   try {
     const id = c.url.searchParams.get("app") ?? c.url.searchParams.get("id") ?? "";
     const p = await readableProject(c, a.account.id, id);
-    if (!p || !p.id) return notFound();
+    if (!p || !p.id) return appNotFound();
     const pid = p.id;
     return await resource(way(c, p, "cli", writerDeny(c, a, p), (r) => `/api/cli/platform/${r}?app=${encodeURIComponent(pid)}`), sub);
   } catch {

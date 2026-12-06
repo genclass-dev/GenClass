@@ -195,6 +195,19 @@ describe("genclass: the home (src/home.mjs)", () => {
     for (const cmd of ["connect", "init", "audit"]) expect(read(`${cmd} --name shop now`)).toEqual({ command: [cmd, "--name", "shop", "now"] });
   });
 
+  it("a row keeps its number: commands added later come after every older row (people type these numbers)", () => {
+    // the full list as it stood before the platform's commands, in order: each keeps its number
+    const before = ["dashboard", "problems", "analytics", "events", "fix", "ask", "connections", "suggest", "profile", "recordings", "heatmap", "live", "health", "report", "export", "agent", "funnels", "scan <url>", "site <url>", "apps", "plan", "upgrade", "team", "status", "setup", "login", "remove"];
+    expect(COMMANDS.slice(0, before.length).map(([n]) => n)).toEqual(before);
+    before.forEach((name, i) => expect(read(String(i + 1)), `${i + 1}`).toEqual({ command: [name.split(" ")[0]] }));
+    // the platform's come after them, each with a number of its own
+    const platform = ["issues", "traces", "speed", "logs", "monitors", "releases", "sourcemaps", "migrate"];
+    expect(COMMANDS.slice(before.length).map(([n]) => n)).toEqual(platform);
+    expect(read(String(before.length + 1))).toEqual({ command: ["issues"] });
+    expect(read(String(COMMANDS.length))).toEqual({ command: ["migrate"] });
+    expect(read(String(COMMANDS.length + 1))).toEqual({ unknown: String(COMMANDS.length + 1), number: true });
+  });
+
   it("every command the home lists is one the command line runs, and the list fits 58 columns", async () => {
     for (const [name] of COMMANDS) expect(ALL).toContain(name.split(" ")[0]);
     // and nothing the command line has for an app is missing from the home's full list

@@ -9,7 +9,9 @@
 // - issue.spike: an open issue's events in the current UTC hour and the hour before (issue_counts keeps hourly counts,
 //   so "the last hour" is one to two hours of them) are at least SPIKE_MIN (10) and at least SPIKE_FACTOR (4) times
 //   (2 x usual + 1), where usual is its mean hourly count over the SPIKE_BASE_HOURS (22) hours before those two: the
-//   shape of src/report.ts's spike rule. Not checked for an issue this request created or set open again.
+//   shape of src/report.ts's spike rule. Not checked for an issue this request created or set open again, and a
+//   spike needs history: only an issue first seen before those two hours and not set open again in them (else its
+//   first events, which issue.new or issue.regressed told, would read as a jump "against about 0").
 //   The issue rules apply to issues of level fatal or error (ALERT_LEVELS); warnings and messages stay on the
 //   dashboard. An ignored or a resolved issue never spikes.
 // - job.failed, job.missed, job.timed-out, job.recovered: a scheduled job's run reported an error, an expected run got
@@ -21,11 +23,14 @@
 //   release with at least REGRESSION_MIN_SAMPLES (50) samples in REGRESSION_DAYS (30) (perf.ts regressions).
 //
 // Quiet periods (platform_alerts, migration 0038), claimed in one statement per alert, so two requests at once send
-// one alert: an issue rule at most once per (app, rule, issue) per QUIET_MS (an hour); a job once per change of the
-// state it was last alerted in (failed and timed-out are both "failing", missed its own), since monitors.ts reports
-// those once per run; an uptime check's down every time monitors.ts reports it, which is once per change of the
-// check's own state; a recovery always closes the open alert, whatever it can send; perf.regression once per (app,
-// release).
+// one alert: an issue rule at most once per (app, rule, issue) per QUIET_MS (an hour); a job's problem once per change
+// of the job's own state, as monitors.ts read it in the statement that changed it (MonitorChange.was; failed and
+// timed-out are both "failing", missed its own): monitors.ts reports those once per run, so a run in the state the
+// job already was in tells nothing, and one that changes it is always told, whatever platform_alerts holds (a
+// recovery whose call was lost leaves its row "failing" and must not silence the next failure); a change without
+// `was` is told once per change of the state last told. An uptime check's down every time monitors.ts reports it,
+// which is once per change of the check's own state; a recovery always closes the open alert, whatever it can send;
+// perf.regression once per (app, release).
 //
 // Delivery.
 // - Forwarding: Slack and webhooks only (forward.ts ALERT_KINDS), for an app whose owner's plan has `forwarding`
@@ -43,8 +48,10 @@
 //   stack frame's ("function (file)", the file a path or a source file's name; anything else may be made from the
 //   message and is left out), the release and environment names and counts; a job's or an uptime check's name and
 //   monitors.ts's sentence (an uptime check's address without its query); a regression's measurement, route, the two
-//   releases, the two p75s and the samples. The link opens the app's dashboard at ALERT_VIEWS's view. Never a key, an
-//   e-mail address, a stack, an error's message or anything about a person using the app.
+//   releases, the two p75s and the samples. The link opens the app's dashboard at ALERT_VIEWS's view (the rail's
+//   #pf-issues, #monitors and #perf), at the issue or the monitor itself where the view has an address for one
+//   (src/platform/ui.ts: #pf-issues/<id>, #monitors/<slug>). Never a key, an e-mail address, a stack, an error's
+//   message or anything about a person using the app.
 //
 // Invariants:
 // - Nothing for an app without an account: there is nobody to tell, and no row is written for it.
@@ -102,9 +109,14 @@ export const PERF_APPS = 100;
 export const PERF_RELEASES_MAX = 2;
 /** Items one alert email lists. */
 export const MAIL_ITEMS_MAX = 20;
-/** The dashboard view an alert's link opens (`/account/apps/<id>#<view>`). */
-export const ALERT_VIEWS = { issue: "issues", job: "monitors", uptime: "monitors", perf: "speed" } as const;
+/**
+ * The dashboard view an alert's link opens (`/account/apps/<id>#<view>`): the ids of the dashboard rail's views
+ * (src/pages.ts). An issue's and a monitor's link go on to the thing itself (`#<view>/<subject>`, VIEWS_WITH_ITEMS).
+ */
+export const ALERT_VIEWS = { issue: "pf-issues", job: "monitors", uptime: "monitors", perf: "perf" } as const;
 export type AlertView = (typeof ALERT_VIEWS)[keyof typeof ALERT_VIEWS];
+/** The views that open one issue or monitor from an address under them (src/platform/ui.ts's router). */
+const VIEWS_WITH_ITEMS: ReadonlySet<AlertView> = new Set<AlertView>([ALERT_VIEWS.issue, ALERT_VIEWS.job, ALERT_VIEWS.uptime]);
 
 /** Issues one call reads hourly counts for (each a bound value). */
 const SPIKE_IDS_MAX = 90;
@@ -130,6 +142,11 @@ export interface Alert {
   /** One or two plain sentences. */
   detail: string;
   view: AlertView;
+  /**
+   * A job's failed, timed-out or missed run: the job's state before it (monitors.ts MonitorChange.was). When given,
+   * the run changed the job's state and the alert is told whatever platform_alerts holds.
+   */
+  was?: string;
 }
 
 /** What one call did: alerts claimed past their quiet periods, records a destination took, emails sent. */
@@ -198,10 +215,20 @@ export function issueAlert(
 const MONITOR_RULE: Record<MonitorChange["change"], AlertRule> = { failed: "job.failed", missed: "job.missed", "timed-out": "job.timed-out", recovered: "job.recovered", down: "uptime.down", up: "uptime.up" };
 const MONITOR_TITLE: Record<MonitorChange["change"], string> = { failed: "Job failed", missed: "Job missed its run", "timed-out": "Job timed out", recovered: "Job recovered", down: "Uptime check down", up: "Uptime check up again" };
 
-/** The alert for one MonitorChange, or null for a change it does not know. Pure. */
+/** The job state a job's problem sets (monitors.ts): failed and timed-out runs make it failing, a missed run missed. */
+const JOB_STATE: Partial<Record<MonitorChange["change"], string>> = { failed: "failing", "timed-out": "failing", missed: "missed" };
+
+/**
+ * The alert for one MonitorChange, or null for a change it does not know and for a job's problem that left the job in
+ * the state it already was in (its `was`): one more failed run of a failing job, one more missed run of a missed one.
+ * Pure.
+ */
 export function monitorAlert(c: MonitorChange): Alert | null {
   const rule = Object.hasOwn(MONITOR_RULE, c?.change) ? MONITOR_RULE[c.change] : undefined;
   if (!rule || typeof c.token !== "string" || typeof c.slug !== "string" || !c.slug) return null;
+  const sets = c.kind === "uptime" ? undefined : JOB_STATE[c.change];
+  const was = typeof c.was === "string" && c.was ? c.was : undefined;
+  if (sets && was === sets) return null;
   return {
     rule,
     token: c.token,
@@ -209,6 +236,7 @@ export function monitorAlert(c: MonitorChange): Alert | null {
     title: clip(`${MONITOR_TITLE[c.change]}: ${c.slug}`, TITLE_MAX),
     detail: clip(typeof c.detail === "string" ? c.detail : "", DETAIL_MAX),
     view: c.kind === "uptime" ? ALERT_VIEWS.uptime : ALERT_VIEWS.job,
+    ...(sets && was ? { was } : {}),
   };
 }
 
@@ -261,20 +289,23 @@ export function perfAlerts(token: string, regs: PerfRegression[]): Alert[] {
 }
 
 /**
- * The hourly counts issue.spike reads, per open issue of `ids`: events in the current and the previous UTC hour, and
- * in the SPIKE_BASE_HOURS before them. One statement.
+ * The hourly counts issue.spike reads, per open issue of `ids` that has history: events in the current and the
+ * previous UTC hour, and in the SPIKE_BASE_HOURS before them, of an issue first seen before those two hours and not
+ * set open again in them. One statement.
  */
 async function spikeCounts(db: D1Like, token: string, ids: string[], now: Date): Promise<Map<string, { recent: number; base: number }>> {
   const out = new Map<string, { recent: number; base: number }>();
   if (!ids.length) return out;
   const t = now.getTime();
+  const recentFrom = hourKey(t - HOUR_MS);
   const { results } = await db
     .prepare(
       "SELECT c.id AS id, SUM(CASE WHEN c.bucket >= ?2 THEN c.events ELSE 0 END) AS recent, SUM(CASE WHEN c.bucket < ?2 THEN c.events ELSE 0 END) AS base " +
         "FROM issue_counts c JOIN issues i ON i.token = c.token AND i.id = c.id " +
-        `WHERE c.token = ?1 AND i.status = 'open' AND length(c.bucket) = 13 AND c.bucket >= ?3 AND c.bucket <= ?4 AND c.id IN (${marks(5, ids.length)}) GROUP BY c.id`,
+        "WHERE c.token = ?1 AND i.status = 'open' AND i.first_seen < ?5 AND (i.regressed_at IS NULL OR i.regressed_at < ?5) " +
+        `AND length(c.bucket) = 13 AND c.bucket >= ?3 AND c.bucket <= ?4 AND c.id IN (${marks(6, ids.length)}) GROUP BY c.id`,
     )
-    .bind(token, hourKey(t - HOUR_MS), hourKey(t - (SPIKE_BASE_HOURS + 1) * HOUR_MS), hourKey(t), ...ids)
+    .bind(token, recentFrom, hourKey(t - (SPIKE_BASE_HOURS + 1) * HOUR_MS), hourKey(t), `${recentFrom}:00:00.000Z`, ...ids)
     .all<{ id: string; recent: number; base: number }>();
   for (const r of results ?? []) out.set(String(r.id), { recent: Number(r.recent) || 0, base: Number(r.base) || 0 });
   return out;
@@ -327,18 +358,20 @@ async function spikesOf(db: D1Like, token: string, watch: Watched[], now: Date):
 
 /**
  * How an alert's quiet period is kept: its row's rule, the claim and the state it records. A job's failed, missed and
- * timed-out changes come once per run, so they are told once per change of the state last told ("state"). An uptime
- * check's down comes once per change of the check's own state (monitors.ts, one statement that reads `was`), so it
- * is always told ("set"): a row left at down (its up lost, or the check removed while down and added again) never
- * silences the next one.
+ * timed-out changes come once per run with the job's state before it (`was`, monitors.ts, the statement that changed
+ * it): monitorAlert already dropped a run that left the state as it was, so one with `was` changed it and is always
+ * told ("set"); a row left at failing (its recovery lost) never silences the next failure. One without `was` is told
+ * once per change of the state last told ("state"). An uptime check's down comes once per change of the check's own
+ * state, so it is always told ("set"): a row left at down (its up lost, or the check removed while down and added
+ * again) never silences the next one.
  */
 function quietOf(a: Alert): { rule: string; how: "hour" | "state" | "set" | "close" | "once"; state: string } {
   switch (a.rule) {
     case "job.failed":
     case "job.timed-out":
-      return { rule: "job", how: "state", state: "failing" };
+      return { rule: "job", how: a.was ? "set" : "state", state: "failing" };
     case "job.missed":
-      return { rule: "job", how: "state", state: "missed" };
+      return { rule: "job", how: a.was ? "set" : "state", state: "missed" };
     case "job.recovered":
       return { rule: "job", how: "close", state: "ok" };
     case "uptime.down":
@@ -493,7 +526,7 @@ async function forApp(run: Run, token: string, changes: PlatformChange[] | null,
     const c: Claimed = { alert, app, via: recovery ? (Number(row.via) || 0) | (told.get(key) ?? 0) : 0, recovery };
     run.out.alerts++;
     run.claimed.push(c);
-    const record: AlertRecord = { rule: alert.rule, title: alert.title, detail: alert.detail, app: app.name, app_id: app.id, link: linkOf(run.origin, app.id, alert.view), time: run.at };
+    const record: AlertRecord = { rule: alert.rule, title: alert.title, detail: alert.detail, app: app.name, app_id: app.id, link: alertLink(run.origin, app.id, alert), time: run.at };
     // forwarding: a problem to every Slack and webhook destination; a recovery only where its alert went. The record
     // of the hourly cap is claimed here; the requests start now and are awaited after the emails (Run.sending)
     if (rows.length && (!recovery || c.via & VIA_FORWARD)) {
@@ -516,8 +549,14 @@ async function forApp(run: Run, token: string, changes: PlatformChange[] | null,
   }
 }
 
-/** The link to the app's dashboard at an alert's view. */
-const linkOf = (origin: string, appId: string, view: AlertView): string => `${origin}/account/apps/${encodeURIComponent(appId)}#${view}`;
+/**
+ * The link to the app's dashboard at an alert's view, and at its issue or monitor where that view opens one:
+ * `#pf-issues/<id>`, `#monitors/<slug>`, `#perf`. Pure.
+ */
+export function alertLink(origin: string, appId: string, a: Pick<Alert, "view" | "subject">): string {
+  const item = VIEWS_WITH_ITEMS.has(a.view) && typeof a.subject === "string" && a.subject ? `/${encodeURIComponent(a.subject)}` : "";
+  return `${origin}/account/apps/${encodeURIComponent(appId)}#${a.view}${item}`;
+}
 
 /**
  * Each account's alert email of this call: at most MAIL_ITEMS_MAX items, the first of each (app, rule) before the
@@ -685,4 +724,9 @@ export async function alertRetention(db: D1Like, now: Date): Promise<void> {
 /** Delete an app's alert rows (its project key), with the app. One statement. */
 export async function forgetAlerts(db: D1Like, token: string): Promise<void> {
   await db.prepare("DELETE FROM platform_alerts WHERE token = ?1").bind(token).run();
+}
+
+/** Delete the alert rows of one job or uptime check of an app (its name), with the monitor. One statement. */
+export async function forgetMonitorAlerts(db: D1Like, token: string, slug: string): Promise<void> {
+  await db.prepare("DELETE FROM platform_alerts WHERE token = ?1 AND rule IN ('job', 'uptime') AND subject = ?2").bind(token, slug).run();
 }

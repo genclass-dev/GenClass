@@ -59,7 +59,7 @@ every hook and patch. At exit the SDK flushes, waiting 2 s at most.
 | option | environment | default | what it does |
 |---|---|---|---|
 | `key` | `GENCLASS_KEY` | none | the project key; without a valid one the SDK is inert |
-| `endpoint` | `GENCLASS_ENDPOINT` | `https://genclass.dev` | the collector; records go to `<endpoint>/v1/ingest` |
+| `endpoint` | `GENCLASS_ENDPOINT` | `https://genclass.dev/api` | the collector; records go to `<endpoint>/v1/ingest` |
 | `service` | `GENCLASS_SERVICE` | none | the service's name (`api`, `worker`) |
 | `release` | `GENCLASS_RELEASE` | none | the release (`shop@1.4.2`, a commit), for release health |
 | `environment` | `GENCLASS_ENVIRONMENT` | none | `production`, `staging`... |
@@ -188,9 +188,9 @@ what it means. `checks=False` turns them off.
 
 GenClass also takes what other tools send, with no GenClass package in the app:
 
-- OpenTelemetry: point an OTLP/HTTP exporter at `<endpoint>/v1/traces`, `/v1/logs` and `/v1/metrics` with
-  `Authorization: Bearer gc_...` (`OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev` and
-  `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20gc_...`).
+- OpenTelemetry: set `OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev/api/v1/otlp` and
+  `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20gc_...`; an OTLP/HTTP exporter adds `/v1/traces`, `/v1/logs`
+  and `/v1/metrics` to that address.
 - Sentry: set the Sentry SDK's DSN to `https://gc_...@genclass.dev/1`. Errors, transactions and spans, sessions,
   check-ins, logs and metrics are read.
 

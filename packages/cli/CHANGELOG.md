@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+- **Errors, traces, logs and monitors in the terminal.** What an app reports with a Sentry SDK (its DSN set to the
+  app's GenClass DSN) or an OpenTelemetry exporter, as the dashboard shows it:
+  - `genclass issues` lists the errors grouped into issues, the most affected first (`--all`, `--resolved`,
+    `--ignored`). `genclass issue 1` (a number from that list, an id, or its start) shows one: its stack with the
+    library frames folded, the source lines once source maps are uploaded, what happened before it and its trace.
+    On a plan with fix prompts it hands the error to your coding agent with a prompt (Enter, `c` copies, `p` prints;
+    `--print`, `--copy`, `--agent <name>`); on other plans it shows the issue and names the plan that has the prompt.
+    GenClass changes no code.
+  - `genclass resolve <id>` (`--release <name>`: the release with the fix), `ignore <id>` and `reopen <id>` set an
+    issue's status.
+  - `genclass traces` (`--slow`: 1 s or longer, `--errors`) and `genclass trace <id>`, a trace as a waterfall with its
+    measured checks.
+  - `genclass speed`: Web Vitals per page with their causes, the slowest routes, what got slower with a release
+    (`--range 24h|7d|30d|90d|1y`, `--device phone|tablet|desktop`).
+  - `genclass logs [words]`: log lines, newest first; words search them, `--level warn` keeps warn and above. A
+    search or a level reads windows of the newest lines (up to 10,000 lines each, four at most); when none match and
+    older lines remain, it says so and points to the browser.
+  - `genclass monitors`: scheduled jobs and uptime checks; `monitors add <https address> --every 5` (1 to 60
+    minutes) checks a page on a host the app reported from, `monitors remove <name>` removes one.
+  - `genclass releases`: each release's sessions, crash-free rate (from 20 sessions on) and share of the last day.
+  - `genclass sourcemaps`: the uploaded maps; `sourcemaps upload <dir> --release <name>` sends each `.map` file
+    (never printed), `sourcemaps delete <id>` deletes one. From CI, `GENCLASS_SECRET_KEY` (the app's secret key,
+    never its `gc_` project key) replaces the sign-in for the upload. The command has no deploy step: CI marks a
+    deploy with the same key on `POST /api/platform/releases/deploy` (the README has the command).
+
+  Changes (an issue's status, monitors, source maps) are the app owner's; a team member's terminal reads. They need a
+  sign-in approved after genclass.dev's approval page began to list errors, traces and monitors: an older one is asked
+  to sign in once more. An app that was deleted, or is not on this account, is said as such, with `genclass apps`.
+- **`genclass migrate sentry`** finds the Sentry SDKs in the folder and prints the plan to run GenClass side by side:
+  save your Sentry DSN in the dashboard's Sentry view (in the browser), so GenClass sends Sentry one copy of each
+  envelope it accepts, unchanged, in one try with no retry (an envelope is missing in Sentry when Sentry does not
+  answer or refuses it; Sentry sees GenClass's server address, so an IP address or country it reads from the request
+  is not your users'); then the DSN line for each variable; then deploy. At a terminal, once step 1 is said to be
+  done, it can add those lines to the `.env` files as a marked block. It never edits code. `--dry-run` and `--json`
+  write nothing.
+- **`genclass remove` takes out what `migrate sentry` wrote**, run in the folder `migrate sentry` ran in (a folder
+  with no `package.json` below the app's included): each `.env` file gets back the bytes it had, line breaks included
+  (LF or CRLF, with or without a last one). A block you edited stays, and is named.
+- In the home's full list the new commands come after `remove` (28 to 35), so every older command keeps its number.
+- A hint with one of the new commands, or with `--level`, `--release` or `--every` and its value, is never broken
+  across lines.
+
 ## 0.3.21
 
 - **Installs `@genclass/runtime` 0.3.0 and `@genclass/mcp` 0.2.4.** 0.3.0 is the runtime's stable release (npm's

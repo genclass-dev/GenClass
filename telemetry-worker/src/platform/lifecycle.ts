@@ -1,6 +1,7 @@
 // The platform's scheduled work and its part of deleting an app (PRIVACY.md "Errors, traces, logs and monitoring";
 // AGENTS.md rule 15): the minute run that checks jobs and uptime (MONITOR_CRON), the daily retention of every store,
-// and forgetPlatform, which deletes an app's rows and source maps with the app.
+// and forgetPlatform, which deletes an app's rows and source maps with the app, its settings row (the sealed Sentry
+// DSN, upstream.ts) and its alert rows (alerts.ts) included.
 //
 // Invariants:
 // - Each store's sweep and forget runs on its own: one whose table is missing (a database without its migration) or
@@ -13,6 +14,7 @@
 
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
+import { forgetAlerts } from "./alerts.js";
 import { forgetIssues, sweepIssues } from "./issues.js";
 import { forgetLogs, sweepLogs } from "./logs.js";
 import { forgetMetrics, sweepMetrics } from "./metrics.js";
@@ -21,6 +23,7 @@ import { forgetPerf, sweepPerf } from "./perf.js";
 import { forgetReleases, sweepReleases } from "./releases.js";
 import { forgetSourceMaps, sweepSourceMaps } from "./sourcemaps.js";
 import { forgetTraces, sweepTraces } from "./traces.js";
+import { forgetPlatformSettings } from "./upstream.js";
 
 /** The minute trigger (wrangler.toml `crons`): due jobs and uptime checks. */
 export const MONITOR_CRON = "* * * * *";
@@ -75,6 +78,8 @@ export async function forgetPlatform(db: D1Like, bucket: BucketLike | undefined,
       quiet(forgetPerf(db, token)),
       quiet(forgetReleases(db, token)),
       quiet(forgetMonitors(db, token)),
+      quiet(forgetPlatformSettings(db, token)),
+      quiet(forgetAlerts(db, token)),
       bucket ? quiet(forgetSourceMaps(db, bucket, token)) : Promise.resolve(),
     ]);
   }

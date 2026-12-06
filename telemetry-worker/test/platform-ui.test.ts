@@ -7,6 +7,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import type { Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
+import { KEEP_DAYS } from "../src/platform/lifecycle.js";
+import { LOG_KEEP_DAYS } from "../src/platform/logs.js";
+import { METRIC_KEEP_DAYS } from "../src/platform/metrics.js";
 import { INGEST_SCHEMA } from "../src/platform/model.js";
 import { clearSourceMapCache } from "../src/platform/sourcemaps.js";
 import { clearUpstreamCache } from "../src/platform/upstream.js";
@@ -70,7 +73,7 @@ type Route = (path: string, q: URLSearchParams, init: { method: string; body: an
  * The views alone on a page (the project's JSON, the sections), the dashboard's router stood in by a gcDash that shows a
  * view and says so with gc:view, as DASH_JS does; fetch answers from `route` (path under the platform's base, query).
  */
-async function mount(o: { url?: string; project?: Record<string, unknown>; token?: string; route: Route; stats?: unknown; statsAnswer?: () => Answer }) {
+async function mount(o: { url?: string; project?: Record<string, unknown>; token?: string; route: Route; stats?: unknown; statsAnswer?: () => Answer; before?: (win: Window) => void }) {
   const win = new Window({ url: o.url ?? `${APP}#top`, settings: { disableIframePageLoading: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } } as never);
   const doc = win.document as unknown as Document;
   const project = o.project ?? ACCOUNT;
@@ -111,6 +114,7 @@ async function mount(o: { url?: string; project?: Record<string, unknown>; token
       return true;
     },
   };
+  o.before?.(win);
   new Function("window", "document", "location", "fetch", ui.PLATFORM_JS)(win, doc, win.location, fetchStub);
   const el = (id: string) => doc.getElementById(id)!;
   const text = (id: string) => el(id).textContent!.replace(/\s+/g, " ");
@@ -232,15 +236,24 @@ describe("platform views: the sample dashboard", () => {
     const t = p.text("inbox");
     expect(p.asked).toEqual(["/api/projects/sample/platform/overview"]);
     expect(t).toContain("Sample data");
-    for (const h of ["What is happening", "What is breaking", "What caused it", "What was fixed", "What needs attention"]) expect(t).toContain(h);
+    for (const h of ["What is happening", "What is breaking", "What caused it", "What was resolved", "What needs attention"]) expect(t).toContain(h);
+    expect(t).not.toContain("What was fixed");
     const S = samplePlatform(new Date());
     expect([...p.el("inbox").querySelectorAll(".pf-tile .v")].map((e) => e.textContent)).toEqual(
       [S.overview.happening.errors24h, S.overview.happening.issuesOpen, S.overview.happening.newIssues24h, S.overview.happening.regressed7d, S.overview.happening.tracesKept1h, S.overview.happening.sessions24h!].map((n) => n.toLocaleString("en-US")),
     );
+    // the traces' count is the current UTC clock hour's (traces.ts traceUsage), and says so
+    expect([...p.el("inbox").querySelectorAll(".pf-tile .k")].map((e) => e.textContent)).toContain("Traces kept, this hour (UTC)");
     expect(t).toContain("sync-inventory is failing");
     expect(t).toContain("Not caught");
     expect(t).toContain("Measured check");
     expect(t).toContain("live corrections applied in visitors' browsers");
+    // the sample resolved one issue by hand and the daily sweep closed one: both are said as such, neither as fixed
+    const res = [...p.el("inbox").querySelectorAll("section.blk")].find((s) => s.querySelector("h2")!.textContent === "What was resolved")!;
+    expect(res.querySelector(".pf-sum")!.textContent).toBe("2 issues resolved: 1 by a person, 1 closed after 14 quiet days" + `${S.overview.fixed.corrections7d.toLocaleString("en-US")} live corrections applied in visitors' browsers`);
+    expect(res.textContent).toContain("Closed after 14 days without an event.");
+    expect(res.textContent).toContain("Resolved by a person in shop@");
+    expect(res.textContent).not.toMatch(/fixed/i);
     // each item links to its own place
     const links = [...p.el("inbox").querySelectorAll("a[data-pf]")].map((a) => a.getAttribute("data-pf"));
     expect(links).toContain("monitors/sync-inventory");
@@ -304,7 +317,7 @@ describe("platform views: the sample dashboard", () => {
     const names = [...p.el("traces").querySelectorAll("tbody tr td:first-child a")].map((a) => a.textContent);
     // the two with a failed span come first
     expect(names.slice(0, 2).sort()).toEqual(["GET /cart", "submit order"]);
-    expect(p.text("traces")).toContain("kept this hour");
+    expect(p.text("traces")).toContain("kept this hour (UTC)");
     // failed only
     const box = p.el("traces").querySelector('.pf-ctl input[type="checkbox"]') as unknown as HTMLInputElement;
     box.checked = true;
@@ -856,6 +869,93 @@ describe("platform views: end to end on the dashboard, through the worker", () =
     await p.close();
   });
 
+  it("a new agent link says it replaces the app's secret key, which CI's uploads and deploy marks need", async () => {
+    const w = setup();
+    const s = await signedIn(w.env);
+    const app = await createApp(w.env, s.cookie);
+    const NOTE = "A new agent link also replaces the app's secret key (the link's last 32 characters). CI's source map uploads and deploy marks stop until CI has the new key.";
+    const p = await page(w.env, s.cookie, `/account/apps/${app.id}`, "#settings");
+    expect(p.errors).toEqual([]);
+    const box = p.el("settings").querySelector(".alink")!;
+    const note = box.querySelector(".alink-new")!;
+    expect(note.textContent).toBe(NOTE);
+    // no link yet: nothing to replace
+    expect(note.classList.contains("hidden")).toBe(true);
+    p.click(box.querySelector("[data-mklink]"));
+    await until(() => !note.classList.contains("hidden"), "the note");
+    expect(box.querySelector("[data-mklink]")!.textContent).toBe("New agent link");
+    expect(p.el("mcp").querySelector(".alink-new")!.classList.contains("hidden")).toBe(false);
+    // CI's two commands say it too
+    for (const id of ["releases", "sourcemaps"]) expect(p.text(id)).toContain("A new agent link replaces the key, and these commands are refused until CI has the new one.");
+    await p.close();
+    // the page as it opens with the link on: the note is there from the start
+    const again = await page(w.env, s.cookie, `/account/apps/${app.id}`, "#settings");
+    expect(again.el("settings").querySelector(".alink-new")!.classList.contains("hidden")).toBe(false);
+    await again.close();
+  });
+
+  it("a locked dashboard: its owner stops the copies to their own Sentry, which go on whatever the plan", async () => {
+    const T = Date.now();
+    setNow(new Date(T));
+    const w = setup({ INTEGRATIONS_KEY: KEY });
+    const s = await signedIn(w.env);
+    const app = await createApp(w.env, s.cookie);
+    const up = `/api/account/projects/${app.id}/platform/upstream`;
+    expect((await call(w.env, "PUT", up, { cookie: s.cookie, body: { dsn: `https://${DSN_KEY}@o1.ingest.sentry.io/42` } })).status).toBe(200);
+    // three older apps: Free covers the three oldest, so this one is locked (src/plans.ts)
+    setNow(new Date(T - 86_400_000));
+    for (const name of ["A", "B", "C"]) await createApp(w.env, s.cookie, name);
+    setNow(new Date(T));
+    const p = await page(w.env, s.cookie, `/account/apps/${app.id}`);
+    expect(p.errors).toEqual([]);
+    expect(p.html).toContain("This app's plan has no dashboard.");
+    const st = p.el("upstop-st");
+    expect(st.classList.contains("hidden")).toBe(true);
+    p.click(p.doc.querySelector(`[data-upstop="${app.id}"]`));
+    await until(() => st.textContent, "the answer");
+    expect(st.textContent).toBe("Done: no copies go to your Sentry now.");
+    expect(st.classList.contains("hidden")).toBe(false);
+    expect(p.asked).toContain(`DELETE ${up}`);
+    expect(w.sql.rows("SELECT upstream FROM platform_settings WHERE token = ?", app.token)).toEqual([{ upstream: null }]);
+    await p.close();
+    // a team member opens the same locked page with nothing to change
+    const { dashboardPage: dp } = await import("../src/pages.js");
+    const acct = { apps: [{ id: app.id, name: "Shop" }], current: app.id, email: "bea@example.com" };
+    const member = dp("n", { name: "Shop", token: app.token, created: "", lastEvent: null }, { account: acct, id: app.id, locked: true, member: true });
+    expect(member).toContain("This app's plan has no dashboard.");
+    expect(member).not.toContain("data-upstop");
+    expect(member).not.toContain("Stop the copies");
+  });
+
+  it("with plans on sale a locked app opens its plan page, where its owner can stop the copies too", async () => {
+    const T = Date.now();
+    setNow(new Date(T));
+    const w = setup({ INTEGRATIONS_KEY: KEY, STRIPE_SECRET_KEY: "sk_live_fake" });
+    const s = await signedIn(w.env);
+    const app = await createApp(w.env, s.cookie);
+    const up = `/api/account/projects/${app.id}/platform/upstream`;
+    expect((await call(w.env, "PUT", up, { cookie: s.cookie, body: { dsn: `https://${DSN_KEY}@o1.ingest.sentry.io/42` } })).status).toBe(200);
+    setNow(new Date(T - 86_400_000));
+    const older = [];
+    for (const name of ["A", "B", "C"]) older.push(await createApp(w.env, s.cookie, name));
+    setNow(new Date(T));
+    const opened = await call(w.env, "GET", `/account/apps/${app.id}`, { cookie: s.cookie });
+    expect(opened.status).toBe(302);
+    expect(opened.headers.get("location")).toContain(`/account/billing?project=${app.id}`);
+    const p = await page(w.env, s.cookie, `/account/billing?project=${app.id}`);
+    expect(p.errors).toEqual([]);
+    expect(p.html).toContain("Or move it, or delete it");
+    p.click(p.doc.querySelector(`[data-upstop="${app.id}"]`));
+    await until(() => p.el("upstop-st").textContent, "the answer");
+    expect(p.el("upstop-st").textContent).toBe("Done: no copies go to your Sentry now.");
+    expect(w.sql.rows("SELECT upstream FROM platform_settings WHERE token = ?", app.token)).toEqual([{ upstream: null }]);
+    // a covered app's plan page has no such control
+    const covered = await (await call(w.env, "GET", `/account/billing?project=${older[0]!.id}`, { cookie: s.cookie })).text();
+    expect(covered).toContain("Choose a plan for A");
+    expect(covered).not.toContain("data-upstop");
+    await p.close();
+  });
+
   it("a private link: the same reads with its secret, nothing to change; the sample dashboard: the sample's answers", async () => {
     const T = Date.now();
     setNow(new Date(T));
@@ -1086,6 +1186,147 @@ describe("platform views: what the review found", () => {
     expect(sub).toContain("100% higher than the period before");
     expect(sub).toContain("10% faster than the period before");
     expect(sub).not.toContain("100% slower");
+    await p.close();
+  });
+
+  it("no view offers a period longer than its store keeps (lifecycle.ts KEEP_DAYS and each store's own constant)", async () => {
+    /** A period's words as days: "1 hour", "Last 24 hours", "7 days", "Last hour". */
+    const days = (label: string): number => {
+      const m = /(?:(\d+)\s+)?(hour|day)s?\b/i.exec(label);
+      if (!m) throw new Error(`not a period: ${label}`);
+      const k = m[1] ? Number(m[1]) : 1;
+      return m[2]!.toLowerCase() === "hour" ? k / 24 : k;
+    };
+    const longest = (labels: string[]) => {
+      expect(labels.length).toBeGreaterThan(0);
+      return Math.max(...labels.map(days));
+    };
+    const p = await mount({ url: `${SAMPLE_URL}#top`, project: SAMPLE, token: SAMPLE_PROJECT.token, route: sampleRoute });
+    const segs = (id: string) => [...p.el(id).querySelectorAll('.pf-ctl .seg[aria-label="Period"] button')].map((b) => b.textContent!);
+    await p.open("traces", (t) => t.includes("Duration"));
+    expect(longest(segs("traces"))).toBeLessThanOrEqual(KEEP_DAYS.traces);
+    await p.open("logs", (t) => t.includes("Newest first"));
+    const period = [...p.el("logs").querySelectorAll(".pf-ctl label")].find((l) => l.textContent!.startsWith("Period"))!;
+    const logPeriods = [...period.querySelectorAll("option")].map((o) => o.textContent!);
+    expect(logPeriods).toEqual(["Last hour", "Last 24 hours", "Last 7 days"]);
+    expect(longest(logPeriods)).toBeLessThanOrEqual(Math.min(KEEP_DAYS.logs, LOG_KEEP_DAYS));
+    // page speed compares each period with the one before it: both are kept
+    await p.open("perf", (t) => t.includes("Page speed"));
+    expect(2 * longest(segs("perf"))).toBeLessThanOrEqual(KEEP_DAYS.perf);
+    await p.open("releases", (t) => t.includes("Crash-free"));
+    expect(longest(segs("releases"))).toBeLessThanOrEqual(KEEP_DAYS.releases);
+    await p.open("metrics", (t) => t.includes("Metrics"));
+    const listed = [...p.el("metrics").querySelectorAll(".blk-h")].find((h) => h.querySelector("h2")!.textContent === "Metrics")!.querySelector(".aside")!.textContent!;
+    expect(days(listed)).toBeLessThanOrEqual(Math.min(KEEP_DAYS.metrics, METRIC_KEEP_DAYS));
+    await p.close();
+  });
+
+  it("issues resolved are split into a person's and the 14-day sweep's only when the answer lists every one; never 'fixed'", async () => {
+    const item = (k: number, by: string, release: string | null = null) => ({ id: k.toString(16).padStart(16, "0"), title: `Error${k}`, culprit: `f${k} (src/f.ts)`, resolvedAt: new Date().toISOString(), resolvedBy: by, release, link: "" });
+    const happening = { errors24h: 0, issuesOpen: 0, newIssues24h: 0, regressed7d: 0, tracesKept1h: 4 };
+    let fixed: any = {};
+    let unavailable: string[] | undefined;
+    const p = await mount({ route: (path) => (path === "overview" ? { body: { happening, breaking: [], cause: [], attention: [], fixed, ...(unavailable ? { unavailable } : {}) } } : undefined) });
+    const section = () => [...p.el("inbox").querySelectorAll("section.blk")].find((s) => s.querySelector("h2")!.textContent === "What was resolved");
+    const sum = () => section()?.querySelector(".pf-sum span")?.textContent ?? "";
+    const lines = () => [...(section()?.querySelectorAll(".pf-item .d") ?? [])].map((e) => e.textContent);
+
+    // every one listed: the split
+    fixed = { resolved7d: 3, resolved: [item(1, "user", "api@1.4.3"), item(2, "user"), item(3, "auto")], corrections7d: 5 };
+    await p.open("inbox", () => sum().startsWith("3 "));
+    expect(sum()).toBe("3 issues resolved: 2 by a person, 1 closed after 14 quiet days");
+    expect(lines().filter((x) => !x!.startsWith("f"))).toEqual(["Resolved by a person in api@1.4.3.", "Resolved by a person.", "Closed after 14 days without an event."]);
+    expect(section()!.querySelectorAll(".pf-sum span")[1]!.textContent).toBe("5 live corrections applied in visitors' browsers");
+    expect(p.el("inbox").textContent).not.toMatch(/fixed/i);
+    expect([...p.el("inbox").querySelectorAll(".pf-tile .k")].map((e) => e.textContent)).toContain("Traces kept, this hour (UTC)");
+
+    // one, by a person
+    fixed = { resolved7d: 1, resolved: [item(1, "user")], corrections7d: 0 };
+    await p.open("inbox", () => sum().startsWith("1 "));
+    expect(sum()).toBe("1 issue resolved: 1 by a person, 0 closed after 14 quiet days");
+
+    // more than the answer lists (api.ts RESOLVED_LISTED): no split, the two ways named
+    fixed = { resolved7d: 12, resolved: Array.from({ length: 10 }, (_, k) => item(k + 1, k % 2 ? "auto" : "user")), corrections7d: 0 };
+    await p.open("inbox", () => sum().startsWith("12 "));
+    expect(sum()).toBe("12 issues resolved, by a person or closed after 14 quiet days");
+
+    // none
+    fixed = { resolved7d: 0, resolved: [], corrections7d: 0 };
+    await p.open("inbox", () => sum().startsWith("0 "));
+    expect(sum()).toBe("0 issues resolved");
+    expect(section()!.textContent).toContain("No issue was resolved and no live correction was applied in the last 7 days.");
+    expect(p.el("inbox").textContent).not.toMatch(/fixed/i);
+
+    // the counts could not be read (api.ts overview: null and `unavailable: ["counts"]`): "-", never "none"
+    fixed = { resolved7d: null, resolved: [], corrections7d: null };
+    unavailable = ["counts"];
+    await p.open("inbox", () => sum().startsWith("- "));
+    expect(sum()).toBe("- issues resolved");
+    expect(section()!.querySelectorAll(".pf-sum span")[1]!.textContent).toBe("- live corrections applied in visitors' browsers");
+    expect(p.text("inbox")).toContain("Not read just now: counts.");
+    expect(section()!.textContent).not.toContain("No issue was resolved");
+    await p.close();
+  });
+
+  it("the sample counts its kept traces over the current UTC clock hour, as traces.ts traceUsage does, not the last 60 minutes", () => {
+    // the sample's traces start 14, 26, 41 and 52 minutes before now, then 2 and 3 hours before: at 20:30 UTC the
+    // first two are in this hour, the next two in the last 60 minutes but the hour before
+    const S = samplePlatform(new Date("2026-10-13T20:30:00Z"));
+    expect(S.overview.happening.tracesKept1h).toBe(2);
+    expect(S.usage).toMatchObject({ hour: "2026-10-13T20", kept: 2 });
+    // at 20:00:30 none is in this hour yet
+    expect(samplePlatform(new Date("2026-10-13T20:00:30Z")).overview.happening.tracesKept1h).toBe(0);
+  });
+
+  it("Watch the recording plays a recording Live Watch still lists, and says so when it no longer does", async () => {
+    const S = samplePlatform(new Date());
+    const cart = S.issues.find((i) => i.title === "TypeError")!;
+    const REC = "00000000000000aa";
+    const API = "/api/account/projects/0123456789abcdef/watch";
+    let list: unknown = { recordings: [{ rec: REC }] };
+    const played: [string, number][] = [];
+    const read: string[] = [];
+    const p = await mount({
+      url: `${APP}#pf-issues/${cart.id}`,
+      route: (path) => (path === `issues/${cart.id}` ? { body: { ...S.issue[cart.id]!, recording: { id: REC, at: 12_000 } } } : undefined),
+      // what Live Watch's client (src/watch-ui.ts) gives the other views
+      before: (win) => {
+        (win as any).__gcWatch = {
+          API,
+          getJSON: async (u: string) => {
+            read.push(u);
+            return list;
+          },
+          play: async (id: string, at: number) => {
+            played.push([id, at]);
+          },
+        };
+      },
+    });
+    await until(() => p.text("pf-issues").includes("Stack trace"), "the issue");
+    const watch = () => [...p.el("pf-issues").querySelectorAll("button")].find((b) => b.textContent === "Watch the recording")!;
+    const note = () => p.el("pf-issues").querySelector('p.pf-note[role="status"]')!;
+    expect(note().classList.contains("hidden")).toBe(true);
+    // listed: it plays from 5 seconds before the error
+    p.click(watch());
+    await until(() => played.length === 1, "played");
+    expect(played).toEqual([[REC, 7000]]);
+    expect(note().classList.contains("hidden")).toBe(true);
+    // no longer listed: said, nothing played
+    list = { recordings: [{ rec: "00000000000000bb" }] };
+    p.click(watch());
+    await until(() => !note().classList.contains("hidden"), "the note");
+    // "not", never "no longer": the recording may never have been kept
+    expect(note().textContent).toBe("This recording is not in Live Watch's list.");
+    expect(played).toHaveLength(1);
+    expect((watch() as unknown as HTMLButtonElement).disabled).toBe(false);
+    // the list could not be read: said too
+    list = null;
+    p.click(watch());
+    await until(() => note().textContent!.startsWith("Could not"), "the failure");
+    expect(note().textContent).toBe("Could not read Live Watch's list of recordings. Try again.");
+    expect(played).toHaveLength(1);
+    expect(read).toEqual([API, API, API]);
     await p.close();
   });
 

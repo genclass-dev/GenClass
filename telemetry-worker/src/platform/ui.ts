@@ -3,7 +3,8 @@
 // (src/platform/api.ts). Added to the app's dashboard by src/pages.ts dashboardPage, next to src/heat-ui.ts.
 //
 //   Inbox              what is happening (the numbers), what is breaking (ranked), what caused it (where it is raised
-//                      and the first measured check on its trace), what was fixed, what needs attention
+//                      and the first measured check on its trace), what was resolved (by a person, or closed by the
+//                      daily sweep after 14 quiet days; never "fixed"), what needs attention
 //   Issues             the list (status, sort, 14 days of events, badges) and one issue (its stack with the source
 //                      lines the app's own maps give, library frames folded, what happened before it, its trace and
 //                      recording, Resolve / Ignore / Reopen, a prompt for the developer's coding agent)
@@ -19,7 +20,13 @@
 //
 // Invariants:
 // - Every number is an answer of the API: this client adds nothing up and judges nothing. A rating is the store's
-//   (perf.ts) and always a word; a check is labelled "Measured check" (rule 2), never a finding of the model.
+//   (perf.ts) and always a word; a check is labelled "Measured check" (rule 2), never a finding of the model. One
+//   count is read off a list: the Inbox splits the issues resolved in 7 days into those a person resolved and those
+//   the daily sweep closed, from the answer's own list of them, only when that list holds every one.
+// - A period a view offers is never longer than its store keeps (lifecycle.ts KEEP_DAYS: traces 14 days, logs 7,
+//   metrics 30, page speed and releases 90); test/platform-ui.test.ts reads those constants.
+// - Times named "this hour" are the current UTC clock hour, as the stores count them (traces.ts traceUsage), and say
+//   "(UTC)".
 // - The views read the way the dashboard's stats do: the account's routes with the session cookie, or the private
 //   link's (GET only). Changes (an issue's status, an uptime check, a monitor or a map deleted, the Sentry copy) are
 //   offered to the app's owner only, in the account; the server refuses them to everyone else anyway.
@@ -219,7 +226,7 @@ export function platformSections(o: PlatformOptions): string {
     '  -d "{\\"release\\": \\"$RELEASE\\", \\"environment\\": \\"production\\"}"',
   ].join("\n");
   const secretNote =
-    '<p class="fine"><code>GENCLASS_SECRET_KEY</code> is the app\'s secret key: the 32 characters at the end of its private dashboard link (Project Settings, Agent access). Keep it in the CI\'s secrets; the <code>gc_</code> project key is refused here. <code>RELEASE</code> is the release the app\'s SDK sends.</p>';
+    '<p class="fine"><code>GENCLASS_SECRET_KEY</code> is the app\'s secret key: the 32 characters at the end of its private dashboard link (Project Settings, Agent access). Keep it in the CI\'s secrets; the <code>gc_</code> project key is refused here. A new agent link replaces the key, and these commands are refused until CI has the new one. <code>RELEASE</code> is the release the app\'s SDK sends.</p>';
   const sample = o.token === SAMPLE_PROJECT.token ? `<script type="application/json" id="pf-sample">${embed(samplePlatform(new Date()))}</script>` : "";
   return `${sample}
 ${view("inbox", "inbox", "Inbox")}
@@ -806,7 +813,7 @@ function platformClient(): void {
         ["issuesOpen", "Open issues"],
         ["newIssues24h", "New issues, 24 hours"],
         ["regressed7d", "Regressed, 7 days"],
-        ["tracesKept1h", "Traces kept, this hour"],
+        ["tracesKept1h", "Traces kept, this hour (UTC)"],
         ["sessions24h", "Sessions, 24 hours"],
       ].forEach(function (k: any) {
         if (k[0] === "sessions24h" && !isNum(h[k[0]])) return;
@@ -854,18 +861,28 @@ function platformClient(): void {
         });
       }
 
-      var fx = put(f, block("What was fixed", "Last 7 days"));
+      // an issue is resolved by a person (Resolve) or closed by the daily sweep after 14 days without an event
+      // (resolvedBy "auto", issues.ts sweepIssues): neither is a fix GenClass made, so this never says "fixed". The
+      // runtime's live corrections are counted as applied, never as having worked.
+      var fx = put(f, block("What was resolved", "Last 7 days"));
       var fixed = b.fixed || {};
-      var ft = put(fx, el("div", "pf-sum"));
-      [
-        [fixed.corrections7d, "live corrections applied in visitors' browsers"],
-        [fixed.resolved7d, "issues resolved"],
-      ].forEach(function (x: any) {
-        var sp = put(ft, el("span"));
-        put(sp, el("b", null, isNum(x[0]) ? n(x[0]) : "-"));
-        put(sp, d.createTextNode(" " + x[1]));
-      });
       var resolved = Array.isArray(fixed.resolved) ? fixed.resolved : [];
+      var ft = put(fx, el("div", "pf-sum"));
+      var rs = put(ft, el("span"));
+      put(rs, el("b", null, isNum(fixed.resolved7d) ? n(fixed.resolved7d) : "-"));
+      var how = " " + (fixed.resolved7d === 1 ? "issue" : "issues") + " resolved";
+      if (isNum(fixed.resolved7d) && fixed.resolved7d > 0) {
+        // the split, only when the answer's list holds every one of them (it lists at most api.ts RESOLVED_LISTED)
+        var byHand = resolved.filter(function (r: any) { return r.resolvedBy === "user"; }).length;
+        var bySweep = resolved.filter(function (r: any) { return r.resolvedBy === "auto"; }).length;
+        if (byHand + bySweep === fixed.resolved7d) how += ": " + n(byHand) + " by a person, " + n(bySweep) + " closed after 14 quiet days";
+        else how += ", by a person or closed after 14 quiet days";
+      }
+      put(rs, d.createTextNode(how));
+      var cs7 = put(ft, el("span"));
+      put(cs7, el("b", null, isNum(fixed.corrections7d) ? n(fixed.corrections7d) : "-"));
+      put(cs7, d.createTextNode(" live corrections applied in visitors' browsers"));
+      // the list; "none" is said only from two counts of 0 (counts the answer could not read are null, shown "-")
       if (resolved.length) {
         var rl = put(fx, el("ul", "pf-list mt-s"));
         resolved.forEach(function (r: any) {
@@ -873,10 +890,10 @@ function platformClient(): void {
           put(put(li, el("div", "t")), link(String(r.title), "pf-issues/" + r.id));
           var right = put(li, el("div", "w"));
           if (r.resolvedAt) put(right, when(r.resolvedAt));
-          put(li, el("div", "d", r.resolvedBy === "auto" ? "Resolved after 14 days without an event." : "Resolved" + (r.release ? " in " + r.release : "") + "."));
+          put(li, el("div", "d", r.resolvedBy === "auto" ? "Closed after 14 days without an event." : "Resolved" + (r.resolvedBy === "user" ? " by a person" : "") + (r.release ? " in " + r.release : "") + "."));
           if (r.culprit) put(put(li, el("div", "d")), el("code", null, r.culprit));
         });
-      } else if (!fixed.corrections7d && !fixed.resolved7d) put(fx, quiet("Nothing was fixed in the last 7 days."));
+      } else if (fixed.corrections7d === 0 && fixed.resolved7d === 0) put(fx, quiet("No issue was resolved and no live correction was applied in the last 7 days."));
 
       var at = put(f, block("What needs attention", Array.isArray(b.attention) && b.attention.length ? String(b.attention.length) : ""));
       if (!Array.isArray(b.attention) || !b.attention.length) put(at, quiet("Nothing needs attention."));
@@ -1198,10 +1215,47 @@ function platformClient(): void {
           }
           if (rec && rec.id && gw && typeof gw.play === "function") {
             var wb = put(row, button("Watch the recording"));
+            var wn = put(lk, el("p", "pf-note hidden"));
+            wn.setAttribute("role", "status");
+            var at0 = isNum(rec.at) ? Math.max(0, rec.at - 5000) : 0;
             wb.addEventListener("click", function () {
+              // Live Watch's player opens only a recording in its own list (src/watch-ui.ts playAt) and says nothing
+              // otherwise: the list is read first, and a recording no longer in it is said as such
+              if (typeof gw.getJSON !== "function" || !gw.API) {
+                try {
+                  gw.play(rec.id, at0);
+                } catch (x) {}
+                return;
+              }
+              wb.disabled = true;
+              wn.classList.add("hidden");
+              var said = function (text: string): void {
+                wb.disabled = false;
+                wn.textContent = text;
+                wn.classList.remove("hidden");
+              };
+              var p: any;
               try {
-                gw.play(rec.id, isNum(rec.at) ? Math.max(0, rec.at - 5000) : 0);
-              } catch (x) {}
+                p = gw.getJSON(gw.API);
+              } catch (x) {
+                p = null;
+              }
+              Promise.resolve(p).then(
+                function (j: any) {
+                  if (!j || !Array.isArray(j.recordings)) return said("Could not read Live Watch's list of recordings. Try again.");
+                  var found = j.recordings.some(function (x: any) { return x && x.rec === rec.id; });
+                  // "not", never "no longer": an error can name a recording that was never kept (the runtime names it
+                  // before the plan's first answer, watch.ts keeps one only while the month has recordings left)
+                  if (!found) return said("This recording is not in Live Watch's list.");
+                  wb.disabled = false;
+                  try {
+                    gw.play(rec.id, at0);
+                  } catch (x) {}
+                },
+                function () {
+                  said("Could not read Live Watch's list of recordings. Try again.");
+                },
+              );
             });
           }
         }
@@ -1297,7 +1351,7 @@ function platformClient(): void {
       var u = b.usage;
       if (u && isNum(u.kept)) {
         var sum = put(f, el("div", "pf-sum"));
-        [[u.kept, "kept this hour"], [u.dropped, "dropped this hour"], [u.budget, "an hour at most"]].forEach(function (x: any) {
+        [[u.kept, "kept this hour (UTC)"], [u.dropped, "dropped this hour (UTC)"], [u.budget, "an hour at most"]].forEach(function (x: any) {
           var sp = put(sum, el("span"));
           put(sp, el("b", null, n(x[0])));
           put(sp, d.createTextNode(" " + x[1]));
@@ -1633,7 +1687,8 @@ function platformClient(): void {
   }
 
   // ------------------------------------------------------------------ Logs
-  var LOG_PERIOD: any = { "1h": HOUR, "24h": DAY, "7d": 7 * DAY, "30d": 30 * DAY };
+  // never longer than the lines are kept (logs.ts LOG_KEEP_DAYS, 7)
+  var LOG_PERIOD: any = { "1h": HOUR, "24h": DAY, "7d": 7 * DAY };
   function levelBadge(l: string): any {
     return badge(l, l === "fatal" || l === "error" ? "destructive" : l === "warning" ? "warning" : "");
   }
@@ -1651,7 +1706,7 @@ function platformClient(): void {
       logs(v);
     }));
     void lv;
-    v.period = put(form, select("Period", [["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"]], st.period, function (x: any) {
+    v.period = put(form, select("Period", [["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"]], st.period, function (x: any) {
       st.period = x;
       logs(v);
     }));

@@ -156,13 +156,45 @@ this before anything is stored:
 Source maps a developer uploads are kept only to turn a stack's file and line back into the app's own source, for
 that app's dashboard; they are deleted after 90 days without use, or when the developer deletes them.
 
-We show all of this only on that app's dashboard and through the app's own tools (its dashboard link, its account,
-the `genclass` command and the MCP server, all with the app's own credentials). If the developer turned on
-forwarding, a new or returning error is sent as a short record (its title, place, counts and a link, never a stack or
-a message) to the destinations they chose, and an app that asked for it can have its Sentry SDK's data passed on
-unchanged to its own Sentry project. We keep: errors 90 days after that kind of error was last seen, traces 14 days,
-log lines 7 days, metrics 30 days, page speed and release counts 90 days, the last 30 runs of a scheduled job or
-uptime check for at most 90 days. We
+We show all of this only on that app's dashboard and through the app's own tools, each with the app's own
+credentials: its private dashboard link, its account, and the `genclass` command on a sign-in approved for it (see
+"The genclass command and suggestions"). A developer's coding agent can read the errors (with the app's source lines
+around them, from the source maps the developer uploaded), traces and page speed through `@genclass/mcp` when they
+give it the app's private dashboard link (`genclass_issues`, `genclass_issue`, `genclass_trace`,
+`genclass_performance`). It only reads, and what it reads then goes to the agent they chose, on their machine, under
+their own agreement with its maker.
+
+**Alerts.** GenClass makes an alert when an error (not a warning) is new, comes back after it was resolved, or
+suddenly happens far more often than usual; when a scheduled job fails, misses its run or does not finish in time;
+when an uptime check fails 3 times in a row; when such a job or check works again; and when a page or a request got
+slower with the newest release. An alert says what the app's dashboard shows: the kind of error and, only when it is
+plainly a place in the code, the function and file it was raised in; the release and environment names and the
+counts; a job's or uptime check's name and what happened (the check's address without the part after a `?`); for a
+slowdown, the measurement, the route, the two releases and their numbers; and a link to the app's dashboard. It never
+holds a key, an e-mail address, a stack, an error's message or anything about a person using the app. It goes to the
+Slack and webhook destinations the developer set up, when the plan has forwarding (a recovery goes only where the
+alert it closes went). The same problems, never a recovery or a slowdown, can also go by e-mail to the account's own
+address, at most once a day per app and rule, unless the account turned alerts off (see "Reports and alerts by
+email"). So that each alert goes out once, we keep, per app and alert, the rule, what it was about (an error's id, a
+job's or uptime check's name, a release's name), the state it last reported, and when and where it went. These rows
+are deleted 2 days after an error's last alert, 30 days after a job's or uptime check's last change, after 90 days in
+any case, with a job or uptime check when it is removed, and with the app.
+
+**A copy to the app's own Sentry.** It is off until the app's owner saves the app's Sentry DSN (the address its
+Sentry project gives) on the app's page in the browser. Only the owner can save, change or remove it; a terminal and
+a private dashboard link can neither read nor change it. The DSN is stored encrypted, and the page shows only its
+host and project number, never its key, to the owner and their team's members. While it is set, each envelope the
+app's Sentry SDK sends GenClass is passed on to that Sentry project unchanged: whole, as the SDK sent it, including
+what GenClass itself does not keep (one GenClass turns away unread, as too large, not an envelope or over the limit
+per address, is not). Each one is sent once, without delaying GenClass's answer to the SDK, with no retry if Sentry is
+slow or refuses it. Sentry sees the request come from GenClass, not from the address of the person using the app.
+What Sentry does with it falls under the app's own agreement with Sentry. We keep when a copy last reached
+Sentry and why the last one that failed did, with its time. The copies stop when the owner removes the DSN, when the
+app moves to another account (the old owner's DSN is removed; the new owner can save their own), and when the app or
+its account is deleted. The setting is deleted with the app.
+
+We keep: errors 90 days after that kind of error was last seen, traces 14 days, log lines 7 days, metrics 30 days,
+page speed and release counts 90 days, the last 30 runs of a scheduled job or uptime check for at most 90 days. We
 delete all of an app's records when the app or its account is deleted. We do not use any of it to train or evaluate
 the model. We do not store the address it was sent from.
 
@@ -224,12 +256,15 @@ delete your account the recordings of your own visits are deleted with it. A rec
 a public page belongs to no account.
 
 In a recording, e-mail addresses and long numbers are dots, what you type is dots, and a conversation with Cluks is
-dots. Your app keys are dots or an empty box. An agent link, an export key, the setup prompts and commands, and the
-command that signs a terminal in are an empty box: their text is never sent. Not recorded at all: the pages to sign
-in and sign up, Plans and billing (where team invitations are also made), a dashboard opened through a private link,
-the email report's preview, the page check and its reports, and, as for every app, a visit from the EU, the EEA, the
-UK, Switzerland or Quebec. Recordings are kept 30 days and are never used to train or evaluate a model. Every way to
-turn it off under [How to turn it off](#how-to-turn-it-off) works on these pages too.
+dots. Your app keys are dots or an empty box. On an app's Inbox and its views of its errors, traces, page speed, logs,
+metrics, jobs and uptime checks, releases, source maps and Sentry copy, every text is dots, and the app's source
+lines, the prompt for a coding agent and the app's key in the Sentry and OpenTelemetry settings are an empty box:
+nothing an app sent is recorded there. An agent link, an export key, the setup prompts and commands, and the command that signs a terminal in are an
+empty box: their text is never sent. Not recorded at all: the pages to sign in and sign up, Plans and billing (where
+team invitations are also made), a dashboard opened through a private link, the email report's preview, the page
+check and its reports, and, as for every app, a visit from the EU, the EEA, the UK, Switzerland or Quebec. Recordings
+are kept 30 days and are never used to train or evaluate a model. Every way to turn it off under [How to turn it
+off](#how-to-turn-it-off) works on these pages too.
 
 ## Teams
 
@@ -247,9 +282,10 @@ settings). We then send one email to that account's address, from report@genclas
 or GitHub login) and which project, with a link that works once for 7 days; we store only a hash of the link. The
 person asking sees the other address only masked (its first letter and its domain). Nothing moves until the other
 account, signed in, accepts. When it does, the project with its key, data and settings belongs to that account, its
-private dashboard link stops working, its alert integrations and linked GitHub repository are removed, and we email
-the old owner that it moved. A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days,
-and when either account or the project is deleted.
+private dashboard link stops working, its alert integrations, the Sentry DSN its old owner saved for it (see "Errors,
+traces, logs and monitoring") and its linked GitHub repository are removed, and we email the old owner that it moved.
+A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days, and when either account or
+the project is deleted.
 
 ## Paid plans, payments and Stripe
 
@@ -353,8 +389,11 @@ page where a sign-in is approved says the terminal can do this; a sign-in approv
 apps, show the apps' dashboards, visitor analytics and stored events, ask the model about an app, show and change
 where an app's alerts are sent, its funnels and its private dashboard link, show an app's recordings as text (what a
 visitor did on each page, where visitors click, how fast pages paint, who is on the site now; a sign-in approved
-before the page listed this is asked to sign in again), and show the plan and the team and make
-a team invite link. It cannot change how the account signs in, pay, remove people, or delete an app or the account.
+before the page listed this is asked to sign in again), show an app's errors, traces, page speed, logs, metrics,
+monitors and releases and, for the app's owner, resolve, ignore or reopen an error, add an uptime check, remove a
+monitor, mark a deploy, and upload or delete source maps (`genclass issues`, `traces`, `speed`, `logs`, `monitors`,
+`releases`, `sourcemaps`), and show the plan and the team and make a team invite link. It cannot read or change the
+app's Sentry DSN, change how the account signs in, pay, remove people, or delete an app or the account.
 A sign-in approved before the page listed something cannot do it and is asked to sign in again. The views
 (`genclass problems`, `analytics`, `events`, `health`, `report`, `export`) read what the account's dashboard and
 its export already hold; nothing new is collected or stored for them. A destination's address or key typed at
@@ -437,7 +476,8 @@ processes what is sent under its API terms, and nothing from it is used to train
 
 An account with an email address gets a GenClass report about its own apps, by default once a day at 13:00 UTC, and
 an alert when GenClass sees something critical on one of them (an endpoint that keeps failing, a page that stopped
-working for visitors, an app that stopped reporting, problems that jumped within the hour). On the account's Email
+working for visitors, an app that stopped reporting, problems that jumped within the hour, and the errors, scheduled
+jobs and uptime checks that "Errors, traces, logs and monitoring" describes). On the account's Email
 reports page (genclass.dev/account/report), or from the links at the foot of every report, you can get it every hour
 (only when something happened), every day, week or month, turn the alerts off, or stop both. Stopping takes one click
 and needs no sign-in; most mail apps also show it as Unsubscribe.
@@ -449,7 +489,8 @@ new is collected for it, and visitors' IP addresses never are: the section on un
 counts, not addresses. For your apps, the numbers their dashboards show and the report's own list of
 problems (titles, counts and page names, never your email, your account id, an app's key or anything a visitor typed)
 are sent to OpenAI's API, with the same key as `genclass ask`, so a model can write the short summary at the top; it
-is not stored or logged. The report is sent only to your account's email, through Cloudflare Email Sending, from
+is not stored or logged. An alert about errors, jobs or uptime checks has no such summary: nothing of it goes to a
+model. The report is sent only to your account's email, through Cloudflare Email Sending, from
 report@genclass.dev. We keep, per account, how often you chose and when the last report went out, how many emails it
 was sent on a day (for 3 days, to cap them), and when each alert last went out per app (7 days), so an alert is sent
 once a day at most.

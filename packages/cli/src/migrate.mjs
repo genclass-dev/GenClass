@@ -1,8 +1,9 @@
 // `genclass migrate sentry`: an app that reports to Sentry, moved to GenClass side by side. It finds the Sentry SDKs
 // in this folder (package.json's @sentry/* packages, Python's sentry-sdk, the Sentry.init and sentry_sdk.init calls
 // with the environment variables their DSN is read from, the .env files that set those), then prints the plan: keep
-// Sentry first (the app's Sentry DSN saved on its page in the browser, so that GenClass sends Sentry a copy of every
-// envelope, unchanged), then the exact DSN line for each variable, then deploy.
+// Sentry first (the app's Sentry DSN saved in the dashboard's Sentry view, in the browser, so that GenClass sends
+// Sentry one copy of each envelope it accepts, unchanged, in one try), then the exact DSN line for each variable,
+// then deploy.
 //
 // Invariants:
 // - Nothing is written without a yes typed at a terminal, given after step 1 is said to be done. --dry-run and --json
@@ -330,12 +331,20 @@ function steps(found, vars, dsn, page, edits, shared = false) {
   };
   step(1, "Keep Sentry");
   block(
-    `${shared ? "The app's owner saves your Sentry DSN on the app's Sentry page, in the browser: you are on its team, and only the owner can." : "Save your Sentry DSN on the app's Sentry page, in the browser."} GenClass then sends Sentry a copy of every envelope it gets, unchanged, so Sentry keeps what it has now. Only the browser can set it.`,
+    `${shared ? "The app's owner saves your Sentry DSN in the dashboard's Sentry view, under Copy to your Sentry: you are on its team, and only the owner can." : "Save your Sentry DSN in the dashboard's Sentry view, under Copy to your Sentry."} Only the browser can set it.`,
     "     ",
     "     ",
   );
   out(`     ${c.cyan(page)}`);
-  block("Sentry sees GenClass's servers as the sender, so its IP and country fields stay empty for the copies.", "     ", "     ", c.gray);
+  block(
+    // src/platform/upstream.ts teeUpstream, called by collector.ts sentryIngest once the envelope is accepted (an
+    // envelope refused with 429, 413 or 400 is not copied); sentry-tee.ts sends it once, ok only on a 2xx. A copy
+    // reaches Sentry from GenClass's address, so an IP that Sentry fills in from the request is GenClass's
+    "GenClass then sends Sentry one copy of each envelope it accepts, unchanged, in one try with no retry: when Sentry does not answer or refuses it, that envelope is missing there. Sentry sees GenClass's server address, not your users': an IP address or country it reads from the request is not theirs.",
+    "     ",
+    "     ",
+    c.gray,
+  );
   step(2, "Point the SDK at GenClass");
   for (const v of vars) {
     const files = found.env.filter((e) => e.name === v && e.sentry).map((e) => e.file);

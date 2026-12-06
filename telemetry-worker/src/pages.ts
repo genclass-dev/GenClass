@@ -2423,13 +2423,14 @@ const DASH_JS = `
     var ju = document.getElementById("jsonurl");
     if (ju && agentLink) ju.textContent = "curl -s \\"" + (agentLink === "sample" ? location.origin + "/api/projects/sample" : agentLink.replace("/dashboard/", "/api/projects/")) + "?range=7d\\"";
     [].slice.call(document.querySelectorAll(".alink")).forEach(function(box){
-      var out = box.querySelector(".alink-out"), code = box.querySelector(".alink-out code"), cb = box.querySelector(".alink-out [data-copy]"), st = box.querySelector(".alink-st"), b = box.querySelector("[data-mklink]");
+      var out = box.querySelector(".alink-out"), code = box.querySelector(".alink-out code"), cb = box.querySelector(".alink-out [data-copy]"), st = box.querySelector(".alink-st"), b = box.querySelector("[data-mklink]"), nw = box.querySelector(".alink-new");
       if (!agentLink) return;
       if (code) code.textContent = agentLink;
       if (cb) cb.setAttribute("data-copy", agentLink);
       if (out) out.classList.remove("hidden");
       if (st && P.account) st.textContent = "On. Copy it now: it is shown once.";
       if (b) { b.disabled = false; b.textContent = "New agent link"; b.setAttribute("data-on", "1"); b.removeAttribute("data-armed"); }
+      if (nw) nw.classList.remove("hidden");
     });
   }
   // Move project (src/move.ts): the open request, a new one, cancelling it
@@ -2933,7 +2934,7 @@ function connectSection(c: ConnectOptions): string {
   const install = installPrompt(token, endpoint, d);
   const ch = c.choices;
   const opt = choiceOpt;
-  const agentNote = !ch?.agent ? "" : ch.agent === "this" ? "uses this private link" : ch.agent === "replace" ? "replaces the agent link" : "makes an agent link";
+  const agentNote = !ch?.agent ? "" : ch.agent === "this" ? "uses this private link" : ch.agent === "replace" ? "replaces the agent link and the secret key CI uses" : "makes an agent link";
   const choices = ch
     ? `<div class="copts" id="cchoices" role="group" aria-label="What the prompt sets up">
   ${opt("guard", "Guard", "fixes what it is sure of", { on: d.guard })}
@@ -3021,9 +3022,12 @@ function agentAccess(acct: boolean, privateLink: boolean, member = false): strin
   // a member of the app's team: the link is the owner's to make
   if (member)
     return `<div class="alink"><div class="keyrow"><div class="k">Agent link</div><div class="kval"><span class="alink-st">The app's owner makes it.</span></div></div></div>`;
+  // the link's last 32 characters are the app's secret key, which CI sends to upload source maps and mark deploys
+  // (src/platform/api.ts): a new link replaces it, so the note under New agent link says what stops
   return `<div class="alink"><div class="keyrow"><div class="k">Agent link</div><div class="kval"><span class="alink-st">${privateLink ? "On" : "None yet."}</span></div>
 <p class="kn">Read only. Keep it private.</p></div>
-${out}<div class="row"><button class="btn sm" type="button" data-mklink${privateLink ? ' data-on="1"' : ""}>${privateLink ? "New agent link" : "Create agent link"}</button></div><p class="err" role="alert"></p></div>`;
+${out}<div class="row"><button class="btn sm" type="button" data-mklink${privateLink ? ' data-on="1"' : ""}>${privateLink ? "New agent link" : "Create agent link"}</button></div>
+<p class="fine alink-new${privateLink ? "" : " hidden"}">A new agent link also replaces the app's secret key (the link's last 32 characters). CI's source map uploads and deploy marks stop until CI has the new key.</p><p class="err" role="alert"></p></div>`;
 }
 
 /** What the MCP server gives a coding agent (packages/mcp/src/tools.ts), for the MCP view's table. */
@@ -3031,6 +3035,11 @@ const MCP_TOOLS: [string, string][] = [
   ["genclass_analytics", "Production and local numbers"],
   ["genclass_sessions", "Recorded visits, each one as a story"],
   ["genclass_heatmap", "Clicks, FCP and LCP per page, what to fix"],
+  // packages/mcp/src/platform.ts: GET only, through the dashboard's private link (GENCLASS_DASHBOARD)
+  ["genclass_issues", "Production errors as ranked issues. Read only, through the private link"],
+  ["genclass_issue", "One issue: its mapped stack, what came before it, its trace's checks. Read only, through the private link"],
+  ["genclass_trace", "One request's spans as a waterfall, with its measured checks. Read only, through the private link"],
+  ["genclass_performance", "Web Vitals per page, slow routes, what got slower with a release. Read only, through the private link"],
   ["genclass_findings", "What broke on local pages"],
   ["genclass_explain", "One finding in causal order, with a test"],
   ["genclass_explore", "Re-runs with the network reordered"],
@@ -3115,7 +3124,7 @@ export function dashboardPage(
   <div class="keyrow"><div class="k">Project key</div><div class="kval" data-genclass-block><code id="skey">${t}</code><button class="btn sm ghost" type="button" data-copy="${t}" data-target="skey" aria-label="Copy the project key">Copy</button></div>
   <p class="kn">Safe to use in front-end code. <button class="lnk" type="button" data-open="m-connect" data-tab="fw">How to add it</button></p></div>
   <div class="keyrow"><div class="k">Sentry DSN</div><div class="kval" data-genclass-block><code id="sdsn">${dsn}</code><button class="btn sm ghost" type="button" data-copy="${dsn}" data-target="sdsn" aria-label="Copy the DSN">Copy</button></div>
-  <p class="kn">For an app with no web page (a desktop app, a server, a script): give this DSN to its Sentry SDK and its errors are listed on the overview, under Errors. Only each error's type, message, place and stack frames are kept.</p></div>
+  <p class="kn">For the app's Sentry SDK, with or without a web page: its errors, transactions and spans, logs, metrics, sessions and check-ins are kept, cut down to what GenClass keeps of each. A copy to your own Sentry is set under <a class="lnk" href="#sentry" data-goto="sentry">Sentry</a>.</p></div>
 </section>
 <section class="blk">
   <div class="blk-h"><h2>Agent access</h2><span class="aside">For @genclass/mcp</span></div>
@@ -3390,9 +3399,35 @@ ${opts.extra?.html ?? ""}
 }
 
 /**
+ * A locked app's one platform change (the owner's only), on the locked dashboard here and on the plan page a locked
+ * app opens when plans are on sale (src/billing-pages.ts projectPlanPage): stop the copies of the app's Sentry
+ * envelopes to the owner's own Sentry. Those copies go on whatever the plan (src/platform/api.ts upstream), so DELETE
+ * .../platform/upstream answers on every plan; a locked page cannot read whether a copy is set (that GET needs the
+ * dashboard), so the answer says where things stand afterwards. The page has one button `[data-upstop="<app id>"]`
+ * and one status line `#upstop-st`.
+ */
+export const UPSTOP_JS = `
+(function(){
+  var b = document.querySelector("[data-upstop]"), st = document.getElementById("upstop-st");
+  var id = b ? b.getAttribute("data-upstop") : "";
+  if (!b || !st || !id) return;
+  function said(text){ b.disabled = false; st.textContent = text; st.classList.remove("hidden"); }
+  b.addEventListener("click", function(){
+    b.disabled = true; st.textContent = "";
+    fetch("/api/account/projects/" + encodeURIComponent(id) + "/platform/upstream", { method: "DELETE", credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } })
+      .then(function(r){ return r.json().catch(function(){ return null; }).then(function(j){ return { ok: r.ok, status: r.status, j: j }; }); })
+      .then(function(a){
+        if (a.ok && a.j && a.j.upstream && a.j.upstream.set === false) return said("Done: no copies go to your Sentry now.");
+        var e = String((a.j && a.j.error) || "HTTP " + a.status);
+        said("Not stopped: " + (e.charAt(e.length - 1) === "." ? e.slice(0, -1) : e) + ".");
+      }, function(){ said("Not stopped: no answer. Try again."); });
+  });
+})();`;
+
+/**
  * /account/apps/<id> for an account whose plan has no dashboard (a plan file without it; none today): the app's name,
  * the plans, then the Connect section (connecting is free: the app's data is collected so the dashboard starts with
- * it). No stats are fetched.
+ * it). No stats are fetched. The owner can stop the copies to their own Sentry here (UPSTOP_JS), as on every plan.
  */
 function lockedDashboardPage(
   nonce: string,
@@ -3400,6 +3435,7 @@ function lockedDashboardPage(
   opts: DashboardOptions & { account: NonNullable<DashboardOptions["account"]> },
 ): string {
   const data = { ...project, id: opts.id, firstEvent: opts.firstEvent ?? null, account: true, locked: true };
+  const owner = !opts.member && !!opts.id;
   const body = `
 <script type="application/json" id="project">${embed(data)}</script>
 <div class="sb-page" id="mc" tabindex="-1">
@@ -3412,6 +3448,16 @@ function lockedDashboardPage(
   <div class="blk-h"><h2 id="connect-h">Connect to your project</h2></div>
   ${connectSection({ token: project.token, account: true, runtimeReady: opts.runtimeReady === true, endpoint: opts.endpoint ?? null, analytics: "", mcp: false })}
 </section>
+${
+  owner
+    ? `<section class="blk" id="upstop">
+  <div class="blk-h"><h2>Copies to your Sentry</h2><span class="aside">Every plan</span></div>
+  <p class="poss-note">If you set this app's Sentry envelopes to be copied to your own Sentry project, the copies go on whatever the plan. You can stop them here.</p>
+  <div class="row mt-s"><button class="btn sm ghost" type="button" data-upstop="${esc(opts.id ?? "")}">Stop the copies</button></div>
+  <p class="poss-note mt-s hidden" id="upstop-st" role="status"></p>
+</section>`
+    : ""
+}
 </div>`;
   return studioPage(nonce, {
     title: `${project.name} | GenClass dashboard`,
@@ -3425,6 +3471,6 @@ function lockedDashboardPage(
     railLabel: "Project",
     css: DASH_CSS,
     body,
-    script: CONNECT_JS,
+    script: CONNECT_JS + (owner ? UPSTOP_JS : ""),
   });
 }

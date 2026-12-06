@@ -159,7 +159,24 @@ class InertTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GENCLASS_KEY": KEY}):
             os.environ.pop("GENCLASS_ENDPOINT", None)
             client = genclass.Client()
-        self.assertEqual(client.endpoint, "https://genclass.dev/v1/ingest")
+        # genclass.dev sends only /api/* (and a few page paths) to the collector (telemetry-worker/wrangler.toml
+        # routes): https://genclass.dev/v1/ingest would never reach it.
+        self.assertEqual(genclass._client.DEFAULT_ENDPOINT, "https://genclass.dev/api")
+        self.assertEqual(client.endpoint, "https://genclass.dev/api/v1/ingest")
+
+    def test_an_endpoint_the_app_sets_is_used_as_given(self) -> None:
+        cases = [
+            ("https://genclass.dev", "https://genclass.dev/v1/ingest"),
+            ("https://collector.example.com/", "https://collector.example.com/v1/ingest"),
+            ("https://genclass.dev/api", "https://genclass.dev/api/v1/ingest"),
+            ("https://genclass.dev/api/v1/ingest", "https://genclass.dev/api/v1/ingest"),
+        ]
+        for given, url in cases:
+            by_option = genclass.Client(key=KEY, endpoint=given, sender_thread=False)
+            self.assertEqual(by_option.endpoint, url, given)
+            with mock.patch.dict(os.environ, {"GENCLASS_KEY": KEY, "GENCLASS_ENDPOINT": given}):
+                by_env = genclass.Client(sender_thread=False)
+            self.assertEqual(by_env.endpoint, url, given)
 
 
 class CollectorDownTest(unittest.TestCase):

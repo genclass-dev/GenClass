@@ -3,6 +3,7 @@ import { authRetention } from "../src/auth.js";
 import { resetTokenCache } from "../src/dashboard.js";
 import { maskEmail, MOVE_MS, requestEmail } from "../src/move.js";
 import { resetOwnerCache } from "../src/paid.js";
+import { clearUpstreamCache } from "../src/platform/upstream.js";
 import { FREE } from "../src/plans.js";
 import type { EmailMessage } from "../src/report.js";
 import { advance, call, cliToken, createApp, now, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
@@ -201,6 +202,34 @@ describe("moving a project to another account (src/move.ts)", () => {
     const code = codeOf(w.sent[0]!);
     expect(await (await call(w.env, "GET", `/account/move/${code}`, { cookie: b.cookie })).text()).not.toContain("would be locked");
     expect((await call(w.env, "POST", "/api/account/moves/accept", { body: { code }, cookie: b.cookie })).status).toBe(200);
+  });
+
+  it("the Sentry DSN the old owner saved for the app is removed when it moves; the app's own flag stays", async () => {
+    const KEY = Buffer.alloc(32, 7).toString("base64");
+    const DSN = "https://abcdef0123456789abcdef0123456789@o1.ingest.sentry.io/42";
+    const w = world({ INTEGRATIONS_KEY: KEY });
+    clearUpstreamCache();
+    const { a, b, app } = await two(w);
+    expect((await call(w.env, "PUT", `/api/account/projects/${app.id}/platform/upstream`, { body: { dsn: DSN }, cookie: a.cookie })).status).toBe(200);
+    // the app's old errors were copied into issues once: that is the app's, and moves with it
+    w.sql.db.prepare("UPDATE platform_settings SET backfilled = '2026-10-01T00:00:00.000Z' WHERE token = ?").run(app.token);
+    await ask(w, a.cookie, app.id, b.account.id);
+    expect((await call(w.env, "POST", "/api/account/moves/accept", { body: { code: codeOf(w.sent[0]!) }, cookie: b.cookie })).status).toBe(200);
+    expect(w.sql.rows("SELECT upstream, upstream_account, upstream_host, upstream_project, upstream_set, backfilled FROM platform_settings WHERE token = ?", app.token)).toEqual([
+      { upstream: null, upstream_account: null, upstream_host: null, upstream_project: null, upstream_set: null, backfilled: "2026-10-01T00:00:00.000Z" },
+    ]);
+    // the new owner sees none and can save their own
+    const seen = await json(call(w.env, "GET", `/api/account/projects/${app.id}/platform/upstream`, { cookie: b.cookie }));
+    expect(seen.upstream).toMatchObject({ set: false, host: null });
+  });
+
+  it("a database without the platform's settings table (migration 0037 not applied) still moves the project", async () => {
+    const w = world();
+    const { a, b, app } = await two(w);
+    w.sql.db.exec("DROP TABLE platform_settings");
+    await ask(w, a.cookie, app.id, b.account.id);
+    expect((await call(w.env, "POST", "/api/account/moves/accept", { body: { code: codeOf(w.sent[0]!) }, cookie: b.cookie })).status).toBe(200);
+    expect(w.sql.rows("SELECT account_id FROM projects WHERE id = ?", app.id)).toEqual([{ account_id: b.account.id }]);
   });
 
   it("a project that changed hands since the request does not move", async () => {

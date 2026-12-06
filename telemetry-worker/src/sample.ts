@@ -1010,8 +1010,9 @@ export function samplePlatform(now: Date): SamplePlatform {
   const { metrics, metric } = sampleMetrics(nowMs);
   const monitors = sampleMonitors(nowMs);
   const releases = sampleReleases(nowMs);
-  // the traces of the last hour stand for the hour's count (the list holds every sample trace)
-  const kept = built.filter((t) => t.summary.started >= nowMs - HOUR_MS).length;
+  // the traces of the current UTC clock hour, as traces.ts traceUsage counts them (the dashboard says "this hour
+  // (UTC)"); the list holds every sample trace
+  const kept = built.filter((t) => t.summary.started >= Math.floor(nowMs / HOUR_MS) * HOUR_MS).length;
   const usage = { hour: iso(nowMs).slice(0, 13), kept, dropped: 0, budget: 3000, share: 1 };
 
   // the overview, as src/platform/api.ts overview words it

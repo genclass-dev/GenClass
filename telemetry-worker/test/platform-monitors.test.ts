@@ -372,12 +372,12 @@ describe("recordCheckIns", () => {
     const sql = d1();
     const cfg = { config: { schedule: { type: "interval", value: 1, unit: "hour" } } };
     const a = await checkIn(sql.api, "report", "error", "2026-12-05T03:00:00Z", { ms: 2500, ...cfg });
-    expect(a).toEqual([{ token: TOK, slug: "report", kind: "cron", change: "failed", at: "2026-12-05T03:00:00.000Z", detail: "The job reported an error after 2.5 s." }]);
+    expect(a).toEqual([{ token: TOK, slug: "report", kind: "cron", change: "failed", was: "unknown", at: "2026-12-05T03:00:00.000Z", detail: "The job reported an error after 2.5 s." }]);
     const b = await checkIn(sql.api, "report", "error", "2026-12-05T04:00:00Z");
-    expect(b).toEqual([{ token: TOK, slug: "report", kind: "cron", change: "failed", at: "2026-12-05T04:00:00.000Z", detail: "The job reported an error. 2 failed runs in a row." }]);
+    expect(b).toEqual([{ token: TOK, slug: "report", kind: "cron", change: "failed", was: "failing", at: "2026-12-05T04:00:00.000Z", detail: "The job reported an error. 2 failed runs in a row." }]);
     expect(sql.rows("SELECT state, since, fails FROM monitors")).toEqual([{ state: "failing", since: "2026-12-05T03:00:00.000Z", fails: 2 }]);
     const c = await checkIn(sql.api, "report", "ok", "2026-12-05T05:00:00Z");
-    expect(c).toEqual([{ token: TOK, slug: "report", kind: "cron", change: "recovered", at: "2026-12-05T05:00:00.000Z", detail: "The job finished without an error. It was failing before." }]);
+    expect(c).toEqual([{ token: TOK, slug: "report", kind: "cron", change: "recovered", was: "failing", at: "2026-12-05T05:00:00.000Z", detail: "The job finished without an error. It was failing before." }]);
     expect(sql.rows("SELECT state, since, fails FROM monitors")).toEqual([{ state: "ok", since: "2026-12-05T05:00:00.000Z", fails: 0 }]);
     expect(await checkIn(sql.api, "report", "ok", "2026-12-05T06:00:00Z")).toEqual([]);
   });
@@ -621,11 +621,11 @@ describe("sweepMonitors: missed runs", () => {
     await checkIn(sql.api, "nightly", "ok", "2026-12-05T03:00:10Z", { config: { schedule: { type: "crontab", value: "0 3 * * *" } } });
     expect(await sweepMonitors(sql.api, t("2026-12-06T03:04:59Z"))).toEqual([]);
     expect(await sweepMonitors(sql.api, t("2026-12-06T03:05:00Z"))).toEqual([
-      { token: TOK, slug: "nightly", kind: "cron", change: "missed", at: "2026-12-06T03:00:00.000Z", detail: "No check-in for the run expected at 2026-12-06 03:00 UTC, 5 minutes after it was due." },
+      { token: TOK, slug: "nightly", kind: "cron", change: "missed", was: "ok", at: "2026-12-06T03:00:00.000Z", detail: "No check-in for the run expected at 2026-12-06 03:00 UTC, 5 minutes after it was due." },
     ]);
     for (const at of ["2026-12-06T03:05:00Z", "2026-12-06T03:06:00Z", "2026-12-06T12:00:00Z", "2026-12-07T03:04:00Z"]) expect(await sweepMonitors(sql.api, t(at))).toEqual([]);
     const second = await sweepMonitors(sql.api, t("2026-12-07T03:05:00Z"));
-    expect(second.map((c) => [c.change, c.at, c.detail.endsWith("2 missed runs in a row.")])).toEqual([["missed", "2026-12-07T03:00:00.000Z", true]]);
+    expect(second.map((c) => [c.change, c.was, c.at, c.detail.endsWith("2 missed runs in a row.")])).toEqual([["missed", "missed", "2026-12-07T03:00:00.000Z", true]]);
     expect(sql.rows("SELECT id, at, status FROM monitor_runs WHERE status = 'missed' ORDER BY at")).toEqual([
       { id: "m2026-12-06T03:00:00.000Z", at: "2026-12-06T03:00:00.000Z", status: "missed" },
       { id: "m2026-12-07T03:00:00.000Z", at: "2026-12-07T03:00:00.000Z", status: "missed" },
@@ -633,7 +633,7 @@ describe("sweepMonitors: missed runs", () => {
     expect(sql.rows("SELECT state, since, misses, next_at FROM monitors")).toEqual([{ state: "missed", since: "2026-12-06T03:05:00.000Z", misses: 2, next_at: "2026-12-08T03:00:00.000Z" }]);
     // the job comes back
     const back = await checkIn(sql.api, "nightly", "ok", "2026-12-07T03:20:00Z");
-    expect(back).toEqual([{ token: TOK, slug: "nightly", kind: "cron", change: "recovered", at: "2026-12-07T03:20:00.000Z", detail: "The job finished without an error. It was missed before." }]);
+    expect(back).toEqual([{ token: TOK, slug: "nightly", kind: "cron", change: "recovered", was: "missed", at: "2026-12-07T03:20:00.000Z", detail: "The job finished without an error. It was missed before." }]);
     expect(sql.rows("SELECT state, misses FROM monitors")).toEqual([{ state: "ok", misses: 0 }]);
   });
 
@@ -695,13 +695,29 @@ describe("sweepMonitors: missed runs", () => {
 });
 
 describe("sweepMonitors: runs that take too long", () => {
+  it("every change carries the job's state before it, so one more run in the same state is told from a change of state", async () => {
+    const sql = d1();
+    const ID = "0123456789abcdef0123456789abcdef";
+    const was = (cs: { change: string; was: string }[]) => cs.map((c) => [c.change, c.was]);
+    const cfg = { config: { schedule: { type: "interval", value: 1, unit: "hour" }, maxRuntimeMin: 10 } };
+    expect(was(await checkIn(sql.api, "sync", "error", "2026-12-05T03:00:00Z", cfg))).toEqual([["failed", "unknown"]]);
+    // a run of the failing job starts and never ends: timed out, and it was failing already
+    await checkIn(sql.api, "sync", "in_progress", "2026-12-05T04:00:00Z", { id: ID });
+    expect(was(await sweepMonitors(sql.api, t("2026-12-05T04:10:00Z")))).toEqual([["timed-out", "failing"]]);
+    // the next expected run gets no check-in: missed, from failing; the one after it, missed again
+    expect(was(await sweepMonitors(sql.api, t("2026-12-05T05:05:00Z")))).toEqual([["missed", "failing"]]);
+    expect(was(await sweepMonitors(sql.api, t("2026-12-05T06:05:00Z")))).toEqual([["missed", "missed"]]);
+    expect(was(await checkIn(sql.api, "sync", "error", "2026-12-05T06:30:00Z"))).toEqual([["failed", "missed"]]);
+    expect(was(await checkIn(sql.api, "sync", "error", "2026-12-05T06:40:00Z"))).toEqual([["failed", "failing"]]);
+  });
+
   it("a run with no end after its longest run time is timed out once; its late end is a recovery", async () => {
     const sql = d1();
     const ID = "0123456789abcdef0123456789abcdef";
     await checkIn(sql.api, "etl", "in_progress", "2026-12-05T03:00:00Z", { id: ID, config: { maxRuntimeMin: 30 } });
     expect(await sweepMonitors(sql.api, t("2026-12-05T03:29:59Z"))).toEqual([]);
     expect(await sweepMonitors(sql.api, t("2026-12-05T03:30:00Z"))).toEqual([
-      { token: TOK, slug: "etl", kind: "cron", change: "timed-out", at: "2026-12-05T03:30:00.000Z", detail: "The run that started at 2026-12-05 03:00 UTC reported no end within 30 minutes." },
+      { token: TOK, slug: "etl", kind: "cron", change: "timed-out", was: "unknown", at: "2026-12-05T03:30:00.000Z", detail: "The run that started at 2026-12-05 03:00 UTC reported no end within 30 minutes." },
     ]);
     expect(await sweepMonitors(sql.api, t("2026-12-05T03:31:00Z"))).toEqual([]);
     expect(sql.rows("SELECT status, ms, deadline FROM monitor_runs")).toEqual([{ status: "timeout", ms: 1_800_000, deadline: null }]);
@@ -817,13 +833,13 @@ describe("sweepMonitors: uptime checks", () => {
     status = 500;
     expect(await sweepMonitors(sql.api, plus(NOW, 2), opts)).toEqual([
       // the query is not in the sentence: it can hold a key
-      { token: TOK, slug: expect.any(String), kind: "uptime", change: "down", at: "2026-12-05T03:02:00.000Z", detail: "https://shop.example.com/health failed 3 requests in a row. The last one: HTTP 500." },
+      { token: TOK, slug: expect.any(String), kind: "uptime", change: "down", was: "unknown", at: "2026-12-05T03:02:00.000Z", detail: "https://shop.example.com/health failed 3 requests in a row. The last one: HTTP 500." },
     ]);
     expect(await sweepMonitors(sql.api, plus(NOW, 3), opts)).toEqual([]);
     expect(sql.rows("SELECT state, since, fails FROM monitors")).toEqual([{ state: "down", since: "2026-12-05T03:02:00.000Z", fails: 4 }]);
     status = 301;
     expect(await sweepMonitors(sql.api, plus(NOW, 4), opts)).toEqual([
-      { token: TOK, slug: expect.any(String), kind: "uptime", change: "up", at: "2026-12-05T03:04:00.000Z", detail: "https://shop.example.com/health answers again (HTTP 301, 0 ms)." },
+      { token: TOK, slug: expect.any(String), kind: "uptime", change: "up", was: "down", at: "2026-12-05T03:04:00.000Z", detail: "https://shop.example.com/health answers again (HTTP 301, 0 ms)." },
     ]);
     // one failed request after that changes nothing
     status = 503;

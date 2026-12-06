@@ -6,6 +6,7 @@ format. A Sentry SDK and an OpenTelemetry exporter are also accepted, in their o
 the same records (section 6).
 
 The code is the source of truth: `telemetry-worker/src/platform/model.ts` defines every record and what is kept of it.
+How the dashboard, the command line, the coding agent and CI read the records back is in [API.md](API.md).
 
 ## 1. Request
 
@@ -15,6 +16,11 @@ content-type: application/json      (text/plain is read the same way, so a brows
 content-encoding: gzip              (optional; also deflate, br)
 authorization: Bearer gc_...        (optional when the body carries `token`)
 ```
+
+On genclass.dev the address is `https://genclass.dev/api/v1/ingest`: genclass.dev sends only `/api/*` (and a few page
+paths) to the collector, so `https://genclass.dev/v1/ingest` never reaches it. GenClass's SDKs post there by default:
+`@genclass/node` and the Python package from their default endpoint `https://genclass.dev/api`, the browser runtime's
+monitor from its telemetry address `https://genclass.dev/api/v1/events` with `/v1/events` swapped for `/v1/ingest`.
 
 The app's project key (`gc_` and 22 characters) is the only credential. It may stand in the `authorization` header, in
 an `x-genclass-key` header or in the body's `token` field. It is a public key: it can only write.
@@ -172,9 +178,18 @@ A server SDK that receives a `traceparent` request header continues that trace (
 
 ## 6. Other formats the collector accepts
 
+- **OpenTelemetry**: OTLP over HTTP, JSON or protobuf, with `authorization: Bearer gc_...` (`src/platform/otlp.ts`).
+  On genclass.dev:
+
+  ```sh
+  OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev/api/v1/otlp
+  OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20gc_your_project_key"
+  ```
+
+  The exporter adds `/v1/traces`, `/v1/logs` and `/v1/metrics` to that address. The collector also takes those three
+  paths at its root and under `/api/`, `/otlp/` and `/api/otlp/` (`OTLP_PATH` in `src/platform/ingest.ts`), but on
+  genclass.dev only the ones under `/api/` reach it.
 - **Sentry SDKs**: a DSN `https://<project key>@<collector host>/1`. Errors, transactions and spans, sessions,
   check-ins, logs and metrics of an envelope are mapped to the records above (`src/platform/sentry-items.ts`).
-- **OpenTelemetry**: OTLP over HTTP, JSON or protobuf, at `<collector>/v1/traces`, `/v1/logs` and `/v1/metrics` (also
-  under `/api/v1/otlp/`), with `authorization: Bearer gc_...` (`src/platform/otlp.ts`).
 
 Both go through the same cleaners as section 4.

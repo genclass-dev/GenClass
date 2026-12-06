@@ -7,7 +7,9 @@ The first version.
 - `genclass.init(...)` with the options `key`, `endpoint`, `service`, `release`, `environment`, `enabled`, `debug`,
   `flush_seconds`, `traces_sample_rate`, `propagate_to`, `server_timing` and `checks`, each read from its
   `GENCLASS_*` environment variable when not given. Inert without a key. Returns the client (`flush`, `close`); flushes
-  at exit, waiting 2 s at most.
+  at exit, waiting 2 s at most. The endpoint defaults to `https://genclass.dev/api`, so records go to
+  `https://genclass.dev/api/v1/ingest`: genclass.dev sends only `/api/*` to the collector, and the earlier default,
+  `https://genclass.dev`, posted to a path that never reached it. An endpoint the app sets is used as before.
 - Sends `genclass-ingest/1` to `<endpoint>/v1/ingest` from one daemon thread: bounded queues, the protocol's
   per-request limits, gzip over 1 KiB, back-off on 429 and 503 with `Retry-After`, at most one retry, a stop after
   three failures in a row, no redirects.

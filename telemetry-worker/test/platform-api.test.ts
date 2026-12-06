@@ -158,6 +158,21 @@ describe("platform API: reads through the account (src/platform/api.ts)", () => 
     expect(await body(w.get("sourcemaps"))).toEqual({ maps: [], count: 0, bytes: 0 });
   });
 
+  it("page speed without ?device (or with an empty one) is every device together, a measurement the browser tagged included", async () => {
+    const w = await world();
+    // 24 LCPs of /checkout on phones (perf.ts lists a route with at least MIN_SAMPLES, 20)
+    const vitals = Array.from({ length: 24 }, (_, i) => ({ name: "LCP", value: 3000 + i * 10, route: "/checkout", ts: T - 5000 + i, device: "mobile" }));
+    await ingest(w.env, w.app.token, { schema: INGEST_SCHEMA, source: "browser", sdk: "genclass-browser/0.3.0", release: "web@1.0.0", vitals });
+    const speedOf = async (q: string) => (await body(w.get(`speed${q}`))).speed;
+    for (const q of ["", "?device=", "?days=7"]) {
+      const speed = await speedOf(q);
+      expect(speed.device, q).toBeNull();
+      expect(speed.routes.map((r: any) => r.route), q).toEqual(["/checkout"]);
+    }
+    expect((await speedOf("?device=mobile")).routes.map((r: any) => r.route)).toEqual(["/checkout"]);
+    expect((await speedOf("?device=desktop")).routes).toEqual([]);
+  });
+
   it("refuses what is not one of its values, and answers 404 for what the app does not have", async () => {
     const w = await world();
     expect((await w.get("issues?status=maybe")).status).toBe(400);
@@ -288,6 +303,28 @@ describe("platform API: changes through the account", () => {
     expect((await body(w.get("monitors"))).monitors.map((m: any) => m.slug)).toContain(slug);
     expect((await call(w.env, "DELETE", `${w.base}/monitors/${slug}`, { cookie: w.s.cookie })).status).toBe(200);
     expect((await call(w.env, "DELETE", `${w.base}/monitors/${slug}`, { cookie: w.s.cookie })).status).toBe(404);
+  });
+
+  it("removing a monitor removes its alert rows (platform_alerts), and only its; without that table it still removes the monitor", async () => {
+    const w = await world();
+    const other = await createProject(w.sql.api, "Other", NOW);
+    // only the rows below (the node SDK's error was told as issue.new)
+    w.sql.db.exec("DELETE FROM platform_alerts");
+    const put = (token: string, rule: string, subject: string, state: string) =>
+      w.sql.db.prepare("INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?, ?, ?, ?, ?, 1)").run(token, rule, subject, state, NOW.toISOString());
+    // the job the node SDK's check-in made was failing and told; another job, an issue named like it, another app's
+    put(w.app.token, "job", "nightly-export", "failing");
+    put(w.app.token, "job", "billing-sync", "missed");
+    put(w.app.token, "issue.new", "nightly-export", "sent");
+    put(other.token, "job", "nightly-export", "failing");
+    const left = () => w.sql.rows("SELECT token, rule, subject FROM platform_alerts").map((r) => `${r.token === w.app.token ? "app" : "other"} ${r.rule} ${r.subject}`).sort();
+    expect((await call(w.env, "DELETE", `${w.base}/monitors/nightly-export`, { cookie: w.s.cookie })).status).toBe(200);
+    expect(left()).toEqual(["app issue.new nightly-export", "app job billing-sync", "other job nightly-export"]);
+    // a database without migration 0038: the monitor goes all the same
+    await ingest(w.env, w.app.token, nodeBody());
+    w.sql.db.exec("DROP TABLE platform_alerts");
+    expect((await call(w.env, "DELETE", `${w.base}/monitors/nightly-export`, { cookie: w.s.cookie })).status).toBe(200);
+    expect((await body(w.get("monitors"))).monitors).toEqual([]);
   });
 
   it("marks a deploy", async () => {
@@ -422,6 +459,26 @@ describe("platform API: the genclass command (/api/cli/platform, CLI_PLATFORM_FR
     expect((await call(w.env, "GET", `/api/cli/platform/issues?app=${w.app.id}`, { cookie: w.s.cookie })).status).toBe(403);
   });
 
+  it("an app id the terminal cannot read is app_not_found, alike whether missing, deleted or another account's; a resource that does not exist is not_found", async () => {
+    const w = await world();
+    const cli = await cliToken(w.env, w.s.cookie);
+    const get = async (sub: string, app: string) => {
+      const r = await call(w.env, "GET", `/api/cli/platform/${sub}?app=${app}`, { bearer: cli, origin: null });
+      return { status: r.status, body: await body(r) };
+    };
+    const bob = await signedIn(w.env, "bob@example.com");
+    const theirs = await createApp(w.env, bob.cookie, "Theirs");
+    const gone = await createApp(w.env, w.s.cookie, "Gone");
+    expect((await call(w.env, "DELETE", `/api/account/projects/${gone.id}`, { body: { confirm: "delete" }, cookie: w.s.cookie })).status).toBe(204);
+    const unknown = { status: 404, body: { ok: false, code: "app_not_found", error: "This account and its teams have no app with that id." } };
+    for (const app of ["0000000000000000", theirs.id, gone.id, "", "not an id"]) {
+      for (const sub of ["issues", "overview", "monitors/nightly-export", "nothing"]) expect(await get(sub, encodeURIComponent(app)), `${sub} ${app}`).toEqual(unknown);
+    }
+    // the account's own app: a resource, or a thing of the app's, that does not exist
+    for (const sub of ["nothing", "issues/0000000000000000", "monitors/nope", "overview/more"]) expect(await get(sub, w.app.id), sub).toEqual({ status: 404, body: { ok: false, code: "not_found", error: "not found" } });
+    expect((await get("issues", w.app.id)).status).toBe(200);
+  });
+
   it("a terminal approved before the page listed these reads is asked to sign in again", async () => {
     const t = setup();
     setNow(new Date(Date.parse(CLI_PLATFORM_FROM) - 60_000));
@@ -542,6 +599,23 @@ describe("platform API: the app's own Sentry DSN (upstream.ts, migration 0037)",
     const after = upstreamFetch(200);
     await envelope(w.env, w.app.token, { fetch: after.f }).res;
     expect(after.calls.filter((c) => c.url.includes("sentry.io"))).toEqual([]);
+  });
+
+  it("goes with the app: deleting the app deletes its settings row (the sealed DSN) and its alert rows", async () => {
+    const w = await world({ INTEGRATIONS_KEY: KEY });
+    const other = await createApp(w.env, w.s.cookie, "Other");
+    for (const app of [w.app, other]) {
+      expect((await call(w.env, "PUT", `/api/account/projects/${app.id}/platform/upstream`, { cookie: w.s.cookie, body: { dsn: DSN } })).status).toBe(200);
+      w.sql.db.prepare("INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?, 'job', 'nightly-export', 'failing', ?, 1)").run(app.token, NOW.toISOString());
+    }
+    const count = (table: string, token: string) => Number(w.sql.rows(`SELECT COUNT(*) AS n FROM ${table} WHERE token = ?`, token)[0]!.n);
+    expect(count("platform_settings", w.app.token)).toBe(1);
+    expect((await call(w.env, "DELETE", `/api/account/projects/${w.app.id}`, { body: { confirm: "delete" }, cookie: w.s.cookie })).status).toBe(204);
+    expect(count("platform_settings", w.app.token)).toBe(0);
+    expect(count("platform_alerts", w.app.token)).toBe(0);
+    // another app's stay
+    expect(count("platform_settings", other.token)).toBe(1);
+    expect(count("platform_alerts", other.token)).toBe(1);
   });
 
   it("belongs to the account that saved it: an app moved to another account stops passing envelopes on to the old owner's Sentry", async () => {

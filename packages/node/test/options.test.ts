@@ -47,7 +47,33 @@ describe("options and environment", () => {
     expect(r2.ok).toMatchObject({ key: "gc_opt", service: "svc", environment: "staging" });
     const r3 = resolveOptions({}, { GENCLASS_KEY: "k", GENCLASS_ENVIRONMENT: "qa", GENCLASS_SERVICE: "env-svc" }, "/nowhere");
     if (!("ok" in r3)) throw new Error("off");
-    expect(r3.ok).toMatchObject({ endpoint: DEFAULT_ENDPOINT, url: "https://genclass.dev/v1/ingest", environment: "qa", service: "env-svc", release: null });
+    expect(r3.ok).toMatchObject({ endpoint: DEFAULT_ENDPOINT, url: "https://genclass.dev/api/v1/ingest", environment: "qa", service: "env-svc", release: null });
+  });
+
+  it("the default posts to https://genclass.dev/api/v1/ingest, the path genclass.dev routes to the collector", () => {
+    // genclass.dev sends only /api/* (and a few page paths) to the collector (telemetry-worker/wrangler.toml routes):
+    // https://genclass.dev/v1/ingest would never reach it.
+    expect(DEFAULT_ENDPOINT).toBe("https://genclass.dev/api");
+    const r = resolveOptions({ key: "gc_x" }, {}, "/nowhere");
+    if (!("ok" in r)) throw new Error("off");
+    expect(r.ok.url).toBe("https://genclass.dev/api/v1/ingest");
+    expect(new URL(r.ok.url).pathname.startsWith("/api/")).toBe(true);
+  });
+
+  it("an endpoint the app sets is used as given, with /v1/ingest after it", () => {
+    for (const [given, url] of [
+      ["https://genclass.dev", "https://genclass.dev/v1/ingest"],
+      ["https://collector.example.com/", "https://collector.example.com/v1/ingest"],
+      ["https://genclass.dev/api", "https://genclass.dev/api/v1/ingest"],
+      ["http://127.0.0.1:8787/base//", "http://127.0.0.1:8787/base/v1/ingest"],
+    ] as const) {
+      const byOption = resolveOptions({ key: "k", endpoint: given }, {}, "/nowhere");
+      if (!("ok" in byOption)) throw new Error("off");
+      expect(byOption.ok.url, given).toBe(url);
+      const byEnv = resolveOptions({}, { GENCLASS_KEY: "k", GENCLASS_ENDPOINT: given }, "/nowhere");
+      if (!("ok" in byEnv)) throw new Error("off");
+      expect(byEnv.ok.url, given).toBe(url);
+    }
   });
 
   it("clamps numbers and reads the checks switches", () => {

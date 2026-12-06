@@ -76,7 +76,10 @@ and sends anonymous diagnostics from public hosts by default (`GenClass.init({ t
 ## 5. Use
 
 Ask for `genclass_sessions` and `genclass_heatmap` to read what real visitors did (recorded visits as stories, clicks
-per element, FCP and LCP per page; both need `GENCLASS_DASHBOARD`), `genclass_findings` after reproducing a bug, `genclass_explore` after changing code that fetches or submits,
+per element, FCP and LCP per page; both need `GENCLASS_DASHBOARD`), `genclass_issues`, `genclass_issue`,
+`genclass_trace` and `genclass_performance` to read the app's production errors (ranked, then one with its stack,
+mapped to the source when the app uploaded source maps), traces as waterfalls with their measured checks, and page speed (they need `GENCLASS_DASHBOARD` too,
+and only read), `genclass_findings` after reproducing a bug, `genclass_explore` after changing code that fetches or submits,
 `genclass_replay` to confirm a bug before fixing it and its fix after, and `genclass_scan {url}` to audit a page for
 visual bugs before calling a UI change done (it needs Playwright's Chromium: `npx playwright install chromium`, with `npm i -D playwright` first if the project has
 no Playwright, after the user says yes; the same audit from a terminal is `npx @genclass/runtime@0.3.0 scan <url> --local`). When the

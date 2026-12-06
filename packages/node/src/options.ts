@@ -11,7 +11,11 @@ import { join } from "node:path";
 import { CHECK_NAMES, DEFAULT_CHECKS, type CheckConfig, type CheckName } from "./checks.js";
 import { hostMatcher, type HostRule } from "./hosts.js";
 
-export const DEFAULT_ENDPOINT = "https://genclass.dev";
+/**
+ * The collector when the app sets none. genclass.dev sends only /api/* (and a few page paths) to the collector, so the
+ * default carries /api: records go to https://genclass.dev/api/v1/ingest.
+ */
+export const DEFAULT_ENDPOINT = "https://genclass.dev/api";
 
 /** Per-check settings: `false` turns a check off; an object changes its threshold. */
 export interface ChecksOption {
@@ -29,7 +33,7 @@ export interface ChecksOption {
 export interface Options {
   /** The app's project key (`gc_...`). Env: GENCLASS_KEY. Without one the SDK does nothing. */
   key?: string;
-  /** The collector. Env: GENCLASS_ENDPOINT. Default https://genclass.dev. */
+  /** The collector; records go to `<endpoint>/v1/ingest`. Env: GENCLASS_ENDPOINT. Default https://genclass.dev/api. */
   endpoint?: string;
   /** This service's name. Env: GENCLASS_SERVICE. Default: the `name` in ./package.json. */
   service?: string;

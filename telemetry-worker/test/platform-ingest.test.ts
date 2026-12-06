@@ -213,11 +213,17 @@ describe("an app's platform rows go with the app; the crons sweep and check (lif
     const other = await createProject(w.sql.api, "Other", NOW);
     await w.post("/v1/ingest", JSON.stringify(nodeBody()), bearer(w.p.token));
     await w.post("/v1/ingest", JSON.stringify(nodeBody()), bearer(other.token));
+    // the app's settings row (a sealed Sentry DSN, migration 0037) and its alert rows (migration 0038)
+    for (const token of [w.p.token, other.token]) {
+      w.sql.db.prepare("INSERT INTO platform_settings (token, upstream, upstream_account, upstream_host, upstream_project, upstream_set) VALUES (?, 'v1.sealed', 'acct', 'o1.ingest.sentry.io', '42', ?)").run(token, NOW.toISOString());
+      w.sql.db.prepare("INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?, 'job', 'nightly-export', 'failing', ?, 1)").run(token, NOW.toISOString());
+    }
     await forgetPlatform(w.sql.api, w.env.BUCKET, [w.p.token]);
-    for (const t of ["issues", "issue_events", "traces", "trace_parts", "logs", "monitors", "release_sessions", "perf_hist"]) {
+    for (const t of ["issues", "issue_events", "traces", "trace_parts", "logs", "monitors", "release_sessions", "perf_hist", "platform_settings", "platform_alerts"]) {
       expect(Number(w.sql.rows(`SELECT COUNT(*) AS n FROM ${t} WHERE token = ?`, w.p.token)[0]!.n), t).toBe(0);
     }
     expect(Number(w.sql.rows("SELECT COUNT(*) AS n FROM issues WHERE token = ?", other.token)[0]!.n)).toBe(1);
+    for (const t of ["platform_settings", "platform_alerts"]) expect(Number(w.sql.rows(`SELECT COUNT(*) AS n FROM ${t} WHERE token = ?`, other.token)[0]!.n), t).toBe(1);
   });
 
   it("the daily cron deletes what is past PRIVACY.md's retention; the minute cron finds a job that missed its run", async () => {

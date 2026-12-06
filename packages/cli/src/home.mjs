@@ -20,7 +20,10 @@ import { installedVersion, installGlobally, latestOnNpm, newer, readPrefs, saveP
 import { planName } from "./state.mjs";
 import { clean, header, inHome, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
 
-/** The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. */
+/**
+ * The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. A
+ * row's number is its place here and people type it, so a new command goes at the end.
+ */
 export const COMMANDS = [
   ["dashboard", "what GenClass found on your live site", true],
   ["problems", "every problem, by kind and page", true],
@@ -34,14 +37,6 @@ export const COMMANDS = [
   ["recordings", "visits, each one as a story", false],
   ["heatmap", "where they click, FCP and LCP per page", false],
   ["live", "who is on your site right now", false],
-  ["issues", "the errors your app reported", false],
-  ["traces", "requests and jobs, step by step", false],
-  ["speed", "Web Vitals and the slowest routes", false],
-  ["logs", "log lines, newest first", false],
-  ["monitors", "scheduled jobs and uptime checks", false],
-  ["releases", "sessions and crashes per release", false],
-  ["sourcemaps", "source maps, for readable stacks", false],
-  ["migrate", "keep Sentry, see its errors here too", false],
   ["health", "how GenClass runs on your pages", false],
   ["report", "the period as Markdown", false],
   ["export", "every stored event, as a file", false],
@@ -57,6 +52,15 @@ export const COMMANDS = [
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
+  // added after the rows above, never between them: people type these numbers, so a row keeps its number
+  ["issues", "the errors your app reported", false],
+  ["traces", "requests and jobs, step by step", false],
+  ["speed", "Web Vitals and the slowest routes", false],
+  ["logs", "log lines, newest first", false],
+  ["monitors", "scheduled jobs and uptime checks", false],
+  ["releases", "sessions and crashes per release", false],
+  ["sourcemaps", "source maps, for readable stacks", false],
+  ["migrate", "keep Sentry, see its errors here too", false],
 ];
 
 const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "issue", "resolve", "ignore", "reopen", "trace", "logout", "whoami", "version", "connect", "init", "audit"];

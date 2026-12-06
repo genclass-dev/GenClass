@@ -9,9 +9,10 @@
 //   request passed after that. A single failed request never changes the state.
 // - A check-in is what src/platform/model.ts kept of it. Nothing else is stored, and nothing is scrubbed again.
 // - Every state change is one statement that reads the old state back (`was`), so two requests at once report one
-//   change. Counters are added in SQL, never read and written back. What a check-in read before its batch (is it the
-//   newest, which schedule is stored) is checked again in that statement, so a request that read before another's
-//   batch was stored cannot undo it.
+//   change; each MonitorChange carries it, so the alert engine tells a job's change of state once and a repeat of
+//   the same state never, whatever its own rows say. Counters are added in SQL, never read and written back. What a
+//   check-in read before its batch (is it the newest, which schedule is stored) is checked again in that statement,
+//   so a request that read before another's batch was stored cannot undo it.
 // - Bounded work. nextRun jumps field by field: at most MAX_STEPS (4,000) steps in all and at most 6 tries of about 30
 //   time-zone lookups each, with no loop over the minutes of a year; a schedule with no date (31 February) answers
 //   NEVER_MS. recordCheckIns: 1 read, then 1 batch of at most 3 statements per check-in plus 1 (61 for the 20
@@ -96,9 +97,18 @@ export interface MonitorChange {
    * after the job was failing or missed. down, up: an uptime check changed state.
    */
   change: "failed" | "missed" | "timed-out" | "recovered" | "down" | "up";
+  /**
+   * The monitor's state just before this change, read back by the statement that made it (`was`): a job's failed or
+   * timed-out run with `was` "failing", or a missed run with `was` "missed", is one more of the same, not a change of
+   * state. The alert engine (alerts.ts) tells a job's problem only when it changes the state.
+   */
+  was: MonitorState;
   at: string;
   detail: string;
 }
+
+/** A state as a statement read it back; "unknown" for anything else. */
+const stateOf = (v: unknown): MonitorState => (v === "ok" || v === "failing" || v === "missed" || v === "down" ? v : "unknown");
 
 /** One run of a job or one request of an uptime check. */
 export interface MonitorRun {
@@ -816,9 +826,9 @@ export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBat
     if (row.last_at && row.last_at > when) continue;
     if (c.status === "error") {
       const after = c.ms !== undefined ? ` after ${took(c.ms)}` : "";
-      changes.push({ token, slug: c.slug, kind: "cron", change: "failed", at: when, detail: `The job reported an error${after}.${row.fails > 1 ? ` ${row.fails} failed runs in a row.` : ""}` });
+      changes.push({ token, slug: c.slug, kind: "cron", change: "failed", was: stateOf(row.was), at: when, detail: `The job reported an error${after}.${row.fails > 1 ? ` ${row.fails} failed runs in a row.` : ""}` });
     } else if (c.status === "ok" && row.state === "ok" && (row.was === "failing" || row.was === "missed")) {
-      changes.push({ token, slug: c.slug, kind: "cron", change: "recovered", at: when, detail: `The job finished without an error. It was ${row.was === "missed" ? "missed" : "failing"} before.` });
+      changes.push({ token, slug: c.slug, kind: "cron", change: "recovered", was: stateOf(row.was), at: when, detail: `The job finished without an error. It was ${row.was === "missed" ? "missed" : "failing"} before.` });
     }
   }
   return changes;
@@ -1001,7 +1011,7 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
         db
           .prepare(
             "UPDATE monitors SET was = state, state = 'failing', since = CASE WHEN state = 'failing' THEN since ELSE ?3 END, fails = fails + 1, updated = ?3 " +
-              "WHERE token = ?1 AND slug = ?2 AND kind = 'cron' AND EXISTS (SELECT 1 FROM monitor_runs WHERE token = ?1 AND slug = ?2 AND id = ?4 AND status = 'in_progress') RETURNING slug, fails",
+              "WHERE token = ?1 AND slug = ?2 AND kind = 'cron' AND EXISTS (SELECT 1 FROM monitor_runs WHERE token = ?1 AND slug = ?2 AND id = ?4 AND status = 'in_progress') RETURNING slug, was, fails",
           )
           .bind(run.token, run.slug, nowIso, run.id),
         db.prepare(`UPDATE monitor_runs SET status = 'timeout', ms = ${elapsedSql("?4")}, deadline = NULL WHERE token = ?1 AND slug = ?2 AND id = ?3 AND status = 'in_progress'`).bind(run.token, run.slug, run.id, nowIso),
@@ -1035,7 +1045,7 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
           .prepare(
             "UPDATE monitors SET was = state, state = 'missed', since = CASE WHEN state = 'missed' THEN since ELSE ?3 END, misses = misses + 1, updated = ?3, " +
               "next_at = CASE WHEN misses + 1 >= ?7 THEN NULL ELSE ?5 END, due_at = CASE WHEN misses + 1 >= ?7 THEN NULL ELSE ?6 END " +
-              "WHERE token = ?1 AND slug = ?2 AND kind = 'cron' AND next_at = ?4 RETURNING slug, misses",
+              "WHERE token = ?1 AND slug = ?2 AND kind = 'cron' AND next_at = ?4 RETURNING slug, was, misses",
           )
           .bind(m.token, m.slug, nowIso, m.next_at, next.next, next.due, MISSES_STOP),
       );
@@ -1062,17 +1072,17 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
       stmts.push(...trims(db, touched));
       const out = await db.batch(stmts);
       for (const { at, run } of lateAt) {
-        const row = rowsOf<{ slug: string; fails: number }>(out, at)[0];
+        const row = rowsOf<{ slug: string; was: string; fails: number }>(out, at)[0];
         if (!row) continue;
         const minutes = run.deadline ? Math.max(1, Math.round((Date.parse(run.deadline) - Date.parse(run.at)) / MIN_MS)) : MAX_RUNTIME_MIN;
-        changes.push({ token: run.token!, slug: run.slug, kind: "cron", change: "timed-out", at: run.deadline ?? nowIso, detail: `The run that started at ${minuteOf(run.at)} reported no end within ${minutes} ${minutes === 1 ? "minute" : "minutes"}.` });
+        changes.push({ token: run.token!, slug: run.slug, kind: "cron", change: "timed-out", was: stateOf(row.was), at: run.deadline ?? nowIso, detail: `The run that started at ${minuteOf(run.at)} reported no end within ${minutes} ${minutes === 1 ? "minute" : "minutes"}.` });
       }
       for (const { at, m } of missedAt) {
-        const row = rowsOf<{ slug: string; misses: number }>(out, at)[0];
+        const row = rowsOf<{ slug: string; was: string; misses: number }>(out, at)[0];
         if (!row) continue;
         const margin = m.margin_min ?? MARGIN_MIN;
         const stop = row.misses >= MISSES_STOP ? ` After ${MISSES_STOP} missed runs in a row the job is no longer expected until it checks in again.` : row.misses > 1 ? ` ${row.misses} missed runs in a row.` : "";
-        changes.push({ token: m.token, slug: m.slug, kind: "cron", change: "missed", at: m.next_at!, detail: `No check-in for the run expected at ${minuteOf(m.next_at!)}, ${margin} ${margin === 1 ? "minute" : "minutes"} after it was due.${stop}` });
+        changes.push({ token: m.token, slug: m.slug, kind: "cron", change: "missed", was: stateOf(row.was), at: m.next_at!, detail: `No check-in for the run expected at ${minuteOf(m.next_at!)}, ${margin} ${margin === 1 ? "minute" : "minutes"} after it was due.${stop}` });
       }
       claimed = claimAt.filter(({ at }) => rowsOf<{ slug: string }>(out, at).length > 0).map(({ m }) => m);
     }
@@ -1107,9 +1117,9 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
       const row = rowsOf<{ slug: string; was: string; state: string; fails: number }>(out, i * 2 + 1)[0];
       if (!row) return;
       if (row.state === "down" && row.was !== "down") {
-        changes.push({ token: m.token, slug: m.slug, kind: "uptime", change: "down", at: nowIso, detail: `${plainAddress(m.url)} failed ${row.fails} requests in a row. The last one: ${p.why}.` });
+        changes.push({ token: m.token, slug: m.slug, kind: "uptime", change: "down", was: stateOf(row.was), at: nowIso, detail: `${plainAddress(m.url)} failed ${row.fails} requests in a row. The last one: ${p.why}.` });
       } else if (row.state === "ok" && row.was === "down") {
-        changes.push({ token: m.token, slug: m.slug, kind: "uptime", change: "up", at: nowIso, detail: `${plainAddress(m.url)} answers again (${p.why}, ${took(p.ms)}).` });
+        changes.push({ token: m.token, slug: m.slug, kind: "uptime", change: "up", was: "down", at: nowIso, detail: `${plainAddress(m.url)} answers again (${p.why}, ${took(p.ms)}).` });
       }
     });
   } catch {

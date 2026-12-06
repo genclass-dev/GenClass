@@ -169,11 +169,14 @@ function lockOf(l, host) {
 function refusal(r, host) {
   const j = obj(r.json);
   const problems = j.locked && typeof j.locked === "object" && j.locked.problems ? lockOf(j.locked.problems, host) : null;
+  // a 404 about the app itself (deleted, or not this account's), not about the issue, trace, monitor or map asked for
+  const appGone = r.status === 404 && j.code === "app_not_found";
   return {
     ok: false,
     status: r.status,
     reason: typeof j.error === "string" && r.status !== 401 ? j.error.slice(0, 300) : failure(r),
-    ...(r.status === 404 ? { notFound: true } : {}),
+    ...(r.status === 404 && !appGone ? { notFound: true } : {}),
+    ...(appGone ? { appGone: true } : {}),
     ...(j.reauth === true ? { reauth: true } : {}),
     // the genclass command is Pro's on a server that still sells it (paywall.mjs)
     ...(r.status === 402 && j.needs_pro === true ? { needsPro: cliOf({ ...j, paid: false }, host) } : {}),
@@ -186,9 +189,10 @@ function refusal(r, host) {
 
 /**
  * One call to the platform's routes for a terminal: `opts.method` (GET) /api/cli/platform/<resource>?app=<id>&<q>.
- * Never rejects: resolves { ok: true, status, json } or { ok: false, status, reason, notFound?, reauth?, needsPro?,
- * problems?, planUrl? } (`problems`: the app's plan has no issues, and which plan has them; `planUrl`: its plan has no
- * dashboard, `reason` the server's sentence).
+ * Never rejects: resolves { ok: true, status, json } or { ok: false, status, reason, notFound?, appGone?, reauth?,
+ * needsPro?, problems?, planUrl? } (`appGone`: a 404 with the code "app_not_found", the app was deleted or is not this
+ * account's; `notFound`: any other 404; `problems`: the app's plan has no issues, and which plan has them; `planUrl`:
+ * its plan has no dashboard, `reason` the server's sentence).
  * @param {{ access_token: string, host: string }} creds
  * @param {string} id the app's id
  * @param {string} resource "issues", "issues/<id>", "traces", ... (src/platform/api.ts)
@@ -218,10 +222,21 @@ async function ask(o, creds, call, deps) {
 }
 
 /**
- * Says why a call was refused (session.mjs refused, and the platform's own two: a plan without issues, an app whose
- * plan has no dashboard). Returns 1. `list`: a 404 means this genclass.dev has no such route.
+ * Says why a call was refused (session.mjs refused, and the platform's own three: an app that is gone, a plan without
+ * issues, an app whose plan has no dashboard). Returns 1. `list`: a 404 without the code "app_not_found" means this
+ * genclass.dev has no such route.
  */
 function refuse(r, ctx) {
+  if (r.appGone) {
+    if (ctx.json) out(JSON.stringify({ ok: false, error: "app not found: deleted, or not on this account", run: "npx genclass apps" }));
+    else {
+      out();
+      warn("The app was not found: it was deleted, or it is not on this account.");
+      hintLine("Your apps", "npx genclass apps");
+      out();
+    }
+    return 1;
+  }
   if (r.problems) {
     if (ctx.json) out(JSON.stringify({ ok: false, error: "issues are not in this app's plan", locked: { problems: { plan: r.problems.plan, trial_days: r.problems.trialDays, upgrade_url: r.problems.upgradeUrl, run: "npx genclass upgrade" } } }));
     else {
@@ -259,7 +274,8 @@ function arrive(host, token, what) {
   title(`How ${what} get here`);
   block("A Sentry SDK, with this DSN:", "    ", "    ", c.gray);
   out(`    ${c.cyan(dsnOf(host, token))}`);
-  block(`Or an OpenTelemetry exporter (OTLP over HTTP) to ${host}/v1/traces, /v1/logs and /v1/metrics, with the header:`, "    ", "    ", c.gray);
+  // the endpoint under /api, as the dashboard gives it: genclass.dev sends only /api/* to the collector (PROTOCOL.md 6)
+  block(`Or an OpenTelemetry exporter (OTLP over HTTP) with its endpoint set to ${host}/api/v1/otlp and the header:`, "    ", "    ", c.gray);
   out(`    ${c.cyan(`authorization: Bearer ${token}`)}`);
   out(`    ${c.gray("Moving from Sentry")}  ${c.cyan("npx genclass migrate sentry")}`);
 }
@@ -1523,7 +1539,7 @@ async function upload(o, deps, dir) {
       continue;
     }
     // a refusal that holds for every map (the key, the sign-in, the plan, the network) ends the upload
-    if ([0, 401, 402, 403].includes(r.status) || r.json?.reauth === true || r.json?.locked === true) {
+    if ([0, 401, 402, 403].includes(r.status) || r.json?.reauth === true || r.json?.locked === true || (r.status === 404 && r.json?.code === "app_not_found")) {
       stopped = { ...refusal(r, host), said: typeof r.json?.error === "string" ? r.json.error.slice(0, 200) : failure(r) };
       failed.push({ map: m.rel, error: stopped.said });
       break;

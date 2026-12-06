@@ -10,6 +10,11 @@
 //   followed by what this command's other steps wrote (remove.mjs). `dashboard` is this command's own view
 //   (app.mjs); signed out, in a folder with an app's private link, it prints that link (the runtime CLI's own).
 //   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs).
+//   `issues`, `issue`, `resolve`, `ignore`, `reopen`, `traces`, `trace`, `speed`, `logs`, `monitors` (`add`,
+//   `remove`), `releases` and `sourcemaps` (`upload`, `delete`) are the platform in the terminal (platform.mjs);
+//   `migrate sentry` moves an app from Sentry side by side (migrate.mjs), and `remove` takes out the .env lines it
+//   wrote. `sourcemaps upload` with GENCLASS_SECRET_KEY set is CI's: the app's secret key is its sign-in, so neither
+//   the sign-in nor the plan gate is asked for.
 // - Every command works with a free account since genclass.dev's plans.json version 10 (2026-12-04); plans differ in
 //   apps, history, model runs and team. SETUP_COMMANDS need only the sign-in (paywall.mjs requireSignIn), and every
 //   other command but FREE_COMMANDS passes paywall.mjs requirePro first (signed out: the sign-in, free; then the

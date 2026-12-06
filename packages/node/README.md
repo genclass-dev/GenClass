@@ -37,7 +37,7 @@ Every option can also come from an environment variable. An option passed to `in
 | option | environment | default | what it does |
 |---|---|---|---|
 | `key` | `GENCLASS_KEY` | none | the project key; without it the SDK is off |
-| `endpoint` | `GENCLASS_ENDPOINT` | `https://genclass.dev` | the collector; records go to `<endpoint>/v1/ingest` |
+| `endpoint` | `GENCLASS_ENDPOINT` | `https://genclass.dev/api` | the collector; records go to `<endpoint>/v1/ingest` |
 | `service` | `GENCLASS_SERVICE` | `name` in `./package.json` | this service's name |
 | `release` | `GENCLASS_RELEASE` | none | the version running, such as `api@1.4.2` or a commit; release health is counted per release |
 | `environment` | `GENCLASS_ENVIRONMENT`, else `NODE_ENV` | none | `production`, `staging`... |
@@ -294,12 +294,12 @@ dropped.
 An app that already exports OTLP over HTTP can send it to GenClass with no SDK. Set two environment variables:
 
 ```sh
-OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev
+OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev/api/v1/otlp
 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20gc_your_project_key"
 ```
 
-Traces, logs and metrics go to `/v1/traces`, `/v1/logs` and `/v1/metrics`, JSON or protobuf, and are cut down like
-every other record.
+The exporter adds `/v1/traces`, `/v1/logs` and `/v1/metrics` to that address. Traces, logs and metrics are read as
+JSON or protobuf and are cut down like every other record.
 
 ## Already using Sentry?
 

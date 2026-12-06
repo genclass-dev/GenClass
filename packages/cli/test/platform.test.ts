@@ -21,6 +21,7 @@ import { run, usage } from "../src/cli.mjs";
 import { COMMANDS as MENU, read } from "../src/home.mjs";
 import { detectSentry, dsnSource, migrate, planSentryRemoval, SENTRY_START } from "../src/migrate.mjs";
 import * as platform from "../src/platform.mjs";
+import { wrap } from "../src/tui.mjs";
 import { ACCOUNT, fakeServer, HOST, isolate, overview, printed, project, SESSION, tempDir, TOKEN, write } from "./helpers.js";
 import { plainLines, tooWide } from "./stats.js";
 
@@ -83,14 +84,12 @@ const nodeBody = (release = "api@1.4.2") => ({
   sessions: [{ status: "errored", count: 1, ts: NOW - 700 }],
 });
 /** A browser's page-speed measurements: 24 LCPs of /checkout on phones, held up by loading the hero image late. */
-// Without a device: the account API's speed read without ?device counts only the samples whose device was not known
-// (src/platform/api.ts passes "" to pageSpeed), so the measurements here carry none and --device is checked by its query.
 const browserBody = () => ({
   schema: INGEST_SCHEMA,
   source: "browser",
   sdk: "genclass-browser/0.3.0",
   release: "web@1.0.0",
-  vitals: Array.from({ length: 24 }, (_, i) => ({ name: "LCP", value: 3000 + i * 10, route: "/checkout", ts: NOW - 5000 + i, target: "img.hero", parts: { ttfb: 300, loadDelay: 1500, loadTime: 900, renderDelay: 300 } })),
+  vitals: Array.from({ length: 24 }, (_, i) => ({ name: "LCP", value: 3000 + i * 10, route: "/checkout", ts: NOW - 5000 + i, device: "mobile", target: "img.hero", parts: { ttfb: 300, loadDelay: 1500, loadTime: 900, renderDelay: 300 } })),
 });
 
 /** POST /v1/ingest with the app's public key, as the SDKs do. */
@@ -187,6 +186,9 @@ describe("genclass issues, issue, resolve, ignore and reopen against the collect
     expect(text).toContain("No open issue.");
     expect(text).toContain(`https://${empty.token}@genclass.dev/1`);
     expect(text).toContain(`authorization: Bearer ${empty.token}`);
+    // the exporter's endpoint under /api, as the dashboard gives it: genclass.dev sends only /api/* to the collector
+    expect(text).toContain("with its endpoint set to https://genclass.dev/api/v1/otlp and the header:");
+    expect(text).not.toContain("genclass.dev/v1/traces");
     expect(text).toContain("npx genclass migrate sentry");
     expect(text).not.toMatch(/@genclass\/node|pip install genclass/);
   });
@@ -550,6 +552,69 @@ describe("genclass's platform commands against a stand-in (src/platform.mjs)", (
     expect(flat(r.text)).toContain("This genclass.dev cannot do this from the terminal yet.");
   });
 
+  it("an app that is gone (404 with the code app_not_found) is said as such, with the apps command; a 404 without the code keeps its answer", async () => {
+    const T = "a".repeat(32);
+    const MAP = "b".repeat(32);
+    const gone = { status: 404, json: { ok: false, code: "app_not_found", error: "No app with that id in this account or its teams." } };
+    const g = standIn({
+      "GET /api/cli/platform/issues": gone,
+      "GET /api/cli/platform/logs": gone,
+      [`GET /api/cli/platform/traces/${T}`]: gone,
+      "DELETE /api/cli/platform/monitors/nightly-export": gone,
+      [`DELETE /api/cli/platform/sourcemaps/${MAP}`]: gone,
+    });
+    const calls = [
+      () => platform.issues(g.o, g.deps),
+      () => platform.issue({ ...g.o, words: ["1"] }, g.deps),
+      () => platform.logs(g.o, g.deps),
+      () => platform.trace({ ...g.o, words: [T] }, g.deps),
+      () => platform.monitors({ ...g.o, words: ["remove", "nightly-export"] }, g.deps),
+      () => platform.sourcemaps({ ...g.o, words: ["delete", MAP] }, g.deps),
+    ];
+    for (const fn of calls) {
+      const r = await said(fn);
+      expect(r.code).toBe(1);
+      expect(tooWide(r.text)).toEqual([]);
+      const text = flat(r.text);
+      expect(text).toContain("The app was not found: it was deleted, or it is not on this account.");
+      expect(text).toContain("Your apps npx genclass apps");
+      expect(text).not.toMatch(/cannot do this from the terminal|No (issue|trace|monitor|source map)/);
+    }
+    expect(await jsonOf(() => platform.issues({ ...g.o, json: true }, g.deps))).toEqual({ ok: false, error: "app not found: deleted, or not on this account", run: "npx genclass apps" });
+    // gone while an upload runs: it stops at the first map, as for a refused sign-in, and says why
+    const up = standIn({ "GET /api/cli/platform/sourcemaps": { json: { maps: [], count: 0, bytes: 0 } } });
+    const mapText = JSON.stringify({ version: 3, sources: [], mappings: "AAAA" });
+    write(up.o.cwd, { "dist/a.js.map": mapText, "dist/b.js.map": mapText });
+    // a map's body is gzip, which the stand-in does not read: its POST is answered here
+    let posts = 0;
+    const fetchFn = (async (u: string | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET").toUpperCase() !== "POST") return up.fetchFn(u as string, init);
+      posts++;
+      return new Response(JSON.stringify(gone.json), { status: 404, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const u = await said(() => platform.sourcemaps({ ...up.o, words: ["upload", "dist"] }, { ...up.deps, fetchFn }));
+    expect(u.code).toBe(1);
+    expect(flat(u.text)).toContain("The app was not found: it was deleted, or it is not on this account.");
+    expect(posts).toBe(1);
+    // the same routes answering 404 without the code: what was asked for is not there, as before
+    const missing = { status: 404, json: { ok: false, error: "not found" } };
+    const m = standIn({ [`GET /api/cli/platform/traces/${T}`]: missing, "DELETE /api/cli/platform/monitors/nightly-export": missing, [`DELETE /api/cli/platform/sourcemaps/${MAP}`]: missing });
+    const t = await said(() => platform.trace({ ...m.o, words: [T] }, m.deps));
+    expect(t.code).toBe(2);
+    expect(flat(t.text)).toContain(`No trace ${T} in this app (a trace is kept 14 days).`);
+    const mon = await said(() => platform.monitors({ ...m.o, words: ["remove", "nightly-export"] }, m.deps));
+    expect(mon.code).toBe(2);
+    expect(flat(mon.text)).toContain('No monitor "nightly-export" in this app.');
+    const map = await said(() => platform.sourcemaps({ ...m.o, words: ["delete", MAP] }, m.deps));
+    expect(map.code).toBe(2);
+    expect(flat(map.text)).toContain(`No source map ${MAP} in this app.`);
+    for (const x of [t, mon, map]) expect(flat(x.text)).not.toContain("The app was not found");
+    // and a list route without the code: this genclass.dev has no such route
+    const old = await said(() => platform.logs(m.o, m.deps));
+    expect(old.code).toBe(1);
+    expect(flat(old.text)).toContain("This genclass.dev cannot do this from the terminal yet.");
+  });
+
   /** An issue as the list gives it. */
   const row = (id: string, k = 0) => ({ id, title: `TypeError${k}`, culprit: `f${k} (src/a.ts)`, message: `boom ${k}`, level: "error", handled: false, status: "open", events: 3, sessions: 2, trend: [], isNew: false, regressedAt: null, lastSeen: new Date(NOW - 60_000).toISOString() });
   const hex16 = (k: number) => `${k.toString(16).padStart(4, "0")}${"a".repeat(12)}`;
@@ -647,7 +712,7 @@ describe("genclass's platform commands against a stand-in (src/platform.mjs)", (
     const r = await said(() => migrate({ ...s.o, dryRun: true }, s.deps));
     expect(r.code).toBe(0);
     expect(tooWide(r.text)).toEqual([]);
-    expect(flat(r.text)).toContain("The app's owner saves your Sentry DSN on the app's Sentry page, in the browser: you are on its team, and only the owner can.");
+    expect(flat(r.text)).toContain("The app's owner saves your Sentry DSN in the dashboard's Sentry view, under Copy to your Sentry: you are on its team, and only the owner can.");
     expect(flat(r.text)).toContain(`${HOST}/account/apps/proj000000000001#sentry`);
   });
 });
@@ -704,9 +769,15 @@ describe("genclass migrate sentry (src/migrate.mjs)", () => {
     expect(text).toContain("src/instrument.ts:3 Sentry.init reads SENTRY_DSN");
     expect(text).toContain("api/main.py:4 sentry_sdk.init reads PY_SENTRY_DSN");
     expect(text).toContain("src/client.tsx:2 Sentry.init has its DSN in the code (https://…@o1.ingest.sentry.io/42)");
-    expect(text).toContain("1 Keep Sentry Save your Sentry DSN on the app's Sentry page, in the browser.");
+    expect(text).toContain("1 Keep Sentry Save your Sentry DSN in the dashboard's Sentry view, under Copy to your Sentry. Only the browser can set it.");
     // the link opens the Sentry setting itself (the dashboard's #sentry view)
     expect(text).toContain(`${HOST}/account/apps/${w.app.id}#sentry`);
+    // what the copy is, as the server does it (collector.ts sentryIngest, src/platform/sentry-tee.ts): only an envelope
+    // GenClass accepted, one try, no retry, missing when Sentry is down or refuses it, from GenClass's address. Never
+    // that the IP fields are empty: Sentry fills an IP from the request (GenClass's), and a server SDK's body keeps its own
+    expect(text).toContain("GenClass then sends Sentry one copy of each envelope it accepts, unchanged, in one try with no retry: when Sentry does not answer or refuses it, that envelope is missing there.");
+    expect(text).toContain("Sentry sees GenClass's server address, not your users': an IP address or country it reads from the request is not theirs.");
+    expect(text).not.toMatch(/keeps what it has now|every envelope|fields are empty|stay empty/);
     expect(text).toContain(`SENTRY_DSN=https://${w.app.token}@genclass.dev/1`);
     expect(text).toContain(`PY_SENTRY_DSN=https://${w.app.token}@genclass.dev/1`);
     expect(text).toContain("In .env, .env.production, and where your host sets SENTRY_DSN:");
@@ -837,6 +908,31 @@ describe("genclass: the platform's commands in the command line (src/cli.mjs, sr
     } finally {
       if (before === undefined) delete process.env.GENCLASS_SECRET_KEY;
       else process.env.GENCLASS_SECRET_KEY = before;
+    }
+  });
+
+  it("a platform command in a sentence is never broken across lines, its words and its flags' values with it (src/tui.mjs wrap)", () => {
+    const cmds = [
+      "npx genclass issues --resolved",
+      "npx genclass issue 2 --print",
+      "npx genclass resolve 1 --release api@1.4.3",
+      "npx genclass ignore 3",
+      "npx genclass reopen 1",
+      "npx genclass traces --slow",
+      "npx genclass trace <id>",
+      "npx genclass speed --device phone --range 30d",
+      "npx genclass logs --level warn",
+      "npx genclass monitors add https://x.io/up --every 5",
+      "npx genclass monitors remove <name>",
+      "npx genclass releases --range 7d",
+      "npx genclass sourcemaps upload <dir> --release w@2",
+      "npx genclass sourcemaps delete <id>",
+      "npx genclass migrate sentry --dry-run",
+    ];
+    const text = cmds.map((cmd, i) => `Step ${i}: ${cmd} and some words after it.`).join(" ");
+    for (const cols of [52, 58, 70]) {
+      const joined = wrap(text, cols).join("\n");
+      for (const cmd of cmds) expect(joined, `${cols}: ${cmd}`).toContain(cmd);
     }
   });
 });

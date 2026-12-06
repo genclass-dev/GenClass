@@ -1638,6 +1638,57 @@ An independent review before the merge found the first version's patterns slow o
 missing common forms (Windows paths as Python quotes them, home directories off the root, hosts without a scheme);
 `test/sentry.test.ts` now holds each of those cases, a time bound, and the check that scrubbing twice changes nothing.
 
+## The platform: errors, traces, logs and monitoring
+
+`src/platform/` (AGENTS.md rule 15; PRIVACY.md "Errors, traces, logs and monitoring"). `model.ts` is the one place
+that decides what is kept of a record; every way in goes through it before a store sees anything.
+
+**Ingest routes.** genclass.dev sends only `/api/*` (and the page paths in `wrangler.toml`) to this worker, so the
+addresses an app uses there are the ones under `/api/`.
+
+| route | what | code |
+|---|---|---|
+| `POST /api/v1/ingest` (also `/v1/ingest`) | `genclass-ingest/1`: the runtime's monitor chunk, `@genclass/node`, the Python package | `ingest.ts` `INGEST_PATH` |
+| `POST /api/v1/otlp/v1/traces`, `/logs`, `/metrics` (also at the root, under `/api/`, `/otlp/` and `/api/otlp/`) | OTLP over HTTP, protobuf or JSON; `OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev/api/v1/otlp` | `ingest.ts` `OTLP_PATH`, `otlp.ts` |
+| `POST /api/<number>/envelope/` and `/store/` | a Sentry SDK whose DSN names the app's project key; also passed on unchanged to the app's own Sentry when its owner saved a DSN | `collector.ts` `sentryIngest`, `sentry-items.ts`, `upstream.ts`, `sentry-tee.ts` |
+
+The formats and what is kept: `docs/platform/PROTOCOL.md`. The reads (the account, a private link, the `genclass`
+command from `CLI_PLATFORM_FROM`, CI with the app's secret key): `docs/platform/API.md` and `api.ts`. The
+dashboard's views of it all: `ui.ts`. Alerts: `alerts.ts`.
+
+**Migrations** (apply them in order with `wrangler d1 migrations apply`, as above):
+
+| migration | tables | written by |
+|---|---|---|
+| `0031_issues.sql` | `issues`, `issue_counts`, `issue_events`, `issue_overflow` | `issues.ts` |
+| `0032_traces.sql` | `traces`, `trace_parts`, `trace_links`, `trace_hours` | `traces.ts` |
+| `0033_logs_metrics.sql` | `logs`, `log_quota`, `metric_points`, `metric_buckets`, `metric_series`, `metric_usage` | `logs.ts`, `metrics.ts` |
+| `0034_monitors_releases.sql` | `monitors`, `monitor_runs`, `releases`, `release_sessions`, `release_hours` | `monitors.ts`, `releases.ts` |
+| `0035_sourcemaps.sql` | `sourcemaps` (the maps themselves are in R2 under `sourcemaps/<token>/`) | `sourcemaps.ts` |
+| `0036_perf.sql` | `perf_hist`, `perf_causes`, `perf_releases`, `perf_keys` | `perf.ts` |
+| `0037_platform_settings.sql` | `platform_settings`: the app's Sentry DSN, sealed with `INTEGRATIONS_KEY`, and the one-time copy of `errors` | `upstream.ts` |
+| `0038_platform_alerts.sql` | `platform_alerts`: each alert's quiet period | `alerts.ts` |
+| `0039_session_state.sql` | `session_state`: a Sentry session id's digest, 3 days | `releases.ts` |
+
+**Crons** (`wrangler.toml` `crons`, `src/index.ts`):
+
+- Every minute (`* * * * *`, `lifecycle.ts` `MONITOR_CRON`): `platformMinute` checks jobs whose check-in is late,
+  runs that never ended and uptime checks that are due (`monitors.ts` `sweepMonitors`), then `alerts.ts`
+  `monitorAlerts` sends what changed.
+- Daily (`17 3 * * *`, with the rest of the daily work): `platformRetention` deletes each store's rows past their
+  retention (`lifecycle.ts` `KEEP_DAYS`), and `alerts.ts` `dailyAlerts` sends the page-speed and request-time
+  regressions, then deletes `platform_alerts` rows past their quiet periods.
+
+Deleting an app runs `lifecycle.ts` `forgetPlatform`: every store's rows, its source maps, its settings row and its
+alert rows.
+
+**On this machine.** `node telemetry-worker/scripts/local-collector.mjs [--port 8787] [--name "My app"]` serves the
+worker's own code (bundled with esbuild, as Wrangler bundles it) on 127.0.0.1, with `node:sqlite` in place of D1
+(every migration applied in order) and memory in place of R2. It creates one app and prints one JSON line with its
+port, origin, project key, secret, dashboard address and Sentry DSN; nothing leaves the machine and nothing is kept
+after it exits. The benches (`bench/sentry/`, `bench/otel/`) and the SDKs' end-to-end runs use it; as a module,
+`startLocalCollector()` also gives `sql()`, the R2 stand-in's objects and `tick(cron)` to run the scheduled handler.
+
 ## Reports by email
 
 A GenClass report about an account's apps goes to the account's email on the schedule it chooses, and an alert goes

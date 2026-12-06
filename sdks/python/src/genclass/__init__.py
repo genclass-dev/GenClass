@@ -68,8 +68,8 @@ def init(
 ) -> Client:
     """
     Starts reporting. Every option falls back to its environment variable (GENCLASS_KEY, GENCLASS_ENDPOINT,
-    GENCLASS_SERVICE, GENCLASS_RELEASE, GENCLASS_ENVIRONMENT); the endpoint defaults to https://genclass.dev. Without
-    a key the client is inert. Chains sys.excepthook, threading.excepthook and the running asyncio loop's handler, and
+    GENCLASS_SERVICE, GENCLASS_RELEASE, GENCLASS_ENVIRONMENT); the endpoint defaults to https://genclass.dev/api
+    (records go to <endpoint>/v1/ingest). Without a key the client is inert. Chains sys.excepthook, threading.excepthook and the running asyncio loop's handler, and
     flushes at exit (waiting at most 2 s). Returns the client: client.flush(timeout), client.close().
     """
     try:

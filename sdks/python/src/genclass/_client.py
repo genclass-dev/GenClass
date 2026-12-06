@@ -34,7 +34,9 @@ from ._util import Clock, Ids, clean_route, finite, level_name, metric_name, met
 from ._util import debug as debug_line
 from ._version import SDK
 
-DEFAULT_ENDPOINT = "https://genclass.dev"
+#: The collector when the app sets none. genclass.dev sends only /api/* (and a few page paths) to the collector, so the
+#: default carries /api: records go to https://genclass.dev/api/v1/ingest.
+DEFAULT_ENDPOINT = "https://genclass.dev/api"
 KEY_RE = re.compile(r"^gc_[A-Za-z0-9]{22}$")
 MESSAGE_MAX = 300
 #: Kinds of error remembered outside a request, to mark the first of each (the `first` field).

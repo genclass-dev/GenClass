@@ -4,6 +4,7 @@
 // crons, with a stubbed fetch and a stubbed EMAIL binding: the measured rules and their thresholds, the quiet periods,
 // a recovery closing its alert, the caps, what a payload carries (never a key, an e-mail address or a message), and
 // that nothing here can fail ingest or a cron.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
@@ -13,6 +14,7 @@ import { resetOwnerCache } from "../src/paid.js";
 import {
   ALERT_RULES,
   ALERT_VIEWS,
+  alertLink,
   alertRetention,
   dailyAlerts,
   EMAIL_RULES,
@@ -30,8 +32,8 @@ import {
 } from "../src/platform/alerts.js";
 import { setIssueStatus, type IssueChange } from "../src/platform/issues.js";
 import { MONITOR_CRON } from "../src/platform/lifecycle.js";
-import { INGEST_SCHEMA } from "../src/platform/model.js";
-import { deleteMonitor, upsertUptime } from "../src/platform/monitors.js";
+import { INGEST_SCHEMA, readIngest } from "../src/platform/model.js";
+import { deleteMonitor, recordCheckIns, upsertUptime } from "../src/platform/monitors.js";
 import type { PerfRegression } from "../src/platform/perf.js";
 import { REPORT_DAILY_CAP, type EmailMessage } from "../src/report.js";
 import { call, createApp, now, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
@@ -161,7 +163,8 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     const res = await w.ingest(errors());
     expect(res.status).toBe(202);
     const id = w.issueId();
-    const link = `https://genclass.dev/account/apps/${w.app.id}#${ALERT_VIEWS.issue}`;
+    // the dashboard's Issues view, open at this issue (src/platform/ui.ts #pf-issues/<id>)
+    const link = `https://genclass.dev/account/apps/${w.app.id}#pf-issues/${id}`;
     // Slack: one line of text with the link
     expect(w.out.slack()).toHaveLength(1);
     expect(JSON.parse(w.out.slack()[0]!.body)).toEqual({
@@ -221,7 +224,8 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect(text).toContain("New error: &lt;!channel&gt;&amp;&lt;");
     expect(text).not.toContain("<!channel>");
     expect(text.match(/</g)).toHaveLength(1);
-    expect(text.endsWith(`<https://genclass.dev/account/apps/${w.app.id}#issues|Open the dashboard>`)).toBe(true);
+    const id = String(w.rows("SELECT id FROM issues WHERE token = ?", w.app.token)[0]!.id);
+    expect(text.endsWith(`<https://genclass.dev/account/apps/${w.app.id}#pf-issues/${id}|Open the dashboard>`)).toBe(true);
   });
 
   it("a place that is not plainly a frame's is left out; a warning or a message alerts nothing", async () => {
@@ -249,18 +253,20 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
 
   it(`issue.spike: ${SPIKE_MIN} or more events in two hours and ${SPIKE_FACTOR} x (2 x usual + 1); once an hour; never for an ignored issue`, async () => {
     const w = await world();
-    await w.ingest(errors());
+    // first seen 3 hours ago, before the two recent hours: it has a past to jump against
+    const old = new Date(NOW.getTime() - 3 * HOUR);
+    await w.ingest(errors({ at: old }), old);
     const id = w.issueId();
     // a steady issue: 5 an hour in each of the 22 hours before, so 12 more is no spike (needs 4 x 11 = 44)
     const hourKey = (ms: number) => new Date(ms).toISOString().slice(0, 13);
-    for (let h = 2; h < 2 + SPIKE_BASE_HOURS; h++) w.sql.db.prepare("INSERT INTO issue_counts (token, id, bucket, events, sessions) VALUES (?, ?, ?, 5, 0)").run(w.app.token, id, hourKey(NOW.getTime() - h * HOUR));
+    for (let h = 2; h < 2 + SPIKE_BASE_HOURS; h++) w.sql.db.prepare("INSERT OR REPLACE INTO issue_counts (token, id, bucket, events, sessions) VALUES (?, ?, ?, 5, 0)").run(w.app.token, id, hourKey(NOW.getTime() - h * HOUR));
     await w.ingest(errors({ n: 12 }), new Date(NOW.getTime() + MIN));
     expect(w.out.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["issue.new"]);
-    // with no usual count, 1 + 12 + 12 events since 11:00 is one
+    // with no usual count, 12 + 12 events since 11:00 is one
     w.sql.db.prepare("DELETE FROM issue_counts WHERE token = ? AND bucket < ?").run(w.app.token, hourKey(NOW.getTime() - HOUR));
     await w.ingest(errors({ n: 12 }), new Date(NOW.getTime() + 2 * MIN));
     const spike = JSON.parse(w.out.hooks().at(-1)!.body);
-    expect(spike).toMatchObject({ rule: "issue.spike", title: "Error jumped: TypeError in totalOf (srv/app/src/orders.ts)", detail: "25 events since 11:00 UTC against about 0 in two hours usually.", link: `https://genclass.dev/account/apps/${w.app.id}#issues` });
+    expect(spike).toMatchObject({ rule: "issue.spike", title: "Error jumped: TypeError in totalOf (srv/app/src/orders.ts)", detail: "24 events since 11:00 UTC against about 0 in two hours usually.", link: `https://genclass.dev/account/apps/${w.app.id}#pf-issues/${id}` });
     expect(w.box.sent.map((m) => m.subject)).toContain("[P0] Acme shop: Error jumped: TypeError in totalOf (srv/app/src/orders.ts)");
     // within the hour: nothing more
     await w.ingest(errors({ n: 12 }), new Date(NOW.getTime() + 30 * MIN));
@@ -272,6 +278,27 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect(await setIssueStatus(w.env.DB!, w.app.token, id, "ignored", {}, new Date(NOW.getTime() + 64 * MIN))).toBe(true);
     await w.ingest(errors({ n: 20 }), new Date(NOW.getTime() + 3 * HOUR));
     expect(w.out.hooks().filter((s) => JSON.parse(s.body).rule === "issue.spike")).toHaveLength(2);
+  });
+
+  it("issue.spike needs history: never minutes after issue.new or issue.regressed, whatever the counts", async () => {
+    const w = await world();
+    const at = (min: number) => new Date(NOW.getTime() + min * MIN);
+    const rules = () => w.out.hooks().map((s) => JSON.parse(s.body).rule);
+    // a new issue's first burst (12:30) is issue.new's: more of it two minutes later is no jump "against about 0"
+    await w.ingest(errors({ n: 20 }));
+    await w.ingest(errors({ n: 12 }), at(2));
+    expect(rules()).toEqual(["issue.new"]);
+    // at 14:40 it was first seen before the two recent hours (from 13:00): a jump against its past is a spike
+    await w.ingest(errors({ n: 20 }), at(130));
+    expect(rules()).toEqual(["issue.new", "issue.spike"]);
+    expect(JSON.parse(w.out.hooks().at(-1)!.body).detail).toBe("20 events since 13:00 UTC against about 3 in two hours usually.");
+    // resolved, and back at 16:00: issue.regressed; its burst five minutes later (past the spike's quiet hour, and 32
+    // events against about 5 usually) is not a jump
+    expect(await setIssueStatus(w.env.DB!, w.app.token, w.issueId(), "resolved", {}, at(140))).toBe(true);
+    await w.ingest(errors({ n: 20, release: "api@1.4.3" }), at(210));
+    await w.ingest(errors({ n: 12, release: "api@1.4.3" }), at(215));
+    expect(rules()).toEqual(["issue.new", "issue.spike", "issue.regressed"]);
+    expect(w.box.sent.map((m) => m.subject).filter((x) => x.includes("Error jumped"))).toHaveLength(1);
   });
 
   it("nothing for an app without an account: no request, no email, no row", async () => {
@@ -365,7 +392,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     expect((await w.ingest(checkins("nightly-export", "ok", NOW))).status).toBe(202);
     expect(w.out.sent).toEqual([]);
     await cron(w.env, MONITOR_CRON, new Date("2026-12-06T03:30:00Z"));
-    const link = `https://genclass.dev/account/apps/${w.app.id}#${ALERT_VIEWS.job}`;
+    const link = `https://genclass.dev/account/apps/${w.app.id}#monitors/nightly-export`;
     expect(glob.hooks().map((s) => JSON.parse(s.body))).toEqual([
       expect.objectContaining({ rule: "job.missed", title: "Job missed its run: nightly-export", detail: expect.stringMatching(/^No check-in for the run expected at /), link }),
     ]);
@@ -384,6 +411,30 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     await w.ingest(checkins("nightly-export", "error", new Date("2026-12-06T04:05:00Z")), new Date("2026-12-06T04:05:00Z"));
     expect(w.out.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["job.recovered", "job.failed"]);
     expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job missed its run: nightly-export", "[P0] Acme shop: Job failed: nightly-export"]);
+  });
+
+  it("a job's failure is told when it changes the job's state, even after its recovery's alert call was lost; a repeat is not", async () => {
+    const w = await world();
+    const at = (min: number) => new Date(NOW.getTime() + min * MIN);
+    const failed = () => w.out.hooks().filter((s) => JSON.parse(s.body).rule === "job.failed");
+    await w.ingest(checkins("sync", "error", NOW));
+    expect(failed()).toHaveLength(1);
+    // one more failed run of the failing job: nothing
+    await w.ingest(checkins("sync", "error", at(1)), at(1));
+    expect(failed()).toHaveLength(1);
+    // it recovers, but the alert engine never hears of it (a database error in that call): monitors.ts stores the run
+    // and the job is ok, while platform_alerts still says failing
+    const ok = checkins("sync", "ok", at(2));
+    await recordCheckIns(w.env.DB!, w.app.token, readIngest(ok, at(2).getTime())!, at(2));
+    expect(w.rows("SELECT state FROM monitors WHERE slug = 'sync'")).toEqual([{ state: "ok" }]);
+    expect(w.rows("SELECT state FROM platform_alerts")).toEqual([{ state: "failing" }]);
+    // its next failure changes the job's state: told
+    await w.ingest(checkins("sync", "error", at(3)), at(3));
+    expect(failed()).toHaveLength(2);
+    expect(w.rows("SELECT state FROM platform_alerts")).toEqual([{ state: "failing" }]);
+    // and one more after it is not
+    await w.ingest(checkins("sync", "error", at(4)), at(4));
+    expect(failed()).toHaveLength(2);
   });
 
   it("a recovery closes its alert even with nowhere to send it, and goes nowhere its alert did not", async () => {
@@ -420,7 +471,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     const glob = recorder((u) => (u.startsWith("https://shop.example.com/") ? status : 200));
     vi.stubGlobal("fetch", glob.f);
     for (let i = 1; i <= 4; i++) await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
-    const link = `https://genclass.dev/account/apps/${w.app.id}#${ALERT_VIEWS.uptime}`;
+    const link = `https://genclass.dev/account/apps/${w.app.id}#monitors/${up.slug}`;
     expect(glob.hooks().map((s) => JSON.parse(s.body))).toEqual([
       expect.objectContaining({ rule: "uptime.down", title: `Uptime check down: ${up.slug}`, detail: "https://shop.example.com/health failed 3 requests in a row. The last one: HTTP 503.", link }),
     ]);
@@ -483,7 +534,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
         rule: "perf.regression",
         title: "Slower since release api@2",
         detail: expect.stringMatching(/^Measured check: GET \/api\/orders\/:id on api went from \d+ ms to \d+ ms at the 75th percentile \(\+\d+%\) against release api@1, over 60 samples\.$/),
-        link: `https://genclass.dev/account/apps/${w.app.id}#${ALERT_VIEWS.perf}`,
+        link: `https://genclass.dev/account/apps/${w.app.id}#perf`,
       }),
     ]);
     expect(w.box.sent).toEqual([]);
@@ -548,7 +599,10 @@ describe("alerts: a slow destination, the reads per call and the email's items (
     const mailbox = (s: string) => s.includes("report_alerts = 1");
     const plan = (s: string) => s.includes("apps_kept FROM accounts");
     // with destinations: the app's destinations and the hourly counts, nothing of the account
+    // issues first seen 3 hours ago (a spike needs history), and an error now that warms the owner's cache
+    const old = new Date(NOW.getTime() - 3 * HOUR);
     const w = await world();
+    await w.ingest(errors({ at: old }), old);
     await w.ingest(errors());
     const seen = reads(w);
     await w.ingest(errors(), new Date(NOW.getTime() + 30_000));
@@ -557,6 +611,7 @@ describe("alerts: a slow destination, the reads per call and the email's items (
     expect(seen.filter(plan)).toEqual([]);
     // email only: the account's email settings decide whether the counts are worth a read; its plan is not read
     const v = await world({ slack: false, webhook: false });
+    await v.ingest(errors({ at: old }), old);
     await v.ingest(errors());
     const seenV = reads(v);
     await v.ingest(errors(), new Date(NOW.getTime() + 30_000));
@@ -635,9 +690,9 @@ describe("the rules' pure parts", () => {
 
   it("issueAlert, monitorAlert and perfAlerts word what they measured; every rule has a view", () => {
     const c: IssueChange = { id: "abc", isNew: true, regressed: false, title: "TypeError", culprit: "x".repeat(10), level: "error", handled: true, events: 1 };
-    expect(issueAlert("issue.new", "tok", c, { release: null, environment: null })).toEqual({ rule: "issue.new", token: "tok", subject: "abc", title: "New error: TypeError", detail: "First seen.", view: "issues" });
-    expect(monitorAlert({ token: "t", slug: "s", kind: "cron", change: "exploded" as never, at: "", detail: "" })).toBeNull();
-    expect(monitorAlert({ token: "t", slug: "s", kind: "uptime", change: "down", at: "", detail: "d" })).toMatchObject({ rule: "uptime.down", subject: "s", view: "monitors" });
+    expect(issueAlert("issue.new", "tok", c, { release: null, environment: null })).toEqual({ rule: "issue.new", token: "tok", subject: "abc", title: "New error: TypeError", detail: "First seen.", view: "pf-issues" });
+    expect(monitorAlert({ token: "t", slug: "s", kind: "cron", change: "exploded" as never, was: "ok", at: "", detail: "" })).toBeNull();
+    expect(monitorAlert({ token: "t", slug: "s", kind: "uptime", change: "down", was: "unknown", at: "", detail: "d" })).toMatchObject({ rule: "uptime.down", subject: "s", view: "monitors" });
     const reg = (o: Partial<PerfRegression>): PerfRegression => ({ kind: "check", scope: "vital", key: "/checkout\tLCP\tmobile", name: "LCP", route: "/checkout", device: "mobile", release: "web@3", previous: "web@2", before: 2100, after: 2900, changePct: 38.1, samples: 120, ...o }) as PerfRegression;
     const out = perfAlerts("tok", [reg({}), reg({ key: "k2" }), reg({ release: "web@4", scope: "vital", name: "CLS", before: 0.05, after: 0.21, changePct: 320 }), reg({ release: "web@5" })]);
     expect(out.map((a) => [a.subject, a.detail])).toEqual([
@@ -645,5 +700,36 @@ describe("the rules' pure parts", () => {
       ["web@4", "Measured check: CLS on /checkout (mobile) went from 0.05 to 0.21 at the 75th percentile (+320%) against release web@2, over 120 samples."],
     ]);
     expect(ALERT_RULES.filter((r) => EMAIL_RULES.has(r))).toEqual(["issue.new", "issue.regressed", "issue.spike", "job.failed", "job.missed", "job.timed-out", "uptime.down"]);
+  });
+
+  it("monitorAlert: a job's problem is told when it changes the job's state (monitors.ts's `was`), never for one more of the same", () => {
+    const job = (change: string, was?: string) => monitorAlert({ token: "t", slug: "s", kind: "cron", change: change as never, ...(was ? { was: was as never } : {}), at: "", detail: "" });
+    // one more failed or timed-out run of a failing job, one more missed run of a missed one: nothing
+    expect(job("failed", "failing")).toBeNull();
+    expect(job("timed-out", "failing")).toBeNull();
+    expect(job("missed", "missed")).toBeNull();
+    // a change of state: told, and marked so that its claim does not depend on what platform_alerts last recorded
+    expect(job("failed", "ok")).toMatchObject({ rule: "job.failed", was: "ok" });
+    expect(job("failed", "missed")).toMatchObject({ rule: "job.failed", was: "missed" });
+    expect(job("timed-out", "unknown")).toMatchObject({ rule: "job.timed-out", was: "unknown" });
+    expect(job("missed", "failing")).toMatchObject({ rule: "job.missed", was: "failing" });
+    // a recovery, and a change without `was` (told once per change of the state last told)
+    expect(job("recovered", "failing")).not.toHaveProperty("was");
+    expect(job("failed")).toMatchObject({ rule: "job.failed" });
+    expect(job("failed")).not.toHaveProperty("was");
+  });
+
+  it("an alert's link opens the dashboard view that has it, at the issue or monitor itself", () => {
+    const o = "https://genclass.dev";
+    expect(alertLink(o, "app1", { view: ALERT_VIEWS.issue, subject: "0123456789abcdef" })).toBe(`${o}/account/apps/app1#pf-issues/0123456789abcdef`);
+    expect(alertLink(o, "app1", { view: ALERT_VIEWS.job, subject: "nightly-export" })).toBe(`${o}/account/apps/app1#monitors/nightly-export`);
+    expect(alertLink(o, "app1", { view: ALERT_VIEWS.uptime, subject: "shop-example-com-health-1a2b3c4d" })).toBe(`${o}/account/apps/app1#monitors/shop-example-com-health-1a2b3c4d`);
+    expect(alertLink(o, "app1", { view: ALERT_VIEWS.perf, subject: "web@3" })).toBe(`${o}/account/apps/app1#perf`);
+    // every view is one of the dashboard rail's (src/pages.ts), and the two with a thing under them are the ones the
+    // platform client's router opens one thing of (src/platform/ui.ts)
+    const pages = readFileSync(new URL("../src/pages.ts", import.meta.url), "utf8");
+    for (const v of new Set(Object.values(ALERT_VIEWS))) expect(pages, v).toContain(`{ href: "#${v}", label:`);
+    const ui = readFileSync(new URL("../src/platform/ui.ts", import.meta.url), "utf8");
+    expect(ui).toMatch(/var SUB: any = \{[^}]*"pf-issues": 1[^}]*\bmonitors: 1/);
   });
 });
