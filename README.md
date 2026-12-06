@@ -410,6 +410,14 @@ rows and 837,623 real-browser rows (§6). Recall is the open problem.
   can replay visits and show every screen live, with each visit's city and country (never the IP address). From `0.3.0-beta.11` it also sends how
   fast each page painted (FCP and LCP, numbers from the browser) and where in an element a click landed, for the dashboard's Heatmap. A console line says so on each recorded page; every opt-out turns it
   off ([TELEMETRY.md](packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta)).
+- **The monitor is off unless the app turns it on** (`monitor: true` with the app's token; unreleased, branch
+  `feat/platform-parity`): errors with their stack (function, file without its query, line and column), a scrubbed
+  message, the last 30 steps before an error (routes, the clicked element or changed field as a short selector,
+  requests as method and route with status and time; never element text or typed values), page speed with its cause,
+  failed and slow requests as spans, and one session outcome per page load, to the app's dashboard
+  ([TELEMETRY.md "Monitor"](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md)). Error
+  messages are the app's own text: e-mail addresses and query strings are removed on the page and again at the
+  collector. Every telemetry opt-out turns it off.
 - **Interaction analytics are off unless the app turns them on** (`analytics: true` with the app's token; new in
   `0.3.0-beta.1`): per page view the route, engaged time, scroll depth, and clicks, rage clicks and dead clicks per
   element (named from markup, never its text); and, within one page load, how each page view was reached, the route

@@ -1676,3 +1676,22 @@ headless visitors (desktop 1280x800, phone 390x664, desktop 1440x900, Chrome's o
 once someone was watching. Not measured yet: replay fidelity on real apps (pixel comparison on the demos, templates and
 `realapps/`), the copy's slice times on heavy pages, chunk sizes per minute of a real visit, and the collector's cost per
 visit. This is not a detection feature: there is no recall or false-intervention rate to report.
+
+## 30. The browser monitor's cost (development Mac, Node 22, 2026-12-05, branch `feat/platform-parity`)
+
+Error monitoring, page speed and traces in the browser (`InitOptions.monitor`, opt-in; TELEMETRY.md "Monitor"). The
+first load keeps only the stub (`src/monitor/start.ts`: two listeners and the lazy import); the rest is a chunk loaded
+after `GenClass.init` when the app turned it on.
+
+| what | measured |
+|---|---|
+| first load, `/auto`, minified + gzip (`test/first-load-size.mjs` against main at `b09c45e2`, built the same way) | 109.604 KB, main 109.149 KB: +0.454 KB |
+| first load, main entry | 101.324 KB, main 100.906 KB: +0.418 KB |
+| the chunk, `dist/monitor/index.js`, gzip -9 | 12.09 KB (38.3 KB raw) |
+
+`test/bundle.test.ts` now holds the first load under 109.66 KB and 101.4 KB. For scale, not a like-for-like
+comparison: Sentry's documented browser bundle sizes (gzip) are about 33 KB for errors alone and 55 KB with tracing,
+and those load up front; GenClass's first load is larger than either because it carries the runtime itself
+(observation, the situation engine, the policy gate), and the monitor adds the numbers above on top. Not measured yet:
+the chunk's CPU and memory on real pages, and the collector's cost per page load. This is not a detection feature:
+there is no recall or false-intervention rate to report.

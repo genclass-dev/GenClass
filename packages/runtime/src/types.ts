@@ -994,6 +994,31 @@ export interface InitOptions {
    */
   watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
   /**
+   * Error monitoring, page speed and traces for the app's dashboard (TELEMETRY.md "Monitor", docs/platform/PROTOCOL.md):
+   * uncaught errors and unhandled rejections with their stack (each frame's function, file without its query, line
+   * and column), errors the app passes to `runtime.reportError`, requests that got no answer or a 5xx, the last 30
+   * things before an error (routes, the clicked element or the changed field as a short selector, requests as
+   * "GET /api/orders/:id" with status and time; never element text or a typed value), page speed with its cause (LCP,
+   * CLS, INP, FCP, TTFB, freezes of 200 ms or more, script memory), one trace per page load with slow, failed and
+   * linked requests as spans, and one session outcome per page load. Messages lose addresses' query strings and
+   * e-mail addresses before they are sent, and the collector scrubs them again. Sent as `genclass-ingest/1` to the
+   * telemetry endpoint's sibling `/v1/ingest`, never into a decision or the model; it never adds a header or changes a
+   * request.
+   * **Default: off.** `true` (or an object) turns it on when telemetry is on and the app has its `token` (or your own
+   * `telemetry.endpoint`); every telemetry opt-out, Global Privacy Control and local hosts still turn it off. With your
+   * own `telemetry.transport` its batches go to that transport. The object form turns parts off (`{ vitals: false }`)
+   * and sets `traces`, the share of page loads whose requests all become spans (0 to 1, default 0.1). Also
+   * `data-monitor="on"`, `<meta name="genclass" content="monitor=on">`, `window.GENCLASS_CONFIG.monitor`.
+   */
+  monitor?: boolean | MonitorOptions;
+  /**
+   * The app's release (a version or a commit), sent with the monitor's records (InitOptions.monitor) so errors, page
+   * speed and sessions can be compared by release; at most 64 characters. `monitor.release` wins when both are set.
+   * Also `data-release`, `<meta name="genclass-release" content="...">`, `release=` in `<meta name="genclass">`,
+   * `window.GENCLASS_CONFIG.release`.
+   */
+  release?: string;
+  /**
    * Automatic state discovery: find the app's state without registering stores. **Default: on in the zero-code
    * entries** (`@genclass/runtime/auto*`, the script tag); off with `GenClass.init()` / `createRuntime()` unless set
    * here. Must be installed before the framework loads (the one line first). Covers React ≥ 16.8 component state
@@ -1419,6 +1444,37 @@ export interface AnalyticsStatus {
   stop(): void;
 }
 
+/** InitOptions.monitor as an object: every part is on unless set to false. */
+export interface MonitorOptions {
+  /** Uncaught errors, unhandled rejections and errors passed to runtime.reportError (default true). */
+  errors?: boolean;
+  /** LCP, CLS, INP, FCP, TTFB with their causes, freezes and script memory (default true). */
+  vitals?: boolean;
+  /** Requests answered with a 5xx or not at all as errors, and requests as spans of the page's trace (default true). */
+  requests?: boolean;
+  /** One session outcome per page load: ok, errored or crashed (default true). */
+  sessions?: boolean;
+  /**
+   * Share of page loads (and of route changes inside the app) whose requests all become spans, 0 to 1 (default 0.1).
+   * Failed requests, requests of 1,000 ms or more, requests whose answer names the server's trace and requests the
+   * app's own tracer marked sampled are always sent; at most 60 spans per page load, 50 of them requests.
+   */
+  traces?: number;
+  /** The app's release; wins over InitOptions.release. */
+  release?: string;
+}
+
+/** runtime.monitor: whether the monitor runs on this page (InitOptions.monitor), and why not. */
+export interface MonitorStatus {
+  readonly enabled: boolean;
+  /**
+   * Off: "option" (`monitor` not set, or `false`), "telemetry-off" (an opt-out, Global Privacy Control, a local host),
+   * "no-token" (no app token and the default endpoint), "unsupported" (no window to listen on), "error" (the monitor's
+   * code did not load), "rejected" (the collector answered 403: the key is no app's).
+   */
+  readonly reason?: string;
+}
+
 /** runtime.watch: whether this page is recorded for Live Watch and recordings (InitOptions.watch), and why not. */
 export interface WatchStatus {
   readonly enabled: boolean;
@@ -1812,6 +1868,8 @@ export interface Runtime {
   readonly analytics?: AnalyticsStatus;
   /** Live Watch and recordings for this page (InitOptions.watch, beta): whether it is recorded, and the consent switch. */
   readonly watch?: WatchStatus;
+  /** Error monitoring, page speed and traces for this page (InitOptions.monitor): whether it runs, and why not. */
+  readonly monitor?: MonitorStatus;
   /**
    * The last `n` measured visual check findings (InitOptions.visual), oldest first; at most 200 are kept. An empty
    * list until the checks have run (or when they are off).

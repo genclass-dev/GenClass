@@ -65,6 +65,7 @@ order: off < observe < guard < heal
 | 20 | `detect` (0.3.0) | reporting | `"possible"` where the effective mode is observe and `policy.thresholds.report` is unset, else `"likely"` | new |
 | 21 | `visual` (0.3.0; + `rt.checks()`, `rt.checkNow()`, the `check` event) | measured visual checks | `"local"` in `GenClass.init()` in a browser, `false` in `createRuntime()` | new (§4.20); `checks.stallMs` (0.3.0-beta.2, issue 94) |
 | 22 | `requestTimeoutMs` | heal | off | **proposed only, not implemented** (§4.21) |
+| 23 | `monitor`, `release` (unreleased; + `rt.monitor`) | error monitoring | off; once set, on with telemetry and the token, traces `0.1` | new (§4.22) |
 
 Built in, with no option: hidden tabs (§5.1): guard and heal skip background situations; observe defers them until
 the tab is visible. Observe also defers situations raised while the model loads (§5.3).
@@ -658,6 +659,35 @@ TELEMETRY.md, both READMEs, the CHANGELOG, the console notice check and the coll
 more, or a p95 latency of at least 3 times the host's 7-day median p95. Delivered to an email address or a webhook the
 app owner sets in the dashboard, at most once per host per 6 hours, with the counts and a link to the app's page. It
 depends on the telemetry fields above.
+
+### 4.22 `monitor` and `release` (unreleased)
+**Default** off (`reason: "option"`): existing apps send nothing new until they set it. Set, it runs whenever
+telemetry is on with the app's `token` or a custom `telemetry.endpoint`. What it sends: TELEMETRY.md "Monitor"; the format:
+[docs/platform/PROTOCOL.md](../platform/PROTOCOL.md). Types: `MonitorOptions`, `MonitorStatus` in `types.ts`.
+
+**Semantics.**
+- not set, or `false` (or `data-monitor="off"`, `monitor=off` in the meta tag, `GENCLASS_CONFIG.monitor: false`): nothing is
+  installed, no listener, no download, nothing sent. Every telemetry opt-out (`telemetry: false`,
+  `?genclass=no-telemetry`, `localStorage genclass.telemetry=off`, Global Privacy Control, `enabled: false`) turns it
+  off too (`reason: "telemetry-off"`); no token on the default endpoint: `"no-token"`.
+- `true` / an object (or `data-monitor="on"`, `monitor=on`, `GENCLASS_CONFIG.monitor`): on where telemetry is on; with a custom `telemetry.transport` that transport carries its batches.
+  Object fields: `errors`, `vitals`, `requests`, `sessions` (each on unless `false`), `traces` (0..1, default 0.1, a
+  value outside or not a number is the default or clamped), `release`.
+- `release`: `monitor.release`, then `release` (also `data-release`, `release=` in the meta tag,
+  `GENCLASS_CONFIG.release`), then `<meta name="genclass-release" content="...">` under `<head>`; at most 64 characters.
+- Read-only in every mode (rules 1 and 3): capture-phase passive listeners for `error` and `unhandledrejection`, a
+  wrapper of `rt.reportError` that calls the original with the same arguments, a wrapper of `rt.scopeOf` that only
+  reads an app-set `traceparent` or `sentry-trace` header, PerformanceObservers of its own. No header is added; no
+  request, response or page is held, delayed or changed; no event, fact or situation changes.
+- Limits per page load: 20 errors (the same one 3 times), 60 spans (50 of them for requests), 10 freezes, 30 requests
+  of at most 60 kB. A 429 (or a 503 with Retry-After) pauses it; a 403 stops it (`reason: "rejected"`); 3 failed
+  sends in a row end its sending for the page load.
+
+**Precedence.** `monitor` not set or `false` > any telemetry opt-out > no token on the default endpoint > on.
+
+**Tests.** `test/monitor.test.ts` (gating, early errors, caps, crumbs, requests and traces, sessions, page speed,
+batches, the same event log and situation on and off), `test/monitor-units.test.ts` (stack formats, scrubbing,
+selectors, trace headers, the 60 kB cut, the page-speed arithmetic), `test/options.test.ts` (`monitor` and `release`).
 
 ## 5. Built-in behaviours (no option)
 

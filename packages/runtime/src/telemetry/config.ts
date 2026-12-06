@@ -32,6 +32,13 @@ export const TELEMETRY_NOTICE =
   "[GenClass] Sends anonymous diagnostics (decisions and counts, no page text) to improve the model. Opt out: GenClass.init({ telemetry: false }) or ?genclass=no-telemetry.";
 /** Appended to TELEMETRY_NOTICE when the app set a token (InitOptions.token). */
 export const TELEMETRY_TOKEN_NOTICE = "With this app's token they also feed its private GenClass dashboard.";
+/**
+ * Said once per page when the monitor starts (InitOptions.monitor, TELEMETRY.md "Monitor"): what it sends and how to
+ * turn it off. The lazy chunk prints it (src/monitor/index.ts NOTICE, the same text: test/monitor.test.ts), so the
+ * first load does not carry it.
+ */
+export const MONITOR_NOTICE =
+  "[GenClass] Monitoring is on: errors with their stack, page speed and slow or failed requests go to this app's dashboard, scrubbed, never typed text. Opt out: GenClass.init({ monitor: false }) or ?genclass=no-telemetry.";
 
 /**
  * Hosts where the default-on telemetry stays off: local development and private networks. An explicit

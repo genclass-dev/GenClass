@@ -519,6 +519,51 @@ no visit from the EU, the EEA, the UK, Switzerland or Quebec: its collector refu
 from, and keeps nothing of them. Anywhere else an app asks first, leave `watch` off and call `runtime.watch.start()`
 once the visitor agrees; `runtime.watch.stop()` stops and forgets the tab's recording. `runtime.watch` reports `{ enabled, reason?, recording }`.
 
+### Monitor
+
+Unreleased (branch `feat/platform-parity`). **Off unless the app turns it on** (`monitor: true`, an object,
+`data-monitor="on"`, `monitor=on` in the meta tag or `GENCLASS_CONFIG.monitor`); then it runs while telemetry is on
+with the app's token (or your own `telemetry.endpoint`), and every opt-out below turns it off with the rest of
+telemetry. With your own `telemetry.transport`, that transport carries its batches too. It reports, for the app's dashboard, the errors the page hits, how fast the page is and why, and the
+requests that failed or were slow, in the `genclass-ingest/1` format
+([docs/platform/PROTOCOL.md](https://github.com/genclass-dev/GenClass/blob/main/docs/platform/PROTOCOL.md)). The
+console says once per page that it is on. It runs in a lazy chunk (`dist/monitor/index.js`); the first load carries
+only its listeners for early errors (the first 5 are kept until the chunk is there).
+
+```ts
+GenClass.init({ token: "gc_…", release: "web@1.4.2", monitor: { traces: 0.1 } });
+```
+
+(also `data-monitor="off"`, `data-release`, `<meta name="genclass" content="monitor=off, release=web@1.4.2">`,
+`<meta name="genclass-release" content="web@1.4.2">`, `window.GENCLASS_CONFIG.monitor` and `.release`). `monitor` may
+be an object: `errors`, `vitals`, `requests`, `sessions` (each `false` leaves that part out), `traces` (the share of
+page loads whose requests all become spans, 0 to 1, default 0.1) and `release` (wins over the top-level `release`).
+
+**What is sent**, to `/v1/ingest` next to the telemetry endpoint (`https://genclass.dev/api/v1/ingest` by default),
+in batches with the app's token, `source: "browser"`, `sdk: "genclass-runtime/<version>"` and the release:
+
+| record | what it holds |
+|---|---|
+| error | an uncaught error or unhandled rejection (`handled: false`), an error passed to `runtime.reportError` (`handled: true`), or a failed request (`RequestFailed`, `handled: true`: an answer of 500 or more, or none; never an abort, never a status under 500). Its type; its message with e-mail addresses and query strings taken out, at most 300 characters; its stack frames (function name, the script's address without its query or fragment, line, column, whether the file is the page's own); the route; the time; the page load's trace id; `first` for the first of its kind in the page load; and the last 30 steps before it: route changes (the route), clicks (the element as tag, `#id`, `[data-testid]` and up to two classes, never its text), changed fields (the field the same way, never its value), requests (method and route with ids as `:id`, the status and ms) and earlier errors (their type), each with how long before. While Live Watch records, the recording's id and the ms into it. At most 20 per page load, the same error at most 3 times. |
+| page speed | once per page load, when the page is first hidden or left: LCP (with its element as a selector, an image's address without its query (a `data:` address as its media type only), and its time in four parts: first byte, load delay, load time, render delay), CLS (with the element that moved most), FCP, TTFB; INP once per view (at the first hidden after an interaction, or when a change of route inside the app leaves the view), with its element, its three parts (input delay, processing, presentation) and the three scripts that ran longest then (file without its query, function name, ms); FREEZE for each frame of 200 ms or more, with its scripts (at most 10 per page load); MEM, the JavaScript heap in MB (Chrome); RENDERS, React commits in the busiest second (when state discovery found React). Each with the route and the device class (mobile, tablet, desktop, from the viewport width and the pointer). A page that started hidden reports no LCP or FCP; a page restored from the back/forward cache is a new page load. |
+| span | one trace per page load: the page load (navigation start to the load event, named by its route), each change of route inside the app (a trace of its own), and each request that failed, took 1 s or more, carries the server's span or falls in the `traces` share: method, route with ids as `:id`, status, the host when it is another site's, the bytes received, its time. A request whose answer has `Server-Timing: traceparent;desc="00-…"` is linked to that server span; a request the app's own tracer sent with a `traceparent` or `sentry-trace` header joins that trace. At most 60 per page load. |
+| session | one per page load: `ok`, `errored` (a handled error) or `crashed` (an uncaught one), sent when the page is first hidden or left. |
+
+**Never sent**: page text, typed values, input values, the query string or fragment of the page or of a request,
+request or response bodies or headers (a request header is only read for an app-set trace id, and is never changed),
+cookies, local variables, source lines, the user agent, an IP address, any visitor id, what a `data:` address holds
+(a frame's, a script's or an image's: only its media type is sent). A value thrown that is not an `Error` is sent as
+`Non-Error value (<its class>)`, never with its content (its own `name` included). The collector cleans every record
+again before it stores it (PROTOCOL.md section 4).
+
+**How it sends**: its own requests, never through the page's observed `fetch` (text/plain, no cookies, `sendBeacon`
+when the page is hidden or left): 2 s after the last error, at 20 records, and when the page is hidden. At most 60 kB
+per request (the oldest spans are left out first) and 30 requests per page load. A 429, or a 503 with Retry-After,
+pauses it and drops what it holds; a 403 stops it for the page, and so do 3 failed sends in a row (no answer, or an
+error status). It never stops or delays the other telemetry, and nothing it reads reaches a decision, a situation or
+the model: it adds no header and holds, delays or changes no request, response or page. `runtime.monitor` reports `{ enabled, reason? }` (reasons: option, telemetry-off, no-token,
+unsupported, error, rejected).
+
 ## App tokens and dashboards
 
 New in `0.3.0` (`0.2.x` ignores a token and sends neither `token` nor `fn`). An app can set a **token**
@@ -629,6 +674,8 @@ GenClass.init({
     include: { situation: true },    // also send the redacted situation text (default: off)
   },
   analytics: true,                   // 0.3.0-beta.1: interaction analytics for the app's dashboard (default: off; needs the token; visits and navigation paths from 0.3.0-beta.2)
+  monitor: { traces: 0.1 },          // unreleased: errors, page speed, traces (default: off; on with the token once set; "Monitor" above)
+  release: "web@1.4.2",              // unreleased: the monitor's release name
 });
 ```
 

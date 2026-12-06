@@ -384,6 +384,14 @@ observing with no download and no worker.
   it also sends how fast each page painted (FCP and LCP, numbers from the browser) and where in an element a
   click landed, for the dashboard's Heatmap. A console line says so on each recorded page; every opt-out turns it off
   ([TELEMETRY.md](TELEMETRY.md#live-watch-and-recordings-beta)).
+- **The monitor is off unless the app turns it on** (`monitor: true` with the app's token; unreleased, branch
+  `feat/platform-parity`): errors with their stack (function, file without its query, line and column), a scrubbed
+  message, the last 30 steps before an error (routes, the clicked element or changed field as a short selector,
+  requests as method and route with status and time; never element text or typed values), page speed with its cause,
+  failed and slow requests as spans, and one session outcome per page load, to the app's dashboard
+  ([TELEMETRY.md "Monitor"](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md)). Error
+  messages are the app's own text: e-mail addresses and query strings are removed on the page and again at the
+  collector. Every telemetry opt-out turns it off.
 - **Interaction analytics are off unless you turn them on** (new in `0.3.0-beta.1`; `0.3.0-beta.0` does not have
   them). `GenClass.init({ token, analytics: true })` also sends, per page view, the route, engaged time, scroll depth,
   and clicks, rage clicks and dead clicks per element (the element named from markup, never its text), and from
@@ -1118,8 +1126,8 @@ retraining, which has not been measured
   ([RESULTS.md §10](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#10-release-030-beta0-first-load-and-telemetry-volume-ci)).
   The interaction-analytics stub measured about 108.5 / 100.4 KB on its branch (§15); `0.3.0-beta.1` to `beta.4` are
   not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23), and `test/bundle.test.ts` keeps them
-  under 109.2 KB and 100.95 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
-  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB). The model worker, ONNX
+  under 109.66 KB and 101.4 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
+  Watch's stub, +0.14 KB, §30 the monitor's stub, +0.45 KB, §10 the `requests.protect` fix, +0.12 KB). The model worker, ONNX
   Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm` (3.1 MB brotli; 5.5 MB
   with WebGPU, per the install tests) is never part of your build. The script-tag file is about 129 KB gzip.
 - **Model:** with onnxruntime-web 1.30 on single-thread WASM, a forward pass takes an estimated 182 / 330 / 599 ms at
