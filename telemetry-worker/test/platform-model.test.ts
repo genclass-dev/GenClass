@@ -1,6 +1,6 @@
 // The platform's record model (src/platform/model.ts): what is kept of a record, whatever dialect sent it.
 import { describe, expect, it } from "vitest";
-import { addRecords, batchSize, cleanAttrs, cleanCheckIn, cleanError, cleanFrames, cleanLog, cleanMetric, cleanRoute, cleanSession, cleanSpan, cleanTarget, cleanTime, cleanVital, emptyBatch, hexId, INGEST_SCHEMA, LIMITS, PAST_MS, readIngest, sqlShape } from "../src/platform/model.js";
+import { addRecords, batchSize, cleanAttrs, cleanCheckIn, cleanError, cleanFrames, cleanLog, cleanMetric, cleanRoute, cleanSession, cleanSpan, cleanTarget, cleanTime, cleanVital, emptyBatch, hexId, INGEST_SCHEMA, LIMITS, PAST_MS, readIngest, sidDigest, sqlShape } from "../src/platform/model.js";
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
 const TRACE = "0af7651916cd43dd8448eb211c80319c";
@@ -147,6 +147,10 @@ describe("platform model: spans, logs, metrics", () => {
   });
 
   it("drops a span without valid ids and a parent that is the span itself", () => {
+    // the op is a short class, as the Sentry and OTLP adapters keep it: a native SDK's dotted op becomes its first part
+    expect(cleanSpan({ traceId: TRACE, spanId: SPAN, name: "GET /api/orders/:id", op: "http.server", start: NOW, ms: 2 }, NOW)!.op).toBe("http");
+    expect(cleanSpan({ traceId: TRACE, spanId: SPAN, name: "q", op: "DB.Query", start: NOW, ms: 2 }, NOW)!.op).toBe("db");
+    expect(cleanSpan({ traceId: TRACE, spanId: SPAN, name: "load", op: "pageload", start: NOW, ms: 2 }, NOW)!.op).toBe("pageload");
     expect(cleanSpan({ traceId: "x", spanId: SPAN, name: "a" }, NOW)).toBeNull();
     expect(cleanSpan({ traceId: TRACE, spanId: SPAN, parentId: SPAN, name: "a" }, NOW)!.parentId).toBeUndefined();
     expect(cleanAttrs({ nothing: 1 })).toBeUndefined();
@@ -194,6 +198,13 @@ describe("platform model: check-ins, sessions, vitals", () => {
   it("reads sessions and vitals", () => {
     expect(cleanSession({ status: "crashed", count: 3, ts: NOW }, NOW)).toEqual({ status: "crashed", count: 3, ts: NOW });
     expect(cleanSession({ status: "fine" }, NOW)).toBeNull();
+    // a session id is kept only as a one-way digest; one that is not 32 hex characters (dashes aside) is dropped
+    const id = "fda00e93-3162-466c-8499-62eaa4d04e2a";
+    const s = cleanSession({ status: "errored", count: 9, ts: NOW, sid: id, update: true }, NOW)!;
+    expect(s).toEqual({ status: "errored", count: 1, ts: NOW, sid: sidDigest(id.replace(/-/g, "")), update: true });
+    expect(JSON.stringify(s)).not.toContain("fda00e93");
+    expect(sidDigest("a".repeat(32))).not.toBe(sidDigest("b".repeat(32)));
+    expect(cleanSession({ status: "ok", ts: NOW, sid: "not-an-id" }, NOW)).toEqual({ status: "ok", count: 1, ts: NOW });
     const v = cleanVital(
       {
         name: "INP",

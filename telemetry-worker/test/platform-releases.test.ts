@@ -394,6 +394,101 @@ describe("listReleases: session updates (a Sentry SDK's first error or crash aft
   });
 });
 
+describe("sessions with an id (a Sentry SDK's single sessions; releases.ts \"Sessions with an id\", migration 0039)", () => {
+  const SID = (i: number): string => i.toString(16).padStart(32, "a");
+  /** Session records with ids: [status, sid, ts, later] (later: not the session's first record). */
+  function byId(release: string | null, list: [PSession["status"], string, number, boolean?][]): PBatch {
+    const b = emptyBatch("node", { release: release ?? undefined });
+    b.sessions = list.map(([status, sid, ts, later]) => ({ status, count: 1, ts, sid, ...(later ? { update: true as const } : {}) }));
+    return b;
+  }
+
+  it("Sentry for Node: a first record that already errored, then 'exited' with the error, is one errored session", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    // what @sentry/node sends: the process session's first record (status ok, errors 1: errored) with its first event,
+    // then exited (errors 1: errored) at the end; and the requests' aggregates (one exited, one errored)
+    await recordSessions(sql.api, TOK, byId("api@1", [["errored", SID(1), n - 3 * MIN]]), at(-3 * MIN));
+    await recordSessions(sql.api, TOK, byId("api@1", [["errored", SID(1), n - MIN, true]]), at(-MIN));
+    await recordSessions(sql.api, TOK, sessions("api@1", [["ok", 1, n - MIN], ["errored", 1, n - MIN]]), at(-MIN));
+    const [r] = await listReleases(sql.api, TOK, { now: NOW });
+    expect(r).toMatchObject({ release: "api@1", sessions: 3, counts: { ok: 1, errored: 2, crashed: 0, abnormal: 0 } });
+  });
+
+  it("a session moves only to a worse outcome, once each, on the day it was counted on; a healthy later record adds nothing", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    // started yesterday, errored today, crashed today; a second one stays ok through two later records
+    await recordSessions(sql.api, TOK, byId("web@1", [["ok", SID(1), n - DAY], ["ok", SID(2), n - DAY]]), at(-DAY));
+    await recordSessions(sql.api, TOK, byId("web@1", [["errored", SID(1), n - 2 * HOUR, true], ["ok", SID(2), n - 2 * HOUR, true]]), at(-2 * HOUR));
+    await recordSessions(sql.api, TOK, byId("web@1", [["crashed", SID(1), n - HOUR, true], ["errored", SID(1), n - HOUR, true], ["ok", SID(2), n - HOUR, true]]), at(-HOUR));
+    expect(sql.rows("SELECT day, status, count FROM release_sessions WHERE count != 0 ORDER BY day, status")).toEqual([
+      { day: "2026-12-04", status: "crashed", count: 1 },
+      { day: "2026-12-04", status: "ok", count: 1 },
+    ]);
+    const [r] = await listReleases(sql.api, TOK, { now: NOW });
+    expect(r).toMatchObject({ sessions: 2, counts: { ok: 1, errored: 0, crashed: 1, abnormal: 0 } });
+    expect(sql.rows("SELECT sid, status FROM session_state ORDER BY sid")).toEqual([
+      { sid: SID(1), status: "crashed" },
+      { sid: SID(2), status: "ok" },
+    ]);
+  });
+
+  it("records of one id in one batch count once; an id not kept counts as a new session", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    expect(await recordSessions(sql.api, TOK, byId("web@2", [["ok", SID(3), n - MIN], ["errored", SID(3), n - MIN, true], ["crashed", SID(4), n - MIN, true]]), NOW)).toBe(2);
+    const [r] = await listReleases(sql.api, TOK, { now: NOW });
+    expect(r).toMatchObject({ sessions: 2, counts: { ok: 0, errored: 1, crashed: 1, abnormal: 0 } });
+  });
+
+  it("an id is counted per app; ids of another app are not read", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    await recordSessions(sql.api, TOK, byId("web@3", [["ok", SID(5), n - MIN]]), NOW);
+    await recordSessions(sql.api, OTHER, byId("web@3", [["errored", SID(5), n - MIN, true]]), NOW);
+    expect((await listReleases(sql.api, TOK, { now: NOW }))[0]).toMatchObject({ counts: { ok: 1, errored: 0 } });
+    expect((await listReleases(sql.api, OTHER, { now: NOW }))[0]).toMatchObject({ counts: { ok: 0, errored: 1 } });
+  });
+
+  it("without the session_state table (before migration 0039) the Updates rule counts them, and nothing throws", async () => {
+    const sql = d1();
+    sql.db.exec("DROP TABLE session_state");
+    const n = NOW.getTime();
+    await recordSessions(sql.api, TOK, byId("web@4", [["ok", SID(6), n - 2 * HOUR]]), at(-2 * HOUR));
+    await recordSessions(sql.api, TOK, byId("web@4", [["ok", SID(6), n - HOUR, true], ["crashed", SID(6), n - HOUR, true]]), at(-HOUR));
+    const [r] = await listReleases(sql.api, TOK, { now: NOW });
+    expect(r).toMatchObject({ sessions: 1, counts: { ok: 0, errored: 0, crashed: 1, abnormal: 0 } });
+    await expect(sweepReleases(sql.api, NOW, 30)).resolves.toBeUndefined();
+    await expect(forgetReleases(sql.api, TOK)).resolves.toBeUndefined();
+  });
+
+  it("50 records with ids are 1 read and 1 batch of at most 12 statements, at most 96 values each", async () => {
+    const sql = d1();
+    const c = counting(sql.api);
+    const n = NOW.getTime();
+    const list = Array.from({ length: 50 }, (_, i): [PSession["status"], string, number] => [(["ok", "errored", "crashed", "abnormal"] as const)[i % 4], SID(100 + i), n - (i % 3) * DAY - (i % 2) * HOUR]);
+    expect(await recordSessions(c.api, TOK, byId("web@5", list), NOW)).toBe(50);
+    expect(c.s.trips).toBe(2);
+    expect(c.s.batches).toHaveLength(1);
+    expect(c.s.batches[0]).toBeLessThanOrEqual(12);
+    expect(c.s.maxParams).toBeLessThanOrEqual(96);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 50 }]);
+  });
+
+  it(`sweepReleases drops ids counted more than ${3} days ago; forgetReleases drops an app's ids`, async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    await recordSessions(sql.api, TOK, byId("web@6", [["ok", SID(7), n - 4 * DAY]]), at(-4 * DAY));
+    await recordSessions(sql.api, TOK, byId("web@6", [["ok", SID(8), n - HOUR]]), at(-HOUR));
+    await recordSessions(sql.api, OTHER, byId("web@6", [["ok", SID(9), n - HOUR]]), at(-HOUR));
+    await sweepReleases(sql.api, NOW, 30);
+    expect(sql.rows("SELECT sid FROM session_state ORDER BY sid")).toEqual([{ sid: SID(8) }, { sid: SID(9) }]);
+    await forgetReleases(sql.api, TOK);
+    expect(sql.rows("SELECT sid FROM session_state")).toEqual([{ sid: SID(9) }]);
+  });
+});
+
 describe("releaseOrder", () => {
   it("names the releases oldest first by first_seen, in one read", async () => {
     const sql = d1();

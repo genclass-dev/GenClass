@@ -230,9 +230,16 @@ export interface PSession {
   ts: number;
   /**
    * A later update of sessions already counted as ok when they started (a Sentry SDK sends one when a session's first
-   * error or its crash happens): they move from ok to `status`, they are not new sessions. Never set for ok.
+   * error or its crash happens): they move from ok to `status`, they are not new sessions. Never set for ok without
+   * `sid`; with `sid`, set on every record after the session's first (used only where session ids cannot be kept).
    */
   update?: true;
+  /**
+   * A one-way digest (32 hex characters) of one Sentry session's id, the SDK's random session id (never a user's; the
+   * id itself is not kept): its records are counted once, and a later record moves it to a worse outcome (releases.ts
+   * "Sessions with an id"). `count` is then 1.
+   */
+  sid?: string;
 }
 
 export const VITALS = ["LCP", "INP", "CLS", "FCP", "TTFB", "FREEZE", "MEM", "RENDERS"] as const;
@@ -313,6 +320,20 @@ export const hexId = (v: unknown, len: 16 | 32): string | undefined => {
   const s = v.toLowerCase();
   return /^[0-9a-f]+$/.test(s) && !/^0+$/.test(s) ? s : undefined;
 };
+
+const FNV_PRIME = 0x100000001b3n;
+const MASK64 = 0xffffffffffffffffn;
+/** FNV-1a, 64 bits, from `offset`, as 16 hex characters. */
+const fnv64 = (s: string, offset: bigint): string => {
+  let h = offset;
+  for (let i = 0; i < s.length; i++) h = ((h ^ BigInt(s.charCodeAt(i))) * FNV_PRIME) & MASK64;
+  return h.toString(16).padStart(16, "0");
+};
+/**
+ * What is kept of a session id: two FNV-1a passes (different offsets) over it, 128 bits as 32 hex characters. One way
+ * (the stores never see the id); not a secret, only a counting key, so a non-cryptographic hash is enough.
+ */
+export const sidDigest = (id: string): string => fnv64(`a:${id}`, 0xcbf29ce484222325n) + fnv64(`b:${id}`, 0x84222325cbf29ce4n);
 
 /** A record's time in epoch milliseconds: the SDK's when it lies near the collector's clock, else the collector's. */
 export const cleanTime = (v: unknown, now: number): number => {
@@ -521,7 +542,8 @@ export function cleanSpan(raw: unknown, now: number): PSpan | null {
   const traceId = hexId(s.traceId, 32);
   const spanId = hexId(s.spanId, 16);
   const attrs = cleanAttrs(s.attrs);
-  const op = cleanName(s.op, 24);
+  // a short operation class, as the Sentry and OTLP adapters keep it: the first part of a dotted op ("http.server" is "http")
+  const op = cleanName(typeof s.op === "string" ? s.op.split(".", 1)[0].toLowerCase() : s.op, 24);
   // an HTTP span's name is its method and route when it has them: a name an SDK built from a raw address is not kept
   const http = attrs?.method && attrs.route ? `${attrs.method} ${attrs.route}` : undefined;
   const name = http ?? (attrs?.["db.query"] && (op === "db" || attrs.db) ? String(attrs["db.query"]) : cleanText(s.name, NAME_MAX));
@@ -620,6 +642,9 @@ export function cleanSession(raw: unknown, now: number): PSession | null {
   const s = obj(raw);
   const status = oneOf(s.status, SESSION_STATUSES);
   if (!status) return null;
+  const id = hexId(typeof s.sid === "string" ? s.sid.replace(/-/g, "") : undefined, 32);
+  const sid = id ? sidDigest(id) : undefined;
+  if (sid) return { status, count: 1, ts: cleanTime(s.ts, now), sid, ...(s.update === true ? { update: true as const } : {}) };
   return { status, count: int(s.count, 1, 1_000_000) ?? 1, ts: cleanTime(s.ts, now), ...(s.update === true && status !== "ok" ? { update: true as const } : {}) };
 }
 

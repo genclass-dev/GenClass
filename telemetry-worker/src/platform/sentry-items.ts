@@ -606,10 +606,16 @@ function readSession(c: Ctx, p: Obj): void {
             ? "errored"
             : "ok"
           : null;
+  const ts = msOf(p.timestamp) ?? msOf(p.started);
+  // with the session's id the collector counts it once and moves it when it gets worse (releases.ts "Sessions with an id")
+  if (typeof p.sid === "string" && p.sid) {
+    add(c, "sessions", out ? { status: out, count: 1, ts, sid: p.sid, ...(p.init !== true ? { update: true } : {}) } : null);
+    return;
+  }
   // a healthy update of a session that was counted when it started
   if (p.init !== true && out === "ok") return;
   // an unhealthy update moves a session counted at its start from ok to its new outcome (model.ts PSession.update)
-  add(c, "sessions", out ? { status: out, count: 1, ts: msOf(p.timestamp) ?? msOf(p.started), ...(p.init !== true ? { update: true } : {}) } : null);
+  add(c, "sessions", out ? { status: out, count: 1, ts, ...(p.init !== true ? { update: true } : {}) } : null);
 }
 
 const AGGREGATE_FIELDS = [

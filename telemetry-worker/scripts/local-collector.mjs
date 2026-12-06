@@ -34,19 +34,26 @@ function database() {
     all: async () => ({ results: db.prepare(sql).all(...params) }),
     run: async () => db.prepare(sql).run(...params),
   });
+  // batches run one at a time, as D1 runs them: two stores writing together must not nest transactions
+  let last = Promise.resolve();
   const api = {
     prepare: (sql) => stmt(sql),
-    async batch(stmts) {
-      db.exec("BEGIN");
-      try {
-        const out = [];
-        for (const s of stmts) out.push(await s.all());
-        db.exec("COMMIT");
-        return out;
-      } catch (e) {
-        db.exec("ROLLBACK");
-        throw e;
-      }
+    batch(stmts) {
+      const run = async () => {
+        db.exec("BEGIN");
+        try {
+          const out = [];
+          for (const s of stmts) out.push(await s.all());
+          db.exec("COMMIT");
+          return out;
+        } catch (e) {
+          db.exec("ROLLBACK");
+          throw e;
+        }
+      };
+      const p = last.then(run, run);
+      last = p.catch(() => undefined);
+      return p;
     },
   };
   return { api, db };

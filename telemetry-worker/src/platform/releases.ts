@@ -11,8 +11,9 @@
 // - At most RELEASES_MAX (200) releases per app: a new one replaces the one seen longest ago, with its sessions, in
 //   the same transaction. last_seen moves at most once a minute (LAST_SEEN_STEP_MS), so a busy app does not write
 //   its release row on every request.
-// - Bounded work. recordRelease and markDeploy: 1 batch of 4 statements. recordSessions: 1 batch of at most 9 (the
-//   release's 4, at most 3 for the days and 2 for the hours of the 50 session records a request may carry).
+// - Bounded work. recordRelease and markDeploy: 1 batch of 4 statements. recordSessions: with session ids, 1 read of
+//   their state first; then 1 batch of at most 12 (the release's 4, at most 3 for the days, 2 for the hours and 3 for
+//   the state of the 50 session records a request may carry).
 //   listReleases: 1 batch of 3 reads. releaseOrder: 1 read. sweepReleases: 1 batch of 5. forgetReleases: 1 batch of 3.
 //   Every statement binds at most 96 values.
 // - No clock but the `now` passed in.
@@ -22,6 +23,13 @@
 // off ok, and adds nothing to the hours. With no session id, a session that errored and then crashed moves from ok
 // twice; listReleases takes that overlap off errored, so a release's total and its crashes stay exact and errored is
 // at most the overlap too high. A window that holds the update but not the start counts that session's crash alone.
+//
+// Sessions with an id (a Sentry SDK's single sessions; model.ts PSession.sid). The first record of an id counts one
+// session at its outcome and keeps that outcome in session_state (migrations/0039) for SESSION_STATE_DAYS; a later
+// record moves it only to a worse outcome (ok, then errored, then crashed or abnormal), on the release and the day it
+// was counted on, so each session is counted once at its worst outcome, whatever its first record said. A record whose
+// id is no longer kept counts as a new session. Without the table (a database before migration 0039) these records
+// count as the Updates rule above says.
 //
 // Shares. crashFree: the percent of sessions that did not end in a crash (an abnormal end, such as the app being
 // killed, is not a crash and is counted on its own). errored: the percent that ended with an error that did not crash
@@ -36,6 +44,8 @@ import { cleanName, LIMITS, type PBatch, SESSION_STATUSES } from "./model.js";
 
 /** Releases kept per app. */
 export const RELEASES_MAX = 200;
+/** Days a session id's outcome is kept (session_state), for its later records. */
+export const SESSION_STATE_DAYS = 3;
 /** Sessions under which a release's crash-free and errored shares are null. */
 export const MIN_SESSIONS = 20;
 /** What sessions of a batch that names no release count under. */
@@ -167,23 +177,58 @@ export async function recordSessions(db: D1Like, token: string, batch: Pick<PBat
   const hours = new Map<string, number>();
   let total = 0;
   let moved = 0;
-  for (const s of list) {
-    if (!(SESSION_STATUSES as readonly string[]).includes(s.status) || !Number.isInteger(s.count) || s.count < 1 || !Number.isFinite(s.ts)) continue;
-    const d = `${dayKey(s.ts)}\t${s.status}`;
-    days.set(d, (days.get(d) ?? 0) + s.count);
-    if (s.update === true && s.status !== "ok") {
+  const valid = list.filter((s) => (SESSION_STATUSES as readonly string[]).includes(s.status) && Number.isInteger(s.count) && s.count >= 1 && Number.isFinite(s.ts));
+  // sessions with an id: how each was counted before (null when the table is missing: the Updates rule applies)
+  const sids = [...new Set(valid.flatMap((s) => (typeof s.sid === "string" ? [s.sid] : [])))];
+  const state = sids.length ? await readState(db, token, sids) : null;
+  const changed = new Map<string, StateRow>();
+  /** New sessions at their outcome, on their day and hour. */
+  const count = (ts: number, status: string, n: number): void => {
+    const d = `${dayKey(ts)}\t${status}`;
+    days.set(d, (days.get(d) ?? 0) + n);
+    const h = hourKey(ts);
+    if (h >= firstHour) hours.set(h, (hours.get(h) ?? 0) + n);
+    total += n;
+  };
+  for (const s of valid) {
+    if (state && typeof s.sid === "string") {
+      const prev = state.get(s.sid);
+      if (!prev) {
+        // the first record of this id kept: one new session at this outcome
+        const row: StateRow = { release: key, day: dayKey(s.ts), status: s.status, at: now.getTime() };
+        state.set(s.sid, row);
+        changed.set(s.sid, row);
+        count(s.ts, s.status, 1);
+        continue;
+      } else if (prev.release === key && RANK[s.status] > RANK[prev.status as SessionStatus]) {
+        // a worse outcome: the session moves, on the day it was counted on
+        const from = `${prev.day}\t${prev.status}`;
+        days.set(from, (days.get(from) ?? 0) - 1);
+        const to = `${prev.day}\t${s.status}`;
+        days.set(to, (days.get(to) ?? 0) + 1);
+        moved++;
+        const row: StateRow = { ...prev, status: s.status };
+        state.set(s.sid, row);
+        changed.set(s.sid, row);
+        continue;
+      } else continue;
+    }
+    // no id kept (none sent, or no table): the Updates rule
+    if (s.update === true) {
+      // a healthy later record of a session counted at its start adds nothing
+      if (s.status === "ok") continue;
       // sessions counted as ok when they started move to this outcome: no new session, no hour
+      const d = `${dayKey(s.ts)}\t${s.status}`;
+      days.set(d, (days.get(d) ?? 0) + s.count);
       const ok = `${dayKey(s.ts)}\tok`;
       days.set(ok, (days.get(ok) ?? 0) - s.count);
       moved += s.count;
       continue;
     }
-    const h = hourKey(s.ts);
-    if (h >= firstHour) hours.set(h, (hours.get(h) ?? 0) + s.count);
-    total += s.count;
+    count(s.ts, s.status, s.count);
   }
   for (const [k, n] of days) if (n === 0) days.delete(k);
-  if (!total && !moved) return 0;
+  if (!total && !moved && !changed.size) return 0;
 
   const stmts: D1Stmt[] = release ? releaseStmts(db, token, release, now, environmentOf(batch.environment), false) : [];
   const dayRows = [...days].map(([k, n]): [string, string, number] => {
@@ -213,8 +258,45 @@ export async function recordSessions(db: D1Like, token: string, batch: Pick<PBat
         .bind(...chunk.flatMap(([hour, n]) => [token, key, hour, n])),
     );
   }
+  const stateRows = [...changed];
+  for (let i = 0; i < stateRows.length; i += 16) {
+    const chunk = stateRows.slice(i, i + 16);
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO session_state (token, sid, release, day, status, at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")} ` +
+            "ON CONFLICT (token, sid) DO UPDATE SET status = excluded.status",
+        )
+        .bind(...chunk.flatMap(([sid, r]) => [token, sid, r.release, r.day, r.status, r.at])),
+    );
+  }
   await db.batch(stmts);
   return total;
+}
+
+/** How a session id was counted (session_state). */
+interface StateRow {
+  release: string;
+  day: string;
+  status: string;
+  at: number;
+}
+
+/** Outcomes from best to worst: a session only moves to a worse one. Crashed and abnormal both end it. */
+const RANK: Record<SessionStatus, number> = { ok: 0, errored: 1, abnormal: 2, crashed: 2 };
+
+/** The state of these session ids (at most LIMITS.sessions); null when it cannot be read (no table yet). */
+async function readState(db: D1Like, token: string, sids: string[]): Promise<Map<string, StateRow> | null> {
+  try {
+    const list = sids.slice(0, LIMITS.sessions);
+    const r = await db
+      .prepare(`SELECT sid, release, day, status, at FROM session_state WHERE token = ? AND sid IN (${list.map(() => "?").join(", ")})`)
+      .bind(token, ...list)
+      .all<StateRow & { sid: string }>();
+    return new Map((r.results ?? []).map((x) => [x.sid, { release: x.release, day: x.day, status: x.status, at: x.at }]));
+  } catch {
+    return null;
+  }
 }
 
 // --------------------------------------------------------------------------------------------- reads
@@ -316,13 +398,24 @@ export async function sweepReleases(db: D1Like, now: Date, keepDays: number): Pr
     db.prepare(`DELETE FROM release_hours WHERE (token, release) IN (${gone})`).bind(cut),
     db.prepare("DELETE FROM releases WHERE last_seen < ?1").bind(cut),
   ]);
+  // on its own: a database before migration 0039 has no session_state
+  await db
+    .prepare("DELETE FROM session_state WHERE at < ?1")
+    .bind(nowMs - SESSION_STATE_DAYS * DAY_MS)
+    .run()
+    .catch(() => undefined);
 }
 
-/** Delete every release and session count of one app (the app was deleted). One batch of 3 statements. */
+/** Delete every release and session count of one app (the app was deleted). One batch of 3 statements, then the session ids. */
 export async function forgetReleases(db: D1Like, token: string): Promise<void> {
   await db.batch([
     db.prepare("DELETE FROM release_sessions WHERE token = ?1").bind(token),
     db.prepare("DELETE FROM release_hours WHERE token = ?1").bind(token),
     db.prepare("DELETE FROM releases WHERE token = ?1").bind(token),
   ]);
+  await db
+    .prepare("DELETE FROM session_state WHERE token = ?1")
+    .bind(token)
+    .run()
+    .catch(() => undefined);
 }

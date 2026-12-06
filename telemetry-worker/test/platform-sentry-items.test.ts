@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { gzipSync } from "node:zlib";
 import { filePath, inflate, SENTRY_MAX_DECODED, SENTRY_MAX_EVENT, SENTRY_MAX_HEADER, SENTRY_MAX_ITEMS } from "../src/sentry.js";
-import { LIMITS, type PBatch } from "../src/platform/model.js";
+import { LIMITS, sidDigest, type PBatch } from "../src/platform/model.js";
 import { readItems, sentryRateLimitHeader, sentryToBatch } from "../src/platform/sentry-items.js";
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
@@ -611,7 +611,7 @@ describe("sentry items: transactions and spans", () => {
 });
 
 describe("sentry items: sessions, check-ins, logs and metrics", () => {
-  it("browser sessions: one when it starts; a later outcome that is not ok moves it (update), healthy updates and exits after the start are not counted again", () => {
+  it("browser sessions: every record keeps a digest of the session's id (not the id) and whether it came after the start (update); releases.ts counts each once", () => {
     const sess = (o: Record<string, unknown>) => [{ type: "session" }, { sid: "fda00e933162466c849962eaa4d04e2a", did: "user-17", started: "2026-12-05T11:00:00.000Z", timestamp: "2026-12-05T11:30:00.000Z", attrs: { release: "shop@2.4.1", environment: "production", user_agent: "SECRETUA", ip_address: "203.0.113.7" }, ...o }] as Item;
     const { batch } = map(
       jsEnvelope({}, [
@@ -626,13 +626,16 @@ describe("sentry items: sessions, check-ins, logs and metrics", () => {
       ]),
     );
     const at = Date.UTC(2026, 11, 5, 11, 30);
+    const sid = sidDigest("fda00e933162466c849962eaa4d04e2a");
+    expect(sid).toMatch(/^[0-9a-f]{32}$/);
     expect(batch.sessions).toEqual([
-      { status: "ok", count: 1, ts: at },
-      { status: "errored", count: 1, ts: at, update: true },
-      { status: "crashed", count: 1, ts: at, update: true },
-      { status: "abnormal", count: 1, ts: at, update: true },
-      { status: "errored", count: 1, ts: at },
-      { status: "errored", count: 1, ts: at, update: true },
+      { status: "ok", count: 1, ts: at, sid },
+      { status: "errored", count: 1, ts: at, sid, update: true },
+      { status: "crashed", count: 1, ts: at, sid, update: true },
+      { status: "ok", count: 1, ts: at, sid, update: true },
+      { status: "abnormal", count: 1, ts: at, sid, update: true },
+      { status: "errored", count: 1, ts: at, sid },
+      { status: "errored", count: 1, ts: at, sid, update: true },
     ]);
     expect(batch.dropped).toEqual({ sessions: 1 });
     expect(batch.release).toBe("shop@2.4.1");
