@@ -1,16 +1,16 @@
 # Listing `@genclass/mcp`: every directory, ready to send
 
-Submission steps, required fields and a draft entry in each list's own format, for the day `@genclass/mcp` is on npm.
+Submission steps, required fields and a draft entry in each list's own format, for `@genclass/mcp`.
 Checked against each directory's own pages on 2026-10-24; each section names its source. Nothing here has been
 submitted.
 
 ## What is true today (keep every entry to this)
 
-- **Not released yet.** `@genclass/mcp` 0.1.0 is not on npm: its first version is published by the owner from the
-  `mcp-tarball` artifact of `.github/workflows/release-mcp.yml` (AGENTS.md rule 9). The page side,
-  `@genclass/runtime` 0.3.0-beta.1 (the agent link, `@genclass/runtime/agent`), is waiting on its release approval.
-  Until both are out, no install line below works. Send nothing before then, except where a section says the
-  listing reads only the repository.
+- **Released.** `@genclass/mcp` 0.2.4 is on npm as `latest`, and the official MCP Registry lists it as the latest
+  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.4 are there; both checked 2026-12-05 with
+  `npm view @genclass/mcp version` and `https://registry.modelcontextprotocol.io/v0/servers?search=genclass`). The
+  page side, `@genclass/runtime` 0.3.0 with the agent link (`@genclass/runtime/agent`), is on npm as `latest`. New
+  versions go out only through `.github/workflows/release-mcp.yml` (AGENTS.md rule 9).
 - **Measured on one page.** In headless Chromium (`packages/mcp/test/e2e/race.e2e.mjs`, docs/runtime/AGENT.md
   section 7): a search page whose results are written by each response, on an in-order backend that answers in
   40 ms. `genclass_explore` (2 baselines, 6 reordered runs, `slow_ms: 600`) found the race in **5 of 6** reordered
