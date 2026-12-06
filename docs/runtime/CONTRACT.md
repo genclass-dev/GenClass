@@ -363,10 +363,9 @@ state must pack to ≤ 1,000 tokens with the GenClass tokenizer; truncate timeli
 | `rollback` | heal | restore the affected state to its last consistent snapshot | write snapshot back (cause = genclass op); undo = restore the pre-rollback values |
 | `resync` | heal | reload the affected state from its source | call the store's `resync` handler |
 
-Guard-tier actions are minimal (they withhold, deduplicate or slow something down, or drop a write, reverting it
-when the decision came late; they never invent data or fail a request). Of the built-in guard actions only
-`discard` can be undone; `defer` needs no undo, and `coalesce` and `delay` cannot be undone. Heal-tier actions
-change what the app receives or restore state. Plugin actions declare their tier (default `heal`).
+Guard-tier actions are minimal and reversible (they withhold, deduplicate or slow something down; they never
+invent data or fail a request). Heal-tier actions change what the app receives or restore state. Plugin
+actions declare their tier (default `heal`).
 
 Responses are always cloned before the app reads them, so `coalesce`/`serve_cached` never consume a body twice.
 The response cache keeps the last good response per GET identity (≤ 256 KB each, ≤ 64 entries, in memory only).
