@@ -141,7 +141,7 @@ function inShort(privateRepos: "plan" | "open"): string {
 }
 
 /** /github: what the app is and does, for someone who has not installed it. */
-export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open"; url?: string }): string {
+export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open"; url?: string; listed?: boolean }): string {
   const bot = `${esc(o.slug)}[bot]`;
   const body = `
 <style nonce="${nonce}">${GH_CSS}</style>
@@ -186,7 +186,8 @@ export function githubLandingPage(nonce: string, o: { slug: string; privateRepos
 </section>`;
   // what a search result and a link preview say about the page (the lead paragraph, shortened)
   const description = `The ${o.slug}[bot] GitHub App comments on pull requests with what your Playwright tests hit: requests sent twice, older responses applied over newer ones.`;
-  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: true, description, canonical: o.url, image: "https://genclass.dev/og-dark.jpg?v=3" });
+  // listed (the default) is false only for a copy of the page on a host that is not this server's own address
+  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: o.listed !== false, description, canonical: o.url, image: "https://genclass.dev/og-dark.jpg?v=3" });
 }
 
 /**
