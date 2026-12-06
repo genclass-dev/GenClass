@@ -7,6 +7,7 @@ import { handle, type Env, type HandleOptions } from "../src/collector.js";
 import {
   authRetention,
   checkGoogleClaims,
+  googlePicture,
   CLIENT_NAME_RE,
   CLI_TOKEN_RE,
   GITHUB_TOKEN_URL,
@@ -1014,6 +1015,52 @@ describe("accounts: Google sign-in (OIDC code flow, PKCE, confidential client)",
     expect(sql.rows("SELECT google_sub FROM accounts WHERE id = ?", victim.account.id)[0]!.google_sub).toBeNull();
     // the pending choice is single-use
     expect((await call(env, "POST", "/api/auth/pending", { body: {}, cookie: `__Host-gc_pending=${pending}` })).status).toBe(400);
+  });
+
+  it("keeps Google's picture (migration 0031): at sign-up, refreshed at every Google sign-in, set by Link and by the email-collision choice", async () => {
+    const PIC = "https://lh3.googleusercontent.com/a/ACg8ocK-ada=s96-c";
+    const NEW = "https://lh3.googleusercontent.com/a/ACg8ocK-ada-new=s96-c";
+    const base = (n: string, sub: string, email: string, picture?: unknown) => ({ iss: "https://accounts.google.com", aud: GOOGLE.GOOGLE_CLIENT_ID, exp: now() + 600, nonce: n, sub, email, email_verified: true, ...(picture === undefined ? {} : { picture }) });
+    const { env, sql } = setup(GOOGLE);
+    const pic = (sub: string) => sql.rows("SELECT google_picture FROM accounts WHERE google_sub = ?", sub)[0]?.google_picture ?? null;
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", PIC) });
+    expect(pic("g-pic")).toBe(PIC);
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", NEW) });
+    expect(pic("g-pic")).toBe(NEW);
+    // a picture Google no longer gives, or one that is not on googleusercontent.com, is not kept
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", "https://evil.example/ada.png") });
+    expect(pic("g-pic")).toBeNull();
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", NEW) });
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com") });
+    expect(pic("g-pic")).toBeNull();
+    // Link
+    const bob = await signedIn(env, "bob@example.com");
+    await google(env, { link: true, cookie: bob.cookie, claims: (n) => base(n, "g-bob", "bob@gmail.com", PIC) });
+    expect(sql.rows("SELECT google_sub, google_picture FROM accounts WHERE id = ?", bob.account.id)[0]).toEqual({ google_sub: "g-bob", google_picture: PIC });
+    // the email-collision page's "Create a separate account"
+    const pending = cookieValue((await google(env, { claims: (n) => base(n, "g-bob2", "bob@example.com", NEW) })).res, "__Host-gc_pending")!;
+    expect((await call(env, "POST", "/api/auth/pending", { body: {}, cookie: `__Host-gc_pending=${pending}` })).status).toBe(200);
+    expect(pic("g-bob2")).toBe(NEW);
+    // a GitHub or password account has none
+    expect(sql.rows("SELECT google_picture FROM accounts WHERE google_sub IS NULL").every((r) => r.google_picture === null)).toBe(true);
+  });
+
+  it("googlePicture: only an https address on googleusercontent.com", () => {
+    expect(googlePicture("https://lh3.googleusercontent.com/a/x=s96-c")).toBe("https://lh3.googleusercontent.com/a/x=s96-c");
+    expect(googlePicture("https://googleusercontent.com/x")).toBe("https://googleusercontent.com/x");
+    for (const v of [
+      "http://lh3.googleusercontent.com/a/x",
+      "https://lh3.googleusercontent.com.evil.example/a/x",
+      "https://evilgoogleusercontent.com/a/x",
+      "https://user:pw@lh3.googleusercontent.com/a/x",
+      "https://lh3.googleusercontent.com:8443/a/x",
+      "javascript:alert(1)",
+      `https://lh3.googleusercontent.com/${"a".repeat(1000)}`,
+      "",
+      null,
+      42,
+      { url: "https://lh3.googleusercontent.com/a/x" },
+    ]) expect(googlePicture(v), String(v)).toBeNull();
   });
 
   it("Link Google while signed in attaches it to that account; later Google sign-ins open it; a taken Google account is refused", async () => {
