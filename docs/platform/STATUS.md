@@ -47,7 +47,7 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 | Releases and sessions; Sentry sessions counted once each by id (one-way digest, 3 days) | `releases.ts`, 0034, 0039 | `test/platform-releases.test.ts` |
 | Source maps: upload, R2 storage, symbolication, unused for 90 days deleted | `sourcemaps.ts`, `stack.ts`, 0035 | `test/platform-sourcemaps.test.ts`, `test/platform-stack.test.ts` |
 | Page speed: vitals and route latency histograms with causes, ratings, regressions by release | `perf.ts`, 0036 | `test/platform-perf.test.ts` |
-| OTLP over HTTP, JSON and protobuf (traces, logs, metrics) | `otlp.ts`, `protobuf.ts` | `test/platform-otlp.test.ts` (fixtures; no real exporter run yet) |
+| OTLP over HTTP, JSON and protobuf (traces, logs, metrics) | `otlp.ts`, `protobuf.ts` | `test/platform-otlp.test.ts`; `bench/otel/e2e.mjs` with the published OpenTelemetry Node SDK, both encodings |
 | Sentry envelopes: event, transaction, span (v1 and v2), log, metrics, session(s), check-in; Sentry 11's streamed vitals | `sentry-items.ts` | `test/platform-sentry-items.test.ts`; `bench/sentry/e2e*.mjs` with the published SDKs |
 | Copy of every Sentry envelope, unchanged, to the app's own Sentry project | `sentry-tee.ts` | `test/platform-sentry-tee.test.ts` |
 | Ingest routes, the stores together, the minute and daily crons, deletion with the app | `ingest.ts`, `stores.ts`, `lifecycle.ts`, `collector.ts` | `test/platform-ingest.test.ts` |
@@ -76,15 +76,14 @@ Wave 2 (a workflow of build and review agents, uncommitted in the worktree until
 - [ ] Server overhead numbers (`bench/sentry/server-overhead.mjs`, written, not yet run on a quiet machine)
 - [ ] `genclass migrate sentry`: point an app's Sentry DSN at GenClass with the copy to its own Sentry on, then compare
   what each shows for the same days
-- [ ] A real OpenTelemetry exporter end to end (the Node SDK's OTLP HTTP exporter into the local collector)
 - [ ] genclass-site: comparison pages (Sentry, LogRocket, PostHog) and docs, only for what is done above
 - [ ] TELEMETRY.md, CONTRACT.md and the CHANGELOGs for everything above; RESULTS.md for the server numbers
 
 ## Not built, and said so wherever GenClass is compared
 
 - SDKs of GenClass's own for React Native, iOS, Android, Go, Java and .NET. Those apps can send through their Sentry
-  SDK or an OpenTelemetry exporter today, and the collector maps both, but only the Sentry Node and browser SDKs have
-  been run end to end.
+  SDK or an OpenTelemetry exporter today, and the collector maps both, but only the Sentry Node and browser SDKs and
+  the OpenTelemetry Node SDK have been run end to end.
 - Profiling (no profile is read: Sentry's profile items are counted as skipped).
 - Session Replay of Sentry's kind (GenClass has its own Live Watch and recordings, `docs/runtime/LIVE-WATCH.md`).
 
