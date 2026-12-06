@@ -606,8 +606,9 @@ section 4.5.
   batches, and forwarding of each likely detection (problem type, confidence, trigger, page route, versions, time; never
   page text) to the services the owner chose. Combined totals across the apps in genclass.dev accounts are shown on
   genclass.dev's home page and updated once a day: how many problems GenClass found, how many of its actions ran and
-  were not undone, and the share of problems that were repeated requests. They are counts only, from public hosts, with
-  test and preview hosts left out; no app, site, page or visitor is named. Not sold, not used for advertising.
+  were not undone, and the share of problems that were the same request or change repeated. They are counts only, from
+  public hosts, with test and preview hosts left out; no app, site, page or visitor is named. Not sold, not used for
+  advertising.
 - **Retention:** 90 days. An R2 lifecycle rule (`expire-90d`, prefix `events/`) deletes every stored batch 90 days after it
   was written. For an app on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise), a copy of
   each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and

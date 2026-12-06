@@ -93,9 +93,9 @@ website's developer can remove it by turning analytics off for that visitor.
 To measure how well the model works and to train better versions of it, and to show website owners how GenClass works on
 their own site. Combined totals across the apps in genclass.dev accounts are shown on genclass.dev's home page and
 updated once a day: how many problems GenClass found, how many of its actions ran and were not undone, and the share of
-problems that were repeated requests. They are counts only, from public hosts, with test and preview hosts left out; no
-app, site, page or visitor is named. We do not sell the data, use it for advertising, or try to identify individual
-people.
+problems that were the same request or change repeated. They are counts only, from public hosts, with test and preview
+hosts left out; no app, site, page or visitor is named. We do not sell the data, use it for advertising, or try to
+identify individual people.
 
 ## Dashboards for website owners
 

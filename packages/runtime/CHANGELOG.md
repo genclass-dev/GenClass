@@ -4,9 +4,9 @@
 
 - **Docs: diagnostics also feed combined totals on genclass.dev.** TELEMETRY.md, PRIVACY.md and both READMEs now
   say that genclass.dev's home page shows combined totals across the apps in genclass.dev accounts, updated once a
-  day: problems found, actions that ran and were not undone, and the share of problems that were repeated requests.
-  Counts only, test and preview hosts left out, no app, site, page or visitor named. Nothing the runtime sends
-  changes; the console notice still names only the model and changes at the next release.
+  day: problems found, actions that ran and were not undone, and the share of problems that were the same request or
+  change repeated. Counts only, test and preview hosts left out, no app, site, page or visitor named. Nothing the
+  runtime sends changes; the console notice still names only the model and changes at the next release.
 - **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
   says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
   says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.
