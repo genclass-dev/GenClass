@@ -37,7 +37,13 @@
     "on-device-ai",
     "webgpu",
     "wasm",
-    "onnx"
+    "onnx",
+    "frontend-monitoring",
+    "real-user-monitoring",
+    "session-recording",
+    "heatmap",
+    "visual-bugs",
+    "web-vitals"
   ],
   "author": "GenClass, Inc. (https://genclass.dev)",
   "sideEffects": [

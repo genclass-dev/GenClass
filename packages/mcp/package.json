@@ -10,7 +10,7 @@
     "url": "git+https://github.com/genclass-dev/GenClass.git",
     "directory": "packages/mcp"
   },
-  "homepage": "https://genclass.dev",
+  "homepage": "https://genclass.dev/docs/mcp",
   "bugs": { "url": "https://github.com/genclass-dev/GenClass/issues" },
   "keywords": [
     "mcp",
@@ -24,7 +24,15 @@
     "flaky",
     "debugging",
     "playwright",
-    "genclass"
+    "genclass",
+    "cursor",
+    "codex",
+    "vscode",
+    "windsurf",
+    "gemini-cli",
+    "ai-agents",
+    "browser-debugging",
+    "frontend-debugging"
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -24,7 +24,9 @@
     "test-reporter",
     "github-actions",
     "pull-request",
-    "ci"
+    "ci",
+    "race-condition-testing",
+    "network-chaos"
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
