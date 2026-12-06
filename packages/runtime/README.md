@@ -360,8 +360,7 @@ observing with no download and no worker.
   local hosts too (fixed in `0.2.2`), and `0.1.0-beta.3` to `0.2.0` send the redacted situation text by default. They
   go to the GenClass maintainers' collector
   ([`telemetry-worker/`](https://github.com/genclass-dev/GenClass/tree/main/telemetry-worker), a Cloudflare
-  Worker writing to a private R2 bucket) and are used to improve the model; combined totals (counts only, no app or
-  site named) are shown on genclass.dev's home page. One console notice per page says it is on.
+  Worker writing to a private R2 bucket) and are used to improve the model. One console notice per page says it is on.
 - **By default no text from your page is sent.** Sent: a random per-page session id, versions, mode, device class,
   the app's hostname and id-normalised path, and per decision (every detection and every decision whose diagnosis is
   not `expected`, every action and veto; of the routine ones, one in four and at most 200 per page load; counts are
