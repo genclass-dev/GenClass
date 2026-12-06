@@ -460,9 +460,10 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     expect(JSON.parse(await printed(async () => expect(await requirePro({ json: true }, { fetchFn })).toBe(1)))).toEqual({ ok: false, error: "not signed in", signed_in: false, run: "npx genclass login" });
   });
 
-  it("every command but signing in, the plan, status, help and remove passes the gate first; the setup's pass with the sign-in (src/cli.mjs FREE_COMMANDS, SETUP_COMMANDS)", async () => {
+  it("every command but signing in, the plan, status, help, remove and AI Wrapped passes the gate first; the setup's pass with the sign-in (src/cli.mjs FREE_COMMANDS, SETUP_COMMANDS)", async () => {
     const { FREE_COMMANDS, SETUP_COMMANDS, run } = await import("../src/cli.mjs");
-    expect(FREE_COMMANDS).toEqual(["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version"]);
+    // wrapped needs no account at all: it reads this computer and never talks to genclass.dev
+    expect(FREE_COMMANDS).toEqual(["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "wrapped"]);
     expect(SETUP_COMMANDS).toEqual(["setup", "init", "connect", "apps", "onboard"]);
     deleteCredentials();
     forgetPro();

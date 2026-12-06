@@ -65,6 +65,9 @@ const HELP = [
     ["npx genclass agent", "your coding agent: is it connected, what it did (agent link: give it the live site's numbers)"],
     ["npx genclass funnels", 'funnels (funnels add "Name" /a /b /c | funnels remove "Name")'],
   ]],
+  ["Just for fun", [
+    ["npx genclass wrapped", "AI Wrapped: your year in AI (Claude Code, Codex, Cursor, Gemini CLI and more), read on this computer and opened in the browser. No account; nothing is uploaded (--import <ChatGPT or Claude export>, --last)"],
+  ]],
   ["Account", [
     ["npx genclass apps", 'your apps (apps new "Name")'],
     ["npx genclass plan", "your plan, its limits and what is used (--open: billing in the browser)"],
@@ -192,6 +195,8 @@ export async function run(argv, ctx = {}) {
     return thenPlan(noConnect ? code : await afterSignIn(po, args, login).catch(() => 1));
   }
   if (cmd === "remove") return (await import("./remove.mjs")).remove(args);
+  // AI Wrapped: read on this machine, no account and no network (wrapped.mjs)
+  if (cmd === "wrapped") return (await import("./wrapped.mjs")).wrapped(args);
   // the whole setup in one go, with the code Get started gives (setup.mjs onboard): the code is its sign-in
   if (cmd === "onboard" && !asksHelp) {
     const h = hostConfig();
@@ -505,7 +510,7 @@ async function privateLinkHere(cwd) {
 }
 
 /** The commands that never ask whether the command runs for the account: signing in and out, the plan itself, where things stand, help, the version, and taking GenClass out. */
-export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version"];
+export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "wrapped"];
 
 /**
  * The setup's commands: they need the sign-in, not Pro (the owner's call, 2026-11-24: set the app up first, start
@@ -517,7 +522,7 @@ export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
   "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
-  "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version",
+  "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped",
 ];
 
 /** The command a mistyped one is closest to (at most two edits away), or null. */
