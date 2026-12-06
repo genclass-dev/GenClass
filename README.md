@@ -1,5 +1,10 @@
 # GenClass Runtime
 
+GenClass is an open-source runtime for web apps that reports the bugs that raise no error, such as double submits,
+stale responses and race conditions, with the evidence, lets you watch what visitors did (Live Watch, beta), and fixes
+what it is sure of once you turn fixing on. This repository holds the GenClass runtime (`@genclass/runtime`), the
+browser library that GenClass adds to your app.
+
 [![npm](https://img.shields.io/npm/v/@genclass/runtime/latest?label=npm)](https://www.npmjs.com/package/@genclass/runtime)
 [![npm beta](https://img.shields.io/npm/v/@genclass/runtime/beta?label=beta)](https://www.npmjs.com/package/@genclass/runtime?activeTab=versions)
 [![CI](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml/badge.svg)](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml)
@@ -536,7 +541,7 @@ a new tag and regenerated data (`training/curriculum/rt.py` mirrors the renderer
 | [`training`](training) | Vocabulary pruning, curriculum (`curriculum/rt.py` mirrors the runtime's renderer), multi-node CPU training on Azure, ONNX export, evaluation ([EVAL.md](training/EVAL.md)) |
 | [`telemetry-worker`](telemetry-worker) | The diagnostics collector, the dashboards, the accounts and the GitHub App, genclass-dev[bot] ([`src/github`](telemetry-worker/src/github), [guide](docs/github-app/README.md)) (Cloudflare Worker). The genclass.dev site and the page check are in a separate, private repository. |
 | [`billing`](billing) | `plans.json`, the one place the genclass.dev plans are defined; the collector and the pricing page read it |
-| [`research`](research) | Earlier GenClass/Jev research (voice-control Chrome extension, the `jev_local` encoder and server, classifier benchmarks); the training scripts still use `jev_local` ([README](research/README.md)) |
+| [`research`](research) | Earlier GenClass/Jev research (voice-control Chrome extension, the `jev_local` encoder and server, model benchmarks); the training scripts still use `jev_local` ([README](research/README.md)) |
 | [`scripts`](scripts) | Azure VM helpers for training runs |
 | [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to work in this repository |
 

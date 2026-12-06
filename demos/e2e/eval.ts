@@ -357,7 +357,7 @@ async function runtimeBuild(): Promise<{ version: string; dist: string } | null>
 }
 const RUNTIME_BUILD = await runtimeBuild();
 const MODEL_LABEL = CARD?.name ? `${CARD.name} ${CARD.version ?? ""}`.trim() : MODEL;
-/** The v0.1 extension model (a general classifier), as opposed to a runtime-trained model. */
+/** The v0.1 extension model (a general-purpose model), as opposed to a runtime-trained model. */
 const IS_V01 = CARD?.name === "genclass-model" && (CARD.version ?? "").startsWith("0.1");
 
 function modelNote(results: TrialResult[]): { name: string; note: string; status: string; runtime: string } {
@@ -377,7 +377,7 @@ function modelNote(results: TrialResult[]): { name: string; note: string; status
   } else {
     note = `Model: ${name}${variants.length ? ` on ${variants.join(", ")}` : ""}, ${threads}.${
       IS_V01
-        ? " The v0.1 GenClass model is a general classifier that was not trained for runtime decisions; these numbers measure the runtime and the demos with it, not the runtime-specialist model."
+        ? " The v0.1 GenClass model is a general-purpose model that was not trained for runtime decisions; these numbers measure the runtime and the demos with it, not the runtime-specialist model."
         : ""
     }`;
   }

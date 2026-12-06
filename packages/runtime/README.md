@@ -847,7 +847,7 @@ then `connect`, `whoami`, `logout`) or behind one private link per app (anyone w
 `init` saves in `.genclass.local` and `npx @genclass/runtime dashboard` prints again (from `0.3.0-beta.2`;
 `--open` opens it). Free covers up to 3 apps in an account, each with every problem, its pages and a fix prompt,
 visitor analytics, forwarding, export, 90 days of history and the `genclass` command, and the `@genclass/mcp` server
-for coding agents is free. Paid plans add apps, history, model runs, your team and your own classifier, which a
+for coding agents is free. Paid plans add apps, history, model runs, your team and a custom model, which a
 person from GenClass trains ([pricing](https://genclass.dev/pricing)). An app past its plan's apps (the oldest are
 covered first) stays locked until it has a plan; plans bought before 13 November 2026 keep every app they cover. No
 plan limits the runtime, and it needs no account. It needs

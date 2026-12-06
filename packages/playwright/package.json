@@ -1,7 +1,7 @@
 {
   "name": "@genclass/playwright",
   "version": "0.1.0",
-  "description": "GenClass for Playwright: a fixture that puts @genclass/runtime on every page under test (observe mode, seeded network chaos with page.route) and writes one race file per test, and a reporter that turns those files into one markdown report your CI posts on the pull request. Peer dependencies only.",
+  "description": "GenClass for Playwright: a fixture that puts the GenClass runtime on every page under test, in observe mode, and writes one race file per test, and a reporter that turns those files into one report for the pull request.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -28,6 +28,7 @@
     "race-condition-testing",
     "network-chaos"
   ],
+  "author": "GenClass, Inc. (https://genclass.dev)",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "typesVersions": {

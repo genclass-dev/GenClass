@@ -239,8 +239,8 @@ policy (stripe.com/privacy) and keeps your invoices and receipts, which you can 
 billing page.
 
 GenClass stores only your Stripe customer id, your subscription id, the subscription's status and renewal or end date,
-and your plan. Never card numbers, bank details or billing addresses. For a purchase of a plan with your own
-classifier (Startup since 4 December 2026; the Individual plan until 22 October 2026) we also keep a record of the
+and your plan. Never card numbers, bank details or billing addresses. For a purchase of a plan with a custom
+model trained by GenClass (Startup since 4 December 2026; the Individual plan until 22 October 2026) we also keep a record of the
 purchase (account id, email, subscription id, time) so that a person from GenClass can write to the buyer to start the
 work.
 
