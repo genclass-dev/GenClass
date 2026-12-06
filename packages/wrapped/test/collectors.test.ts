@@ -10,6 +10,7 @@ import * as zlib from "node:zlib";
 import { createAccumulator } from "../src/core/model.mjs";
 import { appDataDirs, dataDirs } from "../src/collect/fsutil.mjs";
 import { COLLECTORS } from "../src/collect/providers/index.mjs";
+import * as claudeCode from "../src/collect/providers/claude-code.mjs";
 import * as geminiCli from "../src/collect/providers/gemini-cli.mjs";
 import * as qwenCode from "../src/collect/providers/qwen-code.mjs";
 import * as cursor from "../src/collect/providers/cursor.mjs";
@@ -879,6 +880,24 @@ describe("exports (ChatGPT, Claude.ai): zip reader and parsers", () => {
     expect(zsrc).toMatchObject({ provider: "claude-ai", form: "zip" });
     expect(await importPath(join(H, "Downloads", "data-not-an-export.zip"))).toBeNull();
     expect(await importPath(join(H, "nothing-here.zip"))).toBeNull();
+  });
+});
+
+describe("Claude Code", () => {
+  const reply = (session: string, id: string, ts: string, usage: object) => ({ parentUuid: null, isSidechain: session !== "s1", cwd: "/w/app", sessionId: "s1", message: { id, type: "message", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "zzassistant done" }], usage }, requestId: `req_${id}`, type: "assistant", uuid: `u_${id}`, timestamp: ts });
+  const asked = (text: string, ts: string, side = false) => ({ parentUuid: null, isSidechain: side, cwd: "/w/app", sessionId: "s1", type: "user", message: { role: "user", content: text }, uuid: `p_${ts}`, timestamp: ts });
+
+  it("reads sessions, subagents and workflow agents (two folders deeper), counting each reply once", async () => {
+    const dir = join(H, ".claude", "projects", "-w-app");
+    put(join(dir, "s1.jsonl"), jsonl([asked("make the page faster", "2026-06-01T10:00:00Z"), reply("s1", "m1", "2026-06-01T10:00:05Z", { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 50 }), "{broken"]));
+    put(join(dir, "s1", "subagents", "agent-a1.jsonl"), jsonl([asked("zzsystem find the slow query", "2026-06-01T10:01:00Z", true), reply("a1", "m2", "2026-06-01T10:01:05Z", { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 300, cache_creation_input_tokens: 0 })]));
+    put(join(dir, "s1", "subagents", "workflows", "wf_1a2b3c", "agent-w1.jsonl"), jsonl([asked("zzsystem review the diff", "2026-06-01T10:02:00Z", true), reply("w1", "m3", "2026-06-01T10:02:05Z", { input_tokens: 3, output_tokens: 4, cache_read_input_tokens: 5000, cache_creation_input_tokens: 7 })]));
+    put(join(dir, "s0.jsonl"), jsonl([reply("s1", "m0", "2025-12-30T10:00:00Z", { input_tokens: 99, output_tokens: 99 })]));
+    const { sources, data, p } = await run(claudeCode);
+    expect(sources[0].files.length).toBe(4);
+    expect(data.totals.prompts).toBe(1);
+    expect(data.totals.replies).toBe(3);
+    expect(p.tokens).toMatchObject({ input: 14, output: 26, cacheRead: 6300, cacheWrite: 57, total: 6397 });
   });
 });
 
