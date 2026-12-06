@@ -235,7 +235,10 @@ describe("PROTOCOL 2.2 client spans and traceparent out", () => {
     const job = spans().find((s) => s.name === "job")!;
     const call = spans().find((s) => s.kind === "client" && s.attrs?.route === "/missing")!;
     expect(call).toMatchObject({ traceId: job.traceId, parentId: job.spanId, status: "ok", attrs: { method: "GET", host: "127.0.0.1", status: 404 } });
-    expect(got).toBe(tp(job.traceId, call.spanId));
+    // Node before 22.12 has no http.client.request.created channel: the span, but no header (README "Tracing")
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    const created = major > 22 || (major === 22 && minor >= 12);
+    expect(got).toBe(created ? tp(job.traceId, call.spanId) : undefined);
   });
 
   it("a failed fetch and a failed http.request end their spans as errors with the error's code", async () => {

@@ -216,6 +216,8 @@ describe("the checks on a running server", () => {
       await fetch(`${app.url}/quick`).then((r) => r.text());
       await new Promise((r) => setTimeout(r, 120));
       await fetch(`${app.url}/block`).then((r) => r.text());
+      // a reading names the request whose code ran last before it (README "Checks"), so one comes before /hang
+      await settle(client, () => errors().some((e) => e.type === "EventLoopBlocked"));
       await fetch(`${app.url}/hang`).then((r) => r.text());
       await settle(client, () => errors().some((e) => e.type === "EventLoopBlocked") && errors().some((e) => e.type === "RequestStalled"));
       const loop = errors().find((e) => e.type === "EventLoopBlocked")!;
