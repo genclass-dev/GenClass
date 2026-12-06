@@ -218,7 +218,7 @@ table.
 
 Accounts add only what [Accounts](#accounts) lists: an email (as typed, or as Google returned it) and whether Google
 verified it, a password's PBKDF2 hash string and its wrong-password counter, hashes of the device cookies of browsers
-where a password was right, passkey public keys, the Google `sub` and the GitHub id and login when used, session
+where a password was right, passkey public keys, the Google `sub` and profile picture address and the GitHub id and login when used, session
 records (hashes, times, a label), and which apps an account owns. A password is never stored or logged in readable
 form; Google and GitHub access tokens are used once during sign-in and never stored; the client IP is only a hashed
 rate-limit key.
