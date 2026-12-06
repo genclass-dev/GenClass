@@ -3,9 +3,10 @@
 // what the person sees before publishing is exactly what is shared, and nothing unselected can appear on a card.
 //
 // Every format is composed for its own shape (not one layout scaled): story 9:16, square 1:1, portrait 4:5, landscape
-// (the link preview), a character poster, a printable report, and single cards for one roast or one achievement.
-// Sections recompose around what was selected: a hidden character gives the number the room, fewer stats get bigger
-// cells, a long roast gets more lines.
+// (the link preview), a character poster, a printable report, and single cards for one roast, one achievement or one
+// of the person's shared messages. Sections recompose around what was selected: a hidden character gives the number
+// the room, fewer stats get bigger cells, a long roast gets more lines. The first message the person shared (and
+// approved word for word) goes on the story, square, portrait and print cards; the share page lists all of them.
 //
 // Invariants: pure and deterministic; no external references, no scripts; system font stacks only, so a card
 // rasterises the same way in a canvas; every string from the artifact is escaped.
@@ -89,8 +90,8 @@ export const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "
 
 /**
  * The personal picks of a public artifact (`insights`: the person's own approved messages, conversation awards, the
- * Wall of Shame, topics, phrases, project names) as HTML for the share page and the studio's preview: the cards leave
- * them out, so they are shown next to the card. Every string escaped; "" when the artifact has none.
+ * Wall of Shame, topics, phrases, project names) as HTML for the share page and the studio's preview: the cards carry
+ * at most the first message, so all of them are shown next to the card. Every string escaped; "" when there are none.
  */
 export function insightsHtml(pub) {
   const ins = pub?.insights;
@@ -413,6 +414,29 @@ const listH = (n, cols, o) => (n ? Math.ceil(n / cols) * (o.label * 1.15 + o.val
 /** A thin rule across the card. */
 const rule = (T, x, y, w) => `<line x1="${r(x)}" y1="${r(y)}" x2="${r(x + w)}" y2="${r(y)}" stroke="${T.line}" stroke-width="3"/>`;
 
+/** The first message the person shared (pub.insights.quotes, approved word for word), or null. */
+const firstMessage = (pub) => pub.insights?.quotes?.[0]?.text || null;
+
+/**
+ * One of the person's own messages as a chat bubble: the card's panel colour inside an accent border, the words in
+ * quotes, an "ACTUAL MESSAGE" tab on the top edge. `y` is the tab's top. Returns { svg, h } (the tab included).
+ */
+function messageBubble(T, text, x, y, w, size, maxLines) {
+  const tab = Math.round(size * 0.62);
+  const top = y + tab * 0.75;
+  // weight 700 runs wider than textWidth guesses: wrap with room to spare
+  const ls = wrapText(`“${text}”`, size, (w - size * 2.2) * 0.88, maxLines, "body");
+  const boxH = ls.length * size * 1.3 + size * 1.05;
+  const edge = ratio(T.a2, T.panel) >= 2 ? T.a2 : T.ink;
+  let svg = `<rect x="${r(x)}" y="${r(top)}" width="${r(w)}" height="${r(boxH)}" rx="${r(size * 0.6)}" fill="${T.panel}" stroke="${edge}" stroke-width="3"/>`;
+  svg += chip(T, x + size * 0.8, top + tab * 0.3, "Actual message", edge, tab).svg;
+  svg += lines(ls, r(x + size * 1.1), r(top + size * 1.55), size, size * 1.3, `font-family="${T.body}" font-weight="700" fill="${T.ink}"`);
+  return { svg: `<g class="msg">${svg}</g>`, h: top - y + boxH };
+}
+
+/** How many lines of a message bubble at `size` fit in `room` px, at most `max`. */
+const bubbleLines = (room, size, max) => Math.max(1, Math.min(max, Math.floor((room - size * 1.52) / (size * 1.3))));
+
 function storyCard(pub, T) {
   const [W, H] = SIZES.story;
   const P = 72;
@@ -421,6 +445,7 @@ function storyCard(pub, T) {
   const stats = statsOf(pub).slice(0, 8);
   const impact = impactOf(pub).slice(0, 3);
   const roast = pub.roasts?.[0]?.text ?? pub.verdict ?? null;
+  const msg = firstMessage(pub);
   const art = hasArt(pub);
   const c = pub.character ?? {};
   const side = art ? sideOf(pub, "center") : null;
@@ -437,9 +462,11 @@ function storyCard(pub, T) {
   const rs = 32;
   const roastLines = wrapText(roast ?? "", rs, (IW - rs * 2.2) * 0.94, 3).length;
   const roastH = roast ? roastLines * rs * 1.28 + rs * 1.3 : 0;
-  const tokMax = art ? (stats.length || impact.length || roast ? 190 : 230) : 300;
+  const ms = msg && msg.length > 160 ? 28 : 32;
+  const msgH = msg ? messageBubble(T, msg, P, 0, IW, ms, 6).h : 0;
+  const tokMax = art ? (stats.length || impact.length || roast || msg ? 190 : 230) : 300;
   const tokH = hasTokens ? tokMax * 0.16 + tokMax * 1.02 : 0;
-  const parts = [tokH, statsH, impH, roastH].filter(Boolean);
+  const parts = [tokH, statsH, impH, msgH, roastH].filter(Boolean);
   const belowH = parts.reduce((a, b) => a + b, 0) + gap * parts.length;
   const headerH = 128;
   const named = !!(c.name || c.title);
@@ -512,6 +539,12 @@ function storyCard(pub, T) {
     body += s.svg;
     y += s.h;
   }
+  if (msg) {
+    y += g * 0.8;
+    const m = messageBubble(T, msg, P, y, IW, ms, 6);
+    body += m.svg;
+    y += m.h;
+  }
   if (roast) {
     y += g * 0.8;
     body += quoteBox(T, roast, P, y, IW, rs, 3, T.a1).svg;
@@ -572,12 +605,23 @@ function portraitCard(pub, T) {
     body += s.svg;
     y += s.h + 30;
   }
-  if (impact.length && y < H - 200) {
+  // the person's message comes before the impact strip (shown only when the whole message still fits under it) and the roast
+  const msg = firstMessage(pub);
+  const ms = msg && msg.length > 220 ? 22 : 24;
+  const msgFull = msg ? messageBubble(T, msg, P, 0, IW, ms, 5).h : 0;
+  const impH = 28 * 2.9 + 22;
+  if (impact.length && y < H - 200 && (!msg || H - 108 - y - impH >= msgFull)) {
     const s = impactStrip(T, impact, P, y, IW, 28);
     body += s.svg;
     y += s.h + 22;
   }
-  const room = H - 108 - y;
+  let room = H - 108 - y;
+  if (msg && room > 70) {
+    const m = messageBubble(T, msg, P, y, IW, ms, bubbleLines(room, ms, 5));
+    body += m.svg;
+    y += m.h + 22;
+    room = H - 108 - y;
+  }
   if (roast && room > 90) body += quoteBox(T, roast, P, y, IW, 28, Math.max(1, Math.min(3, Math.floor((room - 36) / 36))), T.a1).svg;
   body += footer(T, W, H, P, 26);
   return wrapSvg(W, H, body, `AI Wrapped ${pub.year}`);
@@ -631,7 +675,8 @@ function squareCard(pub, T) {
       head += cl.svg;
       y += cl.h + 18;
     }
-    const b = bigTokens(T, pub, P, y, IW, 250, "middle");
+    // a smaller number when the person's message needs the room below
+    const b = bigTokens(T, pub, P, y, IW, firstMessage(pub) ? 180 : 250, "middle");
     head += b.svg;
     cy = y + b.h / 2;
     y += b.h + 30;
@@ -646,12 +691,23 @@ function squareCard(pub, T) {
   let body = background(T, pub.bg, W, H, seed, cx, cy) + wordmark(T, P, P + 46, 50, pub.year);
   body += `<text x="${P}" y="${P + 86}" font-family="${T.body}" font-weight="700" font-size="27" fill="${T.sub}">${esc(headline(pub))}</text>`;
   body += head;
-  if (impact.length && y < H - 190) {
+  // the person's message comes before the impact strip (shown only when the whole message still fits under it) and the roast
+  const msg = firstMessage(pub);
+  const ms = msg && msg.length > 220 ? 22 : 24;
+  const msgFull = msg ? messageBubble(T, msg, P, 0, IW, ms, 5).h : 0;
+  const impH = 26 * 2.9 + 18;
+  if (impact.length && y < H - 190 && (!msg || H - 100 - y - impH >= msgFull)) {
     const s = impactStrip(T, impact, P, y, IW, 26);
     body += s.svg;
     y += s.h + 18;
   }
-  const room = H - 100 - y;
+  let room = H - 100 - y;
+  if (msg && room > 70) {
+    const m = messageBubble(T, msg, P, y, IW, ms, bubbleLines(room, ms, 5));
+    body += m.svg;
+    y += m.h + 18;
+    room = H - 100 - y;
+  }
   if (roast && room > 80) body += quoteBox(T, roast, P, y, IW, 27, Math.max(1, Math.min(3, Math.floor((room - 35) / 35))), T.a1).svg;
   body += footer(T, W, H, P, 24);
   return wrapSvg(W, H, body, `AI Wrapped ${pub.year}`);
@@ -799,6 +855,14 @@ function printCard(pub, T0) {
     }
     body += `<text x="${P}" y="${y + 4}" font-family="${T.body}" font-size="20" fill="${T.sub}">Ranges from published measurements; method and sources at genclass.dev/wrapped#method.</text>`;
     y += 50;
+  }
+  const msg = firstMessage(pub);
+  if (msg && y < H - 300) {
+    body += sect("IN THEIR OWN WORDS", y);
+    y += 46;
+    const ls = wrapText(`“${msg}”`, 28, (W - 2 * P) * 0.92, 4);
+    body += lines(ls, P, y, 28, 38, `font-family="${T.body}" font-weight="700" fill="${T.ink}"`);
+    y += ls.length * 38 + 30;
   }
   const items = [...(pub.achievements ?? []).map((a) => `${a.title}: ${a.text}`), ...(pub.roasts ?? []).map((x) => x.text)];
   if (pub.verdict) items.push(`Verdict: ${pub.verdict}`);
