@@ -1,6 +1,7 @@
-// An app's platform settings (migration 0037, platform_settings): the app's own Sentry DSN, which every Sentry
-// envelope the app sends GenClass is passed on to unchanged (sentry-tee.ts teeEnvelope, called by collector.ts
-// sentryIngest through teeUpstream), and the flag that the app's old `errors` rows were copied into issues once.
+// An app's platform settings (migration 0037, platform_settings): the app's own Sentry DSN, to which each Sentry
+// envelope GenClass accepts from the app is passed on unchanged (sentry-tee.ts teeEnvelope, called by collector.ts
+// sentryIngest through teeUpstream; an envelope refused before that, too large, not an envelope or over the limit per
+// address, is not passed on), and the flag that the app's old `errors` rows were copied into issues once.
 // src/platform/api.ts serves the setting to the account (GET, PUT, DELETE) and reads the flag.
 //
 // Invariants:
@@ -13,8 +14,9 @@
 //   stops passing envelopes on to the old owner's Sentry at once, and its new owner sees no DSN until they save one.
 // - A DSN is checked by parseUpstreamDsn with this collector's own host names, so a copy never goes to GenClass itself,
 //   an IP literal, localhost or an internal name.
-// - teeUpstream never throws and never changes the answer the SDK gets: it runs in waitUntil when there is one (the
-//   SDK is answered first), skips a request that is itself a copy (TEE_HEADER), and records the result at most once a
+// - teeUpstream never throws and never changes the answer the SDK gets: it runs in waitUntil when there is one,
+//   alongside GenClass's own work on the envelope, so it never delays the answer (without waitUntil, as in the tests,
+//   it is awaited); it skips a request that is itself a copy (TEE_HEADER), and records the result at most once a
 //   minute per app and outcome (the time of the last copy that reached Sentry; the last error, with its time).
 // - The DSN of an app is cached in the isolate for UPSTREAM_CACHE_MS, so an envelope costs no read most of the time;
 //   a change in this isolate clears it at once, other isolates see it within UPSTREAM_CACHE_MS.

@@ -319,10 +319,13 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
   tracker: from `0.3.0` its reports can go to your own logging through `sinks` ([SINKS.md](docs/runtime/SINKS.md)),
   and for apps in a genclass.dev account, on every plan, the collector can forward likely detections to
   Sentry, PostHog, Datadog, Slack or a signed webhook. An app with no web page for the runtime to run in (a desktop
-  app, a server, a script) can list its errors on its GenClass dashboard instead: give its Sentry SDK the project's
-  DSN, `https://<project key>@genclass.dev/1`. Only each error's type, message, place and stack frames are kept, and
-  no traces, replays or attachments
-  ([how](telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)). Side by side, with Sentry's
+  app, a server, a script) can send what it reports to its GenClass dashboard instead: give its Sentry SDK the
+  project's DSN, `https://<project key>@genclass.dev/1`
+  ([how](telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)). Its errors, transactions and
+  spans, logs, metrics, sessions and check-ins are cut down and kept as every record of the platform is, and its
+  replays, profiles and attachments are not read
+  ([PROTOCOL.md](docs/platform/PROTOCOL.md#6-other-formats-the-collector-accepts)); sending a copy of each envelope
+  GenClass accepts on to the app's own Sentry is a setting on its dashboard. Side by side, with Sentry's
   documentation cited cell by cell: [GenClass and Sentry](https://genclass.dev/compare/sentry).
 - **Product analytics.** Analytics count what users do; GenClass reports what the app got wrong while they did it.
 - **Tests and linters.** These bugs depend on response order and user timing. A test on a fast, ordered network can

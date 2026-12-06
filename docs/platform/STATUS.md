@@ -3,30 +3,32 @@
 The working record of the platform build (owner request, 2026-12-05: error monitoring, performance, tracing, logs,
 metrics, check-ins, uptime, release health, alerting, server SDKs, Sentry and OpenTelemetry ingest, on top of what
 GenClass already does). Updated as work lands. Branch `feat/platform-parity` in this repository (worktree
-`.claude/worktrees/platform`) and in genclass-site.
+`.claude/worktrees/platform`) and in genclass-site (worktree `~/jev/genclass-site-platform`).
 
 Nothing here is deployed, pushed or published. Deploys, migrations 0031 to 0039 on the production database and
 package releases wait for the owner.
 
 ## Continuation point
 
-Last updated 2026-12-05. Next, in order:
+Last updated 2026-12-06. What is left, in order:
 
-1. Integrate wave 2 (account API, alerts, then the dashboard, CLI and MCP reads of the platform; "In progress"
-   below), run the worker, CLI and MCP suites, commit.
-2. `bench/sentry/server-overhead.mjs` on a quiet machine (`--repeats 3`, then `--rate 1000 --repeats 3`); numbers
-   into `bench/sentry/README.md` and `docs/runtime/RESULTS.md`; commit `bench/sentry/`.
-3. genclass-site (worktree `~/jev/genclass-site-platform`): the comparison and docs pages, only for what this file
-   lists as done.
-4. A whole review of the branch, then the owner's decisions below before any deploy.
+1. The owner reads this file, the diff of both branches and the decisions below, and decides each one.
+2. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0031 to 0039; deploy the
+   collector (set `CLI_PLATFORM_FROM` in `telemetry-worker/src/cli.ts` to that deploy's time first); release
+   `@genclass/runtime` (the monitor), `@genclass/node` (first release, needs its npm trusted publishing set up like
+   `@genclass/mcp`'s), `genclass` for Python (first release on PyPI), the `genclass` CLI and `@genclass/mcp` (its
+   platform tools answer "not found" until the collector is deployed); bump genclass-site's `lib/` to the merge and
+   build; deploy the site last, because its pages describe all of the above.
+3. Not started, each needs a decision first: see the end of this file.
 
 ## Rules this build changes (each needs the owner's sign-off at review)
 
 | rule | before | after |
 |---|---|---|
 | AGENTS.md rule 14, PRIVACY.md | of a Sentry envelope only errors are read, kept as type, message, place and 30 frames | every platform record is read and kept as `telemetry-worker/src/platform/model.ts` cuts it down (rule 15); the `errors` table and its counters are unchanged |
+| AGENTS.md rule 14, PRIVACY.md | an envelope is never written anywhere but D1 | when the app's owner saves a Sentry DSN (in the browser, off by default), each envelope GenClass accepts is passed on unchanged to that Sentry project, once, with no retry; the DSN is sealed; it stops on a move or account deletion and is deleted with the app (`upstream.ts`, `sentry-tee.ts`) |
 | AGENTS.md rule 8, TELEMETRY.md | the browser runtime sends decisions and counts, no page text | with `monitor: true` (off by default) and a project key, the monitor chunk also sends errors with their stack, page-speed measurements and request spans, scrubbed; every opt-out still applies |
-| AGENTS.md rule 13 | e-mail only for reports and their alerts | unchanged for e-mail; new alert kinds go to the app's forwarding destinations |
+| AGENTS.md rule 13, PRIVACY.md | e-mail alerts for reports' own rules | the platform's problem alerts (a new, returning or spiking error, a job that failed, missed or ran too long, a site down) also go by e-mail to the account's own address, at most once a day per app and rule; forwarding destinations (Slack, webhooks) get every alert kind, recoveries and page-speed regressions included; never a stack, a message, a key or an e-mail address (`alerts.ts`) |
 | AGENTS.md rule 12 | a terminal reads the dashboard, the account and recordings | the platform's CLI routes have their own approval date (`CLI_PLATFORM_FROM`) |
 | new AGENTS.md rule 15 | | the platform keeps what model.ts keeps and nothing else |
 
@@ -49,35 +51,32 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 | Page speed: vitals and route latency histograms with causes, ratings, regressions by release | `perf.ts`, 0036 | `test/platform-perf.test.ts` |
 | OTLP over HTTP, JSON and protobuf (traces, logs, metrics) | `otlp.ts`, `protobuf.ts` | `test/platform-otlp.test.ts`; `bench/otel/e2e.mjs` with the published OpenTelemetry Node SDK, both encodings |
 | Sentry envelopes: event, transaction, span (v1 and v2), log, metrics, session(s), check-in; Sentry 11's streamed vitals | `sentry-items.ts` | `test/platform-sentry-items.test.ts`; `bench/sentry/e2e*.mjs` with the published SDKs |
-| Copy of every Sentry envelope, unchanged, to the app's own Sentry project | `sentry-tee.ts` | `test/platform-sentry-tee.test.ts` |
-| Ingest routes, the stores together, the minute and daily crons, deletion with the app | `ingest.ts`, `stores.ts`, `lifecycle.ts`, `collector.ts` | `test/platform-ingest.test.ts` |
+| Copy of each accepted Sentry envelope, unchanged, to the app's own Sentry project (owner's setting, sealed DSN, bound to the account that saved it) | `sentry-tee.ts`, `upstream.ts`, 0037 | `test/platform-sentry-tee.test.ts`, `test/platform-api.test.ts` |
+| Ingest routes, the stores together, the minute and daily crons, deletion with the app (settings and alerts included), a move clears the old owner's DSN | `ingest.ts`, `stores.ts`, `lifecycle.ts`, `collector.ts`, `move.ts` | `test/platform-ingest.test.ts`, `test/move.test.ts` |
+| The account's reads of the platform: overview (what is happening, breaking, what caused it, what was resolved, what needs attention), issues, traces, page speed, logs, metrics, monitors, releases, source maps, the Sentry copy; through the browser, the private link (read only), the CLI (`CLI_PLATFORM_FROM`) and CI writes (deploy marks, source maps) | `src/platform/api.ts`, `docs/platform/API.md` | `test/platform-api.test.ts` |
+| Alerts: a new, returning or spiking error (fatal and error levels), a job failed, missed or timed out and its recovery, an uptime check down and up, a page-speed or request-time regression after a release; to Slack and webhooks, and problems by e-mail once a day per app and rule | `src/platform/alerts.ts`, 0038, `forward.ts`, `report.ts` | `test/platform-alerts.test.ts` |
+| Dashboard views: Inbox, Issues (stack with source context, breadcrumbs, fix prompt), Traces (waterfall, checks), Performance, Logs, Metrics, Jobs and uptime, Releases, Source maps, Sentry; recorded masked when GenClass records its own pages | `src/platform/ui.ts`, `pages.ts` | `test/platform-ui.test.ts` (happy-dom), `test/pages.test.ts` |
+| `genclass` CLI: `issues`, `issue`, `resolve`/`ignore`/`reopen`, `traces`, `trace`, `speed`, `logs`, `monitors`, `releases`, `sourcemaps`, `migrate sentry` (and `remove` undoes it) | `packages/cli/src/platform.mjs`, `migrate.mjs` | `packages/cli/test/platform.test.ts`, `remove.test.ts` (against the collector in process) |
+| `@genclass/mcp`: `genclass_issues`, `genclass_issue`, `genclass_trace`, `genclass_performance`, read only through the private link | `packages/mcp/src/platform.ts` | `packages/mcp/test/platform.test.ts` |
 | Local collector: the worker's code on `node:sqlite` for end-to-end runs | `telemetry-worker/scripts/local-collector.mjs` | used by every `bench/sentry` script |
 | Browser monitor, opt-in (`monitor: true`): errors with stacks, page speed with causes, request spans linked to the server's trace through `Server-Timing`, sessions; +0.49 KB first load | `packages/runtime/src/monitor/` | `test/monitor.test.ts`; RESULTS.md section 30; `bench/sentry/e2e-browser.mjs` in Chromium |
-| `@genclass/node`: errors, traces (http, fetch, databases, queues), logs, metrics, check-ins, sessions, four measured checks; no dependencies | `packages/node/`, workflow `sdk-node.yml` | its vitest suite; `bench/sentry/e2e.mjs` |
-| `genclass` for Python: the same records; WSGI, ASGI, Django, DB-API, `logging`; standard library only | `sdks/python/`, workflow `sdk-python.yml` | `sdks/python/tests/` |
-| Side-by-side checks with the published Sentry SDKs | `bench/sentry/e2e.mjs`, `e2e-browser.mjs`, `browser-size.mjs` | tables in `bench/sentry/README.md` |
+| `@genclass/node`: errors, traces (http, fetch, databases, queues), logs, metrics, check-ins, sessions, four measured checks; no dependencies; sends with `node:http(s)` on its own agent; default endpoint `https://genclass.dev/api` | `packages/node/`, workflow `sdk-node.yml` | its vitest suite (Node 20, 22, 24); `bench/sentry/e2e.mjs` |
+| `genclass` for Python: the same records; WSGI, ASGI, Django, DB-API, `logging`; standard library only; default endpoint `https://genclass.dev/api` | `sdks/python/`, workflow `sdk-python.yml` | `sdks/python/tests/` (its own tests only; no end-to-end run against a Sentry or OpenTelemetry Python SDK) |
+| Side-by-side checks with the published Sentry SDKs | `bench/sentry/e2e.mjs`, `e2e-browser.mjs`, `browser-size.mjs`, `server-overhead.mjs` | tables in `bench/sentry/README.md` |
 
-Last full worker run: 78 files, 1,811 tests passed (before the Sentry 11 vitals fix, whose three suites pass).
+Last full runs (2026-12-06, before the commit that closes the last review items): worker 81 files, 1,925 tests;
+`@genclass/node` 125; Python 141; `genclass` CLI 303; `@genclass/mcp` 370; worker, node, MCP and runtime type checks
+clean; the runtime builds; the collector bundles (`wrangler deploy --dry-run`).
 
 ## In progress
 
-Wave 2 (a workflow of build and review agents, uncommitted in the worktree until it is reviewed):
-
-- [ ] The account's reads of the platform: issues, traces, logs, metrics, monitors, releases, page speed, the Sentry
-  copy's setting (`src/platform/api.ts`, `upstream.ts`, migration 0037)
-- [ ] Alerts: new issue, regression, spike, failed or missed job, site down, to the app's forwarding destinations
-  (`src/platform/alerts.ts`, migration 0038; `forward.ts`, `report.ts`)
-- [ ] Dashboard views of the above (one inbox first: what is happening, what is breaking, what caused it, what
-  GenClass fixed, what needs attention)
-- [ ] `genclass` CLI and MCP tools for issues, traces and monitors (rule 12 approval date `CLI_PLATFORM_FROM`)
-
-## To do
-
-- [ ] Server overhead numbers (`bench/sentry/server-overhead.mjs`, written, not yet run on a quiet machine)
-- [ ] `genclass migrate sentry`: point an app's Sentry DSN at GenClass with the copy to its own Sentry on, then compare
-  what each shows for the same days
-- [ ] genclass-site: comparison pages (Sentry, LogRocket, PostHog) and docs, only for what is done above
-- [ ] TELEMETRY.md, CONTRACT.md and the CHANGELOGs for everything above; RESULTS.md for the server numbers
+- genclass-site, branch `feat/platform-parity` (uncommitted until checked): the Sentry comparison, the PostHog and
+  LogRocket comparisons, the compare hub, a new docs page `docs/monitoring`, the privacy page's new section, and the
+  claims ledger (`growth/claims-ledger.md` sections 1n to 1p). Five other pages still say GenClass is not an error
+  tracker (`about`, `integrations`, `guides/mcp-servers-for-frontend-debugging`, `compare/microsoft-clarity`,
+  `compare/datadog-rum`); they are being changed to say what the platform does.
+- A review of the whole branch against `main` (correctness, privacy rules 8 and 13 to 15, the SDKs' safety inside the
+  host app, docs against code).
 
 ## Not built, and said so wherever GenClass is compared
 
@@ -86,6 +85,8 @@ Wave 2 (a workflow of build and review agents, uncommitted in the worktree until
   the OpenTelemetry Node SDK have been run end to end.
 - Profiling (no profile is read: Sentry's profile items are counted as skipped).
 - Session Replay of Sentry's kind (GenClass has its own Live Watch and recordings, `docs/runtime/LIVE-WATCH.md`).
+- OTLP over gRPC (HTTP only, JSON and protobuf).
+- A `genclass releases deploy` command: CI marks a deploy with the dashboard's own `curl` line.
 
 ## Differences from Sentry, measured (`bench/sentry/README.md`)
 
@@ -96,8 +97,14 @@ Wave 2 (a workflow of build and review agents, uncommitted in the worktree until
 - `@genclass/node` counts a session per request; `@sentry/node` also counts the process's own.
 - Sentry's `Dedupe` sends one copy of an error repeated back to back; `@genclass/node` sends each, at most 100 errors
   and 2,000 spans per send.
-- A request answered 5xx is a handled `RequestFailed` issue in GenClass; its culprit is the message with its numbers
-  evened out (`GET /api/fail answered 0`), cosmetic, kept for the older errors table's key.
+- A request answered 5xx is a handled `RequestFailed` issue in GenClass (browser monitor only); its culprit is the
+  message with its numbers evened out (`GET /api/fail answered 0`), cosmetic, kept for the older errors table's key.
+
+- Server overhead (`docs/runtime/RESULTS.md` section 31; one Mac, not dedicated, medians of 5): as fast as the app
+  answers, `@genclass/node` kept 70 to 82% of its throughput, `@sentry/node` 55% with errors only and 14 to 17% with
+  tracing; at 1,000 requests a second its memory was 112 MB against 144 to 224 MB (71 with no SDK) and it started in
+  about 60 ms against about 230 ms. CPU at that rate is within run-to-run noise of no SDK, except Sentry with tracing
+  (about 3 times). Not measured: other machines, frameworks, a real network.
 
 ## Owner decisions before deploy
 
@@ -105,21 +112,37 @@ Wave 2 (a workflow of build and review agents, uncommitted in the worktree until
   with several resources is several batches, each running every store); Paid allows 1,000. On Free,
   `TRACES_PER_REQUEST` (traces.ts) goes from 50 to 45 and the other per-request limits need the same look.
 - Uptime checks: `PROBES_MAX` is 20 requests a minute for all apps together; past that, checks run late. Raise it, or
-  limit uptime checks per plan.
+  limit uptime checks per plan. Also: the hosts an app may check are those its runtime batches named, which anyone
+  with the app's public key can send, so an account can point up to 10 checks per app at a site that is not its own
+  (bounded by `PROBES_MAX`). Closing it needs proof that the site is the account's (the page check's
+  `/api/scan/verify`).
+- CI writes (deploy marks, source maps) take the app's 32-character secret, the private link's own secret, and skip a
+  password or passkey lock on that link. A leaked link can upload source maps up to the caps. Decide whether CI gets a
+  key of its own. "New agent link" replaces the secret, so CI must get the new one (the dashboard says so).
 - Source maps: up to 32 MiB a map (decoded), 2,000 maps and 2 GiB per app, in R2.
 - The Sentry copy reaches Sentry from GenClass's servers: Sentry sees GenClass's address and user agent, not the end
-  user's, so Sentry's own IP-based fields (country, IP user) are empty for copied events.
+  user's, so what Sentry derives from the sender's address (country, IP user) is not the end user's for copied
+  events. Each envelope is sent once with no retry.
+- A team member sees whether the Sentry copy is on and to which host and project (masked); only the owner sets,
+  changes or removes it. Say if team members should see nothing.
 - `CLI_PLATFORM_FROM`: set to the deploy date so that only CLI sessions approved after the approval page lists the
-  platform routes can read them (rule 12).
+  platform routes can read them (rule 12). `INTEGRATIONS_KEY` must be set (it seals the DSN).
 - The monitor stays opt-in (`monitor: true`), so no existing app sends anything new until its developer asks.
 - One meaning for a page with an uncaught error: the monitor counts that session crashed, while a Sentry SDK's
   `unhandled` session is stored as errored, so the same page gets two crash-free rates depending on the SDK. Either
   the monitor says errored (Sentry 11's reading: the page did not crash), or the model gains an `unhandled` outcome
   (a new value, rule 15) and both keep it.
+- Alerts: warnings never alert (fatal and error only); recoveries and page-speed regressions go to Slack and webhooks,
+  never by e-mail (an alert e-mail's subject says P0); one e-mail per app and rule a day, so a second new error that
+  day is forwarded but not e-mailed. The daily page-speed check looks at the 100 apps with the newest samples, and its
+  first run after deploy alerts every regression of the last 30 days (up to 2 releases per app): seed or skip it.
 - `forgetLogs` and `forgetMetrics` delete an app's rows in one statement each: fine for today's sizes; an app with
   millions of rows needs them in rounds like the daily sweep.
-- Rule 15 and PRIVACY.md's new section "Errors, traces, logs and monitoring" (it replaces "Errors from apps with no
-  web page" and widens what is kept of a Sentry SDK's data).
+- The dashboard's platform views add about 23 KB gzipped inline to every dashboard page; they can be split and loaded
+  later like Live Watch's chunks.
+- Inbox is the second view of the rail; Project overview stays first so existing users land where they did.
+- Rule 15, rule 13's widening, the Sentry copy and PRIVACY.md's new section "Errors, traces, logs and monitoring" (it
+  replaces "Errors from apps with no web page" and widens what is kept of a Sentry SDK's data).
 
 ## Not started, needs a decision first
 
@@ -128,3 +151,4 @@ Wave 2 (a workflow of build and review agents, uncommitted in the worktree until
   the owner decides.
 - Adding a `traceparent` header to the app's requests from the browser. It changes requests (rule 1). The link is read
   from the response instead.
+- SDKs for other languages and mobile, profiling, and an end-to-end run of Sentry's and OpenTelemetry's Python SDKs.

@@ -39,6 +39,7 @@
 // Routes: see telemetry-worker/README.md ("Accounts").
 
 import { forgetPlatform } from "./platform/lifecycle.js";
+import { removeUpstream } from "./platform/upstream.js";
 import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -1850,11 +1851,6 @@ async function removeCredential(c: C, id: string): Promise<Response> {
 }
 
 /**
- * DELETE /api/account { confirm: "delete" }: delete the signed-in account. Its passkeys, password, trusted browsers,
- * sessions, pending sign-in codes and the account row go. Apps created in the account (no private link) are deleted with their stats; apps
- * that still have a private link leave the account and keep working through that link, as before they were added.
- */
-/**
  * POST /api/account/self-watch { rec }: genclass.dev's own signed-in pages run GenClass and record into GenClass's
  * app (src/self.ts); the page says here which recording is this account's visit (src/watch.ts pairRecording), so
  * GenClass can see how each account uses the dashboard. Only where SELF_TOKEN is set; answers 204 whether or not a
@@ -1874,6 +1870,12 @@ async function selfWatch(c: C): Promise<Response> {
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }
 
+/**
+ * DELETE /api/account { confirm: "delete" }: delete the signed-in account. Its passkeys, password, trusted browsers,
+ * sessions, pending sign-in codes and the account row go. Apps created in the account (no private link) are deleted with their stats; apps
+ * that still have a private link leave the account and keep working through that link, as before they were added,
+ * without the account's paid features or the Sentry DSN it saved for them.
+ */
 async function deleteAccount(c: C): Promise<Response> {
   const a = await browserWriter(c, "an account can be deleted");
   if (a instanceof Response) return a;
@@ -1886,6 +1888,8 @@ async function deleteAccount(c: C): Promise<Response> {
   const stop = await cancelForDeletion(c.env, c.opts.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i)), await accountBilling(c.db, id), id);
   if (stop) return fail(stop.status, stop.error);
   const gone = await c.db.prepare("SELECT token FROM projects WHERE account_id = ? AND private_link = 0").bind(id).all<{ token: string }>();
+  // the apps that leave the account through their private link (read before the batch makes them no one's)
+  const leaving = await c.db.prepare("SELECT token FROM projects WHERE account_id = ? AND private_link <> 0").bind(id).all<{ token: string }>();
   const own = "SELECT token FROM projects WHERE account_id = ? AND private_link = 0";
   const owned = "SELECT id FROM projects WHERE account_id = ?";
   // `genclass suggest`'s count of model runs goes with the account (on its own: its table comes with migration 0015)
@@ -1914,6 +1918,9 @@ async function deleteAccount(c: C): Promise<Response> {
     c.db.prepare("DELETE FROM accounts WHERE id = ?").bind(id),
   ]);
   for (const p of gone.results ?? []) forgetToken(p.token);
+  // the Sentry DSN this account saved for an app that leaves is not kept (platform_settings, migration 0037; as a
+  // move does, src/move.ts): each on its own, so a database without the table still deletes the account
+  for (const p of leaving.results ?? []) await removeUpstream(c.db, p.token).catch(() => undefined);
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
   // their recordings (src/watch.ts)
   await forgetRecordings(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);

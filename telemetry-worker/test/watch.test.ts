@@ -462,14 +462,14 @@ describe("Live Watch: the player rebuilds a page with its own styles and images 
 });
 
 describe("Recordings: a link to one recording (?rec=<id>#recordings)", () => {
-  it("opens that recording's player on load; an id that is not in the list, or not an id, opens nothing", async () => {
+  it("opens that recording's player on load; an id that is not in the list plays nothing and says so; not an id opens nothing", async () => {
     const { Window } = await import("happy-dom");
     const mod = await import("../src/watch-ui.js");
     const rec = "0123456789abcdef";
     const at = new Date().toISOString();
     const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: at, last_at: at, device: "desktop", country: "CA", city: "Toronto", entry: "/account", dur_ms: 3000, pages: 1, clicks: 0, flags: 0, chunks: 1, ended: 1 }], live: [], runtime: "0.3.0-beta.11" };
     const chunks = { chunks: [{ s: 0, ev: [["S", 0, { url: "https://genclass.dev/account", w: 1280, h: 800, route: "/account", dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}]], [0, 0]]] }], next: null };
-    const opened = async (query: string): Promise<boolean> => {
+    const opened = async (query: string): Promise<{ on: boolean; miss: string }> => {
       const win = new Window({ url: `https://genclass.dev/account/apps/0123456789abcdef${query}#recordings`, settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
       const doc = win.document;
       doc.body.innerHTML = `<script type="application/json" id="project">{"name":"GenClass","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
@@ -477,14 +477,107 @@ describe("Recordings: a link to one recording (?rec=<id>#recordings)", () => {
       new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
       await new Promise((r) => setTimeout(r, 120));
       const on = doc.querySelector("#rc-stage iframe") !== null;
+      const miss = doc.getElementById("rc-player")!.classList.contains("miss") ? doc.getElementById("rc-miss")!.textContent ?? "" : "";
       await win.happyDOM.abort();
       win.close();
-      return on;
+      return { on, miss };
     };
-    expect(await opened(`?rec=${rec}`)).toBe(true);
-    expect(await opened("")).toBe(false);
-    expect(await opened("?rec=fedcba9876543210")).toBe(false);
-    expect(await opened("?rec=../../x")).toBe(false);
+    expect(await opened(`?rec=${rec}`)).toEqual({ on: true, miss: "" });
+    expect(await opened("")).toEqual({ on: false, miss: "" });
+    expect(await opened("?rec=fedcba9876543210")).toEqual({ on: false, miss: "This recording is not in Live Watch's list." });
+    expect(await opened("?rec=../../x")).toEqual({ on: false, miss: "" });
+  });
+});
+
+describe("Recordings: another view asks to play one (__gcWatch.play, src/watch-ui.ts playAt)", () => {
+  it("a recording made after the Recordings view read its list is found in the list read again; one still missing is said, and so is a list that cannot be read", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const at = new Date().toISOString();
+    const row = (rec: string) => ({ rec, started: at, last_at: at, device: "desktop", country: "CA", city: "Toronto", entry: "/checkout", dur_ms: 3000, pages: 1, clicks: 0, flags: 0, chunks: 1, ended: 1 });
+    const A = "00000000000000a1";
+    const B = "00000000000000b2";
+    const C = "00000000000000c3";
+    const D = "00000000000000d4";
+    let recs = [row(A)];
+    let listStatus = 200;
+    let sample = false;
+    let reads = 0;
+    const answer = () => ({ plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: recs.length, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: recs, live: [], runtime: "0.3.0" });
+    const chunks = { chunks: [{ s: 0, ev: [["S", 0, { url: "https://shop.example/checkout", w: 1280, h: 800, route: "/checkout", dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}]], [0, 0]]] }], next: null };
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#recordings", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    const fetchStub = async (u: string) => {
+      const path = new URL(String(u), "https://genclass.dev").pathname;
+      if (path.endsWith("/watch")) {
+        reads++;
+        return new win.Response(JSON.stringify(listStatus !== 200 ? { ok: false } : sample ? { sample: true } : answer()), { status: listStatus });
+      }
+      return new win.Response(JSON.stringify(chunks), { status: 200 });
+    };
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+    const settle = () => new Promise((r) => setTimeout(r, 120));
+    await settle();
+    // the Recordings view read its list once, with A only
+    expect(reads).toBe(1);
+    expect(doc.querySelector("#rc-body")!.textContent).toContain("/checkout");
+    const W = (win as any).__gcWatch;
+    const player = doc.getElementById("rc-player")!;
+    const playing = () => doc.querySelector("#rc-stage iframe") !== null;
+    const note = () => doc.getElementById("rc-miss")!.textContent;
+    const close = () => (doc.getElementById("rc-close") as unknown as HTMLButtonElement).click();
+
+    // A is in the list it has: no read, it plays
+    expect(await W.play(A, 0)).toBe(true);
+    await settle();
+    expect(reads).toBe(1);
+    expect(playing()).toBe(true);
+    close();
+
+    // B came after that read: the list is read again and B plays
+    recs = [row(B), row(A)];
+    expect(await W.play(B, 0)).toBe(true);
+    await settle();
+    expect(reads).toBe(2);
+    expect(playing()).toBe(true);
+    expect(player.classList.contains("miss")).toBe(false);
+    close();
+
+    // C is not in the list read again either: the player says so, plays nothing
+    expect(await W.play(C, 0)).toBe(false);
+    expect(reads).toBe(3);
+    expect(player.classList.contains("on")).toBe(true);
+    expect(player.classList.contains("miss")).toBe(true);
+    expect(note()).toBe("This recording is not in Live Watch's list.");
+    expect(playing()).toBe(false);
+    close();
+    expect(player.classList.contains("miss")).toBe(false);
+
+    // the list cannot be read: said too
+    listStatus = 500;
+    expect(await W.play(D, 0)).toBe(false);
+    expect(note()).toBe("Could not read Live Watch's list of recordings. Try again.");
+    close();
+
+    // the sample dashboard's answer ({ sample: true }, collector.ts) was read: it lists no such recording, and that is
+    // what is said, not that the list could not be read
+    listStatus = 200;
+    sample = true;
+    expect(await W.play(D, 0)).toBe(false);
+    expect(note()).toBe("This recording is not in Live Watch's list.");
+    close();
+    sample = false;
+
+    // a list the caller has just read (the issue's Watch the recording, src/platform/ui.ts) is used as it is
+    const before = reads;
+    expect(await W.play(D, 0, { recordings: [row(D)] })).toBe(true);
+    await settle();
+    expect(reads).toBe(before);
+    expect(playing()).toBe(true);
+    expect(player.classList.contains("miss")).toBe(false);
+    await win.happyDOM.abort();
+    win.close();
   });
 });
 

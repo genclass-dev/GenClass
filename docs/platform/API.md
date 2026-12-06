@@ -21,8 +21,9 @@ already makes.
 
 **The browser.** The session cookie only: a terminal's bearer token on this route gets 403, with the address it
 should use. An app of a team the account belongs to is read like the account's own. Changes are the app owner's: a
-team member's change gets 404, and a change must come from GenClass's own pages (the `Origin` header must be
-genclass.dev's origin, else 403 "cross-origin request refused").
+team member's change gets 403 with `"code": "owner_only"` ("Only the app's owner can change this."), and a change
+must come from GenClass's own pages (the `Origin` header must be genclass.dev's origin, else 403 "cross-origin request
+refused"). An app the session cannot read is 404 with `"code": "not_found"`.
 
 **A private link.** The 32-character secret at the end of the app's private dashboard link. Anything but `GET` or
 `HEAD` gets 403. A link with a lock needs its unlock cookie first (401, `www-authenticate: GenClass realm="link"`). The
@@ -36,8 +37,9 @@ when the approval page began to list these reads and changes; an older one gets 
 to sign in again (AGENTS.md rule 12). The app is `?app=<id>` (`?id=<id>` works too). An app the session cannot read
 (missing, deleted or another account's, never told apart) is 404 with `"code": "app_not_found"`. It runs the browser
 route's own code, so the app check, the plan's rules and the limits are the same; changes are the owner's here too
-(a team member's terminal reads only). It never reads or changes the app's Sentry DSN (403). A plan without the
-`cli` entitlement gets 402 with `"needs_pro": true` (every plan has it since plans.json version 10).
+(a team member's terminal reads only, and its change gets the same 403 with `"code": "owner_only"`). It never reads or
+changes the app's Sentry DSN (403). A plan without the `cli` entitlement gets 402 with `"needs_pro": true` (every
+plan has it since plans.json version 10).
 
 **CI.** The app's secret key (the 32 letters and digits of its private dashboard link) as a bearer, only `POST`, only
 on the two routes above. The public key gets 401 ("never its public project key"), as does a missing or unknown key
@@ -53,7 +55,7 @@ carries `cache-control: no-store`.
 
 ### overview
 
-What is happening, what is breaking, what caused it, what was fixed, what needs a person.
+What is happening, what is breaking, what caused it, what was resolved, what needs a person.
 
 ```
 {
@@ -62,7 +64,7 @@ What is happening, what is breaking, what caused it, what was fixed, what needs 
   "happening": { "errors24h", "issuesOpen", "newIssues24h", "regressed7d", "tracesKept1h", "sessions24h"? },
   "breaking": [ item ],             // at most 10
   "cause": [ { "issue", "culprit", "traceId", "finding" } ],
-  "fixed": { "resolved7d", "resolved": [ { "id", "title", "culprit", "resolvedAt", "resolvedBy", "release", "link" } ], "corrections7d" },
+  "fixed": { "resolved7d", "resolvedByPerson7d", "closedQuiet7d", "resolved": [ { "id", "title", "culprit", "resolvedAt", "resolvedBy", "release", "link" } ], "corrections7d" },
   "attention": [ item ],
   "carried"?, "unavailable"?, "locked"?
 }
@@ -74,10 +76,14 @@ What is happening, what is breaking, what caused it, what was fixed, what needs 
   culprit?, check? }`; `kind` is `uptime`, `job`, `issue` or `check`.
 - `cause` has one entry per listed issue: where it is raised, its newest sample's trace and that trace's first
   measured finding (`type: "check"`), or `null`.
-- `fixed.resolved` lists at most 10 issues resolved in the last 7 days; `corrections7d` counts what the runtime
-  corrected live today and the 6 days before.
+- `fixed` holds what was resolved. `resolved7d` counts the issues resolved in the last 7 days that are still
+  resolved; of them, `resolvedByPerson7d` counts the ones a person marked resolved (`resolvedBy: "user"`) and
+  `closedQuiet7d` the ones closed by the daily sweep after 14 days without an event (`resolvedBy: "auto"`). All three
+  are exact counts. `fixed.resolved` lists at most 10 of them, the newest first; `corrections7d` counts the actions
+  the runtime took live (its interventions and the visual-check changes it applied) today and the 6 days before.
 - `attention` is the part of `breaking` a person is needed for: sites down, jobs, and issues not caught or back.
-- A number is `null` when its store could not be read; `unavailable` names those stores (`counts`, `issues`,
+- A number is `null` when its store could not be read (`errors24h`, `resolved7d`, `resolvedByPerson7d`,
+  `closedQuiet7d` and `corrections7d` when `counts` could not); `unavailable` names those stores (`counts`, `issues`,
   `monitors`, `perf`, `traces`). `sessions24h` is left out when it is 0. `carried` is how many issues the one-time
   copy of the app's older `errors` rows made (section 3).
 
@@ -219,15 +225,17 @@ change; CI's route takes it too.
 
 ### upstream
 
-The app's own Sentry DSN, to which every Sentry envelope the app sends GenClass is passed on unchanged
-(`src/platform/upstream.ts`, `sentry-tee.ts`). The browser's route only: a terminal gets 403, a private link and CI
-404.
+The app's own Sentry DSN, to which each Sentry envelope GenClass accepts from the app is passed on unchanged (one it
+refuses first, too large, not an envelope or over the limit per address, is not; `src/platform/upstream.ts`,
+`sentry-tee.ts`). The browser's route only: a terminal gets 403, a private link and CI 404.
 
 - `GET`: `{ "upstream": { "set", "host", "project", "savedAt", "lastSent", "lastError", "lastErrorAt", "available" } }`.
   Never the DSN's key. `available` is false when the server cannot save one (no `INTEGRATIONS_KEY`).
 - `PUT` with `{ "dsn" }` (JSON): the owner saves it, stored encrypted; the same answer. A DSN on GenClass's own hosts,
   an IP address or an internal name is 400; without `INTEGRATIONS_KEY` it is 503. A change.
 - `DELETE`: the owner removes it, on any plan (the copies go whatever the plan); the same answer.
+- A team member's `PUT` or `DELETE` is 403 with `"code": "owner_only"`. The setting is removed when the app moves to
+  another account, and when its account is deleted and the app leaves it with its private link.
 
 ## 3. Plan rules
 
@@ -254,8 +262,8 @@ Every error is JSON: `{ "ok": false, "error": "<a sentence>" }`, with more field
 | 400 | a query word that is not one of its values, a body that is not a JSON object, a status or release of the wrong kind, an uptime check, deploy, source map or DSN that is refused (the reason) |
 | 401 | not signed in; a locked private link; CI without the app's secret key |
 | 402 | the app's plan has no dashboard (`locked`); the command without the `cli` entitlement (`needs_pro`) |
-| 403 | a change from another origin; a private link asked to change; a session of the wrong kind; a terminal approved before `CLI_PLATFORM_FROM` (`reauth`); an issue on a plan without `problems` (`locked.problems`); the Sentry DSN from a terminal |
-| 404 | `"code": "not_found"`: no such resource, or no such thing of the app's (an issue, a trace, a monitor, a map), also a team member's change, an app the browser cannot read and a private link that is no app's; `"code": "app_not_found"`: an app the command's session cannot read |
+| 403 | `"code": "owner_only"` ("Only the app's owner can change this."): a team member's change to an app they can read, in the browser or the command; without a code: a change from another origin; a private link asked to change; a session of the wrong kind; a terminal approved before `CLI_PLATFORM_FROM` (`reauth`); an issue on a plan without `problems` (`locked.problems`); the Sentry DSN from a terminal |
+| 404 | `"code": "not_found"`: no such resource, or no such thing of the app's (an issue, a trace, a monitor, a map), an app the browser cannot read and a private link that is no app's; `"code": "app_not_found"`: an app the command's session cannot read |
 | 405 | a method the resource does not take |
 | 413 | a JSON body over 16 KiB, a source map over 32 MiB |
 | 415 | a change whose body is not `application/json` (source maps excepted) |

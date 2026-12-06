@@ -1532,9 +1532,10 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
 - **Read:** `event` items that carry an exception or a message: an error nothing caught (on the main thread or in
   another one), `capture_exception`, `capture_message`, and a logged error where the SDK sends it as an event
   (sentry-python 3 does that only with `LoggingIntegration(event_level=logging.ERROR)`; version 2 did by default).
-  Everything else in an envelope is skipped without being parsed: transactions and spans, sessions, replays,
-  profiles, attachments, logs (sentry-python 3's `log` items too), check-ins, client reports. The SDK still gets
-  its 200.
+  These go to the `errors` table described here (rule 14). The platform (rule 15, [Platform](#platform)) also reads
+  events, transactions and spans, sessions, logs, metrics and check-ins from the same envelope through
+  `src/platform/sentry-items.ts`, as `src/platform/model.ts` cuts them down; replays, profiles, attachments and
+  client reports are skipped. The SDK still gets its 200.
 - **Kept, per error:** the exception's type (the last of a chain of causes), its message (200 characters), the place
   (the app's own innermost frame, `function (file)`; for a message, its text before values were filled in), at most
   30 frames (function, file, line, whether the SDK marked it as the app's own), the level, whether it was caught, and

@@ -504,7 +504,7 @@ export function actionsFrom(calls: ModelToolCall[], o: { apps: Map<string, AppFa
         add({
           kind: "start_move",
           title: `Ask account ${to} to take "${f.p.name}"`,
-          detail: "GenClass emails that account a link. The app moves only when they accept, within 7 days. Its private link, alert integrations and GitHub link stay behind.",
+          detail: "GenClass emails that account a link. The app moves only when they accept, within 7 days. Its private link, alert integrations, GitHub link and the copy to its own Sentry stay behind.",
           approve: "Send request",
           request: { method: "POST", url: `/api/account/projects/${f.p.id}/move`, body: { to } },
         });

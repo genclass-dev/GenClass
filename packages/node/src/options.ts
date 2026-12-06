@@ -5,6 +5,8 @@
 //   default (a number is clamped to its range).
 // - Without a key, or with `enabled: false`, the result says why the SDK stays off.
 // - Reading the app's package.json for the service name is the only I/O, and its failure only leaves the name out.
+// - Records go to `<endpoint>/v1/ingest`; an endpoint that already ends in `/v1/ingest` is used as it is, as the
+//   Python package's `_ingest_url` does, so the same GENCLASS_ENDPOINT works for both.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +18,9 @@ import { hostMatcher, type HostRule } from "./hosts.js";
  * default carries /api: records go to https://genclass.dev/api/v1/ingest.
  */
 export const DEFAULT_ENDPOINT = "https://genclass.dev/api";
+
+/** The ingest route under the endpoint. An endpoint that already ends with it is used as it is. */
+const INGEST_PATH = "/v1/ingest";
 
 /** Per-check settings: `false` turns a check off; an object changes its threshold. */
 export interface ChecksOption {
@@ -33,7 +38,10 @@ export interface ChecksOption {
 export interface Options {
   /** The app's project key (`gc_...`). Env: GENCLASS_KEY. Without one the SDK does nothing. */
   key?: string;
-  /** The collector; records go to `<endpoint>/v1/ingest`. Env: GENCLASS_ENDPOINT. Default https://genclass.dev/api. */
+  /**
+   * The collector; records go to `<endpoint>/v1/ingest`, or to the endpoint itself when it already ends in
+   * `/v1/ingest`. Env: GENCLASS_ENDPOINT. Default https://genclass.dev/api.
+   */
   endpoint?: string;
   /** This service's name. Env: GENCLASS_SERVICE. Default: the `name` in ./package.json. */
   service?: string;
@@ -131,7 +139,8 @@ export function resolveOptions(o: Options = {}, env: Env = process.env, cwd: str
   const endpoint = (text(opts.endpoint) ?? text(env.GENCLASS_ENDPOINT) ?? DEFAULT_ENDPOINT).replace(/\/+$/, "");
   let url: string;
   try {
-    const u = new URL(`${endpoint}/v1/ingest`);
+    // an endpoint that already names the ingest route is used as it is, as the Python package does (_ingest_url)
+    const u = new URL(endpoint.endsWith(INGEST_PATH) ? endpoint : `${endpoint}${INGEST_PATH}`);
     if (u.protocol !== "https:" && u.protocol !== "http:") return { off: `endpoint is not http or https: ${endpoint}` };
     url = u.href;
   } catch {

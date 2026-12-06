@@ -6,6 +6,8 @@
 // Invariants:
 // - Reads, and the changes an app's owner can make in the browser too: an issue's status, an uptime check, a source
 //   map. A team member's terminal reads only: the server refuses its changes, and this file says so before it asks.
+//   When the server refuses one anyway (403 with the code "owner_only": the account's list said the app was its own),
+//   it says the same sentence, and the --json answer carries the code.
 // - Every number is genclass.dev's answer: nothing here adds up or rates. The platform's checks (a slow query, a route
 //   that got slower with a release) are measurements against fixed thresholds and are labelled "Measured check",
 //   never shown as the model's findings (AGENTS.md rule 2).
@@ -171,12 +173,15 @@ function refusal(r, host) {
   const problems = j.locked && typeof j.locked === "object" && j.locked.problems ? lockOf(j.locked.problems, host) : null;
   // a 404 about the app itself (deleted, or not this account's), not about the issue, trace, monitor or map asked for
   const appGone = r.status === 404 && j.code === "app_not_found";
+  // a change on an app this session can read but does not own (a team's)
+  const ownerOnly = r.status === 403 && j.code === "owner_only";
   return {
     ok: false,
     status: r.status,
     reason: typeof j.error === "string" && r.status !== 401 ? j.error.slice(0, 300) : failure(r),
     ...(r.status === 404 && !appGone ? { notFound: true } : {}),
     ...(appGone ? { appGone: true } : {}),
+    ...(ownerOnly ? { ownerOnly: true } : {}),
     ...(j.reauth === true ? { reauth: true } : {}),
     // the genclass command is Pro's on a server that still sells it (paywall.mjs)
     ...(r.status === 402 && j.needs_pro === true ? { needsPro: cliOf({ ...j, paid: false }, host) } : {}),
@@ -189,10 +194,11 @@ function refusal(r, host) {
 
 /**
  * One call to the platform's routes for a terminal: `opts.method` (GET) /api/cli/platform/<resource>?app=<id>&<q>.
- * Never rejects: resolves { ok: true, status, json } or { ok: false, status, reason, notFound?, appGone?, reauth?,
- * needsPro?, problems?, planUrl? } (`appGone`: a 404 with the code "app_not_found", the app was deleted or is not this
- * account's; `notFound`: any other 404; `problems`: the app's plan has no issues, and which plan has them; `planUrl`:
- * its plan has no dashboard, `reason` the server's sentence).
+ * Never rejects: resolves { ok: true, status, json } or { ok: false, status, reason, notFound?, appGone?, ownerOnly?,
+ * reauth?, needsPro?, problems?, planUrl? } (`appGone`: a 404 with the code "app_not_found", the app was deleted or is
+ * not this account's; `notFound`: any other 404; `ownerOnly`: a 403 with the code "owner_only", a change on an app the
+ * session reads but does not own; `problems`: the app's plan has no issues, and which plan has them; `planUrl`: its
+ * plan has no dashboard, `reason` the server's sentence).
  * @param {{ access_token: string, host: string }} creds
  * @param {string} id the app's id
  * @param {string} resource "issues", "issues/<id>", "traces", ... (src/platform/api.ts)
@@ -221,12 +227,25 @@ async function ask(o, creds, call, deps) {
   return { r, creds: used };
 }
 
+/** What a change on a team's app is told, as the server says it (403, code "owner_only"). */
+const OWNER_ONLY = "Only the app's owner can change this.";
+
 /**
- * Says why a call was refused (session.mjs refused, and the platform's own three: an app that is gone, a plan without
- * issues, an app whose plan has no dashboard). Returns 1. `list`: a 404 without the code "app_not_found" means this
- * genclass.dev has no such route.
+ * Says why a call was refused (session.mjs refused, and the platform's own four: a change only the app's owner makes,
+ * an app that is gone, a plan without issues, an app whose plan has no dashboard). Returns 1. `list`: a 404 without
+ * the code "app_not_found" means this genclass.dev has no such route.
  */
 function refuse(r, ctx) {
+  if (r.ownerOnly) {
+    if (ctx.json) out(JSON.stringify({ ok: false, code: "owner_only", error: OWNER_ONLY }));
+    else {
+      out();
+      warn(OWNER_ONLY);
+      note("You can read it. Ask the app's owner to make the change.");
+      out();
+    }
+    return 1;
+  }
   if (r.appGone) {
     if (ctx.json) out(JSON.stringify({ ok: false, error: "app not found: deleted, or not on this account", run: "npx genclass apps" }));
     else {
@@ -260,7 +279,7 @@ function refuse(r, ctx) {
 
 /** A change only the app's owner makes: a team member is told so, and nothing is asked of genclass.dev. */
 function ownerOnly(target, o, what) {
-  if (o.json) out(JSON.stringify({ ok: false, error: "only the app's owner can change this" }));
+  if (o.json) out(JSON.stringify({ ok: false, code: "owner_only", error: "Only the app's owner can change this." }));
   else {
     out();
     warn(`${what} is the app's owner's to change: you are on ${clean(target.name, 40)}'s team, so you can read it.`);
@@ -1550,7 +1569,7 @@ async function upload(o, deps, dir) {
   }
   const total = sent.reduce((s, x) => s + x.size, 0);
   if (o.json) {
-    out(JSON.stringify({ ok: !failed.length, sent, failed, ...(release ? { release } : {}) }, null, 2));
+    out(JSON.stringify({ ok: !failed.length, ...(stopped?.ownerOnly ? { code: "owner_only", error: OWNER_ONLY } : {}), sent, failed, ...(release ? { release } : {}) }, null, 2));
     return failed.length ? 1 : 0;
   }
   if (stopped) {

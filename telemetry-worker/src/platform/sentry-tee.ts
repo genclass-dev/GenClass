@@ -1,6 +1,7 @@
 // Run GenClass next to Sentry (owner request, 2026-12-05): an app points its Sentry SDK at GenClass (the DSN names the
-// app's project key and GenClass's host, docs/platform/PROTOCOL.md section 6) and GenClass passes every envelope on,
-// unchanged, to the app's own Sentry project, so the app keeps all of its Sentry data while GenClass reads the same.
+// app's project key and GenClass's host, docs/platform/PROTOCOL.md section 6) and GenClass passes each envelope it
+// accepts on, unchanged, to the app's own Sentry project. An envelope GenClass refuses before the copy (too large, not
+// an envelope, over the limit per address) is not passed on.
 //
 // Invariants:
 // - The body goes on as it came: the same bytes (compressed or not) with the same Content-Encoding. Nothing is added
@@ -18,8 +19,9 @@
 //   not pass it on again (a loop through a relay of the app's own).
 // - The DSN's public key goes in X-Sentry-Auth; a secret key in a DSN (deprecated by Sentry) is never sent.
 // - One request per call, ended after `timeoutMs` (TEE_TIMEOUT_MS, 8 s) even when the fetch ignores its signal; no
-//   retry. It never throws: the answer says what happened. The caller runs it after answering the SDK (waitUntil),
-//   so Sentry being slow or down never delays or changes GenClass's own answer.
+//   retry. It never throws: the answer says what happened. The caller (upstream.ts teeUpstream) hands it to
+//   waitUntil, where it runs alongside GenClass's own work on the envelope and never delays or changes GenClass's own
+//   answer, however slow or down Sentry is (without waitUntil, as in the tests, the caller waits for it).
 // - No storage, no clock but the timer that ends the request.
 
 import { publicHttpsUrl } from "../forward.js";

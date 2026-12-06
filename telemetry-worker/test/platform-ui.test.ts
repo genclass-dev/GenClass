@@ -658,6 +658,60 @@ describe("platform views: every state of an answer", () => {
     await l.close();
   });
 
+  it("a change the server answers owner_only (api.ts writerDeny) says only the app's owner can change it, wherever it was asked", async () => {
+    const S = samplePlatform(new Date());
+    const cart = S.issues.find((i) => i.title === "TypeError")!;
+    // the code decides what is said (the server's own error is that sentence too; another one here shows it is the code)
+    const OWNER_ONLY = { status: 403, body: { ok: false, code: "owner_only", error: "refused" } };
+    let upSet = true;
+    const route: Route = (path, _q, init) => {
+      if (init.method !== "GET") return OWNER_ONLY;
+      if (path === `issues/${cart.id}`) return { body: S.issue[cart.id]! };
+      if (path === "monitors") return { body: { monitors: S.monitors } };
+      if (path === "sourcemaps") return { body: S.sourcemaps };
+      if (path === "upstream") return { body: { upstream: { ...S.upstream, set: upSet, available: true } } };
+      return undefined;
+    };
+    const SAID = "Only the app's owner can change this.";
+    const p = await mount({ url: `${APP}#pf-issues/${cart.id}`, route });
+    await until(() => p.text("pf-issues").includes("Stack trace"), "the issue");
+    p.click([...p.el("pf-issues").querySelectorAll(".pf-acts button")].find((b) => b.textContent === "Resolve")!);
+    await until(() => p.el("pf-issues").querySelector(".pf-acts .pf-err")!.textContent, "the issue's refusal");
+    expect(p.el("pf-issues").querySelector(".pf-acts .pf-err")!.textContent).toBe(SAID);
+
+    await p.open("monitors", (t) => t.includes("Uptime checks"));
+    const row = p.el("monitors").querySelector('tr[data-slug="nightly-export"]')!;
+    p.click(row.querySelector("td"));
+    p.click([...row.nextElementSibling!.querySelectorAll("button")].find((b) => b.textContent === "Delete monitor")!);
+    await until(() => row.nextElementSibling!.querySelector(".pf-err")!.textContent, "the monitor's refusal");
+    expect(row.nextElementSibling!.querySelector(".pf-err")!.textContent).toBe(SAID);
+    const form = p.el("monitors").querySelector("form.pf-form")!;
+    (form.querySelector("input") as unknown as HTMLInputElement).value = "https://shop.example/health";
+    form.dispatchEvent(new (p.win as any).Event("submit", { cancelable: true }));
+    await until(() => form.parentElement!.querySelector(":scope > .pf-err")!.textContent, "the uptime check's refusal");
+    expect(form.parentElement!.querySelector(":scope > .pf-err")!.textContent).toBe(SAID);
+
+    await p.open("sourcemaps", (t) => t.includes("Uploaded maps"));
+    p.click(p.el("sourcemaps").querySelector("tbody button")!);
+    await until(() => p.el("sourcemaps").querySelector(".pf-err")!.textContent, "the map's refusal");
+    expect(p.el("sourcemaps").querySelector(".pf-err")!.textContent).toBe(SAID);
+
+    await p.open("sentry", (t) => t.includes("Copies go to"));
+    p.click([...p.el("pf-up").querySelectorAll("button")].find((b) => b.textContent === "Stop the copies")!);
+    await until(() => p.el("pf-up").querySelector(".pf-err")!.textContent, "the copies' refusal");
+    expect(p.el("pf-up").querySelector(".pf-err")!.textContent).toBe(SAID);
+    upSet = false;
+    await p.open("sourcemaps", (t) => t.includes("Uploaded maps"));
+    await p.open("sentry", () => !!p.el("pf-up").querySelector("form"));
+    const up = p.el("pf-up").querySelector("form")!;
+    (up.querySelector("input") as unknown as HTMLInputElement).value = "https://abcdef0123456789abcdef0123456789@o1.ingest.sentry.io/42";
+    up.dispatchEvent(new (p.win as any).Event("submit", { cancelable: true }));
+    await until(() => p.el("pf-up").querySelector(".pf-err")!.textContent, "the DSN's refusal");
+    expect(p.el("pf-up").querySelector(".pf-err")!.textContent).toBe(SAID);
+    expect(p.sent.map((x) => x.method)).toEqual(["POST", "DELETE", "POST", "DELETE", "DELETE", "PUT"]);
+    await p.close();
+  });
+
   it("an address of one thing opens it, the back button's change of address too", async () => {
     const S = samplePlatform(new Date());
     const order = S.traces.find((x) => x.name === "submit order")!;
@@ -1221,7 +1275,7 @@ describe("platform views: what the review found", () => {
     await p.close();
   });
 
-  it("issues resolved are split into a person's and the 14-day sweep's only when the answer lists every one; never 'fixed'", async () => {
+  it("issues resolved are split into a person's and the 14-day sweep's by the answer's counts, or from its list only when it lists every one; never 'fixed'", async () => {
     const item = (k: number, by: string, release: string | null = null) => ({ id: k.toString(16).padStart(16, "0"), title: `Error${k}`, culprit: `f${k} (src/f.ts)`, resolvedAt: new Date().toISOString(), resolvedBy: by, release, link: "" });
     const happening = { errors24h: 0, issuesOpen: 0, newIssues24h: 0, regressed7d: 0, tracesKept1h: 4 };
     let fixed: any = {};
@@ -1245,8 +1299,22 @@ describe("platform views: what the review found", () => {
     await p.open("inbox", () => sum().startsWith("1 "));
     expect(sum()).toBe("1 issue resolved: 1 by a person, 0 closed after 14 quiet days");
 
-    // more than the answer lists (api.ts RESOLVED_LISTED): no split, the two ways named
-    fixed = { resolved7d: 12, resolved: Array.from({ length: 10 }, (_, k) => item(k + 1, k % 2 ? "auto" : "user")), corrections7d: 0 };
+    // more than the answer lists (api.ts RESOLVED_LISTED): the answer's own counts of every one
+    const ten = Array.from({ length: 10 }, (_, k) => item(k + 1, k % 2 ? "auto" : "user"));
+    fixed = { resolved7d: 12, resolvedByPerson7d: 7, closedQuiet7d: 5, resolved: ten, corrections7d: 0 };
+    await p.open("inbox", () => sum().startsWith("12 "));
+    expect(sum()).toBe("12 issues resolved: 7 by a person, 5 closed after 14 quiet days");
+    expect(lines().filter((x) => !x!.startsWith("f"))).toHaveLength(10);
+    // an answer without them (an older server's) and more than it lists: no split, the two ways named
+    fixed = { resolved7d: 12, resolved: ten, corrections7d: 0 };
+    await p.open("inbox", () => sum().startsWith("12 ") && !sum().includes(":"));
+    expect(sum()).toBe("12 issues resolved, by a person or closed after 14 quiet days");
+    // the counts win over the list when both are there
+    fixed = { resolved7d: 3, resolvedByPerson7d: 3, closedQuiet7d: 0, resolved: [item(1, "user"), item(2, "auto"), item(3, "auto")], corrections7d: 0 };
+    await p.open("inbox", () => sum().startsWith("3 "));
+    expect(sum()).toBe("3 issues resolved: 3 by a person, 0 closed after 14 quiet days");
+    // counts the answer could not read (null) are no split either
+    fixed = { resolved7d: 12, resolvedByPerson7d: null, closedQuiet7d: null, resolved: ten, corrections7d: 0 };
     await p.open("inbox", () => sum().startsWith("12 "));
     expect(sum()).toBe("12 issues resolved, by a person or closed after 14 quiet days");
 
@@ -1285,6 +1353,7 @@ describe("platform views: what the review found", () => {
     const API = "/api/account/projects/0123456789abcdef/watch";
     let list: unknown = { recordings: [{ rec: REC }] };
     const played: [string, number][] = [];
+    const passed: unknown[] = [];
     const read: string[] = [];
     const p = await mount({
       url: `${APP}#pf-issues/${cart.id}`,
@@ -1297,8 +1366,9 @@ describe("platform views: what the review found", () => {
             read.push(u);
             return list;
           },
-          play: async (id: string, at: number) => {
+          play: async (id: string, at: number, given?: unknown) => {
             played.push([id, at]);
+            passed.push(given);
           },
         };
       },
@@ -1311,6 +1381,8 @@ describe("platform views: what the review found", () => {
     p.click(watch());
     await until(() => played.length === 1, "played");
     expect(played).toEqual([[REC, 7000]]);
+    // with the list it read, so the player need not read its own again (src/watch-ui.ts playAt)
+    expect(passed).toEqual([{ recordings: [{ rec: REC }] }]);
     expect(note().classList.contains("hidden")).toBe(true);
     // no longer listed: said, nothing played
     list = { recordings: [{ rec: "00000000000000bb" }] };

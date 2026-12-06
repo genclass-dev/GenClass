@@ -37,7 +37,7 @@ Every option can also come from an environment variable. An option passed to `in
 | option | environment | default | what it does |
 |---|---|---|---|
 | `key` | `GENCLASS_KEY` | none | the project key; without it the SDK is off |
-| `endpoint` | `GENCLASS_ENDPOINT` | `https://genclass.dev/api` | the collector; records go to `<endpoint>/v1/ingest` |
+| `endpoint` | `GENCLASS_ENDPOINT` | `https://genclass.dev/api` | the collector; records go to `<endpoint>/v1/ingest`, or to the endpoint as it is when it already ends in `/v1/ingest` (as in the Python package) |
 | `service` | `GENCLASS_SERVICE` | `name` in `./package.json` | this service's name |
 | `release` | `GENCLASS_RELEASE` | none | the version running, such as `api@1.4.2` or a commit; release health is counted per release |
 | `environment` | `GENCLASS_ENVIRONMENT`, else `NODE_ENV` | none | `production`, `staging`... |

@@ -76,6 +76,25 @@ describe("options and environment", () => {
     }
   });
 
+  it("an endpoint that already ends in /v1/ingest is used as it is, as the Python package's _ingest_url does", () => {
+    for (const [given, url] of [
+      ["https://genclass.dev/api/v1/ingest", "https://genclass.dev/api/v1/ingest"],
+      ["https://genclass.dev/api/v1/ingest/", "https://genclass.dev/api/v1/ingest"],
+      ["http://127.0.0.1:8787/v1/ingest", "http://127.0.0.1:8787/v1/ingest"],
+      // only the whole route at the end: anything else still gets it after it
+      ["https://collector.example.com/v1/ingest-proxy", "https://collector.example.com/v1/ingest-proxy/v1/ingest"],
+      ["https://collector.example.com/v1", "https://collector.example.com/v1/v1/ingest"],
+    ] as const) {
+      const byOption = resolveOptions({ key: "k", endpoint: given }, {}, "/nowhere");
+      if (!("ok" in byOption)) throw new Error("off");
+      expect(byOption.ok.url, given).toBe(url);
+      const byEnv = resolveOptions({}, { GENCLASS_KEY: "k", GENCLASS_ENDPOINT: given }, "/nowhere");
+      if (!("ok" in byEnv)) throw new Error("off");
+      expect(byEnv.ok.url, given).toBe(url);
+      expect(byEnv.ok.url).not.toContain("/v1/ingest/v1/ingest");
+    }
+  });
+
   it("clamps numbers and reads the checks switches", () => {
     const r = resolveOptions({ key: "k", flushMs: 1, tracesSampleRate: 7, crashFlushMs: -5, checks: { HeapGrowing: false, RequestStalled: { afterMs: 5000 } } }, {}, "/nowhere");
     if (!("ok" in r)) throw new Error("off");

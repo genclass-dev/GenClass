@@ -27,9 +27,11 @@
     never its `gc_` project key) replaces the sign-in for the upload. The command has no deploy step: CI marks a
     deploy with the same key on `POST /api/platform/releases/deploy` (the README has the command).
 
-  Changes (an issue's status, monitors, source maps) are the app owner's; a team member's terminal reads. They need a
-  sign-in approved after genclass.dev's approval page began to list errors, traces and monitors: an older one is asked
-  to sign in once more. An app that was deleted, or is not on this account, is said as such, with `genclass apps`.
+  Changes (an issue's status, monitors, source maps) are the app owner's; a team member's terminal reads. A change
+  genclass.dev refuses as the owner's (403, code `owner_only`) says "Only the app's owner can change this.", and
+  `--json` carries the code. They need a sign-in approved after genclass.dev's approval page began to list errors,
+  traces and monitors: an older one is asked to sign in once more. An app that was deleted, or is not on this
+  account, is said as such, with `genclass apps`.
 - **`genclass migrate sentry`** finds the Sentry SDKs in the folder and prints the plan to run GenClass side by side:
   save your Sentry DSN in the dashboard's Sentry view (in the browser), so GenClass sends Sentry one copy of each
   envelope it accepts, unchanged, in one try with no retry (an envelope is missing in Sentry when Sentry does not

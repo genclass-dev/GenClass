@@ -545,6 +545,60 @@ describe("genclass's platform commands against a stand-in (src/platform.mjs)", (
     expect(s.calls.filter((x) => x.path.startsWith("/api/cli/platform/"))).toEqual([]);
   });
 
+  it("a change the server refuses as the owner's (403, code owner_only) says so, with the code in --json; another 403 keeps its answer", async () => {
+    const ID = "0123456789abcdef";
+    const MAP = "b".repeat(32);
+    const owner = { status: 403, json: { ok: false, code: "owner_only", error: "Only the app's owner can change this." } };
+    // the account's list says the app is its own (not shared): the terminal asks, and the server refuses
+    const s = standIn({
+      [`POST /api/cli/platform/issues/${ID}`]: owner,
+      "POST /api/cli/platform/monitors": owner,
+      "DELETE /api/cli/platform/monitors/nightly-export": owner,
+      [`DELETE /api/cli/platform/sourcemaps/${MAP}`]: owner,
+      "GET /api/cli/platform/sourcemaps": { json: { maps: [], count: 0, bytes: 0 } },
+    });
+    const changes = [
+      (json = false) => platform.resolve({ ...s.o, words: [ID], json }, s.deps),
+      (json = false) => platform.ignore({ ...s.o, words: [ID], json }, s.deps),
+      (json = false) => platform.reopen({ ...s.o, words: [ID], json }, s.deps),
+      (json = false) => platform.monitors({ ...s.o, words: ["add", "https://shop.example.com/health"], json }, s.deps),
+      (json = false) => platform.monitors({ ...s.o, words: ["remove", "nightly-export"], json }, s.deps),
+      (json = false) => platform.sourcemaps({ ...s.o, words: ["delete", MAP], json }, s.deps),
+    ];
+    for (const fn of changes) {
+      const r = await said(() => fn());
+      expect(r.code).toBe(1);
+      expect(tooWide(r.text)).toEqual([]);
+      const text = flat(r.text);
+      expect(text).toContain("Only the app's owner can change this.");
+      expect(text).toContain("You can read it. Ask the app's owner to make the change.");
+      expect(text).not.toMatch(/No (issue|monitor|source map)|cannot do this from the terminal|The app was not found/);
+      expect(await jsonOf(() => fn(true))).toEqual({ ok: false, code: "owner_only", error: "Only the app's owner can change this." });
+    }
+    // an upload stops at the first map the server refuses, as for a refused sign-in, and says why
+    const mapText = JSON.stringify({ version: 3, sources: [], mappings: "AAAA" });
+    write(s.o.cwd, { "dist/a.js.map": mapText, "dist/b.js.map": mapText });
+    let posts = 0;
+    const fetchFn = (async (u: string | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET").toUpperCase() !== "POST") return s.fetchFn(u as string, init);
+      posts++;
+      return new Response(JSON.stringify(owner.json), { status: 403, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const up = await said(() => platform.sourcemaps({ ...s.o, words: ["upload", "dist"] }, { ...s.deps, fetchFn }));
+    expect(up.code).toBe(1);
+    expect(tooWide(up.text)).toEqual([]);
+    expect(flat(up.text)).toContain("Only the app's owner can change this.");
+    expect(posts).toBe(1);
+    expect(await jsonOf(() => platform.sourcemaps({ ...s.o, words: ["upload", "dist"], json: true }, { ...s.deps, fetchFn }))).toMatchObject({ ok: false, code: "owner_only", sent: [], failed: [{ map: "a.js.map", error: "Only the app's owner can change this." }] });
+    // a 403 without the code keeps today's answer: the server's own sentence behind what was asked
+    const other = standIn({ [`POST /api/cli/platform/issues/${ID}`]: { status: 403, json: { ok: false, error: "cross-origin request refused" } } });
+    const r = await said(() => platform.resolve({ ...other.o, words: [ID] }, other.deps));
+    expect(r.code).toBe(1);
+    expect(flat(r.text)).toContain("Changing the issue: cross-origin request refused");
+    expect(flat(r.text)).not.toContain("Only the app's owner");
+    expect(await jsonOf(() => platform.resolve({ ...other.o, words: [ID], json: true }, other.deps))).toEqual({ ok: false, error: "cross-origin request refused" });
+  });
+
   it("a server without the platform's routes says so, and points at the browser", async () => {
     const s = standIn({});
     const r = await said(() => platform.monitors(s.o, s.deps));

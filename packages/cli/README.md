@@ -243,7 +243,8 @@ npx genclass sourcemaps        # uploaded source maps (upload <dir>, delete <id>
 - `sourcemaps upload dist --release <name>` sends every `.map` file under the folder (not CSS's), up to 32 MiB each.
   The screen names each file, its size and its debug id, never what it holds.
 - Changing an issue's status, adding or removing a monitor, and uploading or deleting a source map are the app
-  owner's; on a team's app you can read.
+  owner's; on a team's app you can read. When genclass.dev refuses such a change (403, code `owner_only`), the
+  command says "Only the app's owner can change this.", and `--json` gives `"code": "owner_only"`.
 - `--json` gives each as data, `--app <name>` picks another app of your account. An app that was deleted, or is not
   on this account, is said as such, with `npx genclass apps` to list yours.
 

@@ -1797,6 +1797,46 @@ describe("accounts: deleting an account", () => {
     const again = await signedIn(env, "ada2@example.com");
     expect((await call(env, "POST", "/api/account/projects/claim", { body: { dashboard_url: anon.dashboardUrl }, cookie: again.cookie })).status).toBe(200);
   });
+
+  it("an app that leaves through its private link loses the Sentry DSN the account saved for it; its own flag stays", async () => {
+    const { env, sql } = setup();
+    const { cookie, account } = await signedIn(env);
+    const anon = (await (await call(env, "POST", "/api/projects", { body: { name: "Old app" }, origin: null })).json()) as any;
+    expect((await call(env, "POST", "/api/account/projects/claim", { body: { dashboard_url: anon.dashboardUrl }, cookie })).status).toBe(200);
+    sql.db
+      .prepare(
+        "INSERT INTO platform_settings (token, upstream, upstream_account, upstream_host, upstream_project, upstream_set, upstream_sent, upstream_error, upstream_error_at, backfilled) " +
+          "VALUES (?, 'v1.sealed.dsn', ?, 'o1.ingest.sentry.io', '42', ?, ?, 'refused', ?, ?)",
+      )
+      .run(anon.token, account.id, T0.toISOString(), T0.toISOString(), T0.toISOString(), T0.toISOString());
+    expect((await call(env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(sql.rows("SELECT account_id FROM projects WHERE token = ?", anon.token)).toEqual([{ account_id: null }]);
+    expect(sql.rows("SELECT * FROM platform_settings WHERE token = ?", anon.token)).toEqual([
+      {
+        token: anon.token,
+        upstream: null,
+        upstream_account: null,
+        upstream_host: null,
+        upstream_project: null,
+        upstream_set: null,
+        upstream_sent: null,
+        upstream_error: null,
+        upstream_error_at: null,
+        backfilled: T0.toISOString(),
+      },
+    ]);
+  });
+
+  it("a database without the platform's settings table (migration 0037 not applied) still deletes the account", async () => {
+    const { env, sql } = setup();
+    const { cookie, account } = await signedIn(env);
+    const anon = (await (await call(env, "POST", "/api/projects", { body: { name: "Old app" }, origin: null })).json()) as any;
+    expect((await call(env, "POST", "/api/account/projects/claim", { body: { dashboard_url: anon.dashboardUrl }, cookie })).status).toBe(200);
+    sql.db.exec("DROP TABLE platform_settings");
+    expect((await call(env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM accounts WHERE id = ?", account.id)[0]!.n).toBe(0);
+    expect(sql.rows("SELECT account_id FROM projects WHERE token = ?", anon.token)).toEqual([{ account_id: null }]);
+  });
 });
 
 describe("accounts: deleting a project (Project Settings, Delete project)", () => {

@@ -16,13 +16,15 @@
 //   Jobs and uptime    each monitor's state, schedule in words and last runs; an uptime check of the app's own site
 //   Releases           crash-free and errored shares, adoption, deploy marks, and how CI marks a deploy
 //   Source maps,       Project Settings: the uploaded maps and how CI uploads them; the DSN a Sentry SDK and the
-//   Sentry             endpoint an OpenTelemetry exporter send to, and the copy of every envelope to the app's own Sentry
+//   Sentry             endpoint an OpenTelemetry exporter send to, and the copy of each envelope GenClass accepts to the
+//                      app's own Sentry
 //
 // Invariants:
 // - Every number is an answer of the API: this client adds nothing up and judges nothing. A rating is the store's
-//   (perf.ts) and always a word; a check is labelled "Measured check" (rule 2), never a finding of the model. One
-//   count is read off a list: the Inbox splits the issues resolved in 7 days into those a person resolved and those
-//   the daily sweep closed, from the answer's own list of them, only when that list holds every one.
+//   (perf.ts) and always a word; a check is labelled "Measured check" (rule 2), never a finding of the model. The
+//   Inbox splits the issues resolved in 7 days into those a person resolved and those the daily sweep closed with the
+//   answer's own counts (fixed.resolvedByPerson7d, fixed.closedQuiet7d); only an answer without them (an older
+//   server's, or a sample without them) has the split read off its list, and only when that list holds every one.
 // - A period a view offers is never longer than its store keeps (lifecycle.ts KEEP_DAYS: traces 14 days, logs 7,
 //   metrics 30, page speed and releases 90); test/platform-ui.test.ts reads those constants.
 // - Times named "this hour" are the current UTC clock hour, as the stores count them (traces.ts traceUsage), and say
@@ -618,6 +620,14 @@ function platformClient(): void {
     return fetch(BASE + path, init).then(answer, failed).then(null, failed);
   }
   /**
+   * What a refused change says: a team's member who can read the app is answered `owner_only` (api.ts writerDeny), and
+   * is told that sentence; any other refusal says `said`.
+   */
+  var OWNER_ONLY = "Only the app's owner can change this.";
+  function refusal(r: any, said: string): string {
+    return r && r.body && r.body.code === "owner_only" ? OWNER_ONLY : said;
+  }
+  /**
    * The dashboard's stats, read once when a view needs them: the plan's lock on fix prompts, the app's own hosts. A
    * read that failed (null) is not kept, so the next view that needs them asks again.
    */
@@ -872,10 +882,13 @@ function platformClient(): void {
       put(rs, el("b", null, isNum(fixed.resolved7d) ? n(fixed.resolved7d) : "-"));
       var how = " " + (fixed.resolved7d === 1 ? "issue" : "issues") + " resolved";
       if (isNum(fixed.resolved7d) && fixed.resolved7d > 0) {
-        // the split, only when the answer's list holds every one of them (it lists at most api.ts RESOLVED_LISTED)
-        var byHand = resolved.filter(function (r: any) { return r.resolvedBy === "user"; }).length;
-        var bySweep = resolved.filter(function (r: any) { return r.resolvedBy === "auto"; }).length;
-        if (byHand + bySweep === fixed.resolved7d) how += ": " + n(byHand) + " by a person, " + n(bySweep) + " closed after 14 quiet days";
+        // the split: the answer's own counts (api.ts overview, every issue resolved in the 7 days); an answer without
+        // them (an older server's, or a sample without them) is split from its list only when the list holds every
+        // one (it lists at most api.ts RESOLVED_LISTED)
+        var counted = isNum(fixed.resolvedByPerson7d) && isNum(fixed.closedQuiet7d);
+        var byHand = counted ? fixed.resolvedByPerson7d : resolved.filter(function (r: any) { return r.resolvedBy === "user"; }).length;
+        var bySweep = counted ? fixed.closedQuiet7d : resolved.filter(function (r: any) { return r.resolvedBy === "auto"; }).length;
+        if (counted || byHand + bySweep === fixed.resolved7d) how += ": " + n(byHand) + " by a person, " + n(bySweep) + " closed after 14 quiet days";
         else how += ", by a person or closed after 14 quiet days";
       }
       put(rs, d.createTextNode(how));
@@ -1127,7 +1140,7 @@ function platformClient(): void {
               send("POST", "issues/" + encodeURIComponent(i.id), { status: to }).then(function (r: any) {
                 if (r.status === 200 && r.body && r.body.ok) return issueDetail(v, id);
                 [].forEach.call(acts.querySelectorAll("button"), function (x: any) { x.disabled = false; });
-                err.textContent = "Not changed: " + ((r.body && r.body.error) || (r.status ? "HTTP " + r.status : "no answer")) + ".";
+                err.textContent = refusal(r, "Not changed: " + ((r.body && r.body.error) || (r.status ? "HTTP " + r.status : "no answer")) + ".");
               });
             });
           };
@@ -1219,8 +1232,8 @@ function platformClient(): void {
             wn.setAttribute("role", "status");
             var at0 = isNum(rec.at) ? Math.max(0, rec.at - 5000) : 0;
             wb.addEventListener("click", function () {
-              // Live Watch's player opens only a recording in its own list (src/watch-ui.ts playAt) and says nothing
-              // otherwise: the list is read first, and a recording no longer in it is said as such
+              // Live Watch's player opens only a recording in its list (src/watch-ui.ts playAt): the list is read
+              // first, a recording not in it is said here, and the list read is handed to the player with the id
               if (typeof gw.getJSON !== "function" || !gw.API) {
                 try {
                   gw.play(rec.id, at0);
@@ -1249,7 +1262,7 @@ function platformClient(): void {
                   if (!found) return said("This recording is not in Live Watch's list.");
                   wb.disabled = false;
                   try {
-                    gw.play(rec.id, at0);
+                    gw.play(rec.id, at0, j);
                   } catch (x) {}
                 },
                 function () {
@@ -2006,7 +2019,7 @@ function platformClient(): void {
             send("DELETE", "monitors/" + encodeURIComponent(m.slug)).then(function (r: any) {
               if (r.status === 200) return monitors(v);
               del.disabled = false;
-              err.textContent = "Not deleted: " + ((r.body && r.body.error) || "HTTP " + r.status) + ".";
+              err.textContent = refusal(r, "Not deleted: " + ((r.body && r.body.error) || "HTTP " + r.status) + ".");
             });
           });
         }
@@ -2055,7 +2068,7 @@ function platformClient(): void {
       send("POST", "monitors", { url: String(url.value || "").trim(), intervalMin: every }).then(function (r: any) {
         add.disabled = false;
         if ((r.status === 200 || r.status === 201) && r.body && r.body.ok) return monitors(v, r.body.slug);
-        err.textContent = (r.body && r.body.error) || (r.status ? "Not added (HTTP " + r.status + ")." : "Not added: no answer.");
+        err.textContent = refusal(r, (r.body && r.body.error) || (r.status ? "Not added (HTTP " + r.status + ")." : "Not added: no answer."));
       });
     });
   }
@@ -2164,7 +2177,7 @@ function platformClient(): void {
             send("DELETE", "sourcemaps/" + encodeURIComponent(m.id)).then(function (r: any) {
               if (r.status === 200) return maps(v);
               del.disabled = false;
-              err.textContent = "Not deleted: " + ((r.body && r.body.error) || "HTTP " + r.status) + ".";
+              err.textContent = refusal(r, "Not deleted: " + ((r.body && r.body.error) || "HTTP " + r.status) + ".");
             });
           });
         }
@@ -2202,7 +2215,7 @@ function platformClient(): void {
           send("DELETE", "upstream").then(function (r: any) {
             if (r.status === 200 && r.body && r.body.upstream) return upstreamView(v, start(v), r);
             rm.disabled = false;
-            err.textContent = "Not removed: " + ((r.body && r.body.error) || (r.status ? "HTTP " + r.status : "no answer")) + ".";
+            err.textContent = refusal(r, "Not removed: " + ((r.body && r.body.error) || (r.status ? "HTTP " + r.status : "no answer")) + ".");
           });
         });
       }
@@ -2210,7 +2223,7 @@ function platformClient(): void {
       draw(v, s, f);
       return;
     }
-    put(f, el("p", "pf-note", "Every envelope the app's Sentry SDK sends here can also go, unchanged, to your own Sentry project."));
+    put(f, el("p", "pf-note", "Each envelope GenClass accepts from the app's Sentry SDK can also go, unchanged, to your own Sentry project."));
     if (!u.available) put(f, el("p", "pf-note", "Not available on this server."));
     else if (!can) put(f, el("p", "pf-note", ACCT ? "The app's owner sets it." : "Set in the app's account, by its owner."));
     else {
@@ -2233,7 +2246,7 @@ function platformClient(): void {
             inp.value = "";
             return upstreamView(v, start(v), r);
           }
-          err.textContent = (r.body && r.body.error) || (r.status ? "Not saved (HTTP " + r.status + ")." : "Not saved: no answer.");
+          err.textContent = refusal(r, (r.body && r.body.error) || (r.status ? "Not saved (HTTP " + r.status + ")." : "Not saved: no answer."));
         });
       });
     }

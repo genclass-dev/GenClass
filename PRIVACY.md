@@ -191,12 +191,14 @@ slow or refuses it. Sentry sees the request come from GenClass, not from the add
 What Sentry does with it falls under the app's own agreement with Sentry. We keep when a copy last reached
 Sentry and why the last one that failed did, with its time. The copies stop when the owner removes the DSN, when the
 app moves to another account (the old owner's DSN is removed; the new owner can save their own), and when the app or
-its account is deleted. The setting is deleted with the app.
+its account is deleted. The setting is deleted with the app, and when its account is deleted while the app keeps its
+private dashboard link and leaves the account (see "Accounts on genclass.dev").
 
 We keep: errors 90 days after that kind of error was last seen, traces 14 days, log lines 7 days, metrics 30 days,
 page speed and release counts 90 days, the last 30 runs of a scheduled job or uptime check for at most 90 days. We
-delete all of an app's records when the app or its account is deleted. We do not use any of it to train or evaluate
-the model. We do not store the address it was sent from.
+delete all of an app's records when the app is deleted, and when its account is deleted, except for an app that keeps
+its private dashboard link: it leaves the account with its records (see "Accounts on genclass.dev"). We do not use
+any of it to train or evaluate the model. We do not store the address it was sent from.
 
 To stop: remove the project key from the app's setup, or turn diagnostics off in the page. A developer who sets this
 up is responsible for telling the app's users, as with any error reporting.

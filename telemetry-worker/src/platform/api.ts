@@ -26,10 +26,10 @@
 //   (402); issue lists and issues need the `problems` entitlement exactly as the errors list does (an empty list with
 //   the counts and `locked.problems`, which names the plan that has them). Errors are never counted as problems
 //   (rule 14), so the plan's problems a month do not apply to them.
-// - Changes are the app owner's (a team member reads only): the browser's session from GenClass's own origin, or an
-//   approved terminal. The upstream DSN is shown, set and removed in the browser only (the approval page does not
-//   list it, so a terminal neither reads nor changes it: rule 12), and is used only while the app is still the
-//   account's that saved it (upstream.ts).
+// - Changes are the app owner's (a team member reads only, and a member's change is 403 with `code: "owner_only"`):
+//   the browser's session from GenClass's own origin, or an approved terminal. The upstream DSN is shown, set and
+//   removed in the browser only (the approval page does not list it, so a terminal neither reads nor changes it: rule
+//   12), and is used only while the app is still the account's that saved it (upstream.ts).
 //   An uptime check watches only a host the app itself reported from (its sessions' `host`), never a host typed in.
 //   CI marks deploys and uploads source maps with the app's secret key, never its public key; those two are not held
 //   back by the plan (they are what ingest is for the app's builds).
@@ -110,6 +110,8 @@ const once = <T>(f: () => Promise<T>): (() => Promise<T>) => {
 const notFound = (): Response => json(404, { ok: false, code: "not_found", error: "not found" });
 /** An app id the request cannot read: missing, deleted or another account's, which are never told apart. */
 const appNotFound = (): Response => json(404, { ok: false, code: "app_not_found", error: "This account and its teams have no app with that id." });
+/** A change by a team's member to an app they can read: only the app's owner changes it. */
+const ownerOnly = (): Response => json(403, { ok: false, code: "owner_only", error: "Only the app's owner can change this." });
 const method = (): Response => fail(405, "method not allowed");
 const unavailable = (): Response => fail(503, "storage unavailable");
 
@@ -586,7 +588,13 @@ async function overview(w: Way): Promise<Response> {
       db
         .prepare("SELECT COALESCE(SUM(count), 0) AS n FROM daily WHERE token = ?1 AND day >= ?2 AND (metric = 'intervention' OR (metric = 'check_fix' AND key = 'applied'))")
         .bind(t, new Date(nowMs - 6 * DAY_MS).toISOString().slice(0, 10)),
-      db.prepare("SELECT COUNT(*) AS n FROM issues WHERE token = ?1 AND status = 'resolved' AND resolved_at >= ?2").bind(t, weekAgo),
+      // issues resolved in the last 7 days, and of them how many by a person (Resolve) and by the daily sweep after 14
+      // days without an event (issues.ts sweepIssues), whatever the list below holds
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(resolved_by = 'user'), 0) AS by_user, COALESCE(SUM(resolved_by = 'auto'), 0) AS by_sweep FROM issues WHERE token = ?1 AND status = 'resolved' AND resolved_at >= ?2",
+        )
+        .bind(t, weekAgo),
       db
         .prepare("SELECT id, title, culprit, resolved_at, resolved_by, resolved_release FROM issues WHERE token = ?1 AND status = 'resolved' AND resolved_at >= ?2 ORDER BY resolved_at DESC, id LIMIT ?3")
         .bind(t, weekAgo, RESOLVED_LISTED),
@@ -622,9 +630,9 @@ async function overview(w: Way): Promise<Response> {
   ]);
   if (!hasDashboard(access)) return w.locked(access);
   const problems = hasProblems(access);
-  const n = (i: number): number => {
-    const rows = (sumRows?.[i] as { results?: { n?: unknown }[] } | undefined)?.results ?? [];
-    return Math.max(0, Math.round(Number(rows[0]?.n ?? 0)) || 0);
+  const n = (i: number, col = "n"): number => {
+    const rows = (sumRows?.[i] as { results?: Record<string, unknown>[] } | undefined)?.results ?? [];
+    return Math.max(0, Math.round(Number(rows[0]?.[col] ?? 0)) || 0);
   };
   const counts = issues?.counts ?? null;
   const carried = issues?.carried ?? 0;
@@ -666,6 +674,9 @@ async function overview(w: Way): Promise<Response> {
     cause,
     fixed: {
       resolved7d: sumRows ? n(3) : null,
+      // of them: by a person (Resolve), and closed by the daily sweep after 14 days without an event
+      resolvedByPerson7d: sumRows ? n(3, "by_user") : null,
+      closedQuiet7d: sumRows ? n(3, "by_sweep") : null,
       resolved: problems
         ? resolvedRows.map((r) => ({ id: String(r.id), title: String(r.title), culprit: String(r.culprit), resolvedAt: str(r.resolved_at), resolvedBy: str(r.resolved_by), release: str(r.resolved_release), link: w.link(`issues/${String(r.id)}`) }))
         : [],
@@ -757,9 +768,13 @@ function way(c: C, p: Project, via: "account" | "cli", deny: Response | null, li
   };
 }
 
-/** Who may change an app through an account: its owner (a team's member reads only), from GenClass's own pages. */
+/**
+ * Who may change an app through an account: its owner, from GenClass's own pages. A team's member reads only: their
+ * change is 403 `owner_only` (they can read the app already, so this tells them nothing new; an app the session cannot
+ * read never gets here, it is 404).
+ */
 function writerDeny(c: C, a: Auth, p: Project): Response | null {
-  if (p.account_id !== a.account.id) return notFound();
+  if (p.account_id !== a.account.id) return ownerOnly();
   if (a.via === "cookie" && !originOk(c)) return csrfFail();
   return null;
 }
@@ -768,7 +783,8 @@ function writerDeny(c: C, a: Auth, p: Project): Response | null {
  * /api/cli/platform/<sub>?app=<id> for a terminal (src/cli.ts checks the session and its approval date first): the
  * account's app or its team's, the browser's own resources and rules; never the app's Sentry DSN. An app id the
  * session cannot read (missing, deleted, another account's: never told apart) is 404 with `code: "app_not_found"`; a
- * resource or a thing of the app's that does not exist is 404 with `code: "not_found"`.
+ * resource or a thing of the app's that does not exist is 404 with `code: "not_found"`; a change to a team's app the
+ * session reads but does not own is 403 with `code: "owner_only"`.
  */
 export async function cliPlatform(c: C, a: Auth, sub: string): Promise<Response> {
   try {

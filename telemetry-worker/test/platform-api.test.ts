@@ -238,7 +238,7 @@ describe("platform API: the overview", () => {
     expect(o.cause).toEqual([{ issue: issue.id, culprit: issue.culprit, traceId: TRACE, finding: expect.anything() }]);
     if (o.cause[0].finding) expect(o.cause[0].finding.type).toBe("check");
     expect(o.attention.map((b: any) => b.id)).toEqual(["billing-sync", issue.id]);
-    expect(o.fixed).toEqual({ resolved7d: 0, resolved: [], corrections7d: 0 });
+    expect(o.fixed).toEqual({ resolved7d: 0, resolvedByPerson7d: 0, closedQuiet7d: 0, resolved: [], corrections7d: 0 });
     expect(o.unavailable).toBeUndefined();
     expect(o.locked).toBeUndefined();
 
@@ -248,7 +248,7 @@ describe("platform API: the overview", () => {
     const after = await body(w.get("overview"));
     expect(after.happening.issuesOpen).toBe(0);
     expect(after.breaking.map((b: any) => b.kind)).toEqual(["job"]);
-    expect(after.fixed).toMatchObject({ resolved7d: 1, resolved: [{ id: issue.id, resolvedBy: "user", release: "api@1.4.3" }] });
+    expect(after.fixed).toMatchObject({ resolved7d: 1, resolvedByPerson7d: 1, closedQuiet7d: 0, resolved: [{ id: issue.id, resolvedBy: "user", release: "api@1.4.3" }] });
   });
 
   it("an app with nothing yet: empty lists and zeros, no invented items", async () => {
@@ -256,7 +256,7 @@ describe("platform API: the overview", () => {
     const s = await signedIn(t.env);
     const app = await createApp(t.env, s.cookie);
     const o = await body(call(t.env, "GET", `/api/account/projects/${app.id}/platform/overview`, { cookie: s.cookie }));
-    expect(o).toMatchObject({ breaking: [], cause: [], attention: [], fixed: { resolved7d: 0, resolved: [], corrections7d: 0 } });
+    expect(o).toMatchObject({ breaking: [], cause: [], attention: [], fixed: { resolved7d: 0, resolvedByPerson7d: 0, closedQuiet7d: 0, resolved: [], corrections7d: 0 } });
     expect(o.happening).toEqual({ errors24h: 0, issuesOpen: 0, newIssues24h: 0, regressed7d: 0, tracesKept1h: 0 });
     // what the runtime corrected live: today and the 6 days before, as the plan's live fixes count them
     const ins = t.sql.db.prepare("INSERT INTO daily (token, day, metric, key, count) VALUES (?, ?, ?, ?, ?)");
@@ -265,6 +265,43 @@ describe("platform API: the overview", () => {
     ins.run(app.token, "2026-11-29", "intervention", "", 5);
     ins.run(app.token, "2026-12-06", "check_fix", "offered", 9);
     expect((await body(call(t.env, "GET", `/api/account/projects/${app.id}/platform/overview`, { cookie: s.cookie }))).fixed.corrections7d).toBe(3);
+  });
+
+  it("counts every issue resolved in 7 days by a person and by the 14-day sweep, past the 10 it lists", async () => {
+    const t = setup();
+    const s = await signedIn(t.env);
+    const app = await createApp(t.env, s.cookie);
+    const ins = t.sql.db.prepare(
+      "INSERT INTO issues (token, id, title, culprit, level, status, source, first_seen, last_seen, resolved_at, resolved_by) VALUES (?, ?, ?, 'f (src/f.ts)', 'error', ?, 'node', ?, ?, ?, ?)",
+    );
+    const at = (hoursAgo: number) => new Date(T - hoursAgo * 3_600_000).toISOString();
+    let k = 0;
+    const put = (status: string, by: string | null, hoursAgo: number) => {
+      k++;
+      ins.run(app.token, k.toString(16).padStart(16, "0"), `E${k}`, status, at(400), at(hoursAgo + 1), status === "resolved" ? at(hoursAgo) : null, by);
+    };
+    for (let i = 0; i < 9; i++) put("resolved", "user", i + 1);
+    for (let i = 0; i < 5; i++) put("resolved", "auto", i + 20);
+    // not in the 7 days, or not resolved
+    put("resolved", "user", 8 * 24);
+    put("resolved", "auto", 9 * 24);
+    put("open", null, 2);
+    put("ignored", null, 3);
+    const o = await body(call(t.env, "GET", `/api/account/projects/${app.id}/platform/overview`, { cookie: s.cookie }));
+    expect(o.fixed.resolved7d).toBe(14);
+    expect(o.fixed.resolved).toHaveLength(10);
+    expect(o.fixed).toMatchObject({ resolvedByPerson7d: 9, closedQuiet7d: 5 });
+  });
+
+  it("the counts that could not be read are null, the split's too", async () => {
+    const t = setup();
+    const s = await signedIn(t.env);
+    const app = await createApp(t.env, s.cookie);
+    // the hourly counts' table missing makes the batch of counts fail (sums() in api.ts overview)
+    t.sql.db.exec("DROP TABLE release_hours");
+    const o = await body(call(t.env, "GET", `/api/account/projects/${app.id}/platform/overview`, { cookie: s.cookie }));
+    expect(o.unavailable).toContain("counts");
+    expect(o.fixed).toMatchObject({ resolved7d: null, resolvedByPerson7d: null, closedQuiet7d: null, corrections7d: null });
   });
 });
 
@@ -334,6 +371,70 @@ describe("platform API: changes through the account", () => {
     const rel = (await body(w.get("releases"))).releases.find((x: any) => x.release === "api@1.5.0");
     expect(rel).toMatchObject({ deployedAt: NOW.toISOString(), environment: "production" });
     expect((await call(w.env, "POST", `${w.base}/releases/deploy`, { cookie: w.s.cookie, body: { release: "" } })).status).toBe(400);
+  });
+});
+
+describe("platform API: a team member reads, and a change is owner_only (api.ts writerDeny)", () => {
+  const OWNER_ONLY = { status: 403, body: { ok: false, code: "owner_only", error: "Only the app's owner can change this." } };
+  /** The owner's app with the node SDK's records, a member of the owner's team, a stranger, and the issue's id. */
+  async function team() {
+    const w = await world({ INTEGRATIONS_KEY: KEY });
+    const m = await signedIn(w.env, "max@example.com");
+    // a plan with seats (GenClass's grant of Solo Dev until after the clock), and max on the owner's team
+    w.sql.db.prepare("UPDATE accounts SET comp_plan = 'team', comp_until = '2027-06-01T00:00:00.000Z' WHERE id = ?").run(w.s.account.id);
+    w.sql.db.prepare("INSERT INTO team_members (account_id, member_id, created) VALUES (?, ?, ?)").run(w.s.account.id, m.account.id, NOW.toISOString());
+    const stranger = await signedIn(w.env, "zed@example.com");
+    const id = (await body(w.get("issues"))).issues[0].id as string;
+    expect((await call(w.env, "PUT", `${w.base}/upstream`, { cookie: w.s.cookie, body: { dsn: DSN } })).status).toBe(200);
+    return { ...w, m, stranger, id };
+  }
+  const answer = async (r: Promise<Response>) => {
+    const x = await r;
+    return { status: x.status, body: await body(x) };
+  };
+
+  it("in the browser: the member reads the app, and every change is 403 owner_only; an app the session cannot read stays not_found", async () => {
+    const w = await team();
+    expect((await w.get("issues", w.m.cookie)).status).toBe(200);
+    expect((await w.get("monitors/nightly-export", w.m.cookie)).status).toBe(200);
+    const writes: [string, string, unknown?][] = [
+      ["POST", `issues/${w.id}`, { status: "resolved" }],
+      ["DELETE", "monitors/nightly-export"],
+      ["POST", "monitors", { url: "https://shop.example.com/", intervalMin: 5 }],
+      ["POST", "releases/deploy", { release: "api@2.0.0" }],
+      ["DELETE", `sourcemaps/${"0".repeat(32)}`],
+      ["PUT", "upstream", { dsn: DSN }],
+      ["DELETE", "upstream"],
+    ];
+    for (const [m, sub, b] of writes) {
+      expect(await answer(call(w.env, m, `${w.base}/${sub}`, { cookie: w.m.cookie, ...(b ? { body: b } : {}) })), `${m} ${sub}`).toEqual(OWNER_ONLY);
+      // someone who cannot read the app is told nothing more than before
+      expect(await answer(call(w.env, m, `${w.base}/${sub}`, { cookie: w.stranger.cookie, ...(b ? { body: b } : {}) })), `${m} ${sub}`).toEqual({ status: 404, body: { ok: false, code: "not_found", error: "not found" } });
+    }
+    // nothing changed: the issue is open, the monitor and the DSN are there
+    expect((await body(w.get(`issues/${w.id}`))).issue.status).toBe("open");
+    expect((await w.get("monitors/nightly-export")).status).toBe(200);
+    expect((await body(w.get("upstream"))).upstream).toMatchObject({ set: true });
+  });
+
+  it("with the genclass command: the member's change is 403 owner_only, not 'no such monitor'; an app the session cannot read stays app_not_found", async () => {
+    const w = await team();
+    const cli = await cliToken(w.env, w.m.cookie);
+    const at = (sub: string) => `/api/cli/platform/${sub}?app=${w.app.id}`;
+    expect((await call(w.env, "GET", at("monitors/nightly-export"), { bearer: cli, origin: null })).status).toBe(200);
+    expect(await answer(call(w.env, "DELETE", at("monitors/nightly-export"), { bearer: cli, origin: null }))).toEqual(OWNER_ONLY);
+    expect(await answer(call(w.env, "POST", at(`issues/${w.id}`), { bearer: cli, origin: null, body: { status: "ignored" } }))).toEqual(OWNER_ONLY);
+    expect(await answer(call(w.env, "POST", at("monitors"), { bearer: cli, origin: null, body: { url: "https://shop.example.com/", intervalMin: 5 } }))).toEqual(OWNER_ONLY);
+    // the stranger's terminal
+    const theirs = await cliToken(w.env, w.stranger.cookie);
+    expect(await answer(call(w.env, "DELETE", at("monitors/nightly-export"), { bearer: theirs, origin: null }))).toEqual({
+      status: 404,
+      body: { ok: false, code: "app_not_found", error: "This account and its teams have no app with that id." },
+    });
+    expect((await w.get("monitors/nightly-export")).status).toBe(200);
+    // the owner's own terminal still changes it
+    const own = await cliToken(w.env, w.s.cookie);
+    expect((await call(w.env, "DELETE", at("monitors/nightly-export"), { bearer: own, origin: null })).status).toBe(200);
   });
 });
 

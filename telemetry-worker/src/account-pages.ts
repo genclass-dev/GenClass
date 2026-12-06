@@ -535,7 +535,7 @@ export function movePage(nonce: string, o: { code: string; project: string; from
 <p class="lead"><b>${esc(o.from)}</b> wants to give you the project <b>${esc(o.project)}</b>. You are signed in as <b>${esc(o.me)}</b>.</p>
 <ul class="lead">
 <li>Its key, dashboards, data and settings come with it, so nothing changes on the site.</li>
-<li>Its old private dashboard link stops working, and its alert integrations and a linked GitHub repository are removed: set up your own after.</li>
+<li>Its old private dashboard link stops working, and its alert integrations, a linked GitHub repository and the copy to the app's own Sentry are removed: set up your own after.</li>
 <li>It leaves ${esc(o.from)}'s account.</li>
 </ul>
 ${lock}

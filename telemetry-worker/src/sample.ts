@@ -414,6 +414,8 @@ export interface SampleOverview {
   cause: IssueCause[];
   fixed: {
     resolved7d: number;
+    resolvedByPerson7d: number | null;
+    closedQuiet7d: number | null;
     resolved: { id: string; title: string; culprit: string; resolvedAt: string | null; resolvedBy: string | null; release: string | null; link: string }[];
     corrections7d: number;
   };
@@ -1063,6 +1065,8 @@ export function samplePlatform(now: Date): SamplePlatform {
     cause,
     fixed: {
       resolved7d: week.length,
+      resolvedByPerson7d: week.filter((i) => issue[i.id]!.issue.resolvedBy === "user").length,
+      closedQuiet7d: week.filter((i) => issue[i.id]!.issue.resolvedBy === "auto").length,
       resolved: week.map((i) => {
         const d = issue[i.id]!.issue;
         return { id: i.id, title: i.title, culprit: i.culprit, resolvedAt: d.resolvedAt, resolvedBy: d.resolvedBy, release: d.resolvedRelease, link: `${LINK}issues/${i.id}` };

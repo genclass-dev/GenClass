@@ -9,8 +9,9 @@ CommonJS builds.
   `GENCLASS_RELEASE`, `GENCLASS_ENVIRONMENT` or `NODE_ENV`). Without a key it does nothing. A second `init` replaces
   the first. It returns `flush(timeoutMs)` and `close(timeoutMs)`. The endpoint defaults to `https://genclass.dev/api`,
   so records go to `https://genclass.dev/api/v1/ingest`: genclass.dev sends only `/api/*` to the collector, and the
-  earlier default, `https://genclass.dev`, posted to a path that never reached it. An endpoint the app sets is used as
-  before.
+  earlier default, `https://genclass.dev`, posted to a path that never reached it. An endpoint the app sets gets
+  `/v1/ingest` after it, as before, unless it already ends in `/v1/ingest`: then it is used as it is, as the Python
+  package does, instead of getting the route a second time.
 - **Errors**: `captureException` with type, message (300 characters, with the `cause` chain's types), up to 50 frames
   from V8's stack (the app's own files marked, paths relative to the working directory), route and trace. Crashes
   through `uncaughtExceptionMonitor`: the report is sent by a worker thread while the main thread waits for at most

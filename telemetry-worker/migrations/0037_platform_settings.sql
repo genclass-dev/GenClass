@@ -1,6 +1,6 @@
 -- An app's settings for the platform (src/platform/upstream.ts; src/platform/api.ts reads and changes them), one row
 -- per app, made the first time one is set:
---   - the app's own Sentry DSN, which every Sentry envelope the app sends GenClass is passed on to unchanged
+--   - the app's own Sentry DSN, which each Sentry envelope GenClass accepts from the app is passed on to unchanged
 --     (src/platform/sentry-tee.ts), sealed with INTEGRATIONS_KEY like forwarding's settings (src/forward.ts
 --     sealConfig) and never stored in the clear; its host and project id are kept beside it for the masked view (the
 --     DSN's key is never shown again); the account that saved it (copies go, and the setting is shown, only while the

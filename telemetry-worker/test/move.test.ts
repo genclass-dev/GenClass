@@ -83,7 +83,9 @@ describe("moving a project to another account (src/move.ts)", () => {
     const html = await pg.text();
     expect(html).toContain("Move Polar Parts into your account?");
     expect(html).toContain("<b>ada@example.com</b> wants to give you the project <b>Polar Parts</b>");
-    expect(html).toContain("Its old private dashboard link stops working");
+    expect(html).toContain(
+      "Its old private dashboard link stops working, and its alert integrations, a linked GitHub repository and the copy to the app's own Sentry are removed: set up your own after.",
+    );
     expect(html).not.toContain("would be locked");
 
     const ok = await call(w.env, "POST", "/api/account/moves/accept", { body: { code }, cookie: b.cookie });
