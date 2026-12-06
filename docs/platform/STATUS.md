@@ -5,7 +5,7 @@ metrics, check-ins, uptime, release health, alerting, server SDKs, Sentry and Op
 GenClass already does). Updated as work lands. Branch `feat/platform-parity` in this repository (worktree
 `.claude/worktrees/platform`) and in genclass-site (worktree `~/jev/genclass-site-platform`).
 
-Nothing here is deployed, pushed or published. Deploys, migrations 0032 to 0040 on the production database and
+Nothing here is deployed or published (pull requests: genclass-dev/GenClass#348, genclass-dev/genclass-site#169). Deploys, migrations 0032 to 0040 on the production database and
 package releases wait for the owner.
 
 ## Continuation point
@@ -72,7 +72,7 @@ MCP and runtime type checks clean; the runtime builds.
 
 - main merged in on 2026-12-06: main's `0031_google_picture.sql` took number 0031, so the platform's nine
   migrations are now 0032 to 0040 (none of them was ever applied anywhere, so nothing else changes).
-- genclass-site, branch `feat/platform-parity` (committed, not pushed): the Sentry, PostHog, LogRocket, Datadog RUM,
+- genclass-site, branch `feat/platform-parity` (pull request #169): the Sentry, PostHog, LogRocket, Datadog RUM,
   Microsoft Clarity and Replay.io comparisons, the compare hub, `about`, `integrations` (a section for servers), the
   MCP guide, a new docs page `docs/monitoring`, the privacy page's new section and the claims ledger
   (`growth/claims-ledger.md`). Every comparison follows the owner's rule of 2026-12-06: GenClass's strengths first,
