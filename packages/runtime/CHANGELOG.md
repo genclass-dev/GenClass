@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
+  says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
+  says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.
 - **Docs: TELEMETRY.md says exactly what situation text can hold of a body.** The "never, in either setting" list
   named request and response bodies without a qualifier; with `include: { situation: true }` the situation text can
   hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource

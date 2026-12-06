@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **npm description and author.** The description starts with "The genclass command:", and `package.json` names the
+  author, GenClass, Inc. Nothing the command does changes.
+
 ## 0.3.21
 
 - **Installs `@genclass/runtime` 0.3.0 and `@genclass/mcp` 0.2.4.** 0.3.0 is the runtime's stable release (npm's
