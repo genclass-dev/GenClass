@@ -12,7 +12,7 @@ import { svgToPng } from "./raster.mjs";
 import { sfx } from "./sound.mjs";
 import { myShares, publish, update, revoke, forget, fetchShare } from "./publish.mjs";
 import * as F from "../core/format.mjs";
-import { renderCard as drawCard, renderSingle, renderVersus, stampSample, THEME_COLORS, FORMAT_LABELS } from "../core/cards.mjs";
+import { renderCard as drawCard, renderSingle, renderVersus, stampSample, insightsHtml, THEME_COLORS, FORMAT_LABELS } from "../core/cards.mjs";
 import { STATS, IMPACT, CHARACTER_PARTS, PRESETS, THEMES, BACKGROUNDS, FORMATS, CHAR_POSITIONS, buildPublic, validatePublic, defaultSelection, describePublic } from "../core/share.mjs";
 
 const THEME_LABEL = { arcade: "Arcade", tabloid: "Tabloid", dossier: "Dossier", midnight: "Midnight", riso: "Riso", paper: "Paper" };
@@ -36,6 +36,8 @@ export function openStudio(root, ctx) {
 
   const preview = h("div.pv-card", { role: "img", "aria-label": "Card preview" });
   const sizeNote = h("p.pv-note");
+  // the personal picks: the cards leave them out, the published page shows them next to the card
+  const said = h("div.pv-said");
   const presetRow = h("div.presets", { role: "radiogroup", "aria-label": "Presets" });
   const form = h("div.ctl-body");
   const versions = h("div.versions");
@@ -52,9 +54,12 @@ export function openStudio(root, ctx) {
     const pub = pubNow();
     if (!pub) {
       preview.textContent = "This selection is too large to share. Turn something off.";
+      said.replaceChildren();
       return;
     }
     preview.innerHTML = renderCard(pub, sel.format);
+    const picks = insightsHtml(pub);
+    said.innerHTML = picks ? `<p class="pv-note">Shown on your page next to the card:</p>${picks}` : "";
     const bytes = JSON.stringify(pub).length;
     sizeNote.textContent = `${FORMAT_LABELS[sel.format] ?? sel.format} · ${Object.keys(pub.stats ?? {}).length} stats · ${bytes.toLocaleString("en-US")} bytes would be public`;
     presetRow.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.p === sel.preset)));
@@ -107,7 +112,7 @@ export function openStudio(root, ctx) {
         return h("div.chk.q-unapproved", h("span.cl", `“${q.text}”`), h("button.mini", { type: "button", onclick: () => {
           ctx.approved.add(q.id);
           rebuild();
-          toast("Approved. Tick it to put it on the card.");
+          toast("Approved. Tick it to share it on your page.");
         } }, "Approve this exact text"));
       }
       return check(`“${q.text}”`, ins.quotes.includes(q.id), (on) => (ins.quotes = toggleIn(ins.quotes, q.id, on)));
@@ -115,7 +120,7 @@ export function openStudio(root, ctx) {
     const persRoasts = view.roasts.filter((r) => r.personal).slice(0, 6).map((r) => check(r.text, sel.roasts.includes(r.id), (on) => (sel.roasts = toggleIn(sel.roasts, r.id, on))));
     const s = view.s;
     const insightRows = [
-      view.quotes.length ? h("div.sub", h("b", "Your messages"), approvedQuotes.length ? null : h("p.grp-note", "Approve a quote's exact text before it can go on a card."), quoteRows) : null,
+      view.quotes.length ? h("div.sub", h("b", "Your messages"), approvedQuotes.length ? null : h("p.grp-note", "Approve a message's exact text before it can be shared."), quoteRows) : null,
       s.topics?.length ? check("What you talked about", ins.topics, (on) => (ins.topics = on), s.topics.slice(0, 4).map((t) => t.k).join(", ")) : null,
       s.topPhrases?.length ? check("Your favourite phrases", ins.phrases, (on) => (ins.phrases = on), s.topPhrases.slice(0, 3).map((p) => (Array.isArray(p) ? p[0] : p)).join(", ")) : null,
       s.projects?.length ? check("Project names", ins.projects, (on) => (ins.projects = on), s.projects.slice(0, 3).map((p) => p.name).join(", ")) : null,
@@ -276,7 +281,7 @@ export function openStudio(root, ctx) {
       presetRow,
       form,
     ),
-    h("section.preview", h("div.pv-wrap", preview), sizeNote, h("div.actions", dl, shareBtn, pubBtn), status, showJson, captions, vsBox, versions),
+    h("section.preview", h("div.pv-wrap", preview), sizeNote, said, h("div.actions", dl, shareBtn, pubBtn), status, showJson, captions, vsBox, versions),
   );
 
   function close() {

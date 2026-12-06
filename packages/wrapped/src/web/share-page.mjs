@@ -42,7 +42,7 @@ function init(pub) {
       else toast((await copyText(url)) ? "Link copied." : "Could not copy.");
     } catch {}
   } }, "Share link");
-  const singles = [...(pub.roasts ?? []).map((r, i) => ["roast", i, r.text]), ...(pub.achievements ?? []).map((a, i) => ["achievement", i, a.title])];
+  const singles = [...(pub.insights?.quotes ?? []).map((q, i) => ["quote", i, q.text]), ...(pub.roasts ?? []).map((r, i) => ["roast", i, r.text]), ...(pub.achievements ?? []).map((a, i) => ["achievement", i, a.title])];
   tools.replaceChildren(
     sel,
     h("div.actions", dl, share, h("a.ghost", { href: `/wrapped/me?vs=${encodeURIComponent(id)}` }, "Compare with mine")),

@@ -74,6 +74,18 @@ describe("cards: every format, theme and character position", () => {
     if (pub.achievements?.length) expectSvg(renderSingle(pub, "achievement", 0), `${name}/single achievement`);
   });
 
+  it("a message the person shared gets its own card", () => {
+    const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
+    const base = validatePublic(buildPublic(v, defaultSelection(v))).value!;
+    const pub = validatePublic({ ...base, insights: { quotes: [{ text: "please fix the <div> & make it pop" }] } }).value!;
+    const svg = renderSingle(pub, "quote", 0)!;
+    expectSvg(svg, "single quote");
+    expect(svg).toContain("AN ACTUAL MESSAGE");
+    expect(svg).toContain("&lt;div&gt;");
+    expect(renderSingle(pub, "quote", 1)).toBeNull();
+    expect(renderSingle(base, "quote", 0)).toBeNull();
+  });
+
   it("a card is drawn at its format's size", () => {
     const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
     const pub = validatePublic(buildPublic(v, defaultSelection(v))).value!;
