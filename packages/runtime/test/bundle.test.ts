@@ -99,6 +99,14 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // The main entry likewise: CI measures 100.55 KB (Node 25: 100.46 KB); its growth from the same fixes is 0.15 KB.
   // 0.3.0-beta.5 (owner OK 2026-11-02): the session event's two visual-checks fields (`visual`, `fix`; VISUAL.md
   // section 10) grow both by 0.06 KB (Node 22: /auto 108.89 KB, the main entry 100.61 KB); the limits follow.
+  // Live Watch (branch feat/live-watch, owner request 2026-11-29, limits pending the owner's OK in the PR): the
+  // first-load stub (src/watch/start.ts; the recorder is the lazy dist/watch/index.js, 5.9 KB) adds 0.14 KB to /auto
+  // and 0.12 KB to the main entry (this Mac, Node 22: 108.96 -> 109.09 KB and 100.68 -> 100.80 KB); the limits follow.
+  // Security fix (branch fix/protect-normalised-path, owner OK 2026-11-18 for a 0.1 KB raise): requests.protect and
+  // requests.ignore also match the path a server routes on (util/match.ts normalizeRequestUrl and the second-form loop
+  // in compileValued): +0.08 KB to /auto (109.09 -> 109.17 KB, under its limit) and +0.12 KB to the main entry
+  // (100.80 -> 100.92 KB; Node 22.23 on this Mac, against main 0ad6fcf1); the main entry's limit follows (main's
+  // limits: 109.2 / 100.95 KB).
   // The consent gate (InitOptions.consent, alpha/consent-mode; raise pending the owner's OK): only the gates are in the
   // first load (runtime.ts cs, storage(), noModel(); index.ts telemetry and lazy model; the analytics reason; the
   // meta/data key on /auto); grants and withdrawals are a lazy chunk (src/consent.ts). Measured with
@@ -106,8 +114,17 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // entry (100.90 KB). The limits are Node 22's sizes before it (108.89 / 100.61 KB) plus that growth plus 0.05 / 0.07
   // KB, as before. On Node 22 (CI) the gate is +389 / +343 B, so the summary's `counts` are now copied key by key from
   // the client's counters rather than written out (telemetry/client.ts; the same JSON, test/telemetry.test.ts): -79 /
-  // -72 B, and Node 22 measures 109.24 KB on /auto and 100.94 KB on the main entry.
-  const LIMIT_KB: Record<string, number> = { "auto.js": 109.3, "index.js": 101.02 };
+  // -72 B, and Node 22 measures 109.24 KB on /auto and 100.94 KB on the main entry (genclass-alpha's limits: 109.3 /
+  // 101.02 KB).
+  // genclass-alpha merged with main at 0.3.0 (PR #243; raise pending the owner's OK): the consent gate on top of Live
+  // Watch and the security fix. Measured with test/first-load-size.mjs under Chromium's zlib, as CI's Node 22 gzips
+  // (Homebrew's Node 25 links the system zlib 1.2.12 and measures 0.1 to 0.2 KB less; the Node 24 inside an Electron
+  // app, ELECTRON_RUN_AS_NODE=1, zlib 1.3.2.1-motley, gives exactly the Node 22 numbers above: 109.24 / 100.94 KB for
+  // genclass-alpha, 109.17 / 100.92 KB for main at 7d2436f9): /auto 109.47 KB, the main entry 101.18 KB, +0.32 / +0.28
+  // KB over main at b09c45e2 (109.16 / 100.91 KB). The limits are those sizes plus 0.05 / 0.07 KB, as before. Live
+  // Watch under the gate (the merge review: the watch stub's "consent" reason; the rest is lazy) measures 109.467 /
+  // 101.175 KB the same way, under the same limits (RESULTS.md sections 10 and 30).
+  const LIMIT_KB: Record<string, number> = { "auto.js": 109.52, "index.js": 101.25 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");
     const uses: Record<string, string> = { "auto.js": "", "index.js": "GenClass.init({});" };

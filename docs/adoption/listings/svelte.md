@@ -28,16 +28,16 @@ on the form itself; check them when submitting.
 
 Longer description, if the form has one:
 
-> A community add-on for the Svelte CLI. `npx sv add @genclass` adds `@genclass/runtime`, imports it first in
-> `src/hooks.client`, and loads the GenClass overlay in development only. GenClass watches fetch, XHR, WebSocket,
+> A community add-on for the Svelte CLI. `npx sv add @genclass` adds `@genclass/runtime` and imports it first in
+> `src/hooks.client`; nothing is drawn on the page. GenClass watches fetch, XHR, WebSocket,
 > EventSource and user input in the browser and reports stale responses, duplicate requests, retries and failure
 > storms; it starts in observe mode, which never changes a request. Its model (about 13 MB, cached) is downloaded from
 > jsDelivr on a browser's first visit. The add-on writes GenClass's telemetry opt-out unless you choose to send
-> anonymous diagnostics. `npx @genclass/runtime@beta remove` undoes it.
+> anonymous diagnostics. `npx @genclass/runtime remove` undoes it.
 
 ## The GenClass README
 
-One line for the Install section of the root README (under the `npx @genclass/runtime@beta init` line), once the
+One line for the Install section of the root README (under the `npx @genclass/runtime init` line), once the
 add-on is on npm:
 
 ```bash

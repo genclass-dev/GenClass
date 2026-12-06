@@ -832,12 +832,13 @@ export async function checks(o = {}, deps = {}) {
   const major = Number(String(process.versions.node).split(".")[0]);
   add(major >= 20 ? { id: "node", label: "Node", state: "ok", detail: process.versions.node } : { id: "node", label: "Node", state: "bad", detail: `${process.versions.node}: GenClass needs Node 20 or later`, fix: "install Node 20 or later (nodejs.org)" });
 
-  // 2. the sign-in: the runtime and the MCP server need none; this command's setup steps need a sign-in and Pro
+  // 2. the sign-in: the runtime and the MCP server need none; this command's setup steps need only a sign-in (a free
+  // account since genclass.dev's plans.json version 10: cli.mjs SETUP_COMMANDS, paywall.mjs requireSignIn)
   const rtInit = `${cmdFor(BUILD.runtimeVersion)} init`;
   try {
     const { readCredentialsFor } = await import("../../runtime/bin/lib/account.mjs");
     const got = deps.creds !== undefined ? { creds: deps.creds } : readCredentialsFor();
-    add(got.creds ? { id: "account", label: "Signed in", state: "ok", detail: clean(got.creds.account?.email ?? got.creds.account?.github_login ?? "yes", 50) } : { id: "account", label: "Signed in", state: "info", detail: "no: the runtime and the MCP server work without an account; npx genclass setup needs a sign-in and Pro", fix: "npx genclass login" });
+    add(got.creds ? { id: "account", label: "Signed in", state: "ok", detail: clean(got.creds.account?.email ?? got.creds.account?.github_login ?? "yes", 50) } : { id: "account", label: "Signed in", state: "info", detail: "no: the runtime and the MCP server work without an account; npx genclass setup needs a sign-in (a free account)", fix: "npx genclass login" });
   } catch {
     add({ id: "account", label: "Signed in", state: "info", detail: "not checked" });
   }
@@ -858,7 +859,7 @@ export async function checks(o = {}, deps = {}) {
   if (!st?.project?.framework) {
     add({ id: "runtime", label: "Runtime", state: "info", detail: "this folder is not a web app GenClass recognises", fix: "run it in your app's folder (or --cwd apps/web)" });
   } else if (st.fresh) {
-    add({ id: "runtime", label: "Runtime", state: "bad", detail: `not added to this ${st.project.label}`, fix: `npx genclass setup (with Pro), or without an account: ${rtInit}` });
+    add({ id: "runtime", label: "Runtime", state: "bad", detail: `not added to this ${st.project.label}`, fix: `npx genclass setup, or without an account: ${rtInit}` });
   } else {
     const newest = rtTags?.beta && rtTags?.latest ? (compareVersions(rtTags.beta, rtTags.latest) > 0 ? rtTags.beta : rtTags.latest) : (rtTags?.beta ?? rtTags?.latest ?? null);
     const mode = setup?.mode ?? "observe";
@@ -901,7 +902,7 @@ export async function checks(o = {}, deps = {}) {
     }
   }
   const pinOf = (t) => new RegExp(`@genclass/mcp@(${VERSION_RE.source})`).exec(t)?.[1] ?? null;
-  if (!mcp.length) add({ id: "mcp", label: "MCP server", state: "warn", detail: "your coding agent has no GenClass tools in this project", fix: `npx genclass setup (the Coding agent step, with Pro), or without an account: ${MCP_INIT()}` });
+  if (!mcp.length) add({ id: "mcp", label: "MCP server", state: "warn", detail: "your coding agent has no GenClass tools in this project", fix: `npx genclass setup (the Coding agent step), or without an account: ${MCP_INIT()}` });
   for (const { file, rel, t } of mcp) {
     const pin = pinOf(t);
     if (pin && compareVersions(pin, BUILD.mcpVersion) < 0) {
@@ -989,7 +990,7 @@ export async function checks(o = {}, deps = {}) {
   // 6. the test workflow, for a project with Playwright
   const pkgText = read(join(cwd, "package.json")) ?? "";
   if (/@playwright\/test/.test(pkgText)) {
-    add(existsSync(join(cwd, ".github", "workflows", "genclass.yml")) ? { id: "workflow", label: "Test workflow", state: "ok", detail: ".github/workflows/genclass.yml" } : { id: "workflow", label: "Test workflow", state: "info", detail: "your Playwright tests do not run with reordered responses on pull requests", fix: "npx genclass setup (the Test workflow step, with Pro)" });
+    add(existsSync(join(cwd, ".github", "workflows", "genclass.yml")) ? { id: "workflow", label: "Test workflow", state: "ok", detail: ".github/workflows/genclass.yml" } : { id: "workflow", label: "Test workflow", state: "info", detail: "your Playwright tests do not run with reordered responses on pull requests", fix: "npx genclass setup (the Test workflow step)" });
   }
   r.app = st?.project?.name ?? null;
   r.framework = st?.project?.label || null;
@@ -1131,7 +1132,7 @@ async function report(list, o) {
     note(
       agentHasTools
         ? 'Reload the dev page once, then ask your coding agent "is GenClass connected?": genclass_status lists the page.'
-        : `Reload the dev page once. Your coding agent has no GenClass tools in this project yet: ${MCP_INIT()} adds GenClass's server (or npx genclass setup, the Coding agent step, with Pro); restart the agent, then ask it "is GenClass connected?".`,
+        : `Reload the dev page once. Your coding agent has no GenClass tools in this project yet: ${MCP_INIT()} adds GenClass's server (or npx genclass setup, the Coding agent step); restart the agent, then ask it "is GenClass connected?".`,
     );
   if (wrote("mcp")) note("Restart your coding agent in this folder so it starts the new MCP server.");
   out();

@@ -59,9 +59,10 @@ export async function fetchOverview(creds, opts = {}) {
 }
 
 /**
- * Whether this command works for the account (it is Pro's since 2026-11-13: Pro, its trial, GenClass's grant or a
- * place in a paying team) and, without it, where Pro starts: the plan's name, its price, the trial the account has
- * left, and the page that opens the checkout (on the server's own host; its billing page when it sent another).
+ * Whether this command works for the account (every plan's since genclass.dev's plans.json version 10, Free too; it
+ * was Pro's from 2026-11-13) and, on a server that still sells it, where that plan starts: its name, its price, the
+ * trial the account has left, and the page that opens the checkout (on the server's own host; its billing page when
+ * it sent another). It says nothing about whether the account pays: state.mjs accountPaid reads the plan.
  * Null when the server does not say (an older or self-hosted one): nothing is locked then.
  * `via` (a newer server): why the account has it, "plan" (its own), "team" (a paying team's) or "open" (nothing is
  * sold here); null when the server does not say.
@@ -73,7 +74,7 @@ export function cliOf(v, host) {
   const days = Number(v.trial_days);
   return {
     paid: false,
-    plan: str(v.plan, 40) ?? "Pro",
+    plan: str(v.plan, 40) ?? "Solo Dev",
     price: str(v.price, 60),
     trialDays: Number.isInteger(days) && days > 0 && days <= 730 ? days : null,
     checkoutUrl: sameOrigin(v.checkout_url, host) ?? `${host}/account/billing`,
@@ -212,6 +213,16 @@ function lockOf(l, host) {
   return { plan: str(l.plan, 40), trialDays: Number.isInteger(days) && days > 0 ? days : null, price: str(l.price, 60), upgradeUrl: sameOrigin(l.upgrade_url, host) };
 }
 
+/** The monthly problems limit the server applied to an app's lists (src/dashboard.ts holdProblems there), or null. */
+function limitOf(l, host) {
+  const lock = lockOf(l, host);
+  if (!lock) return null;
+  const num = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+  const from = typeof l.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(l.from) ? l.from : null;
+  if (!from || !num(l.limit)) return null;
+  return { ...lock, limit: num(l.limit), used: num(l.used), held: num(l.held), from };
+}
+
 /** The live-fix count the server sent with an app's dashboard (src/usage.ts there), or null. */
 function liveUsage(u) {
   if (!u || typeof u !== "object" || !Number.isFinite(Number(u.used))) return null;
@@ -260,6 +271,10 @@ export async function fetchApp(creds, id, range = "7d", opts = {}) {
     dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
     /** Free sees the totals only: the plan that shows the problems, its trial and price, and its page */
     problemsPlan: lockOf(j.locked?.problems, creds.host),
+    /** how to fix each problem comes with this plan (Free since 2026-11-30: the problems, never their fixes or prompts) */
+    promptsPlan: lockOf(j.locked?.prompts, creds.host),
+    /** past the plan's problems a month (Free: 5,000): how many the lists hold back since which day, and the plan that lists them */
+    problemsLimit: limitOf(j.locked?.limit, creds.host),
     /** the problems fixed live this month against the app's plan: past its limit GenClass observes only */
     usage: liveUsage(j.usage),
     /** the app's plan page (plans per project) */
@@ -510,5 +525,163 @@ export async function askModel(creds, q, opts = {}) {
     remainingToday: numOrNull(j.remaining_today),
     perDay: numOrNull(j.per_day),
     upgradeUrl: sameOrigin(j.upgrade_url, creds.host),
+  };
+}
+
+/**
+ * `genclass onboard`: where the setup stands, for Get started on genclass.dev to show while it runs (telemetry-worker
+ * src/onboard.ts). Only what the command's own screen says: the steps' ids, states and short words. A report that does
+ * not arrive changes nothing here: the setup goes on.
+ * @param {{ access_token: string, host: string }} creds
+ * @param {Record<string, unknown>} body  { run, steps?, app?, step?, end?, exit? }
+ */
+export async function reportOnboard(creds, body, opts = {}) {
+  const r = await request("/api/cli/onboard", { method: "POST", token: creds.access_token, host: creds.host, body, fetchFn: opts.fetchFn, timeoutMs: 8000 });
+  return { ok: r.ok, status: r.status };
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Recordings and the heatmap (telemetry-worker/src/cli.ts, the routes below CLI_WATCH_FROM). A terminal reads a visit
+// as a story (sentences and where each click landed), never a recording's chunks: there is nothing here that could
+// draw a visitor's page.
+
+const hex16 = (v) => (typeof v === "string" && /^[0-9a-f]{16}$/.test(v) ? v : null);
+const PROBLEM_KINDS = ["error", "finding", "rage"];
+/** A problem of a visit or of many: what it was as one line; `named` false when the recording only says its kind. */
+const problemOf = (p) => ({
+  kind: p.kind,
+  what: str(p.what, 300) ?? "",
+  named: p.named === true,
+  count: count(p.count),
+  ...(typeof p.route === "string" ? { route: str(p.route, 200) ?? "/", visits: count(p.visits), rec: hex16(p.rec), t: count(p.t) } : {}),
+});
+const problemsOf = (l, most) => (Array.isArray(l) ? l : []).filter((p) => p && typeof p === "object" && PROBLEM_KINDS.includes(p.kind)).slice(0, most).map(problemOf);
+/** One recorded visit as the list gives it. */
+const visitOf = (r) => ({
+  rec: hex16(r?.rec),
+  started: str(r?.started, 40),
+  lastAt: str(r?.last_at, 40),
+  device: ["desktop", "mobile", "tablet"].includes(r?.device) ? r.device : null,
+  country: typeof r?.country === "string" && /^[A-Z]{2}$/.test(r.country) ? r.country : null,
+  city: str(r?.city, 64),
+  entry: str(r?.entry, 200),
+  durMs: count(r?.dur_ms),
+  pages: count(r?.pages),
+  clicks: count(r?.clicks),
+  flags: count(r?.flags),
+  // what the problems were, the most frequent first; null until the visit has been read
+  problems: Array.isArray(r?.problems) ? problemsOf(r.problems, 6) : null,
+  ended: !!r?.ended,
+});
+
+/**
+ * An app's recorded visits, newest first (at most 200, the last 30 days), the month's count against the plan's
+ * limit, and who is on the site now (`live`: recordings' ids, or null when the app's plan has no Live Watch).
+ */
+export async function fetchRecordings(creds, id, opts = {}) {
+  const r = await request(`/api/cli/watch?id=${encodeURIComponent(id)}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 30_000 });
+  if (!r.ok) return refused(r, creds.host);
+  const j = r.json ?? {};
+  const recordings = (Array.isArray(j.recordings) ? j.recordings : []).slice(0, 200).map(visitOf).filter((v) => v.rec);
+  const up = j.upgrade && typeof j.upgrade === "object" ? j.upgrade : null;
+  return {
+    ok: true,
+    now: str(j.now, 40),
+    runtime: str(j.runtime, 40),
+    plan: { name: str(j.plan?.name, 40), liveWatch: j.plan?.live_watch === true, limit: numOrNull(j.plan?.limit), used: count(j.plan?.used), resets: str(j.plan?.resets, 40) },
+    upgrade: up ? { plan: str(up.plan, 40), trialDays: numOrNull(up.trial_days), limit: numOrNull(up.limit), upgradeUrl: sameOrigin(up.url, creds.host) } : null,
+    recordings,
+    live: Array.isArray(j.live) ? j.live.map(hex16).filter(Boolean) : null,
+    dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
+  };
+}
+
+/**
+ * One visit as a story: `text` is the visit in sentences (pages, what was clicked, what did not answer), `story`
+ * the same as data (pages with their paint timings, steps, clicks with their element and position). `text` is ""
+ * with `error` when the recording could not be read just now.
+ */
+export async function fetchStory(creds, id, rec, opts = {}) {
+  const r = await request(`/api/cli/watch/story?id=${encodeURIComponent(id)}&rec=${encodeURIComponent(rec)}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 60_000 });
+  if (!r.ok) return refused(r, creds.host);
+  const j = r.json ?? {};
+  return {
+    ok: true,
+    recording: j.recording && typeof j.recording === "object" ? visitOf(j.recording) : null,
+    story: j.story && typeof j.story === "object" ? j.story : null,
+    text: typeof j.text === "string" ? j.text.slice(0, 200_000) : "",
+    error: str(j.error, 200),
+    dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
+  };
+}
+
+const RATINGS = ["good", "needs-improvement", "poor"];
+/** A paint timing added up over page loads: the 75th percentile in ms, the shares in percent, the rating. */
+const metricOf = (m) => (m && typeof m === "object" && Number.isFinite(Number(m.p75)) ? { n: count(m.n), p50: count(m.p50), p75: count(m.p75), good: count(m.good), mid: count(m.mid), poor: count(m.poor), rating: RATINGS.includes(m.rating) ? m.rating : null } : null);
+const lines = (list, max, each) => (Array.isArray(list) ? list : []).filter((x) => typeof x === "string").slice(0, max).map((x) => x.slice(0, each));
+
+/**
+ * The heatmap: every page with its clicks and paint timings, the most clicked elements of one page (`q.route`, else
+ * the most clicked), the measured findings, and the prompt for a coding agent (null when the app's plan has no fix
+ * prompts: `lock` then says which plan has them).
+ * @param {{ days?: 1 | 7 | 30, route?: string | null, device?: "desktop" | "mobile" | "tablet" | null }} q
+ */
+export async function fetchHeat(creds, id, q = {}, opts = {}) {
+  const p = new URLSearchParams({ id, days: String([1, 7, 30].includes(q.days) ? q.days : 7) });
+  if (q.route) p.set("route", q.route);
+  if (q.device) p.set("dev", q.device);
+  const r = await request(`/api/cli/watch/heat?${p}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 60_000 });
+  if (!r.ok) return refused(r, creds.host);
+  const j = r.json ?? {};
+  const pg = j.page && typeof j.page === "object" ? j.page : null;
+  const lock = j.locked?.prompts && typeof j.locked.prompts === "object" ? j.locked.prompts : null;
+  return {
+    ok: true,
+    days: [1, 7, 30].includes(j.days) ? j.days : 7,
+    runtime: str(j.runtime, 40),
+    visits: { total: count(j.visits?.total), read: count(j.visits?.read), pending: count(j.visits?.pending) },
+    measured: count(j.measured),
+    pages: (Array.isArray(j.pages) ? j.pages : [])
+      .filter((x) => x && typeof x === "object" && typeof x.route === "string")
+      .slice(0, 200)
+      .map((x) => ({
+        route: x.route.slice(0, 200),
+        visits: count(x.visits),
+        views: count(x.views),
+        clicks: count(x.clicks),
+        rage: count(x.rage),
+        dead: count(x.dead),
+        stayMs: count(x.stay_ms),
+        depth: count(x.depth),
+        fcp: metricOf(x.fcp),
+        lcp: metricOf(x.lcp),
+        ttfb: metricOf(x.ttfb),
+        soft: x.soft && typeof x.soft === "object" ? { fcp: metricOf(x.soft.fcp), lcp: metricOf(x.soft.lcp) } : null,
+        largest: x.largest && typeof x.largest === "object" && typeof x.largest.key === "string" ? { key: x.largest.key.slice(0, 200), tag: str(x.largest.tag, 40), url: str(x.largest.url, 300), share: count(x.largest.share) } : null,
+        parts: x.parts && typeof x.parts === "object" ? { ttfb: count(x.parts.ttfb), delay: count(x.parts.delay), load: count(x.parts.load), render: count(x.parts.render) } : null,
+      })),
+    page: pg
+      ? {
+          route: str(pg.route, 200) ?? "",
+          device: ["desktop", "mobile", "tablet"].includes(pg.device) ? pg.device : "desktop",
+          devices: Object.fromEntries(["desktop", "mobile", "tablet"].map((d) => [d, count(pg.devices?.[d])])),
+          views: count(pg.views),
+          clicks: count(pg.clicks),
+          elements: (Array.isArray(pg.elements) ? pg.elements : [])
+            .filter((e) => e && typeof e === "object" && typeof e.key === "string")
+            .slice(0, 100)
+            .map((e) => ({ key: e.key.slice(0, 200), tag: str(e.tag, 40) ?? "", label: str(e.label, 80) ?? "", clicks: count(e.clicks), visits: count(e.visits), rage: count(e.rage), dead: count(e.dead), share: count(e.share) })),
+          reach: (Array.isArray(pg.reach) ? pg.reach : []).filter((x) => x && typeof x === "object").slice(0, 6).map((x) => ({ share: count(x.share), px: count(x.px) })),
+        }
+      : null,
+    problems: problemsOf(j.problems, 50),
+    findings: (Array.isArray(j.findings) ? j.findings : [])
+      .filter((f) => f && typeof f === "object" && typeof f.title === "string")
+      .slice(0, 50)
+      .map((f) => ({ kind: str(f.kind, 20) ?? "", route: str(f.route, 200), severity: f.severity === "poor" ? "poor" : "needs-improvement", title: f.title.slice(0, 300), detail: lines(f.detail, 8, 600), fix: lines(f.fix, 6, 800) })),
+    prompt: typeof j.prompt === "string" && j.prompt.trim() ? j.prompt.slice(0, 60_000) : null,
+    lock: lock ? { plan: str(lock.plan, 40), trialDays: numOrNull(lock.trial_days), price: str(lock.price, 40), upgradeUrl: sameOrigin(lock.upgrade_url, creds.host) } : null,
+    dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
   };
 }

@@ -54,6 +54,8 @@ export interface CallOpts {
   fetch?: Fetch;
   /** The pause the handler asks for before a second try (default: no wait at all). */
   wait?: (ms: number) => Promise<void>;
+  /** The visitor's country, as Cloudflare puts it on the request (request.cf.country); left out: none. */
+  country?: string;
 }
 
 export async function call(env: Env, method: string, path: string, o: CallOpts = {}): Promise<Response> {
@@ -64,7 +66,9 @@ export async function call(env: Env, method: string, path: string, o: CallOpts =
   if (o.cookie) headers.cookie = o.cookie;
   if (o.bearer) headers.authorization = `Bearer ${o.bearer}`;
   const body = o.body === undefined ? undefined : typeof o.body === "string" ? o.body : JSON.stringify(o.body);
-  return handle(new Request(`${ORIGIN}${path}`, { method, headers, body }), env, { now: () => clock, fetch: o.fetch, wait: o.wait ?? (async () => undefined) });
+  const req = new Request(`${ORIGIN}${path}`, { method, headers, body });
+  if (o.country) Object.defineProperty(req, "cf", { value: { country: o.country } });
+  return handle(req, env, { now: () => clock, fetch: o.fetch, wait: o.wait ?? (async () => undefined) });
 }
 
 /** The password the helper accounts sign up with. */
@@ -180,6 +184,10 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
   const paymentIntents = new Map<string, Record<string, any>>();
   const piKeys = new Map<string, Response>();
   const portal: Record<string, any>[] = PORTAL_CONFIGS.map((c) => ({ ...c, metadata: { ...c.metadata } }));
+  /** Coupons by id; the offer to stay (src/stripe.ts RETENTION_COUPON) is there as scripts/stripe-setup.mjs makes it. */
+  const coupons = new Map<string, Record<string, any>>([
+    ["genclass_stay_15", { id: "genclass_stay_15", object: "coupon", percent_off: 15, duration: "repeating", duration_in_months: 6, valid: true, metadata: { genclass: "1" } }],
+  ]);
   /** A subscription's latest invoice as an expansion returns it. */
   const latest = (sub: Record<string, any>) =>
     typeof sub.latest_invoice === "string"
@@ -330,12 +338,27 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
       }
       return ok(pi);
     }
+    const cpn = /^\/v1\/coupons\/([^/]+)$/.exec(p);
+    if (method === "GET" && cpn) {
+      const c = coupons.get(decodeURIComponent(cpn[1]!));
+      return c ? ok(c) : ok({ error: { code: "resource_missing", message: "No such coupon" } }, 404);
+    }
     const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(p);
     if (sub) {
       const s = subs.get(decodeURIComponent(sub[1]!));
       if (!s) return ok({ error: { message: "No such subscription" } }, 404);
       if (method === "DELETE") s.status = "canceled";
-      if (method === "POST") s.metadata = { ...(s.metadata ?? {}), ...formObject(form!, "metadata") };
+      if (method === "POST") {
+        s.metadata = { ...(s.metadata ?? {}), ...formObject(form!, "metadata") };
+        // a cancel at the period end and its undo, as Stripe shows them; a coupon put on the subscription
+        if (form!.get("cancel_at_period_end") === "true") Object.assign(s, { cancel_at_period_end: true, cancel_at: s.items?.data?.[0]?.current_period_end ?? null });
+        if (form!.get("cancel_at_period_end") === "false" || form!.get("cancel_at") === "") Object.assign(s, { cancel_at_period_end: false, cancel_at: null });
+        const coupon = form!.get("discounts[0][coupon]");
+        if (coupon) {
+          if (!coupons.has(coupon)) return ok({ error: { code: "resource_missing", param: "discounts[0][coupon]", message: `No such coupon: '${coupon}'` } }, 400);
+          s.discounts = [`di_${coupon}`];
+        }
+      }
       if (method === "GET") {
         const out: Record<string, any> = { ...s };
         if (expands(url).includes("customer")) {
@@ -357,15 +380,18 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
   const genclassCustomer = (id: string, accountId: string, email = "ada@example.com") => {
     customers.set(id, { id, object: "customer", email, description: "GenClass account", metadata: { genclass: "1", genclass_account: accountId } });
   };
-  return { fetch, calls, other, customers, subs, sessions, invoices, refunds, charges, paymentIntents, portal, genclassCustomer };
+  return { fetch, calls, other, customers, subs, sessions, invoices, refunds, charges, paymentIntents, portal, coupons, genclassCustomer };
 }
 
-/** The GenClass prices the fake Stripe knows by lookup key: the fixture's (Pro, Custom), the retired Individual and the real plans' Team. */
+/** The GenClass prices the fake Stripe knows by lookup key: the fixture's (Pro, Custom), the retired Individual, the real plans' Pro and Business (monthly and yearly), and a private price the tests give it. */
 const KNOWN_PRICES: Record<string, { plan: string; id: string }> = {
   genclass_pro_monthly: { plan: "pro", id: "price_pro000001" },
   genclass_custom_monthly: { plan: "custom", id: "price_custom0001" },
   genclass_individual_monthly: { plan: "individual", id: "price_indiv00001" },
   genclass_team_monthly: { plan: "team", id: "price_team000001" },
+  genclass_business_monthly: { plan: "business", id: "price_busi000001" },
+  genclass_business_yearly: { plan: "business", id: "price_busi000002" },
+  genclass_team_zz_monthly: { plan: "team", id: "price_teamzz00001" },
 };
 
 /** A price as a subscription fetched with its products expanded shows it: GenClass's carry product metadata genclass_plan. */

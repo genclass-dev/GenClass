@@ -12,6 +12,8 @@ import { DEFAULT_CACHE_NAME, fetchFile } from "../src/model/loader.js";
 import { fromDataset, fromPairs, parsePairs, readMetaConfig } from "../src/cdn/config.js";
 import type { TelemetryClient } from "../src/telemetry/client.js";
 import { VISIT_KEY } from "../src/analytics/index.js";
+import { STORE_KEY, type WatchChunk } from "../src/watch/index.js";
+import { watchRegistry } from "../src/watch/start.js";
 import { FakeClock, drain } from "./helpers.js";
 
 const TOKEN = "gc_abcdefghijklmnopqrstuv";
@@ -99,6 +101,8 @@ function page(
     gpc?: boolean;
     search?: string;
     analytics?: boolean;
+    /** InitOptions.watch (Live Watch; default unset: off). */
+    watch?: CreateOptions["watch"];
     learn?: CreateOptions["learn"];
     preload?: "eager" | "idle" | "lazy";
     /** model.loadIf (default: always load). */
@@ -160,6 +164,7 @@ function page(
     telemetry: o.telemetry ?? { transport: o.transport ?? transport, flushMs: 1000 },
     token: TOKEN,
     analytics: o.analytics ?? true,
+    ...(o.watch !== undefined ? { watch: o.watch } : {}),
     // every stored part: learned state (profiles too), the act/observe bucket
     learn: o.learn ?? { persist: true },
     sample: 0.5,
@@ -173,9 +178,27 @@ afterEach(() => {
   rt?.destroy();
   rt = null;
   GenClass.destroy();
+  watchRegistry.loader = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+/**
+ * Live Watch's recorder as a stand-in (watchRegistry.loader): each start the stub hands it, and each stop with its
+ * `forget`. What the recorder itself records, sends and stores is test/watch.test.ts's.
+ */
+function fakeRecorder() {
+  const starts: { token?: string }[] = [];
+  const stops: boolean[] = [];
+  const chunk: WatchChunk = {
+    startWatch(_rt, t) {
+      starts.push({ token: t.token });
+      return { id: `rec${starts.length}`, stop: (forget: boolean) => void stops.push(forget) };
+    },
+  };
+  watchRegistry.loader = () => Promise.resolve(chunk);
+  return { starts, stops };
+}
 
 describe('consent "pending" (CONTRACT section 17; TELEMETRY.md Consent): observes locally only', () => {
   it("sends nothing, stores nothing and creates no model worker, however long the page stays open", async () => {
@@ -650,6 +673,88 @@ describe("withdrawing analytics drops their queued events (CONTRACT section 17; 
     await drain();
     // the first request had left before the withdrawal; the second carries the new view's event
     expect(sent.map((b) => ix(b).length)).toEqual([1, 1]);
+  });
+});
+
+describe("Live Watch goes with analytics and diagnostics; a withdrawal stops it and forgets the tab's recording (CONTRACT section 17; TELEMETRY.md Consent)", () => {
+  it('consent "pending" with watch: true: nothing loads; diagnostics or analytics alone start nothing; both start the recording the app asked for', async () => {
+    const r = fakeRecorder();
+    const p = page({ consent: "pending", watch: true, analytics: false });
+    await drain();
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "consent" });
+    // the app's own start() waits for the visitor too
+    expect(p.rt.watch?.start()).toBe(false);
+    await p.rt.consent({ diagnostics: true });
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "consent" });
+    await p.rt.consent({ diagnostics: false, analytics: true });
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "telemetry-off" });
+    await drain();
+    expect(r.starts).toEqual([]);
+    await p.rt.consent({ diagnostics: true });
+    expect(p.rt.watch?.enabled).toBe(true);
+    await vi.waitFor(() => expect(r.starts).toEqual([{ token: TOKEN }]));
+  });
+
+  it('"granted" at start starts it once the option is applied', async () => {
+    const r = fakeRecorder();
+    const p = page({ consent: "granted", watch: true, analytics: false });
+    await vi.waitFor(() => expect(r.starts).toHaveLength(1));
+    expect(p.rt.watch?.enabled).toBe(true);
+  });
+
+  it("withdrawing analytics or diagnostics stops it and forgets the tab's entry; granted again, it starts again", async () => {
+    const r = fakeRecorder();
+    const p = page({ consent: "pending", watch: true, analytics: false });
+    await p.rt.consent(true);
+    await vi.waitFor(() => expect(r.starts).toHaveLength(1));
+    await p.rt.consent({ analytics: false });
+    expect(r.stops).toEqual([true]);
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "consent", recording: null });
+    expect(p.rt.telemetry?.enabled).toBe(true); // diagnostics go on
+    await p.rt.consent({ analytics: true });
+    await vi.waitFor(() => expect(r.starts).toHaveLength(2));
+    await p.rt.consent({ diagnostics: false });
+    expect(r.stops).toEqual([true, true]);
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "consent" });
+  });
+
+  it("without the consent option it records as before, and a denial withdraws it", async () => {
+    const r = fakeRecorder();
+    const p = page({ watch: true, analytics: false });
+    await vi.waitFor(() => expect(r.starts).toHaveLength(1));
+    await p.rt.consent(false);
+    expect(r.stops).toEqual([true]);
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "consent" });
+  });
+
+  it("a recording the app did not turn on stays off whatever the visitor grants; one the app stopped stays stopped", async () => {
+    const r = fakeRecorder();
+    const p = page({ consent: "pending", analytics: false });
+    await p.rt.consent(true);
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "option" });
+    expect(p.rt.watch?.start()).toBe(true);
+    await vi.waitFor(() => expect(r.starts).toHaveLength(1));
+    p.rt.watch?.stop();
+    await p.rt.consent(false);
+    await p.rt.consent(true);
+    await drain();
+    expect(p.rt.watch).toMatchObject({ enabled: false, reason: "stopped" });
+    expect(r.starts).toHaveLength(1);
+  });
+
+  it("a denial removes genclass.watch.<token> an earlier page load left in the tab, though the recorder never ran here", async () => {
+    const key = STORE_KEY + TOKEN;
+    const r = fakeRecorder();
+    for (const deny of [false, { storage: false }, { analytics: false }] as const) {
+      const p = page({ consent: "pending", watch: true, analytics: false });
+      p.stores.session.seed(key, JSON.stringify({ r: "0123456789abcdef", t0: 1, s: 3, l: 2, n: 1 }));
+      await p.rt.consent(deny);
+      expect(p.calls).toContain(`session.removeItem ${key}`);
+      expect(p.stores.session.peek(key)).toBeNull();
+      expect(p.calls.filter((c) => c.includes(STORE_KEY) && !c.includes(".removeItem "))).toEqual([]);
+      p.rt.destroy();
+    }
+    expect(r.starts).toEqual([]);
   });
 });
 

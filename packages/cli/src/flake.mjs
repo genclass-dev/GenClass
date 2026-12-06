@@ -99,7 +99,7 @@ const HELP = {
     ["--cwd <dir>", "the folder with your playwright.config"],
   ],
   tail: 'Every other argument goes to "playwright test": a file, file:line, --grep, --project, -c ... Retries are off unless you pass --retries (a retry would hide the failure). Your reporters stay on a Playwright with --add-reporter; an older one runs only ours and the ones you pass with --reporter. Local and free: nothing is sent anywhere, no sign-in. It needs, in the project, Playwright and:',
-  install: "npm install -D @genclass/playwright @genclass/runtime@beta",
+  install: "npm install -D @genclass/playwright @genclass/runtime",
   after: "(an app that lists @genclass/runtime in its dependencies installs it without -D, so it stays there)",
 };
 
@@ -299,11 +299,11 @@ export function missingTools(tools, pm = "npm", listed = null) {
   const shipped = listed === "dependencies";
   if (!gp || !gp.bin) {
     const why = gp ? `the installed ${named("@genclass/playwright", gp.version)} has no built genclass-playwright-run command` : "it runs your suite with GenClass on the pages your tests open";
-    const run = needRuntime && shipped ? [addCommand(pm, ["@genclass/playwright"]), addCommand(pm, ["@genclass/runtime@beta"], false)] : [addCommand(pm, ["@genclass/playwright", ...(needRuntime ? ["@genclass/runtime@beta"] : [])])];
+    const run = needRuntime && shipped ? [addCommand(pm, ["@genclass/playwright"]), addCommand(pm, ["@genclass/runtime"], false)] : [addCommand(pm, ["@genclass/playwright", ...(needRuntime ? ["@genclass/runtime"] : [])])];
     miss.push({ what: "@genclass/playwright", why, run });
   } else if (needRuntime) {
     const why = !rt ? "@genclass/playwright puts it on the pages your tests open" : rt.given ? `GENCLASS_RUNTIME_DIR names ${rt.dir}, which has no genclass.global.js` : rt.why === "no-build" ? `the installed ${named("@genclass/runtime", rt.version)} has no build (dist/genclass.global.js)` : `the installed ${named("@genclass/runtime", rt.version)} has no agent entry: 0.3.0-beta.1 or later is needed`;
-    miss.push({ what: "@genclass/runtime", why, run: [addCommand(pm, ["@genclass/runtime@beta"], !shipped)] });
+    miss.push({ what: "@genclass/runtime", why, run: [addCommand(pm, ["@genclass/runtime"], !shipped)] });
   }
   return miss;
 }

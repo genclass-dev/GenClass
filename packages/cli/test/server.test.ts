@@ -9,6 +9,8 @@ import { saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { run as runInit } from "../../runtime/bin/lib/init.mjs";
 import { fetchApp, fetchOverview, fetchRepoStatus, requestPlan } from "../src/api.mjs";
 import { dashboard } from "../src/app.mjs";
+import { fix } from "../src/fix.mjs";
+import { markdown } from "../src/kinds.mjs";
 import { readState } from "../src/state.mjs";
 import { HOST, isolate, printed, tempDir, viteApp } from "./helpers.js";
 
@@ -40,15 +42,20 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     const me = await account(env);
     const app = await createApp(env, me.cookie, "Shop");
     const r = await fetchOverview(me.creds, { fetchFn: through(env) });
+    // plans.json version 10: Free shows every suggestion item (shown null), 30 model runs a day, and has the command
     expect(r).toMatchObject({
       ok: true,
       account: { id: me.account.id, email: "ada@example.com", github_login: null },
       plan: { id: "free", name: "Free" },
-      suggestions: { perDay: 3, shown: 1, usedToday: 0, model: false },
+      suggestions: { perDay: 30, shown: null, usedToday: 0, model: false },
       github: { app: false, installUrl: null, connectUrl: null },
       billingUrl: `${HOST}/account/billing`,
+      // the command runs (here a server that sells nothing says "open"; server-account.test.ts has the selling one)
+      cli: { paid: true },
     });
     expect((r as any).projects.map((p: any) => [p.name, p.token, p.dashboard_url])).toEqual([["Shop", app.token, `${HOST}/account/apps/${app.id}`]]);
+    // the app is within Free's apps: nothing waits for a plan
+    expect((r as any).projects[0]).toMatchObject({ plan: { id: "free", name: "Free", source: null }, needsPlan: false });
     // a session the server does not know
     expect(await fetchOverview({ ...me.creds, access_token: "gcs_notarealsessiontoken000" }, { fetchFn: through(env) })).toMatchObject({ ok: false, status: 401 });
   });
@@ -82,20 +89,30 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", app.token])).toBe(0));
     expect((await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("duplicate", "/checkout"), ...detection("stale", "/orders/:id")])).status).toBe(202);
     const deps = { runGit: () => null, fetchFn: through(env), now: now().getTime() };
-    // Free: the totals, and the way to the rest (the problems, their pages and the fix prompts are Pro's)
+    // Free since plans.json version 10 (the owner, 2026-12-04: "keep pro limits on everything for the Free as well"):
+    // every problem, visitor analytics and the fix prompts, with no plan line for any of them
     const data = await fetchApp(me.creds, app.id, "7d", deps);
-    expect(data).toMatchObject({ ok: true, name: "shop", range: "7d", totals: { found: 2, checks: 0 }, problems: [], visitors: null, visitorsPlan: { plan: "Pro", upgradeUrl: `${HOST}/account/billing` }, problemsPlan: { plan: "Pro", trialDays: 3, price: "$15 / developer / month", upgradeUrl: `${HOST}/account/billing?project=${app.id}` }, dashboardUrl: `${HOST}/account/apps/${app.id}` });
+    expect(data).toMatchObject({ ok: true, name: "shop", range: "7d", totals: { found: 2, checks: 0 }, visitorsPlan: null, problemsPlan: null, promptsPlan: null, problemsLimit: null, dashboardUrl: `${HOST}/account/apps/${app.id}` });
+    expect((data as any).visitors).not.toBeNull();
+    expect((data as any).problems.map((p: any) => p.key).sort()).toEqual(["duplicate\t/checkout", "stale\t/orders/:id"]);
     let code = -1;
     const freeView = await printed(async () => (code = await dashboard({ cwd: dir }, deps)));
     expect(code).toBe(0);
     expect(freeView).toMatch(/Problems found\s+2/);
-    expect(freeView.replace(/\s+/g, " ")).toContain("The problems, the pages they happen on and a fix prompt for each come with Pro. Free shows the totals.");
-    expect(freeView.replace(/\s+/g, " ")).toContain("3 days free, then $15 / developer / month. Cancel any time. Start: npx genclass upgrade");
-    expect(freeView).not.toContain("the same request went out twice");
+    expect(freeView).toMatch(/1\s+the same request went out twice\s+\/checkout/);
+    expect(freeView.replace(/\s+/g, " ")).not.toMatch(/shows the totals|SOLO DEV|comes? with Solo Dev/);
+    // Free hands problems to the coding agent with their prompts, and the Markdown has its Fix: lines
+    const fixed = JSON.parse(await printed(async () => expect(await fix({ cwd: dir, json: true }, deps)).toBe(0)));
+    expect(fixed).toMatchObject({ ok: true, app: "shop" });
+    expect(fixed.locked).toBeUndefined();
+    expect(fixed.prompt).toEqual(expect.any(String));
+    expect(markdown("shop", data, now().toISOString())).toMatch(/^Fix: /m);
     // on Pro (here GenClass's grant for this app): every problem
     sql.db.prepare("UPDATE projects SET comp_until = '2027-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
     const paid = await fetchApp(me.creds, app.id, "7d", deps);
     expect((paid as any).problemsPlan).toBeNull();
+    expect((paid as any).promptsPlan).toBeNull();
+    expect(markdown("shop", paid, now().toISOString())).toMatch(/^Fix: /m);
     expect((paid as any).problems.map((p: any) => p.key).sort()).toEqual(["duplicate\t/checkout", "stale\t/orders/:id"]);
     const view = await printed(async () => (code = await dashboard({ cwd: dir }, deps)));
     expect(code).toBe(0);
@@ -116,6 +133,33 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     expect(old).toContain(`${HOST}/account/apps/${app.id}`);
   });
 
+  it("npx genclass dashboard on Free past 5,000 problems a month: every one is listed (plans.json version 10 has no problems a month on Free)", async () => {
+    const { env, sql } = setup();
+    setNow(new Date(Date.parse(CLI_DASHBOARD_FROM) + 3_600_000));
+    const me = await account(env);
+    const dir = tempDir();
+    viteApp(dir);
+    const app = await createApp(env, me.cookie, "shop");
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", app.token])).toBe(0));
+    expect((await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("duplicate", "/checkout")])).status).toBe(202);
+    // today's 6,000 more took the month past version 9's 5,000 on Free; version 10 lists them all
+    const day = now().toISOString().slice(0, 10);
+    sql.db.prepare("UPDATE daily SET count = count + 6000 WHERE token = ? AND day = ? AND metric = 'detections' AND key = ''").run(app.token, day);
+    const deps = { runGit: () => null, fetchFn: through(env), now: now().getTime() };
+    const data = (await fetchApp(me.creds, app.id, "7d", deps)) as any;
+    expect(data.totals.found).toBe(6001);
+    expect(data.problems.map((p: any) => p.key)).toEqual(["duplicate\t/checkout"]);
+    expect(data.problemsLimit).toBeNull();
+    const view = (await printed(async () => expect(await dashboard({ cwd: dir }, deps)).toBe(0))).replace(/\s+/g, " ");
+    expect(view).toMatch(/Problems found 6,001/);
+    expect(view).not.toMatch(/lists up to|SOLO DEV|npx genclass upgrade/);
+    // on Solo Dev (GenClass's grant here) every problem is listed and nothing is held
+    sql.db.prepare("UPDATE projects SET comp_until = '2027-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
+    const paid = (await fetchApp(me.creds, app.id, "7d", deps)) as any;
+    expect(paid.problemsLimit).toBeNull();
+    expect(paid.problems.map((p: any) => p.key)).toEqual(["duplicate\t/checkout"]);
+  });
+
   it("the GitHub App's status and the plan come back in the shapes the command reads", async () => {
     const { env, sql } = setup({ OPENAI_API_KEY: "sk-test-0123456789abcdef0123" });
     const me = await account(env);
@@ -123,7 +167,8 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     expect(await fetchRepoStatus(me.creds, "acme/shop", { fetchFn: through(env) })).toEqual({ ok: true, known: false, installed: null, evidence: false, prs: 0, last: null, private: false, needsPlan: false, paused: false, connectUrl: null, installUrl: null });
     expect(await fetchRepoStatus(me.creds, "not a repo", { fetchFn: through(env) })).toMatchObject({ ok: false, status: 400 });
 
-    // the plan: the model's order, its own ideas and a website design; Free is shown the first item and the counts
+    // the plan: the model's order, its own ideas and a website design. Free since plans.json version 10: every item, the
+    // ideas and the design, a new model run each time (no answer kept and shown again), and no way up to sell
     let asked = 0;
     const design = { title: "Calm product pages", inspired_by: "https://linear.app", why: "why linear", prompt: "Redesign the home page in a calm, precise style: ".repeat(4) };
     const model = async (url: string, init?: RequestInit) => {
@@ -136,38 +181,21 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
       return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ items, ideas, designs: [design] }) } }] }), { status: 200, headers: { "content-type": "application/json" } });
     };
     const free = await requestPlan(me.creds, DIGEST, { fetchFn: through(env, model) });
-    const shut = {
-      ok: true,
-      source: "model",
-      plan: { id: "free", name: "Free" },
-      total: 5,
-      items: [{ id: "llms-txt", why: "why llms-txt", step: "step llms-txt", prompt: "prompt llms-txt" }],
-      locked: 4,
-      lockedIds: ["sitemap", "title", "https", "canonical"],
-      // what Free does not see is counted, never sent
-      ideas: [],
-      designs: [],
-      ideasLocked: 2,
-      designsLocked: 1,
-      upgradeUrl: `${HOST}/account/billing?plan=pro&from=cli`,
-      upgradePlan: { plan: "Pro", price: "$15 / developer / month", trialDays: 3 },
-      limited: false,
-    };
-    expect(free).toMatchObject({ ...shut, cachedAt: null, remainingToday: 2 });
+    expect(free).toMatchObject({ ok: true, source: "model", plan: { id: "free", name: "Free" }, total: 5, locked: 0, lockedIds: [], ideasLocked: 0, designsLocked: 0, upgradeUrl: null, cachedAt: null, remainingToday: 29, limited: false });
+    expect((free as any).items.map((i: any) => i.id)).toEqual(["llms-txt", "sitemap", "title", "https", "canonical"]);
+    expect((free as any).ideas.map((i: any) => i.title)).toEqual(["idea 1", "idea 2"]);
+    expect((free as any).designs).toEqual([{ title: "Calm product pages", inspiredBy: "https://linear.app", why: "why linear", prompt: design.prompt.trim() }]);
     expect(asked).toBe(1);
-    // Free again: the same answer, kept from the first run, and no new model run
+    // Free again: a new run, never the first answer shown again
     const again = await requestPlan(me.creds, DIGEST, { fetchFn: through(env, model) });
-    expect(again).toMatchObject({ ...shut, remainingToday: 2 });
-    expect((again as any).cachedAt).toMatch(/^20\d\d-/);
-    expect(asked).toBe(1);
-    // with Pro: all of it, a new run, the ideas and the design with the site it is inspired by
+    expect(again).toMatchObject({ ok: true, plan: { id: "free" }, locked: 0, cachedAt: null, remainingToday: 28 });
+    expect(asked).toBe(2);
+    // Solo Dev (here GenClass's grant): all of it too, with its own runs a day (60)
     setPlan(sql, me.account.id, "free", { comp_until: new Date(now().getTime() + 86_400_000).toISOString(), comp_plan: "team" });
     const team = await requestPlan(me.creds, DIGEST, { fetchFn: through(env, model) });
-    expect(team).toMatchObject({ ok: true, source: "model", plan: { id: "team", name: "Pro" }, total: 5, locked: 0, lockedIds: [], upgradeUrl: null, ideasLocked: 0, designsLocked: 0, cachedAt: null });
+    expect(team).toMatchObject({ ok: true, source: "model", plan: { id: "team", name: "Solo Dev" }, total: 5, locked: 0, lockedIds: [], upgradeUrl: null, ideasLocked: 0, designsLocked: 0, cachedAt: null, remainingToday: 57 });
     expect((team as any).items).toHaveLength(5);
-    expect((team as any).ideas.map((i: any) => i.title)).toEqual(["idea 1", "idea 2"]);
-    expect((team as any).designs).toEqual([{ title: "Calm product pages", inspiredBy: "https://linear.app", why: "why linear", prompt: design.prompt.trim() }]);
-    expect(asked).toBe(2);
+    expect(asked).toBe(3);
     // a server without the route (an older collector) says so, and the command carries on without a plan
     const none = (async () => new Response(JSON.stringify({ ok: false, error: "not found" }), { status: 404, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
     expect(await requestPlan(me.creds, DIGEST, { fetchFn: none })).toMatchObject({ ok: false, status: 404, missing: true });

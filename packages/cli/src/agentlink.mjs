@@ -20,9 +20,9 @@
 // - Every form written here is one `genclass remove` takes out (packages/runtime/bin/lib/edit.mjs LINE_RE and
 //   BLOCK_RE): the import line, and the file, whose first line is init's created-file header, so remove deletes it as
 //   it does genclass.config; in Astro one marked <script> line after init's. The runtime package's own `remove`
-//   knows them from the release after 0.3.0-beta.6 (beta.6's refuses a linked file).
+//   knows them from the release after 0.3.0 (0.3.0's and earlier refuse a linked file).
 // - Only where the installed @genclass/runtime has the agent entry (its package.json exports "./agent", 0.3.0-beta.1
-//   and later): an older one (0.2.x, npm's latest) or none installed gets the upgrade to run instead, never a link
+//   and later): an older one (0.2.x) or none installed gets the upgrade to run instead, never a link
 //   that would stop the dev server and the build from resolving @genclass/runtime/agent. Plug'n'Play installs (Yarn's
 //   default, pnpm's node-linker=pnp) have no node_modules: there the lockfile next to .pnp.cjs gives the version.
 // - Development builds only, with the check init itself uses for the framework's devtools line: import.meta.env.DEV
@@ -326,7 +326,10 @@ export function installedRuntime(cwd, read = readText, exists = isFile) {
   }
 }
 
-/** The command that installs the newest runtime line (`npm install @genclass/runtime@beta` while it is a prerelease). */
+/**
+ * The command that installs the newest runtime line: `npm install @genclass/runtime` (0.3.0 is stable), naming the
+ * dist-tag (`@genclass/runtime@<tag>`) only while the runtime this CLI installs is a prerelease (channelOf).
+ */
 export function runtimeUpgrade(pm) {
   const ch = channelOf(VERSION);
   const spec = ch ? `@genclass/runtime@${ch}` : "@genclass/runtime";
@@ -368,7 +371,7 @@ export function planAgentLink(st, deps = {}) {
   }
   if (linked.length) return { state: "linked", changes: null, lines: null, files: linked };
   if (st.fresh) return { state: "none", changes: null, lines: null, why: "GenClass is not added to this app yet" };
-  // the agent entry must be there to import: 0.2.x (npm's latest) has none, and a link to it stops the dev server
+  // the agent entry must be there to import: 0.2.x has none, and a link to it stops the dev server
   // and the build; the script tag needs no package
   // (a Plug'n'Play install whose lockfile does not say which version this app gets: planned, as it cannot be told)
   const rt = project.framework === "html" ? { agent: true } : installedRuntime(cwd, read, deps.exists ?? isFile);

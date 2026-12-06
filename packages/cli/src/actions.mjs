@@ -1,6 +1,7 @@
 // What each step of `genclass setup` does when it is its turn: sign in, add the runtime, watch for the first page,
 // add the workflow file and check the GitHub App, connect a coding agent (its MCP server, the skill, and the dev page's
-// link to it, agentlink.mjs). Each returns "done", "skipped" or "failed".
+// link to it: agentlink.mjs, or for a setup by hand the runtime CLI's `init --agent-link`). Each returns "done",
+// "skipped" or "failed".
 //
 // Invariants:
 // - Nothing is written before the person has seen what will be written and said yes (or passed --yes). The runtime is
@@ -27,8 +28,9 @@ import { run as runLogin } from "../../runtime/bin/lib/login.mjs";
 import { c, interactive, out, printChange, stopOnEnter, sym } from "../../runtime/bin/lib/ui.mjs";
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
-import { devCommand, planAgentLink } from "./agentlink.mjs";
-import { accountPaid, agentConfigs, appPlanOffer, WORKFLOW_PATH } from "./state.mjs";
+import { planAgentLink as planRuntimeLink } from "../../runtime/bin/lib/agent-link.mjs";
+import { devCommand, installedRuntime, planAgentLink } from "./agentlink.mjs";
+import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, runtimeLinkPlan, WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, planCard, spinner, warn, width, wrap } from "./tui.mjs";
 import { planViteSettings } from "./vite.mjs";
 
@@ -102,20 +104,26 @@ export async function signIn(o = {}) {
   return "done";
 }
 
-// ------------------------------------------------------------------------------------------------ 1b. Pro
+// ------------------------------------------------------------------------------------------- 6b. the plan
 
 /**
- * The Pro step, right after the sign-in (state.mjs, step "plan"): the genclass command is Pro's (the owner's call,
- * 2026-11-13), so an account without it sees the paywall (paywall.mjs startPro): the card, then Enter, which opens
- * the checkout with its free trial and waits for the payment. There is no Free here. Returns "done" once Pro is on,
- * "skipped" when there is nothing to start, and "quit" otherwise (the walk stops: nothing after it works without Pro).
+ * The plan step, once the setup's steps are done (state.mjs, step "plan"; the owner's call, 2026-11-24: set the app up
+ * first, start the trial after). Since plans.json version 10 every plan has the whole command, so there is nothing to
+ * start ("skipped"). On a server that still sells the command (cli.paid false), an account without it sees the
+ * paywall (paywall.mjs startPro): the card, then Enter, which opens the checkout with its free trial and waits for
+ * the payment. Returns "done" once the plan is on, "skipped" when there is nothing to start, and "quit" otherwise
+ * (the walk ends: what is after it waits for the plan).
  * @param {{ fetchFn?: typeof fetch, waitMs?: number, everyMs?: number }} [deps]
  */
 export async function choosePlan(state, o = {}, deps = {}) {
   const cli = state.steps.find((s) => s.id === "plan")?.cli;
   if (!cli || cli.paid) return "skipped";
+  // the app has GenClass and is in the account: that is said first, above the card
+  const setUp = state.steps.find((s) => s.id === "runtime")?.state === "done";
   // seen once already in this process (the prompt): one line, not the card again
-  return (await (await import("./paywall.mjs")).startPro(cli, state.account?.offer ?? null, { ...o, again: "Setup goes on with Pro." }, deps)) ? "done" : "quit";
+  const rest = `The rest comes with ${clean(cli.plan, 20)}.`;
+  const opts = { ...o, ...(setUp ? { lead: "Your app is set up." } : {}), again: setUp ? `Your app is set up. ${rest}` : rest };
+  return (await (await import("./paywall.mjs")).startPro(cli, state.account?.offer ?? null, opts, deps)) ? "done" : "quit";
 }
 
 /** This app's plan page, in the walk (state.mjs, step "app-plan"): projectPlan with the step's offer. */
@@ -144,13 +152,14 @@ export function upgradeOffer(state, name = null) {
 }
 
 /**
- * An app of the account with no plan chosen yet (on Free, nothing paid, granted or chosen on its page): the owner's
- * rule (2026-11-12) is that it has its plan chosen before anything else, Pro or Free with a reason, so this opens its
- * plan page in the browser and waits for the choice. `id` names the app; without it, this folder's. Without a
- * terminal it says where the page is and goes on. Returns "chosen", "none" (nothing to choose: a plan, a grant, a
- * choice already, or nothing sold), "covered" (the account's plan covers it; Continue was not clicked yet, which
- * blocks nothing), "locked" (past the apps a paying account's plan covers: Enterprise, by email) or "open" (the
- * choice was not made).
+ * An app of the account past the apps its plan covers (the server's needs_plan): it waits on its plan page, which
+ * this opens in the browser, waiting for the choice. A Free app within Free's apps has nothing to choose (plans.json
+ * version 10; state.mjs appPlanOffer). `id` names the app; without it, this folder's. Without a terminal it says
+ * where the page is and goes on. Returns "chosen", "none" (nothing to choose: a plan, a grant, a choice already, an
+ * app Free covers, nothing sold, or, on a server that still sells the command, an account without it yet, whose plan
+ * step comes after the setup), "covered" (the account's plan covers it; Continue was not clicked yet, which blocks
+ * nothing), "locked" (past the apps a paying account's plan covers: a bigger plan, genclass.dev/pricing) or "open"
+ * (the choice was not made).
  */
 export async function planNow(o = {}, deps = {}, id = null) {
   let state;
@@ -159,12 +168,15 @@ export async function planNow(o = {}, deps = {}, id = null) {
   } catch {
     return "none";
   }
+  // on a server that still sells the command, an account without it sees no plan page before the setup is done: its
+  // plan's step, at the end of it, covers the app (the owner's call, 2026-11-24)
+  if (state.account?.cli && !state.account.cli.paid) return "none";
   const app = (state.projects ?? []).find((p) => (id ? p.id === id : p.token === state.app?.token) && !p.shared);
-  // version 5 (2026-11-13): every new app sees its plan page, a paying account's too (it goes on with its plan
-  // there), and an app its plan does not cover waits there (state.mjs appPlanOffer)
+  // an app its plan does not cover waits on its page; a paying account's new app may continue with its plan there
+  // (state.mjs appPlanOffer)
   const offer = appPlanOffer(app, state.account?.offer ?? null, !!state.account && accountPaid(state.account));
   if (!offer) return "none";
-  // past the apps a paying account's plan covers: nothing to pay for here, more apps are Enterprise's (by email)
+  // past the apps a paying account's plan covers: nothing to pay for here, more apps come with a bigger plan
   if (offer.needs && offer.paying && !offer.appsPerUnit) {
     if (!o.json) await projectPlan(offer, o, deps);
     return "locked";
@@ -202,20 +214,19 @@ export async function checkout(offer, o = {}, deps = {}) {
 
 /**
  * One app's plan, on its page in the browser (genclass.dev/account/billing?project=<id>): the paid plan large, with
- * its price and what it has, and a very small "Try for free (limited)" under it (none for an app past the ones Free
- * covers). The command opens the page and waits for the choice made there: a payment, or Free for now. Without a
- * terminal (--yes, a coding agent) it opens the page and goes on, and the step stays open until the choice is made.
- * Returns "done" once the app has its plan; "quit" when the wait ended without a choice (the setup stops there);
- * "skipped" without a terminal.
+ * its price and what it has. The command opens the page and waits for the choice made there: a payment, or Free for
+ * an app Free still covers. Without a terminal (--yes, a coding agent) it opens the page and goes on, and the step
+ * stays open until the choice is made. Returns "done" once the app has its plan; "quit" when the wait ended without
+ * a choice (the setup stops there); "skipped" without a terminal.
  * @param {{ plan: { name: string }, price: string, free: { name: string, apps: number | null }, checkoutUrl: string, project: { id: string, name: string, token: string }, needs: boolean }} offer
  */
 export async function projectPlan(offer, o = {}, deps = {}) {
   const name = clean(offer.project.name, 30);
-  // a paying account past the apps its plan covers: its page sells nothing (more apps are Enterprise's, by email),
-  // so nothing is opened or waited for: the line, where the address is, and the setup goes on
+  // a paying account past the apps its plan covers: its page sells nothing for it (more apps come with a bigger
+  // plan), so nothing is opened or waited for: the line, where the address is, and the setup goes on
   if (offer.needs && offer.paying && !offer.appsPerUnit) {
     out();
-    warn(`Your plan covers no more apps, and ${name} is one more. More apps come with Enterprise, by email.`);
+    warn(`Your plan covers no more apps, and ${name} is one more. ${MORE_APPS}.`);
     out(`  ${c.gray("The address, on its plan page:")}`);
     out(`    ${c.cyan(offer.checkoutUrl)}`);
     note("Or delete an app you no longer need, in the browser.");
@@ -229,10 +240,8 @@ export async function projectPlan(offer, o = {}, deps = {}) {
       : offer.needs && offer.paying
         ? `Your plan covers no more apps: add ${offer.appsPerUnit} more for ${name} on its plan page.`
         : offer.needs
-          ? `Free covers ${offer.free.apps === 1 ? "one app" : `${offer.free.apps ?? 1} apps`} and this is one more: it needs ${offer.plan.name}${offer.price ? `, ${offer.price}` : ""}.`
-          : offer.price
-            ? `${offer.plan.name} is ${offer.price}. Or try ${offer.free.name.toLowerCase()} for now (limited), on the same page.`
-            : `${offer.plan.name}, or ${offer.free.name.toLowerCase()} for now (limited), on this app's plan page.`,
+          ? `${freeCovers(offer.free)} and this is one more: it needs ${offer.plan.name}${offer.price ? `, ${offer.price}` : ""}.`
+          : `${offer.price ? `${offer.plan.name} is ${offer.price}, on the plan page.` : `${offer.plan.name} is on the plan page.`} ${name} stays on ${clean(offer.free?.name ?? "Free", 20)} until then.`,
   );
   if (o.yes || !interactive()) {
     out(`  Open  ${c.cyan(offer.checkoutUrl)}`);
@@ -241,9 +250,14 @@ export async function projectPlan(offer, o = {}, deps = {}) {
   }
   const got = await waitForPlan(offer, o, deps);
   if (got) return "done";
-  // the setup goes on only once the app has its plan: Team, or Free with what stops the person from paying (the
-  // owner's call, 2026-11-12)
-  note(offer.current ? `${name} goes on with ${clean(offer.current, 20)} once you continue on ${offer.checkoutUrl}` : `${name} has no plan yet: ${offer.needs ? offer.plan.name : `${offer.plan.name}, or ${offer.free.name} for now`}, on ${offer.checkoutUrl}`);
+  // an app past its plan's apps goes on only once it has a plan; one Free covers (upgrade asked for) stays on Free
+  note(
+    offer.current
+      ? `${name} goes on with ${clean(offer.current, 20)} once you continue on ${offer.checkoutUrl}`
+      : offer.needs
+        ? `${name} has no plan yet: ${offer.plan.name}, on ${offer.checkoutUrl}`
+        : `${name} stays on ${clean(offer.free?.name ?? "Free", 20)}. ${offer.plan.name} is on ${offer.checkoutUrl}`,
+  );
   return "quit";
 }
 
@@ -274,13 +288,15 @@ async function waitForPlan(offer, o = {}, deps = {}) {
       else if (p?.plan && (p.plan.id !== "free" || p.plan.source) && !p.needsPlan) got = "paid";
       // Free counts only when it is chosen now: a choice made before this wait is not an answer to it
       else if (p?.planChosen && !offer.chosen && !offer.needs && !p.needsPlan) got = "free";
-    } else if (me.cli ? me.cli.paid : me.plan && me.plan.id !== "free") got = "paid";
+    }
+    // the account's own plan, never cli.paid (the command runs on Free too since plans.json version 10)
+    else if (accountPaid(me)) got = "paid";
     if (got) break;
   }
   await stop.done();
   if (got === "kept") sp.stop("ok", `${app} goes on with ${clean(offer.current, 20)}.`);
   else if (got === "paid") sp.stop("ok", `${offer.plan.name} is active${app ? ` for ${app}` : ""}. Thank you.`);
-  else if (got === "free") sp.stop("ok", `${app} is on ${offer.free.name} for now (limited).`);
+  else if (got === "free") sp.stop("ok", `${app} is on ${clean(offer.free?.name ?? "Free", 20)}.`);
   else sp.stop("warn", app && !offer.needs ? "No choice yet." : `No payment yet: ${clean(offer.plan.name, 20)} is not started.`);
   return got;
 }
@@ -291,7 +307,10 @@ async function waitForPlan(offer, o = {}, deps = {}) {
  * The arguments the runtime step hands to the runtime CLI's `init` (a fresh project) or `connect` (added, not in
  * the account yet). `init` gets --no-devtools: GenClass set up by this command draws nothing on a page, not on the
  * deployed site (it never did) and not on localhost either (the developer overlay is left out). What it finds goes
- * to the browser console, the dashboard and `genclass dashboard`.
+ * to the browser console, the dashboard and `genclass dashboard`. It also gets --analytics (the owner's call,
+ * 2026-11-20): an app set up by this command counts its visitors from the first deploy, so `genclass analytics` and
+ * the dashboard's Visitors have something to show; the step's sentence and init's own lines say so before anything
+ * is written, and `setup --no-analytics` (o.noAnalytics) leaves it out.
  */
 export function runtimeArgs(state, o = {}) {
   const connect = state.steps.find((s) => s.id === "runtime")?.run === "npx genclass connect";
@@ -300,7 +319,7 @@ export function runtimeArgs(state, o = {}) {
   // account this is, and the account is the one signed in. init gets --in-account (signed in one step earlier, so
   // the app goes into that account without asking again), --no-devtools and --brief (the walk has its own header,
   // so init says the same things in a few lines)
-  return connect ? { cmd: "connect", args } : { cmd: "init", args: [...args, ...(state.signedIn ? ["--in-account"] : []), "--no-devtools", "--brief"] };
+  return connect ? { cmd: "connect", args } : { cmd: "init", args: [...args, ...(state.signedIn ? ["--in-account"] : []), "--no-devtools", ...(o.noAnalytics ? [] : ["--analytics"]), "--brief"] };
 }
 
 /**
@@ -324,7 +343,10 @@ export async function addRuntime(state, o = {}) {
     // step did not finish, so the walk says so and ends with exit code 1 instead of "done"
     const optedOut = args.some((a) => a === "--no-telemetry" || a === "--no-token" || a === "--no-network" || a === "--dry-run");
     if (state.signedIn && !after.token && !optedOut) {
-      warn("GenClass is in your code, but the app is not in your account yet: run npx genclass again to connect it.");
+      // set up by hand in a way connect cannot add the key to (a GenClass.init() call, a script tag, an integration):
+      // connect has said where it goes, and running the walk again before it is there would only say it again
+      if (after.handWritten) warn("GenClass is set up by hand here, so its key goes in by hand, as connect said above. Then run npx genclass again.");
+      else warn("GenClass is in your code, but the app is not in your account yet: run npx genclass again to connect it.");
       await addViteSettings(state, o);
       return "failed";
     }
@@ -359,6 +381,40 @@ export async function sameApp(state, o = {}) {
     const { init, parse } = await import("../../runtime/bin/lib/init.mjs");
     return init({ ...parse(args), token: app.token, ...(o.noInstall ? { noInstall: true } : {}) }, { cmd: "init", creds, app });
   };
+}
+
+/**
+ * `genclass analytics on` and `off`: turns visitor analytics on or off in what the setup added to this folder's app,
+ * with the runtime CLI's own init (it shows the one-line change and asks; --yes: no question). Nothing is sent. An
+ * app without GenClass is pointed at the setup, one set up by hand at its own GenClass.init(). Returns the exit code.
+ */
+export async function switchAnalytics(on, o = {}) {
+  let st = null;
+  try {
+    st = inspectProject({ cwd: o.cwd });
+  } catch {
+    st = null;
+  }
+  if (!st || st.fresh) {
+    out();
+    note(`GenClass is not in this app yet. ${c.cyan("npx genclass setup")} adds it${on ? ", with visitor analytics on" : ""}.`);
+    out();
+    return 1;
+  }
+  if (st.analytics === on) {
+    out();
+    good(`Visitor analytics are already ${on ? "on" : "off"} in this app.`);
+    if (on) note("Visits are counted on the deployed site, never from localhost.");
+    out();
+    return 0;
+  }
+  if (st.handWritten) {
+    out();
+    note(`GenClass is set up by hand here, so this command leaves the code alone: ${on ? "add analytics: true to" : "take analytics: true out of"} your GenClass.init({ ... }) options.`);
+    out();
+    return 1;
+  }
+  return runInit("init", ["--cwd", st.cwd, ...(o.yes ? ["--yes"] : []), on ? "--analytics" : "--no-analytics"]);
 }
 
 /** Shows the two Vite settings and writes them on a yes (--yes, or one question on a terminal). */
@@ -638,11 +694,28 @@ export function writeSkill(dir) {
 
 /** The dev-only coding-agent link for the folder (agentlink.mjs planAgentLink), or null when it cannot be read. */
 export function agentLinkPlan(cwd) {
+  return linkPlans(cwd).link;
+}
+
+/**
+ * The folder's plans for the dev-only coding-agent link: agentlink.mjs's (`link`, null when the folder cannot be
+ * read) and, for a setup by hand that agentlink.mjs leaves to the person, the runtime CLI's own `init --agent-link`
+ * lines (`byInit`, state.mjs runtimeLinkPlan; null otherwise).
+ */
+function linkPlans(cwd) {
+  let st;
   try {
-    return planAgentLink(inspectProject({ cwd }));
+    st = inspectProject({ cwd });
   } catch {
-    return null;
+    return { link: null, byInit: null };
   }
+  let link = null;
+  try {
+    link = planAgentLink(st);
+  } catch {
+    link = null;
+  }
+  return { link, byInit: runtimeLinkPlan(st, link) };
 }
 
 /** Numbered lines, each wrapped under its own text (not under its number). */
@@ -655,57 +728,80 @@ function numbered(items) {
 }
 
 /**
- * What to do once the agent is configured: the lines to add by hand where the link was not planned, and how to see
- * GenClass work now, before any deploy (the dev server, the [GenClass] lines in the browser console, the question for
- * the agent).
+ * What is left once the agent is configured, and how to see GenClass work now. `outcome`: "linked" (the dev page is
+ * linked, now or before), "manual" (the link is not planned here: agentlink.mjs's `link` says why, which lines to
+ * add by hand and, when the installed runtime has no agent entry or none is installed, the upgrade to run first),
+ * "fresh" (no GenClass in the app yet, or no app: nothing to link) or "declined" (the link was not written). One line
+ * says what is left: the agent loads its MCP servers again (the owner, 2026-11-25). Then, for an app whose dev build
+ * runs GenClass now (linked, or a link to add by hand with the runtime installed: an older one without the agent
+ * entry, 0.2.x, prints its [GenClass] lines too, and the page is listed once the upgrade and the lines are in), how to
+ * see it work before any deploy: the dev server, the [GenClass] lines in the browser console, the question for the
+ * agent. Not while no runtime is installed: the dev build has nothing to show until the upgrade installs it.
  */
-export function afterAgent(state, link) {
+export function afterAgent(state, link, outcome = link?.state === "linked" ? "linked" : link?.state === "manual" ? "manual" : "fresh") {
   let project = null;
   try {
     project = detectProject(state.cwd);
   } catch {
     project = null;
   }
-  if (!link || link.state === "none") {
-    note('Restart your coding agent in this folder, then ask it "is GenClass connected?". The first time, it shows two dev-only lines that connect your running app and adds them when you say yes.');
-    return;
-  }
-  if (link.state === "manual") {
+  const lines = outcome === "manual" ? (link?.lines ?? []) : [];
+  const upgrade = outcome === "manual" ? (link?.upgrade ?? null) : null;
+  if (outcome === "manual" && link?.why) {
     out();
     warn(`Your dev page is not linked to the agent yet: ${link.why}.`);
-    if (link.lines?.length) {
+    if (lines.length) {
       note(`Add these lines to ${link.where} (development builds only):`);
-      for (const l of link.lines) out(`    ${c.cyan(l)}`);
+      for (const l of lines) out(`    ${c.cyan(l)}`);
     }
   }
+  const reload = "reload your coding agent's MCP servers (Claude Code: /mcp) or start a new session in this folder";
+  const byHand = [...(upgrade ? [`run ${upgrade}`] : []), ...(lines.length ? ["add the lines above to your app"] : [])];
+  out();
+  note(
+    outcome === "linked"
+      ? `Left to do: ${reload}, and open your app's dev server. npx genclass fix needs neither reload: it starts Claude Code and Codex with GenClass attached.`
+      : outcome === "manual"
+        ? `Left to do: ${byHand.length ? `${byHand.join(", ")}, then ` : ""}${reload}.`
+        : outcome === "fresh"
+          ? `Left to do: ${reload}. Once GenClass is in your app (npx genclass setup), this step also connects your running app.`
+          : `Left to do: the lines that connect your running app (npx genclass setup offers them again), then ${reload}.`,
+  );
+  // with no runtime installed the dev build has nothing to show yet (the upgrade installs it first); one without the
+  // agent entry (0.2.x) runs there already, and its page is listed once the upgrade and the lines are in
+  if (outcome !== "linked" && !(outcome === "manual" && (!upgrade || installedRuntime(state.cwd)))) return;
   const dev = devCommand(project);
   out();
   out(`  ${c.bold("See it work now")} ${c.gray("(before any deploy)")}`);
   numbered([
     `Start your dev server${dev ? ` (${c.cyan(dev)})` : ""} and open the page on localhost.`,
     "GenClass prints [GenClass] lines in the browser console: what it watches, and anything it flags.",
-    link.state === "manual" && link.lines?.length
-      ? 'Restart your coding agent in this folder, then ask it "is GenClass connected?": it lists your page once those lines are in.'
-      : link.state === "manual"
-        ? "Restart your coding agent in this folder: without the link its GenClass tools still audit any page you name (genclass_scan)."
-        : 'Restart your coding agent in this folder, then ask it "is GenClass connected?", or to explore a flow (search, save, checkout) for races.',
+    outcome === "manual" && lines.length
+      ? `Once your coding agent has GenClass's tools, ask it "is GenClass connected?": it lists your page once ${upgrade ? `${upgrade} has run and ` : ""}those lines are in.`
+      : outcome === "manual"
+        ? "Without the link, your coding agent's GenClass tools still audit any page you name (genclass_scan)."
+        : `Once your coding agent has GenClass's tools, ask it "is GenClass connected?", or to explore a flow (search, save, checkout) for races.`,
   ]);
 }
 
 /**
  * The Coding agent step (state.mjs, step "agent"): GenClass's MCP server in the project's agent configuration and the
- * skill next to it (unless a configuration names GenClass's server already), and the dev-only coding-agent link (a
- * file of its own, imported right after GenClass's import; agentlink.mjs) where it can be planned. Everything it
- * writes is shown first, in one preview, and asked once (Enter is the yes; --yes writes without asking); without a
+ * skill next to it (unless a configuration names GenClass's server already), then the dev-only link that connects the
+ * running app to that server, where it can be planned (the owner, 2026-11-25: "the mcp setup leaves the app
+ * unwired"). A setup init wrote gets a file of its own, imported right after GenClass's import (agentlink.mjs), in the
+ * same preview as the MCP server and the skill: everything is shown first and asked once (Enter is the yes; --yes
+ * writes without asking; in the walk an edit to the app's own source is still asked for after its diff). A setup by
+ * hand, which agentlink.mjs leaves to the person, gets the runtime CLI's `init --agent-link` lines in its entry
+ * instead (state.mjs runtimeLinkPlan), which init shows and asks for like its other edits (--yes applies). Without a
  * terminal and without --yes nothing is written. "done" once the MCP server is configured and the link is in, or
- * cannot be planned here (then the lines to add are printed instead).
+ * cannot be planned here (then the lines to add are printed instead); it ends with what is left (afterAgent).
  */
 export async function connectAgent(state, o = {}) {
   const cwd = state.cwd;
   const root = state.git?.root;
   const configured = [...new Set([...agentConfigs(cwd), ...(root && root !== cwd ? agentConfigs(root) : [])])];
   const plan = configured.length ? null : planAgentConfig(cwd);
-  const link = agentLinkPlan(cwd);
+  const { link, byInit } = linkPlans(cwd);
   const linkChanges = link?.state === "planned" ? link.changes : [];
   // the skill goes with the MCP server (a rerun replaces it while it has its marker), or alone when it is missing
   const skill = !!plan?.change || (configured.length > 0 && !existsSync(join(cwd, SKILL_PATH)));
@@ -714,56 +810,83 @@ export async function connectAgent(state, o = {}) {
     out(`    ${c.cyan(`"genclass": ${JSON.stringify(mcpServer())}`)}`);
   }
   const names = [...(plan?.change ? [plan.file] : []), ...(skill ? ["the skill"] : []), ...(linkChanges.length ? ["the dev-only link"] : [])];
-  if (!names.length) {
+  const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0]);
+  if (!names.length && !byInit) {
     if (plan && !plan.change) return "skipped";
     afterAgent(state, link);
     return "done";
   }
-  const what = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
-  // what is written is shown first, in one preview, as the runtime step's change is (with --yes too, so a coding
-  // agent that ran it sees what changed); one question for all of it
-  out();
-  if (plan?.change) printChange(plan.change);
-  for (const ch of linkChanges) printChange({ ...ch, file: ch.rel });
-  if (skill) note(`And ${SKILL_PATH}: how the agent uses GenClass's tools (a file you changed is left alone).`);
-  if (linkChanges.length) note("The link runs in development builds only, on pages served from this machine: a production build leaves it out, and npx genclass remove takes it out.");
-  out();
-  // in the walk (o.confirmed) the step's Enter was the yes for the MCP server and the skill, as its sentence says (the
-  // 0.3.9 rule); an edit to the app's own source (the link's import line) is asked for after its diff, as the runtime
-  // step's init and doctor --fix ask (pre-release check, 2026-11-14)
-  if (!o.yes && (!o.confirmed || linkChanges.length > 0)) {
-    if (!interactive()) {
-      note(`Not a terminal: run ${c.cyan("npx genclass setup --yes")} to write ${what}.`);
-      return "skipped";
-    }
-    if (!(await agree(`Write ${what}?`))) return "skipped";
-  }
-  if (plan?.change) {
-    try {
-      mkdirSync(dirname(plan.path), { recursive: true });
-      writeFileSync(plan.path, plan.change.after);
-    } catch (e) {
-      bad(`Could not write ${plan.file}: ${e?.message ?? e}`);
-      return "failed";
-    }
-    good(`${plan.change.kind === "create" ? "Wrote" : "Updated"} ${c.bold(plan.file)} ${c.gray("(GenClass's MCP server)")}`);
-  }
-  // the skill is the procedure the agent follows with those tools; a file the person made their own is left alone
-  if (skill && writeSkill(cwd) === "written") good(`Wrote ${c.bold(SKILL_PATH)} ${c.gray("(how the agent uses them)")}`);
-  // in their order, the link's file before the line that imports it: a write that fails stops the rest, so the entry
-  // never imports a file that is not there
   let failed = false;
-  for (const ch of linkChanges) {
-    try {
-      writeFileSync(ch.file, ch.after);
-      if (ch.kind === "create") good(`Wrote ${c.bold(ch.rel)} ${c.gray("(the coding-agent link, development builds only)")}`);
-      else good(`Linked ${c.bold(ch.rel)} to your coding agent ${c.gray("(one import line after GenClass's)")}`);
-    } catch (e) {
-      failed = true;
-      bad(`Could not write ${ch.rel}: ${e?.message ?? e}`);
-      break;
+  if (names.length) {
+    const what = list(names);
+    // what is written is shown first, in one preview, as the runtime step's change is (with --yes too, so a coding
+    // agent that ran it sees what changed); one question for all of it
+    out();
+    if (plan?.change) printChange(plan.change);
+    for (const ch of linkChanges) printChange({ ...ch, file: ch.rel });
+    if (skill) note(`And ${SKILL_PATH}: how the agent uses GenClass's tools (a file you changed is left alone).`);
+    if (linkChanges.length) note("The link runs in development builds only, on pages served from this machine: a production build leaves it out, and npx genclass remove takes it out.");
+    out();
+    // in the walk (o.confirmed) the step's Enter was the yes for the MCP server and the skill, as its sentence says (the
+    // 0.3.9 rule); an edit to the app's own source (the link's import line) is asked for after its diff, as the runtime
+    // step's init and doctor --fix ask (pre-release check, 2026-11-14)
+    if (!o.yes && (!o.confirmed || linkChanges.length > 0)) {
+      if (!interactive()) {
+        note(`Not a terminal: run ${c.cyan("npx genclass setup --yes")} to write ${list([...names, ...(byInit ? ["the dev-only lines"] : [])])}.`);
+        return "skipped";
+      }
+      if (!(await agree(`Write ${what}?`))) return "skipped";
     }
+    if (plan?.change) {
+      try {
+        mkdirSync(dirname(plan.path), { recursive: true });
+        writeFileSync(plan.path, plan.change.after);
+      } catch (e) {
+        bad(`Could not write ${plan.file}: ${e?.message ?? e}`);
+        return "failed";
+      }
+      good(`${plan.change.kind === "create" ? "Wrote" : "Updated"} ${c.bold(plan.file)} ${c.gray("(GenClass's MCP server)")}`);
+    }
+    // the skill is the procedure the agent follows with those tools; a file the person made their own is left alone
+    if (skill && writeSkill(cwd) === "written") good(`Wrote ${c.bold(SKILL_PATH)} ${c.gray("(how the agent uses them)")}`);
+    // in their order, the link's file before the line that imports it: a write that fails stops the rest, so the entry
+    // never imports a file that is not there
+    for (const ch of linkChanges) {
+      try {
+        writeFileSync(ch.file, ch.after);
+        if (ch.kind === "create") good(`Wrote ${c.bold(ch.rel)} ${c.gray("(the coding-agent link, development builds only)")}`);
+        else good(`Linked ${c.bold(ch.rel)} to your coding agent ${c.gray("(one import line after GenClass's)")}`);
+      } catch (e) {
+        failed = true;
+        bad(`Could not write ${ch.rel}: ${e?.message ?? e}`);
+        break;
+      }
+    }
+  } else if (!o.yes && !o.confirmed && !interactive()) {
+    note(`Not a terminal: run ${c.cyan("npx genclass setup --yes")} to write the dev-only lines.`);
+    return "skipped";
   }
-  afterAgent(state, failed ? null : link);
-  return failed ? "failed" : plan && !plan.change ? "skipped" : "done";
+  // a setup by hand: the runtime CLI's own init --agent-link shows its lines and asks for them (--yes applies)
+  const outcome = failed ? "declined" : byInit ? await linkApp(state, o) : linkChanges.length || link?.state === "linked" ? "linked" : link?.state === "manual" ? "manual" : "fresh";
+  afterAgent(state, link, outcome);
+  if (failed) return "failed";
+  if (plan && !plan.change) return "skipped";
+  // nothing written here and the lines declined: the step is where it was
+  return !names.length && outcome === "declined" ? "skipped" : "done";
+}
+
+/**
+ * The runtime CLI's own agent link for a setup by hand (runtime bin/lib/agent-link.mjs; state.mjs runtimeLinkPlan):
+ * `init --agent-link`, which shows the lines and asks like init's other edits (--yes applies). "linked" once they are
+ * in, else "declined".
+ */
+async function linkApp(state, o) {
+  out();
+  const code = await runInit("init", ["--cwd", state.cwd, "--agent-link", "--brief", ...(o.yes ? ["--yes"] : [])]);
+  try {
+    const now = inspectProject({ cwd: state.cwd });
+    return planRuntimeLink(now.project, now.cwd, now.files).done ? "linked" : "declined";
+  } catch {
+    return code === 0 ? "linked" : "declined";
+  }
 }

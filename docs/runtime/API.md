@@ -1,9 +1,8 @@
 # GenClass Runtime API reference (@genclass/runtime)
 
 This page describes every export, option, event, action and type of `@genclass/runtime` on `main`.
-`npm i @genclass/runtime` installs 0.2.3 (`latest`); `npm i @genclass/runtime@beta` installs 0.3.0-beta.5. Items
-marked 0.3.0 are not in 0.2.x; items marked 0.3.0-beta.1 (interaction analytics, the devtools redesign) and later
-are on npm's `beta` dist-tag since 2026-10-22.
+`npm i @genclass/runtime` installs 0.3.0 (npm `latest` since 2026-12-05). Items
+marked 0.3.0 are not in 0.2.x; an item marked with a beta number (0.3.0-beta.1, say) is not in the betas before it.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
@@ -73,9 +72,9 @@ hosts (`0.2.1` sends from them too, by mistake; fixed in `0.2.2`), outside a bro
 [packages/runtime/TELEMETRY.md](../../packages/runtime/TELEMETRY.md).
 
 **App token and dashboard** (0.3.0: `0.2.x` ignores `token`). `token: "gc_..."` (from
-`npx @genclass/runtime@beta init` or https://genclass.dev/start) is sent with each telemetry batch so the app's diagnostics
+`npx @genclass/runtime init` or https://genclass.dev/start) is sent with each telemetry batch so the app's diagnostics
 show up on its private dashboard (`https://genclass.dev/dashboard/<secret>`; the dashboard is on every plan, Free included, and
-`npx @genclass/runtime@beta dashboard` prints the link for the app in the current folder); with a token, decision events also
+`npx @genclass/runtime dashboard` prints the link for the app in the current folder); with a token, decision events also
 carry `fn` (see "Protected functions"). Public; malformed values log one warning and are ignored; it does nothing
 while telemetry is off (on a local host the console says so once). `rt.telemetry.token` reports it while telemetry
 is on. `token` and `scope` are fixed when GenClass starts: on a runtime already started by `/auto` or the script tag,
@@ -95,22 +94,40 @@ Every telemetry opt-out and Global Privacy Control turn them off; without a toke
 `analytics: true` warns once and records nothing. They run in a lazy chunk (`dist/analytics/index.js`), outside the
 event log: nothing reaches a situation, a decision or the model. `rt.analytics.start()` / `stop()` turn them on and
 off later (consent; `stop()` drops the counts not sent yet and removes the visit entry). Also `data-analytics="on"`, `analytics=on` in the meta
-tag, `window.GENCLASS_CONFIG.analytics`. Schema: [TELEMETRY.md](../../packages/runtime/TELEMETRY.md#interaction-analytics).
+tag, `window.GENCLASS_CONFIG.analytics`; `init --analytics` writes the option and `init --no-analytics` takes it out
+(from 0.3.0-beta.8), and the `genclass` command's setup turns it on unless it is run with
+`--no-analytics` (genclass 0.3.14). Schema: [TELEMETRY.md](../../packages/runtime/TELEMETRY.md#interaction-analytics).
 With the script tag, a chunk that does not load warns once per load (`[GenClass] analytics: <url> (@genclass/runtime
 <version>) did not load; nothing is recorded. ...`, `reason: "error"`), and a chunk of another release than the tag
-warns once with both versions. `0.2.x` (npm's `latest` until 0.3.0)
-and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@genclass/runtime@beta`
+warns once with both versions. `0.2.x`
+and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@genclass/runtime` 0.3.0
 ([ANALYTICS.md](ANALYTICS.md) section 4.1).
+
+**Live Watch and recordings** (beta, from 0.3.0-beta.8; [LIVE-WATCH.md](LIVE-WATCH.md)). Off by default.
+`watch: true` with a `token` (or a custom `telemetry.endpoint`) records what the visitor's screen shows, as structure,
+not video, for the app's dashboard: Recordings plays a visit back, Live Watch streams every screen on the site while
+someone watches (every plan). **It sends page text**: the page's elements, attributes, text and styles (with the text of each
+linked stylesheet the page can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes (TELEMETRY.md "Live Watch and recordings"). Typed values are
+dots, a password, card or one-time-code field is never read, scripts and handlers are never recorded;
+`data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` change what text is
+kept, `watch: { sample }` (0 to 1) records a share of visits, and crawlers and automated browsers are skipped
+(`runtime.watch.reason` "automation") unless `watch: { automation: true }`. From 0.3.0-beta.11 a recording also carries each page
+view's paint timings (FCP, LCP, the first byte, the largest element's tag and name) and where in its element a click
+landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10 and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 9.1 KB gzip),
+outside the event log. `rt.watch` is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the
+visitor agrees, `stop()` stops and forgets the tab's recording; under the consent gate below it goes with `analytics`,
+`reason` `"consent"` until the visitor grants analytics and diagnostics). Also `data-watch="on"`, `watch=on` in the
+meta tag, `window.GENCLASS_CONFIG.watch`.
 
 **Consent** (unreleased, the alpha line; CONTRACT section 17,
 [TELEMETRY.md](../../packages/runtime/TELEMETRY.md#consent)). `consent: "pending"` (also
 `window.GENCLASS_CONFIG.consent`, `consent=pending` in the meta tag, `data-consent="pending"`) makes GenClass observe
-locally only until the app passes the visitor's choice: no telemetry request, no analytics, no read or write of
-GenClass's own `localStorage` / `sessionStorage` entries, no model download, worker or Cache Storage
-(`rt.telemetry.reason`, `rt.analytics.reason` and, for the built-in model, `rt.status.reason` are `"consent"`;
-`rt.telemetry.reason` is `"url"` when the page started with `?genclass=no-telemetry`, which then holds for the page
-load). The meta tag and `data-consent` fail closed: `denied` denies, any other value (bare, `granted`, a typo) is
-`pending`.
+locally only until the app passes the visitor's choice: no telemetry request, no analytics, no Live Watch recording,
+no read or write of GenClass's own `localStorage` / `sessionStorage` entries, no model download, worker or Cache
+Storage (`rt.telemetry.reason`, `rt.analytics.reason`, `rt.watch.reason` and, for the built-in model,
+`rt.status.reason` are `"consent"`; `rt.telemetry.reason` is `"url"` when the page started with
+`?genclass=no-telemetry`, which then holds for the page load). The meta tag and `data-consent` fail closed: `denied`
+denies, any other value (bare, `granted`, a typo) is `pending`.
 
 ```ts
 type ConsentChoices = { diagnostics?: boolean; analytics?: boolean; storage?: boolean; model?: boolean };
@@ -123,11 +140,13 @@ GenClass.consent(choices?)                                    // the same, on Ge
 `true` grants every part, `false` denies every part, an object sets the parts it names; no argument reads. A grant
 starts the part from that point (diagnostics through the usual opt-out checks, so Global Privacy Control,
 `telemetry: false`, `?genclass=no-telemetry` as the page started and local hosts still win, and a late session's
-summary counts the runtime from the grant; analytics only when the app turned them on; learned state only where the
-app stores it, with the session's act/observe bucket and breaker trip read as without the gate; the model as
-`model.preload` and `model.loadIf` say, `idle` once the page has loaded). A denial keeps the part off; after a grant
-it withdraws it: telemetry stops and drops its queue, analytics stop and their queued events are dropped, GenClass's
-own entries are removed (the analytics visit entry too), the model is no longer consulted, a download in progress
+summary counts the runtime from the grant; analytics only when the app turned them on; Live Watch, where the app
+turned it on, once analytics and diagnostics are both granted, with its tab entry only when storage is granted too;
+learned state only where the app stores it, with the session's act/observe bucket and breaker trip read as without the
+gate; the model as `model.preload` and `model.loadIf` say, `idle` once the page has loaded). A denial keeps the part
+off; after a grant it withdraws it: telemetry stops and drops its queue, analytics stop and their queued events are
+dropped, a Live Watch recording stops (withdrawing analytics or diagnostics), GenClass's own entries are removed (the
+analytics visit entry and Live Watch's tab entry too), the model is no longer consulted, a download in progress
 stops (a `rt.ready` awaited for it resolves, as with no model; an `ask()` waiting for it rejects with
 `GenClassUnavailableError`), and its Cache Storage copy is deleted. Analytics granted again keep what they queue from
 then on. It resolves once applied (a lazy chunk, `dist/consent-*.js`; null if it
@@ -199,6 +218,8 @@ interface InitOptions {
     ignore?: RequestMatcher[];                          // not observed at all (native pass-through)
     protect?: (RequestMatcher | `preset:${string}`)[];  // observed, never held/retried/cached/discarded, nor what its response causes;
                                                         // a throwing predicate = protected; "preset:payments" / "preset:auth" = protectPreset(...)
+                                                        // ignore and protect match the URL as sent or with its path as a server routes on it
+                                                        // (percent-decoded, no ;params, dot segments and // resolved): /api/check%6Fut is /api/checkout
     crossOrigin?: "observe" | "ignore";                 // ["observe"]; cross-origin is always passive
     labels?: { match: RequestMatcher; label: string }[];// names for reports/sinks ([A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars)
     labelsToModel?: boolean;                            // [false] labels appear in situation text only when true
@@ -274,7 +295,7 @@ the model's recent median latency, 150 to 800 ms), then proceed unchanged; nothi
 expected to answer within that budget. Serving your page with `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp` enables WASM threads (about 3× faster without WebGPU).
 
-Self-hosting the model: `npx @genclass/runtime@beta fetch-model public/genclass-model` then
+Self-hosting the model: `npx @genclass/runtime fetch-model public/genclass-model` then
 `GenClass.init({ model: { baseUrl: "/genclass-model/" } })`.
 
 ## State
@@ -540,6 +561,7 @@ rt.checkNow(): Promise<CheckFinding[]> // run a measured visual check pass now (
 rt.setMode(mode); rt.pause(); rt.resume(); rt.destroy()
 rt.telemetry?: { enabled; reason?; endpoint?; sessionId?; flush(): Promise<void> } // reason when off: option, headless, url, localStorage, gpc, sampled-out, kill-switch, disabled, consent, ...
 rt.analytics?: { enabled; reason?; start(): boolean; stop(): void } // interaction analytics (0.3.0-beta.1); reason when off: option, telemetry-off, no-token, stopped, error, consent
+rt.watch?: { enabled; reason?; recording; start(): boolean; stop(): void } // Live Watch and recordings (0.3.0-beta.8); reason when off: option, telemetry-off, no-token, stopped, error, plan, unavailable, sampled-out, too-big, limit, automation, unsupported, no-crypto, consent
 rt.consent(choices?): Promise<ConsentState | null> // the visitor's consent (unreleased; see Consent under Init and modes)
 ```
 
@@ -757,7 +779,7 @@ never caps its `summary` record.
 Sinks by name, with no code, in the zero-code entries (`/auto`, the script tag): `window.GENCLASS_CONFIG = { sinks:
 ["webhook:/genclass"] }`, `<meta name="genclass" content="sink=webhook:/genclass+console-json">` (`+` joins names,
 since commas separate the meta keys), `data-sink="webhook:/genclass,console-json"` on the script tag, or
-`npx @genclass/runtime@beta init --sink webhook:/genclass` (the names are `console-json` and `webhook:<url>`;
+`npx @genclass/runtime init --sink webhook:/genclass` (the names are `console-json` and `webhook:<url>`;
 `console-json:noevidence` makes its adapter with `evidence: false`). The names `sentry`, `posthog` and `datadog` (any
 case, with or without an option) are left out at init with one console warning for them all, `Ignored sink <names>:
 Sentry, PostHog and Datadog forwarding is not in the free runtime: https://genclass.dev/pricing`, and nothing is loaded or sent for them; `init --sink sentry` is a usage error that says
@@ -777,7 +799,7 @@ Deterministic measurements of visual and CSS bugs that never throw an error, wit
 ([VISUAL.md](VISUAL.md) has every check, threshold and exclusion). They are reported as kind `"check"` and never as a
 model finding: the model is not involved, the checks never feed a situation, a fact, the event log, the gate or a
 decision, and they never fire `detect`. For any URL from a terminal or a coding agent, without code:
-`npx @genclass/runtime@beta scan <url> [--json]` (the package README's "Audit a page"; `@genclass/mcp`'s `genclass_scan`).
+`npx @genclass/runtime scan <url> [--json]` (the package README's "Audit a page"; `@genclass/mcp`'s `genclass_scan`).
 
 ```ts
 GenClass.init({ visual: true });                                       // on everywhere, report-only
@@ -1054,6 +1076,10 @@ look"; there is no Sentry, PostHog or Datadog adapter in the free runtime), `@ge
 From 0.3.0-beta.1 (npm dist-tag `beta`) the devtools overlay is in genclass.dev's black design whatever the page's theme
 (`theme: "dark"`, the new default; `"light"` is the same design on white, `"auto"` follows `prefers-color-scheme`).
 0.3.0-beta.0 and 0.2.x use their earlier design and default to `"auto"`.
+Nothing GenClass sets up mounts the overlay: you add it yourself (`mountDevtools`, `devtools` in the page
+configuration, `data-devtools` on the script tag). `init` adds it only with `--devtools`, `@genclass/nuxt` and
+`@genclass/astro` only with `devtools: "dev"` or `"always"` (default `"never"`), and the Svelte CLI add-on, the
+`genclass` command and the starter templates never; `init` of 0.3.0-beta.6 and earlier added it by default.
 
 To integrate another state library use:
 

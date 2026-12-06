@@ -335,7 +335,7 @@ export const ANALYTICS_SINCE = "0.3.0-beta.1";
  */
 export function versionMismatch(version: string | undefined): string | null {
   if (version === undefined || version === VERSION) return null;
-  return `[GenClass] analytics: this analytics code is @genclass/runtime ${VERSION} but the script tag that loaded it is ${version}. Serve every file from one version's dist/ (interaction analytics need ${ANALYTICS_SINCE} or later: npm install @genclass/runtime@beta).`;
+  return `[GenClass] analytics: this analytics code is @genclass/runtime ${VERSION} but the script tag that loaded it is ${version}. Serve every file from one version's dist/ (interaction analytics need ${ANALYTICS_SINCE} or later: npm install @genclass/runtime).`;
 }
 
 /**

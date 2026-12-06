@@ -75,9 +75,9 @@ describe("Individual on Stripe Checkout, Enterprise by email", () => {
     const off = setup();
     const a = await signedIn(off.env);
     const closed = await text(call(off.env, "GET", "/account/billing", { cookie: a.cookie }));
-    // not on sale (no key): no Upgrade button, but Enterprise's Talk to us is a mailto link whatever the key
+    // not on sale (no key): no Upgrade button, but Enterprise's Contact sales links the site's form whatever the key
     expect(closed).not.toContain("data-plan=");
-    expect(closed).toContain('<a class="btn ghost" href="mailto:mehar@genclass.dev?subject=GenClass%20Enterprise"><span>Talk to us</span></a>');
+    expect(closed).toContain('<a class="btn ghost" href="https://genclass.dev/enterprise#contact"><span>Contact sales</span></a>');
 
     const on = setup(LIVE);
     const b = await signedIn(on.env);
@@ -85,8 +85,8 @@ describe("Individual on Stripe Checkout, Enterprise by email", () => {
     expect(page).toContain("You are on the <b>Free</b> plan.");
     expect(page).toContain('<button class="btn" type="button" data-plan="individual"><span>Upgrade to Individual</span></button>');
     expect(page).not.toContain('data-plan="enterprise"');
-    expect(page).toContain("$29 / month");
-    expect(page).toContain('<p class="price">By agreement</p>');
+    expect(page).toContain("$29<small> a month</small>");
+    expect(page).toContain('<div class="cmp-pr words">By agreement</div>');
     expect(page).toContain('Questions about Enterprise, self-hosting or invoices? Email <a href="mailto:mehar@genclass.dev">mehar@genclass.dev</a>.');
     expect(page).not.toMatch(/Switching between|To switch between/);
     expect(visible(page)).not.toMatch(/—|!/);

@@ -25,6 +25,8 @@ import { visualRegistry } from "../visual/registry.js";
 import type { AnalyticsChunk } from "../analytics/index.js";
 import { analyticsRegistry } from "../analytics/start.js";
 import { analyticsLoader } from "./analytics-loader.js";
+import type { WatchChunk } from "../watch/index.js";
+import { watchRegistry } from "../watch/start.js";
 import { devtoolsOptions, fromDataset, isKilled, mergeConfig, readMetaConfig, readWindowConfig, splitConfig, whenBody, type PageConfig } from "./config.js";
 import { applySinks, type SinkResolver } from "./sinks.js";
 import { fanout, type SinkModule } from "./sinks-fanout.js";
@@ -124,6 +126,12 @@ function install(): void {
   // interaction analytics too (docs/runtime/ANALYTICS.md), only when the app turned them on; with this tag's version,
   // so files of two releases or a missing chunk say so (src/cdn/analytics-loader.ts)
   analyticsRegistry.loader = analyticsLoader(() => load("analytics/index.js") as Promise<AnalyticsChunk>, VERSION, `${base}analytics/index.js`, (m) => console.warn(m));
+  // Live Watch's recorder (docs/runtime/LIVE-WATCH.md), only when the app turned it on
+  watchRegistry.loader = () =>
+    (load("watch/index.js") as Promise<WatchChunk>).catch((e: unknown) => {
+      console.warn(`[GenClass] watch: ${base}watch/index.js (@genclass/runtime ${VERSION}) did not load; nothing is recorded.`);
+      throw e;
+    });
 
   const withCdnModel = (opts: InitOptions): InitOptions => {
     if (opts.decider !== undefined || opts.model === false) return opts;

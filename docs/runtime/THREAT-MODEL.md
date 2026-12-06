@@ -1,8 +1,7 @@
 # GenClass threat model
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
-and what remains. It covers the runtime on `main` (version string 0.3.0-beta.1; on 2026-10-24 npm `latest` was 0.2.2
-and `beta` was 0.3.0-beta.0), its default model package
+and what remains. It covers the runtime on `main` (version string 0.3.0, npm `latest` since 2026-12-05), its default model package
 (`@genclass/runtime-model` 0.2.0), the telemetry collector and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:
 [INTERCEPTION.md](../../packages/runtime/INTERCEPTION.md) (the full list of what GenClass wraps and what each action
@@ -97,7 +96,7 @@ gate, or run hostile code.
   ([decide/policy.ts](../../packages/runtime/src/decide/policy.ts) `gate`). In `observe` (the default) nothing it says
   changes anything (`test/invariants/observe.test.ts`).
 - Inference runs in a module Web Worker; the ONNX graph has no network or DOM access.
-- Self-hosting: `npx @genclass/runtime@beta fetch-model <dir>` plus `model: { baseUrl, ortWasmPaths }` and a
+- Self-hosting: `npx @genclass/runtime fetch-model <dir>` plus `model: { baseUrl, ortWasmPaths }` and a
   Content-Security-Policy limiting `connect-src`, `script-src` and `worker-src` to your origin
   ([README](../../packages/runtime/README.md#content-security-policy-and-self-hosting)). The script-tag build pins
   every URL it loads later to its own version ([cdn/config.ts](../../packages/runtime/src/cdn/config.ts)).
@@ -378,7 +377,7 @@ consents (ANALYTICS.md section 5).
 
 ## T12. CLI account credentials
 
-**Threat.** `npx @genclass/runtime@beta login` (0.3.0; `npx @genclass/runtime login` once 0.3.0 is `latest`) keeps a
+**Threat.** `npx @genclass/runtime login` (0.3.0) keeps a
 genclass.dev session on the developer's machine; whoever reads it can act as that session.
 
 **Mitigations.** The session token (`gcs_...`) is stored in `$XDG_CONFIG_HOME/genclass/credentials.json`, else

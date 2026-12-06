@@ -16,7 +16,7 @@ import { readCredentials } from "../../../runtime/bin/lib/account.mjs";
 import { inspectProject } from "../../../runtime/bin/lib/init.mjs";
 import { c, interactive, out, sym } from "../../../runtime/bin/lib/ui.mjs";
 import { requestPlan } from "../api.mjs";
-import { proSeen } from "../paywall.mjs";
+import { serverShown } from "../paywall.mjs";
 import { copyText, findAgents, startAgent } from "../fix.mjs";
 import { readNotes, saveNotes } from "../store.mjs";
 import { agree, clean, good, header, hint, note, para, proBox, PROMPT, rule, spinner, typed, visible, warn, width, wrap } from "../tui.mjs";
@@ -25,7 +25,11 @@ import { buildDigest, describeDigest } from "./digest.mjs";
 import { collectRepoFacts } from "./repo.mjs";
 import { collectSiteFacts } from "./site.mjs";
 
-/** Items shown in full when no server said how many (not signed in, or a server without the route). */
+/**
+ * Items shown in full when no server said how many (not signed in, or no overview read): the fallback only. A server
+ * says it in the overview's suggestions.shown (billing/plans.json `suggestions.shown`; null: all, on every plan since
+ * plans.json version 10).
+ */
 export const FREE_SHOWN = 1;
 
 /** A site address as typed: with https:// in front of a bare host, or null when it is not one. */
@@ -43,10 +47,12 @@ export function siteAddress(v) {
 /**
  * The plan to print: the failed checks in order, each with the words to show and whether it is shown in full.
  * `plan` is the server's answer (api.mjs requestPlan) or null; without it the order is by weight and the first
- * FREE_SHOWN are shown in full with the catalog's own words, or every one for an account with Pro (`paid`: no plan
- * was asked for, --no-model or nothing agreed to send, but the account's own plan shows them all).
+ * `shown` are shown in full with the catalog's own words: the account's plan's number (the overview's
+ * suggestions.shown; null: every one) when no answer was asked for (--no-model, or nothing agreed to send), else
+ * FREE_SHOWN.
+ * @param {number | null} [shown]
  */
-export function layOut(results, plan, paid = false) {
+export function layOut(results, plan, shown = FREE_SHOWN) {
   const failed = results.filter((r) => r.status === "fail");
   const by = new Map(failed.map((r) => [r.id, r]));
   const order = [];
@@ -57,13 +63,13 @@ export function layOut(results, plan, paid = false) {
   }
   // whatever the server did not name (or everything, without a server), heaviest first
   const rest = failed.filter((r) => !order.includes(r.id)).sort((a, b) => b.weight - a.weight);
-  const shown = plan ? plan.items.length : paid ? rest.length : Math.min(FREE_SHOWN, rest.length);
+  const open = plan ? plan.items.length : shown === null ? rest.length : Math.min(Number.isInteger(shown) && shown >= 0 ? shown : FREE_SHOWN, rest.length);
   for (const r of rest) order.push(r.id);
   return order.map((id, n) => {
     const r = by.get(id);
     const words = full.get(id);
-    const open = plan ? full.has(id) : n < shown;
-    return { ...r, n: n + 1, open, why: (open && words?.why) || r.why, step: (open && words?.step) || r.fix, prompt: (open && words?.prompt) || r.prompt, fromModel: !!(open && words?.why) };
+    const inFull = plan ? full.has(id) : n < open;
+    return { ...r, n: n + 1, open: inFull, why: (inFull && words?.why) || r.why, step: (inFull && words?.step) || r.fix, prompt: (inFull && words?.prompt) || r.prompt, fromModel: !!(inFull && words?.why) };
   });
 }
 
@@ -264,8 +270,10 @@ export async function suggest(o = {}, deps = {}) {
       }
     }
   }
-  // no plan from genclass.dev (--no-model, nothing sent): the account's own plan says how much is shown
-  const items = layOut(results, plan, !plan && !!creds && (o.paid === true || proSeen()));
+  // no plan from genclass.dev (--no-model, nothing sent): the account's own plan says how much is shown, as the
+  // overview said it (`o.shown` from the setup's walk, else the gate's read in this process); FREE_SHOWN when none did
+  const said = o.shown !== undefined ? o.shown : serverShown();
+  const items = layOut(results, plan, creds && said !== undefined ? said : FREE_SHOWN);
   const locked = items.filter((i) => !i.open);
   saveNotes(cwd, { ...(site?.reachable ? { site: url } : {}), suggest: { at: new Date().toISOString(), failed: failed.length, urgent: failed.filter((r) => r.weight >= 4).length, passed: passed.length, top: items.slice(0, 3).map((i) => i.id) } });
 
@@ -299,7 +307,7 @@ export async function suggest(o = {}, deps = {}) {
   out(`  ${c.bold(`${passed.length} of ${total} checks pass.`)} ${failed.length ? `${failed.length} to do${failed.some((r) => r.weight >= 5) ? `, ${failed.filter((r) => r.weight >= 5).length} of them urgent` : ""}.` : c.green("Nothing to do.")}`);
   if (planNote) note(planNote);
   if (!site?.reachable) note(url ? "The site could not be read, so only the repository was checked." : `Only the repository was checked. With the site's address there is more: ${c.cyan("npx genclass suggest https://your-site.com")}`);
-  // Free: the first suggestion only, and how many more there are (the rest is Pro's, the owner's call 2026-11-12)
+  // a plan that shows part of the answer (before plans.json version 10, Free's first item): how many more there are
   // in the setup's walk only the first is in full, the rest by title (the 0.3.9 user stories: about 70 lines in the
   // middle of the setup); `genclass suggest` on its own prints five, --all every one
   const fullCount = o.all ? items.length : o.fromSetup ? 1 : 5;
@@ -318,8 +326,9 @@ export async function suggest(o = {}, deps = {}) {
     rule();
     const parts = [locked.length && `${locked.length} from your checks`, hiddenIdeas && `${hiddenIdeas} idea${hiddenIdeas === 1 ? "" : "s"} from the model`, hiddenDesigns && `${hiddenDesigns} website design${hiddenDesigns === 1 ? "" : "s"} inspired by sites like yours`].filter(Boolean);
     const up = plan?.upgradePlan ?? {};
-    proBox(`${more} more suggestion${more === 1 ? "" : "s"} for this app: ${parts.join(", ")}, each with a prompt for your coding agent.`, { plan: up.plan ?? "Pro", trialDays: up.trialDays ?? null, price: up.price ?? null, upgradeUrl: plan?.upgradeUrl ?? null });
-    if (plan?.cachedAt) note(`This is your plan from ${day(plan.cachedAt)}: on Free it stays this one. Pro writes it again every time you run this.`);
+    proBox(`${more} more suggestion${more === 1 ? "" : "s"} for this app: ${parts.join(", ")}, each with a prompt for your coding agent.`, { plan: up.plan ?? "Solo Dev", trialDays: up.trialDays ?? null, price: up.price ?? null, upgradeUrl: plan?.upgradeUrl ?? null });
+    // a plan that shows part of the answer is shown the same one again (the server's rule): said with the server's names
+    if (plan?.cachedAt) note(`This is your plan from ${day(plan.cachedAt)}: on ${clean(plan.plan?.name ?? "your plan", 20)} it stays this one. ${clean(up.plan ?? "A bigger plan", 20)} writes it again every time you run this.`);
   }
   if (unknown.length) {
     out();

@@ -1,5 +1,6 @@
-// Worker entry point. Only the default export lives here: the Workers runtime treats every named export of the main
-// module as an entrypoint, so the collector and dashboard code (and their constants) live in collector.ts.
+// Worker entry point. Only the default export and the Durable Object class live here: the Workers runtime treats every
+// named export of the main module as an entrypoint, so the collector and dashboard code (and their constants) live in
+// collector.ts.
 import { authRetention } from "./auth.js";
 import { handle, reply, type Env } from "./collector.js";
 import { githubSweep, SWEEP_CRON } from "./github/handlers.js";
@@ -8,6 +9,10 @@ import { suggestRetention } from "./suggest.js";
 import { planRetention, stripeMode } from "./plans.js";
 import { REPORT_CRON } from "./report.js";
 import { reportRetention, reportSweep } from "./report-sweep.js";
+import { watchRetention } from "./watch.js";
+import { storySweep } from "./watch-heat.js";
+// Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
+export { WatchRoom } from "./watch.js";
 
 interface Ctx {
   waitUntil(p: Promise<unknown>): void;
@@ -28,8 +33,9 @@ export default {
    *
    * At 7 minutes past every hour (REPORT_CRON): GenClass reports that are due and P0 alerts (src/report-sweep.ts).
    *
-   * Every 20 minutes (SWEEP_CRON): the GitHub App's owed reviews and nothing else (src/github/handlers.ts
-   * githubSweep), which is what finishes a check that an unfinished job left in progress.
+   * Every 20 minutes (SWEEP_CRON): the GitHub App's owed reviews (src/github/handlers.ts githubSweep), which is what
+   * finishes a check that an unfinished job left in progress, and the stories of recordings that ended or went quiet
+   * (src/watch-heat.ts storySweep), so the Heatmap and the lists find them made.
    *
    * Daily, and for any other trigger (a collector whose configuration has only the daily one): delete dashboard rows,
    * export copies and their index past each plan's retention (src/plans.ts; R2's lifecycle rules expire events/ after
@@ -42,6 +48,8 @@ export default {
     if (!db) return;
     if (event?.cron === SWEEP_CRON) {
       ctx.waitUntil(githubSweep(env).catch(() => undefined));
+      // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them
+      if (env.BUCKET) ctx.waitUntil(storySweep(db, env.BUCKET, new Date()).catch(() => undefined));
       return;
     }
     if (event?.cron === REPORT_CRON) {
@@ -51,6 +59,6 @@ export default {
     }
     const now = new Date();
     // each sweep on its own: the GitHub App's tables may not exist yet on a database whose migration 0013 is not applied
-    ctx.waitUntil(Promise.all([planRetention(db, now, env.BUCKET, stripeMode(env)), authRetention(db, now).catch(() => undefined), githubRetention(db, now).catch(() => undefined), suggestRetention(db, now).catch(() => undefined), reportRetention(db, now).catch(() => undefined), githubSweep(env).catch(() => undefined)]));
+    ctx.waitUntil(Promise.all([planRetention(db, now, env.BUCKET, stripeMode(env)), authRetention(db, now).catch(() => undefined), githubRetention(db, now).catch(() => undefined), suggestRetention(db, now).catch(() => undefined), reportRetention(db, now).catch(() => undefined), watchRetention(db, env.BUCKET, now).catch(() => undefined), githubSweep(env).catch(() => undefined)]));
   },
 };

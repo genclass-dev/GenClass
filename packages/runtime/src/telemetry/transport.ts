@@ -18,6 +18,9 @@ const NATIVE_BEACON: ((url: string, data?: BodyInit | null) => boolean) | undefi
   }
 })();
 
+/** The page's fetch and sendBeacon as captured at module load, for the Live Watch chunk (src/watch/index.ts). */
+export const nativeSenders = (): { fetch?: typeof fetch; beacon?: (url: string, data?: BodyInit | null) => boolean } => ({ fetch: NATIVE_FETCH, beacon: NATIVE_BEACON });
+
 /** Whether this environment can send at all (fetch or sendBeacon captured at module load). */
 export function nativeTransportAvailable(): boolean {
   return !!NATIVE_FETCH || !!NATIVE_BEACON;

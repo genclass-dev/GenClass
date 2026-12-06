@@ -1,9 +1,9 @@
 // The consent gate's lazy chunk (InitOptions.consent, Runtime.consent; TELEMETRY.md "Consent"; CONTRACT section 17).
 //
 // The first load carries only the gates (runtime.ts `cs`: storage(), noModel(); index.ts: telemetry and the model's
-// lazy preload; analytics/start.ts: the "consent" reason). This chunk turns a choice into changes, imported the first
-// time the app calls runtime.consent() (or right after start, to apply the option itself). It imports types only, so
-// an app's bundler keeps it out of the first load (test/bundle.test.ts).
+// lazy preload; analytics/start.ts and watch/start.ts: the "consent" reason). This chunk turns a choice into changes,
+// imported the first time the app calls runtime.consent() (or right after start, to apply the option itself). It
+// imports types only, so an app's bundler keeps it out of the first load (test/bundle.test.ts).
 //
 // Invariants:
 // - A part that is not granted starts nothing: no request, no read or write of GenClass's own storage entries, no
@@ -11,8 +11,11 @@
 // - Every opt-out still wins over a grant: diagnostics start through startTelemetry (resolveTelemetry checks
 //   `telemetry: false`, the URL, localStorage, Global Privacy Control, local hosts, sampling) as at start, and never
 //   after a URL opt-out the page started with (reason "url"), whatever the URL is by then.
-// - Consent never turns on what the app did not ask for: analytics only when the app turned them on, learned state
-//   only where it would be stored without the gate, the model only when the app has one.
+// - Consent never turns on what the app did not ask for: analytics and Live Watch only when the app turned them on,
+//   learned state only where it would be stored without the gate, the model only when the app has one.
+// - Live Watch (src/watch/) goes with analytics: it records the visitor's screen for the app's dashboard and is sent
+//   next to diagnostics, so it needs both; its tab entry (sessionStorage) needs storage too (the recorder writes it
+//   through runtime.ts storage()).
 // - GenClass's own storage reads and writes here set rt.selfStorage: the storage observer does not record them, so
 //   no consent state reaches a situation.
 // - Never throws into the app. Timers come from the runtime's Clock; the model host schedules its own idle start.
@@ -22,8 +25,15 @@ import type { ConsentChoices, ConsentState, DecisionProvider, ModelStatus, Sessi
 
 export const CONSENT_PARTS = ["diagnostics", "analytics", "storage", "model"] as const;
 
-/** analytics/index.ts VISIT_KEY (not imported: that chunk stays out of this one), then the token or "endpoint". */
+/**
+ * analytics/index.ts VISIT_KEY and watch/index.ts STORE_KEY (not imported: those chunks stay out of this one), then the
+ * token or "endpoint".
+ */
 const VISIT_KEY = "genclass.analytics.";
+const WATCH_KEY = "genclass.watch.";
+
+/** runtime.analytics and runtime.watch as their stubs make them (analytics/start.ts, watch/start.ts). */
+type Recorder = { enabled: boolean; reason?: string; start(): boolean; stop(): void };
 
 /**
  * Each part: true granted, false denied, undefined unchanged (pending at start). "granted" and true grant every part,
@@ -58,14 +68,18 @@ export function applyConsent(rt: RuntimeImpl, c: unknown): ConsentState {
     if (!rt["destroyed"])
       for (const [k, v] of Object.entries(consentOf(c)) as [keyof ConsentChoices, boolean][])
         if (v !== cs[k]) changed[k] = cs[k] = v;
-    // diagnostics and analytics: a withdrawal stops both first (analytics are sent as diagnostics). Analytics the app
-    // turned on (start() was called: any reason but "option" and "stopped") are held, so a later grant starts them
-    const a = rt.analytics as { enabled: boolean; reason?: string; start(): boolean; stop(): void } | undefined;
-    const wanted = !!a && (a.enabled || (a.reason != "option" && a.reason != "stopped"));
-    if (changed.diagnostics === false || changed.analytics === false) {
-      a?.stop();
-      if (wanted) a!.reason = "consent";
-    }
+    // diagnostics, analytics and Live Watch: a withdrawal stops analytics and Live Watch first (both are sent next to
+    // diagnostics; Live Watch's stop() also forgets the tab's recording entry). What the app turned on (start() was
+    // called: any reason but "option" and "stopped") is held, so a later grant starts it
+    const held = [rt.analytics, rt.watch].map((x) => {
+      const a = x as Recorder | undefined;
+      return { a, wanted: !!a && (a.enabled || (a.reason != "option" && a.reason != "stopped")) };
+    });
+    if (changed.diagnostics === false || changed.analytics === false)
+      for (const { a, wanted } of held) {
+        a?.stop();
+        if (wanted) a!.reason = "consent";
+      }
     const t = rt.telemetry as (TelemetryStatus & { stop?: (withdrawn?: boolean) => void }) | undefined;
     if (changed.diagnostics === false && t?.enabled) {
       t.stop?.(true);
@@ -73,11 +87,17 @@ export function applyConsent(rt: RuntimeImpl, c: unknown): ConsentState {
     }
     // reason "url": ?genclass=no-telemetry as the page started (index.ts), kept for the page load
     if (changed.diagnostics && !t?.enabled && t?.reason != "url" && rt.cx?.tel) diagnostics(rt, rt.cx.tel);
-    if ((changed.diagnostics || changed.analytics) && wanted && !a!.enabled) a!.start();
+    if (changed.diagnostics || changed.analytics) for (const { a, wanted } of held) if (wanted && !a!.enabled) a!.start();
     if (changed.storage !== undefined) storage(rt, changed.storage);
-    // the analytics visit entry goes with any part it needs, also one an earlier visit left while the analytics chunk
-    // never started on this page (its stop() removes it only when it runs)
-    if (changed.diagnostics === false || changed.analytics === false || changed.storage === false) remove(rt, [[VISIT_KEY + (rt.cx?.token ?? "endpoint"), "local"]]);
+    // the analytics visit entry and Live Watch's recording entry go with any part they need, also ones an earlier page
+    // load left while their chunk never started on this page (their stop() removes them only when it runs)
+    if (changed.diagnostics === false || changed.analytics === false || changed.storage === false) {
+      const k = rt.cx?.token ?? "endpoint";
+      remove(rt, [
+        [VISIT_KEY + k, "local"],
+        [WATCH_KEY + k, "session"],
+      ]);
+    }
     if (changed.model !== undefined) model(rt, changed.model);
   } catch (e) {
     rt["log"]("consent could not be applied", e);

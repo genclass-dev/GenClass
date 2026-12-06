@@ -610,19 +610,26 @@ anything" (section 13), on these terms:
 ## 17. The consent gate (added 2026-11-14, branch `alpha/consent-mode`; owner to confirm before merge)
 
 `InitOptions.consent` and `Runtime.consent()` (`src/consent.ts`, a lazy chunk; the gates in `src/runtime.ts`,
-`src/index.ts`, `src/analytics/start.ts`; TELEMETRY.md "Consent"). It only narrows what GenClass does, on these terms:
+`src/index.ts`, `src/analytics/start.ts`, `src/watch/start.ts`; TELEMETRY.md "Consent"). It only narrows what GenClass
+does, on these terms:
 
 - **Opt-in, and nothing changes without it.** Unset, every part (`diagnostics`, `analytics`, `storage`, `model`) is
   granted and the runtime behaves as before; the existing tests run unchanged.
-- **Pending means local only.** A part not granted sends nothing (no telemetry request, no analytics), stores and
-  reads none of GenClass's own `localStorage` / `sessionStorage` entries (`storage()` answers nothing; removal is
-  always allowed), and downloads nothing (the built-in model is a lazy host that is never asked for: no worker, no
-  request, no Cache Storage; `noModel()`). The observers, situations without a model, the visual checks, the
-  devtools overlay, the app's own sinks and the coding-agent link are not gated.
+- **Pending means local only.** A part not granted sends nothing (no telemetry request, no analytics, no Live Watch
+  recording), stores and reads none of GenClass's own `localStorage` / `sessionStorage` entries (`storage()` answers
+  nothing; removal is always allowed), and downloads nothing (the built-in model is a lazy host that is never asked
+  for: no worker, no request, no Cache Storage; `noModel()`). The observers, situations without a model, the visual
+  checks, the devtools overlay, the app's own sinks and the coding-agent link are not gated.
 - **Grants start, denials withdraw.** A grant starts that part from that point, through the same code as at start
-  (`startTelemetry`, so every opt-out in section 8 and TELEMETRY.md "Opting out" still wins; analytics and learned
-  state only where the app turned them on). A denial keeps it off; after a grant it stops it now (telemetry drops its
-  queue; GenClass's entries are removed; the model is no longer consulted and its Cache Storage copy is deleted).
+  (`startTelemetry`, so every opt-out in section 8 and TELEMETRY.md "Opting out" still wins; analytics, Live Watch
+  and learned state only where the app turned them on). A denial keeps it off; after a grant it stops it now
+  (telemetry drops its queue; GenClass's entries are removed; the model is no longer consulted and its Cache Storage
+  copy is deleted).
+- **Live Watch goes with analytics** (`InitOptions.watch`, LIVE-WATCH.md; merged with the gate 2026-12-05, which part
+  covers it is the owner's to confirm). It records only while `analytics` and `diagnostics` are both granted (it is
+  sent next to diagnostics); its tab entry (`sessionStorage` `genclass.watch.<token>`) is read and written only with
+  `storage` granted too (without it each page load is a recording of its own). A withdrawal of either stops the
+  recording now and removes the entry, and a denial of `storage` removes the entry.
 - **Never model input (section 0 rules 1 and 2).** No consent state reaches a situation, a fact, the gate or the
   model; model-visible text is unchanged (`situation-v2.3`). Without model consent the runtime fails open as with no
   model (section 8).

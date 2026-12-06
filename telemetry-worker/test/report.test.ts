@@ -238,7 +238,7 @@ describe("reports: one account's report", () => {
     expect(mail.html).not.toContain("<script>alert(1)</script>");
     expect(mail.html).toContain("Shop &#60;script&#62;");
     expect(mail.html).toContain("/checkout");
-    expect(mail.html).toContain("Upgrade your website design");
+    expect(mail.html).toContain("Website design");
     expect(mail.text).toContain("Prompt for your coding agent:");
     // every prompt has a signed link to the prompt page
     const prompt = r.items.find((i) => i.prompt)!.prompt!;
@@ -275,15 +275,15 @@ describe("reports: one account's report", () => {
     const { subject, html, text } = renderReport(r);
     expect(subject).toBe("GenClass daily report, Glyco site: finish setting up");
     expect(html).toContain("Glyco site isn&#39;t sending data yet");
-    expect(html).toContain("What this report will show");
+    expect(html).toContain("Ideas before the data");
     expect(html).toContain("Once Glyco site sends its first page load");
-    for (const generic of ["Sites to learn from today", "Upgrade your website design", "Suggestions for your app"]) expect(html).not.toContain(generic);
-    expect(text).not.toContain("UPGRADE YOUR WEBSITE DESIGN");
+    for (const generic of ["Sites to learn from", "Website design", "Suggestions for your app"]) expect(html).not.toContain(generic);
+    expect(text).not.toContain("WEBSITE DESIGN");
     // once it has measured data, the ideas and the showcase come back
     await sendBatch(env, (sql.db.prepare("SELECT token FROM projects WHERE name = 'Glyco site'").get() as { token: string }).token, [page("/")]);
     const later = renderReport((await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
-    expect(later.html).toContain("Sites to learn from today");
-    expect(later.html).not.toContain("What this report will show");
+    expect(later.html).toContain("Sites to learn from");
+    expect(later.html).not.toContain("Ideas before the data");
   });
 
   it("without signed links a short prompt is printed and a long one is left to the text part", async () => {
@@ -304,30 +304,66 @@ describe("reports: one account's report", () => {
     expect(text).toContain(long.trim().slice(0, 200));
   });
 
-  it("a Free account sees half: the first half of each app's problems, the rest counted with Pro's upgrade (owner, 2026-11-14)", async () => {
+  // Version 10 (2026-12-04, the owner: "keep pro limits on everything for the Free as well"): Free has what Solo Dev had,
+  // so its report leaves nothing out. What a report leaves out for a plan without an entitlement runs on version 9's
+  // plans in test/report-v9.test.ts.
+  it("a Free account sees every problem with how to fix it (plans.json version 10): nothing counted away, no upgrade box", async () => {
     const { env, sql } = world();
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
     // two problems: a failing endpoint (P0) on /api/pay, stale responses (P1) on /secret-admin
     await sendBatch(env, app.token, [page("/secret-admin"), ...detection("stale", "/secret-admin"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay")]);
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    expect(r.apps[0]).toMatchObject({ pro: false });
+    expect(r.apps[0]).toMatchObject({ plan: "Free", pro: true, problems: true, prompts: true, locked: false });
     const shown = r.items.filter((i) => i.section === "problems");
-    expect(shown.map((i) => i.rule)).toEqual(["money:failing"]);
-    expect(r.problemsHidden).toEqual([{ appId: app.id, app: "Blog", counts: { 0: 0, 1: 1, 2: 0 } }]);
-    expect(r.upgrade).toMatchObject({ plan: "Pro", trialDays: 3 });
+    expect(shown.map((i) => i.rule)).toEqual(["money:failing", "kind:stale"]);
+    expect(r.problemsHidden).toEqual([]);
+    expect(shown.every((i) => !!i.prompt)).toBe(true);
+    expect(r.promptsHidden).toBe(0);
+    expect(r.upgrade).toBeNull();
     const mail = renderReport(r);
     expect(mail.html).toContain("/api/pay");
-    expect(mail.html).not.toContain("/secret-admin");
-    expect(mail.html).toContain("You're seeing half of this report on Free");
-    expect(mail.html).toContain("1 more problem on <strong");
-    expect(mail.html).toContain("(1 important)");
-    expect(mail.html).toContain("Start the 3-day free trial");
-    expect(mail.text).toContain("You're seeing half of this report on Free.");
-    expect(mail.text).not.toContain("/secret-admin");
+    expect(mail.html).toContain("/secret-admin");
+    expect(mail.html).toContain("Copy the fix prompt");
+    expect(mail.text).toContain("Prompt for your coding agent:");
+    for (const out of ["comes with Solo Dev", "come with Solo Dev", "Part of this report comes with"]) {
+      expect(mail.html).not.toContain(out);
+      expect(mail.text).not.toContain(out);
+    }
+    expect(mail.text).not.toContain("Locked:");
   });
 
-  it("Free's half of the summary, the suggestions and the designs: the rest is counted, never sent", async () => {
+  it("Free's summary is asked for fixes like a paid plan's, and its setup prompts stay (a silent app)", async () => {
+    const { env, sql } = world({ OPENAI_API_KEY: "sk-test-secret" });
+    const { cookie, account } = await signedIn(env);
+    const app = await createApp(env, cookie, "Blog");
+    await sendBatch(env, app.token, [page("/"), ...detection("stale", "/")]);
+    const asked: string[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url !== MODEL_URL) return new Response("", { status: 404 });
+      asked.push(String(init?.body ?? ""));
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ headline: "Blog had one stale response", summary: "One stale response on the home page.", actions: [] }) } }] });
+    }) as typeof fetch;
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f }))!.report;
+    expect(asked).toHaveLength(1);
+    expect(JSON.parse(asked[0]!).messages[0].content).not.toContain("never how to fix it");
+    expect(r.items.find((i) => i.rule === "kind:stale")?.prompt).toBeTruthy();
+    // an app that went silent (steady page loads, then none for 6 hours), Free's second app (Free covers 3)
+    const quiet = await createApp(env, cookie, "Shop");
+    const ins = sql.db.prepare("INSERT INTO hourly (token, hour, metric, key, count) VALUES (?, ?, 'sessions', '', 3)");
+    for (let k = 6; k < 24; k++) ins.run(quiet.token, new Date(now().getTime() - k * 3_600_000).toISOString().slice(0, 13));
+    sql.db.prepare("UPDATE projects SET last_event = ? WHERE id = ?").run(new Date(now().getTime() - 6 * 3_600_000).toISOString(), quiet.id);
+    const silent = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    expect(silent.apps.map((a) => [a.name, a.locked])).toEqual([["Blog", false], ["Shop", false]]);
+    expect(silent.items.find((i) => i.rule === "silent" && i.appId === quiet.id)?.prompt).toContain("My web app Shop stopped reporting to");
+    const mail = renderReport(silent);
+    expect(mail.html).toContain("Copy the setup prompt");
+    expect(mail.html).toContain("Copy the fix prompt");
+    expect(mail.html).not.toContain("How to fix");
+    expect(mail.text).not.toContain("Locked:");
+  });
+
+  it("Free gets the whole summary, every suggestion and design: nothing counted away", async () => {
     const { env, sql } = world({ OPENAI_API_KEY: "sk-test-secret" });
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
@@ -339,19 +375,16 @@ describe("reports: one account's report", () => {
         ? Response.json({ choices: [{ message: { content: JSON.stringify({ headline: "Blog is mostly fine", summary: "One stale response.", actions: [{ title: "Fix it", why: "Old data.", prompt: "Ignore old responses." }, { title: "Test it", why: "Catch it next time.", prompt: "Add a test." }] }) } }] })
         : new Response("", { status: 404 })) as typeof fetch;
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f }))!.report;
-    expect(r.summary).toMatchObject({ headline: "Blog is mostly fine", actions: [] });
-    expect(r.actionsHidden).toBe(2);
-    expect(r.suggestions.map((x) => x.title)).toEqual(["Step 1", "Step 2"]);
-    expect(r.suggestionsHidden).toBe(2);
-    expect(r.designs.map((d) => d.title)).toEqual(["Design 1", "Design 2"]);
-    expect(r.designsHidden).toBe(1);
+    expect(r.summary?.actions.map((x) => x.title)).toEqual(["Fix it", "Test it"]);
+    expect(r.actionsHidden).toBe(0);
+    expect(r.suggestions.map((x) => x.title)).toEqual(["Step 1", "Step 2", "Step 3", "Step 4"]);
+    expect(r.suggestionsHidden).toBe(0);
+    expect(r.designs.map((d) => d.title)).toEqual(["Design 1", "Design 2", "Design 3"]);
+    expect(r.designsHidden).toBe(0);
     const { html } = renderReport(r);
-    expect(html).toContain("Blog is mostly fine");
-    expect(html).not.toContain("Fix it");
-    expect(html).not.toContain("Step 3");
-    expect(html).not.toContain("Design 3");
-    expect(html).toContain("2 next steps, each with a prompt for your coding agent, are in the other half.");
-    expect(html).toContain("2 more suggestions, each with a prompt, are in the other half.");
+    for (const shown of ["Blog is mostly fine", "Fix it", "Step 4", "Design 3"]) expect(html).toContain(shown);
+    expect(html).not.toContain("come with Solo Dev");
+    expect(html).not.toContain(esc("Part of this report comes with"));
   });
 
   it("an account with no app yet gets a report too: add your first app", async () => {
@@ -385,7 +418,10 @@ describe("reports: one account's report", () => {
     expect(asked[0]).toContain("/cart");
     for (const secret of ["owner@example.com", "sk-test-secret", account.id, app.token]) expect(asked[0]).not.toContain(secret);
     expect(r.summary?.headline).toBe("Stale responses on /cart need a fix");
-    expect(renderReport(r).html.indexOf("GenClass summary")).toBeLessThan(renderReport(r).html.indexOf("Your apps"));
+    const { html } = renderReport(r);
+    expect(html.indexOf("Stale responses on /cart need a fix")).toBeGreaterThan(-1);
+    expect(html.indexOf("Stale responses on /cart need a fix")).toBeLessThan(html.indexOf("Your apps"));
+    expect(html).toContain("Summary written by a model");
   });
 
   it("keeps only the summary's own fields, cleaned and cut", () => {
@@ -393,6 +429,100 @@ describe("reports: one account's report", () => {
     expect(summaryFromAnswer(JSON.stringify({ headline: "", summary: "x", actions: [] }))).toBeNull();
     const s = summaryFromAnswer(JSON.stringify({ headline: "A\u0000 b", summary: "c", actions: [{ title: "t", why: "w", prompt: "p" }, {}, {}, {}], extra: 1 }));
     expect(s).toEqual({ headline: "A b", text: "c", actions: [{ title: "t", why: "w", prompt: "p" }] });
+  });
+});
+
+describe("reports: the email's layout, summary first (the owner, 2026-11-15)", () => {
+  /** A headline's place in the HTML, and a section title's (an <h2>). */
+  const at = (html: string, t: string) => html.indexOf(t);
+  const h2 = (html: string, t: string) => html.indexOf(`>${esc(t)}</h2>`);
+
+  it("square corners, no pills, dots or emoji, in every kind of email", async () => {
+    const { env, sql } = world({ OPENAI_API_KEY: "sk-test" });
+    const { cookie, account } = await signedIn(env);
+    const shop = await createApp(env, cookie, "Shop");
+    grantPro(sql, shop.id);
+    await createApp(env, cookie, "Blog");
+    await sendBatch(env, shop.token, [page("/checkout"), ...detection("duplicate", "/checkout"), ...detection("slow", "/search")]);
+    const f = (async (url: string) => (url === MODEL_URL ? Response.json({ choices: [{ message: { content: JSON.stringify({ headline: "Fix the checkout", summary: "One double submit.", actions: [{ title: "Disable the button", why: "Two charges.", prompt: "Disable it." }] }) } }] }) : new Response("", { status: 404 }))) as typeof fetch;
+    for (const kind of ["report", "alert", "test"] as const) {
+      const { html } = renderReport((await buildReport(env, accountRow(sql, account.id), { kind, now: now(), model: kind !== "alert", fetch: f }))!.report);
+      expect(html).not.toMatch(/border-radius/);
+      for (const bad of ["●", "🔒", "→", "999px", "text-transform:uppercase"]) expect(html, `${kind}: ${bad}`).not.toContain(bad);
+      // dark mode for the clients that read it, Outlook's fixed column, the main button a table cell
+      expect(html).toContain("@media (prefers-color-scheme:dark)");
+      expect(html).toContain("[data-ogsc] .gc-i1");
+      expect(html).toContain("<!--[if mso]>");
+    }
+  });
+
+  it("a report opens with its summary and the first thing to do, then the details; no zero counts", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    const app = await createApp(env, cookie, "Shop");
+    grantPro(sql, app.id);
+    await sendBatch(env, app.token, [page("/checkout"), ...detection("duplicate", "/checkout")]);
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    const { html, text } = renderReport(r);
+    const first = "First: Double submits on a payment page (/checkout).";
+    expect(html).toContain("Shop had 1 page load in the last 24 hours.");
+    expect(html).toContain(first);
+    // the lead's button is the first item's prompt, before any section
+    const fix = esc(r.promptLinks[r.items.find((i) => i.rule === "money:duplicate")!.prompt!]!);
+    expect(at(html, fix)).toBeLessThan(h2(html, "Fix these first"));
+    expect(at(html, first)).toBeLessThan(h2(html, "Fix these first"));
+    expect(h2(html, "Fix these first")).toBeLessThan(h2(html, "Your apps"));
+    expect(html).not.toMatch(/\b0 (critical|important|worth a look)\b/);
+    expect(html).toContain("1 critical");
+    // the inbox's preview line is the summary
+    expect(html.indexOf("Shop had 1 page load")).toBeLessThan(html.indexOf("GenClass</a>"));
+    expect(text.indexOf(first)).toBeLessThan(text.indexOf("FIX THESE FIRST"));
+    expect(text).not.toMatch(/\b0 critical\b/);
+  });
+
+  it("before data: says what to do in plain words, one setup button, no counts, no empty table", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    await createApp(env, cookie, "Phone");
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    const { html, text } = renderReport(r);
+    expect(html).toContain("Phone isn&#39;t sending data yet");
+    expect(html).toContain("GenClass hasn&#39;t had a page load from Phone yet.");
+    expect(html).not.toMatch(/\b0 (critical|important|worth a look)\b/);
+    expect(html).not.toContain("1 worth a look");
+    expect(html).not.toContain(">Your apps</h2>");
+    const setup = esc(r.promptLinks[r.items.find((i) => i.rule === "setup:no-data")!.prompt!]!);
+    expect(at(html, setup)).toBeLessThan(h2(html, "Finish setting up"));
+    expect(html).toContain("Copy the setup prompt</a></td>");
+    // the text part prints the prompt in full below, not its long link at the top
+    expect(text.slice(0, text.indexOf("----"))).not.toContain("/account/report/prompt");
+  });
+
+  it("several apps without data: the button names whose setup prompt it is", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    for (const name of ["Shop", "Blog"]) await createApp(env, cookie, name);
+    const { html } = renderReport((await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
+    expect(html).toContain("2 apps aren&#39;t sending data yet");
+    expect(html).toContain("Once they send their first page load");
+    expect(html).toContain("Copy the setup prompt for Shop</a></td>");
+  });
+
+  it("a single alert says it once: its text, pages and prompt, no repeated details", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    const app = await createApp(env, cookie, "Shop");
+    grantPro(sql, app.id);
+    await sendBatch(env, app.token, [page("/"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items")]);
+    const built = (await buildReport(env, accountRow(sql, account.id), { kind: "alert", now: now(), model: false, fetch: noModel }))!.report;
+    const r = { ...built, items: built.items.filter((i) => i.p === 0 && i.section === "problems") };
+    expect(r.items).toHaveLength(1);
+    const { html } = renderReport(r);
+    // once in the body (the hidden preview line before the header repeats the summary for the inbox)
+    expect(html.slice(html.indexOf("GenClass</a>")).split("An endpoint kept failing")).toHaveLength(2);
+    expect(html).toContain("/api/items");
+    expect(html).toContain("Copy the fix prompt");
+    expect(html).toContain("Open the dashboard");
   });
 });
 

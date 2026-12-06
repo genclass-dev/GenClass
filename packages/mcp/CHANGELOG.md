@@ -77,6 +77,50 @@ fixed and proved a stale-search race with these tools, and lost time on each of 
   `genclass_explain`, since that release's `genclass_status` shows routes only. The manifests test checks this advice
   against 0.2.2's own answers, recorded from its code with two apps (`test/fixtures/record-released.mjs`).
 
+## 0.2.4 (2026-12-05)
+
+- **Runs and prints `@genclass/runtime` 0.3.0**, the stable release (was 0.3.0-beta.11): the agent's install lines no
+  longer name `@beta`, and 0.3.0 has the `requests.protect` path fix (runtime CHANGELOG).
+- **`genclass_scan` names a free genclass.dev account for the full report**, not GenClass Pro: genclass.dev's plans
+  moved up one tier on 2026-12-04 and a signed-in free account sees every finding with its fix.
+
+## 0.2.3 (2026-12-03)
+
+- **`genclass_sessions` and `genclass_heatmap` say what a visit's problems were.** The list names each visit's
+  problems instead of counting them (which JavaScript error with its place, which GenClass finding, which element was
+  rage-clicked), a visit's story says the same at the moment it happened, and the heatmap gains "Problems visitors ran
+  into": each one with its page, in how many visits, how often, and the id of the newest visit to read. Errors and
+  findings are named for visits recorded with `@genclass/runtime` 0.3.0-beta.11 or later; older visits say only that
+  one happened.
+
+- **`genclass_sessions` and `genclass_heatmap`: your agent reads what real visitors did.** Both read the dashboard
+  named by `GENCLASS_DASHBOARD` (the same private link `genclass_analytics` `production` uses), so they need an app
+  with Recordings on. `genclass_sessions` lists the recorded visits, says who is on the site now (`live: true`, where
+  the plan has Live Watch) and tells one visit as a story (`id`: a visit's id, the start of one, or `latest`): the
+  pages in order, each click with its element and whether anything changed, what did not answer, the errors, and the
+  selector of every element the visitor clicked so the agent can find it in the code. `genclass_heatmap` adds every
+  visit up (`days` 1, 7 or 30; `route`; `device`): FCP and LCP for each page in milliseconds at the 75th percentile
+  with the share of good, slow and poor loads (a rating only from 5 loads), the largest element and where the time
+  went, the elements visitors click most with the clicks that changed nothing and the rage clicks, how far down they
+  scroll, and the findings with what to do about each. Where the app's plan leaves something out (Live Watch, the
+  how-to-fix lines), the tool says so in one line with the plans page instead of reading as no data. Everything a
+  visitor's page held (paths, labels, selectors) arrives cleaned, in quotes and marked as data; a story's lines sit
+  behind a `|`. Eleven tools.
+
+- **`init` connects your app's development build too.** After `.mcp.json` and the skill, it runs the runtime CLI it
+  pins, `npx -y @genclass/runtime@<that version> init --agent-link`, and says so first. That command shows the dev-only
+  lines it adds right after GenClass's import in your entry file and asks before it writes; `init --yes` passes
+  `--yes`, `--no-link` leaves the app alone, and `npx @genclass/runtime remove` takes the lines out. Before, `init`
+  printed lines to add by hand, so `genclass_status` said "No page has connected yet" until someone did. The lines are
+  still printed when that command does not finish (a project it cannot edit, a declined change, an older runtime
+  release without `--agent-link`). Then `init` says what is left: reload your agent's MCP servers, or start a new
+  agent session.
+
+- **`genclass_scan` on the hosted check's free view no longer lists blank findings.** Findings genclass.dev keeps
+  locked without Pro (their what, where and fix) were printed as `- [moderate]  (phone): "" at ""`; they are now
+  counted in one line, and the agent fixes the ones shown.
+- **`init --help` prints the help.** It used to run init and write `.mcp.json` and the skill.
+
 - **`genclass_analytics {source: "production"}` says what the app's plan leaves out.** Since 2026-11-11 a dashboard
   on the Free plan shows 7 days and no visitor analytics (they come with Team). The tool now prints one line for
   each (`Showing 7d, not 30d: ...`, `Upgrade needed for visitor analytics ...`) with the plans page, so the agent

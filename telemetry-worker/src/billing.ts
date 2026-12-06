@@ -1,13 +1,26 @@
 // Routes for the paid plans. Checked before the account routes (src/auth.ts); null for any other path.
 //
-//   POST /api/billing/checkout {plan: "<id>", seats?}   browser session + Origin; {url} of Stripe Checkout (with
+//   POST /api/billing/checkout {plan: "<id>", seats?, next?, offer?}  browser session + Origin; {url} of Stripe Checkout (with
 //                                                       switch: true when it replaces the plan already paid); `seats`
-//                                                       (1 to 200, default 1) for a plan sold per seat (Team)
+//                                                       (1 to 200, default 1) for a plan sold per seat (Team); `next`
+//                                                       (/scan?url=..., scanNext): Stripe and the plan page return there
+//   GET  /api/billing/pro                              browser session or the genclass command's token; {pro, via,
+//                                                       trial_days}: what the page check asks before showing a report
 //   POST /api/billing/trial                            410: the trial of 2026-10 is gone; Pro's trial starts at Checkout
 //   POST /api/billing/portal                           browser session + Origin; {url} of the Billing Portal
 //   POST /api/billing/webhook                          Stripe only: signature, no session (src/stripe.ts)
+//   GET  /api/billing/cancel[?project=<id>]            browser session; what cancelling means for the plan (the
+//                                                       account's, or one app's own): {plan, trial, ends, offer}
+//   POST /api/billing/cancel/offer {project_id?}       browser session + Origin; takes the offer to stay (15% off for
+//                                                       6 months, once per customer; src/stripe.ts retentionOffer)
+//   POST /api/billing/cancel {project_id?}             browser session + Origin; the plan ends that day, trial or
+//                                                       paid; refunded within 3 days of a renewal
+//   POST /api/billing/resume {project_id?}             browser session + Origin; a plan set to end goes on
 //   GET  /api/billing                                  browser session; the plan and the subscription
-//   GET  /account/billing                              the plan page (src/billing-pages.ts)
+//   GET  /account/billing                              the plan page (src/billing-pages.ts); ?next=/scan?url=... goes
+//                                                       back to that report after the checkout (straight away with Pro);
+//                                                       ?plan=<plan>&offer=<code>: an offer link (src/plans.ts offerFor),
+//                                                       its trial days instead of the plan's, kept through the sign-in
 //   GET  /account/trial                                to the account page (genclass.dev's pricing page linked
 //                                                       here until 2026-10-19), through sign-up when signed out
 //   GET|PUT|PATCH|DELETE /api/account/projects/<id>/integrations[/<kind>]   forwarding destinations (plans with
@@ -24,9 +37,10 @@
 // server (checkout, portal, Send test, new export keys) take AUTH_LIMIT's budget per account, and the export
 // EXPORT_LIMIT's.
 
-import { accountContext, accountProjects, authenticate, csrfFail, fail, originOk, ownedProject, page, readJson, redirect, webSession, type Auth, type C } from "./auth.js";
-import { billingPage, projectPlanPage } from "./billing-pages.js";
-import { liveFixUsage } from "./usage.js";
+import { accountContext, accountProjects, authenticate, csrfFail, fail, originOk, ownedProject, page, readJson, redirect, safeNext, webSession, type Auth, type C } from "./auth.js";
+import { billingPage, projectPlanPage, type BillingUsage } from "./billing-pages.js";
+import { suggestionLimits, usedToday } from "./suggest.js";
+import { liveFixUsage, monthOf } from "./usage.js";
 import type { Env, HandleOptions, RateLimiterLike } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like, type Project } from "./dashboard.js";
 import { decodeCursor, exportResponse, PAGE_MAX, parseTime } from "./export.js";
@@ -38,9 +52,14 @@ import {
   accountBilling,
   accountPlan,
   canBuy,
-  cleanSeats,
+  countryOf,
   entitled,
+  hasYearly,
+  intervalOf,
+  isLifetime,
   MAX_SEATS,
+  minSeats,
+  seatsToBuy,
   FREE,
   PAID_PLANS,
   PLANS,
@@ -51,10 +70,17 @@ import {
   projectAccess,
   accountProjectsAccess,
   stripeMode,
+  type Access,
   type Entitlement,
+  offerFor,
+  type Offer,
   type Plan,
+  hasCli,
 } from "./plans.js";
 import {
+  applyRetention,
+  cancelNow,
+  cancelRefundDue,
   checkCustomer,
   checkoutSession,
   ensureCustomer,
@@ -68,12 +94,17 @@ import {
   notifyOwner,
   openTrialElsewhere,
   portalSession,
+  refreshSubscription,
+  money,
+  refundOnCancel,
+  resumeSubscription,
+  retentionOffer,
   sharedCustomer,
   StripeError,
   stripeWebhook,
   subscriptionState,
 } from "./stripe.js";
-import { membershipsOf, teamOf } from "./team.js";
+import { activeOwners, membershipsOf, teamOf } from "./team.js";
 import { b64url } from "./webauthn.js";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -83,10 +114,53 @@ const MAX_EXPORT_KEYS = 10;
 const DAY = 86_400_000;
 
 const method = (): Response => fail(405, "method not allowed");
+
+/** A `next` that Pro's checkout may come back to: the page check only (/scan, /scan?url=...), as safeNext allows it. */
+export function scanNext(v: string | null | undefined): string | null {
+  const n = safeNext(v);
+  return n && /^\/scan(\?|$)/.test(n) ? n : null;
+}
+
+/**
+ * How the account has Pro: "plan" (its own plan, its trial, GenClass's grant), "team" (an active place in a team that
+ * has one), "open" (nothing is sold to it here: no paid plan, no Stripe key, a test key and an account not on its
+ * list, PLAN_GATES open), or null (Free). The same answer as the genclass command's (cli.ts cliVia), for both kinds
+ * of sign-in.
+ */
+export async function proVia(c: C, account: Auth["account"]): Promise<"plan" | "team" | "open" | null> {
+  if (!PAID_PLANS.length || !canBuy(c.env, account)) return "open";
+  const own = await accountAccess(c.db, account.id, c.env, c.now);
+  if (own.source === "open") return "open";
+  // its own plan, or Free when Free's file gives what Pro gave (entitlement `cli`: every plan since plans.json version 10)
+  if (own.source !== null || hasCli(own)) return "plan";
+  for (const owner of await activeOwners(c.db, c.env, account.id, c.now)) if ((await accountAccess(c.db, owner, c.env, c.now)).source !== null) return "team";
+  return null;
+}
+
+/**
+ * GET /api/billing/pro: whether the signed-in account has Pro (proVia), for a browser session or the genclass
+ * command's token, and the days free its first Pro would start with (null with Pro or with none left). The page check
+ * (genclass-scan, over its ACCOUNTS service binding) asks it for each report it shows, to decide what is locked.
+ */
+async function proAnswer(c: C): Promise<Response> {
+  const a = await authenticate(c);
+  if (!a) return fail(401, "not signed in");
+  const via = await proVia(c, a.account);
+  const plan = PAID_PLANS[0];
+  return json(200, { ok: true, pro: via !== null, via, trial_days: via === null && plan ? (await trialFor(c.db, a.account.id, plan)) || null : null });
+}
+/** The 402 for an app past the apps its account's plan covers (accessIn's lock): its plan page, never a feature list. */
+const lockedApp = (c: C, id: string): Response => {
+  const url = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(id)}`;
+  return json(402, { ok: false, error: `this app is past the apps your plan covers; see ${url}`, locked: true, needs_plan: true, upgrade_url: url });
+};
 /** The 403 for something the account's plan leaves out, naming the plans that include it. */
 const upgrade = (c: C, what: Entitlement): Response => {
-  const plans = PLANS.filter((p) => entitled(p, what)).map((p) => p.name);
-  const has = plans.length ? `is part of the ${plans.join(" and ")} plan${plans.length > 1 ? "s" : ""}` : "is not part of any plan";
+  // the plans to move to: never Free, which since plans.json version 10 has nearly every entitlement
+  const plans = PLANS.filter((p) => p.id !== FREE.id && entitled(p, what)).map((p) => p.name);
+  // "Pro and Enterprise", "Pro, Business and Enterprise"
+  const names = plans.length > 1 ? `${plans.slice(0, -1).join(", ")} and ${plans[plans.length - 1]}` : plans[0];
+  const has = plans.length ? `is part of the ${names} plan${plans.length > 1 ? "s" : ""}` : "is not part of any plan";
   return json(403, { ok: false, error: `${what} ${has}; see ${c.cfg.origin}/account/billing`, upgrade_url: `${c.cfg.origin}/account/billing` });
 };
 
@@ -148,6 +222,14 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       return m === "POST" ? checkout(c, f) : method();
     case "/api/billing/portal":
       return m === "POST" ? portal(c, f) : method();
+    case "/api/billing/cancel":
+      return get ? cancelInfo(c, f, url.searchParams.get("project")) : m === "POST" ? cancelPlan(c, f) : method();
+    case "/api/billing/cancel/offer":
+      return m === "POST" ? cancelOffer(c, f) : method();
+    case "/api/billing/resume":
+      return m === "POST" ? resumePlan(c, f) : method();
+    case "/api/billing/pro":
+      return get ? proAnswer(c) : method();
     case "/api/billing/trial":
       return m === "POST" ? fail(410, `a trial starts at Checkout, on an app's plan page: ${c.cfg.origin}/account/billing`) : method();
     case "/account/trial":
@@ -207,6 +289,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
             trialDays,
             live: canBuy(env, a.account),
             testMode: stripeMode(env) === "test",
+            country: countryOf(c.req),
             done: url.searchParams.get("done") === "1",
             go: start,
             fromCli,
@@ -220,9 +303,20 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       // ?start=1 with a plan: the person chose it a moment ago (in the genclass command's plan step), so the page
       // opens that plan's checkout itself instead of waiting for one more click
       const go = !!picked && url.searchParams.get("start") === "1";
+      // ?next=/scan?url=...: started from a page check's "Start 7 days free"; Stripe and this page send the person back
+      const next = scanNext(url.searchParams.get("next"));
+      // ?offer=<code> with the plan it is for: an offer link's days free (src/plans.ts offerFor); an unknown code is dropped
+      const offerCode = url.searchParams.get("offer");
+      const offer = await offerFor(offerCode, picked, c.now);
       const a = await webSession(c);
-      // the plan picked on the pricing page survives the sign-in
-      if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${go ? "&start=1" : ""}` : ""}`)}`);
+      // the plan picked on the pricing page (and where to go after) survives the sign-in
+      // ... with the seats and the billing picked there (a per_seat plan, a plan with a yearly price)
+      const seatsAsked = picked?.per_seat === true ? seatsToBuy(picked, Number(url.searchParams.get("seats"))) : null;
+      const yearlyAsked = !!picked && intervalOf(picked, url.searchParams.get("interval")) === "yearly";
+      const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${yearlyAsked ? "&interval=yearly" : ""}${offer ? `&offer=${encodeURIComponent(offerCode!)}` : ""}`;
+      if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${asked}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
+      // already on Pro (its own, a grant, a team's seat): no second checkout, straight back to the report
+      if (next && (await proVia(c, a.account)) !== null) return redirect(next);
       // a plan sold per project, picked on the pricing page or started from an older genclass command: the plan page
       // of the account's first app still on Free, where it is bought for that app
       if (picked?.per_project === true) {
@@ -238,7 +332,16 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       const team = await teamOf(c.db, env, a.account.id, c.now);
       const memberships = await membershipsOf(c.db, env, a.account.id, c.now);
       const names = new Map((await accountProjects(c, a.account.id)).filter((x) => x.account_id === a.account.id).map((x) => [x.token, x.name]));
-      const projects = (await accountProjectsAccess(c.db, a.account.id, env, c.now)).filter((x) => names.has(x.row.token)).map((x) => ({ id: x.row.id!, name: names.get(x.row.token)!, access: x.access }));
+      const owned = (await accountProjectsAccess(c.db, a.account.id, env, c.now)).filter((x) => names.has(x.row.token));
+      const projects = owned.map((x) => ({ id: x.row.id!, name: names.get(x.row.token)!, access: x.access }));
+      // what the account has used of its plan, for the strip at the top: the counters the dashboard and the model keep
+      const usage = await billingUsage(c, a.account.id, access, owned.map((x) => ({ token: x.row.token, name: names.get(x.row.token)!, plan: x.access.plan })));
+      const trialDays: Record<string, number> = {};
+      for (const p of PAID_PLANS) trialDays[p.id] = await trialFor(c.db, a.account.id, p, 0, offer).catch(() => 0);
+      // an AppSumo lifetime grant shows its code (src/appsumo.ts, migration 0025)
+      const appsumo = access.lifetime
+        ? ((await c.db.prepare("SELECT code FROM appsumo_codes WHERE account_id = ? AND refunded IS NULL ORDER BY redeemed").bind(a.account.id).all<{ code: string }>().catch(() => ({ results: [] as { code: string }[] }))).results ?? []).map((r) => r.code)
+        : undefined;
       return page(200, (n) =>
         billingPage(n, {
           projects,
@@ -250,11 +353,20 @@ export async function routeBilling(request: Request, url: URL, path: string, env
           access,
           live: canBuy(env, a.account),
           testMode: stripeMode(env) === "test",
+            country: countryOf(c.req),
           done: url.searchParams.get("done") === "1",
           picked: picked?.id ?? null,
           go,
+          ...(offer ? { offer: offerCode! } : {}),
+          // the pricing page's seat picker and Monthly/Yearly toggle (Business, version 8): kept only when they fit the plan
+          ...(picked && picked.per_seat === true ? { seats: seatsToBuy(picked, Number(url.searchParams.get("seats"))) } : {}),
+          ...(picked ? { interval: intervalOf(picked, url.searchParams.get("interval")) } : {}),
+          next,
           switchTo: pickedPlan(url.searchParams.get("to"))?.id ?? null,
           managedPlans: PAID_PLANS.filter((p) => managedPayments(env, p)).map((p) => p.name),
+          usage,
+          trialDays,
+          appsumo,
           now: c.now,
         }),
       );
@@ -284,7 +396,8 @@ async function continueWith(c: C, id: string): Promise<Response> {
   const p = await ownedProject(c, a.account.id, id);
   if (!p || !p.id) return fail(404, "not found");
   const access = await projectAccess(c.db, p, c.env, c.now);
-  if (!access.source || access.locked) return fail(409, `${p.name} needs a plan first`);
+  // an app its account's plan covers: a paid plan, or Free since it holds what Pro did (entitlement `cli`, version 10)
+  if (access.locked || (!access.source && !hasCli(access))) return fail(409, `${p.name} needs a plan first`);
   await c.db.prepare("UPDATE projects SET plan_chosen = ? WHERE id = ? AND account_id = ? AND plan_chosen IS NULL").bind(c.now.toISOString(), p.id, a.account.id).run();
   return json(200, { ok: true, plan: access.plan.id });
 }
@@ -319,7 +432,7 @@ async function chooseFree(c: C, f: Fetch, id: string): Promise<Response> {
   const p = await ownedProject(c, a.account.id, id);
   if (!p || !p.id) return fail(404, "not found");
   const access = await projectAccess(c.db, p, c.env, c.now);
-  if (access.locked) return fail(409, access.locked === "pro_apps" ? "your plan covers no more apps: more apps come with Enterprise" : `Free covers ${FREE.limits.apps === 1 ? "one app" : `${FREE.limits.apps ?? 1} apps`}, and this one is past it: it needs a paid plan`);
+  if (access.locked) return fail(409, access.locked === "pro_apps" ? `your plan covers no more apps: more apps come with ${planById("business").name} or ${planById("enterprise").name}` : `Free covers ${FREE.limits.apps === 1 ? "one app" : `${FREE.limits.apps ?? 1} apps`}, and this one is past it: it needs a paid plan`);
   const at = c.now.toISOString();
   await c.db.batch([
     c.db.prepare("INSERT INTO plan_feedback (account_id, project_id, reason, note, created) VALUES (?, ?, ?, ?, ?)").bind(a.account.id, p.id, reason[0], note || null, at),
@@ -365,6 +478,10 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
   const body = await readJson(c, 1024);
   if (body instanceof Response) return body;
   if (!canBuy(c.env, a.account)) return fail(503, "paid plans are not on sale yet");
+  // an AppSumo lifetime grant is never moved into a trial or a subscription (src/plans.ts isLifetime)
+  if (isLifetime(await c.db.prepare("SELECT comp_until FROM accounts WHERE id = ?").bind(a.account.id).first<{ comp_until: string | null }>())) {
+    return fail(409, `your plan is for life, from AppSumo, and this account is never billed; for more apps or a team, write to ${PLANS_FILE.contact}`);
+  }
   const plan = PAID_PLANS.find((p) => p.id === body.plan);
   if (!plan) {
     if (!PAID_PLANS.length) return fail(400, `no plan is sold on genclass.dev: Free costs nothing, and Enterprise is agreed by email with ${PLANS_FILE.contact}`);
@@ -375,15 +492,24 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
     if (typeof body.project_id !== "string" || !body.project_id) return fail(400, `the ${plan.name} plan is bought for one project: send project_id`);
     return checkoutProject(c, f, a, plan, body.project_id);
   }
-  // a plan sold per seat (Pro since version 5): how many developers (the owner included); one when the page sends none
-  let seats = 1;
+  // a plan sold per seat (Business since version 8): how many people (the owner included); the plan's minimum when the
+  // page sends none
+  let seats = minSeats(plan);
   if (plan.per_seat === true && body.seats !== undefined) {
-    const n = cleanSeats(body.seats);
-    if (n === null) return fail(400, `seats is a whole number from 1 to ${MAX_SEATS}; for a larger team email ${PLANS_FILE.contact}`);
+    const n = seatsToBuy(plan, body.seats);
+    if (n === null) return fail(400, `seats is a whole number from ${minSeats(plan)} to ${MAX_SEATS}; for a larger team email ${PLANS_FILE.contact}`);
     seats = n;
   }
-  // started from an app's plan page: Stripe returns there
+  // monthly, or yearly for a plan with a yearly price (Business since version 8)
+  if (body.interval !== undefined && body.interval !== "monthly" && intervalOf(plan, body.interval) !== "yearly") {
+    return fail(400, `the ${plan.name} plan is billed monthly${hasYearly(plan) ? " or yearly" : ""}`);
+  }
+  const interval = intervalOf(plan, body.interval);
+  // from an offer link (src/plans.ts offerFor): its days free instead of the plan's; anything else is no offer
+  const offer = await offerFor(body.offer, plan, c.now);
+  // started from an app's plan page: Stripe returns there; from a page check (next): Stripe and the plan page return to it
   const backTo = typeof body.project_id === "string" && (await ownedProject(c, a.account.id, body.project_id))?.id ? body.project_id : undefined;
+  const next = backTo ? null : scanNext(typeof body.next === "string" ? body.next : null);
   if (await overBudget(c.env.AUTH_LIMIT, "checkout", a.account.id)) return tooMany();
   // as stored: ensureCustomer decides what to do with a customer from the other Stripe mode
   const account = { id: a.account.id, email: a.account.email, ...(await accountBilling(c.db, a.account.id)) };
@@ -411,7 +537,7 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
           return fail(409, `the last payment for your ${planById(st.priced).name} plan did not go through; update your card in Manage billing to pay it, or email ${PLANS_FILE.contact}`);
         }
         if (st.priced === plan.id) {
-          return fail(409, `you are already on the ${plan.name} plan${st.cancelAtPeriodEnd ? "; to keep it after this period, resume it in Manage billing" : ""}`);
+          return fail(409, `you are already on the ${plan.name} plan${st.cancelAtPeriodEnd ? "; to keep it after this period, resume it on this page" : ""}`);
         }
         // a switch is paid on Checkout, never in the portal: a subscription sold through Managed Payments cannot take
         // another plan's price, and must not move onto another subscription outside it (src/stripe.ts header)
@@ -421,13 +547,13 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
         if (await foreignInvoice(c.env, f, customer.id, subs)) return refuseShared(c, f, account.id, customer.id, SHARED_INVOICE);
         // once the new subscription's first payment clears, the webhook refunds `held`'s unused time to its card and
         // cancels it; until then it stays
-        const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats });
+        const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats, interval, country: countryOf(c.req) });
         return json(200, { url, switch: true });
       }
     }
-    // the first subscription starts with the plan's trial (trialFor), once per account
-    const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0) : 0;
-    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, trialDays, backTo });
+    // the first subscription starts with the plan's trial (trialFor), or an offer link's, once per account
+    const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0, offer) : 0;
+    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, interval, trialDays, backTo, country: countryOf(c.req), ...(next ? { next } : {}) });
     return json(200, { url, trial_days: trialDays || null });
   } catch (e) {
     return stripeFail(e);
@@ -475,13 +601,210 @@ async function portal(c: C, f: Fetch): Promise<Response> {
   }
 }
 
+// --------------------------------------------------------------------------------------------- cancel, offer, resume
+
+// a Stripe subscription, read field by field
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Sub = Record<string, any>;
+
+interface CancelTarget {
+  auth: Auth;
+  sub: Sub;
+  /** Every subscription of the account's customer, any status. */
+  subs: Sub[];
+  /** The plan's name as the pages say it ("Pro"; a plan GenClass no longer sells: "paid"). */
+  name: string;
+  /** The app whose own subscription this is, or null for the account's. */
+  project: { id: string; name: string } | null;
+}
+
 /**
- * The days free a purchase of `plan` starts with: the plan's trial_days (Pro: 3) for an account that has never had a
- * subscription, none of its apps and not the account (D1), and none on its Stripe customer (`stripeSubs`, any
- * status, when the caller has asked Stripe); else 0. One trial per account: a cancelled trial does not start another.
+ * The subscription a cancel, its offer or a resume is about: the account's, or with `projectId` that app's own (a
+ * plan bought per app under billing/plans.json version 4). Only the account that pays reaches it, and only a
+ * subscription Stripe lists now on the account's own GenClass customer, provably GenClass's, naming this account (and
+ * this app, or no app). Anything else is a 4xx and nothing is changed.
  */
-export async function trialFor(db: D1Like, accountId: string, plan: Plan, stripeSubs = 0): Promise<number> {
-  const days = Number.isInteger(plan.trial_days) && plan.trial_days! > 0 ? plan.trial_days! : 0;
+async function cancelTarget(c: C, f: Fetch, a: Auth, projectId: string | null): Promise<CancelTarget | Response> {
+  if (!canBuy(c.env, a.account)) return fail(503, "paid plans are not on sale yet");
+  const b = await accountBilling(c.db, a.account.id, c.env);
+  let project: CancelTarget["project"] = null;
+  let subId = b.subscription_id;
+  if (projectId !== null) {
+    const p = await ownedProject(c, a.account.id, projectId);
+    if (!p || !p.id) return fail(404, "not found");
+    const row = await c.db.prepare("SELECT subscription_id FROM projects WHERE id = ? AND account_id = ?").bind(p.id, a.account.id).first<{ subscription_id: string | null }>();
+    project = { id: p.id, name: p.name };
+    subId = row?.subscription_id ?? null;
+  }
+  if (!b.stripe_customer_id || !subId) return fail(409, project ? `${project.name} has no paid plan of its own` : "this account has no paid plan");
+  if (await overBudget(c.env.AUTH_LIMIT, "cancel", a.account.id)) return tooMany();
+  const own = await checkCustomer(c.env, f, a.account.id, b.stripe_customer_id);
+  if (own.state === "missing") return fail(409, `Stripe has no billing records for this account; email ${PLANS_FILE.contact}`);
+  if (own.state === "not_genclass") return refuseShared(c, f, a.account.id, b.stripe_customer_id, NOT_GENCLASS);
+  const sub = (own.subs as Sub[]).find((s) => s?.id === subId);
+  const named = sub?.metadata?.genclass_account;
+  if (!sub || !isGenClassSubscription(sub) || (named !== undefined && named !== null && named !== a.account.id) || projectOf(sub) !== (project?.id ?? null)) {
+    return fail(409, `this plan cannot be changed here; email ${PLANS_FILE.contact} and we will do it for you`);
+  }
+  const priced = subscriptionState(sub).priced;
+  return { auth: a, sub, subs: own.subs as Sub[], name: priced ? planById(priced).name : "paid", project };
+}
+
+/** The `project_id` of a cancel, offer or resume request's body: an app's id, or null for the account's plan. */
+const projectIn = (body: Record<string, unknown>): string | null => (typeof body.project_id === "string" && body.project_id ? body.project_id : null);
+
+/** A subscription with a discount on it (a promotion code's free months, the offer to stay): it ends with the plan. */
+const discounted = (sub: Sub): boolean => (Array.isArray(sub?.discounts) && sub.discounts.length > 0) || !!sub?.discount;
+
+/** Who and what, for the owner's notice: the account's email or login, and the app when the plan is one app's. */
+const cancelWho = (t: CancelTarget): string =>
+  `${t.auth.account.email ?? t.auth.account.github_login ?? t.auth.account.id}${t.project ? `, app "${t.project.name}"` : ""}`;
+
+/**
+ * GET /api/billing/cancel: what the cancel popups say before anything changes. The plan ends the day it is cancelled.
+ * `trial`: it is in its free trial, so nothing was charged; else `ends` is the day the paid month would have run to
+ * (the days up to it are lost). `refund`: the last payment, as text, when the cancel is within 3 days of a renewal and
+ * gives it back (src/stripe.ts refundableOnCancel), else null. `discount`: the subscription has a discount (a promotion code's free
+ * months, the offer to stay), which ends with it. `offer`: the discount for staying, when this subscription can have
+ * it (a failure to read the coupon only hides the offer: cancelling never waits on it).
+ */
+async function cancelInfo(c: C, f: Fetch, projectId: string | null): Promise<Response> {
+  const a = await browserRead(c);
+  if (a instanceof Response) return a;
+  try {
+    const t = await cancelTarget(c, f, a, projectId || null);
+    if (t instanceof Response) return t;
+    const st = subscriptionState(t.sub);
+    if (!HOLDING_STATUSES.has(st.status)) return fail(409, `your ${t.name} plan has already ended`);
+    if (st.cancelAtPeriodEnd) return fail(409, `your ${t.name} plan is already cancelled and will not renew`);
+    const offer = await retentionOffer(c.env, f, t.sub, t.subs).catch(() => null);
+    const due = await cancelRefundDue({ env: c.env, db: c.db, fetch: f, now: c.now }, t.sub).catch(() => null);
+    return json(200, { ok: true, plan: t.name, trial: st.status === "trialing", ends: st.periodEnd, refund: due ? money(due.amount, due.currency) : null, discount: discounted(t.sub), offer: offer ? { percent_off: offer.percent, months: offer.months } : null });
+  } catch (e) {
+    return stripeFail(e);
+  }
+}
+
+/**
+ * POST /api/billing/cancel/offer: the person stays, with the offer's coupon on the subscription from its next invoice.
+ * 409 when this subscription cannot have it (retentionOffer). The owner is told.
+ */
+async function cancelOffer(c: C, f: Fetch): Promise<Response> {
+  const a = await browserWrite(c, "a plan is changed");
+  if (a instanceof Response) return a;
+  const body = await readJson(c, 1024);
+  if (body instanceof Response) return body;
+  try {
+    const t = await cancelTarget(c, f, a, projectIn(body));
+    if (t instanceof Response) return t;
+    const offer = await retentionOffer(c.env, f, t.sub, t.subs);
+    if (!offer) return fail(409, "this offer is not available for your plan");
+    await applyRetention(c.env, f, t.sub.id as string, c.now);
+    await notifyOwner(
+      { env: c.env, fetch: f, now: c.now },
+      { event: "retention_offer_taken", text: `${modeNote(c.env)}Stayed instead of cancelling ${t.name}, with ${offer.percent}% off for ${offer.months} months: ${cancelWho(t)}.`, account_id: a.account.id, subscription_id: t.sub.id },
+    ).catch(() => false);
+    return json(200, { ok: true, percent_off: offer.percent, months: offer.months });
+  } catch (e) {
+    return stripeFail(e);
+  }
+}
+
+/**
+ * POST /api/billing/cancel: the last popup's button. The plan ends now, the day it is cancelled (the owner,
+ * 2026-11-18), a trial and a paid plan alike: nothing more is charged, and a discount or free months on it end too. A
+ * cancel within 3 days of a renewal first gives that payment back to the card (refundOnCancel); a refund that fails
+ * never stops the cancel, and the owner's notice says to make it by hand. The database is written from the subscription as Stripe has it after (the webhook's own
+ * write; if that read fails, Stripe's event does it a moment later). The owner is told.
+ */
+async function cancelPlan(c: C, f: Fetch): Promise<Response> {
+  const a = await browserWrite(c, "a plan is cancelled");
+  if (a instanceof Response) return a;
+  const body = await readJson(c, 1024);
+  if (body instanceof Response) return body;
+  try {
+    const t = await cancelTarget(c, f, a, projectIn(body));
+    if (t instanceof Response) return t;
+    const st = subscriptionState(t.sub);
+    if (!HOLDING_STATUSES.has(st.status)) return fail(409, `your ${t.name} plan has already ended`);
+    const trial = st.status === "trialing";
+    const x = { env: c.env, db: c.db, fetch: f, now: c.now };
+    // the refund first (a second try finds it made); its failure is the owner's to settle, never a reason to keep billing
+    const back = trial ? null : await refundOnCancel(x, a.account, t.sub).catch((e) => ({ refund: null, amount: 0, currency: null, note: `the refund failed (${e instanceof Error ? e.message : String(e)}); refund by hand if one is due` }));
+    const refunded = back?.refund ? money(back.amount, back.currency ?? "usd") : null;
+    await cancelNow(c.env, f, t.sub.id as string);
+    await refreshSubscription(x, t.sub.id as string).catch(() => null);
+    await notifyOwner(
+      { env: c.env, fetch: f, now: c.now },
+      {
+        event: "plan_cancelled",
+        text: `${modeNote(c.env)}${t.name} cancelled ${trial ? "in its trial (ended at once, nothing charged)" : `(ended at once${st.periodEnd ? `; it was paid up to ${st.periodEnd.slice(0, 10)}` : ""}; ${refunded ? `refunded ${refunded} to the card, ${back!.refund}` : `not refunded: ${back?.note ?? "nothing was due"}`}${discounted(t.sub) ? "; its discount ended too" : ""})`}: ${cancelWho(t)}.`,
+        account_id: a.account.id,
+        subscription_id: t.sub.id,
+      },
+    ).catch(() => false);
+    return json(200, { ok: true, ended: true, ends: null, refunded });
+  } catch (e) {
+    return stripeFail(e);
+  }
+}
+
+/** POST /api/billing/resume: a plan set to end goes on as before (the same price; nothing is charged now). */
+async function resumePlan(c: C, f: Fetch): Promise<Response> {
+  const a = await browserWrite(c, "a plan is resumed");
+  if (a instanceof Response) return a;
+  const body = await readJson(c, 1024);
+  if (body instanceof Response) return body;
+  try {
+    const t = await cancelTarget(c, f, a, projectIn(body));
+    if (t instanceof Response) return t;
+    const st = subscriptionState(t.sub);
+    if (!LIVE_RESUME.has(st.status)) return fail(409, `your ${t.name} plan has ended; start it again on this page`);
+    if (!st.cancelAtPeriodEnd) return json(200, { ok: true });
+    await resumeSubscription(c.env, f, t.sub);
+    await refreshSubscription({ env: c.env, db: c.db, fetch: f, now: c.now }, t.sub.id as string).catch(() => null);
+    return json(200, { ok: true });
+  } catch (e) {
+    return stripeFail(e);
+  }
+}
+/** The statuses a plan set to end can be resumed in. */
+const LIVE_RESUME = new Set(["active", "trialing", "past_due"]);
+
+/**
+ * What an account has used of its plan (the billing page's strip): its own apps against the plan's apps, the live
+ * fixes this month of its busiest app against that app's plan (the limit is per app, src/usage.ts), and today's
+ * suggestions against the plan's per day (src/suggest.ts). Reads only counters that exist; a part that cannot be read
+ * is left out (null), never guessed.
+ */
+export async function billingUsage(c: C, accountId: string, access: Access, apps: { token: string; name: string; plan: Plan }[]): Promise<BillingUsage> {
+  let liveFixes: BillingUsage["liveFixes"] = null;
+  for (const x of apps) {
+    const u = await liveFixUsage(c.db, x.token, x.plan, c.now).catch(() => null);
+    if (!u) continue;
+    const share = (y: { used: number; limit: number | null }) => (y.limit ? y.used / y.limit : 0);
+    if (!liveFixes || share(u) > share(liveFixes) || (share(u) === share(liveFixes) && u.used > liveFixes.used)) liveFixes = { used: u.used, limit: u.limit, resets: u.resets, app: x.name };
+  }
+  // no app yet (a new account): nothing fixed, against the plan's limit per app, so the tile is there from the start
+  if (!apps.length) liveFixes = { used: 0, limit: access.plan.limits.live_fixes_per_month ?? null, resets: monthOf(c.now).resets, app: "" };
+  const lim = suggestionLimits(access.plan);
+  const used = await usedToday(c.db, accountId, c.now).catch(() => null);
+  return {
+    apps: { used: apps.length, limit: access.plan.limits.apps },
+    liveFixes,
+    suggestions: used === null ? null : { used, perDay: lim.per_day },
+  };
+}
+
+/**
+ * The days free a purchase of `plan` starts with: the plan's trial_days (Pro: 7), or `offer`'s days when it is for
+ * this plan (an offer link, src/plans.ts offerFor), for an account that has never had a subscription, none of its apps
+ * and not the account (D1), and none on its Stripe customer (`stripeSubs`, any status, when the caller has asked
+ * Stripe); else 0. One trial per account: a cancelled trial does not start another, with an offer or without.
+ */
+export async function trialFor(db: D1Like, accountId: string, plan: Plan, stripeSubs = 0, offer: Offer | null = null): Promise<number> {
+  const own = offer && offer.plan === plan.id ? offer.trial_days : plan.trial_days;
+  const days = Number.isInteger(own) && own! > 0 ? own! : 0;
   if (!days || stripeSubs > 0) return 0;
   const r = await db
     .prepare("SELECT (SELECT COUNT(*) FROM projects WHERE account_id = ? AND subscription_id IS NOT NULL) + (SELECT COUNT(*) FROM accounts WHERE id = ? AND subscription_id IS NOT NULL) AS n")
@@ -526,7 +849,7 @@ async function checkoutProject(c: C, f: Fetch, a: Auth, plan: Plan, projectId: s
     // account has had one (trialFor), or another project's open Checkout already holds it
     const elsewhere = customer.fresh ? false : await openTrialElsewhere(c.env, f, customer.id, a.account.id, p.id).catch(() => true);
     const trialDays = elsewhere ? 0 : await trialFor(c.db, a.account.id, plan, first ? 0 : 1);
-    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, project: { id: p.id }, trialDays });
+    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, project: { id: p.id }, trialDays, country: countryOf(c.req) });
     return json(200, { url, trial_days: trialDays || null });
   } catch (e) {
     return stripeFail(e);
@@ -554,8 +877,10 @@ export async function integrationsFor(c: C, f: Fetch, accountId: string, project
   const a = { account: { id: accountId } };
   const p = await ownedProject(c, a.account.id, projectId);
   if (!p || !p.id) return fail(404, "not found");
-  // the project's own plan (a grant gives its plan's forwarding too: src/plans.ts projectAccess)
-  const plan = (await projectAccess(c.db, p, c.env, c.now)).plan;
+  // the project's own plan (a grant gives its plan's forwarding too: src/plans.ts projectAccess); a locked app has none
+  const pa = await projectAccess(c.db, p, c.env, c.now);
+  if (pa.locked) return lockedApp(c, p.id);
+  const plan = pa.plan;
 
   if (kindRaw === null) {
     if (write) return method();
@@ -672,7 +997,9 @@ export async function exportFor(c: C, accountId: string, projectId: string): Pro
   const who = { accountId };
   const p = await ownedProject(c, who.accountId, projectId);
   if (!p) return fail(404, "not found");
-  const plan: Plan = (await projectAccess(c.db, p, c.env, c.now)).plan;
+  const pa = await projectAccess(c.db, p, c.env, c.now);
+  if (pa.locked && p.id) return lockedApp(c, p.id);
+  const plan: Plan = pa.plan;
   if (!entitled(plan, "export")) return upgrade(c, "export");
   if (await overBudget(c.env.EXPORT_LIMIT, "export", who.accountId)) return tooMany();
   const q = c.url.searchParams;

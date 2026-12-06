@@ -4,20 +4,18 @@ GenClass Runtime (`@genclass/runtime`), an open-source browser library that repo
 sends anonymous diagnostics about its own decisions to its maintainers, by default on public websites; this page lists
 every event and field it sends, where they are stored and for how long, and every way to turn it off.
 
-> **Version.** Written for `@genclass/runtime` 0.3.0-beta.5 (2026-11-02), the version on GitHub `main`, in
-> `package.json` and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
-> As of 2026-11-02, `npm i @genclass/runtime@beta` installs 0.3.0-beta.5 (the newest line; 0.3.0-beta.1 to beta.5 were
-> released 2026-10-22 to 2026-11-02) and `npm i @genclass/runtime` installs the stable line, 0.2.3 (`latest`,
-> 2026-10-28). Items
+> **Version.** Written for `@genclass/runtime` 0.3.0 (2026-12-05), the version on GitHub `main`, in `package.json`
+> and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
+> `npm i @genclass/runtime` installs 0.3.0 (npm `latest` since 2026-12-05; 0.3.0-beta.0 to beta.11 came before it).
+> Items
 > marked 0.3.0 are not in 0.2.x; interaction analytics are marked 0.3.0-beta.1, visits and navigation paths
 > 0.3.0-beta.2.
 
 Since **`0.1.0-beta.3`**, `GenClass.init()` in a browser sends **anonymous diagnostics** about GenClass's own
-decisions to the GenClass maintainers (Daybot Solutions Inc.). We use them to measure and improve the GenClass
+decisions to the GenClass maintainers (GenClass, Inc.). We use them to measure and improve the GenClass
 model (accuracy, false interventions, latency, which situations it sees in real apps).
 
-**Turn it off:** `GenClass.init({ telemetry: false })` (or `npx @genclass/runtime@beta init --no-telemetry` while
-0.3.0 is in beta; on 0.2.x, the same without `@beta`), `?genclass=no-telemetry` in the URL, or
+**Turn it off:** `GenClass.init({ telemetry: false })` (or `npx @genclass/runtime init --no-telemetry`), `?genclass=no-telemetry` in the URL, or
 `localStorage.setItem("genclass.telemetry", "off")`. Browsers that send Global Privacy Control are never collected.
 Details under [Opting out](#opting-out).
 
@@ -25,7 +23,7 @@ Details under [Opting out](#opting-out).
 
 | how GenClass starts | default |
 |---|---|
-| `GenClass.init()`, `import "@genclass/runtime/auto"` (and `/auto/*`), the CDN script tag, `npx @genclass/runtime@beta init` setups | **on** in a browser on a public host |
+| `GenClass.init()`, `import "@genclass/runtime/auto"` (and `/auto/*`), the CDN script tag, `npx @genclass/runtime init` setups | **on** in a browser on a public host |
 | the same, on a local or private host (`localhost`, `*.localhost`, `*.local`, `*.test`, `*.internal`, `127.0.0.1`, `::1`, `10/8`, `172.16/12`, `192.168/16`, link-local, `file:`) | off unless `telemetry: true` / `{ ... }` (`0.1.0-beta.3` to `0.2.0`: on, with no local-host rule yet; `0.2.1`: on, by mistake; fixed in `0.2.2`, see the CHANGELOG) |
 | `GenClass.init()` outside a browser (Node, SSR, workers) | off unless `telemetry: true` / `{ ... }` |
 | `createRuntime()` (headless, tests, the simulator) | off unless `telemetry: true` / `{ ... }` |
@@ -93,7 +91,8 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   ```
 - **Never, in either setting:** typed values of password, payment (`cc-*`), one-time-code or secret-named inputs
   (the runtime never records them in the first place), cookies, request or response headers, request or response
-  bodies, storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
+  bodies (with situation text on, the text can hold a short redacted summary of a small JSON request body or of a
+  WebSocket or EventSource message, at most 60 characters each; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
   selectors, element text, colours, URLs, sizes and messages (only their counts, above), IP addresses or user agents
   (the collector does not store them).
 
@@ -385,7 +384,11 @@ GenClass.init({ token: "gc_…", analytics: true });
 ```
 
 (also `data-analytics="on"` on the script tag, `<meta name="genclass" content="analytics=on">`,
-`window.GENCLASS_CONFIG.analytics`). They need telemetry on and the app's token, or a custom `telemetry.endpoint`;
+`window.GENCLASS_CONFIG.analytics`). `npx @genclass/runtime init --analytics` (from the release after
+`0.3.0-beta.7`) writes the option for you, and `init --no-analytics` takes it out again. **The `genclass` command's
+setup turns them on** (`npx genclass`, from genclass 0.3.14): it writes `analytics: true` next to the app's token
+unless it is run with `--no-analytics`, says so before writing, and `npx genclass analytics off` turns them off later.
+The runtime's own default is unchanged. They need telemetry on and the app's token, or a custom `telemetry.endpoint`;
 without either, `analytics: true` warns once in the console and records nothing. Every telemetry opt-out below, Global
 Privacy Control and the local-host default turn them off too. When they start, the console says so once:
 
@@ -463,11 +466,68 @@ your consent banner), `runtime.analytics.stop()` turns them off, drops the count
 flag from `localStorage`.
 `runtime.analytics` reports `{ enabled, reason? }` (`option`, `telemetry-off`, `no-token`, `stopped`, `error`).
 
+### Live Watch and recordings (beta)
+
+New in `0.3.0-beta.8`. **Off by default.** An app turns it on for its own dashboard's Live Watch
+and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
+
+```ts
+GenClass.init({ token: "gc_…", watch: true });
+```
+
+(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). **Unlike the
+rest of this page, it sends page text.** It records what the visitor's screen shows, as structure, not video: the
+page's elements, attributes, text and styles, image and stylesheet addresses, the text of each stylesheet the page
+can read (once per recording, so a replay never loads it from the app again) and the page's address without its query,
+then its changes, the pointer, clicks, scrolling, the window size, the device class, page changes, whether the tab is
+visible, and flags for rage clicks, errors and GenClass findings. It goes to `/v1/watch` next to the telemetry
+endpoint, in chunks every 10 s (every second while someone watches the app's Live Watch). With each recording the
+collector keeps the visitor's coarse country and city, as Cloudflare names them for the request (`request.cf.country`,
+`request.cf.city`); never the IP address, region, postal code or coordinates.
+
+New in `0.3.0-beta.11`, for the dashboard's Heatmap: a recording also carries **how fast each page painted**, for
+every page load and, where the browser measures them, every page change inside the app: the first and the largest
+contentful paint in ms (FCP, LCP) as the browser's `PerformanceObserver` reported them, the wait for the page's first
+byte, the kind of page load, the largest paint's element as its tag and a short name from its markup, an image's
+address without its query and its size, and the largest paint's time in three parts. A click also says where in its
+element it landed (two numbers). These are numbers and markup a recording already holds: no new page text, nothing
+about the visitor. An app without `watch` on sends none of it.
+
+Also new in `0.3.0-beta.11`: **a flag says what it was**, so the dashboard can name a recording's problems instead of
+counting them. An error's flag carries the error's name, the first 120 characters of its message and its place as
+`file:line`; a GenClass finding's flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime
+words it (`GET /api/search was answered.`) and whether it was a possible one. **An error's message is text your app
+wrote**: it goes through the recorder's masking (e-mail addresses and runs of 9 or more digits are dots, query values
+are `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
+
+Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
+value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
+same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or
+more digits in any text are dots; `data-genclass-mask` makes an element's text dots, `data-genclass-block` keeps only
+its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample: 0.25 }` records a share of visits.
+
+It needs telemetry on and the app's token (or your own `telemetry.endpoint`); every opt-out below and Global Privacy
+Control turn it off. One `sessionStorage` entry (`genclass.watch.<token>`) keeps the tab's recording id for 30 idle
+minutes. The console says once per page that the page is recorded. Crawlers (a user agent naming a bot, crawler or
+spider, Lighthouse, PageSpeed) and browsers driven by automation (`navigator.webdriver`) are never recorded, unless
+`watch: { automation: true }` (an app's own tests). The app's owner can delete any recording on the dashboard's
+Recordings, at once; deleting the app or its account deletes all of them. Recordings are kept 30 days, shown only on the
+app's own dashboard (and, as text, to its owner's own terminal and coding agent: the `genclass` command and
+`@genclass/mcp` read what the dashboard shows), never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
+of recordings a month per app (Free 5,000; [pricing](https://genclass.dev/pricing)); past it nothing is recorded until
+the month ends. **Consent:** GenClass records
+no visit from the EU, the EEA, the UK, Switzerland or Quebec: its collector refuses them, from where each request comes
+from, and keeps nothing of them. Anywhere else an app asks first, leave `watch` off and call `runtime.watch.start()`
+once the visitor agrees; `runtime.watch.stop()` stops and forgets the tab's recording. With the consent gate
+(`consent: "pending"`, unreleased, the alpha line; [Consent](#consent)) set `watch: true` instead: it records once the
+visitor grants `analytics` and `diagnostics`, keeps its `sessionStorage` entry only with `storage` granted too, and a
+withdrawal stops it and removes the entry. `runtime.watch` reports `{ enabled, reason?, recording }`.
+
 ## App tokens and dashboards
 
 New in `0.3.0` (`0.2.x` ignores a token and sends neither `token` nor `fn`). An app can set a **token**
 (`InitOptions.token`, `data-token`, `<meta name="genclass" content="token=...">` or `window.GENCLASS_CONFIG.token`):
-`gc_` followed by 22 letters or digits, created by `init` (`npx @genclass/runtime@beta init` while 0.3.0 is in beta)
+`gc_` followed by 22 letters or digits, created by `init` (`npx @genclass/runtime init`)
 or at https://genclass.dev/start.
 
 - The token is public (it is in the page). It is sent as the batch envelope's top-level `token` and nowhere else; it
@@ -549,10 +609,10 @@ section 4.5.
   trigger, page route, versions, time; never page text) to the services the owner chose. Not sold, not used for
   advertising.
 - **Retention:** 90 days. An R2 lifecycle rule (`expire-90d`, prefix `events/`) deletes every stored batch 90 days after it
-  was written. For an app on a plan with a year of history (Enterprise, given by GenClass's own grant), a copy of each
-  batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and its
-  dashboard data for 1 year; both are deleted when the grant ends (30 days after the paid period ends, for a paid
-  plan), and at once when the app or its account is deleted. The maintainers may change this later; changes are
+  was written. For an app on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise), a copy of
+  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and
+  its dashboard data for up to 1 year; both are deleted 30 days after a paid period ends (when a grant ends, for
+  Enterprise), and at once when the app or its account is deleted. The maintainers may change this later; changes are
   recorded in the [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md).
 - **Your own endpoint (private mode):** `telemetry: { endpoint: "https://…" }` sends the same batches to a
   collector you run instead, so nothing reaches GenClass: the worker in `telemetry-worker/` deploys to any Cloudflare
@@ -585,7 +645,7 @@ Any one of these turns telemetry off for the page:
 | how | who |
 |---|---|
 | `GenClass.init({ telemetry: false })` (or `window.GENCLASS_CONFIG = { telemetry: false }`, `<meta name="genclass" content="telemetry=off">`, `data-telemetry="off"` on the script tag) | the app developer |
-| `npx @genclass/runtime@beta init --no-telemetry` (0.2.x: `npx @genclass/runtime init --no-telemetry`). It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
+| `npx @genclass/runtime init --no-telemetry`. It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
 | `?genclass=no-telemetry` in the page URL (`?genclass=off` turns GenClass off entirely) | anyone, for one page load |
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |
 | **Global Privacy Control**: `navigator.globalPrivacyControl === true` | the user's browser setting |
@@ -597,7 +657,7 @@ visitor, wherever they are: when the browser sends it, nothing is collected.
 
 ## Consent
 
-Unreleased (the alpha line, after 0.3.0-beta.6). For sites that ask visitors before anything is read from their
+Unreleased (the alpha line, after 0.3.0). For sites that ask visitors before anything is read from their
 device or sent (the EU, the EEA and the UK: ePrivacy Article 5(3), regulation 6 of PECR, EDPB Guidelines 2/2023), set
 `consent: "pending"` where GenClass starts:
 
@@ -617,6 +677,13 @@ Until the visitor answers, GenClass runs on the page **locally only**:
 | `storage` | GenClass reads and writes none of its own `localStorage` / `sessionStorage` entries (learned state, the act/observe bucket, the breaker's trip): they live in memory for the page | learned state from earlier visits is read, and kept from now on (only where the app stores it at all: `learn.persist`, `learn.expectations`); the session's act/observe bucket and breaker trip are read (a stored trip caps the mode from then on), or this page's are stored | stays off; GenClass's own entries are removed, including ones from earlier visits |
 | `model` | no worker, no download (no request to cdn.jsdelivr.net), nothing in Cache Storage; `runtime.status` is `disabled` with reason `consent`; GenClass observes without a diagnosis | the model loads as `model.preload` and `model.loadIf` say, from the grant (`eager` now, `idle` once the page has loaded and the browser is idle, `lazy` at the first salient situation) | stays off; after a grant it is no longer consulted, a download in progress stops (the worker ends; a `runtime.ready` awaited for it resolves, as with no model) and its Cache Storage copy (`genclass-runtime-v1`) is deleted; a model already in memory stays there, unused, until the page closes |
 
+**Live Watch** (`watch`, [Live Watch and recordings](#live-watch-and-recordings-beta)) goes with `analytics`: it
+records only while the visitor has granted both `analytics` and `diagnostics` (it is sent next to diagnostics;
+`runtime.watch.reason` is `consent` until then, and `runtime.watch.start()` waits too), and only where the app turned it
+on. Its `sessionStorage` entry (`genclass.watch.<token>`) is read and written only with `storage` granted as well;
+without it each page load is a recording of its own. Withdrawing `analytics` or `diagnostics` stops the recording now
+and removes that entry (one an earlier page load in the tab left too); denying `storage` removes the entry.
+
 Then pass the visitor's choice from your consent banner (`runtime.consent(...)` on the runtime does the same):
 
 ```ts
@@ -627,7 +694,7 @@ const state = await GenClass.consent(); // { diagnostics: "granted" | "denied" |
 ```
 
 It resolves once applied (the code that applies a choice is a small lazy chunk, so the first load carries only the
-checks: about 0.38 KB gzip, RESULTS.md section 29). An object at start grants or denies those parts and leaves the rest
+checks: about 0.3 KB gzip, RESULTS.md section 30). An object at start grants or denies those parts and leaves the rest
 pending: `consent: { model: true }` for a model served from your own site (`model.baseUrl`, `ortWasmPaths`), with
 diagnostics waiting. `consent: "denied"` denies everything; the meta tag and `data-consent` take `pending` and
 `denied` only, since a grant is the visitor's and comes from your code, and they fail closed: any value but `denied`
@@ -682,7 +749,7 @@ the session event names your hostname. Depending on your users and jurisdiction 
   Articles 13 and 14; CCPA notice at collection);
 - decide whether it needs consent where you require consent for analytics (GDPR / ePrivacy), and if so set
   `consent: "pending"` and pass the visitor's choice to `GenClass.consent(...)` ([Consent](#consent): until then
-  nothing is sent, stored or downloaded). On releases without it (0.3.0-beta.6 and earlier), start GenClass with
+  nothing is sent, stored or downloaded). On releases without it (0.3.0 and earlier), start GenClass with
   `telemetry: false` until consent is given (`GenClass.init()` reads the option once; to switch it on later, create
   the runtime after consent);
 - if you turn on interaction analytics (`analytics: true`): in the EU, the EEA and the UK, Article 5(3) of the

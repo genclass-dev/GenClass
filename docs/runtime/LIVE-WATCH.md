@@ -1,0 +1,421 @@
+# Live Watch and recordings (beta): design
+
+Live Watch shows every screen on an app's site right now, as rounded phone and desktop screens in rows that always
+fit the area; click one to follow that visitor. Recordings replays a visit: every page, click and scroll, with
+typed text hidden. The Heatmap adds every recorded visit up: where visitors click most, how fast each page paints
+(FCP and LCP on every page), what to fix and a prompt for the developer's coding agent. All three come from one
+recorder in `@genclass/runtime`, off by default. A developer reads the same from a terminal (`genclass recordings`,
+`recording`, `live`, `heatmap`) and their coding agent through `@genclass/mcp` (`genclass_sessions`,
+`genclass_heatmap`), so the app is built around what visitors do (sections 10 to 13).
+
+Status: built 2026-11-29 on branch `feat/live-watch` (the owner's request that day: "a tab called God's Eye View ...
+call it Live Watch", a beta, with a Recordings tab where Free keeps 5 recordings and Live Watch is paid with the 7-day
+trial). Not released, not deployed. Widening what telemetry sends needs the owner's OK (AGENTS.md rule 8); section 8
+lists what this sends for that OK. The heatmap, the stories and the terminal and agent reads were built 2026-12-02 on
+branch `feat/heatmap` (the owner's request that day: "a HeatMap page ... where they click the most, and exact LCP and
+FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every page"). Not released, not deployed.
+
+| | Free | Solo Dev | Startup | Enterprise |
+|---|---|---|---|---|
+| Recordings kept a month, per app | 5,000 | 20,000 | no limit | no limit |
+| Live Watch | yes | yes | yes | yes |
+
+(`billing/plans.json` version 10, 2026-12-04, `limits.recordings_per_month` and the `live_watch` entitlement; until
+then Free kept 5 and saw Live Watch's sample screens behind the trial, and Solo Dev kept 5,000 and Startup 20,000. A
+collector you host yourself locks nothing.)
+
+## 1. What is recorded
+
+What the screen shows, as structure, not video:
+
+- a copy of the page: its elements, attributes, text and styles (`<style>` text, rules inserted through the CSSOM by
+  CSS-in-JS, and the text of each linked stylesheet the page can read, with its address for the url()s in it, sent
+  once per recording and named by its key on later pages), image and stylesheet addresses, the window size and the
+  page's address without its query. The player resolves every recorded address against that page address before
+  the node is in its frame, and plays a carried stylesheet from its text, so a replay does not depend on loading the
+  app's CSS again (2026-11-30: Live Watch on a Next.js store showed no CSS until both);
+- then its changes (inserted and removed nodes, attributes, text), the pointer (sampled every 50 ms), clicks,
+  scrolling (every 100 ms per scroller), the window size, typing as dots, checkbox and select state, page changes,
+  whether the tab is visible, and flags: rage clicks (3 clicks within 1 s and 40 px), errors and GenClass findings;
+- from 0.3.0-beta.11, for every page view its paint timings as the browser measured them (section 10), and for every
+  click where in its element it landed (two numbers, 0 to 1000, across and down).
+
+Never recorded: scripts, `<noscript>`, `<template>`, objects and embeds, inline handlers (`on*`), `javascript:`
+addresses, `nonce` and `integrity`, iframe sources (a grey box instead), video and audio sources (the poster only),
+a hidden input's value, anything in a password, card or one-time-code field (`isSensitiveField`: not even its length),
+the query string or fragment, `[data-genclass-ignore]` (the devtools overlay). Typed values are dots of the same
+length (at most 24) unless the field or an ancestor has `data-genclass-unmask`. In every text and `title`, `alt`,
+`aria-label` and `placeholder`, e-mail addresses and runs of 9 or more digits are dots. `data-genclass-mask` turns an
+element's text into dots; `data-genclass-block` keeps only its box; `watch: { maskText: true }` masks every text.
+
+Nothing it records reaches the event log, a situation, a fact, the gate or the model (rules 1 to 3; the test "the
+event log and the situation are identical with Live Watch on and off").
+
+## 2. When it records
+
+`watch: true` in `GenClass.init`, `data-watch="on"` on the script tag, `watch=on` in the meta tag, or
+`window.GENCLASS_CONFIG.watch`. It needs telemetry on and the app's token (or your own endpoint), so every telemetry
+opt-out and Global Privacy Control turn it off. `watch: { sample: 0.25 }` records a share of new visits. Crawlers
+(a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed, a headless browser) and browsers driven by
+automation (`navigator.webdriver`) start nothing, so a page Googlebot renders uses none of the plan's recordings;
+`watch: { automation: true }` records them too, for an app's own end-to-end tests. The owner deletes a recording
+from the player (Delete, twice; `DELETE .../watch/<recording>`, our Origin only); deleting the app or the account
+deletes every recording with it.
+
+The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); the recorder is the lazy chunk
+`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9, 9.1 KB with the paint timings and what a flag was; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
+the collector `GET /v1/watch/ok`, so an app past its plan's recordings sends nothing. A recording is one tab's visit:
+`sessionStorage["genclass.watch.<token>"]` keeps its id and next chunk number for 30 idle minutes, so the pages of a
+multi-page site are one recording, each page load starting with a new copy. One console line per page says the page
+is recorded. GenClass records no visit from the EU, the EEA, the UK, Switzerland or Quebec, whatever the page asks:
+the collector sees where each request comes from (the runtime cannot tell a province), answers the check with
+`rec: false` and stores no chunk (src/watch.ts `consentRegion`; the owner, 2026-11-30). Anywhere else an app asks
+first, leave it off and call `runtime.watch.start()` once the visitor agrees; `runtime.watch.stop()` stops and forgets
+the tab's recording.
+
+With the runtime's consent gate (`consent: "pending"`, the alpha line; CONTRACT section 17, TELEMETRY.md "Consent";
+merged 2026-12-05, which part covers it is the owner's to confirm) Live Watch goes with analytics: the stub refuses to
+start (`runtime.watch.reason` `"consent"`) until the visitor grants `analytics`, and telemetry, which it needs, waits
+for `diagnostics`. The consent chunk (`src/consent.ts`) starts a recording the app turned on at the grant, and on a
+withdrawal of either part calls `stop()`, which forgets the tab's entry. The recorder reads and writes that entry
+through the runtime's own storage, so it waits for `storage` consent too: until then each page load is a recording of
+its own, and a denial removes the entry (one an earlier page load left too).
+
+## 3. The format (`genclass-watch/1`)
+
+A chunk is a JSON array of events, gzip-compressed by the browser (`CompressionStream`). Each event is an array whose
+first item is its type and second its time in ms since the recording started:
+
+| type | rest | what |
+|---|---|---|
+| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, and `again: 1` on a fresh copy of the same page |
+| `M` | `ops` | changes, in order: `["-", id]`, `["+", parent, before, nodes]`, `["a", id, name, value or null]`, `["t", id, text]` |
+| `P` | `x, y` | pointer |
+| `C` | `x, y, id[, fx, fy]` | click (the recorded element under it; `fx`, `fy`: where in that element, 0 to 1000 across and down, when it has a box) |
+| `W` | `id, x, y` | scroll (`id` 0: the window) |
+| `V` | `w, h` | window size |
+| `I` | `id, value` | a field: dots, a boolean (checked), a number (selected index) |
+| `Ri` / `Rd` | `id, index, rule` / `id, index` | CSS-in-JS rule inserted / deleted on a recorded `<style>` |
+| `U` | `route` | page change inside the app |
+| `F` | `kind, what?` | flag: `rage`, `error`, `finding`. From 0.3.0-beta.11 an error carries `{ m, s? }` (its name and message, its place as `file:line`) and a finding `{ d, w?, p? }` (its diagnosis, its subject, `p: "1"` for a possible one): section 14 |
+| `H` | `1` or `0` | tab hidden or visible |
+| `X` | | the page is going |
+| `T` | `{ n, v, r, fcp?, lcp?, el?, tag?, key?, url?, size?, ttfb?, nt?, rd?, rl?, ed?, ts? }` | the paint timings of one page view (section 10); sent again when a later, larger paint replaces the largest |
+
+A node is `[id, parent, kind, tag or text, attributes]`: kind 1 an HTML element, 2 an SVG element, 3 text (no
+attributes). Records come parents first, children in document order. Attributes starting with `:` are state, not
+markup: `:value`, `:checked`, `:sel`, `:rules` (a `<style>`'s CSSOM rules), `:block` (`[w, h]`), `:frame`, `:canvas`.
+Node ids live in a WeakMap in the recorder; the page is never written to.
+
+The copy runs in idle slices of 8 ms (as the visual checks do), so it never makes a long task of its own; changes the
+observer reports meanwhile are applied after it, from the page as it is then. A batch of changes over 3,000 nodes
+starts a new sliced copy instead of serialising in the observer callback. A page over 25,000 nodes is not recorded.
+
+A fresh copy of the same page (`again: 1` in its meta, the same node ids, the same `load`) is made once 24 chunks have
+gone since the last copy and 4 minutes have passed (`COPY_AFTER`, `COPY_EVERY_MS`), while the tab is in sight and the
+recording is under three quarters of its 8 MB (`COPY_ROOM`), so copies never end a recording early. A visitor long on
+one page then has a copy near the end of the recording: Live Watch joining the visit starts there instead of replaying
+it from the start (2026-12-01). The dashboard never shows such a copy as a page: no "Opened" line, no page mark on the
+timeline, and while playing forward it is not rebuilt (the screen already is that page); seeking and joining start
+from it.
+
+Chunks go every 10 s, every second while someone watches (the collector's reply says `live: true`), at 400 events, and
+when the tab is hidden or the page goes (by `sendBeacon`, plain JSON, at most 60 KB; browsers fire `pagehide` before
+`visibilitychange`, so nothing is queued after `pagehide`). A failed chunk is kept and retried with its number;
+three failures in a row, an hour or 8 MB end the recording.
+
+## 4. Ingest (`telemetry-worker/src/watch.ts`)
+
+`POST /v1/watch?t=<token>&r=<recording>&s=<chunk>&z=1&d=&n=&c=&g=&dev=&w=&h=&u=` with a `text/plain` body (no CORS
+preflight), also under `/api/v1/watch`. The query carries the visit's running summary: duration, page loads, clicks,
+flags, device class, window size, the route it started on, `e=1` on the last chunk.
+
+- The chunk is checked (at most 1 MB compressed, 8 MB plain, 5,000 events, a JSON array of arrays) and stored as it
+  came in R2 at `watch/<token>/<recording>/<chunk, 6 digits>.json.gz`.
+- D1 (`watch_recordings`, migration 0028) gets one row per recording, written with chunk 0 in the same statement that
+  checks the plan's monthly count, and updated every 6th chunk and on the last from the summary (values set, never
+  added, so a retried chunk never counts twice). A chunk 0 past the limit answers `rec: false` and is not stored; the
+  runtime stops. The country (two letters) and the city are Cloudflare's for the request; no IP, user agent, region,
+  postal code, coordinates or other header is stored.
+- Live: on a plan with Live Watch, ingest asks the app's `WatchRoom` (a Durable Object) whether anyone is watching, at
+  most every 10 s per isolate, and forwards the chunk only while someone is. Nobody watching costs one cached question.
+
+## 5. The dashboard's reads
+
+| route | what |
+|---|---|
+| `GET .../watch` | the plan (`live_watch`, `limit`, `used`, `resets`), the upgrade (plan, trial days, its limit, the URL), the last 30 days of recordings (200 at most), the ones active in the last 90 s (`live`, only on a plan with Live Watch) |
+| `GET .../watch/<recording>?from=<chunk>` | its chunks in order, 40 or 6 MB at a time, and `next` |
+| `GET .../watch/live` (WebSocket) | the app's room: every forwarded chunk; 402 with the trial on a plan without Live Watch |
+| `GET .../watch/<recording>?story=1` | the recording as a story (`genclass-story/1`, section 11): `{ recording, story, text }` |
+| `GET .../watch/heat?days=1\|7\|30&route=&dev=` | the heatmap (`genclass-heat/1`, section 12); `&read=0`: from the visits already read only, so it answers at once |
+| `GET .../watch/heat?part=read&days=` | reads visits not read yet (240 chunks at most) and answers with `visits` only |
+
+`...` is `/api/account/projects/<id>` (the browser session of the app's owner or a team member) or
+`/api/projects/<secret>` (a private link: an app without an account, so Free's rules). The sample dashboard answers
+`{ sample: true }` and shows made-up screens, labelled "Sample". A terminal reads the list, a story and the heatmap
+through `/api/cli/watch` (section 13); it never gets a recording's chunks, the live socket or a delete.
+
+## 6. Retention, the room, the player's frame
+
+Recordings and their rows go after 30 days (the daily sweep, 200 recordings a run; add an R2 lifecycle rule on
+`watch/` too). `WatchRoom` keeps nothing: sockets hibernate while idle, `/push` sends a chunk to each, `/watched`
+counts them. A viewer that connects reads what came before from R2 and then follows the room; a gap in chunk numbers
+is filled from R2.
+
+A recorded page is rebuilt in an iframe of `/dashboard-frame`: an empty document with its own policy (no script
+source, no connect, form or frame source, `frame-ancestors 'self'`, no referrer), sandboxed without `allow-scripts`.
+The mirror never creates a script, an inline handler, a `javascript:` address, an iframe source, a `<base>` (it sets
+its own, to the recorded page's address) or a refresh. Images, styles and fonts load from the app's own addresses;
+fonts on hosts without CORS fall back to the browser's. The app's token is public, so anyone can send a made-up
+recording to its Live Watch: it cannot run anything in the dashboard, but its styles and images can make the viewer's
+browser load addresses of the sender's choice (as an e-mail's images can). Ingest's per-IP limit and the plan's
+monthly count bound how many.
+
+## 7. The dashboard
+
+`src/watch-ui.ts` and `src/heat-ui.ts`, three views in the app's rail after the overview (the Heatmap is section 12):
+
+- **Live Watch**: a toolbar in the dashboard's own controls (how many visitors are on the site now and on which
+  devices, Everyone or Problems, full screen), over an area in the theme's colours with a faint dot grid. Each visitor
+  is a phone, tablet or desktop screen at its real window shape in a plain frame with its route above it and device,
+  city and country and time on the site below. The screens sit in rows of one height that always fit the area, like
+  a gallery (the owner, 2026-11-30: the earlier canvas to drag and zoom was confusing): the height is the largest at
+  which every row fits, the rows are split as evenly as arrival order allows, and it is all worked out again when a
+  visitor comes or goes, a page changes a screen's size, or the window, full screen or filter changes. Below 64 px of
+  screen height the rows scroll instead, and screens scrolled out of sight stop drawing; small screens leave out the
+  address bar, narrow ones say only "Phone". Rage clicks, errors and findings give a screen a thin red outline and a
+  word in its caption for 20 s; Problems shows only those. A visitor already on the site when the view opens is read
+  from the store: a short visit whole; a long one by its first ten chunks (where stylesheets are first sent) and its
+  last 30, side by side, starting from the latest copy of the page among them, or looking back 60 chunks at a time
+  for it; the screen shows as soon as one copy has come and plays forward as the rest does. The store is read ten
+  chunks a request, six requests at once (a Worker keeps at most six storage connections open), and each request
+  reads its chunks in parallel. A screen's events always play in order: what an earlier chunk still has waiting
+  plays at once before the next chunk starts (a page's leave landing after the next page's copy counted a visitor
+  still browsing as gone; 30 visitors on genclass.dev, 2026-12-04). While a screen is pressed the rows hold still,
+  and the click follows the screen that was pressed. Click a screen (or Tab to it and press Enter) to follow it:
+  it is shown alone, as large as fits beside a panel that lists the visit and what they do ("Clicked 'Add to cart'",
+  from the rebuilt page's own button text), with "2 of 9" and buttons for the previous and next visitor. Esc or
+  Everyone goes back, and the arrow keys go to the previous or next visitor, wherever the focus is on the page (not
+  while typing in a field, nor under the recording player). A plan without Live Watch (Free until plans.json version
+  10; none since) sees sample screens behind a card with the trial; an app that has never recorded is told how to turn
+  it on.
+- **Recordings**: the table the Activity view uses (when, first page, device, location, pages, length, problems, Play),
+  this month's count against the plan's limit, and a player: play and pause, 1x to 8x, skip idle time, a timeline
+  with page loads, clicks and problems, arrow keys to jump 5 s. An app with no recordings gets the one line to add and
+  a "Copy prompt for your coding agent" button that carries its own key.
+- **Location**: the city and country Cloudflare names for the request ("Toronto, CA"; owner's OK, 2026-11-29), on
+  the screens, the follow panel, the table and the player. No IP address is stored or shown (the collector uses it as
+  a rate-limit key in memory and never keeps it), and nothing finer than the city: no region, postal code or
+  coordinates. A city Cloudflare cannot name, or a name with other characters than letters, digits, spaces and
+  `.,'()-` (at most 64), is left out.
+
+The client is one function serialised into the page (Wrangler's `__name` helper is shimmed around it; the test runs
+it from a keepNames bundle).
+
+## 8. What this sends, for the owner's OK (rule 8)
+
+This is the first GenClass feature that sends page text. It is off unless the app turns it on, disclosed on the
+console, in TELEMETRY.md and here, and every opt-out applies. It sends: the page's markup and text as listed in
+section 1 (masked as listed), image and stylesheet addresses, the page's address without its query, the pointer,
+clicks, scrolling, the window size, device class, and field state as dots. It is stored 30 days in R2 and D1, never
+fed to a decision or the model, and never forwarded to third-party tools.
+
+Added 2026-12-02 (the owner asked for exact LCP and FCP on every page and for where visitors click): from
+0.3.0-beta.11 a recording also carries, per page view, the first and the largest contentful paint in ms, the wait for
+the page's first byte, the kind of page load, the largest paint's element as a tag and a short name from its markup
+(the same markup the recording already holds), an image's address without its query and its size, and the largest
+paint's time in three parts; and per click two numbers saying where in its element it landed. All of it is numbers
+and markup the recording already sends; no new text. Only an app with `watch` on sends it, with the same opt-outs.
+The collector keeps the timings in D1 (`watch_vitals`) and each recording's story (`watch_stories`) as long as the
+recording, and deletes them with it.
+
+Added 2026-12-03 (the owner: "the recordings state that there are problems, 12 problems, 13 problems, but what are
+they?"): from 0.3.0-beta.11 a flag says what it was. An error's flag carries the error's name and the first 120
+characters of its message (as the runtime's event log already holds them) and its place as `file:line`; a finding's
+flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime words it (`GET /api/search was
+answered.`) and whether it was a possible one. **An error's message is text the app wrote, and can hold what the app
+put in it.** It goes through the recorder's own masking (e-mail addresses and runs of 9 or more digits become dots,
+query values become `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis
+only. Only an app with `watch` on sends it, with the same opt-outs; it is kept and deleted with the recording, never
+fed to a decision or the model.
+
+## 9. Measured, and not yet
+
+Measured on 2026-11-29 (this Mac, Node 22): the recorder chunk 5.9 KB minified + gzip (rrweb 2.2.2's: 24.1 KB); the
+first-load stub +0.14 KB on `/auto` and +0.12 KB on the main entry. Checked end to end in Chrome against `wrangler dev`:
+a three-page test shop recorded and replayed (typed text and an e-mail address as dots, a password field empty), and
+three headless visitors (desktop, phone, laptop) streamed live and followed.
+
+Not yet:
+
+- Fidelity on real apps: record and replay the demos, templates and `realapps/` in Chromium and compare screenshots
+  pixel by pixel; that number goes to RESULTS.md before the beta is announced.
+- Shadow DOM, same-origin iframes, `adoptedStyleSheets`, canvas and video content (shown as boxes).
+- Fonts on hosts that send no CORS header (a font from another origin needs one; a proxy through the collector would
+  fix it), and another site's stylesheets the page cannot read and that are behind a login.
+- The R2 lifecycle rule, migration 0028 on production D1, the Durable Object migration (applied by `wrangler deploy`),
+  a runtime release, the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
+  setup step.
+- For the heatmap: migration 0029 on production D1, the collector deploy, runtime 0.3.0-beta.11 (`HEAT_RUNTIME` in
+  `src/watch-heat.ts` must name the release that carries the recorder's paint timings), `CLI_WATCH_FROM` in
+  `src/cli.ts` moved to the deploy's time or later, and releases of `genclass` and `@genclass/mcp`.
+- The heatmap's limits: a page that scrolls inside an element (not the window) shows its first screen only; page
+  changes inside a single-page app are measured only where the browser reports soft navigations (recent Chrome and
+  Edge), elsewhere such a view has clicks and no timings; a browser that reports no largest contentful paint gives
+  FCP only; INP and CLS are not measured. Checked with headless Chrome as the visitor, not with people.
+
+## 10. Paint timings on every page view (0.3.0-beta.11)
+
+The recorder reads the browser's own `PerformanceObserver` entries (`paint`, `largest-contentful-paint` and, where
+the browser has it, `soft-navigation`); it never reads a clock itself (rule 5). One `T` event per page view:
+
+| field | what |
+|---|---|
+| `n`, `v`, `r` | the page load's number in the recording, the view in that load (0 the load itself, 1 and up page changes inside the app), the route |
+| `fcp`, `lcp` | first and largest contentful paint, ms from the start of the view |
+| `el`, `tag`, `key`, `url`, `size` | the largest paint's element: its recorded node id, tag, a short name from its markup (`elementName`: a `data-genclass-name`, a test id, an id, or the tag with two class names; ids and classes that look generated are left out), an image's address without its query, its painted size in px² |
+| `ttfb`, `nt` | page loads only: the wait for the first byte, and the kind of load (`navigate`, `reload`, `back_forward`, `prerender`) |
+| `rd`, `rl`, `ed` | page loads only, the largest paint in parts (web.dev, "Optimize LCP"): the wait before its resource was asked for, the resource's download, the wait until it was drawn |
+| `ts` | page changes only: when the view started, ms into the recording |
+
+It is sent a second after the last paint entry (`VITALS_MS`), again if a larger element paints later, and with the
+last chunk. A view that was in a background tab before it painted reports nothing (the browser's numbers for it mean
+nothing). The largest paint stops at the visitor's first click, key or scroll, as the browser defines it. Nothing here
+reaches the event log, a situation or the model (the test of section 1 covers it).
+
+At ingest (`src/watch-heat.ts` `saveVitals`) each `T` of a recording that has a row becomes one row of `watch_vitals`
+(migration 0029; at most 20 a chunk, values clamped, the route cleaned, the address cut to its origin and path), so the
+heatmap reads timings without opening a recording.
+
+## 11. A recording as a story (`telemetry-worker/src/watch-story.ts`)
+
+`StoryBuilder` reads a recording's events in order, without playing them, and writes what the visitor did as
+sentences: each page with its device and window, "Clicked 'Add to cart' (button)", scrolled how far down, typed in a
+field (never what, not even as dots), a rage click, an error, and "nothing changed" after a click when nothing the
+recorder sees changed for a second (`DEAD_MS`: no change to the page, no scroll, no page change, no typing, the tab in
+front; clicks on fields and links are never counted, and a click on the page itself is "an empty part of the page",
+never dead). A label is the element's own `aria-label`, `title`, `alt`, `placeholder` or words, as the recorder
+masked them, cut to 60 characters. Each click keeps its element's key (a short selector from the markup), tag, label,
+position and whether it was dead or part of a rage click. Pure: the same chunks give the same story. Bounded: 400
+steps, 800 clicks, 80 pages, 60,000 nodes a page, 400 chunks or 24 MB a recording (`cut: 1` says something was left
+out).
+
+A story is made the first time something asks for it and kept in `watch_stories` until its recording changes;
+`GET .../watch/<recording>?story=1` answers `{ schema: "genclass-story/1", recording, story, text }`, where `text` is
+the story as plain lines.
+
+## 12. The heatmap (`src/watch-heat.ts`, `src/heat-ui.ts`)
+
+`GET .../watch/heat?days=&route=&dev=` adds up the newest 200 recordings of the last 1, 7 or 30 days
+(`genclass-heat/1`):
+
+- `visits`: how many there are, how many were `read` (are in the numbers), how many are still `pending` (no story
+  yet) and how many are `behind` (in the numbers from a story older than the visit). One request builds stories for
+  at most 240 chunks, newest visit first;
+- `pages`: per route its visits, views, clicks, rage and dead clicks, time on the page, scroll depth, devices, and
+  FCP, LCP and first byte each as `{ n, p50, p75, good, mid, poor, rating }`, the usual largest element, the largest
+  paint's parts at the middle load, and the same for page changes inside the app (`soft`);
+- `page`: for the chosen route and device its click points (5,000 at most), the most clicked elements (40: key, tag,
+  label, clicks, visits, rage, dead, share), how far down views got, and the recording to draw the page from;
+- `findings`: measured, each with what it counted. A page whose 75th percentile is past web.dev's "good" (FCP 1.8 s,
+  LCP 2.5 s, first byte 0.8 s; "poor" past 3 s, 4 s, 1.8 s) once it has 5 measured views (`MIN_VIEWS`; fewer gives
+  the numbers and no rating), an element with rage clicks, an element whose clicks changed nothing. No pattern is
+  mapped to a diagnosis: every finding is a count or a percentile against a threshold written in the file, and
+  nothing is the model's;
+- `prompt` and each finding's `fix`: what to do and one prompt for a coding agent, on a plan with the `prompts`
+  entitlement (rule 12). Without it the findings come whole and the answer says `locked.prompts`.
+
+The view (`heat-ui.ts`, next to Live Watch and Recordings):
+
+- **Where visitors click**: the chosen page drawn again from one recording in the player's script-free frame, the
+  clicks of every read visit on a canvas above it in one blue from light to dark, the most clicked elements numbered
+  on the page and in a table (clicks, visits, share, clicks that changed nothing, rage clicks), and how far down
+  views got. Page, period (24 hours, 7 days, 30 days) and device are asked of the server.
+- **How fast pages paint**: every page, with FCP and LCP at the 75th percentile in exact ms, a word ("Good", "Needs
+  work", "Poor") from 5 loads on ("3 loads so far, 5 for a rating" before), the shares of good and poor loads, the
+  usual largest element and where its time goes.
+- **What to fix**: the findings, each with "Fix:" lines, and Copy prompt for the developer's coding agent; a plan
+  without fix prompts sees the findings and the trial. The sample dashboard shows made-up numbers, labelled "Sample
+  data", with the copy button off.
+
+Text a visitor's page held is only ever set as text, and an address the server sends becomes a link only when it is
+an https one. Tests: `test/watch-heat.test.ts` (stories, timings at ingest, the heatmap's answer) and
+`test/heat-ui.test.ts` (the view, in happy-dom).
+
+**Reading visits, and the view staying still.** A story is made from a recording's chunks, so the first read of a
+visit costs storage reads. Three rules keep that away from the person looking at the page:
+
+- Stories are made ahead: `storySweep` runs on the worker's 20-minute cron and makes the story of every recording
+  that ended or went quiet (no chunk for 90 seconds) and has none of its last chunk, 500 chunks a run, newest first.
+- A visit that still goes on keeps the story it has until it goes quiet. Its recording changes with its chunks; making
+  its story again each time spent a whole answer's reading on that one visit, and the visits after it were never
+  reached.
+- The dashboard asks with `read=0`, so its answer comes from the stories already kept, at once. If visits are
+  `pending` or `behind` it calls `part=read` in the background (60 reads at most while the view is open, and it stops
+  after two that brought nothing in). Meanwhile only the line that counts them changes ("Reading 12 more in the
+  background."). When they are in, the view is drawn once more, without dimming and with the same page behind the
+  clicks. With no visit read at all, the first ones are shown as soon as one read has them. Only a period, page or
+  device the developer picks dims the view, and only when its answer takes longer than a quarter of a second; opening
+  the view again never does. `genclass heatmap` and `genclass_heatmap` ask without `read=0`, so one call of theirs
+  still reads.
+
+## 13. From a terminal and from a coding agent
+
+`genclass` (`packages/cli/src/watch.mjs`; a sign-in approved from `CLI_WATCH_FROM` on, whose approval page lists
+"show your apps' recordings as text"; an older one is asked to sign in again):
+
+| command | route | what |
+|---|---|---|
+| `genclass recordings` | `GET /api/cli/watch?id=` | the visits, newest first, the month's count against the plan |
+| `genclass recording [n \| id \| latest]` | `GET /api/cli/watch/story?id=&rec=` | one visit as its story |
+| `genclass live` | `GET /api/cli/watch?id=` | who is on the site now (a plan with Live Watch) |
+| `genclass heatmap [/page] [--range 24h\|7d\|30d] [--device]` | `GET /api/cli/watch/heat?id=&days=&route=&dev=` | paint timings per page, clicks on one page, what to fix; `--print` prints the prompt alone, `--json` the answer |
+
+The routes run the dashboard's own code (`watchApi`), so the owner check and the plan cannot differ. `genclass
+heatmap` hands the prompt to the developer's own agent on a key press, as `genclass fix` does; GenClass changes no
+code.
+
+`@genclass/mcp` (`packages/mcp/src/visits.ts`) reads the same three answers over the app's private link
+(`GENCLASS_DASHBOARD`): `genclass_sessions {id?, live?, limit?}` and `genclass_heatmap {days?, route?, device?}`.
+A private link shows what the dashboard shows under the app's plan, so the tools say in one line what a plan leaves
+out. Everything from a visitor's page is cleaned of control and invisible characters, quoted and marked as data, and
+a story's lines sit behind a `|`, so no line of a recording can pass for the tool's own words (AGENT.md section 6).
+
+## 14. What a recording's problems were (`src/watch-story.ts`, `src/watch-heat.ts`)
+
+A recording's row counts its flags (`flags`), which the Recordings list showed as "12 problems" and nothing more.
+Its story now holds them as `problems`: one entry per page and kind of problem, with how many times
+(`{ t, p, r, k, s, n, d? }`: when it first happened, the page and its address, `rage` | `error` | `finding`, what it
+was in words, the count, a finding's diagnosis).
+
+| kind | what it was (`s`) | from |
+|---|---|---|
+| `rage` | the element's words, as a click's label | every recording: the click before the flag |
+| `error` | `TypeError: x is not a function (app.js:120)` | the flag's `{ m, s }`, recorder 0.3.0-beta.11 and later |
+| `finding` | `Stale response: GET /api/search was answered.` | the flag's `{ d, w, p }`, the same |
+
+A recorder before 0.3.0-beta.11 sent only the kind: such an error or finding is counted, `s` is empty, and every
+screen says "JavaScript error" or "GenClass finding" and from which version it is named. Nothing is guessed. What a
+page sent is never trusted: one line, control characters out, 160 characters for a message, a diagnosis only when it
+is an id. Dead clicks stay where they were (a measurement of the heatmap, never one of a recording's problems).
+
+Where it shows:
+
+- **Recordings list**: under a row's first page, its three most frequent problems (`recordings[].problems`:
+  `{ kind, what, named, count }`, at most 6). The list reads them from the kept stories without the rest of each
+  (`json_extract`), and makes the story of a flagged recording that has none, at most `PROBLEM_CHUNKS` (120) chunks
+  per answer (`problems_pending`: recordings left for the next read, shown with their count as before). A recording
+  with no flag is never read for this, and a visit that still goes on keeps its story's problems until it goes quiet
+  (section 12).
+- **The replay**: a flag's mark on the timeline and its line in the feed say what it was.
+- **Overview and Health**: "Problems in recordings", the last 7 days, the six that the most visits ran into:
+  what happened, the page, in how many visits, how many times, and Watch, which opens the newest such visit three
+  seconds before it. Read from `GET <api>/watch/heat?part=problems&days=` (the heatmap's `problems` without the
+  clicks and the paint timings; only flagged recordings are read). The block stays away for an app with no recording.
+- **Heatmap**: the same list in full ("Problems visitors ran into"), and each error and finding as an item of "What
+  to fix" with the visit to watch, so the prompt for the coding agent names them too.
+- **`genclass recordings`, `genclass heatmap`, `genclass_sessions`, `genclass_heatmap`**: the same, as text.
+
+`STORY_VERSION` is 2: a story kept before this is made again the first time something reads it. The facts are on
+every plan; how to fix each one is the `prompts` entitlement, as for every finding (section 12).

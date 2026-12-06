@@ -123,12 +123,16 @@ describe("the walk's answers, step by step (src/setup.mjs walk)", () => {
     signIn();
     const CHECKOUT = `${HOST}/account/billing?plan=pro&start=1`;
     net({ "GET /api/cli/overview": { json: overview({ cli: { paid: false, plan: "Pro", price: "$15 / developer / month", trial_days: 3, checkout_url: CHECKOUT } }) } });
-    type("n");
+    // a server that still sells the command: its plan's step comes after the setup's (the owner's call, 2026-11-24),
+    // so Runtime and Coding agent are skipped first, then n at the card
+    type("s", "s", "n");
     const said = await at58(async () => expect(await setup({ cwd: dir })).toBe(0));
     expect(said).toContain("to start the free trial");
     expect(said).not.toContain("Waiting for the payment");
-    // 0.3.9: the card has said how to start it later; no second stop line
-    expect(overviewCalls()).toHaveLength(1);
+    // 0.3.9: the card has said how to start it later; no second stop line, and the walk ends there (one reading of
+    // the state per step: Runtime, Coding agent, the plan)
+    expect(said).not.toContain("Stopped. Run npx genclass again");
+    expect(overviewCalls()).toHaveLength(3);
   });
 
   it("Runtime, Test workflow, GitHub App, Coding agent and Suggestions: n and no skip each one; nothing is written, opened or run", async () => {

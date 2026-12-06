@@ -1,11 +1,14 @@
 // The `genclass` command's newer routes (src/cli.ts, below CLI_ACCOUNT_FROM; src/ask.ts): the plan and the team, an
 // invite link, where an app's alerts are sent, its stored events, its funnels, its private link, and a question to
-// the model. Each is the browser route's own code behind a check that the terminal was approved for it.
+// the model. Each is the browser route's own code behind a check that the terminal was approved for it. The plans
+// are billing/plans.json's (version 10 since 2026-12-04: Free has the command and every entitlement but custom_model);
+// the gates of a plan without them run on version 9's plans in test/cli-account-v9.test.ts.
 import { beforeEach, describe, expect, it } from "vitest";
 import { answer, appDigest, cleanAnswer, MAX_QUESTION, readQuestion } from "../src/ask.js";
 import { CLI_ACCOUNT_FROM } from "../src/cli.js";
 import { resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
+import { FREE, planById } from "../src/plans.js";
 import { MODEL_URL, resetStandIns } from "../src/suggest.js";
 import { call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setPlan, setup, signedIn, type Fetch } from "./account-helpers.js";
 
@@ -28,8 +31,11 @@ async function cliUser(env: E, email = "ada@example.com") {
   const me = await signedIn(env, email);
   return { ...me, bearer: await cliToken(env, me.cookie) };
 }
-/** A paid Team (named Pro since 2026-11-12) account with `seats` seats (as the webhook leaves it). */
-const team = (sql: ReturnType<typeof setup>["sql"], accountId: string, seats = 3) =>
+/**
+ * A paid Team (named Pro since 2026-11-12) account as the webhook leaves it: no seat count for one bought under
+ * plans.json version 7 (one developer), `seats` for one bought per developer under version 5 (it keeps them).
+ */
+const team = (sql: ReturnType<typeof setup>["sql"], accountId: string, seats: number | null = null) =>
   setPlan(sql, accountId, "team", { stripe_mode: "live", seats, subscription_id: "sub_t000000001", subscription_status: "active", current_period_end: "2026-12-13T12:00:00.000Z" });
 /** One app paid for on its own as the version-4 webhook left it (plans per project); since version 5 it gives the account Pro. */
 const pro = (sql: ReturnType<typeof setup>["sql"], projectId: string) =>
@@ -37,8 +43,6 @@ const pro = (sql: ReturnType<typeof setup>["sql"], projectId: string) =>
 const LIVE = { STRIPE_SECRET_KEY: "sk_live_fake", INTEGRATIONS_KEY: SEAL };
 /** A server that sells nothing (no Stripe key): the genclass command is not locked there, so Free meets its plan's own rules. */
 const NOT_SOLD = { INTEGRATIONS_KEY: SEAL };
-/** The 402 a Free CLI session gets where Pro is on sale (src/cli.ts cliPaid, the owner's call of 2026-11-13). */
-const NEEDS_PRO = { ok: false, needs_pro: true, paid: false, plan: "Pro", checkout_url: "https://genclass.dev/account/billing?plan=pro&start=1" };
 const get = (env: E, path: string, bearer: string) => call(env, "GET", path, { bearer, origin: null });
 const send = (env: E, method: string, path: string, bearer: string, body?: unknown, fetch?: Fetch) => call(env, method, path, { bearer, origin: null, body, fetch });
 const json = async (r: Promise<Response> | Response) => (await (await r).json()) as any;
@@ -106,22 +110,24 @@ describe("genclass command: GET /api/cli/account and POST /api/cli/team/invite",
     const j = await json(get(env, "/api/cli/account", me.bearer));
     expect(j.plan).toMatchObject({ id: "free", name: "Free", price: null });
     expect(j.access).toBeNull();
-    // Free is shown one item of genclass suggest's answer since 2026-11-12, and covers one app since plans.json version 5
-    expect(j.limits).toEqual({ apps: 1, history_days: 7, seats: 1, suggestions_per_day: 3, suggestions_shown: 1 });
+    // since plans.json version 10 (2026-12-04) Free has version 9's Solo Dev limits: 3 apps, 90 days, every suggestion
+    // item shown (the numbers are plans.json's; version 9's Free is test/cli-account-v9.test.ts)
+    expect(j.limits).toEqual({ apps: FREE.limits.apps, history_days: FREE.limits.history_days, seats: 1, suggestions_per_day: FREE.suggestions!.per_day, suggestions_shown: null });
+    expect([FREE.limits.apps, FREE.limits.history_days, FREE.suggestions!.per_day]).toEqual([3, 90, 30]);
     expect(j.used).toEqual({ apps: 1, suggestions_today: 0, seats: 1 });
-    expect(j.includes).toEqual({ analytics: false, forwarding: false, export: false, private_repositories: false });
+    expect(j.includes).toEqual({ analytics: true, forwarding: true, export: true, private_repositories: true });
     expect(j.team).toEqual({ seats: 1, used: 1, members: [], invites: [], memberships: [] });
-    // the plan id stays team; its name is Pro, and an account that never had a subscription starts with 3 days free
-    expect(j.offer.plan).toEqual({ id: "team", name: "Pro" });
-    expect(j.offer.trial_days).toBe(3);
+    // the plan id stays team; its name is Solo Dev, and an account that never had a subscription starts with 7 days free
+    expect(j.offer.plan).toEqual({ id: "team", name: "Solo Dev" });
+    expect(j.offer.trial_days).toBe(7);
     expect(j.billing_url).toBe("https://genclass.dev/account/billing");
     // nothing of how the account signs in or pays
     expect(JSON.stringify(j)).not.toMatch(/stripe|customer|password|passkey/i);
-    // the genclass command is Pro's where Pro is sold: the account says so, and every other route answers 402
-    expect(j.cli).toEqual({ paid: false, plan: "Pro", price: "$15 / developer / month", trial_days: 3, checkout_url: "https://genclass.dev/account/billing?plan=pro&start=1" });
+    // the genclass command is Free's too since version 10 (entitlement cli): no 402, and Free is one person, so no invite
+    expect(j.cli).toEqual({ paid: true, via: "plan" });
     const no = await send(env, "POST", "/api/cli/team/invite", me.bearer, {});
-    expect(no.status).toBe(402);
-    expect(await no.json()).toMatchObject(NEEDS_PRO);
+    expect(no.status).toBe(403);
+    expect(await no.json()).toMatchObject({ ok: false, error: expect.stringContaining("the Free plan is for one person; members come with Startup"), upgrade_url: "https://genclass.dev/account/billing" });
     // where nothing is sold the command is open, and Free's team has no seat to invite to
     const free = setup(NOT_SOLD);
     const you = await cliUser(free.env);
@@ -130,17 +136,34 @@ describe("genclass command: GET /api/cli/account and POST /api/cli/team/invite",
     expect(await none.json()).toMatchObject({ ok: false, upgrade_url: "https://genclass.dev/account/billing" });
   });
 
-  it("Pro (id team): the price, the subscription's state, the seats, and an invite link that is shown once", async () => {
+  it("Pro (id team) and Business: the price, the subscription's state, the seats, and an invite link that is shown once", async () => {
     const { env, sql } = setup({ STRIPE_SECRET_KEY: "sk_live_fake" });
     const me = await cliUser(env);
-    team(sql, me.account.id, 3);
+    team(sql, me.account.id);
     const j = await json(get(env, "/api/cli/account", me.bearer));
-    expect(j.plan).toMatchObject({ id: "team", name: "Pro", price: "$15 / developer / month" });
-    // Pro is per developer since plans.json version 5: the seats paid for, and up to 3 apps for the account
-    expect([j.access, j.limits.seats, j.limits.apps, j.limits.history_days]).toEqual(["paid", 3, 3, 90]);
+    expect(j.plan).toMatchObject({ id: "team", name: "Solo Dev", price: "$25 / month" });
+    // Solo Dev is one developer since plans.json version 7; since version 10, up to 10 apps and 180 days (plans.json's)
+    expect([j.access, j.limits.seats, j.limits.apps, j.limits.history_days]).toEqual(["paid", 1, planById("team").limits.apps, planById("team").limits.history_days]);
+    expect([planById("team").limits.apps, planById("team").limits.history_days]).toEqual([10, 180]);
     expect(j.includes).toEqual({ analytics: true, forwarding: true, export: true, private_repositories: true });
     expect(j.subscription).toEqual({ status: "active", current_period_end: "2026-12-13T12:00:00.000Z", cancel_at_period_end: false });
     expect(j.offer).toBeNull();
+    // no seat for a member on Pro: the team comes with Business
+    const one = await send(env, "POST", "/api/cli/team/invite", me.bearer, {});
+    expect(one.status).toBe(403);
+    expect(await one.json()).toMatchObject({ ok: false, error: expect.stringContaining("the Solo Dev plan is for one person; members come with Startup") });
+    // a Pro subscription bought per developer under version 5 keeps its seats
+    team(sql, me.account.id, 3);
+    expect((await json(get(env, "/api/cli/account", me.bearer))).limits.seats).toBe(3);
+    // Startup: per seat since version 8 (the seats paid for); since version 10 any number of apps and a year of history
+    // (plans.json's); seats not written yet: no limit
+    setPlan(sql, me.account.id, "business", { seats: null });
+    const k = await json(get(env, "/api/cli/account", me.bearer));
+    expect(k.plan).toMatchObject({ id: "business", name: "Startup", price: "$79 / seat / month" });
+    expect([k.access, k.limits.seats, k.limits.apps, k.limits.history_days]).toEqual(["paid", null, planById("business").limits.apps, planById("business").limits.history_days]);
+    expect([planById("business").limits.apps, planById("business").limits.history_days]).toEqual([null, 365]);
+    setPlan(sql, me.account.id, "business", { seats: 12 });
+    expect((await json(get(env, "/api/cli/account", me.bearer))).limits.seats).toBe(12);
     const made = await send(env, "POST", "/api/cli/team/invite", me.bearer, {});
     expect(made.status).toBe(201);
     const inv = await made.json() as any;
@@ -155,31 +178,6 @@ describe("genclass command: GET /api/cli/account and POST /api/cli/team/invite",
 });
 
 describe("genclass command: /api/cli/connections (forwarding, src/billing.ts integrationsFor)", () => {
-  it("Free sees that forwarding is not in its plan and cannot set a destination up", async () => {
-    // where Pro is sold, a Free terminal does not reach the route at all (the genclass command is Pro's)
-    const selling = setup(LIVE);
-    const ada = await cliUser(selling.env);
-    const shop = await createApp(selling.env, ada.cookie, "Shop");
-    const locked = await get(selling.env, `/api/cli/connections?id=${shop.id}`, ada.bearer);
-    expect(locked.status).toBe(402);
-    expect(await locked.json()).toMatchObject(NEEDS_PRO);
-    // where nothing is sold: the plan's own rule, the browser's
-    const { env } = setup(NOT_SOLD);
-    const me = await cliUser(env);
-    const app = await createApp(env, me.cookie, "Shop");
-    expect(await json(get(env, `/api/cli/connections?id=${app.id}`, me.bearer))).toEqual({
-      forwarding: false,
-      integrations: [],
-      kinds: ["sentry", "posthog", "datadog", "slack", "webhook"],
-      private_link: false,
-      upgrade_url: "https://genclass.dev/account/billing",
-      plan: "Pro",
-    });
-    const r = await send(env, "PUT", `/api/cli/connections/slack?id=${app.id}`, me.bearer, { url: SLACK });
-    expect(r.status).toBe(403);
-    expect(await r.json()).toMatchObject({ upgrade_url: "https://genclass.dev/account/billing" });
-  });
-
   it("Team sets one up, tests it, turns it off and removes it; the setting comes back masked, and only the owner reaches it", async () => {
     const { env, sql } = setup(LIVE);
     const me = await cliUser(env);
@@ -216,65 +214,7 @@ describe("genclass command: /api/cli/connections (forwarding, src/billing.ts int
   });
 });
 
-describe("genclass command: GET /api/cli/events (the export, src/billing.ts exportFor)", () => {
-  it("Free is told which plan has it; Team gets the stored events as lines, with a cursor like the browser's export", async () => {
-    const { env, sql } = setup(LIVE);
-    const me = await cliUser(env);
-    const app = await createApp(env, me.cookie, "Shop");
-    await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("stale", "/search")]);
-    // a Free terminal where Pro is sold: the command is Pro's
-    const no = await get(env, `/api/cli/events?id=${app.id}`, me.bearer);
-    expect(no.status).toBe(402);
-    expect(await no.json()).toMatchObject(NEEDS_PRO);
-    // where nothing is sold, Free is told which plan has the export
-    const free = setup(NOT_SOLD);
-    const you = await cliUser(free.env);
-    const yours = await createApp(free.env, you.cookie, "Shop");
-    const none = await get(free.env, `/api/cli/events?id=${yours.id}`, you.bearer);
-    expect(none.status).toBe(403);
-    expect(await none.json()).toMatchObject({ upgrade_url: "https://genclass.dev/account/billing" });
-    // batches are kept for the export from the moment the app's plan has it
-    team(sql, me.account.id);
-    resetOwnerCache();
-    await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("stale", "/search")], { sid: "dddddddddddd" });
-    const r = await get(env, `/api/cli/events?id=${app.id}&format=jsonl`, me.bearer);
-    expect(r.status).toBe(200);
-    const lines = (await r.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    expect(lines.map((l) => l.event.t)).toEqual(["session", "decision", "detect"]);
-    expect(lines[2].event.diagnosis).toBe("stale");
-    // the batches as the collector stored them, each line with its session and when it was received
-    expect(lines[0]).toMatchObject({ sid: "dddddddddddd", runtime: "0.3.0", token: app.token });
-    expect((await get(env, `/api/cli/events?id=${app.id}&format=csv`, me.bearer)).headers.get("content-type")).toContain("text/csv");
-    expect((await get(env, `/api/cli/events?id=${app.id}&format=xml`, me.bearer)).status).toBe(400);
-    const other = await cliUser(env, "bob@example.com");
-    team(sql, other.account.id);
-    expect((await get(env, `/api/cli/events?id=${app.id}`, other.bearer)).status).toBe(404);
-  });
-});
-
-describe("genclass command: PUT /api/cli/funnels and POST /api/cli/link", () => {
-  it("funnels are saved whole on a plan with visitor analytics and show in the app's numbers", async () => {
-    const { env, sql } = setup(LIVE);
-    const me = await cliUser(env);
-    const app = await createApp(env, me.cookie, "Shop");
-    const body = { funnels: [{ name: "Checkout", steps: ["/cart", "/checkout", "/thanks"] }] };
-    // a Free terminal where Pro is sold: the command is Pro's
-    const no = await send(env, "PUT", `/api/cli/funnels?id=${app.id}`, me.bearer, body);
-    expect(no.status).toBe(402);
-    expect(await no.json()).toMatchObject(NEEDS_PRO);
-    // where nothing is sold, Free is told funnels need visitor analytics' plan
-    const free = setup(NOT_SOLD);
-    const you = await cliUser(free.env);
-    const yours = await createApp(free.env, you.cookie, "Shop");
-    const none = await send(free.env, "PUT", `/api/cli/funnels?id=${yours.id}`, you.bearer, body);
-    expect(none.status).toBe(403);
-    expect(await none.json()).toMatchObject({ upgrade_url: "https://genclass.dev/account/billing" });
-    team(sql, me.account.id);
-    expect(await json(send(env, "PUT", `/api/cli/funnels?id=${app.id}`, me.bearer, body))).toEqual({ ok: true, funnels: body.funnels });
-    expect((await json(get(env, `/api/cli/app?id=${app.id}`, me.bearer))).funnels).toEqual([{ name: "Checkout", steps: ["/cart", "/checkout", "/thanks"], counts: [0, 0, 0] }]);
-    expect((await send(env, "PUT", `/api/cli/funnels?id=${app.id}`, me.bearer, { funnels: [{ steps: ["/"] }] })).status).toBe(400);
-  });
-
+describe("genclass command: POST /api/cli/link", () => {
   it("a private link is made for an owned app, shown once, and reads the app's numbers without a sign-in", async () => {
     const { env, sql } = setup();
     const me = await cliUser(env);
@@ -297,59 +237,22 @@ describe("genclass command: PUT /api/cli/funnels and POST /api/cli/link", () => 
 });
 
 describe("genclass command: POST /api/cli/ask (src/ask.ts)", () => {
-  it("Free: asking comes with Pro; a 403 names the plan, its trial, its price and the app's plan page, and no model run is used", async () => {
-    const { env, sql } = setup({ OPENAI_API_KEY: KEY });
-    const me = await cliUser(env);
-    const app = await createApp(env, me.cookie, "Shop");
-    const model = fakeModel("An answer.");
-    const r = await send(env, "POST", "/api/cli/ask", me.bearer, { id: app.id, question: "How is my app?" }, model.fetch);
-    expect(r.status).toBe(403);
-    expect(await r.json()).toEqual({
-      ok: false,
-      error: "asking about your app comes with Pro",
-      locked: true,
-      needs_plan: true,
-      plan: "Pro",
-      upgrade_url: `https://genclass.dev/account/billing?project=${app.id}`,
-      trial_days: 3,
-      price: "$15 / developer / month",
-    });
-    expect(model.calls).toEqual([]);
-    expect(sql.rows("SELECT * FROM suggest_usage")).toEqual([]);
-    // a question that is not one is still a 400, and someone else's app still a 404, before the plan is looked at
-    expect((await send(env, "POST", "/api/cli/ask", me.bearer, { id: app.id, question: 7 }, model.fetch)).status).toBe(400);
-    const other = await cliUser(env, "bob@example.com");
-    expect((await send(env, "POST", "/api/cli/ask", other.bearer, { id: app.id, question: "How is their app?" }, model.fetch)).status).toBe(404);
-    // the app on Pro (a version-4 subscription of its own gives the account Pro, which covers 3 more apps): the model
-    // answers for it and for the account's next app; a 5th app is past Pro's 3 and stays locked
-    const blog = await createApp(env, me.cookie, "Blog");
-    await createApp(env, me.cookie, "Docs");
-    await createApp(env, me.cookie, "Fourth");
-    const extra = await createApp(env, me.cookie, "Extra");
-    pro(sql, app.id);
-    expect(await json(send(env, "POST", "/api/cli/ask", me.bearer, { id: app.id, question: "How is my app?" }, model.fetch))).toMatchObject({ ok: true, answer: "An answer." });
-    expect(await json(send(env, "POST", "/api/cli/ask", me.bearer, { id: blog.id, question: "How is my app?" }, model.fetch))).toMatchObject({ ok: true, answer: "An answer." });
-    const past = await send(env, "POST", "/api/cli/ask", me.bearer, { id: extra.id, question: "How is my app?" }, model.fetch);
-    expect(past.status).toBe(402);
-    expect(await past.json()).toMatchObject({ ok: false, locked: true });
-    expect(model.calls).toHaveLength(2);
-    // GenClass's grant of Enterprise covers every app of the account
-    sql.db.prepare("UPDATE accounts SET comp_until = '9999-12-31T00:00:00.000Z' WHERE id = ?").run(me.account.id);
-    expect((await send(env, "POST", "/api/cli/ask", me.bearer, { id: extra.id, question: "How is my app?" }, model.fetch)).status).toBe(200);
-  });
+  /** Solo Dev's model runs a day, plans.json's (60 since version 10): the plan a version-4 subscription of one app gives the account. */
+  const SOLO_RUNS = planById("team").suggestions!.per_day;
 
   it("the model answers from the app's numbers; the request holds the question and the digest, never a key or who asked", async () => {
     const { env, sql } = setup({ OPENAI_API_KEY: KEY });
     const me = await cliUser(env);
     const app = await createApp(env, me.cookie, "Shop");
-    // asking comes with Pro (the Free 403 is the test above)
+    // the app on Solo Dev (a plan without asking: test/cli-account-v9.test.ts)
     pro(sql, app.id);
     await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("duplicate", "/checkout"), ...detection("stale", "/search")]);
     const model = fakeModel("Two problems this week.\n\n\n- /checkout: a request was sent twice\u0007\n- /search: an older answer replaced a newer one\n");
     const r = await send(env, "POST", "/api/cli/ask", me.bearer, { id: app.id, range: "7d", question: "  What is going\u0000 wrong?  ", history: [{ q: "hello", a: "hi" }], extra: "dropped" }, model.fetch);
     expect(r.status).toBe(200);
     const j = (await r.json()) as any;
-    expect(j).toEqual({ ok: true, answer: "Two problems this week.\n\n- /checkout: a request was sent twice\n- /search: an older answer replaced a newer one", why: null, range: "7d", remaining_today: 29, per_day: 30, upgrade_url: null });
+    expect(j).toEqual({ ok: true, answer: "Two problems this week.\n\n- /checkout: a request was sent twice\n- /search: an older answer replaced a newer one", why: null, range: "7d", remaining_today: SOLO_RUNS - 1, per_day: SOLO_RUNS, upgrade_url: null });
+    expect(SOLO_RUNS).toBe(60);
     // one request, to the model's API, with the server's key
     expect(model.calls.map((c) => [c.url, c.auth])).toEqual([[MODEL_URL, `Bearer ${KEY}`]]);
     const messages = model.calls[0]!.body.messages as { role: string; content: string }[];
@@ -359,7 +262,7 @@ describe("genclass command: POST /api/cli/ask (src/ask.ts)", () => {
     expect(digest.app).toBe("Shop");
     expect(digest.totals).toMatchObject({ page_loads: 1, problems_found: 2 });
     expect(digest.problems_by_kind_and_page).toEqual(expect.arrayContaining([{ kind: "duplicate", page: "/checkout", count: 1 }, { kind: "stale", page: "/search", count: 1 }]));
-    // Pro has visitor analytics, so the model gets them (a plan without them gets none: appDigest(s, false) below)
+    // Solo Dev has visitor analytics, so the model gets them (a plan without them gets none: appDigest(s, false) below)
     expect(digest.visitors).toMatchObject({ visits: 0, page_views: 0 });
     const sentText = JSON.stringify(model.calls[0]!.body);
     for (const secret of [app.token, me.account.id, "ada@example.com", me.bearer, "SECRET PAGE TEXT", "dropped"]) expect(sentText).not.toContain(secret);
@@ -375,17 +278,17 @@ describe("genclass command: POST /api/cli/ask (src/ask.ts)", () => {
     const me = await cliUser(env);
     const app = await createApp(env, me.cookie, "Shop");
     pro(sql, app.id);
-    // Pro has 30 runs a day: 26 already taken today, then one by genclass suggest, through its own route
-    sql.db.prepare("INSERT INTO suggest_usage (account_id, day, runs) VALUES (?, ?, 26)").run(me.account.id, now().toISOString().slice(0, 10));
+    // Solo Dev's runs a day (plans.json's): all but 4 already taken today, then one by genclass suggest, through its own route
+    sql.db.prepare("INSERT INTO suggest_usage (account_id, day, runs) VALUES (?, ?, ?)").run(me.account.id, now().toISOString().slice(0, 10), SOLO_RUNS - 4);
     const model = fakeModel("An answer.");
     const suggested = await json(send(env, "POST", "/api/cli/suggest", me.bearer, { app: { name: "Shop" }, checks: [{ id: "title", area: "launch", title: "No title", weight: 3, evidence: [] }] }, model.fetch));
     expect(suggested.remaining_today).toBe(3);
     const ask = () => json(send(env, "POST", "/api/cli/ask", me.bearer, { id: app.id, question: "How is my app?" }, model.fetch));
     expect([(await ask()).remaining_today, (await ask()).remaining_today, (await ask()).remaining_today]).toEqual([2, 1, 0]);
-    expect(await ask()).toEqual({ ok: true, answer: null, why: "limit", remaining_today: 0, per_day: 30, upgrade_url: "https://genclass.dev/account/billing" });
+    expect(await ask()).toEqual({ ok: true, answer: null, why: "limit", remaining_today: 0, per_day: SOLO_RUNS, upgrade_url: "https://genclass.dev/account/billing" });
     // one model request for suggest, three for ask
     expect(model.calls).toHaveLength(4);
-    expect((await json(get(env, "/api/cli/overview", me.bearer))).suggestions.used_today).toBe(30);
+    expect((await json(get(env, "/api/cli/overview", me.bearer))).suggestions.used_today).toBe(SOLO_RUNS);
   });
 
   it("no model on the server, a model that fails, a question that is not one, an app that is not theirs", async () => {
@@ -393,7 +296,7 @@ describe("genclass command: POST /api/cli/ask (src/ask.ts)", () => {
     const a = await cliUser(bare.env);
     const app = await createApp(bare.env, a.cookie, "Shop");
     pro(bare.sql, app.id);
-    expect(await json(send(bare.env, "POST", "/api/cli/ask", a.bearer, { id: app.id, question: "How is my app?" }))).toMatchObject({ ok: true, answer: null, why: "no-model", remaining_today: 30 });
+    expect(await json(send(bare.env, "POST", "/api/cli/ask", a.bearer, { id: app.id, question: "How is my app?" }))).toMatchObject({ ok: true, answer: null, why: "no-model", remaining_today: SOLO_RUNS });
     const { env, sql } = setup({ OPENAI_API_KEY: KEY });
     const me = await cliUser(env);
     const mine = await createApp(env, me.cookie, "Shop");
@@ -452,162 +355,57 @@ describe("genclass command: POST /api/cli/ask (src/ask.ts)", () => {
   });
 });
 
-describe("the genclass command is Pro's (src/cli.ts cliPaid; the owner's call of 2026-11-13, 'make the entire CLI paid')", () => {
-  const CHECKOUT = "https://genclass.dev/account/billing?plan=pro&start=1";
-  /** What every gated route answers a Free CLI session where Pro is on sale. */
-  const LOCKED = {
-    ok: false,
-    error: `the genclass command comes with Pro, 3 days free: ${CHECKOUT}`,
-    needs_pro: true,
-    paid: false,
-    plan: "Pro",
-    price: "$15 / developer / month",
-    trial_days: 3,
-    checkout_url: CHECKOUT,
-  };
-  /** A Free account with an app and a CLI session, on a server with these keys. */
-  const freeUser = async (over: Record<string, unknown> = LIVE) => {
-    const t = setup(over);
-    const me = await cliUser(t.env);
-    const app = await createApp(t.env, me.cookie, "Shop");
-    return { ...t, me, app, appStatus: async (bearer = me.bearer) => (await get(t.env, `/api/cli/app?id=${app.id}`, bearer)).status };
-  };
-
-  it("a Free CLI session gets 402 needs_pro on /api/cli/app, with the plan, its price, the trial and where Pro starts", async () => {
-    const { env, me, app } = await freeUser();
-    const r = await get(env, `/api/cli/app?id=${app.id}`, me.bearer);
-    expect(r.status).toBe(402);
-    expect(await r.json()).toEqual(LOCKED);
-  });
-
-  it("every route but the overview and the account is gated, whatever the method; those two say what the command needs", async () => {
-    const { env, sql: db, me, app } = await freeUser();
+describe("plans.json version 10 (the owner, 2026-12-04): Free has the genclass command and what Solo Dev had in version 9 (entitlement cli; src/cli.ts cliVia); the gate of a plan without it is test/cli-account-v9.test.ts", () => {
+  it("a Free CLI session where Solo Dev is sold reaches every route: the dashboard, forwarding, the export, funnels, suggest and ask", async () => {
+    expect(FREE.entitlements).toMatchObject({ cli: true, forwarding: true, export: true, analytics: true, ask: true });
+    const { env } = setup({ ...LIVE, OPENAI_API_KEY: KEY });
+    const me = await cliUser(env);
+    const app = await createApp(env, me.cookie, "Shop");
     const at = `id=${app.id}`;
-    const routes: [string, string, unknown?][] = [
-      ["GET", "/api/cli/github?repo=ada/shop"],
-      ["POST", "/api/cli/suggest", {}],
-      ["GET", `/api/cli/app?${at}`],
-      ["POST", "/api/cli/team/invite", {}],
-      ["GET", `/api/cli/connections?${at}`],
-      ["PUT", `/api/cli/connections/slack?${at}`, { url: SLACK }],
-      ["POST", `/api/cli/connections/slack/test?${at}`, {}],
-      ["GET", `/api/cli/events?${at}`],
-      ["PUT", `/api/cli/funnels?${at}`, { funnels: [] }],
-      ["POST", `/api/cli/link?${at}`, {}],
-      ["POST", "/api/cli/ask", { id: app.id, question: "How is my app?" }],
-      // a wrong method is still the command's
-      ["DELETE", `/api/cli/app?${at}`],
-    ];
-    for (const [method, path, body] of routes) {
-      const r = await send(env, method, path, me.bearer, body);
-      expect([method, path, r.status]).toEqual([method, path, 402]);
-      expect(await r.json()).toMatchObject({ needs_pro: true, paid: false });
-    }
-    // nothing was made or changed behind them
-    expect(db.rows("SELECT (SELECT COUNT(*) FROM team_invites) AS invites, (SELECT COUNT(*) FROM integrations) AS integrations, (SELECT COUNT(*) FROM suggest_usage) AS runs")).toEqual([{ invites: 0, integrations: 0, runs: 0 }]);
-    // the overview and the account answer, with what the command needs and where Pro starts
-    const { checkout_url, plan, price, trial_days } = LOCKED;
-    for (const path of ["/api/cli/overview", "/api/cli/account"]) {
-      const r = await get(env, path, me.bearer);
-      expect([path, r.status]).toEqual([path, 200]);
-      expect((await r.json() as any).cli).toEqual({ paid: false, plan, price, trial_days, checkout_url });
-    }
-    // a signed-out terminal is still told to sign in
-    expect((await call(env, "GET", `/api/cli/app?${at}`, { origin: null })).status).toBe(401);
-  });
-
-  it("the trial is offered once: an account that had a subscription is told the price with no days free", async () => {
-    const { env, sql: db, me } = await freeUser();
-    setPlan(db, me.account.id, "free", { subscription_id: "sub_old0000001", subscription_status: "canceled" });
-    const r = await get(env, "/api/cli/overview", me.bearer);
-    expect((await r.json() as any).cli).toEqual({ paid: false, plan: "Pro", price: "$15 / developer / month", trial_days: null, checkout_url: CHECKOUT });
-    const no = await send(env, "POST", "/api/cli/suggest", me.bearer, {});
-    expect(await no.json()).toMatchObject({ error: `the genclass command comes with Pro: ${CHECKOUT}`, trial_days: null });
-  });
-
-  it("the same account's browser session is never gated: the website keeps Free", async () => {
-    const { env, me, app } = await freeUser();
-    const r = await call(env, "GET", `/api/cli/app?id=${app.id}`, { cookie: me.cookie, origin: null });
-    expect(r.status).not.toBe(402);
+    // the overview and the account say the command works, through the account's own plan
+    for (const path of ["/api/cli/overview", "/api/cli/account"]) expect([path, (await json(get(env, path, me.bearer))).cli]).toEqual([path, { paid: true, via: "plan" }]);
+    expect((await get(env, `/api/cli/app?${at}`, me.bearer)).status).toBe(200);
+    expect((await get(env, "/api/cli/github?repo=ada/shop", me.bearer)).status).toBe(200);
+    // forwarding: Free sets a destination up
+    expect((await send(env, "PUT", `/api/cli/connections/slack?${at}`, me.bearer, { url: SLACK })).status).toBe(200);
+    expect(await json(get(env, `/api/cli/connections?${at}`, me.bearer))).toMatchObject({ forwarding: true, integrations: [{ kind: "slack", enabled: true }] });
+    // the export: Free's batches are kept for it from the first one
+    await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }, ...detection("stale", "/search")]);
+    const r = await get(env, `/api/cli/events?${at}&format=jsonl`, me.bearer);
     expect(r.status).toBe(200);
-    expect((await call(env, "GET", "/api/cli/overview", { cookie: me.cookie, origin: null })).status).toBe(200);
+    expect((await r.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l).event.t)).toEqual(["session", "decision", "detect"]);
+    // funnels, which come with visitor analytics
+    const body = { funnels: [{ name: "Checkout", steps: ["/cart", "/checkout", "/thanks"] }] };
+    expect(await json(send(env, "PUT", `/api/cli/funnels?${at}`, me.bearer, body))).toEqual({ ok: true, funnels: body.funnels });
+    // suggest answers (a digest that is not one is a 400, not a 402), and asking takes one of Free's own runs a day
+    expect((await send(env, "POST", "/api/cli/suggest", me.bearer, {})).status).toBe(400);
+    const model = fakeModel("An answer.");
+    expect(await json(send(env, "POST", "/api/cli/ask", me.bearer, { id: app.id, question: "How is my app?" }, model.fetch))).toEqual({ ok: true, answer: "An answer.", why: null, range: expect.any(String), remaining_today: FREE.suggestions!.per_day - 1, per_day: FREE.suggestions!.per_day, upgrade_url: null });
+    expect(model.calls).toHaveLength(1);
+    // the same account's browser session reads the overview as before
     expect((await json(call(env, "GET", "/api/cli/overview", { cookie: me.cookie, origin: null }))).cli).toEqual({ paid: true, via: "open" });
   });
 
-  it("Pro (active or in its trial), a version-4 project subscription and GenClass's grant open the command", async () => {
-    const { env, sql: db, me, app, appStatus } = await freeUser();
-    expect(await appStatus()).toBe(402);
-    team(db, me.account.id);
-    expect(await appStatus()).toBe(200);
+  it("an app past Free's apps is locked: the command still works, the app's dashboard and asking about it wait for a plan that covers it", async () => {
+    const { env, sql } = setup({ ...LIVE, OPENAI_API_KEY: KEY });
+    const me = await cliUser(env);
+    const apps = [];
+    for (const name of ["Shop", "Blog", "Docs", "Fourth"]) apps.push(await createApp(env, me.cookie, name));
+    expect(FREE.limits.apps).toBe(3);
+    const model = fakeModel("An answer.");
+    const ask = (id: string) => send(env, "POST", "/api/cli/ask", me.bearer, { id, question: "How is my app?" }, model.fetch);
+    // the first 3 apps are Free's
+    for (const a of apps.slice(0, 3)) expect([a.id, (await ask(a.id)).status]).toEqual([a.id, 200]);
+    // the 4th is past them: locked, and no model run is used for it
+    const past = await ask(apps[3]!.id);
+    expect(past.status).toBe(402);
+    expect(await past.json()).toMatchObject({ ok: false, locked: true });
+    expect((await get(env, `/api/cli/app?id=${apps[3]!.id}`, me.bearer)).status).toBe(402);
+    expect(model.calls).toHaveLength(3);
+    // the account's command is not gated by the locked app
     expect((await json(get(env, "/api/cli/overview", me.bearer))).cli).toEqual({ paid: true, via: "plan" });
-    expect((await json(get(env, "/api/cli/account", me.bearer))).cli).toEqual({ paid: true, via: "plan" });
-    setPlan(db, me.account.id, "team", { subscription_status: "trialing" });
-    expect(await appStatus()).toBe(200);
-    // a version-4 subscription of one app
-    setPlan(db, me.account.id, "free", { stripe_mode: null, seats: null, subscription_id: null, subscription_status: null });
-    expect(await appStatus()).toBe(402);
-    pro(db, app.id);
-    expect(await appStatus()).toBe(200);
-    db.db.prepare("UPDATE projects SET plan = NULL, subscription_status = 'canceled' WHERE id = ?").run(app.id);
-    expect(await appStatus()).toBe(402);
-    // GenClass's grant, the account's or one copied onto an app
-    setPlan(db, me.account.id, "free", { comp_until: "9999-12-31T00:00:00.000Z" });
-    expect(await appStatus()).toBe(200);
-    setPlan(db, me.account.id, "free", { comp_until: null });
-    db.db.prepare("UPDATE projects SET comp_until = '9999-12-31T00:00:00.000Z', comp_plan = 'team' WHERE id = ?").run(app.id);
-    expect(await appStatus()).toBe(200);
-    // a grant that has ended does not
-    db.db.prepare("UPDATE projects SET comp_until = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(app.id);
-    expect(await appStatus()).toBe(402);
-  });
-
-  it("an active member of a paying owner's team is not gated; one past the owner's seats is", async () => {
-    const t = setup(LIVE);
-    const owner = await cliUser(t.env, "ada@example.com");
-    team(t.sql, owner.account.id, 2);
-    const shop = await createApp(t.env, owner.cookie, "Shop");
-    const bob = await cliUser(t.env, "bob@example.com");
-    const mine = await createApp(t.env, bob.cookie, "Mine");
-    expect((await get(t.env, `/api/cli/app?id=${mine.id}`, bob.bearer)).status).toBe(402);
-    const inv = (await json(call(t.env, "POST", "/api/team/invites", { body: {}, cookie: owner.cookie }))) as { url: string };
-    expect((await call(t.env, "POST", "/api/team/join", { body: { code: inv.url.split("/").pop() }, cookie: bob.cookie })).status).toBe(200);
-    // bob's own account is still Free, and the command works for him: his own app and the owner's
-    expect((await json(get(t.env, "/api/cli/account", bob.bearer))).plan).toMatchObject({ id: "free" });
-    expect((await get(t.env, `/api/cli/app?id=${mine.id}`, bob.bearer)).status).toBe(200);
-    expect((await get(t.env, `/api/cli/app?id=${shop.id}`, bob.bearer)).status).toBe(200);
-    expect((await json(get(t.env, "/api/cli/overview", bob.bearer))).cli).toEqual({ paid: true, via: "team" });
-    // and he works under the team's plan: its name, its suggestions, no offer of a second Pro (cli.ts workingAccess)
-    const seen = await json(get(t.env, "/api/cli/overview", bob.bearer));
-    // the plan the member works under: the team's, paid (`source`), through the team (`via`)
-    expect(seen.plan).toEqual({ id: "team", name: "Pro", source: "paid", via: "team" });
-    expect(seen.suggestions).toMatchObject({ per_day: 30, shown: null });
-    expect(seen.offer).toBeNull();
-    const acct = await json(get(t.env, "/api/cli/account", bob.bearer));
-    // the team's plan as the member's screens show it: whose team, its apps, its history, what it includes
-    expect(acct.team_plan).toEqual({ id: "team", name: "Pro", source: "paid", owner: "ada@example.com", apps: 3, used_apps: 1, history_days: 90, includes: { analytics: true, forwarding: true, export: true, private_repositories: true } });
-    expect(acct.limits).toMatchObject({ suggestions_per_day: 30, suggestions_shown: null });
-    expect(acct.offer).toBeNull();
-    // the owner down to one seat: bob is past it, and so gated again
-    team(t.sql, owner.account.id, 1);
-    expect((await get(t.env, `/api/cli/app?id=${mine.id}`, bob.bearer)).status).toBe(402);
-    // the owner on Free: nothing to share
-    team(t.sql, owner.account.id, 2);
-    expect((await get(t.env, `/api/cli/app?id=${mine.id}`, bob.bearer)).status).toBe(200);
-    setPlan(t.sql, owner.account.id, "free", { stripe_mode: null, subscription_status: "canceled" });
-    expect((await get(t.env, `/api/cli/app?id=${mine.id}`, bob.bearer)).status).toBe(402);
-  });
-
-  it("nothing is gated where nothing is sold to the account: no Stripe key, a test key it is not listed for, PLAN_GATES open", async () => {
-    const none = await freeUser({ INTEGRATIONS_KEY: SEAL });
-    expect(await none.appStatus()).toBe(200);
-    expect((await json(get(none.env, "/api/cli/overview", none.me.bearer))).cli).toEqual({ paid: true, via: "open" });
-    const test = await freeUser({ STRIPE_SECRET_KEY: "sk_test_fake" });
-    expect(await test.appStatus()).toBe(200);
-    // the test key sells to the accounts on its list: there the command is Pro's
-    const listed = await freeUser({ STRIPE_SECRET_KEY: "sk_test_fake", STRIPE_TEST_ACCOUNTS: "ada@example.com" });
-    expect(await listed.appStatus()).toBe(402);
-    const open = await freeUser({ ...LIVE, PLAN_GATES: "open" });
-    expect(await open.appStatus()).toBe(200);
-    expect((await json(get(open.env, "/api/cli/account", open.me.bearer))).cli).toEqual({ paid: true, via: "open" });
+    // GenClass's grant of Enterprise covers every app of the account
+    sql.db.prepare("UPDATE accounts SET comp_until = '9999-12-31T00:00:00.000Z' WHERE id = ?").run(me.account.id);
+    expect((await ask(apps[3]!.id)).status).toBe(200);
   });
 });

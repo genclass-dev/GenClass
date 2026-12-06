@@ -22,9 +22,9 @@
 //   set on its own, identifiers, conditional code, GenClass.init's options where /auto or the script tag already
 //   started GenClass. It is named in the "Not read" row, and for every option it may set the map takes the reading
 //   that sends and keeps more: diagnostics on to genclass.dev, the model from jsDelivr, no consent gate, while what
-//   is off by default (analytics, page text, learned flows, sinks) stays as the files say it.
-// - The consent gate is described as working only where the project's runtime has it: 0.3.0-beta.6 and earlier
-//   ignore the option, and the map says so.
+//   is off by default (analytics, Live Watch, page text, learned flows, sinks) stays as the files say it.
+// - The consent gate is described as working only where the project's runtime has it: 0.3.0 and earlier ignore the
+//   option, and the map says so.
 // - It is not legal advice and says so: the guidance names the rules and the regulators' readings, and leaves the
 //   call to the person.
 
@@ -40,8 +40,11 @@ const CSP_DOC = "https://github.com/genclass-dev/GenClass/blob/main/packages/run
 const CONSENT_DOC = "https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md#consent";
 /** The call a consent banner makes (the runtime's InitOptions.consent): GenClass.consent(...) or a runtime's consent(...). */
 const CONSENT_CALL = "GenClass.consent({ diagnostics, analytics, storage, model })";
-/** The last runtime release without the consent gate (TELEMETRY.md "Consent": "0.3.0-beta.6 and earlier"). */
-export const LAST_WITHOUT_CONSENT = "0.3.0-beta.6";
+/**
+ * The last runtime release without the consent gate (TELEMETRY.md "Consent": "0.3.0 and earlier"; the gate is on the
+ * alpha line after 0.3.0, so 0.3.0-beta.7 to 0.3.0 from npm have none either).
+ */
+export const LAST_WITHOUT_CONSENT = "0.3.0";
 /** The four parts the consent gate holds (the runtime's CONSENT_PARTS). */
 const PARTS = ["diagnostics", "analytics", "storage", "model"];
 const MODES = ["observe", "guard", "heal"];
@@ -517,6 +520,8 @@ function fromPairs(pairs, sameOrigin = false) {
     else if (k === "token" && v) o.token = v;
     else if (k === "sink" || k === "sinks") o.sinks = isOff(lv) ? [] : v.split(/[,+|\s]+/).filter((x) => x && !(sameOrigin && isAbsolute(webhookOf(x) ?? "")));
     else if (k === "analytics") o.analytics = !isOff(lv);
+    // Live Watch and recordings (src/cdn/config.ts "watch"): on unless the value turns it off, as analytics
+    else if (k === "watch") o.watch = !isOff(lv);
     // the gate only holds GenClass back and fails closed: "denied", else "pending" (bare, "granted", "true", a typo)
     else if (k === "consent") o.consent = lv === "denied" ? "denied" : "pending";
     else if (k === "visual") o.visual = isOff(lv) ? false : lv === "local" ? "local" : lv === "fix" ? { on: true, fix: true } : true;
@@ -803,11 +808,12 @@ function integration(o, modes) {
 
 /**
  * Whether createRuntime options turn on something that sends or keeps (createRuntime starts with none of it):
- * telemetry, a model, analytics, sinks, learned state, the session sample, the visual checks, an acting mode, or code.
+ * telemetry, a model, analytics, Live Watch, sinks, learned state, the session sample, the visual checks, an acting
+ * mode, or code.
  */
 const turnsOn = (o) =>
   !!o?.[SPREAD] ||
-  ["telemetry", "model", "analytics", "sinks", "learn", "sample", "visual"].some((k) => o[k] !== undefined && o[k] !== false && !(Array.isArray(o[k]) && !o[k].length)) ||
+  ["telemetry", "model", "analytics", "watch", "sinks", "learn", "sample", "visual"].some((k) => o[k] !== undefined && o[k] !== false && !(Array.isArray(o[k]) && !o[k].length)) ||
   (o.mode !== undefined && o.mode !== "observe");
 
 // ------------------------------------------------------------- options code may set: the reading that sends more
@@ -853,8 +859,8 @@ const top = (vals, rank, none) => {
  * For each option a taint may set: the value that sends and keeps more of what the files say (`known`: the reading
  * without the code, and what the code sets where the text says it) and what code may set (`unknown`). Code may always
  * leave the default (telemetry on to genclass.dev, the model from jsDelivr, no consent gate, the breaker's
- * sessionStorage entry); what is off by default (analytics, page text, learned flows, the sample, sinks, the visual
- * checks, an acting mode, the token) stays as the files say it.
+ * sessionStorage entry); what is off by default (analytics, Live Watch, page text, learned flows, the sample, sinks,
+ * the visual checks, an acting mode, the token) stays as the files say it.
  */
 const WIDEN = {
   telemetry: (known, unknown) => {
@@ -866,6 +872,8 @@ const WIDEN = {
   consent: (known, unknown) => (unknown ? undefined : consentRank(top(known, consentRank, false)) === 2 ? undefined : top(known, consentRank, false)),
   breaker: (known, unknown) => (unknown ? undefined : top(known, breakerRank, false)),
   analytics: (known) => known.find((v) => v === true || isObj(v)) ?? known[0],
+  // on in any reading the files give, with maskText off in that reading if any says so (more text is sent)
+  watch: (known) => known.find((v) => v === true || (isObj(v) && v.maskText !== true)) ?? known.find((v) => isObj(v)) ?? known[0],
   learn: (known) => top(known, learnRank, known[0]),
   sample: (known) => known.find((v) => typeof v === "number" && v > 0 && v < 1) ?? known[0],
   sinks: (known) => {
@@ -990,6 +998,11 @@ function setupFrom(found, unreadIn, t) {
   if (telemetry === "off") situation = false;
   const analytics = o.analytics === true || isObj(o.analytics);
   code("analytics", o.analytics);
+  // Live Watch and recordings (the runtime's InitOptions.watch: true or { maskText, sample, automation }); off by
+  // default, and it needs diagnostics and the app's token (or an own endpoint), as analytics do
+  const watch = o.watch === true || isObj(o.watch);
+  const watchMaskText = isObj(o.watch) && o.watch.maskText === true;
+  code("watch", o.watch);
   // the visual checks: "local" by default (off in createRuntime); on (true or { on: true }), with fixes (fix: true or
   // a list), or off
   const vis = o.visual;
@@ -1098,6 +1111,8 @@ function setupFrom(found, unreadIn, t) {
     telemetry,
     endpoint,
     analytics,
+    watch,
+    watchMaskText,
     situation,
     visual,
     model,
@@ -1241,6 +1256,15 @@ export async function readSetup(o = {}, deps = {}) {
 const PART_NAME = { diagnostics: "diagnostics", analytics: "analytics", storage: "storage", model: "the model" };
 const list = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
+/** Whether Live Watch records (TELEMETRY.md "Live Watch and recordings"): watch on, diagnostics on, the app's key or an own endpoint. */
+const records = (s) => !!s.watch && s.telemetry !== "off" && (!!s.token || s.telemetry === "own");
+
+/** What a Live Watch recording holds (TELEMETRY.md "Live Watch and recordings"), for its recipient's row. */
+const watchWhat = (s) =>
+  `Live Watch recordings (watch): what the visitor's screen shows, as structure, not video: the page's elements, attributes, text and styles (with the text of each stylesheet the page can read, once per recording), image and stylesheet addresses and the page's address without its query; then its changes, the pointer, clicks, scrolling, the window size, the device class, page changes, whether the tab is visible, how fast each page painted, and flags for rage clicks, errors (their name, message and place) and GenClass findings. ${
+    s.watchMaskText ? "With maskText every text is dots, an error is its name only and a finding its diagnosis only." : "Unlike diagnostics, it sends page text."
+  } Typed values are dots of the same length, and e-mail addresses and runs of 9 or more digits in any text are dots; never a password, card or one-time-code field, a hidden input's value, a script, an inline handler, or the query string or fragment. Crawlers and automated browsers are not recorded.`;
+
 /**
  * What the setup means, as rows of plain sentences: what leaves the visitor's browser and where it goes, what stays on
  * their device, the opt-outs, the guidance per region, the lines that make it send and keep nothing, and the
@@ -1266,11 +1290,13 @@ export function dataMap(s) {
   };
   const rtName = `@genclass/runtime${s.runtimeVersion ? ` ${s.runtimeVersion}` : ""}${s.runtimeSource === "script tag" ? " (the script tag's version)" : ""}`;
   const script = s.script?.host ? s.script : null;
+  // Live Watch: under the consent gate it goes with analytics and diagnostics, its tab entry with storage too
+  const recording = records(s);
 
   if (script)
     sent.push({
       to: `${script.host} (${/(?:^|\.)jsdelivr\.net$|^unpkg\.com$/.test(script.host) ? "a public CDN" : "another host"} serving GenClass's script tag)`,
-      what: `Nothing about the visitor: the browser downloads GenClass's script from it on every page load${script.base ? `; the parts it loads later come from ${script.baseHost ?? "your own site"} (data-base)` : ", and the parts it loads later from the same place (the model's worker and ONNX Runtime's code, the devtools overlay, the visual checks, named sinks, analytics)"}, so it receives the visitor's IP address and user agent, as any CDN does.`,
+      what: `Nothing about the visitor: the browser downloads GenClass's script from it on every page load${script.base ? `; the parts it loads later come from ${script.baseHost ?? "your own site"} (data-base)` : ", and the parts it loads later from the same place (the model's worker and ONNX Runtime's code, the devtools overlay, the visual checks, named sinks, analytics, Live Watch's recorder)"}, so it receives the visitor's IP address and user agent, as any CDN does.`,
       why: `To run GenClass on the page.${s.consent && !ignored ? " The consent gate cannot hold it: the tag loads before GenClass runs." : ""}`,
       keep: `${script.host}'s own logs.`,
       gate: false,
@@ -1278,7 +1304,7 @@ export function dataMap(s) {
   if (s.telemetry === "on") {
     sent.push({
       to: "genclass.dev (GenClass's collector, a Cloudflare Worker; stored in Cloudflare R2)",
-      what: `Diagnostics about GenClass's own decisions: the site's hostname, the page route with ids replaced (no query or fragment), the mode, each decision's kind, confidence and outcome, counts and timings, a random id that is new on every page load, and the device class (CPU cores, memory, GPU, connection type). The collector adds the visitor's country from the request and stores no IP address, user agent, cookie or header.${s.situation ? " Situation text is on (include: { situation: true }): it can hold query strings, the page title, error messages, the first 40 characters typed into ordinary inputs and short state values, after the redactor." : " No page text."}${s.visual === "on" || s.visual === "on, with fixes" ? " With the visual checks on: counts per check and page, never selectors, text, colours or URLs." : ""}`,
+      what: `Diagnostics about GenClass's own decisions: the site's hostname, the page route with ids replaced (no query or fragment), the mode, each decision's kind, confidence and outcome, counts and timings, a random id that is new on every page load, and the device class (CPU cores, memory, GPU, connection type). The collector adds the visitor's country from the request and stores no IP address, user agent, cookie or header.${s.situation ? " Situation text is on (include: { situation: true }): it can hold query strings, the page title, error messages, the first 40 characters typed into ordinary inputs and short state values, after the redactor." : recording ? " No page text in diagnostics (Live Watch, below, sends it)." : " No page text."}${s.visual === "on" || s.visual === "on, with fixes" ? " With the visual checks on: counts per check and page, never selectors, text, colours or URLs." : ""}`,
       why: `Model evaluation and training by GenClass's maintainers${s.token ? ", and this app's dashboard. For an app in a genclass.dev account, also what its owner turns on there: an export of its stored batches, and forwarding of each likely detection (problem type, confidence, trigger, page route, versions, time; never page text) to the services chosen (Sentry, PostHog, Datadog, Slack or a webhook). On a paid plan, genclass ask and the email reports pass the dashboard's numbers (page paths, problem kinds, counts) to OpenAI's API (PRIVACY.md)" : ""}.${after("diagnostics")}`,
       keep: "90 days (1 year for an app on a plan with a year of history).",
     });
@@ -1290,6 +1316,13 @@ export function dataMap(s) {
         keep: "90 days.",
       });
     }
+    if (recording)
+      sent.push({
+        to: "genclass.dev, for this app's Live Watch and Recordings only (never used for training)",
+        what: `${watchWhat(s)} With each recording the collector keeps the visitor's coarse country and city, never the IP address, region, postal code or coordinates.`,
+        why: `This app's Live Watch and Recordings: its dashboard plays a visit back, or streams it while someone watches, and its owner's terminal and coding agent read them as text (the genclass command, @genclass/mcp); never forwarded.${after("analytics", "diagnostics")}`,
+        keep: "30 days (the app's owner can delete a recording at once; deleting the app or the account deletes them all). Visits from the EU, the EEA, the UK, Switzerland and Quebec are refused, and nothing of them is kept.",
+      });
   } else if (s.telemetry === "own") {
     sent.push({
       to: `${s.endpoint ?? "your own endpoint"} (your own collector: telemetry.endpoint)`,
@@ -1297,6 +1330,13 @@ export function dataMap(s) {
       why: `Whatever your collector does with them.${after("diagnostics")}`,
       keep: "As your collector keeps them.",
     });
+    if (recording)
+      sent.push({
+        to: `${s.endpoint ?? "your own endpoint"} (your own collector: Live Watch recordings go next to telemetry.endpoint, to /watch)`,
+        what: watchWhat(s),
+        why: `Whatever your collector does with them.${after("analytics", "diagnostics")}`,
+        keep: "As your collector keeps them.",
+      });
   }
   // the model's files (model.baseUrl) and ONNX Runtime's wasm (ortWasmPaths) each come from jsDelivr unless set
   const filesHost = s.model === "cdn" ? JSDELIVR : s.model === "other" ? s.modelHost : null;
@@ -1325,24 +1365,28 @@ export function dataMap(s) {
   if (s.mode !== "observe" && (s.breaker ?? "session") === "session") kept.push({ part: "storage", short: "the safety breaker's state in sessionStorage", where: "sessionStorage (genclass:breaker)", what: `Only after GenClass's safety breaker trips in ${s.mode} mode: when and why it stopped acting, so the tab stays downgraded for its session. Never page data.${after("storage")}`, off: "breaker: { persist: false } (kept in memory only)" });
   if (s.sampled) kept.push({ part: "storage", short: "the session's act or observe bucket in sessionStorage", where: "sessionStorage (genclass:bucket)", what: `Whether this tab's session is one that may act or only observes (the sample option), drawn once per session.${after("storage")}`, off: "no sample option (every session acts the same)" });
   if (s.analytics && (s.token || s.telemetry === "own")) kept.push({ part: "analytics", short: "an analytics visit id in localStorage", where: "localStorage (genclass.analytics.*)", what: `One entry with no expiry: a random visit id, the time of the last page view or event, and a flag that the browser visited before. A page view more than 30 minutes after that time, or a visit from another site or a campaign link, replaces the id; runtime.analytics.stop() removes the entry.${after("analytics", "diagnostics")}`, off: "analytics: false" });
+  // Live Watch's tab entry: written through the runtime's own storage, so under the gate it waits for storage too
+  if (recording) kept.push({ part: "analytics", parts: ["analytics", "diagnostics", "storage"], short: "a Live Watch recording id in sessionStorage", where: "sessionStorage (genclass.watch.*)", what: `One entry for the tab's recording, so the pages of a visit are one recording: its id (or a mark that this visit is not sampled), when it started and last sent, the next chunk's number, the page loads, clicks and flags so far, the route it started on and the keys of the stylesheets it sent. After 30 idle minutes a new recording starts; the entry goes with the tab, and runtime.watch.stop() removes it.${after("analytics", "diagnostics", "storage")}`, off: "watch: false" });
   if (s.model !== "off") kept.push({ part: "model", short: "the model's files in Cache Storage", where: "Cache Storage", what: `The model's files and ONNX Runtime's wasm (cache "genclass-runtime-v1"), so they are not downloaded again.${after("model")}`, off: "model: false (no model: GenClass then only observes without a diagnosis)" });
-  for (const x of kept) x.held = held(x.part);
+  for (const x of kept) x.held = (x.parts ?? [x.part]).some(held);
 
-  // what the opt-outs stop: diagnostics and analytics (TELEMETRY.md "Opting out"), nothing else
+  // what the opt-outs stop: diagnostics and analytics, and Live Watch with them (TELEMETRY.md "Opting out", "Live
+  // Watch and recordings"), nothing else
   const still = [];
   if (sinkCount) still.push("webhook sinks still post findings");
   if (modelHosts.length) still.push(`the model still downloads from ${list(modelHosts)}`);
   if (script) still.push(`the script still loads from ${script.host}`);
   if (kept.some((x) => x.part === "storage")) still.push("GenClass's own storage entries are still kept");
+  const stops = recording ? "diagnostics, analytics or Live Watch recordings" : "diagnostics or analytics";
   const optOuts = [
-    `Global Privacy Control (navigator.globalPrivacyControl): no diagnostics or analytics are sent from that browser${still.length ? ` (it stops nothing else: ${still.join("; ")})` : ""}`,
-    "?genclass=no-telemetry in the address: no diagnostics or analytics for one page load (?genclass=off turns GenClass off)",
-    'localStorage "genclass.telemetry" = "off": no diagnostics or analytics, per browser and site',
+    `Global Privacy Control (navigator.globalPrivacyControl): no ${stops} are sent from that browser${still.length ? ` (it stops nothing else: ${still.join("; ")})` : ""}`,
+    `?genclass=no-telemetry in the address: no ${stops} for one page load (?genclass=off turns GenClass off)`,
+    `localStorage "genclass.telemetry" = "off": no ${stops}, per browser and site`,
   ];
 
   const sendsToGenClass = s.telemetry === "on";
-  const notKnown = support === null && !!s.consent ? `Whether ${s.runtimeVersion ? `this project's ${rtName}` : "the runtime this project ships"} has the consent gate could not be told from its files: 0.3.0-beta.6 and earlier ignore the option, so check the release you ship before relying on it.` : null;
-  const gateUnknown = support === null ? ' (consent: "pending" needs a runtime with the consent gate: 0.3.0-beta.6 and earlier ignore it)' : "";
+  const notKnown = support === null && !!s.consent ? `Whether ${s.runtimeVersion ? `this project's ${rtName}` : "the runtime this project ships"} has the consent gate could not be told from its files: 0.3.0 and earlier ignore the option, so check the release you ship before relying on it.` : null;
+  const gateUnknown = support === null ? ' (consent: "pending" needs a runtime with the consent gate: 0.3.0 and earlier ignore it)' : "";
   const eu = [];
   if (ignored)
     eu.push(`consent: "${s.consent}" is set, but this project's ${rtName} has no consent gate: it ignores the option, so everything listed here starts with the page, and GenClass.consent is not a function there${s.consentCall ? " (your banner's call to it throws)" : ""}. Until the project runs a release with the gate, start GenClass with telemetry: false where consent is needed (TELEMETRY.md), and serve the model from your own site.`);
@@ -1375,6 +1419,15 @@ export function dataMap(s) {
     );
   if (s.telemetry === "own" && !held("diagnostics")) eu.push(`Diagnostics go to your own collector (${s.endpoint ?? "telemetry.endpoint"}): the runtime reads facts from the visitor's device and sends them there, which regulators read as within ePrivacy Article 5(3) (EDPB Guidelines 2/2023). Get consent, or rely on an exemption you have checked, and name the collector's operator as a recipient if it is not you.`);
   if (s.analytics && (s.token || s.telemetry === "own") && !held("analytics")) eu.push("Analytics are on: they are not strictly necessary for the service, so start them off there and call runtime.analytics.start() after consent, unless you rely on an exemption you have checked.");
+  // Live Watch (TELEMETRY.md "Live Watch and recordings": genclass.dev refuses those regions; elsewhere the app asks first)
+  if (recording && !held("analytics")) {
+    const gated = support === false ? "" : `, or, with consent: "pending", grant analytics and diagnostics with GenClass.consent(...)${gateUnknown}`;
+    eu.push(
+      s.telemetry === "on"
+        ? `Live Watch is on: it records what visitors see and do on the page, its text included, for this app's dashboard. genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them and keeps nothing of them); anywhere else, ask first: leave watch off and call runtime.watch.start() once the visitor agrees${gated}.`
+        : `Live Watch is on and sends recordings of the page, its text included, to your own collector: ask first, leaving watch off and calling runtime.watch.start() once the visitor agrees${gated}, and name the collector's operator as a recipient if it is not you.`,
+    );
+  }
   if (!held("model") && modelHosts.includes(JSDELIVR)) eu.push(`${filesHost === JSDELIVR ? "The model" : "ONNX Runtime's wasm"} comes from jsDelivr, which receives visitors' IP addresses. A German court awarded damages over an IP address sent to a font CDN without consent (LG Munich I, 3 O 17493/20, 2022). Serving ${filesHost === JSDELIVR ? "the model" : "the wasm"} from your own site removes that recipient.`);
   for (const h of modelHosts.filter((x) => x !== JSDELIVR)) if (!held("model")) eu.push(`The model is downloaded from ${h}, which receives visitors' IP addresses: name it as a recipient, or serve the model from your own site.`);
   if (script) eu.push(`GenClass's script comes from ${script.host} on every page load, before GenClass runs (no consent option can hold it), so ${script.host} receives visitors' IP addresses: name it as a recipient, or serve the file from your own site.`);
@@ -1398,7 +1451,7 @@ export function dataMap(s) {
     );
 
   const us = [
-    "Global Privacy Control turns GenClass's diagnostics and analytics off for every visitor, wherever they are. GenClass does not sell or share data for advertising.",
+    `Global Privacy Control turns GenClass's ${recording ? "diagnostics, analytics and Live Watch recordings" : "diagnostics and analytics"} off for every visitor, wherever they are. GenClass does not sell or share data for advertising.`,
     sendsToGenClass ? "Under the CCPA, a vendor that receives personal information needs a service-provider contract; GenClass's data processing terms are not published yet, so if you need one before they are, use telemetry off." : "Nothing reaches GenClass, so there is no vendor to contract with for the runtime.",
     "Health, finance and children's sites: use telemetry off (TELEMETRY.md says the same). There is no business associate agreement for HIPAA.",
   ];
@@ -1409,12 +1462,13 @@ export function dataMap(s) {
   if (!s.consent && support !== false && (sent.some((x) => x.gate !== false) || kept.some((x) => x.where !== "Cache Storage")))
     strict.push([
       'consent: "pending"',
-      `for sites that need consent (EU, EEA, UK): GenClass observes on the page and sends, stores and downloads nothing of its own until your consent banner calls ${CONSENT_CALL}; what the visitor grants then runs as described above${sinkCount ? " (your sinks are not gated)" : ""}${support === null ? ". It needs a runtime with the consent gate: 0.3.0-beta.6 and earlier ignore it" : ""}`,
+      `for sites that need consent (EU, EEA, UK): GenClass observes on the page and sends, stores and downloads nothing of its own until your consent banner calls ${CONSENT_CALL}; what the visitor grants then runs as described above${sinkCount ? " (your sinks are not gated)" : ""}${support === null ? ". It needs a runtime with the consent gate: 0.3.0 and earlier ignore it" : ""}`,
       null,
     ]);
   if (s.telemetry === "on") strict.push(["telemetry: false", "nothing goes to genclass.dev (the dashboard stays empty)", "npx genclass init --no-telemetry"]);
   if (s.analytics) strict.push(["analytics: false", "no visitor analytics, and no visit id in localStorage", null]);
-  if (modelHosts.length) strict.push(['model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" }', "the model and ONNX Runtime's wasm are served from your own site: no CDN sees your visitors for them", `npx @genclass/runtime@beta fetch-model ${s.publicDir ?? "public"}/genclass-model`]);
+  if (s.watch) strict.push(["watch: false", "no Live Watch recordings: nothing of the page or of what the visitor does on it is sent, and no recording id is kept in sessionStorage", null]);
+  if (modelHosts.length) strict.push(['model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" }', "the model and ONNX Runtime's wasm are served from your own site: no CDN sees your visitors for them", `npx @genclass/runtime fetch-model ${s.publicDir ?? "public"}/genclass-model`]);
   if (s.learn !== "none") strict.push(["learn: { persist: false }", "no learned state is kept on the device", null]);
   if (s.situation) strict.push(["telemetry: { include: { situation: false } }", "no page text, even with telemetry on", null]);
 
@@ -1482,8 +1536,21 @@ function setupRows(s, m = dataMap(s)) {
   rows.push(
     ["Diagnostics", s.telemetry === "off" ? "off" : s.telemetry === "own" ? `to your own collector (${s.endpoint ?? "telemetry.endpoint"})` : `on${s.headless ? "" : " (the default)"}, to genclass.dev`],
     ["Dashboard", s.token ? "this app's key is set: diagnostics also fill its dashboard" : "no app key"],
-    ["Page text", s.situation ? "on (include: { situation: true })" : "off (the default)"],
+    [
+      "Page text",
+      [s.situation ? "on (include: { situation: true })" : null, records(s) ? `in Live Watch recordings (watch${s.watchMaskText ? ", with maskText: every text is dots" : ""})` : null].filter(Boolean).join("; ") || "off (the default)",
+    ],
     ["Analytics", s.analytics ? (s.token || s.telemetry === "own" ? "on" : "asked for, but they need the app's key or your own endpoint") : "off (the default)"],
+    [
+      "Live Watch",
+      !s.watch
+        ? "off (the default)"
+        : records(s)
+          ? "on: the page is recorded for this app's Live Watch and Recordings"
+          : s.telemetry === "off"
+            ? "asked for, but it needs diagnostics on"
+            : "asked for, but it needs the app's key or your own endpoint",
+    ],
     ["Visual checks", s.visual === "local" ? "on localhost only (the default)" : s.visual],
     [
       "Model",
@@ -1513,7 +1580,7 @@ function consentRow(s, rtName) {
   if (waits && (s.sinks.length || s.sinkPaths?.length || s.sinkCode)) row += "; your webhook sinks still send";
   if (waits && s.script?.host) row += `; the script still loads from ${s.script.host}`;
   if (waits && !s.consentCall) row += "; no GenClass.consent(...) call found in these files";
-  if (s.consentSupported === null) row += "; whether the runtime here has the gate is not known (0.3.0-beta.6 and earlier ignore it)";
+  if (s.consentSupported === null) row += "; whether the runtime here has the gate is not known (0.3.0 and earlier ignore it)";
   return row;
 }
 

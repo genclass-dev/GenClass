@@ -100,7 +100,7 @@ describe("mcp: genclass_setup installs the newest runtime line at the exact vers
 
   it("no runtime, 0.2.x, a range without a version, or an older installed copy: install the pinned version, named as the newest line", () => {
     expect(setupText(app({}))).toContain(INSTALL);
-    expect(setupText(app({}))).toContain("newest runtime line (npm tag beta) at the exact version this server was tested with");
+    expect(setupText(app({}))).toContain("Install the runtime at the exact version this server was tested with");
     expect(setupText(app({}))).not.toContain("@genclass/runtime@beta");
     expect(setupText(app({ "@genclass/runtime": "^0.2.0" }))).toContain(`this project has "^0.2.0": ${INSTALL}`);
     for (const r of ["*", "latest", ""]) expect(setupText(app({ "@genclass/runtime": r }))).toContain(INSTALL);

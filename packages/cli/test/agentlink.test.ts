@@ -4,7 +4,7 @@
 // planner writes or edits parses (esbuild), the entry is otherwise byte for byte what it was, and every form
 // round-trips to the files as they were before init, with no problem reported.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { buildSync, transformSync } from "esbuild";
@@ -739,6 +739,21 @@ describe("the walk's Coding agent step: the MCP server, the skill and the link i
     expect(flat).toContain("the installed @genclass/runtime 0.2.3 has no agent entry");
     expect(flat).toContain(runtimeUpgrade("npm"));
     expect((await readState({ cwd: dir }, { runGit: () => null })).steps.find((x) => x.id === "agent")!).toMatchObject({ state: "done", detail: ".mcp.json · dev page: link by hand" });
+    // 0.2.3 runs in the dev build and prints its [GenClass] lines: how to see it now, with the page listed once the
+    // upgrade and the lines are in (merge review)
+    expect(flat).toContain("See it work now (before any deploy)");
+    expect(flat).toContain("GenClass prints [GenClass] lines in the browser console");
+    expect(flat).toContain(`it lists your page once ${runtimeUpgrade("npm")} has run and those lines are in.`);
+  });
+
+  it("no runtime installed (GenClass's lines are in, its package is not): the upgrade first, and nothing to see in the dev build yet", async () => {
+    const dir = setUpApp();
+    rmSync(join(dir, "node_modules"), { recursive: true, force: true });
+    const said = await printed(async () => expect(await connectAgent({ cwd: dir }, { yes: true })).toBe("done"));
+    const flat = said.replace(/\s+/g, " ");
+    expect(flat).toContain("@genclass/runtime is not installed: first run");
+    expect(flat).toContain(`Left to do: run ${runtimeUpgrade("npm")}`);
+    expect(flat).not.toContain("See it work now");
   });
 
   it("without a terminal and without --yes nothing is written; the Dashboard step's waiting text says how to see it now", async () => {

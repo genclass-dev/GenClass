@@ -4,7 +4,8 @@
 //   STRIPE_SECRET_KEY=sk_test_... node scripts/stripe-setup.mjs     test mode first
 //   STRIPE_SECRET_KEY=sk_live_... node scripts/stripe-setup.mjs     then live
 //
-// The key is for GenClass's own Stripe account ("GenClass", in the Stripe organization "GenClass"). GenClass used to
+// The key is for GenClass's own Stripe account, "GenClass, Inc." (acct_1UbrVURxjlQiodf9, since 2026-11-28; before
+// that, "GenClass", acct_1UQIFDKdAcQCxrpH). GenClass used to
 // bill through a Stripe account shared with another business, and this script keeps the rules it had then: it creates,
 // finds and edits only GenClass's own objects, and never lists, changes, archives or deletes anything else
 // (telemetry-worker/README.md, "Stripe object ownership"):
@@ -19,7 +20,11 @@
 // 2. each plan's monthly price under its lookup key from billing/plans.json (all start with genclass_). Prices are
 //    read only by those lookup keys; a key on another product's price stops the script. A changed amount gets a new
 //    price: the old one is archived and keeps a genclass_..._retired_<price id> lookup key, so its subscribers stay
-//    on it and on their plan (the worker reads a plan from a genclass_ lookup key and the product's metadata);
+//    on it and on their plan (the worker reads a plan from a genclass_ lookup key and the product's metadata). The
+//    private prices (GENCLASS_PLANS_PRIVATE, the JSON of the Worker secret PLANS_PRIVATE, or GENCLASS_PLANS_PRIVATE_FILE
+//    naming a file that holds it; never committed) are made the same way; a price that names a product (stripe_product,
+//    on a plan for its own price or on one of its country_prices) is on that product, with the plan's name and
+//    metadata, because the Billing Portal's seat changes allow one monthly price a product;
 // 3. its webhook endpoint https://genclass.dev/api/billing/webhook with the description "GenClass billing", for the
 //    events the worker handles and no others (the customer.subscription events, invoice.paid, charge.refunded and
 //    charge.dispute.created; the worker reads only ids and amounts from the last three, which carry the buyer's
@@ -29,14 +34,19 @@
 //    STRIPE_WEBHOOK_SECRET in live mode, STRIPE_WEBHOOK_SECRET_TEST in test mode, so a test run can never replace
 //    the live secret. An existing endpoint keeps its secret, since Stripe shows a secret only once (--new-webhook
 //    deletes GenClass's endpoint, the one with that exact URL and description, and makes a new one);
-// 4. its own Billing Portal configuration (metadata genclass=1, a headline naming GenClass): cancel at the end of the
-//    period, update the card, invoices, and change the email or tax id on the GenClass customer (no address: GenClass
-//    has no use for one). It offers no plan switch: a subscription sold through Managed Payments cannot take another
+// 4. its own Billing Portal configuration (metadata genclass=1, a headline naming GenClass): update the card,
+//    invoices, and change the email or tax id on the GenClass customer (no address: GenClass has no use for one).
+//    It offers no cancelling: a plan is cancelled on GenClass's own billing page, behind a warning and one offer to
+//    stay (the owner, 2026-11-18; telemetry-worker/src/billing.ts cancel routes). It offers no plan switch: a subscription sold through Managed Payments cannot take another
 //    plan's price, so the billing page switches plans with a new Checkout (telemetry-worker/src/billing.ts). To find
 //    it the script lists the non-default configurations (is_default=false), reading their settings and changing none
 //    but its own: the account's default configuration is never read or changed, and GenClass's is never made the
 //    default. Its id goes to the worker with `npx wrangler secret put` (STRIPE_PORTAL_CONFIGURATION in live mode,
 //    STRIPE_PORTAL_CONFIGURATION_TEST in test mode): the worker fetches that one configuration by id, and lists none.
+// 5. the coupon of that offer to stay (telemetry-worker/src/stripe.ts RETENTION_COUPON and RETENTION_MAX: 15% off for
+//    6 months, metadata genclass=1), read by its id and created when missing. Stripe coupons cannot be edited: one
+//    with other terms is reported and left alone (the worker offers it only within RETENTION_MAX), and one with that
+//    id that is not GenClass's stops the script.
 // Everything is read and checked first; changes start only when every check passed. Then it prints the remaining
 // steps. Running it again changes only what differs (its portal configuration is written again with the same
 // settings, and its id stored again). Account-wide settings (Managed Payments, business details, branding, customer
@@ -66,7 +76,24 @@ const LOOKUP_PREFIX = "genclass_";
 const stripeTs = readFileSync(join(WORKER, "src/stripe.ts"), "utf8");
 export const API_VERSION = /export const STRIPE_VERSION = "([^"]+)"/.exec(stripeTs)?.[1];
 export const EVENTS = [...(/export const WEBHOOK_EVENTS = \[([^\]]+)\]/.exec(stripeTs)?.[1] ?? "").matchAll(/"([a-z_.]+)"/g)].map((m) => m[1]);
+/** The offer to stay's coupon id and terms, as the worker has them (src/stripe.ts RETENTION_COUPON, RETENTION_MAX). */
+export const RETENTION_COUPON = /export const RETENTION_COUPON = "([a-z0-9_]+)"/.exec(stripeTs)?.[1];
+/** The most seats one account holds on a per_seat plan (telemetry-worker/src/plans.ts MAX_SEATS): the portal's maximum. */
+export const MAX_SEATS = Number(/export const MAX_SEATS = (\d+);/.exec(readFileSync(join(WORKER, "src/plans.ts"), "utf8"))?.[1] ?? 200);
+const retentionMax = /export const RETENTION_MAX = \{ percent: (\d+), months: (\d+) \}/.exec(stripeTs);
+export const RETENTION = retentionMax ? { percent: Number(retentionMax[1]), months: Number(retentionMax[2]) } : null;
 const PLANS = JSON.parse(readFileSync(process.env.GENCLASS_PLANS_FILE ? resolve(process.env.GENCLASS_PLANS_FILE) : join(ROOT, "billing/plans.json"), "utf8"));
+// the private prices, as the Worker secret PLANS_PRIVATE holds them: { plans: { <id>: { stripe_product?, country_prices? } } }
+{
+  const raw = process.env.GENCLASS_PLANS_PRIVATE ?? (process.env.GENCLASS_PLANS_PRIVATE_FILE ? readFileSync(resolve(process.env.GENCLASS_PLANS_PRIVATE_FILE), "utf8") : "");
+  const extra = raw ? JSON.parse(raw).plans ?? {} : {};
+  for (const plan of PLANS.plans) {
+    const x = extra[plan.id];
+    if (!x) continue;
+    if (typeof x.stripe_product === "string") plan.stripe_product = x.stripe_product;
+    if (Array.isArray(x.country_prices)) plan.country_prices = x.country_prices;
+  }
+}
 /** The names of the plans sold on the site (a monthly price above 0), for the printed steps. */
 const SOLD = PLANS.plans.filter((p) => p.price_usd_cents.monthly > 0).map((p) => p.name);
 
@@ -90,14 +117,18 @@ function form(params) {
 /**
  * The Billing Portal's subscription_update feature. Plans sold by quantity (billing/plans.json per_seat or per_app) let the buyer
  * change the seats or apps there: a quantity update of that product's own prices and nothing else (never a switch of price),
- * charged or credited at once. Only products and prices this run found or made (`made`: plan id to { product,
+ * charged or credited at once, between the plan's limits.min_seats (Business: 5; else 1) and MAX_SEATS. Only products and prices this run found or made (`made`: plan id to { product,
  * planned, prices }); a product only planned in a dry run, or one with no price yet, is left out, and with none the
  * feature stays off, as before per-seat plans.
  */
 export function seatUpdate(plans, made = {}) {
+  // a plan with country prices has a product for each price (the portal allows one monthly price a product): made[id]
+  // is then a list
   const products = plans
-    .filter((p) => (p.per_seat === true || p.per_app === true) && made[p.id] && !made[p.id].planned && made[p.id].prices.length)
-    .map((p) => ({ product: made[p.id].product, prices: made[p.id].prices }));
+    .filter((p) => p.per_seat === true || p.per_app === true)
+    .flatMap((p) => [].concat(made[p.id] ?? []).map((m) => ({ ...m, min: Number.isInteger(p.limits?.min_seats) && p.limits.min_seats >= 1 ? p.limits.min_seats : 1 })))
+    .filter((m) => !m.planned && m.prices.length)
+    .map((m) => ({ product: m.product, prices: m.prices, adjustable_quantity: { enabled: true, minimum: m.min, maximum: MAX_SEATS } }));
   return products.length ? { enabled: true, default_allowed_updates: ["quantity"], proration_behavior: "always_invoice", products } : { enabled: false };
 }
 
@@ -121,6 +152,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
   const DRY = args.has("--dry-run");
   const NEW_WEBHOOK = args.has("--new-webhook");
   if (!API_VERSION || EVENTS.length === 0) fail("could not read STRIPE_VERSION and WEBHOOK_EVENTS from telemetry-worker/src/stripe.ts");
+  if (!RETENTION_COUPON || !RETENTION) fail("could not read RETENTION_COUPON and RETENTION_MAX from telemetry-worker/src/stripe.ts");
   const KEY = (env.STRIPE_SECRET_KEY ?? "").trim();
   const mode = /^(sk|rk)_test_/.test(KEY) ? "test" : /^(sk|rk)_live_/.test(KEY) ? "live" : null;
   if (!mode) fail("set STRIPE_SECRET_KEY to a Stripe secret key (sk_test_... or sk_live_...) in your environment");
@@ -171,8 +203,12 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
 
   // ------------------------------------------------------------------------------------------- read and check
 
-  /** GenClass's product for a plan: by its id, else (an earlier run) by a search on its metadata. Null: none yet. */
-  async function findProduct(plan, id) {
+  /**
+   * GenClass's product for a plan: by its id, else (an earlier run, the plan's main product only: `others` is null for
+   * a product a price names, billing/plans.json stripe_product) by a search on its metadata, leaving out the products
+   * the plan's prices name (`others`). Null: none yet.
+   */
+  async function findProduct(plan, id, others = []) {
     const byId = await stripe("GET", `/v1/products/${id}`, undefined, { missingOk: true });
     if (byId) {
       if (byId.metadata?.genclass_plan !== plan.id) {
@@ -180,9 +216,10 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
       }
       return byId;
     }
+    if (others === null) return null;
     // the search returns only products with this metadata: nothing else in the account is read
     const found = ((await stripe("GET", "/v1/products/search", { query: `metadata['genclass_plan']:'${plan.id}'`, limit: 10 })).data ?? []).filter(
-      (p) => p.metadata?.genclass_plan === plan.id,
+      (p) => p.metadata?.genclass_plan === plan.id && !others.includes(p.id),
     );
     if (found.length > 1) fail(`${found.length} products have metadata genclass_plan=${plan.id} (${found.map((p) => p.id).join(", ")}); archive all but one in the Stripe dashboard, then run this again. Nothing was changed.`);
     return found[0] ?? null;
@@ -191,22 +228,37 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
   async function readPlans() {
     const out = [];
     for (const plan of PLANS.plans.filter((p) => p.price_usd_cents.monthly > 0)) {
-      const id = `genclass_${plan.id}`;
-      const product = await findProduct(plan, id);
-      const prices = [];
-      for (const [interval, field] of [["month", "monthly"], ["year", "yearly"]]) {
-        const lookup = plan.stripe_lookup_keys[field];
-        const cents = plan.price_usd_cents[field];
-        if (!lookup || cents === null || cents === undefined) continue;
-        if (!lookup.startsWith(LOOKUP_PREFIX)) fail(`billing/plans.json: the lookup key ${lookup} must start with ${LOOKUP_PREFIX}`);
-        if (!TAX_CODE_RE.test(plan.stripe_tax_code ?? "")) fail(`billing/plans.json: the ${plan.name} plan needs a Stripe product tax code (stripe_tax_code, txcd_ and 8 digits)`);
-        const [price] = (await stripe("GET", "/v1/prices", { lookup_keys: [lookup], limit: 1 })).data ?? [];
-        if (price && price.product !== product?.id) {
-          fail(`the lookup key ${lookup} is on price ${price.id} of product ${price.product}, not on GenClass's product ${product?.id ?? id}; this script does not touch it. Nothing was changed.`);
-        }
-        prices.push({ interval, field, lookup, cents, price: price ?? null });
+      const main = `genclass_${plan.id}`;
+      // the plan's own price, then the private ones (GENCLASS_PLANS_PRIVATE); a price that names a product
+      // (stripe_product) is on that one, the others on the plan's main product, because the Billing Portal's seat
+      // changes allow one monthly price a product
+      const groups = new Map();
+      for (const entry of [plan, ...(plan.country_prices ?? [])]) {
+        const id = entry.stripe_product ?? main;
+        if (!id.startsWith(LOOKUP_PREFIX)) fail(`billing/plans.json: the product id ${id} must start with ${LOOKUP_PREFIX}`);
+        if (!groups.has(id)) groups.set(id, []);
+        groups.get(id).push(entry);
       }
-      out.push({ plan, id, product, prices });
+      const named = [...groups.keys()].filter((id) => id !== main);
+      for (const [id, entries] of groups) {
+        const product = await findProduct(plan, id, id === main ? named : null);
+        const prices = [];
+        for (const entry of entries) {
+          for (const [interval, field] of [["month", "monthly"], ["year", "yearly"]]) {
+            const lookup = entry.stripe_lookup_keys?.[field];
+            const cents = entry.price_usd_cents?.[field];
+            if (!lookup || cents === null || cents === undefined) continue;
+            if (!lookup.startsWith(LOOKUP_PREFIX)) fail(`billing/plans.json: the lookup key ${lookup} must start with ${LOOKUP_PREFIX}`);
+            if (!TAX_CODE_RE.test(plan.stripe_tax_code ?? "")) fail(`billing/plans.json: the ${plan.name} plan needs a Stripe product tax code (stripe_tax_code, txcd_ and 8 digits)`);
+            const [price] = (await stripe("GET", "/v1/prices", { lookup_keys: [lookup], limit: 1 })).data ?? [];
+            if (price && price.product !== (product?.id ?? id)) {
+              fail(`the lookup key ${lookup} is on price ${price.id} of product ${price.product}, not on GenClass's product ${product?.id ?? id}; this script does not touch it. Nothing was changed.`);
+            }
+            prices.push({ interval, field, lookup, cents, price: price ?? null, label: entry === plan ? "" : ` (${entry.name ?? entry.countries?.join(", ") ?? "other"})` });
+          }
+        }
+        out.push({ plan, id, product, prices });
+      }
     }
     return out;
   }
@@ -257,12 +309,14 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
         would(`update product ${name} (${product.id}, tax code ${plan.stripe_tax_code})`);
         if (!DRY) product = await stripe("POST", `/v1/products/${product.id}`, { ...want, active: true, metadata: { genclass: MARK } });
       } else say(`product ${name}: ${product.id}, unchanged`);
-      result[plan.id] = { product: product.id, planned: !!product.planned, prices: [] };
-      for (const { interval, field, lookup, cents, price } of prices) {
+      // a plan with country prices on their own products has one entry for each product (seatUpdate)
+      const made = { product: product.id, planned: !!product.planned, prices: [] };
+      result[plan.id] = result[plan.id] ? [].concat(result[plan.id], made) : made;
+      for (const { interval, field, lookup, cents, price, label } of prices) {
         const same = price && price.active && price.unit_amount === cents && price.currency === PLANS.currency && price.recurring?.interval === interval;
         if (same) {
           say(`price ${lookup}: ${price.id}, US$${cents / 100} per ${interval}, unchanged`);
-          result[plan.id].prices.push(price.id);
+          made.prices.push(price.id);
           continue;
         }
         if (price) {
@@ -279,10 +333,10 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
           currency: PLANS.currency,
           recurring: { interval },
           lookup_key: lookup,
-          nickname: `${plan.name} ${field}`,
+          nickname: `${plan.name} ${field}${label}`,
           metadata: { genclass: MARK, genclass_plan: plan.id },
         });
-        result[plan.id].prices.push(created.id);
+        made.prices.push(created.id);
       }
     }
     return result;
@@ -336,11 +390,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
         customer_update: { enabled: true, allowed_updates: ["email", "tax_id"] },
         invoice_history: { enabled: true },
         payment_method_update: { enabled: true },
-        subscription_cancel: {
-          enabled: true,
-          mode: "at_period_end",
-          cancellation_reason: { enabled: true, options: ["too_expensive", "missing_features", "switched_service", "unused", "other"] },
-        },
+        // no cancelling here: GenClass's billing page cancels (a warning, one offer to stay, a last confirmation;
+        // telemetry-worker/src/billing.ts), so nobody ends a plan without having seen them
+        subscription_cancel: { enabled: false },
         // no plan switch here: a Managed Payments subscription cannot take another plan's price, and must not move
         // onto a subscription outside Managed Payments; the billing page switches with a new Checkout. The one update
         // allowed is the quantity of a per-seat or per-app plan's own price
@@ -377,15 +429,35 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
     say(`${PORTAL_NAME} (${id}) stored on the worker.`);
   }
 
+  /** The offer to stay's coupon by its id: null when missing; one that is not GenClass's stops the script. */
+  async function readRetention() {
+    const c = await stripe("GET", `/v1/coupons/${RETENTION_COUPON}`, undefined, { missingOk: true });
+    if (c && c.metadata?.genclass !== MARK) fail(`coupon ${RETENTION_COUPON} exists but is not GenClass's (no metadata genclass=${MARK}); nothing was changed`);
+    return c;
+  }
+
+  async function retention(existing) {
+    const terms = `${RETENTION.percent}% off for ${RETENTION.months} months`;
+    if (existing) {
+      const same = existing.percent_off === RETENTION.percent && existing.duration === "repeating" && existing.duration_in_months === RETENTION.months && existing.valid === true;
+      say(`coupon ${RETENTION_COUPON} (the offer to stay): ${same ? "unchanged" : `it is not ${terms} and valid; Stripe coupons cannot be edited, so delete it in the dashboard and run this again (the worker offers it only within ${terms})`}`);
+      return;
+    }
+    would(`create coupon ${RETENTION_COUPON} (the offer to stay: ${terms})`);
+    if (!DRY) await stripe("POST", "/v1/coupons", { id: RETENTION_COUPON, name: `Thanks for staying: ${RETENTION.percent}% off`, percent_off: RETENTION.percent, duration: "repeating", duration_in_months: RETENTION.months, metadata: { genclass: MARK } });
+  }
+
   // ------------------------------------------------------------------------------------------- run
 
   say(`Stripe ${mode} mode${DRY ? ", dry run (nothing is changed)" : ""}. API version ${API_VERSION}. Only GenClass's own objects are read or changed.`);
   const state = await readPlans();
   const endpoints = (await readWebhooks()).filter((w) => w.description === WEBHOOK_DESCRIPTION);
   const existingPortal = await readPortal();
+  const existingCoupon = await readRetention();
   const made = await products(state);
   await webhook(endpoints);
   await portal(existingPortal, made);
+  await retention(existingCoupon);
   const dashboard = `
 Dashboard steps for GenClass's Stripe account, in this mode, before the worker gets its key (the reasons are in
 telemetry-worker/README.md, "Paid plans"):

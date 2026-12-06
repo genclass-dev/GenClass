@@ -61,7 +61,7 @@ export function refused(r, ctx) {
   if (r.reauth) warn(`This sign-in is from before the command could do this. Run ${c.cyan("npx genclass login")} once, then ${c.cyan(`npx genclass ${ctx.command}`)}.`);
   else if (r.upgradeUrl) {
     const lock = r.lock ?? { plan: ctx.plan ?? null, upgradeUrl: r.upgradeUrl };
-    proBox(`${ctx.what} comes with ${clean(lock.plan ?? ctx.plan ?? "Pro", 20)}.`, { ...lock, upgradeUrl: lock.upgradeUrl ?? r.upgradeUrl });
+    proBox(`${ctx.what} comes with ${clean(lock.plan ?? ctx.plan ?? "Solo Dev", 20)}.`, { ...lock, upgradeUrl: lock.upgradeUrl ?? r.upgradeUrl });
   } else if (r.missing) note("This genclass.dev cannot do this from the terminal yet.");
   else bad(`${ctx.what}: ${clean(r.reason ?? "it did not work", 240)}`);
   if (ctx.browserUrl && !r.upgradeUrl) linkLine("In the browser", ctx.browserUrl);

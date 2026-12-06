@@ -5,17 +5,26 @@
 // - One way in: `genclass` with no command shows where the project stands and, on a terminal, walks the next step.
 //   Every other command is a part of that walk that can also be run alone.
 // - `login`, `logout`, `whoami`, `connect`, `init` and `scan` are the runtime CLI's own commands: this file hands
-//   them their arguments. `genclass login` only signs in (the runtime login with --no-connect), then shows Pro for an
-//   account without it, and offers to connect this folder's app once Pro is on. `remove` is the runtime CLI's,
+//   them their arguments. `genclass login` only signs in (the runtime login with --no-connect), says in one line that
+//   the command works on the account's plan (no card: the setup comes first), and offers to connect this folder's app. `remove` is the runtime CLI's,
 //   followed by what this command's other steps wrote (remove.mjs). `dashboard` is this command's own view
 //   (app.mjs); signed out, in a folder with an app's private link, it prints that link (the runtime CLI's own).
+//   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs).
 //   `flake` takes Playwright's arguments, so it reads its own words (flake.mjs); it runs locally, sends nothing and
-//   is free, like `privacy` and `doctor`.
-// - The command is Pro's (the owner's call, 2026-11-13): every command but FREE_COMMANDS passes paywall.mjs
-//   requirePro first (signed out: the sign-in, then Pro with its free trial), the home's commands (ctx.nested)
-//   included. The walk (`genclass`, `setup`) has Pro as its own step right after the sign-in (state.mjs).
-// - Every opt-out keeps working without Pro (AGENTS.md rule 8): `init --no-telemetry` and `init --telemetry` on an
-//   app that has GenClass change only that option, and pass without the gate.
+//   needs no account, like `privacy` and `doctor` (FREE_COMMANDS).
+// - Every command works with a free account since genclass.dev's plans.json version 10 (2026-12-04); plans differ in
+//   apps, history, model runs and team. SETUP_COMMANDS need only the sign-in (paywall.mjs requireSignIn), and every
+//   other command but FREE_COMMANDS passes paywall.mjs requirePro first (signed out: the sign-in, free; then the
+//   server's answer), the home's commands (ctx.nested) included. A server that still sells the command (cli.paid
+//   false) keeps its paywall there, and the walk (`genclass`, `setup`) has that plan as its own step once the setup's
+//   steps are done (state.mjs; the owner's calls, 2026-11-13 and 2026-11-24).
+// - What the website gives without an account, the command gives too (the owner's call, 2026-11-25, after a visitor
+//   would not start a trial before getting a sample fixed): `scan <url>` and `fix <url>` need no sign-in.
+//   genclass.dev decides what they see: without an account the score and the three worst findings in full, signed in
+//   all of them.
+// - Every opt-out keeps working without a sign-in or a plan (AGENTS.md rule 8): `init --no-telemetry`, `init --telemetry` and
+//   `init --no-analytics` on an app that has GenClass change only that option, and pass without the gate; so does
+//   `analytics off`, the same switch by its short name.
 // - A command's own usage errors come before the gate: nothing is asked of genclass.dev for words that are wrong.
 // - Nothing here reads the network but that gate, and nothing reads a file but the two checks before it (whether
 //   the app has GenClass, for the opt-out; its private dashboard link, signed out): it parses and dispatches.
@@ -30,23 +39,29 @@ import { width, wrap } from "./tui.mjs";
 const HELP = [
   [null, [
     ["npx genclass", "the command's prompt, for commands and questions (the first time in a folder, the setup first)"],
-    ["npx genclass setup", "the guided setup, any time, to add or change a part (--yes: no questions, for a coding agent)"],
+    ["npx genclass setup", "the guided setup, any time, to add or change a part (--yes: no questions, for a coding agent; --no-analytics: add GenClass without visitor analytics, which are on otherwise)"],
+    ["npx genclass onboard <code>", "the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs"],
     ["npx genclass status", "what is done, what is next (--all: every part; --json)"],
   ]],
   ["See", [
     ["npx genclass dashboard", "your app, whole: problems found, checks, visitors, agent, GitHub App"],
     ["npx genclass problems", "every problem found, by kind and page, and what GenClass did about it"],
-    ["npx genclass analytics", "visitors: visits, pages, time, where they come from, what they click (one part in full: analytics pages | sources | devices | clicks | paths | funnels)"],
+    ["npx genclass analytics", "visitors: visits, pages, time, where they come from, what they click (one part in full: analytics pages | sources | devices | clicks | paths | funnels; analytics on | off: count this app's visitors, or stop)"],
     ["npx genclass events", "the latest events, one per line (--all: each one's mode and trigger)"],
+    ["npx genclass recordings", "recorded visits, newest first (recording <number or id>: one visit as a story, what they clicked and what did not answer)"],
+    ["npx genclass live", "who is on your site right now (Live Watch)"],
+    ["npx genclass heatmap", "where visitors click, and every page's FCP and LCP, with what to fix and the prompt for your coding agent (heatmap /page; --device phone; --range 24h | 7d | 30d; --print, --copy)"],
     ["npx genclass health", "how GenClass itself runs on your pages (--all: every breakdown)"],
     ["npx genclass report", "the period as Markdown (--out report.md)"],
     ["npx genclass export", "every stored event, as a file (--from, --to, --format csv, --out)"],
   ]],
   ["Act", [
     ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini)"],
+    ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
     ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all)"],
-    ["npx genclass scan <url>", "23 visual checks on one page"],
+    ["npx genclass scan <url>", "check one page on genclass.dev's page check: its score and the three worst problems, no account needed (signed in: all of them; --local: on this machine)"],
+    ["npx genclass site <address>", "the site check: your site's pages from that address, their links, buttons and accessibility, signed in with a test account if you like (--user, --login-page, --out)"],
     ["npx genclass flake [tests]", "is a failing Playwright test flaky, or is your app racy? Runs your suite on seeded response orders and says which, with the seed that replays it (--runs N, --seed N, --json; free, local)"],
   ]],
   ["Connect", [
@@ -57,7 +72,7 @@ const HELP = [
   ["Account", [
     ["npx genclass apps", 'your apps (apps new "Name")'],
     ["npx genclass plan", "your plan, its limits and what is used (--open: billing in the browser)"],
-    ["npx genclass upgrade", "start Pro (its free trial first), in the browser"],
+    ["npx genclass upgrade", "a bigger plan, in the browser: more apps, history and model runs"],
     ["npx genclass profile", "your account and plan, as numbered choices"],
     ["npx genclass team", "who is on the plan (team invite)"],
     ["npx genclass login", "sign in (logout, whoami)"],
@@ -92,7 +107,7 @@ export function usage(cols = width()) {
   };
   text("genclass: GenClass in your terminal. Set it up, see what it finds, have it fixed.");
   lines.push("");
-  text("The genclass command comes with Pro: 3 days free, then $15 / developer / month, with a card on Stripe. Without Pro: login, logout, whoami, status, plan, upgrade, profile, privacy, doctor, flake, remove, help. Free is on the website: https://genclass.dev", "  ");
+  text("Every command works with a free genclass.dev account; scan <url> and fix <url> need none. Plans differ in apps, history, model runs and team: https://genclass.dev/pricing. Local, with no account: privacy, doctor, flake, remove, help.", "  ");
   const side = w >= 78;
   // the command column fits the longest name as it is printed (npx genclass@alpha suggest [url] is 32 wide)
   const longest = Math.max(...HELP.flatMap(([, rows]) => rows.map(([cmd]) => named0(cmd).length)));
@@ -128,8 +143,8 @@ export function usage(cols = width()) {
 /** The help at the default width (80 columns), for tests and anything that wants it as one string. */
 export const USAGE = usage(80);
 
-const BOOL = { md: "md", fix: "fix", offline: "offline", yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
-const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent" };
+const BOOL = { md: "md", fix: "fix", offline: "offline", yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
+const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device" };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -158,19 +173,21 @@ export async function run(argv, ctx = {}) {
   const cmd = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
   const args = cmd ? argv.slice(1) : argv;
 
-  // the genclass command is Pro's: a command asks genclass.dev first (paywall.mjs requirePro), once its words are
-  // known to be right. Not: signing in and out, the plan, help, the version, status (where things stand, Pro's step
-  // included), remove, and the walk, whose own Pro step comes right after the sign-in. A command typed in the home
-  // asks too: the home opens on q at any step, the sign-in's included (once Pro is seen, it is not asked again)
+  // a command asks genclass.dev first whether it runs for the account (paywall.mjs requirePro: every plan's since
+  // plans.json version 10), once its words are known to be right. Not: signing in and out, the plan, help, the
+  // version, status (where things stand), remove, and the walk, whose own plan step comes once the setup is done. The setup's own commands
+  // (SETUP_COMMANDS) need the sign-in only (paywall.mjs requireSignIn). A command typed in the home asks too: the
+  // home opens on q at any step, the sign-in's included (once Pro is seen, it is not asked again)
   const asksHelp = args.some((a) => ["--help", "-h", "--version", "-v"].includes(a));
-  const paid = async () => {
+  const paid = async (setupOnly = SETUP_COMMANDS.includes(cmd)) => {
     if (asksHelp || FREE_COMMANDS.includes(cmd)) return 0;
     const h = hostConfig();
     if (h.error) {
       err(`genclass: ${h.error}`);
       return 2;
     }
-    return (await import("./paywall.mjs")).requirePro(parseArgs(args).o);
+    const paywall = await import("./paywall.mjs");
+    return setupOnly ? paywall.requireSignIn(parseArgs(args).o) : paywall.requirePro(parseArgs(args).o);
   };
 
   // the runtime CLI's own commands, with their own flags and help
@@ -194,8 +211,8 @@ export async function run(argv, ctx = {}) {
   const rargs = args.filter((a) => a !== "--no-browser");
   if (["logout", "whoami"].includes(cmd)) return (await import("../../runtime/bin/lib/login.mjs")).run(cmd, rargs);
   if (cmd === "login") {
-    // the sign-in only; then Pro (paywall.mjs afterLogin) for an account without it; this folder's app is offered
-    // to the account (the runtime login's own question) only once Pro is on, so nothing is written before Pro's card
+    // the sign-in only; then where the plan stands, in one line (paywall.mjs afterLogin: no card, the setup comes
+    // first); then this folder's app is offered to the account (the runtime login's own question), on any plan
     const login = await import("../../runtime/bin/lib/login.mjs");
     const noConnect = args.includes("--no-connect");
     // on a terminal the sign-in is the setup's own step, so it looks like the rest of genclass (the 0.3.9 user
@@ -204,12 +221,26 @@ export async function run(argv, ctx = {}) {
     const plain = args.every((a, i) => ["--cwd", "--no-connect", "--no-browser"].includes(a) || args[i - 1] === "--cwd");
     const code = !asksHelp && plain && interactive() ? await ownLogin(po) : await login.run(cmd, noConnect || asksHelp ? args : [...args, "--no-connect"]);
     if (code !== 0 || asksHelp) return code;
-    if (!(await (await import("./paywall.mjs")).afterLogin(po).catch(() => true))) return code;
+    await (await import("./paywall.mjs")).afterLogin(po).catch(() => true);
     return thenPlan(noConnect ? code : await afterSignIn(po, args, login).catch(() => 1));
   }
   if (cmd === "remove") return (await import("./remove.mjs")).remove(rargs);
   // free and local, and its words are Playwright's: it reads them itself (flake.mjs)
   if (cmd === "flake") return (await import("./flake.mjs")).flake(args);
+  // the whole setup in one go, with the code Get started gives (setup.mjs onboard): the code is its sign-in
+  if (cmd === "onboard" && !asksHelp) {
+    const h = hostConfig();
+    if (h.error) {
+      err(`genclass: ${h.error}`);
+      return 2;
+    }
+    const words = args.filter((a, k) => !a.startsWith("-") && args[k - 1] !== "--cwd");
+    if (words.length > 1) {
+      err(`genclass onboard: one code, from genclass.dev/account/get-started\n\n${usage()}`);
+      return 2;
+    }
+    return (await import("./setup.mjs")).onboard(words[0] ?? null, { cwd: po.cwd, noBrowser: po.noBrowser, noAnalytics: args.includes("--no-analytics") });
+  }
   if (["connect", "init", "scan", "audit"].includes(cmd)) {
     // words the command does not take: its own usage error, before anything is asked of genclass.dev
     if (!asksHelp && !(await argsRight(cmd, rargs))) {
@@ -220,14 +251,16 @@ export async function run(argv, ctx = {}) {
     // the opt-out the setup prints works for everyone (AGENTS.md rule 8): on an app with GenClass in it, init
     // --no-telemetry (or --telemetry, to undo it) changes that one option, here on this machine
     const optOut = cmd === "init" && telemetryOnly(rargs) && !(await import("../../runtime/bin/lib/init.mjs")).inspectProject({ cwd: po.cwd }).fresh;
-    const gate = optOut ? 0 : await paid();
+    // a page check needs no account, as on the website: genclass.dev sends the free view without one (the score, the
+    // 3 worst) and all of it signed in
+    const gate = optOut || cmd === "scan" || cmd === "audit" ? 0 : await paid();
     if (gate !== 0) {
       if (cmd !== "scan" && cmd !== "audit") return gate;
       // a scan's exit code 1 means "problems found": a scan that did not run ends with 2, and says where the page
       // check is free
       if (!po.json && gate === 1) {
         const { REPORT_PAGE } = await import("../../runtime/bin/lib/scan.mjs");
-        out(`  ${c.gray("Free, without Pro: the page check on the website")}`);
+        out(`  ${c.gray("The page check, on the website")}`);
         out(`    ${c.cyan(REPORT_PAGE)}`);
         out();
       }
@@ -294,7 +327,7 @@ export async function run(argv, ctx = {}) {
   // the commands that take words after their name: sections, picks, subcommands, a question
   const words = rest.filter((a) => !a.startsWith("-"));
   const flags = rest.filter((a) => a.startsWith("-"));
-  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team"];
+  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "heatmap"];
   if (flags.length || (words.length && !WORDY.includes(cmd))) {
     const bad = flags[0] ?? words[0];
     err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}${cmd ? ` for ${cmd}` : ""}\n  Every command and option: ${c.cyan("npx genclass help")}`);
@@ -302,12 +335,40 @@ export async function run(argv, ctx = {}) {
   }
   // the words of the commands that take them, before anything is asked of genclass.dev
   const { ANALYTICS_SECTIONS } = cmd === "analytics" ? await import("./views.mjs") : { ANALYTICS_SECTIONS: [] };
-  if (cmd === "analytics" && words[0] && !ANALYTICS_SECTIONS.includes(words[0])) {
-    err(`genclass analytics: there is no part ${c.bold(words[0])}. The parts: ${ANALYTICS_SECTIONS.join(", ")}`);
+  // `analytics on` and `analytics off`: the switch for this folder's app (actions.mjs switchAnalytics)
+  const toggle = cmd === "analytics" && (words[0] === "on" || words[0] === "off") ? words[0] : null;
+  if (cmd === "analytics" && words[0] && !toggle && !ANALYTICS_SECTIONS.includes(words[0])) {
+    err(`genclass analytics: there is no part ${c.bold(words[0])}. The parts: ${ANALYTICS_SECTIONS.join(", ")}; and ${c.cyan("analytics on")} or ${c.cyan("analytics off")}`);
     return 2;
+  }
+  // off is an opt-out: like init --no-telemetry it works for everyone, with no sign-in and no Pro (AGENTS.md rule 8)
+  if (toggle === "off") return (await import("./actions.mjs")).switchAnalytics(false, o);
+  // on is the setup's switch (init --analytics): the sign-in, no Pro
+  if (toggle === "on") {
+    const gate = await paid(true);
+    if (gate !== 0) return gate;
+    return (await import("./actions.mjs")).switchAnalytics(true, o);
   }
   if (cmd === "agent" && words[0] && words[0] !== "link") {
     err(`genclass agent: there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass agent")} or ${c.cyan("npx genclass agent link")}`);
+    return 2;
+  }
+  if (cmd === "site" && (words.length !== 1 || !(await import("./fix-page.mjs")).isAddress(words[0]))) {
+    err(`genclass site: give your site's address, once. Try ${c.cyan("npx genclass site shop.example.com")}`);
+    return 2;
+  }
+  // one visit: its number in the list, its id (or the start of it), or "latest"
+  if (cmd === "recording" && (words.length > 1 || (words[0] && !/^(\d{1,3}|[0-9a-f]{4,16}|latest|last)$/i.test(words[0])))) {
+    err(`genclass recording: name one visit by its number in ${c.cyan("npx genclass recordings")}, or by its id. Try ${c.cyan("npx genclass recording 1")}`);
+    return 2;
+  }
+  // one page, as the dashboard names it (a path), and a device the recorder knows
+  if (cmd === "heatmap" && (words.length > 1 || (words[0] && !words[0].startsWith("/")))) {
+    err(`genclass heatmap: name one page by its path. Try ${c.cyan("npx genclass heatmap /")}`);
+    return 2;
+  }
+  if (cmd === "heatmap" && o.device && !["desktop", "phone", "mobile", "tablet"].includes(String(o.device).toLowerCase())) {
+    err(`genclass heatmap: --device is desktop, phone or tablet`);
     return 2;
   }
   // signed out, the runtime CLI's own command still knows an app's private dashboard link (.genclass.local): it is
@@ -317,19 +378,24 @@ export async function run(argv, ctx = {}) {
   // read only and local, for everyone: what is sent and kept (privacy.mjs), and whether the setup is whole (doctor.mjs)
   if (cmd === "privacy") return (await import("./privacy.mjs")).privacy(o);
   if (cmd === "doctor") return (await import("./doctor.mjs")).doctor(o);
-  if (cmd !== null && !["setup", "status"].includes(cmd)) {
+  // `fix <address>` needs no account, as the page check on the website: the three worst findings without one, all signed in
+  // (a local address too: it gets its own answer there, never a Pro card for the production problems)
+  const pageFix = cmd === "fix" && words.length === 1 && (await import("./fix-page.mjs").then((m) => m.isAddress(words[0]) || m.isLocalPage(words[0])));
+  if (cmd !== null && !["setup", "status"].includes(cmd) && !pageFix) {
     const gate = await paid();
     if (gate !== 0) return gate;
   }
   if (cmd === "dashboard") return upsold((await import("./app.mjs")).dashboard(o, { fallback }));
   if (["problems", "events", "health", "report"].includes(cmd)) return upsold((await import("./views.mjs"))[cmd](o), cmd !== "report");
   if (cmd === "analytics") return upsold((await import("./views.mjs")).analytics({ ...o, section: words[0] ?? null }));
+  if (["recordings", "recording", "live", "heatmap"].includes(cmd)) return upsold((await import("./watch.mjs"))[cmd]({ ...o, what: words[0] ?? null }), !o.print);
   if (cmd === "agent") {
     if (words[0] === "link") return (await import("./manage.mjs")).agentLink(o);
     return (await import("./views.mjs")).agent(o);
   }
   if (cmd === "fix") return upsold((await import("./fix.mjs")).fix({ ...o, what: words.join(" ") || null }));
   if (cmd === "ask") return upsold((await import("./ask.mjs")).ask({ ...o, question: words.join(" ") }));
+  if (cmd === "site") return upsold((await import("./site.mjs")).site({ ...o, what: words[0] }));
   if (["apps", "plan", "team", "connections", "funnels", "profile", "upgrade"].includes(cmd)) return upsold((await import("./manage.mjs"))[cmd]({ ...o, args: words }), ["apps", "connections", "funnels"].includes(cmd));
   if (cmd === "export") return (await import("./manage.mjs")).exportEvents(o);
   const { setup, status } = await import("./setup.mjs");
@@ -338,9 +404,10 @@ export async function run(argv, ctx = {}) {
     // on a terminal the command stays open when the walk ends: a prompt for commands and questions (home.mjs)
     const home = async (ho) => (await import("./home.mjs")).home(ho, { runCommand: (a) => run(a, { nested: true }), nearest, afterCommand: async () => (await import("./manage.mjs")).freeLine({ cwd: ho.cwd }) });
     // `genclass` alone works from the first run on, and stays current (home.mjs installShortName)
-    if (!ctx.nested && !o.yes && !o.json) await (await import("./home.mjs")).installShortName();
-    // a newer genclass on npm: one line, from what yesterday's check found; today's runs alongside (update.mjs)
-    if (!ctx.nested) {
+    const short = !ctx.nested && !o.yes && !o.json ? await (await import("./home.mjs")).installShortName() : "skipped";
+    // a newer genclass on npm: one line, from what yesterday's check found; today's runs alongside (update.mjs). Not
+    // right after the installed command was updated: home.mjs keepCurrent has said so itself
+    if (!ctx.nested && short !== "updated") {
       try {
         const up = await import("./update.mjs");
         if (up.updateAllowed(o)) {
@@ -361,8 +428,9 @@ export async function run(argv, ctx = {}) {
       const ready = !!state?.signedIn && !!state?.app?.token;
       if (ready || !(await import("./name.mjs")).viaNpx()) {
         if (state) (await import("./home.mjs")).opening(state);
-        // signed in without Pro: the prompt's short list is what works on Free
-        const free = !!state?.account?.cli && !state.account.cli.paid;
+        // signed in without Pro: the prompt's short list is what works on Free; signed out too (the 2026-11-25
+        // sandbox walk: a new person was shown nine commands that all need an account and Pro, and not the setup)
+        const free = !state?.signedIn ? "out" : !!state?.account?.cli && !state.account.cli.paid;
         return home({ ...o, cwd: state?.cwd ?? o.cwd, app: state?.app?.name ?? "", free });
       }
     }
@@ -431,14 +499,17 @@ async function ownLogin(po) {
 /** init's options that leave what it does at the telemetry switch: where, whether to ask, and what not to run. */
 const TOGGLE_WITH = new Set(["--yes", "-y", "--dry-run", "--no-install", "--no-network"]);
 
-/** Whether `init`'s arguments only turn the anonymous diagnostics off (--no-telemetry) or back on (--telemetry). */
+/**
+ * Whether `init`'s arguments only turn the anonymous diagnostics off (--no-telemetry) or back on (--telemetry), or
+ * visitor analytics off (--no-analytics): the opt-outs, which pass without Pro.
+ */
 export function telemetryOnly(args) {
   let toggle = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--cwd") i++;
     else if (a.startsWith("--cwd=")) continue;
-    else if (a === "--no-telemetry" || a === "--telemetry") toggle = true;
+    else if (a === "--no-telemetry" || a === "--telemetry" || a === "--no-analytics") toggle = true;
     else if (!TOGGLE_WITH.has(a)) return false;
   }
   return toggle;
@@ -486,12 +557,19 @@ async function privateLinkHere(cwd) {
   }
 }
 
-/** The commands that work without Pro: signing in and out, the plan itself, where things stand, help, the version, taking GenClass out, and the local checks that send nothing (privacy, doctor, flake). */
+/** The commands that never ask whether the command runs for the account: signing in and out, the plan itself, where things stand, help, the version, taking GenClass out, and the local checks that send nothing (privacy, doctor, flake). */
 export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "privacy", "doctor", "flake"];
+
+/**
+ * The setup's commands: they need the sign-in, not Pro (the owner's call, 2026-11-24: set the app up first, start
+ * the trial after). The walk itself (`genclass`, `setup`) signs in as its first step; `analytics on` is init's
+ * --analytics and passes the same way.
+ */
+export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
-  "setup", "status", "suggest", "dashboard", "problems", "analytics", "events", "health", "report", "export", "fix", "ask", "scan", "connections", "agent", "funnels",
+  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
   "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "privacy", "doctor", "flake",
 ];
 

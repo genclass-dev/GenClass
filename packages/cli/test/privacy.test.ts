@@ -238,8 +238,8 @@ describe("genclass privacy: options read from GenClass's own places only, each i
     });
     const s = await readSetup({ cwd: dir });
     expect(s.publicDir).toBe("static");
-    expect(dataMap(s).strict.find(([o]) => o.startsWith("model"))![2]).toBe("npx @genclass/runtime@beta fetch-model static/genclass-model");
-    expect(mapOf('import "@genclass/runtime/auto";').m.strict.find(([o]) => o.startsWith("model"))![2]).toBe("npx @genclass/runtime@beta fetch-model public/genclass-model");
+    expect(dataMap(s).strict.find(([o]) => o.startsWith("model"))![2]).toBe("npx @genclass/runtime fetch-model static/genclass-model");
+    expect(mapOf('import "@genclass/runtime/auto";').m.strict.find(([o]) => o.startsWith("model"))![2]).toBe("npx @genclass/runtime fetch-model public/genclass-model");
   });
 
   it('the EU fallback "no recipient to disclose" only when nothing leaves the browser (finding 30)', () => {
@@ -371,11 +371,29 @@ describe("genclass privacy: options read from GenClass's own places only, each i
     // no runtime found: not known, and said
     const none = await readSetup({ cwd: appWith('consent: "pending"') });
     expect(none.consentSupported).toBeNull();
-    expect(dataMap(none).eu.join(" ")).toContain("0.3.0-beta.6 and earlier ignore the option");
-    expect(markdown(none, dataMap(none), "2026-11-14")).toContain("whether the runtime here has the gate is not known");
+    expect(dataMap(none).eu.join(" ")).toContain("0.3.0 and earlier ignore the option");
+    expect(markdown(none, dataMap(none), "2026-11-14")).toContain("whether the runtime here has the gate is not known (0.3.0 and earlier ignore it)");
     // a script tag runs the version in its URL
     expect(runtimeOf(tempDir(), { host: "cdn.jsdelivr.net", version: "0.3.0-beta.6" })).toMatchObject({ consent: false, source: "script tag" });
     expect(runtimeOf(tempDir(), { host: "cdn.jsdelivr.net", version: null })).toMatchObject({ consent: null });
+  });
+
+  it("0.3.0, npm's stable release, has no consent gate: its script tag and an installed 0.3.0 ignore the option (merge with main at 0.3.0)", async () => {
+    for (const v of ["0.3.0-beta.7", "0.3.0-beta.11", "0.3.0"]) expect(runtimeOf(tempDir(), { host: "cdn.jsdelivr.net", version: v })).toMatchObject({ consent: false, source: "script tag" });
+    // a later release may have it: not known from the URL alone
+    expect(runtimeOf(tempDir(), { host: "cdn.jsdelivr.net", version: "0.3.1" })).toMatchObject({ consent: null });
+    const tag = '<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0/dist/genclass.global.min.js" data-token="gc_AbCdEfGhIjKlMnOpQrStUv" data-consent="pending"></script>';
+    const dir = tempDir();
+    write(dir, { "package.json": JSON.stringify({ name: "shop", private: true }), "index.html": `<!doctype html>\n<html><head>\n${tag}\n</head><body><h1>hi</h1></body></html>\n` });
+    const s = await readSetup({ cwd: dir });
+    expect(s).toMatchObject({ consent: "pending", runtimeVersion: "0.3.0", consentSupported: false, runtimeSource: "script tag" });
+    const m = dataMap(s);
+    expect(m.eu[0]).toContain("has no consent gate: it ignores the option");
+    expect(m.sent.find((x) => x.to.startsWith("genclass.dev"))!.why).not.toContain("Only after");
+    expect(markdown(s, m, "2026-12-05")).toContain('| Consent | set (consent: "pending"), but @genclass/runtime 0.3.0 here has no consent gate and ignores it');
+    // installed from npm (no consent chunk in its dist/), the same
+    const npm = await readSetup({ cwd: appWith('consent: "pending"', { "node_modules/@genclass/runtime/package.json": JSON.stringify({ name: "@genclass/runtime", version: "0.3.0" }), "node_modules/@genclass/runtime/dist/index.js": "export {};\n" }) });
+    expect(npm).toMatchObject({ runtimeVersion: "0.3.0", consentSupported: false });
   });
 
   it("the npx form of the --out command, until genclass is installed (finding 75)", async () => {
@@ -665,6 +683,92 @@ describe("genclass privacy: read as the runtime reads it, so the map never says 
       "if (dev) { setup(); }\nGenClass.init({ telemetry: false });",
     ])
       expect([src, readSetupText(src)]).toMatchObject([src, { telemetry: "off", unread: [] }]);
+  });
+
+  it("Live Watch (watch) is read wherever the runtime reads it: the config, GenClass.init, the meta tag, the script tag's data-watch (merge with main's Live Watch)", () => {
+    expect(readSetupText('import "@genclass/runtime/auto";').watch).toBe(false);
+    for (const src of [
+      ['import "@genclass/runtime/auto";', "GENCLASS_CONFIG = { watch: true }"],
+      'GenClass.init({ token: "gc_AbCdEfGhIjKlMnOpQrStUv", watch: true })',
+      'GenClass.init({ watch: { sample: 0.25 } })',
+      '<meta name="genclass" content="watch=on"><script type="module">import "@genclass/runtime/auto";</script>',
+      '<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0/dist/genclass.global.min.js" data-watch="on"></script>',
+      '<script src="/g/genclass.global.min.js" data-watch></script>',
+    ])
+      expect([src, readSetupText(src).watch]).toEqual([src, true]);
+    for (const src of ["GenClass.init({ watch: false })", '<script src="/g/genclass.global.min.js" data-watch="off"></script>', '<meta name="genclass" content="watch=no">'])
+      expect([src, readSetupText(src).watch]).toEqual([src, false]);
+    expect(readSetupText("GenClass.init({ watch: { maskText: true } })")).toMatchObject({ watch: true, watchMaskText: true });
+    // set by code: named as not read, and off as the files say (it is off by default)
+    expect(readSetupText("GenClass.init({ watch: import.meta.env.PROD })")).toMatchObject({ watch: false, unread: ["watch"] });
+  });
+
+  it("with Live Watch on, the map names its recipient, the page text it sends, its sessionStorage entry, its off switch and the EU line", () => {
+    const { s, m } = mapOf(['import "@genclass/runtime/auto";', 'GENCLASS_CONFIG = { token: "gc_AbCdEfGhIjKlMnOpQrStUv", analytics: true, watch: true }']);
+    const live = m.sent.find((x) => x.what.startsWith("Live Watch recordings"))!;
+    expect(live.to).toBe("genclass.dev, for this app's Live Watch and Recordings only (never used for training)");
+    expect(live.what).toContain("Unlike diagnostics, it sends page text.");
+    expect(live.what).toContain("coarse country and city");
+    expect(live.keep).toContain("30 days");
+    expect(live.keep).toContain("Switzerland and Quebec");
+    // diagnostics themselves still hold no page text, and say where it goes
+    expect(m.sent[0]!.what).toContain("No page text in diagnostics (Live Watch, below, sends it).");
+    expect(m.kept.map((x) => x.where)).toEqual(["localStorage (genclass.analytics.*)", "sessionStorage (genclass.watch.*)", "Cache Storage"]);
+    expect(m.kept[1]!.off).toBe("watch: false");
+    expect(m.strict.map(([o]) => o)).toContain("watch: false");
+    expect(m.optOuts[0]).toContain("no diagnostics, analytics or Live Watch recordings are sent from that browser");
+    expect(m.eu.join(" ")).toContain("Live Watch is on: it records what visitors see and do on the page, its text included");
+    expect(m.eu.join(" ")).toContain("runtime.watch.start()");
+    const md = markdown(s, m, "2026-12-05");
+    expect(md).toContain("| Live Watch | on: the page is recorded for this app's Live Watch and Recordings |");
+    expect(md).toContain("| Page text | in Live Watch recordings (watch) |");
+    expect(md).toContain("a Live Watch recording id in sessionStorage");
+    // maskText: every text is dots, and the map says so
+    const masked = mapOf("GenClass.init({ watch: { maskText: true } })");
+    expect(masked.m.sent.find((x) => x.what.startsWith("Live Watch"))!.what).toContain("With maskText every text is dots");
+    expect(markdown(masked.s, masked.m, "2026-12-05")).toContain("| Page text | in Live Watch recordings (watch, with maskText: every text is dots) |");
+    // the script tag's lazy parts include the recorder
+    const tag = mapOf('<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0/dist/genclass.global.min.js" data-watch="on"></script>');
+    expect(tag.m.sent[0]!.what).toContain("Live Watch's recorder");
+  });
+
+  it("Live Watch records nothing without the app's key, with diagnostics off; to an own endpoint it goes there", () => {
+    const nokey = mapOf("GenClass.init({ watch: true })", { token: false });
+    expect(nokey.m.sent.some((x) => x.what.startsWith("Live Watch"))).toBe(false);
+    expect(nokey.m.kept.some((x) => x.where.startsWith("sessionStorage (genclass.watch"))).toBe(false);
+    expect(markdown(nokey.s, nokey.m, "2026-12-05")).toContain("| Live Watch | asked for, but it needs the app's key or your own endpoint |");
+    const off = mapOf("GenClass.init({ watch: true, telemetry: false })");
+    expect(off.m.sent.some((x) => x.what.startsWith("Live Watch"))).toBe(false);
+    expect(markdown(off.s, off.m, "2026-12-05")).toContain("| Live Watch | asked for, but it needs diagnostics on |");
+    expect(markdown(off.s, off.m, "2026-12-05")).toContain("| Page text | off (the default) |");
+    const own = mapOf('GenClass.init({ watch: true, telemetry: { endpoint: "https://collect.shop.example/v1" } })', { token: false });
+    const row = own.m.sent.find((x) => x.what.startsWith("Live Watch"))!;
+    expect(row.to).toBe("collect.shop.example (your own collector: Live Watch recordings go next to telemetry.endpoint, to /watch)");
+    expect(own.m.sent.some((x) => x.to.startsWith("genclass.dev"))).toBe(false);
+    expect(own.m.eu.join(" ")).toContain("Live Watch is on and sends recordings of the page, its text included, to your own collector");
+  });
+
+  it("under the consent gate Live Watch waits for analytics and diagnostics, and its entry for storage too", () => {
+    const { m } = mapOf('GENCLASS_CONFIG = { consent: "pending", watch: true }');
+    expect(m.sent.find((x) => x.what.startsWith("Live Watch"))!.why).toContain("Only after the visitor grants analytics and diagnostics");
+    const entry = m.kept.find((x) => x.where === "sessionStorage (genclass.watch.*)")!;
+    expect(entry.what).toContain("Only after the visitor grants analytics, diagnostics and storage");
+    expect(entry.held).toBe(true);
+    // the EU line about asking first is the gate's own then
+    expect(m.eu.join(" ")).not.toContain("Live Watch is on: it records");
+    // analytics and diagnostics granted at start, storage pending: it records, its entry waits
+    const part = mapOf('GENCLASS_CONFIG = { consent: { diagnostics: true, analytics: true }, watch: true }');
+    expect(part.m.sent.find((x) => x.what.startsWith("Live Watch"))!.why).not.toContain("Only after");
+    expect(part.m.kept.find((x) => x.where === "sessionStorage (genclass.watch.*)")!.held).toBe(true);
+    expect(markdown(part.s, part.m, "2026-12-05")).toContain("a Live Watch recording id in sessionStorage (after consent)");
+  });
+
+  it("a real project with watch: true prints Live Watch in the map (the merge review's sample app)", async () => {
+    const dir = appWith('token: "gc_AbCdEfGhIjKlMnOpQrStUv", analytics: true, watch: true');
+    const said = (await printed(async () => privacy({ cwd: dir }))).replace(/\s+/g, " ");
+    expect(said).toContain("Live Watch on: the page is recorded for this app's Live Watch and Recordings");
+    expect(said).toContain("a Live Watch recording id in sessionStorage");
+    expect(said).toContain("Unlike diagnostics, it sends page text.");
   });
 
   it("the runtime README says what still runs before consent, as the CLI's pending line does (finding 81)", () => {

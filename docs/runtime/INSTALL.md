@@ -2,18 +2,18 @@
 
 How to add `@genclass/runtime` to a web app and take it out again: the `init` and `remove` commands with every
 flag, the app token and dashboard that `init` creates, the zero-code options, the import, the script tag and its
-attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.3.0 (`0.3.0-beta.0` on the npm
-`beta` dist-tag). The short version is in the [package README](../../packages/runtime/README.md#install).
+attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.3.0 (npm
+`latest` since 2026-12-05). The short version is in the [package README](../../packages/runtime/README.md#install).
 
 ## Which version should I install?
 
-While `0.3.0` is in beta, every npm and npx command here names the `@beta` dist-tag. Without it you get the stable
-`0.2.x` (`0.2.2` was npm `latest` on 2026-10-22; `npm view @genclass/runtime dist-tags` shows them now), whose
-runtime ignores a token and whose CLI has no `login`, `connect`, `whoami`, `logout`, `dashboard`, `--token` or `--sink`. Both
-lines load model `@genclass/runtime-model@0.2.0` by default.
+`0.3.0`, npm's `latest` since 2026-12-05: every npm and npx command here installs it (`0.3.0-beta.0` to `beta.11`
+came before it, and the `beta` dist-tag points at `0.3.0` too). The older `0.2.x` runtime ignores a token and its CLI
+has no `login`, `connect`, `whoami`, `logout`, `dashboard`, `--token` or `--sink`: `npx @genclass/runtime init`
+upgrades it. Both lines load model `@genclass/runtime-model@0.2.0` by default.
 
-Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.0`): the unversioned URL
-serves the `latest` dist-tag (`0.2.2` on 2026-10-22) until 0.3.0 is released.
+Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0`): the unversioned URL serves
+the `latest` dist-tag, and the CDN cache may serve an older release.
 
 **Older versions.** `0.1.0-beta.3` has these problems, fixed in `0.2.0`: app builds carried 41 MB of unused ONNX
 Runtime wasm, a CSP-blocked model failed silently, `init` could not turn telemetry off, and `status.scope.mode` read
@@ -28,16 +28,16 @@ default ([CHANGELOG](../../packages/runtime/CHANGELOG.md)).
 ## How do I install it with one command?
 
 `init` finds your framework and package manager, installs the package, adds one import as the first line of your
-entry file (plus a line that loads the devtools overlay in development only), and shows you the diff before writing
-anything. Running it again changes nothing; running it with another `--mode` switches the import it added. All of
+entry file, and shows you the diff before writing anything. It draws nothing on your pages (the devtools overlay
+only with `--devtools`). Running it again changes nothing; running it with another `--mode` switches the import it added. All of
 the ways below start the same runtime, in observe mode unless you choose otherwise.
 
 ```bash
-npx @genclass/runtime@beta init               # observe; shows the diff, asks, then writes
-npx @genclass/runtime@beta init --mode guard  # let GenClass act (also: --mode heal); run again later to switch
-npx @genclass/runtime@beta init --yes         # no questions
-npx @genclass/runtime@beta init --dry-run     # show the diff, write nothing
-npx @genclass/runtime@beta remove             # undo exactly what init added
+npx @genclass/runtime init               # observe; shows the diff, asks, then writes
+npx @genclass/runtime init --mode guard  # let GenClass act (also: --mode heal); run again later to switch
+npx @genclass/runtime init --yes         # no questions
+npx @genclass/runtime init --dry-run     # show the diff, write nothing
+npx @genclass/runtime remove             # undo exactly what init added
 ```
 
 `init` also says that telemetry is on by default and how to turn it off, and when your app sets a
@@ -54,12 +54,14 @@ Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta 
 | `--no-token` | init | no token and no dashboard; genclass.dev is not contacted (the package manager still runs unless `--no-install`; add a token later at [genclass.dev/start](https://genclass.dev/start)) |
 | `--no-telemetry` | init | turn off GenClass's anonymous diagnostics; implies `--no-token` (a dashboard only gets data while telemetry is on) |
 | `--telemetry` | init | undo `--no-telemetry`: back to the default (on, but never from local hosts); init takes the opt-out out and writes no telemetry option of its own |
+| `--analytics` | init | turn on [interaction analytics](../../packages/runtime/TELEMETRY.md#interaction-analytics) for the app's dashboard (off by default; they need the app's token and telemetry on; from 0.3.0-beta.8). Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), leave them off and call `runtime.analytics.start()` once the visitor agrees |
+| `--no-analytics` | init | undo `--analytics`: init takes the option out again |
 | `--model-url <url>` | init | use a self-hosted model directory (made with `fetch-model`), with ONNX Runtime from `<url>ort/` |
 | `--sink <name>` | init | also send findings to your own side: `console-json`, `console-json:noevidence` or `webhook:<url>`; repeat the flag or comma-separate ([SINKS.md](SINKS.md)) |
 | `--yes`, `-y` | both | apply without asking |
 | `--dry-run` | both | show what would change; write nothing, send nothing |
 | `--no-install` | init | do not run the package manager |
-| `--no-devtools` | init | do not add the dev-only devtools overlay |
+| `--devtools` | init | also add the devtools overlay, in development builds only (off by default; `init` of 0.3.0-beta.6 and earlier added it unless `--no-devtools`, which is still accepted and changes nothing) |
 | `--cwd <dir>` | both | the project directory (default: the current directory) |
 | `--from <spec>` | init | install `@genclass/runtime` from this spec (a version, tag or tarball path) |
 | `--cdn <url>` | init | plain HTML: the script URL (default: jsDelivr, this version, with an SRI hash; this version's unpkg URL gets one too; other URLs get no hash) |
@@ -67,7 +69,7 @@ Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta 
 | `--strategy instrumentation\|layout\|pages` | init | Next.js only: where the import goes. By default `instrumentation-client` on Next.js 15.3 and later, else `layout` (App Router) or `pages` (Pages Router) |
 | `--keep-package` | remove | leave `@genclass/runtime` installed (by default `remove` uninstalls it if nothing else imports it) |
 
-`npx @genclass/runtime@beta init --help` prints the same list except `--strategy` (Next.js only). The account
+`npx @genclass/runtime init --help` prints the same list except `--strategy` (Next.js only). The account
 commands (`login`, `connect`, `whoami`, `logout`, `dashboard`) and their flags are in [DASHBOARD.md](DASHBOARD.md); `fetch-model`
 and `info` are under [Content-Security-Policy and self-hosting](../../packages/runtime/README.md#content-security-policy-and-self-hosting).
 
@@ -85,9 +87,9 @@ and `info` are under [Content-Security-Policy and self-hosting](../../packages/r
 These also work on a project `init` already set up; `remove` takes them out too:
 
 ```bash
-npx @genclass/runtime@beta init --no-telemetry                # anonymous diagnostics off (--telemetry: explicitly on)
-npx @genclass/runtime@beta init --model-url /genclass-model/  # a self-hosted model
-npx @genclass/runtime@beta init --sink webhook:/genclass     # findings to your own endpoint too; also console-json
+npx @genclass/runtime init --no-telemetry                # anonymous diagnostics off (--telemetry: explicitly on)
+npx @genclass/runtime init --model-url /genclass-model/  # a self-hosted model
+npx @genclass/runtime init --sink webhook:/genclass     # findings to your own endpoint too; also console-json
 ```
 
 They go into a marked `genclass.config.ts` (or `.js`) next to your entry, which sets `window.GENCLASS_CONFIG` and is
@@ -109,13 +111,16 @@ New in `0.3.0`; `init` in `0.2.x` creates no token. On a new setup, once you app
   Saved in .genclass.local (added to .gitignore).
 ```
 
-From `0.3.0-beta.1`, `init` also says after the second line that the dashboard is free; from `0.3.0-beta.2` that
-reads:
+From `0.3.0-beta.1`, `init` also says after the second line that the dashboard is free; from `0.3.0-beta.2` until
+`billing/plans.json` version 10 (2026-12-04) that read:
 
 ```
   Free for every app: what GenClass found, on which pages, and what it did, for the last 7 days. How visitors
   use each page (analytics: true) shows on the Team plan. Print this link again any time: npx @genclass/runtime dashboard
 ```
+
+Since version 10 every plan, Free included, shows every problem with its fix prompt and visitor analytics; what each
+plan includes is on [genclass.dev/pricing](https://genclass.dev/pricing).
 
 The link is saved in `.genclass.local` (with the token) before init writes anything else, so a failed write cannot
 lose it. init asks git whether that file is ignored; if not, it adds it to the project's `.gitignore` (inside a git
@@ -123,12 +128,12 @@ repository without one there, such as a monorepo package, it creates one with th
 and that line alone. Declining, running without a terminal and without `--yes`, and `--dry-run` send nothing and
 create nothing. Running `init` again reuses the token (no new project); on a setup made without one it never creates
 a project as a side effect: pass `--token`, or sign in and run `connect`. Signed in
-(`npx @genclass/runtime@beta login`), `init` first asks whether the new app goes into your GenClass account instead
+(`npx @genclass/runtime login`), `init` first asks whether the new app goes into your GenClass account instead
 of getting a private link ([DASHBOARD.md](DASHBOARD.md)).
 
 ```bash
-npx @genclass/runtime@beta init --token gc_...   # use a token you already have (genclass.dev is not contacted)
-npx @genclass/runtime@beta init --no-token       # no token; genclass.dev is not contacted
+npx @genclass/runtime init --token gc_...   # use a token you already have (genclass.dev is not contacted)
+npx @genclass/runtime init --no-token       # no token; genclass.dev is not contacted
 ```
 
 `--no-telemetry` implies `--no-token` (a dashboard only gets data while telemetry is on). If genclass.dev cannot be
@@ -162,18 +167,19 @@ During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 **One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.0" data-mode="observe" data-devtools="local"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` (since `0.3.0` also `window.GenClass.protect`), discovers the app's state like the
-import does, and loads the model worker, ONNX Runtime Web and the overlay on demand from the same version on the CDN.
+import does, and loads the model worker and ONNX Runtime Web on demand from the same version on the CDN (and the
+devtools overlay, only with `data-devtools`).
 Its `data-*` attributes configure it ([every attribute](#which-attributes-does-the-script-tag-take)). Keep the
 version pinned in production; the plain-HTML path of `init` writes a pinned jsDelivr URL with SRI.
 
 **`GenClass.init()`**, the explicit setup:
 
 ```bash
-npm install @genclass/runtime@beta
+npm install @genclass/runtime
 ```
 
 ```ts

@@ -248,7 +248,7 @@ does not change what the runtime sends from anyone's browser.
 ## Plans
 
 Public repositories are free and that cannot be configured away. Private repositories need the `github_private`
-entitlement (`billing/plans.json`: Enterprise) or a paid GitHub Marketplace plan; `marketplace_purchase` events are
+entitlement (`billing/plans.json`: every plan since version 10, 2026-12-04) or a paid GitHub Marketplace plan; `marketplace_purchase` events are
 stored for that. GitHub's rules shape the order: a free listing first; a paid plan needs a verified publisher and 100
 installations; and an app with a free listing may not sell a paid service only outside the Marketplace, so once the
 listing qualifies, the paid plan has to be offered there too.
@@ -284,7 +284,7 @@ The app is how people who asked for reports get them. That is the whole of its r
 ### Reports before installation
 
 Someone can see what GenClass finds on their app before installing anything: the page check
-(`npx @genclass/runtime@beta scan <url>`, or genclass.dev's page check) loads a public URL and lists what the measured
+(`npx @genclass/runtime scan <url>`, or genclass.dev's page check) loads a public URL and lists what the measured
 checks found. It needs no repository access. What it gives is the visual checks; races need the app's own tests and
 the fixture.
 

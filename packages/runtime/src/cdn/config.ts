@@ -152,6 +152,10 @@ export function fromPairs(pairs: Record<string, string>): PageConfig {
         // interaction analytics (docs/runtime/ANALYTICS.md): off by default; they need telemetry and the app's token
         c.analytics = !isOff(lv);
         break;
+      case "watch":
+        // Live Watch and recordings (docs/runtime/LIVE-WATCH.md): off by default; telemetry and the app's token
+        c.watch = !isOff(lv);
+        break;
       case "consent":
         // the consent gate (InitOptions.consent): it only holds GenClass back and fails closed: "denied", else
         // "pending" (a bare key, "true", "granted" or a typo too), since a grant comes from the app's code

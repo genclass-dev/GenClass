@@ -353,14 +353,17 @@ describe("genclass doctor finds the project the way its tools do (src/doctor.mjs
     expect(csp).toMatchObject({ state: "bad", fix: "add worker-src blob: to the policy in public/_headers" });
   });
 
-  it("signed out: the account row and the fixes say what needs Pro and name the free commands (finding 72)", async () => {
+  it("signed out: the account row and the fixes say the setup needs a free sign-in (plans.json version 10) and name the commands that need none (finding 72)", async () => {
     const dir = tempDir();
-    viteApp(dir);
+    viteApp(dir, { devDependencies: { vite: "^8.0.0", "@vitejs/plugin-react": "^5.0.0", "@playwright/test": "^1.50.0" } });
     const by = byId(await checks({ cwd: dir }, OFF));
     expect(by.account).toMatchObject({ state: "info", fix: "npx genclass login" });
-    expect(by.account.detail).toBe("no: the runtime and the MCP server work without an account; npx genclass setup needs a sign-in and Pro");
-    expect(by.runtime.fix).toBe(`npx genclass setup (with Pro), or without an account: ${RT} init`);
-    expect(by.mcp.fix).toBe(`npx genclass setup (the Coding agent step, with Pro), or without an account: npx -y @genclass/mcp@${BUILD.mcpVersion} init`);
+    expect(by.account.detail).toBe("no: the runtime and the MCP server work without an account; npx genclass setup needs a sign-in (a free account)");
+    expect(by.runtime.fix).toBe(`npx genclass setup, or without an account: ${RT} init`);
+    expect(by.mcp.fix).toBe(`npx genclass setup (the Coding agent step), or without an account: npx -y @genclass/mcp@${BUILD.mcpVersion} init`);
+    expect(by.workflow.fix).toBe("npx genclass setup (the Test workflow step)");
+    // no plan is named: every command works on a free account
+    expect(JSON.stringify(Object.values(by))).not.toMatch(/\bPro\b/);
   });
 });
 

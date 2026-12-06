@@ -12,15 +12,20 @@
 //   Individual, US$29 a month, ended on 2026-10-22: a stored "individual" reads as Free, while its Stripe prices stay
 //   GenClass's (ownedPrice, plans.json retired_plans). Every plan includes the dashboard; the locked paths
 //   (hasDashboard false) are kept for a plan file that leaves it out, and the tests run them on a fixture
-//   (test/fixtures/plans-two-paid.json). Team has a 3-day trial on an account's first subscription (trial_days).
+//   (test/fixtures/plans-two-paid.json). Pro and Business have a 7-day trial on an account's first subscription (trial_days; 3 days until 2026-11-24).
 // - Seats. A per_seat plan is paid per person: the subscription's quantity (accounts.seats, written by src/stripe.ts)
 //   is how many people the account holds, its owner included. A plan that is not per_seat holds limits.seats people
-//   (Free: 1; null: no limit), and a plan GenClass grants has no seat count, so no limit. seatsOf says it.
+//   (Free: 1; null: no limit), or the quantity its subscription pays for when that is more (a Pro subscription bought
+//   per developer under plans.json version 5), and a plan GenClass grants has no seat count, so no limit. seatsOf says it.
 // - PLAN_GATES = "open" (a self-hosted collector, wrangler.selfhost.toml): every account has the grant plan, so
 //   nothing is locked on a server that sells nothing (planGatesOpen, source "open").
 // - A plan comes from accounts.plan, which src/stripe.ts derives from the Stripe subscription. Entitlements follow the
 //   plan whatever the server's configuration, except that a plan bought in Stripe's test mode counts only while the
 //   key is a test key (inMode): a test purchase never carries over to live. A live plan always counts.
+// - Private prices: the Worker secret PLANS_PRIVATE (usePrivatePlans; never in this repository) may give a plan other
+//   prices for some countries. Checkout sells the price of the country Cloudflare reports for the request (countryOf,
+//   priceFor) and the screens show it (priceText); without the secret every buyer gets plans.json's price. Every lookup
+//   key of a plan, plans.json's or the secret's, gives the plan (planByLookupKey), and a subscription keeps its price.
 // - A plan with a null monthly price (Enterprise) is not sold on the site: it is agreed by email, and an account gets
 //   it from GenClass's own grant (accounts.comp_until, set by hand to the end of the agreement), which gives the plan
 //   accounts.comp_plan names (plans.json grant_plan when it is empty or unknown). When an account has both a paid plan
@@ -41,23 +46,29 @@
 //   counters, recent rows and stored batches are kept RETENTION_DAYS (90) for every project, and longer for the apps
 //   of accounts on a plan with more history or a grant (and for GRACE_DAYS after a paid plan ends, so a lapsed card
 //   does not cost a year of data at once).
+// - An offer link (2026-12-01, the owner) is the plan page with ?offer=<code>: plans.json `offers` lists each by the
+//   SHA-256 of its code (the code itself is never in this repository), with the plan it is for and the days free its
+//   first Checkout starts with instead of the plan's trial_days (offerFor). It changes the length only: the account
+//   still needs a trial (one per account, src/billing.ts trialFor), and the card is still taken up front.
 
 import PLANS_JSON from "../../billing/plans.json";
 import type { Env } from "./collector.js";
-import { retention, RETENTION_DAYS, type D1Like, type Range } from "./dashboard.js";
+import { retention, RETENTION_DAYS, sha256Hex, type D1Like, type Range } from "./dashboard.js";
 import { exportSweep, type BucketOps } from "./export.js";
 
 const DAY = 86_400_000;
 export const GRACE_DAYS = 30;
 
-export type PlanId = "free" | "team" | "enterprise";
+export type PlanId = "free" | "team" | "business" | "enterprise";
 /**
  * `github_private`: genclass-dev[bot] reviews the account's private repositories (src/github/entitlement.ts); public
- * ones are free for everyone. `problems` (2026-11-12): the problem lists, the pages they happen on, the activity and
- * the fix prompts, on the dashboard and in the genclass command (Free shows the totals only); `ask`: genclass ask. A
- * plan file without `problems` or `ask` gives them (hasProblems, hasAsk).
+ * ones are free for everyone. `problems` (2026-11-12): the problem lists, the pages they happen on and the activity,
+ * on the dashboard and in the genclass command (Free showed the totals only until version 9); `ask`: genclass ask.
+ * `prompts` (2026-11-30, the owner: "free doesn't get problem fixes with prompts, they just get the problem"): how to
+ * fix each problem, the "Fix:" advice and the prompt for a coding agent, on the dashboard, in the email and in the
+ * genclass command. A plan file without `problems`, `ask` or `prompts` gives them (hasProblems, hasAsk, hasPrompts).
  */
-export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask";
+export type Entitlement = "dashboard" | "forwarding" | "export" | "analytics" | "custom_model" | "github_private" | "problems" | "ask" | "prompts" | "live_watch" | "cli";
 
 export interface Plan {
   id: PlanId;
@@ -74,23 +85,40 @@ export interface Plan {
   per_seat?: boolean;
   /** Sold per project (version 4): one subscription of quantity 1 for each app, its metadata naming the app. */
   per_project?: boolean;
-  /** Days free at Checkout before the first payment (Pro: 3), once per account; left out: no trial. */
+  /** Days free at Checkout before the first payment (Pro: 7), once per account; left out: no trial (Business since version 8). */
   trial_days?: number;
   /**
    * `seats`: the people a plan that is not per_seat holds, the owner included (null or left out: no limit). `apps`
    * on Free: how many of an account's projects it covers (a later one is locked until it has a plan).
    * `live_fixes_per_month`: what the runtime may fix on visitors' screens a month for one project (interventions and
    * visual fixes); past it the runtime is told to observe only until the month ends (null or left out: no limit).
+   * `min_seats` on a per_seat plan: the fewest seats one Checkout sells (Business: 5, version 8; left out: 1).
+   * `problems_per_month`: how many of the problems a project finds in a UTC month (detections, measured check
+   * findings and the errors its Sentry SDK sent) its lists show; past it the rest of the month's are counted in the totals only (src/usage.ts
+   * limitProblems; null or left out: no limit).
+   * `recordings_per_month`: Live Watch recordings one project keeps a UTC month (src/watch.ts; Free 5,000 since version 10, 5 before; null: no
+   * limit; left out: none).
    */
-  limits: { apps: number | null; history_days: number; seats?: number | null; live_fixes_per_month?: number | null };
+  limits: { apps: number | null; history_days: number; seats?: number | null; min_seats?: number; live_fixes_per_month?: number | null; problems_per_month?: number | null; recordings_per_month?: number | null };
   /**
    * `genclass suggest` (src/suggest.ts): `per_day`, model runs an account has a day; `shown`, how many items of the
    * plan it is shown (null: all). Left out: 3 and 3.
    */
   suggestions?: { per_day: number; shown: number | null };
   /** A key a plan leaves out counts as false (entitled). */
-  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask">, boolean>;
+  entitlements: Partial<Record<Entitlement, boolean>> & Record<Exclude<Entitlement, "github_private" | "problems" | "ask" | "prompts" | "live_watch" | "cli">, boolean>;
   features: { text: string; available: boolean }[];
+}
+
+/** A price: a plan's own (plans.json), or one the private secret gives it for some countries. */
+export interface PlanPrice {
+  price_usd_cents: { monthly: number | null; yearly: number | null };
+  stripe_lookup_keys: { monthly: string | null; yearly: string | null };
+}
+
+/** A plan's price for some countries (PLANS_PRIVATE): ISO 3166-1 alpha-2 codes, as Cloudflare reports them. */
+export interface CountryPrice extends PlanPrice {
+  countries: string[];
 }
 
 export interface PlansFile {
@@ -103,6 +131,17 @@ export interface PlansFile {
   retired_plans?: string[];
   footer: string;
   plans: Plan[];
+  /** Offer links (offerFor), by the lowercase SHA-256 hex of the link's code. */
+  offers?: Record<string, Offer>;
+}
+
+/** An offer link's terms (plans.json offers): a plan's trial of `trial_days` days (1 to 90), until `until` (null: no end). */
+export interface Offer {
+  plan: PlanId;
+  trial_days: number;
+  until?: string | null;
+  /** What the offer is and who asked for it; never shown. */
+  note?: string;
 }
 
 export const PLANS_FILE = PLANS_JSON as unknown as PlansFile;
@@ -125,10 +164,71 @@ export const RETIRED_PLAN_IDS: readonly string[] = Array.isArray(PLANS_FILE.reti
 /** Every GenClass lookup key starts with this: plans.json's, and those of prices scripts/stripe-setup.mjs retired. */
 export const LOOKUP_PREFIX = "genclass_";
 
-/** The plan a lookup_key from billing/plans.json sells (monthly or yearly), or null for any other key. */
+// ------------------------------------------------------------------------------------- private prices (PLANS_PRIVATE)
+
+let privateRaw: string | undefined;
+let privatePrices = new Map<string, CountryPrice[]>();
+
+const cents = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null);
+const key = (v: unknown): string | null => (typeof v === "string" && v.startsWith("genclass_") && v.length <= 200 ? v : null);
+
+/**
+ * Reads the Worker secret PLANS_PRIVATE (JSON: { "plans": { "<plan id>": { "country_prices": [{ "countries": ["XX"],
+ * "price_usd_cents": { "monthly": 1234 }, "stripe_lookup_keys": { "monthly": "genclass_..." } }] } } }), once per value.
+ * A price with no country, no positive monthly cents or no genclass_ lookup key is left out, and anything that does not
+ * parse gives no private prices: every buyer then gets plans.json's price. Other keys in the secret (stripe_product,
+ * names) are for scripts/stripe-setup.mjs and are ignored here. Called by handle() for every request.
+ */
+export function usePrivatePlans(raw: string | undefined): void {
+  if (raw === privateRaw) return;
+  privateRaw = raw;
+  const next = new Map<string, CountryPrice[]>();
+  try {
+    const plans = raw ? (JSON.parse(raw) as { plans?: Record<string, { country_prices?: unknown }> }).plans : undefined;
+    for (const [id, p] of Object.entries(plans && typeof plans === "object" ? plans : {})) {
+      if (!PLANS.some((x) => x.id === id) || !Array.isArray(p?.country_prices)) continue;
+      const list: CountryPrice[] = [];
+      for (const x of p.country_prices as Record<string, any>[]) {
+        const countries = Array.isArray(x?.countries) ? x.countries.filter((c: unknown): c is string => typeof c === "string" && /^[A-Z][A-Z0-9]$/.test(c)) : [];
+        const monthly = cents(x?.price_usd_cents?.monthly);
+        const lookup = key(x?.stripe_lookup_keys?.monthly);
+        if (!countries.length || monthly === null || !lookup) continue;
+        list.push({ countries, price_usd_cents: { monthly, yearly: null }, stripe_lookup_keys: { monthly: lookup, yearly: null } });
+      }
+      if (list.length) next.set(id, list);
+    }
+  } catch {
+    next.clear();
+  }
+  privatePrices = next;
+}
+
+/** Every price a plan has: its own (plans.json), then those PLANS_PRIVATE gives it. */
+export const planPrices = (plan: Plan): PlanPrice[] => [plan, ...(privatePrices.get(plan.id) ?? [])];
+
+/** The plan a lookup_key sells (monthly or yearly, plans.json's or PLANS_PRIVATE's), or null for any other key. */
 export function planByLookupKey(key: unknown): Plan | null {
   if (typeof key !== "string" || !key) return null;
-  return PLANS.find((p) => p.stripe_lookup_keys.monthly === key || p.stripe_lookup_keys.yearly === key) ?? null;
+  return PLANS.find((p) => planPrices(p).some((x) => x.stripe_lookup_keys.monthly === key || x.stripe_lookup_keys.yearly === key)) ?? null;
+}
+
+/**
+ * The visitor's country as Cloudflare reports it on the request (request.cf.country, ISO 3166-1 alpha-2, upper case),
+ * or null when there is none (a test, a local run). Tor's "T1" and an unknown "XX" are countries with no price of their own.
+ */
+export function countryOf(req: Request | null | undefined): string | null {
+  const cf = (req as { cf?: { country?: unknown } } | null | undefined)?.cf;
+  const c = typeof cf?.country === "string" ? cf.country.toUpperCase() : "";
+  return /^[A-Z][A-Z0-9]$/.test(c) ? c : null;
+}
+
+/**
+ * What a plan costs in this country: the private price that lists it (PLANS_PRIVATE), else the plan's own (also when
+ * the country is not known). Checkout sells its lookup key; the screens show its price.
+ */
+export function priceFor(plan: Plan, country: string | null | undefined): PlanPrice {
+  const c = (country ?? "").toUpperCase();
+  return (c && privatePrices.get(plan.id)?.find((x) => x.countries.includes(c))) || plan;
 }
 
 /** The paid plan named by a Stripe product's (or price's) metadata.genclass_plan (scripts/stripe-setup.mjs sets it). */
@@ -196,12 +296,33 @@ export function canBuy(env: Env, account: { id: string; email: string | null }):
   return list.some((x) => x === account.id || (!!email && x.toLowerCase() === email));
 }
 
-/** "$29 / month", "$15 / developer / month" (a per_seat plan), "$0", or "By agreement" for a plan agreed by email. */
-export function priceText(plan: Plan): string {
-  const c = plan.price_usd_cents.monthly;
+/** US cents as dollars: "$50", "$12.50". */
+export const dollars = (cents: number): string => `$${cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)}`;
+
+/**
+ * "$29 / month", "$79 / seat / month" (a per_seat plan), "$0", or "By agreement" for a plan agreed by email, for
+ * the visitor's country (priceFor); with no country (an email, a message read later), the plan's own price.
+ */
+export function priceText(plan: Plan, country?: string | null): string {
+  const c = priceFor(plan, country).price_usd_cents.monthly;
   if (c === null) return "By agreement";
   if (!c) return "$0";
-  return `$${c % 100 ? (c / 100).toFixed(2) : String(c / 100)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / developer" : ""} / month`;
+  return `${dollars(c)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / seat" : ""} / month`;
+}
+
+/** How a plan is billed: each month (every paid plan) or once a year (a plan with a yearly price: Business, version 8). */
+export type Interval = "monthly" | "yearly";
+
+/** The interval a request or a link names ("yearly"), when `plan` sells it; anything else is monthly. */
+export const intervalOf = (plan: Plan, v: unknown): Interval => (v === "yearly" && hasYearly(plan) ? "yearly" : "monthly");
+
+/** `plan` has a yearly price on Stripe (its own price and lookup key; country prices are monthly only). */
+export const hasYearly = (plan: Plan): boolean => (plan.price_usd_cents.yearly ?? 0) > 0 && !!plan.stripe_lookup_keys.yearly;
+
+/** "$790 / seat / year": a plan's yearly price, or null when it has none. */
+export function yearlyText(plan: Plan): string | null {
+  if (!hasYearly(plan)) return null;
+  return `${dollars(plan.price_usd_cents.yearly!)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / seat" : ""} / year`;
 }
 
 /**
@@ -217,8 +338,29 @@ export function pitchLines(plan: Plan): string[] {
  * with the plan's id (`?plan=team`, the links sent before 2026-11-13) still works (planFromParam).
  */
 export const planParam = (plan: Plan): string => plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-/** The plan sold under a link's `plan` (its planParam or its id), or null. */
-export const planFromParam = (v: string | null): Plan | null => (v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? null) : null);
+/**
+ * The names plans had before, as links name them (planParam): Pro is Solo Dev and Business is Startup since 2026-11-29
+ * (the owner), so `?plan=pro` and `?plan=business` in links already sent still reach the same plan.
+ */
+const FORMER_PARAMS: Readonly<Record<string, PlanId>> = { pro: "team", business: "business" };
+/** The plan sold under a link's `plan` (its planParam, its id, or a name it had before), or null. */
+export const planFromParam = (v: string | null): Plan | null =>
+  v ? (PAID_PLANS.find((p) => planParam(p) === v.toLowerCase() || p.id === v) ?? PAID_PLANS.find((p) => p.id === FORMER_PARAMS[v.toLowerCase()]) ?? null) : null;
+
+/** What an offer link's code may look like (a URL-safe word); anything else is no offer. */
+const OFFER_CODE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+/**
+ * The offer a link's code (?offer=, or a checkout's `offer`) gives `plan` at `now`, or null: an unknown code, one for
+ * another plan, one past its `until`, or terms out of range all read as no offer, and the plan's own trial applies.
+ */
+export async function offerFor(code: unknown, plan: Plan | null | undefined, now: Date): Promise<Offer | null> {
+  if (!plan || typeof code !== "string" || !OFFER_CODE_RE.test(code) || !PLANS_FILE.offers) return null;
+  const key = await sha256Hex(code);
+  const o = Object.prototype.hasOwnProperty.call(PLANS_FILE.offers, key) ? PLANS_FILE.offers[key] : undefined;
+  if (!o || o.plan !== plan.id || !Number.isInteger(o.trial_days) || o.trial_days < 1 || o.trial_days > 90) return null;
+  if (o.until && !(now.getTime() < Date.parse(o.until))) return null;
+  return o;
+}
 
 /** The most seats one Checkout sells and one account holds on a per_seat plan; a larger team is agreed by email. */
 export const MAX_SEATS = 200;
@@ -226,6 +368,18 @@ export const MAX_SEATS = 200;
 /** A seat count as asked for (Checkout) or as Stripe reports it (a subscription item's quantity): 1 to MAX_SEATS. */
 export function cleanSeats(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_SEATS ? v : null;
+}
+
+/** The fewest seats one Checkout of a per_seat plan sells: its limits.min_seats (Business: 5), else 1. */
+export function minSeats(plan: Plan): number {
+  const m = plan.limits.min_seats;
+  return plan.per_seat === true && typeof m === "number" && Number.isInteger(m) && m >= 1 && m <= MAX_SEATS ? m : 1;
+}
+
+/** A seat count a buyer may buy of `plan`: a whole number from minSeats(plan) to MAX_SEATS, else null. */
+export function seatsToBuy(plan: Plan, v: unknown): number | null {
+  const n = cleanSeats(v);
+  return n !== null && n >= minSeats(plan) ? n : null;
 }
 
 /** PLAN_GATES = "open": this server gives every account the grant plan (a self-hosted collector). */
@@ -302,7 +456,20 @@ export interface Access {
   locked?: "free_projects" | "pro_apps";
   /** How many apps the account's plan covers (coverage); null: no limit. */
   apps?: number | null;
+  /**
+   * An AppSumo lifetime grant (comp_until LIFETIME_UNTIL, src/appsumo.ts): the plan for life with that plan's own
+   * limits (apps, seats), never a subscription, a trial or a renewal. Every other grant is GenClass's by hand.
+   */
+  lifetime?: boolean;
 }
+
+/**
+ * The end date of an AppSumo lifetime grant (src/appsumo.ts): a grant with exactly this comp_until is the plan for
+ * life, with the plan's own limits (accessOf, coverage). GenClass's hand grants end on an agreed date, never this one.
+ */
+export const LIFETIME_UNTIL = "2126-01-01T00:00:00.000Z";
+/** This account row holds an AppSumo lifetime grant. */
+export const isLifetime = (row: { comp_until?: string | null } | null | undefined): boolean => row?.comp_until === LIFETIME_UNTIL;
 
 /** The columns accountAccess reads (accounts, migrations 0004, 0006 and 0014). */
 export interface AccessRow {
@@ -317,6 +484,18 @@ export interface AccessRow {
 
 export const ACCESS_COLUMNS = "plan, stripe_mode, comp_until, comp_plan, seats";
 export const NO_ACCESS: Access = { plan: FREE, source: null, seats: FREE.limits.seats ?? null };
+/**
+ * What an app past the apps its account's plan covers gets (accessIn's lock): plans.json version 9's Free, kept here
+ * so version 10, which gives Free every feature, gives a locked app nothing new. No dashboard (hasDashboard checks
+ * the lock), no problem lists, fix prompts, command, ask, analytics, forwarding, export, private repositories or Live
+ * Watch, 7 days, 50 live fixes and 5 recordings a month. Its id and name stay Free's, so pages and emails name Free.
+ */
+export const LOCKED_PLAN: Plan = {
+  ...FREE,
+  limits: { ...FREE.limits, history_days: 7, live_fixes_per_month: 50, recordings_per_month: 5 },
+  suggestions: { per_day: 3, shown: 1 },
+  entitlements: { dashboard: true, forwarding: false, export: false, analytics: false, custom_model: false, github_private: false, problems: false, ask: false, prompts: false, live_watch: false, cli: false },
+};
 /** What every account has on a server with PLAN_GATES open. */
 export const OPEN_ACCESS: Access = { plan: GRANT_PLAN, source: "open", seats: null };
 
@@ -325,11 +504,17 @@ export const OPEN_ACCESS: Access = { plan: GRANT_PLAN, source: "open", seats: nu
  * paid for, or no limit when they are not known: a subscription bought per project under version 4 (the whole team
  * included, so it never had a seat count) and an account row whose seats were not written (a rollback, a webhook
  * still to come); the webhook writes them for every subscription bought per seat. Any other plan, and every grant:
- * the plan's own limits.seats (a grant of a per_seat plan has no seat count, so no limit).
+ * the plan's own limits.seats. A grant has no seat limit, whatever its plan (version 7, 2026-11-24, keeps what grants
+ * of the per_seat Pro held before Pro became one developer). A paid plan with a seat limit holds more when its
+ * subscription pays for more (accounts.seats): one bought per seat before its plan became flat (Pro, version 7) keeps
+ * the seats it pays for.
  */
 export function seatsOf(plan: Plan, source: AccessSource | null, paidSeats: number | null | undefined): number | null {
+  if (source === "comp") return null;
   if (plan.per_seat === true) return source === "paid" ? cleanSeats(paidSeats) : null;
-  return plan.limits.seats ?? null;
+  const limit = plan.limits.seats ?? null;
+  const paid = source === "paid" ? cleanSeats(paidSeats) : null;
+  return limit !== null && paid !== null && paid > limit ? paid : limit;
 }
 
 /** The plan a grant gives: the one accounts.comp_plan names when it is a plan above Free, else plans.json grant_plan. */
@@ -358,9 +543,12 @@ export function accessOf(row: AccessRow | null | undefined, mode: StripeMode | n
   const paid = modeCounts(row.stripe_mode, mode) ? planById(row.plan) : FREE;
   const comp = future(row.comp_until, now);
   const grant = grantPlan(row.comp_plan);
+  // an AppSumo lifetime grant has its plan's own limits, like a subscription to it (isLifetime)
+  const life = comp && isLifetime(row);
   // a paid plan wins a grant of the same plan (Manage billing, the subscription's state), with the grant's room: no
   // seat limit (the grant never had one); coverage gives it every app too
-  if (paid.id !== "free" && (!comp || rank(paid) >= rank(grant))) return { plan: paid, source: "paid", seats: comp && rank(grant) === rank(paid) ? null : seatsOf(paid, "paid", row.seats) };
+  if (paid.id !== "free" && (!comp || rank(paid) >= rank(grant))) return { plan: paid, source: "paid", seats: comp && !life && rank(grant) === rank(paid) ? null : seatsOf(paid, "paid", row.seats) };
+  if (life) return { plan: grant, source: "comp", seats: grant.limits.seats ?? null, lifetime: true };
   if (comp) return { plan: grant, source: "comp", seats: seatsOf(grant, "comp", null) };
   return NO_ACCESS;
 }
@@ -402,8 +590,11 @@ export function accountWide(row: AccessRow | null | undefined, mode: StripeMode 
  * A project's own access: its paid plan (as the current Stripe key sees it) or its grant (accessOf), else Free. A
  * subscription bought per project (version 4) included the whole team: no seat limit (seatsOf).
  */
-export const projectOwnAccess = (r: ProjectPlanRow, mode: StripeMode | null, now: Date): Access =>
-  accessOf({ plan: r.plan, stripe_mode: r.stripe_mode, comp_until: r.comp_until, comp_plan: r.comp_plan, seats: null }, mode, now);
+export const projectOwnAccess = (r: ProjectPlanRow, mode: StripeMode | null, now: Date): Access => {
+  const a = accessOf({ plan: r.plan, stripe_mode: r.stripe_mode, comp_until: r.comp_until, comp_plan: r.comp_plan, seats: null }, mode, now);
+  // version 7 made Pro one developer (limits.seats 1): an app's own subscription still holds the whole team
+  return a.source === "paid" ? { ...a, seats: null } : a;
+};
 
 /**
  * What an account may use for itself (suggestions a day, its team, export keys) at `now`: the best of its own paid
@@ -431,17 +622,28 @@ export const byQuantity = (plan: Plan): boolean => plan.per_seat === true;
 
 /** This access shows visitor analytics (Team and Enterprise); without it the stats are served with them left out. */
 export const hasAnalytics = (a: Access): boolean => entitled(a.plan, "analytics");
+/** Live Watch (src/watch.ts): watching visitors' screens live; recordings come with every plan, up to its limit. */
+export const hasLiveWatch = (a: Access | { plan: Plan }): boolean => entitled(a.plan, "live_watch");
+/** The recordings a plan keeps a month for one project: 0 when it records none, null for no limit. */
+export const recordingsLimit = (plan: Plan): number | null => (plan.limits.recordings_per_month === undefined ? 0 : plan.limits.recordings_per_month);
 /** The problem lists, pages, activity and fix prompts (not only the totals); a plan file without the key gives them. */
 export const hasProblems = (a: Access): boolean => a.plan.entitlements.problems !== false;
 /** genclass ask; a plan file without the key gives it. */
 export const hasAsk = (a: Access): boolean => a.plan.entitlements.ask !== false;
+/** How to fix each problem (the "Fix:" advice and the coding agent's prompt); a plan file without the key gives it. */
+export const hasPrompts = (a: Access): boolean => a.plan.entitlements.prompts !== false;
+/**
+ * The genclass command's routes (src/cli.ts cliVia; plans.json version 10, 2026-12-04: every plan, Free too). A plan
+ * file without the key keeps the rule of version 5 to 9: the command needs a paid plan, its trial or a grant.
+ */
+export const hasCli = (a: Access): boolean => a.plan.entitlements.cli === true;
 /** What a stats answer says when the problems are left out: the plan that shows them, its trial, and where to start it. */
-export const problemsLock = (upgradeUrl: string): { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null } => {
-  const p = firstPaidWith("problems");
-  return { plan: p?.name ?? null, upgrade_url: upgradeUrl, trial_days: p?.trial_days ?? null, price: p ? priceText(p) : null };
+export const problemsLock = (upgradeUrl: string, country?: string | null, e: "problems" | "prompts" = "problems"): { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null } => {
+  const p = firstPaidWith(e);
+  return { plan: p?.name ?? null, upgrade_url: upgradeUrl, trial_days: p?.trial_days ?? null, price: p ? priceText(p, country) : null };
 };
-/** The first plan on sale with an entitlement a plan file can leave out (problems, ask): for "comes with Pro". */
-export const firstPaidWith = (e: "problems" | "ask"): Plan | null => PAID_PLANS.find((p) => p.entitlements[e] !== false) ?? null;
+/** The first plan on sale with an entitlement a plan file can leave out (problems, ask, prompts): for "comes with Pro". */
+export const firstPaidWith = (e: "problems" | "ask" | "prompts"): Plan | null => PAID_PLANS.find((p) => p.entitlements[e] !== false) ?? null;
 
 /** What an account's plan covers: its access, how many of its apps (null: all) and its apps, oldest first. */
 export interface Coverage {
@@ -463,6 +665,7 @@ export interface Coverage {
  * when version 5 came while that same subscription lasts (accounts.apps_kept, migration 0021: what was bought before
  * 13 November 2026 keeps covering the apps it covered). An app with a subscription of its own is always covered and
  * not counted. A grant covers every app, a paid plan under a grant of the same plan too; Free covers its limits.apps.
+ * An AppSumo lifetime grant (isLifetime) covers its plan's limits.apps, like a subscription to that plan.
  */
 export async function coverage(db: D1Like, accountId: string, mode: StripeMode | null, now: Date): Promise<Coverage> {
   const acct = await db.prepare(`SELECT ${ACCESS_COLUMNS}, apps_kept FROM accounts WHERE id = ?`).bind(accountId).first<AccessRow & { apps_kept: number | null }>();
@@ -470,7 +673,7 @@ export async function coverage(db: D1Like, accountId: string, mode: StripeMode |
   const own = accessOf(acct, mode, now);
   let best = own;
   // the best plan a grant gives here (the account's or one copied to an app), which covers every app
-  let granted: Plan | null = acct && future(acct.comp_until, now) ? grantPlan(acct.comp_plan) : null;
+  let granted: Plan | null = acct && future(acct.comp_until, now) && !isLifetime(acct) ? grantPlan(acct.comp_plan) : null;
   const ownPaid = new Set<string>();
   for (const r of rows) {
     const a = projectOwnAccess(r, mode, now);
@@ -481,9 +684,9 @@ export async function coverage(db: D1Like, accountId: string, mode: StripeMode |
   const limit = best.plan.limits.apps ?? null;
   const kept = own.source === "paid" ? Math.max(0, Math.floor(Number(acct?.apps_kept) || 0)) : 0;
   const cap =
-    best.source === "comp" || best.source === "open" || (granted && rank(granted) >= rank(best.plan))
+    (best.source === "comp" && !best.lifetime) || best.source === "open" || (granted && rank(granted) >= rank(best.plan))
       ? null
-      : best.source === "paid"
+      : best.source === "paid" || best.lifetime
         ? limit === null ? null : Math.max(limit, kept)
         : (FREE.limits.apps ?? null);
   return { access: { ...best, apps: cap }, cap, rows, ownPaid };
@@ -501,7 +704,7 @@ export function accessIn(cov: Coverage, project: { token?: string; id?: string |
   let before = 0;
   for (let j = 0; j < i; j++) if (!cov.ownPaid?.has(cov.rows[j]!.token)) before++;
   if (before < cov.cap) return cov.access;
-  return { ...NO_ACCESS, apps: cov.cap, locked: cov.access.source === null ? "free_projects" : "pro_apps" };
+  return { ...NO_ACCESS, plan: LOCKED_PLAN, apps: cov.cap, locked: cov.access.source === null ? "free_projects" : "pro_apps", ...(cov.access.lifetime ? { lifetime: true } : {}) };
 }
 
 /**
@@ -535,7 +738,8 @@ export async function appsCovered(db: D1Like, accountId: string, env: Env, now: 
 }
 
 /** The first plan in plans.json that includes `e` (the plan an upgrade message names), or null. */
-export const firstPlanWith = (e: Entitlement): Plan | null => PLANS.find((p) => entitled(p, e)) ?? null;
+/** The first plan on sale that has `e`, for "comes with ..." text: never Free, which since version 10 has nearly all of them. */
+export const firstPlanWith = (e: Entitlement): Plan | null => PAID_PLANS.find((p) => entitled(p, e)) ?? PLANS.find((p) => p.id !== FREE.id && entitled(p, e)) ?? null;
 
 // --------------------------------------------------------------------------------------------- apps
 

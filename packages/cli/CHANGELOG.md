@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased (genclass-alpha after 0.4.0-alpha.0)
+
+Not on npm yet: `npx genclass@alpha` is still 0.4.0-alpha.0 (below), which has 0.3.9's code. This line is merged with
+main at 0.3.21 (PR #243), so everything in 0.3.10 to 0.3.21 is in it too: every command on a free account
+(genclass.dev's plans.json version 10), `fix <url>` and `scan <url>` without an account, Live Watch, Recordings and the
+Heatmap in the terminal, and `@genclass/runtime` 0.3.0 as the runtime it installs. Its version is still
+0.4.0-alpha.0, whose `cli-v` tag exists: the next alpha needs a version of its own before it is tagged.
+
+- **`genclass privacy` knows Live Watch** (`watch` in `GenClass.init` or `window.GENCLASS_CONFIG`, `watch=on` in the
+  meta tag, `data-watch` on the script tag): with it on and the app's key (or an own endpoint), the map lists the
+  recordings as a recipient (what they hold, that they send page text, the coarse country and city genclass.dev keeps
+  with each, 30 days, the regions its collector refuses), the tab's `sessionStorage` entry, a Live Watch row and the
+  Page text it sends in the setup, the opt-outs that stop it, an EU line, and `watch: false` under "To send and keep
+  nothing". Under the consent gate it waits for analytics and diagnostics, and its entry for storage too, as the
+  runtime now gates it.
+- `genclass privacy`: npm's 0.3.0 has no consent gate (the gate is on the alpha line after 0.3.0), so a 0.3.0 script
+  tag or install is said to ignore `consent`, and "0.3.0 and earlier ignore it" replaces "0.3.0-beta.6 and earlier".
+- `genclass doctor`: signed out, the fixes say the setup needs a sign-in (a free account) and name no plan; the
+  setup's "Day to day" list offers `suggest` to every signed-in account (on a server that still sells the command,
+  its plan's list instead).
+- The commands it prints name `@genclass/runtime` without `@beta` (`npm install @genclass/runtime`, `npx
+  @genclass/runtime init`), as 0.3.0 is the stable release. `npx @genclass/runtime remove` of 0.3.0 and earlier still
+  refuses a file the Coding agent step linked; `genclass remove` takes it out.
+- A setup by hand (an `/auto` import without init's marker, as GenClass's starters have, or a `GenClass.init()` call),
+  which the Coding agent step's link leaves to the person, gets 0.3.19's dev-only lines in its entry instead: the
+  runtime CLI's `init --agent-link`, which shows them and asks like init's other edits (`--yes` applies).
+- After the Coding agent step, "See it work now" is shown whenever GenClass runs in the dev build: also with an
+  installed runtime that has no agent entry yet (0.2.x prints its `[GenClass]` lines; the page is listed once the
+  upgrade and the lines are in), never while no runtime is installed.
+- An installed `genclass` is no longer updated after `privacy`, `doctor` or `flake`, which install nothing and ask
+  nothing of npm beyond doctor's own two dist-tag reads (none with `--offline`); the once-a-day update runs after the
+  other commands on a terminal.
+
 ## 0.4.0-alpha.0 (genclass-alpha)
 
 On npm's `alpha` tag: `npx genclass@alpha` (or `npm install -g genclass@alpha`); `npx genclass` stays on the stable
@@ -55,7 +88,7 @@ with `genclass fix`'s prompt, and research on what developers ask for and on com
   temporary folder, Chromium, the built runtime and `@genclass/playwright`; one page, one planted bug): the buggy
   page's test racy on seeds 1, 3 and 4 in each of four runs, the four replays of seed 1 and the four of seed 3
   failing again with the same race, and no race on any of the 72 runs of the three tests on the fixed page (false
-  reports on the correct variant: 0), RESULTS.md section 30.
+  reports on the correct variant: 0), RESULTS.md section 31.
 - **The Coding agent step links the dev page too** (`src/agentlink.mjs`): besides `.mcp.json` and the skill, it adds
   `connectAgent` from `@genclass/runtime/agent` right after GenClass's import, in development builds only, so the
   agent's MCP server sees the page on localhost (no more "no connected page" and a round of genclass_setup first). All
@@ -122,21 +155,14 @@ with `genclass fix`'s prompt, and research on what developers ask for and on com
   exactly 1 MB is read whole when its end follows within 250 ms; an error or a stall there keeps the 1 MB and counts
   it as longer, never waiting for the request's timeout), make it unknown, not a pass; a home page whose body breaks
   off is a failed request, never an empty page. On 13,473 library files (186 MB of node_modules) it matched
-  one, a test certificate's private key. Stripe's documented sample test key is no leak in either scanner, but
+  one, a test certificate's private key (RESULTS.md section 31 records the same match in 13,448 files, 126 MB;
+  recall is not measured). Stripe's documented sample test key is no leak in either scanner, but
   `test-keys-live` still fails on a production env file or hosting config that holds it.
   `framework-cve` reads the installed Next.js and react-server-dom-* versions (node_modules, else the npm, pnpm, yarn
   or bun lockfile, this app's own entry in a monorepo's) against CVE-2025-55182 (remote code execution in React
   Server Components; the App Router as Next.js finds it, not a static export) and CVE-2025-29927 (Next.js
   middleware skipped; self-hosted with a middleware file only: Vercel and Netlify count only from their config, the
   linked folder or a deploy workflow, never from a library such as @vercel/otel), with the release that fixes each.
-
-  origin, at most 6, 1 MB each) for secret keys (Stripe secret, OpenAI, Anthropic, AWS, GitHub, Slack, SendGrid,
-  private keys, a Supabase service_role JWT) and reports the kind and the script's path, never a value; on 13,448
-  library files (126 MB of node_modules) it matched one, a test certificate's private key (recall not measured;
-  RESULTS.md section 30). `framework-cve` reads
-  the installed Next.js and react-server-dom-* versions (node_modules, else the npm, pnpm, yarn or bun lockfile)
-  against CVE-2025-55182 (remote code execution in React Server Components; App Router only) and CVE-2025-29927
-  (Next.js middleware skipped; self-hosted with a middleware file only), with the release that fixes each.
 - **A newer genclass** is said in one line when the command opens on a terminal, from a check of npm's dist-tags at
   most once a day (never in CI, piped, `--json`, `--yes`, `NO_UPDATE_NOTIFIER` or `GENCLASS_NO_UPDATE`).
 - **The fix prompts** let an agent that can drive a browser do the page loads itself (Playwright from a script kept
@@ -258,6 +284,174 @@ Fixed from the review (2026-11-14):
 - `flake` keeps each test's command whole ("replay seed 2:", "run it alone:" and the others), under its label when
   both do not fit on one line; the screens for no test run, missing browsers and `GENCLASS_PLAYWRIGHT=off` fit the
   window, and an option with its value (`--cwd apps/web`, `--runs 20`) stays on one line.
+
+## 0.3.21
+
+- **Installs `@genclass/runtime` 0.3.0 and `@genclass/mcp` 0.2.4.** 0.3.0 is the runtime's stable release (npm's
+  `latest`), with the `requests.protect` path fix; the commands the setup prints no longer name `@beta`.
+
+## 0.3.20
+
+- **Every command works on a free account.** genclass.dev's plans moved up one tier on 2026-12-04 (billing/plans.json
+  version 10): Free now has what Solo Dev had, the genclass command included. The command no longer treats "the
+  command runs" as "the account pays": a Free account is never told it is on Solo Dev, its apps within Free's 3 are not
+  sent to a plan page, the line after each command appears only for an app past its plan's apps, `upgrade` offers Solo
+  Dev's 10 apps, suggestions show as many items as the server says, and the help and page-check lines say a free
+  account has every command and the full report.
+
+## 0.3.19
+
+- **`genclass recordings` and `genclass heatmap` say what the problems were.** A visit's line used to end in "12
+  problems"; it now lists them, the most frequent first (which JavaScript error and where, which GenClass finding,
+  which element was rage-clicked), and `genclass heatmap` gains "Problems visitors ran into": each one with its page,
+  the visits it happened in, how often, and the command that reads the newest such visit. Errors and findings are
+  named for visits recorded with `@genclass/runtime` 0.3.0-beta.11 or later; older visits say how many of each kind.
+
+- **Recordings, Live Watch and the heatmap, in the terminal.** `genclass recordings` lists the recorded visits,
+  newest first; `genclass recording 1` (a number from that list, a visit's id, or `latest`) tells one visit as a
+  story: the pages in order, what was clicked, which clicks changed nothing, rage clicks, errors, and how fast each
+  page painted. `genclass live` shows who is on the site right now (Live Watch, Solo Dev). `genclass heatmap` shows
+  every page's first and largest contentful paint (FCP, LCP) as the exact 75th percentile in milliseconds with a
+  rating in words, the element that is usually the largest and where its time goes, the most clicked elements of one
+  page (`heatmap /pricing`, `--device phone`, `--range 24h|7d|30d`), how far down views got, and what to fix, then
+  hands the findings to your coding agent on a key press (`--copy`, `--print`). `--json` gives each as data, which
+  is how an agent reads a visit. A terminal gets the story and the numbers, never a recording itself. They need a
+  sign-in approved after genclass.dev's approval page began to list recordings: an older one is asked to sign in
+  once more. They are in the help and in the home's full list (`help`).
+
+- **The coding agent step connects your running app too.** It used to write `.mcp.json` and the skill and then ask
+  you to restart and add two lines by hand, so GenClass's MCP server said "No page has connected yet". It now adds the
+  dev-only lines that connect the app's dev pages to the server, right after GenClass's import in your entry file,
+  with the runtime's `init --agent-link`. They are shown first and asked like the setup's other edits (`--yes` applies
+  them), and `genclass remove` takes them out. The step then says only what is left: reload your agent's MCP servers,
+  or start a new session. An app set up before this release, with `.mcp.json` but not the lines, sees the step again
+  as "Connect your running app to the agent". Where the build has no known development check (Angular, Nuxt, Astro,
+  plain HTML), the lines are printed to add.
+
+- **An app with GenClass already in its code, but no key yet, is put in your account in one go.** GenClass's own
+  starter templates (`templates/react-vite` and the others) import `@genclass/runtime/auto` themselves. On those,
+  the setup's "Put this app in your account" step created the app, printed its key to add by hand, then said the app
+  was not in the account yet and to run `genclass` again, which did the same: `genclass setup --yes` could not
+  finish. Now the key goes into a file of its own, `genclass.config.ts` (or `.js`), imported on one line right before
+  your own `import "@genclass/runtime/auto"`. The change is shown before it is made, the app is created once it is
+  applied, your import is left as it is, and `remove` takes out both lines. A setup that brings GenClass in another
+  way (a `GenClass.init()` call, a script tag, the Nuxt or Astro integration) still gets the key printed to add, and
+  the setup now says that instead of asking you to run it again (runtime `bin/lib/init.mjs`, `login.mjs`).
+
+- The end of the setup names the steps this folder cannot have yet, and why ("Left out here: Test workflow (no Playwright
+  tests yet), GitHub App (the repository is not on GitHub)"), instead of leaving them off the screen.
+- The plan step no longer says "Pro is ." when genclass.dev sends no price.
+
+- **`fix <url>` and `scan <url>` are free, with no account.** As on the website's page check: a page's score, and its
+  three worst problems in full, which `fix` hands to your coding agent with a ready prompt. The screen says how many
+  more come with Pro. Signed in with Pro, every finding, as before. The home's Free list has both.
+- **The installed command keeps itself current.** After a command on a terminal it asks npm, at most once a day, and
+  updates itself when a newer `genclass` is out; when it cannot, it says which version is out and how to update by
+  hand. Before, a copy installed by an earlier run never asked (the check sat behind a test that is always false once
+  the command is installed), so everyone stayed on their first version. Never with `--json`, in CI or with
+  `GENCLASS_NO_INSTALL=1`.
+- **`fix` starts Claude Code and Codex with GenClass's MCP server already attached**, for that session only (their own
+  `--mcp-config` and `-c mcp_servers...` flags), when the folder has none configured: the agent can replay each
+  problem and prove its fix at once, with nothing installed, no restart and no file written. Cursor and Gemini CLI have
+  no such flag and get the prompt alone.
+- **Fix prompts work without GenClass's MCP server.** `fix` (and the dashboard's Copy prompt) now tell the agent to
+  find and fix the cause in the code first, with a regression test; the MCP tools only prove the fix when the agent has
+  them. Without them it skips those steps and installs nothing (a server added mid-session is only seen in the agent's
+  next session), instead of spending its turn trying to set one up.
+
+## 0.3.18
+
+- **Pro's free trial is 7 days** (it was 3). The lines the command says before it has asked genclass.dev (the first
+  screen, the sign-in step and the plan step of a signed-out setup) now say 7 days; every other line already takes
+  the number from genclass.dev. A trial that is already running keeps the end date it started with.
+
+## 0.3.17
+
+- **`genclass onboard <code>`: the whole setup in one go, shown live on your dashboard.** Get started on
+  genclass.dev gives you the command with a one-time code (good once, for ten minutes). The code is the sign-in, so
+  nothing opens in the browser. The command then runs the setup with no questions, as `genclass setup --yes` does:
+  it adds GenClass to the app, puts it in your account, adds the test workflow and connects your coding agent. What
+  only you can do (install the GitHub App, deploy, start Pro's trial) is printed with its address. Before and after
+  every step it tells genclass.dev where the setup stands, and Get started draws each step as it runs. Only the steps'
+  names, states and short words are sent, never your code. A coding agent can run the command too.
+- Without a code, `genclass onboard` signs in the usual way first.
+- Needs the collector from the same change (`POST /api/account/onboard`, `POST /api/cli/onboard`).
+
+## 0.3.16
+
+- No price is written in the command any more. Before the sign-in it says the setup is free and Pro is 3 days free,
+  with the prices on [genclass.dev/pricing](https://genclass.dev/pricing); once signed in it shows genclass.dev's own
+  price and plan name, as before. Plans and prices can change on genclass.dev without a new release of the command.
+
+## 0.3.15
+
+- **Set your app up first, start Pro after.** The setup no longer asks for Pro: signing in, adding GenClass to the app,
+  putting the app in your account, the test workflow, the GitHub App and the coding agent all run on an account
+  without it. Pro's step comes once they are done or skipped: "Your app is set up.", then Pro's card ("Start your
+  3-day free trial"), and Enter opens the checkout on Stripe as before. The suggestions after it, and every other
+  command (`dashboard`, `problems`, `fix`, `ask`, `site`, `suggest`, `analytics`, `export`, ...), still come with Pro
+  and show the same card when they are asked for.
+- `genclass login` signs in and says, in one line, that the setup is free and the trial comes after it; the folder's
+  app is offered to the account with or without Pro. No card after the sign-in.
+- `genclass init`, `connect`, `apps` and `analytics on` need the sign-in, not Pro. An account without Pro sees no app
+  plan page during the setup: Pro's step covers the app.
+- `genclass setup --yes` without Pro does every step it can, prints the trial's checkout line, and ends with exit
+  code 0. `genclass status --json` names Pro as the next step once the rest is done.
+- The prompt on Free lists `setup`, and says what the setup has left before the trial.
+- Needs the collector from the same change: genclass.dev answers the GitHub App step's question
+  (`/api/cli/github`) for an account without Pro.
+
+## 0.3.14
+
+- **Setup turns visitor analytics on.** The runtime step now writes `analytics: true` next to the app's token, so an
+  app set up with `genclass` counts its visitors from the first deploy and `genclass analytics` and the dashboard's
+  Visitors have something to show: page views, time on a page, scroll depth, clicks per element (named from markup,
+  never its text), where visits come from and the device class. No cookies; one `localStorage` entry holds the visit;
+  nothing is counted on localhost, and a visitor's Global Privacy Control turns it off. The step's sentence says so,
+  the change is shown before it is written, and the lines under it say what is counted, how to turn it off, and that
+  where the law asks for a visitor's consent to analytics (the EU, EEA and UK) the app starts them with
+  `runtime.analytics.start()` once the visitor agrees. `genclass setup --no-analytics` adds GenClass without them.
+  An app set up before this release is not changed.
+- **`genclass analytics on`** and **`genclass analytics off`**: the switch for this folder's app, any time. It changes
+  that one option in what the setup added, shows the change first, and sends nothing. `off` (and
+  `genclass init --no-analytics`) works without Pro and signed out, like every opt-out.
+- `genclass analytics` and the dashboard's Visitors line say why no visit is counted: analytics are off in this app
+  (with the command that turns them on), or on and waiting for the deployed site's first visitors.
+- `genclass status` names `npx genclass init --analytics` for an app without GenClass: the command that does what the
+  step says.
+
+## 0.3.13
+
+- **`genclass site <address>`**: the site check, which used to be on genclass.dev, now runs from the command only.
+  genclass.dev opens your site's pages from that address, checks their links, clicks buttons, tabs and menus on each
+  (never ones that sign out, delete, pay, send, save or submit), runs axe-core and reads each first screen, then the
+  findings go to your coding agent as with `genclass fix`. It checks only a site you have shown is yours: the first
+  time, it prints a meta tag and a file to add, and checks again on Enter. It can sign in with a test account: the
+  password is typed unseen (or read from `GENCLASS_TEST_PASSWORD`), sent to genclass.dev for that check only, and
+  never kept or printed. `--json`, `--print` and `--out <file>` are for a script or an agent. It comes with Pro.
+
+## 0.3.12
+
+- Before sign-in the command says Pro is 3 days free, then US$50 a developer a month, the price on genclass.dev.
+
+## 0.3.11
+
+- **Pro's price**: before sign-in the command says Pro is 3 days free, then US$50 a developer a month. After sign-in it
+  prints the price genclass.dev gives, as before.
+- **It installs `@genclass/runtime` 0.3.0-beta.7.** Setup still draws nothing on your pages. In an app set up by an
+  older `init`, which added the dev-only overlay, the runtime step now names the file that still loads it and the
+  line to delete.
+- `genclass scan --hosted` (and a scan on a machine without Playwright, which uses the genclass.dev page check)
+  prints the score for a free account too, as the page check's free view has since 2026-11-15; only the details
+  stay Pro's.
+
+## 0.3.10
+
+- **`genclass fix <address>`**: the findings genclass.dev's page check made on one page, handed to your coding agent
+  (Enter starts it, `c` copies the prompt, `p` prints it; `--print` and `--json` for an agent). It is step 1 of "How do
+  you fix this?" under a report's score on genclass.dev/scan. The report is the page check's own (a new check when
+  there is none recent, about a minute), asked with your sign-in so Pro gets all of it; the page's words reach the
+  agent between markers that say they are data. Like every command it comes with Pro.
 
 ## 0.3.9
 

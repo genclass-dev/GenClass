@@ -5,24 +5,24 @@ recommended way: one import, first in the entry file.
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173, with the GenClass devtools overlay
-npm run build && npm run preview   # production build (no overlay)
+npm run dev        # http://localhost:5173
+npm run build && npm run preview   # production build
 ```
 
-Type a city quickly in the search box. The mock API (`mock-api.ts`, served by Vite) answers in a random
-50-900 ms, so an older answer can overwrite a newer one: the classic stale typeahead. Open the overlay (bottom right)
-to see what GenClass noticed; the browser console has one plain-English line per finding.
+Type a city quickly in the search box. The mock API (`mock-api.ts`, served by Vite) answers in a random 50-900 ms, so
+an older answer can overwrite a newer one: the classic stale typeahead. Open the browser console to see what GenClass
+noticed: one plain-English `[GenClass]` line per finding.
 
 ## The one line
 
 `src/main.ts` starts with:
 
 ```ts
-import genclass from "@genclass/runtime/auto";
+import "@genclass/runtime/auto";
 ```
 
 It goes first so GenClass is installed before Vue and your first requests. GenClass then watches fetch, XHR,
-WebSocket, EventSource, user input and timers. `npx @genclass/runtime@beta init` writes the same line into an existing
+WebSocket, EventSource, user input and timers. `npx @genclass/runtime init` writes the same line into an existing
 app.
 
 **What it sees in a Vue app.** Automatic state discovery covers React, Redux and Zustand, not Vue refs or Pinia
@@ -39,14 +39,17 @@ stalls. Decisions that compare a late response with newer data already in your s
 | guard | `@genclass/runtime/auto/guard` | also prevents failures with small, reversible actions (reuse a duplicate's result, back off) when its model is confident |
 | heal (experimental) | `@genclass/runtime/auto/heal` | also retries, serves cached data, blocks a runaway request |
 
-Start in observe, watch the overlay and the console for a while on real traffic, then switch the import to
-`/auto/guard`. Every action is logged with its evidence, and the overlay can undo it.
+Start in observe, watch the console for a while on real traffic, then switch the import to `/auto/guard`. Every action
+is logged with its evidence.
 
-## Devtools overlay
+## Devtools overlay (opt-in)
 
-The last line of `src/main.ts` loads the overlay in development only:
+The template draws nothing on the page. To see the devtools overlay while you develop, name the import and add the
+overlay line at the end of `src/main.ts`:
 
 ```ts
+import genclass from "@genclass/runtime/auto";
+// ...
 if (import.meta.env.DEV) import("@genclass/runtime/devtools").then((d) => d.mountDevtools(genclass));
 ```
 
@@ -54,7 +57,7 @@ if (import.meta.env.DEV) import("@genclass/runtime/devtools").then((d) => d.moun
 
 - For one page load: add `?genclass=off` to the URL (nothing is installed).
 - For a browser: `localStorage.genclass = "off"`.
-- For good: remove the import (or run `npx @genclass/runtime@beta remove`).
+- For good: remove the import (or run `npx @genclass/runtime remove`).
 
 ## Privacy
 

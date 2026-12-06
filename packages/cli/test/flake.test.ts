@@ -163,7 +163,7 @@ describe("genclass flake: arguments", () => {
   it("--help prints the usage, which names the install line and says it is free and local", async () => {
     const said = await captured(async () => expect(await flake(["--help"])).toBe(0));
     expect(said.out).toContain(FLAKE_USAGE);
-    expect(FLAKE_USAGE).toContain("npm install -D @genclass/playwright @genclass/runtime@beta");
+    expect(FLAKE_USAGE).toContain("npm install -D @genclass/playwright @genclass/runtime");
     expect(FLAKE_USAGE).toContain("nothing is sent anywhere");
     expect(FLAKE_USAGE).not.toMatch(/[—–]/);
   });
@@ -215,7 +215,7 @@ describe("genclass flake: what the project needs", () => {
     const t = findTools(dir, {});
     expect(missingTools(t, "npm").map((m) => [m.what, m.run])).toEqual([
       ["Playwright", ["npm install -D @playwright/test", "npx playwright install chromium"]],
-      ["@genclass/playwright", ["npm install -D @genclass/playwright @genclass/runtime@beta"]],
+      ["@genclass/playwright", ["npm install -D @genclass/playwright @genclass/runtime"]],
     ]);
     expect(addCommand("pnpm", ["a", "b"])).toBe("pnpm add -D a b");
     expect(addCommand("yarn", ["a"])).toBe("yarn add -D a");
@@ -225,7 +225,7 @@ describe("genclass flake: what the project needs", () => {
     project(old, { test: true, gp: true, runtime: true, agent: false });
     const m = missingTools(findTools(old, {}));
     expect(m).toHaveLength(1);
-    expect(m[0]).toMatchObject({ what: "@genclass/runtime", run: ["npm install -D @genclass/runtime@beta"] });
+    expect(m[0]).toMatchObject({ what: "@genclass/runtime", run: ["npm install -D @genclass/runtime"] });
     expect(m[0].why).toContain("@genclass/runtime 0.2.4 has no agent entry: 0.3.0-beta.1 or later is needed");
     // @genclass/playwright without its built command (a checkout, say)
     const unbuilt = tempDir();
@@ -241,10 +241,10 @@ describe("genclass flake: what the project needs", () => {
     const said = await captured(async () => expect(await flake([], { cwd: dir, env: {}, spawn })).toBe(2));
     expect(spawn).not.toHaveBeenCalled();
     expect(flat(said.out)).toContain("this project is missing what it needs. Nothing was run.");
-    expect(said.out).toContain("pnpm add -D @genclass/playwright @genclass/runtime@beta");
+    expect(said.out).toContain("pnpm add -D @genclass/playwright @genclass/runtime");
     expect(flat(said.out)).toContain("Then: npx genclass flake.");
     const json = await captured(async () => expect(await flake(["--json"], { cwd: dir, env: {}, spawn })).toBe(2));
-    expect(JSON.parse(json.out)).toEqual({ ok: false, error: "missing", ran: false, install: [{ package: "@genclass/playwright", why: "it runs your suite with GenClass on the pages your tests open", run: ["pnpm add -D @genclass/playwright @genclass/runtime@beta"] }] });
+    expect(JSON.parse(json.out)).toEqual({ ok: false, error: "missing", ran: false, install: [{ package: "@genclass/playwright", why: "it runs your suite with GenClass on the pages your tests open", run: ["pnpm add -D @genclass/playwright @genclass/runtime"] }] });
   });
 
   it("is free: signed out, through the command line, it is never sent to the sign-in or Pro", async () => {
@@ -642,12 +642,12 @@ describe("genclass flake: review fixes (alpha, 2026-11-14)", () => {
     for (const cols of [58, 80]) {
       const said = await at(cols, async () => expect(await flake([], { cwd: dir, env: {}, tools: none, spawn: vi.fn() })).toBe(2));
       expect(tooWide(said.out, Math.max(58, cols - 2))).toEqual([]);
-      expect(plainLines(said.out).map((l) => l.trim())).toContain("npm install -D @genclass/playwright @genclass/runtime@beta");
+      expect(plainLines(said.out).map((l) => l.trim())).toContain("npm install -D @genclass/playwright @genclass/runtime");
       expect(flat(plainLines(said.out).join(" "))).toContain("genclass flake runs your Playwright tests with GenClass, and this project is missing what it needs. Nothing was run.");
       expect(flat(plainLines(said.out).join(" "))).toContain("@genclass/playwright: it runs your suite with GenClass on the pages your tests open");
       const help = await at(cols, async () => expect(await flake(["--help"])).toBe(0));
       expect(tooWide(help.out, Math.max(58, cols - 2))).toEqual([]);
-      expect(plainLines(help.out).map((l) => l.trim())).toContain("npm install -D @genclass/playwright @genclass/runtime@beta");
+      expect(plainLines(help.out).map((l) => l.trim())).toContain("npm install -D @genclass/playwright @genclass/runtime");
     }
     for (const cols of [60, 80, 96]) expect(flakeUsage(cols).split("\n").filter((l) => l.length > cols - 2)).toEqual([]);
     // the same words at every width
@@ -688,17 +688,17 @@ describe("genclass flake: review fixes (alpha, 2026-11-14)", () => {
     expect(runtimeListed({ devDependencies: { "@genclass/runtime": "^0.2.3" } })).toBe("devDependencies");
     expect(runtimeListed({ dependencies: {} })).toBeNull();
     expect(runtimeListed(null)).toBeNull();
-    expect(missingTools(old, "npm", "dependencies")[0].run).toEqual(["npm install @genclass/runtime@beta"]);
-    expect(missingTools(old, "pnpm", "dependencies")[0].run).toEqual(["pnpm add @genclass/runtime@beta"]);
-    expect(missingTools(old, "yarn", "dependencies")[0].run).toEqual(["yarn add @genclass/runtime@beta"]);
-    expect(missingTools(old, "bun", "dependencies")[0].run).toEqual(["bun add @genclass/runtime@beta"]);
+    expect(missingTools(old, "npm", "dependencies")[0].run).toEqual(["npm install @genclass/runtime"]);
+    expect(missingTools(old, "pnpm", "dependencies")[0].run).toEqual(["pnpm add @genclass/runtime"]);
+    expect(missingTools(old, "yarn", "dependencies")[0].run).toEqual(["yarn add @genclass/runtime"]);
+    expect(missingTools(old, "bun", "dependencies")[0].run).toEqual(["bun add @genclass/runtime"]);
     // a dev dependency, or not listed: -D as before
-    expect(missingTools(old, "npm", "devDependencies")[0].run).toEqual(["npm install -D @genclass/runtime@beta"]);
-    expect(missingTools(old, "npm", null)[0].run).toEqual(["npm install -D @genclass/runtime@beta"]);
+    expect(missingTools(old, "npm", "devDependencies")[0].run).toEqual(["npm install -D @genclass/runtime"]);
+    expect(missingTools(old, "npm", null)[0].run).toEqual(["npm install -D @genclass/runtime"]);
     // @genclass/playwright missing too: it is a dev dependency, the runtime stays where it is
     const both = { ...old, genclassPlaywright: null };
-    expect(missingTools(both, "npm", "dependencies")[0].run).toEqual(["npm install -D @genclass/playwright", "npm install @genclass/runtime@beta"]);
-    expect(missingTools(both, "npm", null)[0].run).toEqual(["npm install -D @genclass/playwright @genclass/runtime@beta"]);
+    expect(missingTools(both, "npm", "dependencies")[0].run).toEqual(["npm install -D @genclass/playwright", "npm install @genclass/runtime"]);
+    expect(missingTools(both, "npm", null)[0].run).toEqual(["npm install -D @genclass/playwright @genclass/runtime"]);
   });
 
   it("reads the project's package.json for where the runtime is listed", async () => {
@@ -706,7 +706,7 @@ describe("genclass flake: review fixes (alpha, 2026-11-14)", () => {
     write(dir, { "package.json": JSON.stringify({ name: "shop", private: true, dependencies: { "@genclass/runtime": "^0.2.3" } }) });
     const old = { ...TOOLS, runtime: { version: "0.2.3", dir: join(dir, "node_modules/@genclass/runtime/dist"), given: false, ok: false, why: "no-agent" } };
     const said = await captured(async () => expect(await flake(["--json"], { cwd: dir, env: {}, tools: old, spawn: vi.fn() })).toBe(2));
-    expect(JSON.parse(said.out).install[0].run).toEqual(["npm install @genclass/runtime@beta"]);
+    expect(JSON.parse(said.out).install[0].run).toEqual(["npm install @genclass/runtime"]);
   });
 
   it("--no-browser, which the genclass help lists for every command, is not passed to playwright test", () => {
@@ -836,7 +836,7 @@ describe("genclass flake: review fixes, round 3 (alpha, 2026-11-14)", () => {
         ["missing", (await at(cols, async () => await flake([], { cwd: dir, env: {}, tools: nothing, spawn: vi.fn() }))).out, ['"npx playwright test"', "--cwd apps/web"]],
         ["no --add-reporter", (await at(cols, async () => await flake([], { cwd: dir, env: {}, tools: old, spawn: standIn(dir, [SUITE[1]]), interactive: false }))).out, ["--reporter html,junit", "--runs 20"]],
         ["no test", (await at(cols, async () => await flake([], { cwd: dir, env: {}, tools: TOOLS, spawn: standIn(dir, []) }))).err, ['"npx playwright test"']],
-        ["help", (await at(cols, async () => await flake(["--help"]))).out, ['"playwright test"', "npm install -D @genclass/playwright @genclass/runtime@beta"]],
+        ["help", (await at(cols, async () => await flake(["--help"]))).out, ['"playwright test"', "npm install -D @genclass/playwright @genclass/runtime"]],
       ];
       for (const [name, text, keep] of screens) for (const k of keep) expect(plainLines(text).some((l) => l.includes(k)), `${cols} columns, ${name}: ${k}`).toBe(true);
     }

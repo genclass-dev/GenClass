@@ -45,7 +45,7 @@ round 1, `r17-v2a` to `r17-v2c` and model 0.1.0 (`r17-v2b`) are superseded and k
 | Measured visual checks (deterministic, not the model) | fixture pages: 35 of 35 planted faults found, 0 false reports. Bench: 0 false reports and 0 fixes in 128 page views of the demos, templates and compat apps; recall 1.00 on 20 of 23 planted fault kinds (run 4), 19 of 23 (run 5); public sites: 8 findings in 96 loads in run 4 (5 confirmed real, 0 check errors, 3 unconfirmed), 6 findings in 97 loads in run 5 (after the review; not looked at) | §13, §14 |
 | Flow expectations (opt-in) | false-report rate not measured yet | §5 |
 | Coding agents: `genclass_explore` and `genclass_replay` on one real page (train VM, headless Chromium, 2026-10-20; one page, one bug class, not a recall figure) | explore found the stale-results race in 5 of 6 reordered runs of the buggy page and reported nothing on the fixed page (0 of 6 differ: no false report); replay reproduced it before the fix and not after; the generated Playwright test failed before and passed after | §18 |
-| `genclass flake` on one fixture (development Mac, headless Chromium 153 through Playwright 1.63.0, 2026-11-14; one page, one planted bug, not a recall figure) | four runs of `test/e2e/flake.e2e.mjs`: the buggy page's test racy in 4 of 4, the race seen on all 12 of its failing runs; no race seen on any of the 72 runs of the three tests on the fixed page (false reports on the correct variant: 0 of 72); replays of seeds 1 and 3 failed again with the same race in 4 of 4 each | §30 |
+| `genclass flake` on one fixture (development Mac, headless Chromium 153 through Playwright 1.63.0, 2026-11-14; one page, one planted bug, not a recall figure) | four runs of `test/e2e/flake.e2e.mjs`: the buggy page's test racy in 4 of 4, the race seen on all 12 of its failing runs; no race seen on any of the 72 runs of the three tests on the fixed page (false reports on the correct variant: 0 of 72); replays of seeds 1 and 3 failed again with the same race in 4 of 4 each | §31 |
 
 ## 1. Model stages compared (held-out simulated apps)
 
@@ -515,7 +515,12 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | + review of the mode-raise fix: `normalizeRoute`, the `mode` validation and its warning, the sample bucket's `act@<sample>` form, `readWindowConfig`'s mode check (branch `security/advisory-mode-raise`, 0.3.0-beta.5; local, 2026-10-27, `test/first-load-size.mjs` and gzip -9 against main `49c8c03`'s dist: 108.36 / 100.28 / 128.55 KB) | **108.63 KB** (+0.27) | **100.46 KB** (+0.17) | **128.83 KB** (387.4 KB minified, +0.28) |
 | limit in `bundle.test.ts` for 0.3.0-beta.5, owner OK 2026-10-28 (`/auto`: CI's Node 22 gzip measures 108.83 KB where Node 25 measures 108.63 KB, so the limit follows CI plus 0.07 KB; the main entry: CI measures 100.55 KB where Node 25 measures 100.46 KB, limit 100.60 KB) | 108.90 KB | 100.60 KB | none |
 | limit in `bundle.test.ts` for 0.3.0-beta.5 with the measured visual checks' counts in telemetry (VISUAL.md section 10), owner OK 2026-11-02: the `session` event's `visual` and `fix` fields grow both entries by 0.06 KB on Node 22 (`/auto` 108.89 KB, the main entry 100.61 KB); the summary counts live in the checks' own chunk | 109.00 KB | 100.70 KB | none |
-| limit in `bundle.test.ts` with the consent gate (branch `alpha/consent-mode`, §29), **pending the owner's OK**: Node 22's sizes before that branch plus its growth (349 / 335 B on Node 25) plus 0.05 / 0.07 KB; CI (Node 22) was not run for it | 109.30 KB | 101.02 KB | none |
+| + security fix: `requests.protect` and `requests.ignore` also match the path a server routes on (`normalizeRequestUrl` and the second-form loop in `compileValued`, `src/util/match.ts`; branch `fix/protect-normalised-path`; local, Node 22.23, 2026-12-05, `test/bundle.test.ts` against main `0ad6fcf1` with Live Watch's stub: 109.09 / 100.80 KB) | **109.17 KB** (+0.08) | **100.92 KB** (+0.12) | not measured |
+| limit in `bundle.test.ts` for that fix, owner OK 2026-11-18 (a 0.1 KB raise; `/auto` stays under main's 109.20 KB) | 109.20 KB | 100.95 KB | none |
+| limit in `bundle.test.ts` with the consent gate (branch `alpha/consent-mode`, §30; set on `genclass-alpha` before it took in `main` with Live Watch's stub and the `requests.protect` fix above), **pending the owner's OK**: Node 22's sizes before that branch plus its growth (349 / 335 B on Node 25) plus 0.05 / 0.07 KB; CI (Node 22) was not run for it | 109.30 KB | 101.02 KB | none |
+| + the consent gate on 0.3.0: `genclass-alpha` merged with main `b09c45e2` (PR #243, 2026-12-05; `test/first-load-size.mjs` on the development Mac under Chromium's zlib, which gives CI's Node 22 numbers; main alone: 109.16 / 100.91 KB; §30) | **109.47 KB** (+0.32) | **101.18 KB** (+0.28) | not measured |
+| limit in `bundle.test.ts` for that merge, **pending the owner's OK** (the measured sizes + 0.05 / 0.07 KB, as before); CI (Node 22) was not run for it | 109.52 KB | 101.25 KB | none |
+| + Live Watch under the consent gate: the watch stub's `consent` reason, the recorder's tab entry through the runtime's own storage (lazy chunk), its withdrawal in the consent chunk (merge review of PR #243, 2026-12-05; same method: 109.467 / 101.175 KB against main's 109.155 / 100.905 KB, 4 / 5 B under the merge before it: the new reason repeats analytics' text, and gzip came out smaller) | **109.47 KB** (+0.31) | **101.18 KB** (+0.27) | not measured |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -1658,7 +1663,26 @@ of JavaScript and loads in under 100 ms throttled), Firefox and Safari. `guard` 
 GenClass finds anything on a late start in an app whose state it can see: recall and false reports are not measured
 for this install.
 
-## 29. The consent gate: first-load cost (development Mac, Node 25, 2026-11-14, branch `alpha/consent-mode`)
+<a id="live-watch"></a>
+
+## 29. Live Watch: the recorder's cost (development Mac, Node 22, 2026-11-29, branch `feat/live-watch`)
+
+| what | measured |
+|---|---|
+| the recorder, `dist/watch/index.js`, minified + gzip (esbuild 0.25) | 5.94 KB (raw 25.0 KB unminified) |
+| the recorder with carried stylesheets (2026-11-30, branch `feat/watch-inline-css`; `esbuild --bundle --minify` of `src/watch/index.ts`, gzip -9) | 6.90 KB; main at 862df570 (beta.8 with the bot filter): 6.49 KB, so +0.41 KB; the first load is unchanged |
+| rrweb 2.2.2's recorder, `@rrweb/record` `umd/record.min.js`, gzip -9 | 24.1 KB (77.8 KB minified); rrweb with its player 87.9 KB |
+| first load, `/auto`, minified + gzip (test/bundle.test.ts method) | 108.96 KB without the stub, 109.09 KB with it (+0.14 KB) |
+| first load, main entry `GenClass.init({})` | 100.68 KB without, 100.80 KB with (+0.12 KB) |
+
+Checked end to end on the same Mac (Chrome, `wrangler dev`, a three-page local test shop): a visit was recorded and
+played back, its typed search and an e-mail address in the page's text arrived as dots and a password field empty; three
+headless visitors (desktop 1280x800, phone 390x664, desktop 1440x900, Chrome's own headless mode) streamed to Live Watch
+once someone was watching. Not measured yet: replay fidelity on real apps (pixel comparison on the demos, templates and
+`realapps/`), the copy's slice times on heavy pages, chunk sizes per minute of a real visit, and the collector's cost per
+visit. This is not a detection feature: there is no recall or false-intervention rate to report.
+
+## 30. The consent gate: first-load cost (development Mac, Node 25, 2026-11-14, branch `alpha/consent-mode`)
 
 `test/first-load-size.mjs` with this branch's `dist/` against a build of its base (`genclass-alpha`, `a117bfea`, whose
 `src/` is `main` at `de981c17`), minified + gzip as an app's bundler ships them, on the development Mac (not CI):
@@ -1685,11 +1709,20 @@ the base above. Everything else they need is in the lazy chunks (consent, analyt
 measures 109.13 / 100.93 KB under its unchanged limits; Node 22's sizes ran 0.146 / 0.042 KB above this Mac's for the
 base, which would put CI at about 109.27 / 100.97 KB. CI was not run.
 
+Merged with `main` at 0.3.0 (main `b09c45e2`, PR #243, 2026-12-05), the gate sits on top of Live Watch's stub and
+the `requests.protect` fix: `test/first-load-size.mjs` on the development Mac under Chromium's zlib (which gives CI's
+Node 22 numbers) measures `/auto` at 109.47 KB and the main entry at 101.18 KB, +0.32 / +0.28 KB over main alone
+(109.16 / 100.91 KB). `test/bundle.test.ts`'s limits follow, 109.52 / 101.25 KB (section 10), pending the owner's
+OK. CI was not run. Live Watch under the gate (the merge review, 2026-12-05: the watch stub's `consent` reason; the
+recorder's tab entry and the withdrawal are in lazy chunks) measures 109.467 / 101.175 KB the same way, +0.312 /
++0.270 KB over main (319 / 276 B), under the same limits. This is the figure the CHANGELOG, TELEMETRY.md and the
+README quote ("about 0.3 KB"); the 349 / 335 B and 393 / 366 B above are the alpha branch's on Node 25.
+
 No detection numbers: the gate never feeds a decision, so recall and FIR do not change, and without the option the
 runtime runs the same code paths (the full runtime suite passes unchanged). With the option and no model consent the
 page observes without a model: no detection, nothing held, as with `model: false`.
 
-## 30. `genclass flake` on its fixture, and the secrets check on library files (development Mac, 2026-11-14, branch `alpha/fix-cli-misc`)
+## 31. `genclass flake` on its fixture, and the secrets check on library files (development Mac, 2026-11-14, branch `alpha/fix-cli-misc`)
 
 **`genclass flake`.** `packages/cli/test/e2e/flake.e2e.mjs`, run four times one after another on the development Mac
 (Node 25.6, `@playwright/test` 1.63.0, headless Chromium 153.0.8010.12, the runtime, `@genclass/playwright` and

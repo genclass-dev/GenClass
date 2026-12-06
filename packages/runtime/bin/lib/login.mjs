@@ -55,9 +55,9 @@ connect  connects the app in this folder to your account: pick one of your apps,
 whoami   shows the signed-in account and its apps.
 logout   ends the CLI session at genclass.dev and deletes the saved file.
 dashboard
-         prints the link to this app's dashboard: what GenClass found, on which pages and what it did
-         (Free shows one app's totals; every problem, its pages and how visitors use each page come
-         with the Pro plan). It reads the private link in ${LOCAL_FILE} without contacting anything;
+         prints the link to this app's dashboard: what GenClass found, on which pages and what it did,
+         and how visitors use each page (what each plan shows: https://genclass.dev/pricing). It
+         reads the private link in ${LOCAL_FILE} without contacting anything;
          signed in, it finds the app in your account (or lists your apps).
 
   --yes, -y        no questions: login connects this folder's app; connect uses your app named like
@@ -258,7 +258,7 @@ async function connectApp(o, creds, st, me) {
       }
       const app = r.project ?? { name: pkgName, token: st.token, dashboard_url: null };
       row("App", `${c.bold(app.name)} ${c.gray(`(added to your account; project key ${st.token})`)}`);
-      if (st.handWritten) {
+      if (st.handWritten && !st.keyFits) {
         out();
         printManual(st.token);
         return 0;
@@ -317,7 +317,10 @@ async function connectApp(o, creds, st, me) {
   }
   row("App", app ? `${c.bold(app.name)} ${c.gray(`(in your account; project key ${app.token})`)}` : `${c.bold(createName)} ${c.gray(`(a new app in ${HOST_CLI?.into ? HOST_CLI.into : "your account"}, created once you apply the changes)`)}`);
 
-  if (st.handWritten) {
+  // set up by hand: the key is added the way init adds options when it fits next to the person's own
+  // `import "@genclass/runtime/auto"` (a file of its own, shown first, and the app is created once it is applied);
+  // a GenClass.init() call, a script tag or an integration takes it in its own options, so it is printed to add
+  if (st.handWritten && !st.keyFits) {
     out();
     let token = app?.token;
     if (!token) {
@@ -545,9 +548,9 @@ async function whoami() {
       if (p.dashboard_url) out(`      ${c.cyan(p.dashboard_url)}`);
     }
   }
-  // Free (on the website) shows one app's totals; through a host CLI the terminal's views come with its plan
-  if (me.projects.length && HOST_CLI) more(c.gray(`Open a dashboard from its link above. In the terminal, with Pro: ${CMD} dashboard`), 2);
-  else if (me.projects.length) more(c.gray(`Open a dashboard from its link above, or run ${CMD} dashboard in the app's folder. One app's totals are free; the rest comes with Pro.`), 2);
+  // no plan is named here: what each plan shows is genclass.dev's (genclass.dev/pricing)
+  if (me.projects.length && HOST_CLI) more(c.gray(`Open a dashboard from its link above. In the terminal: ${CMD} dashboard`), 2);
+  else if (me.projects.length) more(c.gray(`Open a dashboard from its link above, or run ${CMD} dashboard in the app's folder.`), 2);
   out();
   return 0;
 }

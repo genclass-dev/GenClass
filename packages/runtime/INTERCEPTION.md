@@ -7,10 +7,9 @@ browser global, compares what changed with the inventory at the end of this page
 and counts the patch sites in `src/` (a new `addEventListener`, `defineProperty` or global assignment fails the test
 until this page is updated).
 
-> **Version.** Written for `@genclass/runtime` 0.3.0-beta.5 as it is on GitHub `main` (released 2026-11-02). The
-> copy in an npm package describes that package's version. As of 2026-11-02, `npm i @genclass/runtime@beta` installs
-> 0.3.0-beta.5 (the 0.3.0 line: 0.3.0-beta.1 to 0.3.0-beta.5, released 2026-10-22 to 2026-11-02), and
-> `npm i @genclass/runtime` installs 0.2.3 (`latest`, 2026-10-28), which has no measured visual checks, no `protect()`,
+> **Version.** Written for `@genclass/runtime` 0.3.0 as it is on GitHub `main` (released 2026-12-05). The copy in an
+> npm package describes that package's version. `npm i @genclass/runtime` installs 0.3.0 (npm `latest` since
+> 2026-12-05; 0.3.0-beta.0 to beta.11 came before it). The older 0.2.x has no measured visual checks, no `protect()`,
 > no webhook sink and no interaction analytics. Items marked 0.3.0 are not in 0.2.x; the interaction analytics rows
 > (`src/analytics/`) and the devtools overlay's `theme: "dark"` default are 0.3.0-beta.1, the `genclass.analytics.<token>`
 > entry 0.3.0-beta.2.
@@ -86,6 +85,8 @@ stays in that chain as a pure pass-through (a `disabled` flag), so neither libra
 | `PerformanceObserver` (an instance, not a patch) | observes `longtask` entries | [src/observe/perf.ts](src/observe/perf.ts) `installPerf` | long task durations | nothing | disconnected |
 | `PerformanceObserver`, `MutationObserver` (instances; measured visual checks only) | `layout-shift` and `resource` entries (buffered); child list, text and the `class`, `style`, `hidden`, `src`, `srcset`, `width`, `height`, `open` attributes under `documentElement` | [src/visual/engine.ts](src/visual/engine.ts) `Visual.install` | shift scores and their sources, resource URLs and `responseStatus`; which subtrees changed | nothing | disconnected |
 | `MutationObserver` (an instance; interaction analytics only, `InitOptions.analytics`) | child list, attributes and text under `documentElement`, for at most 1 s after a click on a link or button | [src/analytics/index.ts](src/analytics/index.ts) `startAnalytics` | whether anything in the page changed (a dead click is one after which nothing did); changes inside `[data-genclass-ignore]` do not count | nothing | disconnected after 1 s, at the first change, and on `stop()` or `destroy()` |
+| `CSSStyleSheet.prototype.insertRule`, `deleteRule` (Live Watch only, `InitOptions.watch`) | replaced on the prototype; the original runs first with the same arguments, and its result or error reaches the page unchanged | [src/watch/index.ts](src/watch/index.ts) `record` | the rule's text and index, for a `<style>` the recording copied (CSS-in-JS writes rules there, not into the DOM) | nothing | restored (left as a pass-through if another script wrapped it after) |
+| `MutationObserver` (an instance; Live Watch only) | child list, attributes and text under the document | [src/watch/index.ts](src/watch/index.ts) `record` | what changed on the page, for the recording (LIVE-WATCH.md section 3) | nothing | disconnected on `stop()`, `destroy()` and when a recording ends |
 | `document.adoptedStyleSheets` (measured visual checks, guard or heal with `visual: { on: true, fix: true }` only) | one constructed stylesheet appended, one rule per fix (`[data-genclass-fix~="f3"] { color: ... !important }`) and that token in a `data-genclass-fix` attribute on the element | [src/visual/fix.ts](src/visual/fix.ts) `Fixer.apply` | nothing | a readable text colour for text measured below 1.5:1 | rules and attributes removed |
 
 Not wrapped or observed: `requestAnimationFrame`, `queueMicrotask`, `MessageChannel`, `postMessage`,
@@ -113,6 +114,7 @@ devtools overlay's Alt+Shift+G hotkey (only when you mount the overlay).
 | `document` (capture), `window` | `securitypolicyviolation` (at most 50 kept), `load` (once) | [src/visual/start.ts](src/visual/start.ts) `startVisual` | measured visual checks ([VISUAL.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/VISUAL.md)), only when `InitOptions.visual` is on for this page: violations during page load cannot be queried later; the checks' chunk loads 1.5 s after `load` | `securitypolicyviolation` yes; `load` fires once and is inert after `destroy()` |
 | `document`, `window`, `document.fonts` (capture, passive; only once the visual chunk runs) | `document`: `error`, `load`, `securitypolicyviolation`, `click`, `pointerover`, `focusin`, `pointerdown`, `pointerup`, `pointercancel`, `keydown`, `visibilitychange`, `prerenderingchange`; `window`: `wheel`, `touchmove`, `scroll`, `hashchange`, `popstate`, `resize`, `pageshow`; `document.fonts`: `loadingdone` | [src/visual/engine.ts](src/visual/engine.ts) `Visual.install` | measured visual checks: failed assets, clicks swallowed by an invisible layer, hover and focus contrast, focus under a sticky header, scroll attempts on a locked page. Read only: never `preventDefault`, `stopPropagation` or a write | yes |
 | `window` (capture, passive), `document` (only with `InitOptions.analytics` or `rt.analytics.start()`, once the analytics chunk runs) | `window`: `click`, `pointerdown`, `pointermove`, `keydown`, `wheel`, `touchstart` (capture), `scroll`, `pagehide`, `pageshow`; `document`: `visibilitychange`, `prerenderingchange` (once, on a prerendered page) | [src/analytics/index.ts](src/analytics/index.ts) `startAnalytics` | interaction analytics ([ANALYTICS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/ANALYTICS.md)): page views, engaged time, scroll depth, and clicks, rage clicks and dead clicks per element key, sent as `interactions` telemetry events. Trusted events only; never `preventDefault`, `stopPropagation` or a write; nothing reaches the event log or the model | yes, and on `rt.analytics.stop()` |
+| `window`, `document` (capture, passive; only with `InitOptions.watch` or `rt.watch.start()`, once the Live Watch chunk runs and the collector said the app's plan records) | `window`: `pointermove`, `click`, `resize`, `pagehide`, `pageshow`; `document`: `scroll`, `input`, `change`, `visibilitychange` (one `addEventListener` site, a loop over the list) | [src/watch/index.ts](src/watch/index.ts) `record` | Live Watch and recordings ([LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)): the pointer, clicks, scrolling, typing as dots, the window size, leaving the page. Never `preventDefault`, `stopPropagation` or a write; nothing reaches the event log or the model | yes, and on `rt.watch.stop()` and when a recording ends |
 
 ## Objects it instruments after handing them to the app
 
@@ -268,8 +270,8 @@ proceeds or the chosen action runs. Every action is recorded (`rt.interventions(
 ## Money and identity flows
 
 Automatic intervention in payment, checkout and sign-in flows is not recommended. Keep them observe-only with
-`requests.protect`, which is checked before everything else and covers the request, its response and everything its
-response callbacks cause:
+`requests.protect`, which is checked before everything else and covers the request, its response and what its
+response callbacks cause, as far as the causal context reaches (see the limit below the example):
 
 ```js
 import { GenClass, protectPreset } from "@genclass/runtime";
@@ -278,7 +280,7 @@ GenClass.init({ mode: "guard", requests: { protect: [...protectPreset("payments"
 window.GENCLASS_CONFIG = { requests: { protect: ["preset:payments", "preset:auth"] } };
 ```
 
-`npx @genclass/runtime@beta init` suggests the second form when the project depends on a payment SDK (Stripe, PayPal,
+`npx @genclass/runtime init` suggests the second form when the project depends on a payment SDK (Stripe, PayPal,
 Braintree, Adyen, Square, Paddle, ...) or has source files named like a checkout or payments page. The presets
 ([src/presets.ts](src/presets.ts)) match URL words such as `checkout`, `payment(s)`, `payment_intents`, `billing`,
 `invoice`, `charge`, `refund`, `subscription`, `order`, `transaction`, `transfer`, `payout`, `wallet` and provider
@@ -286,6 +288,20 @@ names (Stripe, PayPal, Braintree, Adyen, Klarna, Square); `auth` matches `login`
 `oauth`, `token`, `session`, `sso`, `saml`, `oidc`, `mfa`, `otp`, `password`, `verify`. They over-match on purpose
 (protection only removes interventions). Cross-origin requests (a payment provider's own API) are never acted on in
 any case. Alternatively put the routes under a `routes` rule with `mode: "observe"`.
+
+An entry in `requests.protect` (and in `requests.ignore`) matches the URL as the app sent it or with its path as a
+server routes on it: percent-decoded, `;` path parameters dropped, dot segments resolved, repeated slashes collapsed.
+So `"/api/checkout"` and the presets also cover `/api/check%6Fut`, `/api/checkout;jsessionid=1` and
+`//api/./checkout`. Matching is case-sensitive for your own strings (the presets ignore case), and the query string is
+matched as sent.
+
+Where the chain ends: protection follows the causal context, which reaches the response callbacks themselves, their
+promise continuations in the same task, and the `setTimeout` / `setInterval` callbacks they schedule. Work a callback
+defers through an API GenClass does not wrap (`requestAnimationFrame`, `MessageChannel`, `postMessage` and the others
+under "Not wrapped or observed" above) starts a new chain, so a store write made there is an ordinary write: in guard
+or heal it can be held or discarded like any other. If a payment or sign-in page writes its result that way, keep the
+whole page observe-only with a `routes` rule (`{ match: "/checkout", mode: "observe" }`), which covers every write
+made while that page is open.
 
 ## Turning it off and restoring the page
 
@@ -386,5 +402,6 @@ sites src/runtime.ts 1
 sites src/telemetry/client.ts 2
 sites src/visual/engine.ts 3
 sites src/visual/start.ts 1
+sites src/watch/index.ts 1
 ```
 <!-- inventory:end -->

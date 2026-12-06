@@ -34,13 +34,13 @@ Enterprise offer ([genclass.dev/enterprise](https://genclass.dev/enterprise)).
  └──────────────────────────────┘   the schedule    └──────────────────────────┘
 ```
 
-Status: new in `@genclass/runtime` 0.3.0-beta.1 (on npm's `beta` dist-tag since 2026-10-22) and `@genclass/mcp` 0.1.0 (0.2.1 is on npm). Measured
+Status: new in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22; in 0.3.0, npm's `latest` since 2026-12-05) and `@genclass/mcp` 0.1.0 (0.2.1 is on npm). Measured
 results are in section 7 and in [RESULTS.md](RESULTS.md) section 18.
 
 ## 1. Setup
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.2   # or: npx -y @genclass/mcp@0.2.2 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md)
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.4   # or: npx -y @genclass/mcp@0.2.4 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md)
 ```
 
 Or as a Claude Code plugin from this repository's marketplace (`.claude-plugin/marketplace.json`; the plugin is
@@ -52,7 +52,7 @@ the procedure (section 4.2) and does not need the plugin: `init` writes it into 
 `npx skills add genclass-dev/GenClass` installs the repository-root copy (`skills/genclass/SKILL.md`, kept
 identical to the plugin's by the version sync) through a skill directory. Other clients
 (Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Cline, Goose, Zed, JetBrains, OpenCode): the install blocks in
-[packages/mcp/README.md](../../packages/mcp/README.md#install), or `npx -y @genclass/mcp@0.2.2 config <client>`.
+[packages/mcp/README.md](../../packages/mcp/README.md#install), or `npx -y @genclass/mcp@0.2.4 config <client>`.
 Every launcher is pinned to the release. `packages/mcp/server.json` is the entry for the official MCP Registry
 (published by the release workflow with GitHub OIDC after the npm package); the listings for other directories are
 drafted in [docs/adoption/listings/mcp.md](../adoption/listings/mcp.md).
@@ -78,6 +78,17 @@ production build drops it with the dead branch (the package's `sideEffects` list
 idempotent and returns that runtime here. `genclass_setup` prints this form, because the link alone needs no runtime in
 production, where `GenClass.init()` would run for every visitor and send anonymous diagnostics from public hosts by default.
 
+An app that already has GenClass gets the link written for it: `npx @genclass/runtime init --agent-link`
+(`bin/lib/agent-link.mjs`; `npx -y @genclass/mcp@0.2.4 init` runs it, and so does the `genclass` command's Coding agent
+step for a setup GenClass was added to by hand, below) puts three lines right after the `/auto` import,
+or after a top-level `const rt = GenClass.init(...)`, with init's marker:
+`import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from "@genclass/runtime/agent"` and
+`if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)` (Next.js and webpack:
+`process.env.NODE_ENV === "development"`; on that `rt` when there is one). It shows the diff and asks first, `remove`
+takes the lines out, and a project whose build has no known development check (Angular, Nuxt, Astro, plain HTML) is
+told the lines instead. A Vite production build of the react-vite starter with them has no agent code and no bridge
+address in any chunk, the same chunks as without them (2026-11-25).
+
 In an app `init` set up, the `genclass` command writes the link itself (its setup's Coding agent step, in the same
 preview and yes as `.mcp.json`, and `genclass doctor --fix`; `packages/cli/src/agentlink.mjs`): a file of its own
 next to the entry, `genclass.agent.ts` (`.js` beside a JavaScript entry), one `genclass:init` block holding the two
@@ -89,7 +100,10 @@ created). The app's own code is never read or changed; imports stay first, and t
 before the app's code. In Next.js the file starts with `"use client"`, and where init bound `genclass` it holds
 `import("@genclass/runtime/agent").then(({ connectAgent }) => connectAgent(GenClass.init()))` behind the check
 instead of the static agent import; in Astro the link is a second marked `<script>` line. `genclass remove` deletes the
-file and takes the line out. Angular, Nuxt, the script tag and a setup by hand get these lines to add instead.
+file and takes the line out. A setup GenClass was added to by hand (an unmarked `/auto` import, or the app's own
+`GenClass.init()` call) gets the runtime CLI's three lines above instead, from the same step (`init --agent-link`,
+shown and asked for like init's other edits; `packages/cli/src/state.mjs` `runtimeLinkPlan`). Angular, Nuxt, the
+script tag and a setup by hand that neither can place get these lines to add instead.
 
 It runs only on pages served from this machine (`localhost`, `127.x`, `[::1]`, `*.localhost`: names the browser itself
 resolves to loopback) and talks only to a loopback URL; elsewhere it returns an inert connection. A page on a `*.test`
@@ -225,6 +239,8 @@ the finding's app.
 | `genclass_explore` | `start` (two baselines + N seeded loads, optional `focus`, `route`, `slow_ms`, which adds a third baseline with no added delay: `runs + 2` loads, `runs + 3` with `slow_ms`), `wait` (blocks until every armed load is in, or `timeout_s`, default 120, at most 300; MCP progress), `report` (the verdict per scenario, race findings with a replayable seed), `stop` |
 | `genclass_replay` | `arm` the next page load with a finding's order; `result`: reproduced, not reproduced, or inconclusive (and why) |
 | `genclass_analytics` | `local`: per-endpoint counts, median and p95 latency, error rates, failure streaks, per-page runs, errors and overwritten fields, learned relations and flows; `production`: the GenClass dashboard's sessions, detections by diagnosis and page, latest decisions (`GENCLASS_DASHBOARD`) |
+| `genclass_sessions` | `{id?, live?, limit?}`: what real visitors did, read from the dashboard (`GENCLASS_DASHBOARD`; `docs/runtime/LIVE-WATCH.md`): the recorded visits newest first, who is on the site now (`live: true`, where the plan has Live Watch), and with `id` (a visit's id, the start of one, or `latest`) one visit as a story: pages in order, each click with its element and whether anything changed, what did not answer, errors, then the selector of each clicked element |
+| `genclass_heatmap` | `{days?, route?, device?}`: every recorded visit added up, read from the same dashboard: per page the loads, FCP and LCP in milliseconds at p75 with the share of good, slow and poor loads (rated from 5 loads), the largest element and where the time went; for one page the elements clicked most (selector, clicks, clicks that changed nothing, rage clicks) and how far down views got; the findings with what to do, or one line naming the plan when the app's plan leaves the how-to-fix lines out |
 | `genclass_setup` | the pinned install line and the lines to add for this project's framework (read from `package.json`), all behind a development check; when the project's source already imports `@genclass/runtime/auto`, the form that connects that runtime first (`connectAgent(GenClass.init())`, or `import("@genclass/runtime/agent")` with the import's binding), saying `GenClass.init()` returns the runtime `/auto` started; changes no file, and tells the agent to show them and wait for a yes |
 | `genclass_scan` | `{url, phone?, hosted?}`: audits any page (no `connectAgent` needed) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it has the command, else `npx -y` of the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`) in the project's folder: headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks |
 | `genclass_clear` | forget runs and/or findings (runs findings still need are kept) |
@@ -235,7 +251,8 @@ the symptom words in the first 500 characters ("sometimes", "randomly", "only in
 value that "flips back", stale or old results, lost edits, double submits, sideways scrolling) and `genclass_findings`
 then `genclass_explain`; after changing code that fetches, submits, autosaves, polls, debounces, paginates or listens
 to a socket, `genclass_explore`; before fixing a finding, `genclass_replay`, and again after the fix; before calling a
-UI change done (also after CSS or layout changes and on sites the agent does not own), `genclass_scan`. They name the
+UI change done (also after CSS or layout changes and on sites the agent does not own), `genclass_scan`; to build around
+what visitors do instead of guessing, `genclass_sessions` and `genclass_heatmap`. They name the
 `genclass` skill so a client that has it loads it. They also carry what waits for the user's yes, the same steps as the
 skill: running or adding what `genclass_setup` prints, `npx playwright install chromium`, `hosted: true`, and a fix or a
 test when the user only asked what broke.

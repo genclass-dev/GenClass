@@ -10,6 +10,11 @@
 // Routes: POST /v1/events (application/json or text/plain, so navigator.sendBeacon needs no CORS preflight),
 // OPTIONS /v1/events (CORS preflight), GET /v1/health.
 //
+// Errors from apps with no web page (src/sentry.ts): POST /api/<number>/envelope/ and /api/<number>/store/ take what a
+// Sentry SDK sends when its DSN names an app's project key (https://<key>@genclass.dev/1). Only its errors and
+// messages are read, cut down to their type, message, place and stack frames, and counted for that app's dashboard
+// (D1). Nothing else of the envelope is read, nothing of it reaches R2, and a key that is no app's is refused.
+//
 // Per-app tokens and dashboards (src/dashboard.ts, src/pages.ts; also routed on genclass.dev/{api/*,start*,dashboard*}):
 // POST /api/projects, GET /api/projects/<secret>, POST and GET /start, GET /start/<secret>, GET /start/open-source (no account; no token to paste, init makes one unless the quiet choice is ticked), GET
 // /dashboard/<secret>. A batch with a known top-level `token` is also aggregated into D1 for that app's dashboard;
@@ -26,7 +31,9 @@
 // its webhook, its pages and the link between a repository and an app. Off, and every route above unchanged, until
 // the app's secrets are set (src/github/config.ts).
 
-import { OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
+import { routeSales } from "./sales.js";
+import { framePage, routeWatch, watchApi, type RoomNamespace } from "./watch.js";
+import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
 import { authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
 import {
   AGENT_MAX_BODY,
@@ -43,6 +50,7 @@ import {
   sha256Hex,
   stats,
   stripAnalytics,
+  lockPrompts,
   stripProblems,
   TOKEN_RE,
   type D1Like,
@@ -50,17 +58,23 @@ import {
 } from "./dashboard.js";
 import { routeBilling } from "./billing.js";
 import { routeTeam } from "./team-routes.js";
+import { routeMove } from "./move.js";
+import { routeAppsumo } from "./appsumo.js";
 import { routeReport } from "./report-routes.js";
+import { routeUnsubscribe } from "./unsubscribe.js";
 import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
 import { routeCli } from "./cli.js";
+import { routeCluks } from "./cluks.js";
 import { json, readCapped } from "./http.js";
 import { afterBatch } from "./paid.js";
+import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
+import { selfPage, type SelfEnv } from "./self.js";
 import { applyLock, linkSession, linkUnlocked, lockKind, lockedJson, readBody, readLock, routeLink, startPasskeyOptions, unlockPage } from "./link-lock.js";
-import { firstPlanWith, hasAnalytics, hasDashboard, hasProblems, pickRange, problemsLock, projectAccess, viewRanges } from "./plans.js";
+import { countryOf, firstPlanWith, hasAnalytics, hasDashboard, hasProblems, hasPrompts, pickRange, problemsLock, projectAccess, usePrivatePlans, viewRanges } from "./plans.js";
 import { SAMPLE_PROJECT, SAMPLE_SECRET, sampleStats } from "./sample.js";
 
 export const SCHEMA = "genclass-telemetry/1";
@@ -73,13 +87,15 @@ export interface BucketLike {
   /** The export (src/export.ts) reads stored batches back and the sweep deletes export copies. */
   get?(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
   delete?(keys: string | string[]): Promise<unknown>;
+  /** Live Watch reads a recording's chunks in order and the sweep deletes old ones (src/watch.ts). */
+  list?(o: { prefix: string; startAfter?: string; limit?: number; cursor?: string }): Promise<{ objects: { key: string; size?: number }[]; truncated: boolean; cursor?: string }>;
 }
 
 export interface RateLimiterLike {
   limit(o: { key: string }): Promise<{ success: boolean }>;
 }
 
-export interface Env extends GithubEnv {
+export interface Env extends GithubEnv, SelfEnv {
   BUCKET: BucketLike;
   /** D1 `genclass-dashboard` (projects and aggregates). Without it the worker is the plain R2 collector. */
   DB?: D1Like;
@@ -117,6 +133,8 @@ export interface Env extends GithubEnv {
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_WEBHOOK_SECRET_TEST?: string;
   STRIPE_TEST_ACCOUNTS?: string;
+  /** Private prices for some plans (src/plans.ts usePrivatePlans); a secret, never in wrangler.toml. */
+  PLANS_PRIVATE?: string;
   /** GenClass's own Billing Portal configuration (bpc_...), for a live key and for a test key; scripts/stripe-setup.mjs
    * stores the one for its key's mode. Without it the portal answers 503. */
   STRIPE_PORTAL_CONFIGURATION?: string;
@@ -127,9 +145,15 @@ export interface Env extends GithubEnv {
   MANAGED_PAYMENTS?: string;
   /** "open": every account has the grant plan, nothing is locked (a self-hosted collector; src/plans.ts planGatesOpen). */
   PLAN_GATES?: string;
+  /** Get started's command (src/onboard.ts onboardReady): "on" gives `npx genclass onboard <code>`, "off" the plain
+   *  `npx genclass`; unset, the onboard command once npm's published genclass has it (0.3.17 and later). */
+  ONBOARD_CLI?: string;
   /** `genclass suggest` (src/suggest.ts): the key of the model that writes the plan (a Worker secret). Without it the
    * plan is ordered by the checks' own weights and no model is asked. Never returned, logged or stored. */
   OPENAI_API_KEY?: string;
+  /** AppSumo codes (src/appsumo.ts): the secret every code is signed with (a Worker secret; scripts/appsumo-codes.mjs
+   * makes the codes with it). Without it /account/appsumo says codes are not set up and every code is refused. */
+  APPSUMO_CODE_SECRET?: string;
   /** The model asked (a var in wrangler.toml; default src/suggest.ts DEFAULT_MODEL). */
   SUGGEST_MODEL?: string;
   /** Export pages per account per minute (src/billing.ts); without it the export is not rate-limited. */
@@ -139,6 +163,11 @@ export interface Env extends GithubEnv {
   /** Cloudflare Email Sending (`[[send_email]]` in wrangler.toml): GenClass reports and alerts (src/report.ts). Without
    * it nothing is emailed and the report settings page says so. */
   EMAIL?: EmailBinding;
+  /** Where a short notice goes when someone unsubscribes on /unsubscribe (src/unsubscribe.ts); none when unset. */
+  UNSUBSCRIBE_NOTIFY?: string;
+  /** Live Watch's rooms (src/watch.ts WatchRoom, a Durable Object; wrangler.toml `WATCH`). Without it recordings
+   * still work and Live Watch says it is not set up. */
+  WATCH?: RoomNamespace;
   /** Optional https URL that gets short JSON notices: a Custom purchase, a duplicate subscription, a plan switch
    * that needs a refund by hand, a billing record holding something that is not GenClass's. */
   NOTIFY_WEBHOOK?: string;
@@ -228,7 +257,13 @@ export interface HandleOptions {
   passthrough?: (request: Request) => Promise<Response>;
 }
 
+/** Every request. Its own dashboard and account pages go out with GenClass on them (src/self.ts); nothing else is changed. */
 export async function handle(request: Request, env: Env, opts: HandleOptions = {}): Promise<Response> {
+  return selfPage(request, env, await serve(request, env, opts));
+}
+
+async function serve(request: Request, env: Env, opts: HandleOptions): Promise<Response> {
+  usePrivatePlans(env.PLANS_PRIVATE);
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "");
 
@@ -242,20 +277,45 @@ export async function handle(request: Request, env: Env, opts: HandleOptions = {
     opts.waitUntil?.(res.catch(() => undefined));
     return res;
   }
+  // what a Sentry SDK sends, for an app with no web page (src/sentry.ts): /api/<number>/envelope and /store
+  const sentry = SENTRY_PATH.exec(path);
+  if (sentry) {
+    const res = sentryIngest(request, url, sentry[1] === "store", env, opts);
+    opts.waitUntil?.(res.catch(() => undefined));
+    return res;
+  }
+  // Live Watch and recordings (src/watch.ts): /v1/watch, /v1/watch/ok, and the same under /api
+  const watch = await routeWatch(request, url, path, env, opts);
+  if (watch) return watch;
+  // the site's Contact sales form (src/sales.ts): /api/sales
+  const sales = await routeSales(request, path, env, opts);
+  if (sales) return sales;
   // the GitHub App's routes first: /account/github and /api/account/github sit under the account routes' prefixes
   const github = await routeGithub(request, url, path, env, opts);
   if (github) return github;
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
   const cli = await routeCli(request, url, path, env, opts);
   if (cli) return cli;
+  // Cluks, the dashboard's helper (src/cluks.ts): /api/cluks
+  const cluks = await routeCluks(request, url, path, env, opts);
+  if (cluks) return cluks;
   const billing = await routeBilling(request, url, path, env, opts);
   if (billing) return billing;
   // teams (src/team-routes.ts): /api/team and the invite page /account/join/<code>, before the account routes
   const team = await routeTeam(request, url, path, env, opts);
   if (team) return team;
+  // moving a project to another account (src/move.ts), before the account routes take /api/account/projects/<id>
+  const move = await routeMove(request, url, path, env, opts);
+  if (move) return move;
+  // AppSumo codes (src/appsumo.ts): the redeem page /account/appsumo and /api/account/appsumo, before the account routes
+  const appsumo = await routeAppsumo(request, url, path, env, opts);
+  if (appsumo) return appsumo;
   // email reports (src/report-routes.ts): /account/report*, /api/account/report*, /api/report/*, before the account routes
   const report = await routeReport(request, url, path, env, opts);
   if (report) return report;
+  // the unsubscribe page for email written by hand (src/unsubscribe.ts): /unsubscribe
+  const unsubscribe = await routeUnsubscribe(request, path, env, opts);
+  if (unsubscribe) return unsubscribe;
   const account = await routeAuth(request, url, path, env, opts);
   if (account) return account;
   const site = await routeSite(request, url, path, env, opts);
@@ -352,6 +412,70 @@ async function ingest(request: Request, env: Env, opts: HandleOptions): Promise<
     else await task;
   }
   return reply(202, { ok: true, accepted: batch.events.length }, observe ? { [OBSERVE_HEADER]: OBSERVE_REASON } : undefined);
+}
+
+/**
+ * POST /api/<number>/envelope/ (and the older /api/<number>/store/): what a Sentry SDK sends, for an app with no web
+ * page for the runtime to run in (src/sentry.ts). The DSN's key must be an app's project key. The envelope's errors
+ * and messages are cut down to errorRow's fields and counted for that app's dashboard; nothing else of it is read,
+ * and nothing is written to R2. Answers what an SDK expects: 200 with the event's id, 429 with Retry-After.
+ */
+async function sentryIngest(request: Request, url: URL, store: boolean, env: Env, opts: HandleOptions): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: { ...CORS, "access-control-allow-headers": "content-type, content-encoding, x-sentry-auth" } });
+  }
+  if (request.method !== "POST") return reply(405, { ok: false, error: "method not allowed" });
+  const slow = (): Response => reply(429, { ok: false, error: "too many events; slow down" }, { "retry-after": "60" });
+  // the same ceiling per client address as batches (the address is the counter's key only, never stored)
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  if (!(await allowed(env.LIMIT, ip))) return slow();
+  const db = env.DB;
+  if (!db) return reply(503, { ok: false, error: "dashboards unavailable" });
+  const now = (opts.now ?? (() => new Date()))();
+  const unavailable = (): Response => reply(503, { ok: false, error: "storage unavailable" }, { "retry-after": "60" });
+  // the app a key belongs to (an app's extra key counts as that app's own, as for batches); none: nothing is kept.
+  // A lookup that fails is not "no such app": the SDK is told to come back, never that its DSN is wrong
+  let down = false;
+  const appOf = async (key: string | null): Promise<string | null> =>
+    key
+      ? canonicalToken(db, key, now.getTime()).catch(() => {
+          down = true;
+          return null;
+        })
+      : null;
+  const refused = (): Response => (down ? unavailable() : reply(403, { ok: false, error: "the DSN's key is not a GenClass project key (gc_...)" }));
+  // an SDK names its key on the request itself (the header, or the query): that one is checked before the body is read
+  const named = sentryKey(request, url, {});
+  let token = await appOf(named);
+  if (named && !token) return refused();
+
+  const raw = await readCapped(request, SENTRY_MAX_BODY);
+  if (raw === null) return reply(413, { ok: false, error: `body over ${SENTRY_MAX_BODY} bytes` });
+  const body = await inflate(raw, request.headers.get("content-encoding"), SENTRY_MAX_DECODED);
+  if (body === "too large") return reply(413, { ok: false, error: `body over ${SENTRY_MAX_DECODED} bytes once decoded` });
+  if (body === "unsupported") return reply(415, { ok: false, error: "content-encoding must be gzip, deflate or br" });
+  if (body === "invalid") return reply(400, { ok: false, error: "the body is not what its content-encoding says" });
+  // only header lines are parsed here: the events' own JSON waits until the key is known to be an app's
+  const envelope = store ? storeEnvelope(body) : parseEnvelope(body);
+  if (!envelope) return store ? reply(413, { ok: false, error: "the event is too large" }) : reply(400, { ok: false, error: "not a Sentry envelope" });
+  // else the envelope's own header may carry the DSN
+  token ??= await appOf(sentryKey(request, url, envelope.header));
+  if (!token) return refused();
+
+  const read = readEvents(envelope);
+  if (store && read.bad) return reply(400, { ok: false, error: "invalid JSON" });
+  // the SDK's own id for its event: its answer, and what tells a send from the same one sent again (a batch's sid)
+  const id = read.id ?? (opts.uuid ?? (() => crypto.randomUUID()))().replace(/-/g, "");
+  if (read.events.length) {
+    // per app and client address: an app stuck in an error loop is told to back off (the SDK reads Retry-After)
+    if (!(await allowed(env.SESSION_LIMIT, `err:${(await sha256Hex(`${token}:${ip}`)).slice(0, 32)}`))) return slow();
+    try {
+      await aggregate(db, token, { sid: id, runtime: "sentry", model: null, events: read.events, errors: true }, now);
+    } catch {
+      return unavailable();
+    }
+  }
+  return reply(200, { id });
 }
 
 // ------------------------------------------------------------------------------------------ tokens and dashboards
@@ -509,6 +633,24 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     return putFunnels(request, env.DB, p.token);
   }
 
+  // Live Watch and recordings from a private link (src/watch.ts): the list, one recording, the live socket (a private
+  // link's app has no account, so Free's rule: its recordings, no Live Watch)
+  const watchLink = /^\/api\/projects\/([^/]+)\/watch(\/[^/]+)?$/.exec(path);
+  if (watchLink) {
+    if (watchLink[1] === SAMPLE_SECRET) return json(200, { sample: true });
+    const p = env.DB ? await projectBySecret(env.DB, watchLink[1]!) : null;
+    if (!p || !env.DB) return json(404, { ok: false, error: "not found" });
+    if (!(await linkUnlocked(request, env, env.DB, p.token, now))) return lockedJson();
+    const access = await projectAccess(env.DB, p, env, now);
+    if (!hasDashboard(access)) return json(402, { ok: false, error: lockedError(env), locked: true });
+    // a private link is the app's own key to its dashboard: it may delete a recording, from our own pages
+    const canDelete = request.method === "DELETE" && request.headers.get("origin") === authConfig(env).origin;
+    return watchApi(request, url, watchLink[2] ?? "", env, env.DB, p.token, access.plan, now, upgradeUrl(env), canDelete);
+  }
+
+  // the empty, script-free document recordings are rebuilt in (src/watch.ts framePage)
+  if (path === "/dashboard-frame") return m === "GET" || m === "HEAD" ? framePage() : null;
+
   // whether the first page load has arrived (/start/<secret> asks every few seconds): one row, not the whole stats
   const statusApi = /^\/api\/projects\/([^/]+)\/status$/.exec(path);
   if (statusApi) {
@@ -532,8 +674,12 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     const range = pickRange(url.searchParams.get("range"), viewRanges(access.plan).filter((x) => RANGES.includes(x)));
     const s = await stats(env.DB, p, range, now);
     const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: upgradeUrl(env) });
-    // a private link's app has no account, so Free's rule: the totals only, and the way to an account with Pro
-    return json(200, hasProblems(access) ? seen : stripProblems(seen, problemsLock(upgradeUrl(env))));
+    // a private link's app has no account, so Free's rules: its lists, up to the plan's problems a month (src/usage.ts
+    // limitProblems), and the way to an account with a plan that lists them all
+    const lock = problemsLock(upgradeUrl(env), countryOf(request));
+    const listed = hasProblems(access) ? await limitProblems(env.DB, seen, p.token, access.plan, now, lock) : stripProblems(seen, lock);
+    // how to fix each problem (the advice and the coding agent's prompt) comes with a paid plan (entitlement `prompts`)
+    return json(200, hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(upgradeUrl(env), countryOf(request), "prompts")));
   }
 
   if (path === "/start") {

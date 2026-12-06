@@ -10,7 +10,7 @@ import { addWorkflow, connectAgent, connectGithubApp, mcpServer, openBrowser, pl
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "../src/assets.mjs";
 import { parseArgs, run, usage, USAGE } from "../src/cli.mjs";
 import { githubName, gitInfo } from "../src/git.mjs";
-import { WORKFLOW_PATH } from "../src/state.mjs";
+import { readState, WORKFLOW_PATH } from "../src/state.mjs";
 import { ago, checklist, clean, summary, visible, wrap } from "../src/tui.mjs";
 import { saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { ACCOUNT, fakeServer, HOST, isolate, printed, SESSION, tempDir, viteApp, write } from "./helpers.js";
@@ -116,8 +116,10 @@ describe("genclass: nothing is drawn on a page (src/actions.mjs runtimeArgs)", (
     const dir = tempDir();
     viteApp(dir);
     const fresh = { cwd: dir, signedIn: true, steps: [{ id: "runtime", run: "npx genclass init" }] } as never;
-    expect(runtimeArgs(fresh, { yes: true })).toEqual({ cmd: "init", args: ["--cwd", dir, "--yes", "--in-account", "--no-devtools", "--brief"] });
-    expect(runtimeArgs({ cwd: dir, signedIn: false, steps: [{ id: "runtime", run: "npx genclass init" }] } as never, {})).toEqual({ cmd: "init", args: ["--cwd", dir, "--no-devtools", "--brief"] });
+    expect(runtimeArgs(fresh, { yes: true })).toEqual({ cmd: "init", args: ["--cwd", dir, "--yes", "--in-account", "--no-devtools", "--analytics", "--brief"] });
+    expect(runtimeArgs({ cwd: dir, signedIn: false, steps: [{ id: "runtime", run: "npx genclass init" }] } as never, {})).toEqual({ cmd: "init", args: ["--cwd", dir, "--no-devtools", "--analytics", "--brief"] });
+    // setup --no-analytics: the app is added without visitor analytics
+    expect(runtimeArgs(fresh, { yes: true, noAnalytics: true })).toEqual({ cmd: "init", args: ["--cwd", dir, "--yes", "--in-account", "--no-devtools", "--brief"] });
     // an app that already has the runtime is only put in the account: nothing in its code is touched
     // connect takes only its own options: it asks which app of the signed-in account this is
     expect(runtimeArgs({ cwd: dir, signedIn: true, steps: [{ id: "runtime", run: "npx genclass connect" }] } as never, {})).toEqual({ cmd: "connect", args: ["--cwd", dir] });
@@ -172,7 +174,27 @@ describe("genclass: the coding agent's configuration (src/actions.mjs planAgentC
     const wrote = await printed(async () => expect(await connectAgent({ cwd: w } as never, { yes: true })).toBe("done"));
     expect(JSON.parse(readFileSync(join(w, ".mcp.json"), "utf8"))).toEqual({ mcpServers: { genclass: mcpServer() } });
     expect(wrote).toContain(SKILL_PATH);
-    expect(wrote.replace(/\s+/g, " ")).toContain('ask it "is GenClass connected?"');
+    // a folder with no app: nothing to connect yet, and what is left is said once
+    expect(wrote.replace(/\s+/g, " ")).toContain("Left to do: reload your coding agent's MCP servers (Claude Code: /mcp) or start a new session in this folder.");
+  });
+
+  it("an app with GenClass gets the dev-only agent link in its entry, shown first; the step then only says what is left (owner, 2026-11-25)", async () => {
+    const dir = tempDir();
+    viteApp(dir, { dependencies: { react: "^19.0.0", "react-dom": "^19.0.0", "@genclass/runtime": "0.3.0-beta.7" } });
+    write(dir, { "src/main.jsx": 'import "@genclass/runtime/auto";\nimport { createRoot } from "react-dom/client";\n' });
+    const said = (await printed(async () => expect(await connectAgent({ cwd: dir } as never, { yes: true })).toBe("done"))).replace(/\s+/g, " ");
+    expect(said).toContain("+ import { connectAgent } from \"@genclass/runtime/agent\"; // genclass:init");
+    expect(readFileSync(join(dir, "src/main.jsx"), "utf8")).toContain("if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime); // genclass:init\nimport { createRoot }");
+    expect(said).toContain("Left to do: reload your coding agent's MCP servers (Claude Code: /mcp) or start a new session in this folder, and open your app's dev server.");
+    expect(said).not.toContain("Restart your coding agent");
+    // the configuration is there, the link is not: the step only adds the link, and once it is there the state is done
+    write(dir, { "src/main.jsx": 'import "@genclass/runtime/auto";\n' });
+    const before = readFileSync(join(dir, ".mcp.json"), "utf8");
+    const state = await readState({ cwd: dir }, { runGit: () => null });
+    expect(state.steps.find((x) => x.id === "agent")).toMatchObject({ state: "todo", doing: "Connect your running app to the agent", detail: ".mcp.json · your app is not connected yet" });
+    await printed(async () => expect(await connectAgent({ cwd: dir } as never, { yes: true })).toBe("done"));
+    expect(readFileSync(join(dir, ".mcp.json"), "utf8")).toBe(before);
+    expect((await readState({ cwd: dir }, { runGit: () => null })).steps.find((x) => x.id === "agent")).toMatchObject({ state: "done" });
   });
 
   it("the skill is the MCP package's own, with the marker both commands go by; a file the person made their own is kept", () => {
@@ -266,7 +288,13 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
       expect(lines.filter((l) => l.length > max), String(cols)).toEqual([]);
       expect(lines.join("\n")).toContain("npx genclass dashboard");
     }
-    expect(usage(60)).toContain("$15 / developer / month");
+    // no price, seat or plan count is written in the command: the price is genclass.dev's (plans.json changes it)
+    expect(usage(60).replace(/\s+/g, " ")).toContain("https://genclass.dev/pricing");
+    // plans.json version 10: every command works with a free account, and the help says so, never a paid plan's name
+    expect(usage(60).replace(/\s+/g, " ")).toContain("Every command works with a free genclass.dev account; scan <url> and fix <url> need none. Plans differ in apps, history, model runs and team");
+    expect(usage(80).replace(/\s+/g, " ")).toContain("the three worst in full (signed in: all of them)");
+    expect(USAGE).not.toMatch(/Solo Dev|free trial|comes with Pro/);
+    expect(USAGE).not.toMatch(/\$\d|developer \/ month|per developer/);
     // the browser opens only for someone at a terminal (none here: a coding agent, CI, a pipe), never with --no-browser
     expect(openBrowser("https://genclass.dev/account", {})).toBe(false);
     expect(openBrowser("https://genclass.dev/account", { noBrowser: true })).toBe(false);
@@ -286,7 +314,9 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
     expect(status).toContain("GenClass");
     expect(status).toContain("shop");
     expect(status).toContain("Next  Sign in");
-    expect(status).toContain("Later    Pro • Runtime");
+    // signed out the plan is no step to do (plans.json version 10: the account is free, every command works on it)
+    expect(status).toContain("Later    Runtime • Dashboard • Coding agent • Suggestions");
+    expect(status).not.toContain("Solo Dev");
     expect(status).toContain(`Every part: ${NAME} status --all`);
     // the full list on request: every part of GenClass by name
     const all = execFileSync(process.execPath, [main, "status", "--all", "--cwd", dir], { env, encoding: "utf8" });
@@ -308,6 +338,55 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
     // the art is for a terminal only: nothing piped holds it
     expect(bare).not.toContain("█");
     expect(existsSync(join(dir, ".mcp.json"))).toBe(false);
+  });
+});
+
+describe("genclass: the setup turns visitor analytics on, says so first, and one command turns them off (src/actions.mjs runtimeArgs, switchAnalytics)", () => {
+  const TOKEN = "gc_Mine0123456789abcdefgh";
+  it("init with the step's arguments writes analytics: true next to the token and says what is counted, the consent advice and the switch", async () => {
+    const dir = tempDir();
+    viteApp(dir);
+    const { args } = runtimeArgs({ cwd: dir, signedIn: false, steps: [{ id: "runtime", run: "npx genclass init --analytics" }] } as never, { yes: true });
+    const { run: runInit, inspectProject } = await import("../../runtime/bin/lib/init.mjs");
+    const said = await printed(async () => expect(await runInit("init", [...args, "--no-install", "--no-network", "--token", TOKEN])).toBe(0));
+    const flat = said.replace(/\s+/g, " ");
+    expect(flat).toContain("Visitor analytics are on: page views, time on a page, scroll depth, clicks per element (never its text)");
+    expect(flat).toContain("No cookies; one localStorage entry holds the visit. Never from localhost.");
+    expect(flat).toMatch(/consent to analytics \(the EU, EEA and UK\), turn them off and call runtime\.analytics\.start\(\)/);
+    // the switch, as this command names it (run by the runtime CLI itself it is init's own flag)
+    expect(said).toMatch(/Off: \S.* (?:analytics off|init --no-analytics)/);
+    expect(readFileSync(join(dir, "src/genclass.config.js"), "utf8")).toContain(`globalThis.GENCLASS_CONFIG = { token: "${TOKEN}", analytics: true };`);
+    expect(inspectProject({ cwd: dir }).analytics).toBe(true);
+    // without the flag (setup --no-analytics) nothing of it is said or written
+    const plain = tempDir();
+    viteApp(plain);
+    const quiet = await printed(async () => expect(await runInit("init", [...runtimeArgs({ cwd: plain, signedIn: false, steps: [{ id: "runtime", run: "npx genclass init" }] } as never, { yes: true, noAnalytics: true }).args, "--no-install", "--no-network", "--token", TOKEN])).toBe(0));
+    expect(quiet).not.toMatch(/analytics/i);
+    expect(readFileSync(join(plain, "src/genclass.config.js"), "utf8")).not.toContain("analytics");
+    expect(inspectProject({ cwd: plain }).analytics).toBe(false);
+  });
+
+  it("analytics off and on change that one option in what the setup added; an app without GenClass is pointed at the setup", async () => {
+    const { switchAnalytics } = await import("../src/actions.mjs");
+    const { run: runInit } = await import("../../runtime/bin/lib/init.mjs");
+    const dir = tempDir();
+    viteApp(dir);
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", TOKEN, "--analytics"])).toBe(0));
+    const config = () => readFileSync(join(dir, "src/genclass.config.js"), "utf8");
+    const entry = readFileSync(join(dir, "src/main.jsx"), "utf8");
+    const already = await printed(async () => expect(await switchAnalytics(true, { cwd: dir, yes: true })).toBe(0));
+    expect(already).toContain("Visitor analytics are already on in this app.");
+    await printed(async () => expect(await switchAnalytics(false, { cwd: dir, yes: true })).toBe(0));
+    expect(config()).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}" };`);
+    await printed(async () => expect(await switchAnalytics(true, { cwd: dir, yes: true })).toBe(0));
+    expect(config()).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}", analytics: true };`);
+    // only the options file changed
+    expect(readFileSync(join(dir, "src/main.jsx"), "utf8")).toBe(entry);
+    const fresh = tempDir();
+    viteApp(fresh);
+    const none = await printed(async () => expect(await switchAnalytics(true, { cwd: fresh, yes: true })).toBe(1));
+    expect(none.replace(/\s+/g, " ")).toContain("GenClass is not in this app yet. npx genclass setup adds it, with visitor analytics on.");
+    expect(existsSync(join(fresh, "src/genclass.config.js"))).toBe(false);
   });
 });
 

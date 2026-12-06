@@ -16,6 +16,7 @@ import { protect, setProtectResolver } from "./protect.js";
 import { devHost } from "./devhost.js";
 import { startVisual } from "./visual/start.js";
 import { startAnalytics } from "./analytics/start.js";
+import { startWatch } from "./watch/start.js";
 
 export * from "./types.js";
 export { browserClock } from "./clock.js";
@@ -228,6 +229,9 @@ function buildRuntime(options: CreateOptions, telemetryDefaultOn: boolean): Runt
   }
   // interaction analytics (docs/runtime/ANALYTICS.md): off unless the app turns them on; they need telemetry and a token
   rt.analytics = startAnalytics(rt, options.analytics);
+  // Live Watch and recordings (docs/runtime/LIVE-WATCH.md, beta): off unless the app turns it on; telemetry and a token
+  // (with a consent gate, also the visitor's analytics consent: src/consent.ts starts it at the grant)
+  rt.watch = startWatch(rt, options.watch);
   // consent (src/consent.ts): what a later choice needs; with the gate every part starts pending (runtime.ts cs) and
   // the option itself is applied like a visitor's choice
   rt.cx = { tel, gate, model: m, host, token };
@@ -339,11 +343,11 @@ function warnIgnored(rt: Runtime, options: InitOptions): void {
   const parts = [
     `[GenClass] Already running in ${rt.mode} mode (started by @genclass/runtime/auto, the script tag or an earlier GenClass.init()), so this call's options are ignored.`,
   ];
-  if (mode) parts.push(`To change the mode: GenClass.runtime.setMode("${options.mode}"), or re-run \`npx @genclass/runtime@beta init --mode ${options.mode}\`.`);
+  if (mode) parts.push(`To change the mode: GenClass.runtime.setMode("${options.mode}"), or re-run \`npx @genclass/runtime init --mode ${options.mode}\`.`);
   if (token || scope) {
     const what = [token ? "token" : null, scope ? `scope "${options.scope}"` : null].filter(Boolean).join(" and ");
     parts.push(
-      `The ${what} must be set where GenClass starts: GENCLASS_CONFIG = { ${token ? 'token: "gc_..."' : ""}${token && scope ? ", " : ""}${scope ? `scope: "${options.scope}"` : ""} } on window before the auto import (\`npx @genclass/runtime@beta init\` writes it to genclass.config.ts/js), <meta name="genclass" content="${[token ? "token=gc_..." : null, scope ? `scope=${options.scope}` : null].filter(Boolean).join(", ")}"> in <head>, or ${[token ? "data-token" : null, scope ? "data-scope" : null].filter(Boolean).join(" / ")} on the script tag.`,
+      `The ${what} must be set where GenClass starts: GENCLASS_CONFIG = { ${token ? 'token: "gc_..."' : ""}${token && scope ? ", " : ""}${scope ? `scope: "${options.scope}"` : ""} } on window before the auto import (\`npx @genclass/runtime init\` writes it to genclass.config.ts/js), <meta name="genclass" content="${[token ? "token=gc_..." : null, scope ? `scope=${options.scope}` : null].filter(Boolean).join(", ")}"> in <head>, or ${[token ? "data-token" : null, scope ? "data-scope" : null].filter(Boolean).join(" / ")} on the script tag.`,
     );
   }
   if (consent) parts.push(`Nothing waits for consent: set it in GENCLASS_CONFIG or data-consent.`);

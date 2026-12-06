@@ -95,7 +95,7 @@ const visualExternal = {
   name: "genclass-visual-external",
   setup(build: { onResolve(o: { filter: RegExp }, cb: (a: { path: string; importer: string }) => { path: string; external: boolean } | undefined): void }) {
     build.onResolve({ filter: /^\.\/index\.js$/ }, (args) => {
-      for (const dir of ["visual", "analytics"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
+      for (const dir of ["visual", "analytics", "watch"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
       return undefined;
     });
   },
@@ -139,6 +139,8 @@ export default defineConfig([
       visual: "src/visual/entry.ts",
       // interaction analytics: the lazy chunk (one file, no static imports), loaded only when an app turns them on
       "analytics/index": "src/analytics/index.ts",
+      // Live Watch and recordings (docs/runtime/LIVE-WATCH.md): the lazy recorder, loaded only when an app turns it on
+      "watch/index": "src/watch/index.ts",
       // the coding-agent link (docs/runtime/AGENT.md): one file, no static imports of runtime code (only types), so it
       // shares no chunk with the first load; apps import it from a development-only branch
       agent: "src/agent/index.ts",

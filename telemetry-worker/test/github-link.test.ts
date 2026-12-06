@@ -89,7 +89,8 @@ describe("github app: its pages", () => {
     expect(html).toContain("It reads the race files your workflow uploads, never your source code.");
     expect(html).toContain("Not asked for:</b> repository contents");
     expect(html).toContain("<b>Public repositories:</b> free");
-    expect(html).toContain('with the Team or Enterprise plan (<a href="/account/billing">the plans</a>). Without one, a private repository is not read at all.');
+    // plans.json version 10: every plan includes private repositories, Free too (a paid plan under version 9: test/github-link-v9.test.ts)
+    expect(html).toContain('<b>Private repositories:</b> with any genclass.dev account, Free included (<a href="/account/github">connect it</a>). Without one, a private repository is not read at all.');
     expect(html).toContain("name: genclass-races");
     // nothing else on this worker became indexable
     expect((await call(env, "GET", "/login", { origin: null })).headers.get("x-robots-tag")).toBe("noindex, nofollow");
@@ -117,7 +118,7 @@ describe("github app: its pages", () => {
     const strip = (h: string) => h.replace(/nonce="[^"]+"/g, "");
     expect(strip(await claimed.text())).toBe(strip(plain));
     expect(plain).toContain("genclass-dev[bot] is installed");
-    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime@beta");
+    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime");
     expect(plain).not.toContain(String(INSTALLATION));
     expect(sql.rows("SELECT * FROM github_installations")).toEqual([]);
   });
@@ -134,7 +135,7 @@ describe("github app: its pages", () => {
     // what installing did, and did not do
     expect(html).toContain("<b>What installing changed:</b> nothing. Nothing is written when the app is installed, and the GenClass runtime is not added to your app or your repositories");
     expect(html).toContain("<b>What it reads:</b> the race files your workflow uploads, never your source code.");
-    expect(html).toContain("<b>What it costs:</b> public repositories are free, for every account and organization. Private repositories come with Team or Enterprise.");
+    expect(html).toContain("<b>What it costs:</b> public repositories are free, for every account and organization. Private repositories are free too, once the installation is connected to a genclass.dev account.");
     expect(html).toContain("Uninstalling the app deletes what was kept for it at once.");
     expect(html.match(/<ul class="facts">/g)!.length).toBeGreaterThanOrEqual(1);
     // the button and the five lines come before the step, and everything else is folded away
@@ -612,24 +613,9 @@ describe("github app: who manages an installation (src/github/http.ts header, sr
     expect(await (await call(s.env, "GET", "/account/github", { cookie: first.me.cookie, origin: null })).text()).toContain("managed by another GenClass account");
   });
 
-  it("connecting never takes an installation from an account whose plan includes private repositories for one whose plan does not", async () => {
-    const s = githubSetup();
-    const paying = await connected("ada@example.com", s, ownAccount());
-    withPrivatePlan(s.sql, paying.me.account.id);
-    const free = await connected("ada.second@example.com", s, ownAccount());
-    expect(managerOf(s.sql)).toBe(paying.me.account.id);
-    // with such a plan of its own it takes over, as between two accounts without one
-    withPrivatePlan(s.sql, free.me.account.id);
-    await connect(s.env, free.me, ownAccount());
-    expect(managerOf(s.sql)).toBe(free.me.account.id);
-    // an account the operator set for it by hand is kept the same way
-    const company = await signedIn(s.env, "billing@example.com");
-    withPrivatePlan(s.sql, company.account.id);
-    s.sql.db.prepare("UPDATE github_installations SET owner = ? WHERE id = ?").run(company.account.id, INSTALLATION);
-    await connected("ada.third@example.com", s, ownAccount());
-    expect(managerOf(s.sql)).toBe(company.account.id);
-  });
-
+  // (connecting never takes an installation from an account whose plan includes private repositories for one whose plan
+  // does not: since plans.json version 10 every plan includes them, so that runs on version 9's plans, in
+  // test/github-link-v9.test.ts)
   it("an organization's private repositories are not read under the plan of an account that can push to one of its repositories, and that account cannot keep them from the plan of the one set for the organization", async () => {
     const s = githubSetup();
     const gh = fakeGithub();
@@ -753,13 +739,17 @@ describe("github app: linking a repository to a GenClass app", () => {
     // the repository they cannot push to has no control, and its private status shows
     expect(html).not.toContain('data-repo="7003"');
     expect(html).toContain("you need write access on GitHub to change it");
-    expect(html).toContain("not reviewed: private repositories need a plan");
+    // every plan includes private repositories since plans.json version 10, Free too: what is missing is managing the
+    // installation (an account whose plan leaves them out, Free's under version 9: test/github-link-v9.test.ts)
+    expect(html).toContain("not reviewed: your plan counts for the installations this account manages, and it does not manage this one");
+    expect(html).not.toContain("private repositories need a plan");
     expect(html).not.toContain("other/secret");
     const api = (await (await call(env, "GET", "/api/account/github", { cookie: me.cookie, origin: null })).json()) as any;
     expect(api.repos.map((x: any) => [x.name, x.push, x.project])).toEqual([
       ["acme/docs", false, null],
       ["acme/shop", true, null],
     ]);
+    expect(api.privatePlan).toBe(true);
     // an organization's installation: nobody manages it because someone can push to its repositories
     expect(api.installations).toEqual([{ id: INSTALLATION, login: "acme", type: "Organization", selection: "selected", suspended: false, managed: false, managedElsewhere: false }]);
     expect(html).toContain("<b>acme</b> (organization, selected repositories), managed by no GenClass account");

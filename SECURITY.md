@@ -31,12 +31,13 @@ There is no bug bounty programme at this time.
 
 ## Supported versions
 
-GenClass is pre-1.0. Security fixes go into the newest published version only; upgrade to receive them.
+GenClass is pre-1.0. Security fixes go into the newest release and the newest `0.2.x` release (the table below); upgrade to receive them.
 
 | package | supported |
 |---|---|
-| `@genclass/runtime`, the newest published `0.2.x` release (npm dist-tag `latest`) | yes |
-| `@genclass/runtime`, the newest `0.3.0` prerelease (npm dist-tag `beta`, from `0.3.0-beta.0`) | yes, fixed in the next prerelease; older `0.3.0` prereleases no |
+| `@genclass/runtime`, the newest published release (npm dist-tag `latest`: `0.3.0` from 2026-12-05) | yes |
+| `@genclass/runtime`, the newest published `0.2.x` release (`0.2.3`) | yes |
+| `@genclass/runtime`, the `0.3.0` prereleases (`0.3.0-beta.0` to `beta.11`) | no: upgrade to `0.3.0` |
 | `@genclass/runtime`, all `0.1.0` betas and alphas | no |
 | `genclass-runtime` (the former short name for the CLI, deprecated in this repository but not yet marked with `npm deprecate`; newest on npm 0.1.0-beta.3, which installs `@genclass/runtime` 0.1.0-beta.3 without a warning) | no: use `@genclass/runtime` |
 | `@genclass/runtime-model`, the version the supported runtime loads by default (`DEFAULT_MODEL_BASE_URL`) | yes |
