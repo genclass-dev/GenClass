@@ -91,6 +91,9 @@
   hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource
   message, as the runtime has always built it. Nothing the runtime sends changes. SECURITY.md's supported-versions
   sentence now matches its own table (the newest release and the newest `0.2.x`).
+- **Docs: INTERCEPTION.md no longer says every action can be undone.** Its opening said the page shows "how every
+  action can be undone"; it now says "which actions can be undone", as its own action table already did (discard and
+  rollback can be undone, coalesce and delay cannot). Nothing the runtime does changes.
 
 ## 0.3.0 (2026-12-05)
 
