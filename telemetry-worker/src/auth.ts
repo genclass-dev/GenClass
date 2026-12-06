@@ -120,6 +120,13 @@ export const MFA_MS = 5 * MINUTE;
 export const FRESH_MS = 5 * MINUTE;
 /** Where to write about an account whose passkeys are all lost, or whose password is forgotten (no email reset yet). */
 export const RECOVERY_CONTACT = "mehar@genclass.dev";
+/**
+ * Where a visitor who is already signed in goes from /signup, /login or a Google or GitHub start without ?next (owner,
+ * 2026-12-05: someone already signed in sees their account, not Get started). The hash names the account page's Apps
+ * view, so an account with no app stays on its account page instead of being sent on to Get started (the page's script
+ * does that only for a bare /account). A sign-in that just finished still lands on /account.
+ */
+export const SIGNED_IN_HOME = "/account#projects";
 /** Global ceiling on apps created in accounts per minute (anonymous creation has its own, collector.ts). */
 const MAX_ACCOUNT_PROJECTS_PER_MINUTE = 60;
 
@@ -897,7 +904,7 @@ async function oauthStart(c: C): Promise<{ next: string | null; link: string | n
     if (!session) return redirect(`/login?next=${encodeURIComponent("/account")}`);
     return { next: "/account", link: session.account.id, sid: session.sessionId };
   }
-  if (session) return redirect(next ?? "/account");
+  if (session) return redirect(next ?? SIGNED_IN_HOME);
   // every start stores a row, so starts are rate limited like the passkey options
   if (await overLimit(c, "oauth")) return tooManyPage();
   return { next, link: null, sid: null };
@@ -2215,7 +2222,7 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     case "/login": {
       if (!get) return method();
       const next = safeNext(url.searchParams.get("next"));
-      if (await webSession(c)) return redirect(next ?? "/account");
+      if (await webSession(c)) return redirect(next ?? SIGNED_IN_HOME);
       const notice = path === "/login" ? loginNotice(url) : null;
       const o = { google: c.cfg.google, github: c.cfg.github, next, notice };
       return page(200, (n) => (path === "/login" ? loginPage(n, o) : signupPage(n, o)));
