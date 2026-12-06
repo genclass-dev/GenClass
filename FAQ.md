@@ -217,6 +217,6 @@ Details: [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/ru
 ## Where can I ask something else?
 
 In [GitHub Discussions](https://github.com/genclass-dev/GenClass/discussions/categories/q-a) or on
-[Discord](https://discord.gg/kN9kRnFtZm). Report bugs and false detections in
+[Discord](https://discord.gg/KyKbg6HR76). Report bugs and false detections in
 [Issues](https://github.com/genclass-dev/GenClass/issues); the false-detection template asks for the console
 group and `rt.explain(id)`.

@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/genclass-dev/GenClass/blob/main/LICENSE)
 [![model](https://img.shields.io/badge/model-runs%20in%20the%20browser-brightgreen)](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md)
 
-**Website and docs: [genclass.dev](https://genclass.dev)** · [Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Benchmarks](https://genclass.dev/benchmarks) · [Pricing](https://genclass.dev/pricing) · [Enterprise](https://genclass.dev/enterprise) · [FAQ](FAQ.md) · [Discord](https://discord.gg/kN9kRnFtZm)
+**Website and docs: [genclass.dev](https://genclass.dev)** · [Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Benchmarks](https://genclass.dev/benchmarks) · [Pricing](https://genclass.dev/pricing) · [Enterprise](https://genclass.dev/enterprise) · [FAQ](FAQ.md) · [Discord](https://discord.gg/KyKbg6HR76)
 
 **GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
@@ -460,7 +460,7 @@ rows and 837,623 real-browser rows (§6). Recall is the open problem.
 Short answers to the common questions (race conditions in React, stale responses, double submits, whether it changes
 your app, what it sends, how big it is, what it costs, how it compares) are in [FAQ.md](FAQ.md). Ask in
 [GitHub Discussions](https://github.com/genclass-dev/GenClass/discussions/categories/q-a) or on
-[Discord](https://discord.gg/kN9kRnFtZm); report bugs and false detections in
+[Discord](https://discord.gg/KyKbg6HR76); report bugs and false detections in
 [Issues](https://github.com/genclass-dev/GenClass/issues).
 
 Using GenClass at work: [for a team](https://genclass.dev/startups), [for a company](https://genclass.dev/enterprise)
