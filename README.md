@@ -390,8 +390,7 @@ rows and 837,623 real-browser rows (§6). Recall is the open problem.
 - **Decisions are local.** The model runs in the browser; nothing is sent to make a decision.
 - **Anonymous diagnostics are on by default** with `GenClass.init()`, `/auto` and the script tag on public hosts,
   sent to the GenClass maintainers' collector ([`telemetry-worker/`](telemetry-worker), a Cloudflare Worker writing
-  to a private R2 bucket) to improve the model; combined totals (counts only, no app or site named) are shown on
-  genclass.dev's home page. One console line per page says it is on. Off on local and private
+  to a private R2 bucket) to improve the model. One console line per page says it is on. Off on local and private
   hosts (`localhost`, `*.local`, `*.test`, private networks) from `0.2.2` (`0.1.0-beta.3` to `0.2.1` send from them
   too), in Node/SSR and in `createRuntime()`.
 - **By default no text from your page is sent.** Sent: a random per-page session id, versions, mode, device class,
