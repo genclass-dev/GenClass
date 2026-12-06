@@ -284,19 +284,40 @@ function quoteBox(T, text, x, y, w, size, maxLines, accent) {
   return { svg, h };
 }
 
-/** Money and the planet as one row: big value, small label and range under it, thin dividers. Returns { svg, h }. */
+/**
+ * Money and the planet as one row: big value, small label and range under it, thin dividers. Returns { svg, h }.
+ * When a label and its range would run past their column, every column puts the range on a line of its own under the
+ * label (the strip keeps its height), and each small line shrinks if it still would not fit.
+ */
 function impactStrip(T, items, x, y, w, size) {
   if (!items.length) return { svg: "", h: 0 };
   const cw = w / items.length;
   const h = size * 2.9;
+  const ls = Math.max(16, size * 0.56);
+  const face = T.body === TYPE ? "mono" : "body";
+  const room = (i) => cw - (i ? size * 0.7 : 0) - (i < items.length - 1 ? size * 0.5 : 0);
+  // heavy capitals with 1px letter spacing set wider than textWidth's estimate
+  const wide = (s, sz) => textWidth(s, sz, face) / 0.85 + [...s].length;
+  const one = (it) => `${it.label.toUpperCase()}${it.range ? `  ${it.range}` : ""}`;
+  const split = items.some((it, i) => wide(one(it), ls) > room(i));
+  const small = (s, i, sy) => {
+    let sz = ls;
+    while (sz > 12 && wide(s, sz) > room(i)) sz -= 1;
+    return `<text x="${r(x + i * cw + (i ? size * 0.7 : 0))}" y="${r(sy)}" font-family="${T.body}" font-weight="700" font-size="${r(sz)}" letter-spacing="1" fill="${T.sub}">${esc(s)}</text>`;
+  };
   let svg = `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y}" stroke="${T.line}" stroke-width="3"/>`;
   items.forEach((it, i) => {
     const cx = x + i * cw;
     if (i) svg += `<line x1="${r(cx)}" y1="${r(y + size * 0.5)}" x2="${r(cx)}" y2="${r(y + h - size * 0.2)}" stroke="${T.line}" stroke-width="2"/>`;
     const px = cx + (i ? size * 0.7 : 0);
     const vs = fitSize(it.value, cw - size * 1.2, size * 1.25, "display", size * 0.6);
-    svg += `<text x="${r(px)}" y="${r(y + size * 1.55)}" font-family="${DISPLAY}" font-weight="900" font-size="${r(vs)}" fill="${ratio(T.a2, T.bg) < 2 ? T.ink : T.a2}">${esc(it.value)}</text>`;
-    svg += `<text x="${r(px)}" y="${r(y + size * 2.3)}" font-family="${T.body}" font-weight="700" font-size="${r(Math.max(16, size * 0.56))}" letter-spacing="1" fill="${T.sub}">${esc(it.label.toUpperCase())}${it.range ? `  ${esc(it.range)}` : ""}</text>`;
+    svg += `<text x="${r(px)}" y="${r(y + size * (split ? 1.45 : 1.55))}" font-family="${DISPLAY}" font-weight="900" font-size="${r(vs)}" fill="${ratio(T.a2, T.bg) < 2 ? T.ink : T.a2}">${esc(it.value)}</text>`;
+    if (!split) {
+      svg += `<text x="${r(px)}" y="${r(y + size * 2.3)}" font-family="${T.body}" font-weight="700" font-size="${r(ls)}" letter-spacing="1" fill="${T.sub}">${esc(one(it))}</text>`;
+      return;
+    }
+    svg += small(it.label.toUpperCase(), i, y + size * 2.1);
+    if (it.range) svg += small(it.range, i, y + size * 2.1 + ls * 1.15);
   });
   return { svg, h };
 }
