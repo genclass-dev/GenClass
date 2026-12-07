@@ -9,6 +9,7 @@
 // nonce; dynamic text is inserted with textContent in scripts and escaped (esc) in server-rendered HTML.
 
 import { HEAT_CSS, HEAT_JS, heatSections } from "./heat-ui.js";
+import { CYBER_CSS, CYBER_JS, cyberSection } from "./cyber-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
@@ -2593,11 +2594,11 @@ const DASH_JS = `
   (function(){
     var VIEW = { top: "overview", trend: "overview", usage: "overview", advisor: "overview", getc: "overview", found: "problems", "possible-s": "problems", where: "pages", did: "pages",
       "recent-s": "activity", visits: "visitors", "ix-sources": "visitors", "ix-devices": "visitors", "ix-sessions": "visitors", "ix-entry": "visitors", "ix-funnels": "visitors", clicks: "visitors", moves: "visitors",
-      "health-s": "health", adv: "health", loop: "loop", live: "live", recordings: "recordings", heat: "heat", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
+      "health-s": "health", adv: "health", loop: "loop", cyber: "cyber", live: "live", recordings: "recordings", heat: "heat", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
     // each view's title; a second entry would be a one-line description under it (none today)
     var TITLE = {
       problems: ["Problems"], pages: ["Pages and actions"], activity: ["Activity"], visitors: ["Visitors"], health: ["Health"],
-      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], heat: ["Heatmap", "Where visitors click, and how fast every page paints."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
+      loop: ["Closed loop"], cyber: ["Cyber Safe", "Fixes for your stack that you have not applied, ranked by how soon they can be used against you."], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], heat: ["Heatmap", "Where visitors click, and how fast every page paints."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
     };
     var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
@@ -3172,7 +3173,7 @@ ${
       { href: "#found", label: "Problems", icon: "alert", count: "c-found" },
       { href: "#where", label: "Pages", icon: "file", count: "c-pages" },
       { href: "#did", label: "Actions", icon: "shield", count: "c-did" },
-      { href: "#recent-s", label: "Activity", icon: "list" },
+      ...(acct ? [{ href: "#cyber", label: "Cyber Safe", icon: "lock", tag: "New" } as RailItem] : []),
     ],
     [
       { href: "#visits", label: "Visitors", icon: "pointer", count: "c-visits", id: "nav-visits" },
@@ -3187,10 +3188,10 @@ ${
   const menus: ProductMenu[] = [
     {
       title: "Problems",
-      view: "problems pages",
+      view: "problems pages activity",
       groups: [
         { label: "Found", items: [{ href: "#found", label: "Problems found" }, { href: "#possible-s", label: "Possible issues" }] },
-        { label: "Where", items: [{ href: "#where", label: "Pages" }, { href: "#did", label: "Actions" }] },
+        { label: "Where", items: [{ href: "#where", label: "Pages" }, { href: "#did", label: "Actions" }, { href: "#recent-s", label: "Recent activity" }] },
       ],
     },
     {
@@ -3358,6 +3359,7 @@ ${connect}
   <div class="flowwrap"><svg class="flow" id="loopsvg" role="img" aria-labelledby="loopkinds-h"></svg></div>
   <p class="loop-foot" id="loop-foot"></p>
 </section>
+${acct?.current ? cyberSection(`/api/account/projects/${acct.current}/cyber`) : ""}
 </div>
 ${watchSections()}
 ${heatSections()}
@@ -3384,9 +3386,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WATCH_CSS + HEAT_CSS,
+    css: DASH_CSS + WATCH_CSS + HEAT_CSS + CYBER_CSS,
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS) + WATCH_JS + HEAT_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS : DASH_JS) + WATCH_JS + HEAT_JS,
     tour: "dashboard",
     link: acct ? null : (opts.link ?? null),
   });
