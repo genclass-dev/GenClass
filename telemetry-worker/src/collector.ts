@@ -61,6 +61,8 @@ import { routeTeam } from "./team-routes.js";
 import { routeMove } from "./move.js";
 import { routeAppsumo } from "./appsumo.js";
 import { routeReport } from "./report-routes.js";
+import { routeCyber } from "./cyber.js";
+import { cyberPublicPage } from "./cyber-ui.js";
 import { routeUnsubscribe } from "./unsubscribe.js";
 import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
@@ -310,6 +312,13 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // AppSumo codes (src/appsumo.ts): the redeem page /account/appsumo and /api/account/appsumo, before the account routes
   const appsumo = await routeAppsumo(request, url, path, env, opts);
   if (appsumo) return appsumo;
+  // Cyber Safe (src/cyber.ts): /api/account/projects/<id>/cyber (signed in) and /api/cyber/check (public), before the account routes
+  if (path === "/api/cyber/check" || /^\/api\/account\/projects\/[^/]+\/cyber$/.test(path)) {
+    const cc = path === "/api/cyber/check" ? null : accountContext(request, url, env, opts);
+    if (path !== "/api/cyber/check" && !cc) return null;
+    const cy = await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit));
+    if (cy) return cy;
+  }
   // email reports (src/report-routes.ts): /account/report*, /api/account/report*, /api/report/*, before the account routes
   const report = await routeReport(request, url, path, env, opts);
   if (report) return report;
@@ -704,6 +713,13 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
       setupPage(nonce, { token: p.token, secret: setup[1]!, lastEvent: p.last_event ?? null, runtimeReady: runtimeHasTokens(env), endpoint: ownEndpoint(env), copied: url.searchParams.get("copied") === "1" }),
       nonce,
     );
+  }
+
+  // Cyber Safe's public checker (src/cyber-ui.ts): no account, nothing stored
+  if (path === "/cyber-safe") {
+    if (m !== "GET" && m !== "HEAD") return null;
+    const nonce = randomBase62(22);
+    return html(200, cyberPublicPage(nonce), nonce);
   }
 
   // the open-source parts with no account and no token (pages.ts openSourcePage): static, nothing stored

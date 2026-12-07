@@ -1676,3 +1676,9 @@ headless visitors (desktop 1280x800, phone 390x664, desktop 1440x900, Chrome's o
 once someone was watching. Not measured yet: replay fidelity on real apps (pixel comparison on the demos, templates and
 `realapps/`), the copy's slice times on heavy pages, chunk sizes per minute of a real visit, and the collector's cost per
 visit. This is not a detection feature: there is no recall or false-intervention rate to report.
+
+## 30. Cyber Safe replay (live OSV and CISA KEV, 2026-12-07)
+
+Live OSV + CISA KEV (1,814 entries), `telemetry-worker/test/cyber-replay.live.test.ts`. Recall: 16/16 known-vulnerable
+package versions flagged, 4/4 KEV-listed ones marked exploited, 8/8 attacked products flagged. False alarms: 0/13 newest
+releases, 0/4 made-up products. Lead time before CISA confirmation: median 1 day (n = 3). Details: `docs/cyber-safe/README.md`.
