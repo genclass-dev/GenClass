@@ -34,7 +34,7 @@
 import { routeSales } from "./sales.js";
 import { framePage, routeWatch, watchApi, type RoomNamespace } from "./watch.js";
 import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
-import { authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
+import { accountContext, authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
 import {
   AGENT_MAX_BODY,
   agentReport,
@@ -315,8 +315,8 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // Cyber Safe (src/cyber.ts): /api/account/projects/<id>/cyber (signed in) and /api/cyber/check (public), before the account routes
   if (path === "/api/cyber/check" || /^\/api\/account\/projects\/[^/]+\/cyber$/.test(path)) {
     const cc = path === "/api/cyber/check" ? null : accountContext(request, url, env, opts);
-    if (path !== "/api/cyber/check" && !cc) return null;
-    const cy = await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit));
+    // without a database the account routes below answer "accounts unavailable"
+    const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit)) : null;
     if (cy) return cy;
   }
   // email reports (src/report-routes.ts): /account/report*, /api/account/report*, /api/report/*, before the account routes
