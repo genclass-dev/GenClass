@@ -19,7 +19,7 @@
   `GenClass.init()` after `/auto` or the script tag started GenClass is ignored with one console warning. The code that
   applies a choice is a lazy chunk (`src/consent.ts`, `dist/consent-*.js`); the gates add 0.31 KB gzip to `/auto` and
   0.27 KB to the main entry over 0.3.0 (measured on the merge with 0.3.0 under Chromium's zlib, which gives CI's
-  Node 22 numbers; docs/runtime/RESULTS.md section 30; `test/bundle.test.ts` limits raised to 109.52 / 101.25 KB,
+  Node 22 numbers; docs/runtime/RESULTS.md section 31; `test/bundle.test.ts` limits raised to 109.52 / 101.25 KB,
   pending the owner's OK). Recipes for Google Consent Mode v2 and IAB TCF v2.2: TELEMETRY.md "Consent".
 - Consent mode and Live Watch (`watch`, from 0.3.0): Live Watch goes with analytics. It records only once the visitor
   grants `analytics` and `diagnostics` (`runtime.watch.reason` `"consent"` until then; `runtime.watch.start()` waits
@@ -91,9 +91,6 @@
   hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource
   message, as the runtime has always built it. Nothing the runtime sends changes. SECURITY.md's supported-versions
   sentence now matches its own table (the newest release and the newest `0.2.x`).
-- **Docs: INTERCEPTION.md no longer says every action can be undone.** Its opening said the page shows "how every
-  action can be undone"; it now says "which actions can be undone", as its own action table already did (discard and
-  rollback can be undone, coalesce and delay cannot). Nothing the runtime does changes.
 
 ## 0.3.0 (2026-12-05)
 

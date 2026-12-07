@@ -13,6 +13,7 @@ logpush = false
 routes = [
   { pattern = "genclass.dev/dashboard*", zone_name = "genclass.dev" },
   { pattern = "genclass.dev/start*", zone_name = "genclass.dev" },
+  { pattern = "genclass.dev/cyber-safe*", zone_name = "genclass.dev" },
   { pattern = "genclass.dev/api/*", zone_name = "genclass.dev" },
   # Accounts (src/auth.ts). Unknown paths under these prefixes are handed to the site like the ones above.
   { pattern = "genclass.dev/login*", zone_name = "genclass.dev" },

@@ -276,7 +276,7 @@ planted bug by this team, so not a recall figure for real suites): in four runs 
 racy each time (it failed on seeds 1, 3 and 4, with the late response seen on all 12 failing runs; it passed in the
 natural order), and the three tests on the fixed page showed no race on any of their 72 runs (false reports on the
 correct variant: 0, counted and required by the e2e). All four replays of seed 1 and all four of seed 3 failed again
-with the same race ([RESULTS.md §31](../../docs/runtime/RESULTS.md)).
+with the same race ([RESULTS.md §32](../../docs/runtime/RESULTS.md)).
 
 ## Ask
 
@@ -383,6 +383,19 @@ Content-Security-Policy, the test workflow) and says what to run for each. `--fi
 after showing them: the MCP pin, the skill, and the dev-only coding-agent link (the same block the Coding agent step
 writes, in every setup init writes but Angular, Nuxt and a plain script tag), which `remove` takes out again.
 
+## AI Wrapped
+
+```bash
+npx genclass wrapped
+```
+
+Your year in AI, from the AI tools on this computer: tokens, conversations, models, the hours you keep and an
+API-equivalent bill, as a story with a character, a roast and a card to share. It asks before it reads anything,
+reads only on this computer and uploads nothing: the year opens at genclass.dev/wrapped in the part of the address
+browsers never send. A link is made only when you press Publish, with only the stats you ticked. It reads 23 tools
+(Claude Code, Codex, Cursor, Copilot, Gemini CLI and more) and ChatGPT or Claude data exports (`--import <zip>`).
+Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped).
+
 ## Commands
 
 `npx` runs the command without installing it. The first run on a terminal installs it, so you can type just
@@ -421,6 +434,7 @@ writes, in every setup init writes but Angular, Nuxt and a plain script tag), wh
 | `npx genclass doctor` | is every part in place and current (`--fix`, `--json`, `--offline`; free) |
 | `npx genclass flake [tests]` | is a failing Playwright test flaky, or is your app racy (`--runs N`, `--seed N`, `--json`, `--print`; free, local) |
 | `npx genclass remove` | take GenClass out of the app again |
+| `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
 Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
 

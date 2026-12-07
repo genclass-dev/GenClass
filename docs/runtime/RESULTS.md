@@ -45,7 +45,7 @@ round 1, `r17-v2a` to `r17-v2c` and model 0.1.0 (`r17-v2b`) are superseded and k
 | Measured visual checks (deterministic, not the model) | fixture pages: 35 of 35 planted faults found, 0 false reports. Bench: 0 false reports and 0 fixes in 128 page views of the demos, templates and compat apps; recall 1.00 on 20 of 23 planted fault kinds (run 4), 19 of 23 (run 5); public sites: 8 findings in 96 loads in run 4 (5 confirmed real, 0 check errors, 3 unconfirmed), 6 findings in 97 loads in run 5 (after the review; not looked at) | §13, §14 |
 | Flow expectations (opt-in) | false-report rate not measured yet | §5 |
 | Coding agents: `genclass_explore` and `genclass_replay` on one real page (train VM, headless Chromium, 2026-10-20; one page, one bug class, not a recall figure) | explore found the stale-results race in 5 of 6 reordered runs of the buggy page and reported nothing on the fixed page (0 of 6 differ: no false report); replay reproduced it before the fix and not after; the generated Playwright test failed before and passed after | §18 |
-| `genclass flake` on one fixture (development Mac, headless Chromium 153 through Playwright 1.63.0, 2026-11-14; one page, one planted bug, not a recall figure) | four runs of `test/e2e/flake.e2e.mjs`: the buggy page's test racy in 4 of 4, the race seen on all 12 of its failing runs; no race seen on any of the 72 runs of the three tests on the fixed page (false reports on the correct variant: 0 of 72); replays of seeds 1 and 3 failed again with the same race in 4 of 4 each | §31 |
+| `genclass flake` on one fixture (development Mac, headless Chromium 153 through Playwright 1.63.0, 2026-11-14; one page, one planted bug, not a recall figure) | four runs of `test/e2e/flake.e2e.mjs`: the buggy page's test racy in 4 of 4, the race seen on all 12 of its failing runs; no race seen on any of the 72 runs of the three tests on the fixed page (false reports on the correct variant: 0 of 72); replays of seeds 1 and 3 failed again with the same race in 4 of 4 each | §32 |
 
 ## 1. Model stages compared (held-out simulated apps)
 
@@ -517,8 +517,8 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | limit in `bundle.test.ts` for 0.3.0-beta.5 with the measured visual checks' counts in telemetry (VISUAL.md section 10), owner OK 2026-11-02: the `session` event's `visual` and `fix` fields grow both entries by 0.06 KB on Node 22 (`/auto` 108.89 KB, the main entry 100.61 KB); the summary counts live in the checks' own chunk | 109.00 KB | 100.70 KB | none |
 | + security fix: `requests.protect` and `requests.ignore` also match the path a server routes on (`normalizeRequestUrl` and the second-form loop in `compileValued`, `src/util/match.ts`; branch `fix/protect-normalised-path`; local, Node 22.23, 2026-12-05, `test/bundle.test.ts` against main `0ad6fcf1` with Live Watch's stub: 109.09 / 100.80 KB) | **109.17 KB** (+0.08) | **100.92 KB** (+0.12) | not measured |
 | limit in `bundle.test.ts` for that fix, owner OK 2026-11-18 (a 0.1 KB raise; `/auto` stays under main's 109.20 KB) | 109.20 KB | 100.95 KB | none |
-| limit in `bundle.test.ts` with the consent gate (branch `alpha/consent-mode`, §30; set on `genclass-alpha` before it took in `main` with Live Watch's stub and the `requests.protect` fix above), **pending the owner's OK**: Node 22's sizes before that branch plus its growth (349 / 335 B on Node 25) plus 0.05 / 0.07 KB; CI (Node 22) was not run for it | 109.30 KB | 101.02 KB | none |
-| + the consent gate on 0.3.0: `genclass-alpha` merged with main `b09c45e2` (PR #243, 2026-12-05; `test/first-load-size.mjs` on the development Mac under Chromium's zlib, which gives CI's Node 22 numbers; main alone: 109.16 / 100.91 KB; §30) | **109.47 KB** (+0.32) | **101.18 KB** (+0.28) | not measured |
+| limit in `bundle.test.ts` with the consent gate (branch `alpha/consent-mode`, §31; set on `genclass-alpha` before it took in `main` with Live Watch's stub and the `requests.protect` fix above), **pending the owner's OK**: Node 22's sizes before that branch plus its growth (349 / 335 B on Node 25) plus 0.05 / 0.07 KB; CI (Node 22) was not run for it | 109.30 KB | 101.02 KB | none |
+| + the consent gate on 0.3.0: `genclass-alpha` merged with main `b09c45e2` (PR #243, 2026-12-05; `test/first-load-size.mjs` on the development Mac under Chromium's zlib, which gives CI's Node 22 numbers; main alone: 109.16 / 100.91 KB; §31) | **109.47 KB** (+0.32) | **101.18 KB** (+0.28) | not measured |
 | limit in `bundle.test.ts` for that merge, **pending the owner's OK** (the measured sizes + 0.05 / 0.07 KB, as before); CI (Node 22) was not run for it | 109.52 KB | 101.25 KB | none |
 | + Live Watch under the consent gate: the watch stub's `consent` reason, the recorder's tab entry through the runtime's own storage (lazy chunk), its withdrawal in the consent chunk (merge review of PR #243, 2026-12-05; same method: 109.467 / 101.175 KB against main's 109.155 / 100.905 KB, 4 / 5 B under the merge before it: the new reason repeats analytics' text, and gzip came out smaller) | **109.47 KB** (+0.31) | **101.18 KB** (+0.27) | not measured |
 
@@ -1682,7 +1682,13 @@ once someone was watching. Not measured yet: replay fidelity on real apps (pixel
 `realapps/`), the copy's slice times on heavy pages, chunk sizes per minute of a real visit, and the collector's cost per
 visit. This is not a detection feature: there is no recall or false-intervention rate to report.
 
-## 30. The consent gate: first-load cost (development Mac, Node 25, 2026-11-14, branch `alpha/consent-mode`)
+## 30. Cyber Safe replay (live OSV and CISA KEV, 2026-12-07)
+
+Live OSV + CISA KEV (1,814 entries), `telemetry-worker/test/cyber-replay.live.test.ts`. Recall: 16/16 known-vulnerable
+package versions flagged, 4/4 KEV-listed ones marked exploited, 8/8 attacked products flagged. False alarms: 0/13 newest
+releases, 0/4 made-up products. Lead time before CISA confirmation: median 1 day (n = 3). Details: `docs/cyber-safe/README.md`.
+
+## 31. The consent gate: first-load cost (development Mac, Node 25, 2026-11-14, branch `alpha/consent-mode`)
 
 `test/first-load-size.mjs` with this branch's `dist/` against a build of its base (`genclass-alpha`, `a117bfea`, whose
 `src/` is `main` at `de981c17`), minified + gzip as an app's bundler ships them, on the development Mac (not CI):
@@ -1722,7 +1728,7 @@ No detection numbers: the gate never feeds a decision, so recall and FIR do not 
 runtime runs the same code paths (the full runtime suite passes unchanged). With the option and no model consent the
 page observes without a model: no detection, nothing held, as with `model: false`.
 
-## 31. `genclass flake` on its fixture, and the secrets check on library files (development Mac, 2026-11-14, branch `alpha/fix-cli-misc`)
+## 32. `genclass flake` on its fixture, and the secrets check on library files (development Mac, 2026-11-14, branch `alpha/fix-cli-misc`)
 
 **`genclass flake`.** `packages/cli/test/e2e/flake.e2e.mjs`, run four times one after another on the development Mac
 (Node 25.6, `@playwright/test` 1.63.0, headless Chromium 153.0.8010.12, the runtime, `@genclass/playwright` and

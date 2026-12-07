@@ -160,8 +160,10 @@ later) can keep their apps in one place. An account stores:
   passwords. Forgotten when you change your password, when you delete your account, or after 400 days unused.
 - **Your passkeys' public keys** and, for each, when it was added and last used and how the browser said it connects
   (for example "this device"). The private key never leaves your device.
-- **Your Google account id** (the OpenID `sub`) if you sign in with Google, and **your GitHub user id and login** if
-  you sign in with GitHub. Google and GitHub sign-in tokens are used once and not kept.
+- **Your Google account id** (the OpenID `sub`) and **the address of your Google profile picture** if you sign in
+  with Google (updated at each Google sign-in; genclass.dev shows that picture in its header while you are signed in,
+  fetching it itself so your browser does not contact Google), and **your GitHub user id and login** if you sign in
+  with GitHub. Google and GitHub sign-in tokens are used once and not kept.
 - **Your sign-in sessions:** for the browser and for each terminal you signed in with the CLI, a one-way hash of the
   session secret, when it was created, last used and expires, when it last used a passkey, and the name the CLI gave
   itself (such as "genclass-runtime 0.3.0").

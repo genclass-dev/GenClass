@@ -51,6 +51,7 @@ export const COMMANDS = [
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
+  ["wrapped", "AI Wrapped: your year in AI", false],
   // free and local (cli.mjs FREE_COMMANDS): after them the home asks genclass.dev nothing (LOCAL)
   ["privacy", "what is sent and kept (free)", false],
   ["doctor", "is the setup whole (doctor --fix)", false],

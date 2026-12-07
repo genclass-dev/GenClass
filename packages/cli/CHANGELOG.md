@@ -3,10 +3,10 @@
 ## Unreleased (genclass-alpha after 0.4.0-alpha.0)
 
 Not on npm yet: `npx genclass@alpha` is still 0.4.0-alpha.0 (below), which has 0.3.9's code. This line is merged with
-main at 0.3.21 (PR #243), so everything in 0.3.10 to 0.3.21 is in it too: every command on a free account
+main at 0.3.22 (PR #243), so everything in 0.3.10 to 0.3.22 is in it too: every command on a free account
 (genclass.dev's plans.json version 10), `fix <url>` and `scan <url>` without an account, Live Watch, Recordings and the
-Heatmap in the terminal, and `@genclass/runtime` 0.3.0 as the runtime it installs. Its version is still
-0.4.0-alpha.0, whose `cli-v` tag exists: the next alpha needs a version of its own before it is tagged.
+Heatmap in the terminal, `genclass wrapped`, and `@genclass/runtime` 0.3.0 as the runtime it installs. Its version is
+still 0.4.0-alpha.0, whose `cli-v` tag exists: the next alpha needs a version of its own before it is tagged.
 
 - **`genclass privacy` knows Live Watch** (`watch` in `GenClass.init` or `window.GENCLASS_CONFIG`, `watch=on` in the
   meta tag, `data-watch` on the script tag): with it on and the app's key (or an own endpoint), the map lists the
@@ -90,7 +90,7 @@ with `genclass fix`'s prompt, and research on what developers ask for and on com
   temporary folder, Chromium, the built runtime and `@genclass/playwright`; one page, one planted bug): the buggy
   page's test racy on seeds 1, 3 and 4 in each of four runs, the four replays of seed 1 and the four of seed 3
   failing again with the same race, and no race on any of the 72 runs of the three tests on the fixed page (false
-  reports on the correct variant: 0), RESULTS.md section 31.
+  reports on the correct variant: 0), RESULTS.md section 32.
 - **The Coding agent step links the dev page too** (`src/agentlink.mjs`): besides `.mcp.json` and the skill, it adds
   `connectAgent` from `@genclass/runtime/agent` right after GenClass's import, in development builds only, so the
   agent's MCP server sees the page on localhost (no more "no connected page" and a round of genclass_setup first). All
@@ -157,7 +157,7 @@ with `genclass fix`'s prompt, and research on what developers ask for and on com
   exactly 1 MB is read whole when its end follows within 250 ms; an error or a stall there keeps the 1 MB and counts
   it as longer, never waiting for the request's timeout), make it unknown, not a pass; a home page whose body breaks
   off is a failed request, never an empty page. On 13,473 library files (186 MB of node_modules) it matched
-  one, a test certificate's private key (RESULTS.md section 31 records the same match in 13,448 files, 126 MB;
+  one, a test certificate's private key (RESULTS.md section 32 records the same match in 13,448 files, 126 MB;
   recall is not measured). Stripe's documented sample test key is no leak in either scanner, but
   `test-keys-live` still fails on a production env file or hosting config that holds it.
   `framework-cve` reads the installed Next.js and react-server-dom-* versions (node_modules, else the npm, pnpm, yarn
@@ -286,6 +286,16 @@ Fixed from the review (2026-11-14):
 - `flake` keeps each test's command whole ("replay seed 2:", "run it alone:" and the others), under its label when
   both do not fit on one line; the screens for no test run, missing browsers and `GENCLASS_PLAYWRIGHT=off` fit the
   window, and an option with its value (`--cwd apps/web`, `--runs 20`) stays on one line.
+
+## 0.3.22
+
+- **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex
+  and Cursor to Ollama and Aider, plus ChatGPT and Claude data exports with `--import`), asks before reading, then
+  counts tokens (input, output, reasoning, cache), conversations, messages, models, sessions, peak hours, streaks and
+  tool calls, and prices them at list API prices. Duplicates are dropped and estimated figures are marked. Nothing is
+  uploaded: it prints a summary card that never shows a line of your messages, keeps the year in
+  `~/.genclass/wrapped` (readable by you only) and opens genclass.dev/wrapped with the year in the address fragment,
+  which browsers never send. Free, no account. `--last` reopens it, `--no-quotes` keeps no lines of messages.
 
 ## 0.3.21
 

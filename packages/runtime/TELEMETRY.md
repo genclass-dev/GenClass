@@ -694,7 +694,7 @@ const state = await GenClass.consent(); // { diagnostics: "granted" | "denied" |
 ```
 
 It resolves once applied (the code that applies a choice is a small lazy chunk, so the first load carries only the
-checks: about 0.3 KB gzip, RESULTS.md section 30). An object at start grants or denies those parts and leaves the rest
+checks: about 0.3 KB gzip, RESULTS.md section 31). An object at start grants or denies those parts and leaves the rest
 pending: `consent: { model: true }` for a model served from your own site (`model.baseUrl`, `ortWasmPaths`), with
 diagnostics waiting. `consent: "denied"` denies everything; the meta tag and `data-consent` take `pending` and
 `denied` only, since a grant is the visitor's and comes from your code, and they fail closed: any value but `denied`

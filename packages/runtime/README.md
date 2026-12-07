@@ -1137,7 +1137,7 @@ retraining, which has not been measured
   ([RESULTS.md §10](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#10-release-030-beta0-first-load-and-telemetry-volume-ci)).
   The interaction-analytics stub measured about 108.5 / 100.4 KB on its branch (§15); `0.3.0-beta.1` to `beta.4` are
   not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23; the consent gate about 0.3 KB
-  on the alpha line, §30), and `test/bundle.test.ts` keeps them under 109.52 KB and 101.25 KB (the limits follow CI's
+  on the alpha line, §31), and `test/bundle.test.ts` keeps them under 109.52 KB and 101.25 KB (the limits follow CI's
   gzip on Node 22; RESULTS.md §10 lists each raise, the `requests.protect` fix's +0.12 KB among them; §29 Live
   Watch's stub, +0.14 KB). The model worker, ONNX
   Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm` (3.1 MB brotli; 5.5 MB

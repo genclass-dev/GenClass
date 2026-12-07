@@ -17,7 +17,7 @@
 //     same race (the seed reproduces the order); and a replay of a failing seed of 2 or more, which checks that a
 //     seed is its run's base plus the repeat index (skipped, and said, when no such seed failed).
 // It prints the verdicts and the numbers (the RESULT lines). Nothing in the fixture is tuned to GenClass: the tests
-// are what a project has. Not in CI (it needs Chromium); its numbers are in docs/runtime/RESULTS.md section 31.
+// are what a project has. Not in CI (it needs Chromium); its numbers are in docs/runtime/RESULTS.md section 32.
 //
 // Usage: npm run build -w @genclass/runtime && npm run build -w @genclass/playwright && npm run build -w genclass
 //        node packages/cli/test/e2e/flake.e2e.mjs [--runs N] [--keep]
