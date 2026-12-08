@@ -36,6 +36,9 @@
 //   account to link to. Session cookies use the __Host- prefix (no Domain, Path=/, Secure), except on plain-HTTP
 //   localhost in development.
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
+// - Where a new account came from (src/source.ts, migration 0041): the tag and the linking site's host an entry page's
+//   address carried (?src=, ?from=) travel with the sign-up, as `next` does, and are kept once, by recordSource, right
+//   after each of the three INSERTs into accounts below. Nothing under Sec-GPC: 1; never for an existing account.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
 import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
@@ -91,6 +94,7 @@ import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
 import { cancelForDeletion } from "./stripe.js";
+import { bodySource, cleanSource, fromCli, NO_SOURCE, querySource, recordSource, type SignupSource } from "./source.js";
 import {
   b64url,
   equalStrings,
@@ -588,7 +592,9 @@ async function passkeyRegisterOptions(c: C): Promise<Response> {
     if (await overLimit(c, "signup")) return tooMany();
     const newId = randomBase62(22);
     const label = `GenClass account ${newId.slice(0, 6)}`;
-    const ch = await putChallenge(c, "register", newId, { signup: true }, CHALLENGE_MS);
+    // where the person came from, and whether the genclass command sent them, wait in the challenge with the sign-up
+    const cli = fromCli(safeNext(typeof body.next === "string" ? body.next : null));
+    const ch = await putChallenge(c, "register", newId, { signup: true, ...bodySource(c.req, body), cli }, CHALLENGE_MS);
     return json(200, {
       id: ch.id,
       publicKey: {
@@ -665,6 +671,7 @@ async function passkeyRegisterVerify(c: C): Promise<Response> {
   // a sign-up: the account and its first passkey together, then a session that has just used a passkey
   if (ch.data.signup === true) {
     await c.db.batch([c.db.prepare("INSERT INTO accounts (id, email, email_verified, created) VALUES (?, NULL, 0, ?)").bind(ch.account_id, iso), insertCred]);
+    await recordSource(c.db, c.req, ch.account_id, cleanSource(ch.data), ch.data.cli === true);
     const account = await accountById(c, ch.account_id);
     if (!account) return fail(500, "the account could not be created; try again");
     const s = await createSession(c, account.id, "web", null, true);
@@ -882,17 +889,22 @@ interface OAuthState {
   link: string | null;
   /** the session that started a Link: the callback must come back on the same one */
   sid: string | null;
+  /** where the visitor came from, as the entry page's link carried it (src/source.ts); kept only if an account is made */
+  src: string | null;
+  from: string | null;
 }
 
 type Provider = "google" | "github";
+/** What a flow starts with: everything of OAuthState but the `state` itself. */
+type OAuthStart = Omit<OAuthState, "s" | "n" | "v">;
 const oauthCookie = (p: Provider): string => (p === "google" ? GOOGLE_COOKIE : GITHUB_COOKIE);
 
 /**
  * Store a new flow and return the `state` for the provider plus the cookie that names the stored row. The cookie
  * holds only the row's random id: what it means (which account to link, where to go next) stays on the server.
  */
-async function saveOAuth(c: C, p: Provider, st: { next: string | null; link: string | null; sid: string | null }, extra: { n?: string; v?: string } = {}): Promise<{ state: string; cookie: string }> {
-  const ch = await putChallenge(c, `oauth:${p}`, st.link, { next: st.next, link: st.link, sid: st.sid, ...extra }, OAUTH_MS);
+async function saveOAuth(c: C, p: Provider, st: OAuthStart, extra: { n?: string; v?: string } = {}): Promise<{ state: string; cookie: string }> {
+  const ch = await putChallenge(c, `oauth:${p}`, st.link, { next: st.next, link: st.link, sid: st.sid, src: st.src, from: st.from, ...extra }, OAUTH_MS);
   return { state: ch.challenge, cookie: setCookie(c, oauthCookie(p), ch.id, OAUTH_MS / 1000, `/auth/${p}`) };
 }
 
@@ -909,21 +921,23 @@ async function takeOAuth(c: C, p: Provider): Promise<OAuthState | null> {
     next: safeNext(str(d.next)),
     link: typeof d.link === "string" && ID22_RE.test(d.link) ? d.link : null,
     sid: typeof d.sid === "string" && SESSION_ID_RE.test(d.sid) ? d.sid : null,
+    ...cleanSource(d),
   };
 }
 
 /** Shared start of both flows: who is linking, where to go afterwards. A Response when the flow should not start. */
-async function oauthStart(c: C): Promise<{ next: string | null; link: string | null; sid: string | null } | Response> {
+async function oauthStart(c: C): Promise<OAuthStart | Response> {
   const next = safeNext(c.url.searchParams.get("next"));
   const session = await webSession(c);
   if (c.url.searchParams.get("link") === "1") {
     if (!session) return redirect(`/login?next=${encodeURIComponent("/account")}`);
-    return { next: "/account", link: session.account.id, sid: session.sessionId };
+    return { next: "/account", link: session.account.id, sid: session.sessionId, ...NO_SOURCE };
   }
   if (session) return redirect(next ?? SIGNED_IN_HOME);
   // every start stores a row, so starts are rate limited like the passkey options
   if (await overLimit(c, "oauth")) return tooManyPage();
-  return { next, link: null, sid: null };
+  // the entry page's button carries where the visitor came from (?src=, ?from=), for the account this may make
+  return { next, link: null, sid: null, ...querySource(c.req, c.url.searchParams) };
 }
 
 async function googleStart(c: C): Promise<Response> {
@@ -1088,7 +1102,7 @@ async function githubCallback(c: C): Promise<Response> {
   const id = user.id;
   const login = typeof user.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(user.login) ? user.login : null;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || !login) return bad(400, "GitHub's answer did not pass our checks. Start again.");
-  return done(await finishProvider(c, { provider: "github", sub: String(id), email: null, emailVerified: false, login }, st));
+  return done(await finishProvider(c, { provider: "github", sub: String(id), email: null, emailVerified: false, login, picture: null }, st));
 }
 
 /** After Google or GitHub vouched for an identity: link it, sign in to its account, or create one (see the header). */
@@ -1118,11 +1132,11 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
   if (ident.email) {
     const same = await c.db.prepare("SELECT 1 AS x FROM accounts WHERE lower(email) = lower(?) LIMIT 1").bind(ident.email).first();
     if (same) {
-      const p = await putChallenge(c, "pending", null, { ...ident, next: st.next }, OAUTH_MS);
+      const p = await putChallenge(c, "pending", null, { ...ident, next: st.next, src: st.src, from: st.from }, OAUTH_MS);
       return page(200, (n) => pendingPage(n, { email: ident.email!, provider: ident.provider }), [setCookie(c, c.cfg.pending, p.id, OAUTH_MS / 1000)]);
     }
   }
-  const id = await createProviderAccount(c, ident);
+  const id = await createProviderAccount(c, ident, st, st.next);
   const s = await createSession(c, id, "web", null);
   return redirect(st.next ?? "/account?welcome=1", [sessionCookie(c, s.secret)]);
 }
@@ -1136,7 +1150,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
  */
 export async function signInWithGithubIdentity(c: C, who: { id: number; login: string }, next: string): Promise<{ response: Response; accountId: string | null }> {
   const sub = String(who.id);
-  const response = await finishProvider(c, { provider: "github", sub, email: null, emailVerified: false, login: who.login, picture: null }, { s: "", next: safeNext(next), link: null, sid: null });
+  const response = await finishProvider(c, { provider: "github", sub, email: null, emailVerified: false, login: who.login, picture: null }, { s: "", next: safeNext(next), link: null, sid: null, ...NO_SOURCE });
   const row = await c.db.prepare("SELECT id FROM accounts WHERE github_id = ?").bind(sub).first<{ id: string }>();
   return { response, accountId: row?.id ?? null };
 }
@@ -1149,7 +1163,8 @@ export async function oauthStartLimited(c: C): Promise<Response | null> {
   return (await overLimit(c, "oauth")) ? tooManyPage() : null;
 }
 
-async function createProviderAccount(c: C, ident: Identity): Promise<string> {
+/** A new account for a Google or GitHub identity, and where it came from (`source`, and "cli" when `next` is the device page). */
+async function createProviderAccount(c: C, ident: Identity, source: SignupSource, next: string | null): Promise<string> {
   const id = randomBase62(22);
   await c.db
     .prepare("INSERT INTO accounts (id, email, email_verified, google_sub, github_id, github_login, google_picture, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -1164,6 +1179,7 @@ async function createProviderAccount(c: C, ident: Identity): Promise<string> {
       c.now.toISOString(),
     )
     .run();
+  await recordSource(c.db, c.req, id, source, fromCli(next));
   return id;
 }
 
@@ -1183,7 +1199,7 @@ async function confirmPending(c: C): Promise<Response> {
   const next = safeNext(typeof d.next === "string" ? d.next : null);
   // the identity got an account meanwhile (another tab): sign in to it, with its passkey step if it has a passkey
   if (owner) return withCookies(await signInTo(c, owner.id, next, ident.provider, true), [clear]);
-  const id = await createProviderAccount(c, ident);
+  const id = await createProviderAccount(c, ident, cleanSource(d), next);
   const s = await createSession(c, id, "web", null);
   return withCookies(json(200, { ok: true, next: next ?? "/account?welcome=1" }), [clear, sessionCookie(c, s.secret)]);
 }
@@ -1311,7 +1327,10 @@ export function resetSender(_env: Env): { send(to: string, link: string): Promis
   return null;
 }
 
-/** POST /api/auth/password/signup: a new account with an email and a password, and its session. */
+/**
+ * POST /api/auth/password/signup `{ email, password, next?, src?, from? }`: a new account with an email and a password,
+ * and its session. `src` and `from` are what the sign-up page's address carried (src/source.ts), kept with the account.
+ */
 async function passwordSignup(c: C): Promise<Response> {
   if (!originOk(c)) return csrfFail();
   const body = await readJson(c, 4096);
@@ -1339,6 +1358,7 @@ async function passwordSignup(c: C): Promise<Response> {
     if (await has()) return taken(); // the same email at the same moment
     throw e;
   }
+  await recordSource(c.db, c.req, id, bodySource(c.req, body), fromCli(next));
   const s = await createSession(c, id, "web", null);
   const trust = await trustDevice(c, id);
   return withCookies(json(200, { ok: true, account: { id, email, github_login: null }, next: next ?? "/account?welcome=1" }), [sessionCookie(c, s.secret), trust]);
@@ -2243,7 +2263,8 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       const next = safeNext(url.searchParams.get("next"));
       if (await webSession(c)) return redirect(next ?? SIGNED_IN_HOME);
       const notice = path === "/login" ? loginNotice(url) : null;
-      const o = { google: c.cfg.google, github: c.cfg.github, next, notice };
+      // ?src= and ?from= (src/source.ts): the page's buttons and form carry them on, for the account they may make
+      const o = { google: c.cfg.google, github: c.cfg.github, next, notice, source: querySource(request, url.searchParams) };
       return page(200, (n) => (path === "/login" ? loginPage(n, o) : signupPage(n, o)));
     }
     case "/login/forgot":

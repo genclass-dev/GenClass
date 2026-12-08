@@ -60,6 +60,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/studio.ts` | the Supabase Studio frame the dashboards and the organization pages use: the 48px header (organization and project switchers, Connect, Feedback, search, help, the account menu), the icon rail that widens on hover, product menus, the dialog and tabs, the command menu (Ctrl/Cmd K), Studio's dark tokens and icons; the copy helpers every page shares |
 | `src/escape.ts` | `esc` and `embed`, for every page module |
 | `src/auth.ts` | accounts: Google, email and password, GitHub, passkeys (sign-in, the passkey step, fresh confirmations), sessions, CSRF, the device flow, owned apps, their routes and their retention |
+| `src/source.ts` | where a new account came from: the tag and the linking site's host an entry page's address carries, validated, carried through each way an account is made and written once with its row (`accounts.source`, `accounts.source_host`); nothing for a request with `Sec-GPC: 1` |
 | `src/link-lock.ts` | a private link protected by a password or a passkey: /start asks for one, the dashboard, setup page and their APIs (stats, status, funnels) open only in a browser that unlocked it (a 30-day cookie, its SHA-256 in `link_sessions`), the unlock page, and Protect for an open link (`migrations/0012_link_locks.sql`). The agent endpoint stays open |
 | `src/password.ts` | passwords: the PBKDF2 hash string, the rules for a new password, the schedule of the delay after wrong ones |
 | `scripts/password-hash.mjs` | for the owner: a hash string for a manual password reset ([Owner steps: a forgotten password](#owner-steps-a-forgotten-password)) |
@@ -219,7 +220,10 @@ table.
 Accounts add only what [Accounts](#accounts) lists: an email (as typed, or as Google returned it) and whether Google
 verified it, a password's PBKDF2 hash string and its wrong-password counter, hashes of the device cookies of browsers
 where a password was right, passkey public keys, the Google `sub` and profile picture address and the GitHub id and login when used, session
-records (hashes, times, a label), and which apps an account owns. A password is never stored or logged in readable
+records (hashes, times, a label), which apps an account owns, and where a new account came from (`accounts.source`, a
+tag from the entry page's `?src=` or `utm_source`, or `cli`, and `accounts.source_host`, the linking site's host from
+`?from=`; `src/source.ts`: written once when the row is made, never for an account that exists, neither for a request
+with `Sec-GPC: 1`, shown to no user). A password is never stored or logged in readable
 form; Google and GitHub access tokens are used once during sign-in and never stored; the client IP is only a hashed
 rate-limit key.
 
@@ -382,9 +386,9 @@ minutes in a single-use row named by the `gc_pending` cookie).
 
 | route | auth | behaviour |
 |---|---|---|
-| `GET /signup`, `GET /login` | - | the pages (`?next=` only to `/account...` or `/login/device...`); a signed-in visitor is redirected. GitHub, Google (each when its secrets are set), the email and password form, then a small Use a passkey |
+| `GET /signup`, `GET /login` | - | the pages (`?next=` only to `/account...` or `/login/device...`); a signed-in visitor is redirected. GitHub, Google (each when its secrets are set), the email and password form, then a small Use a passkey. `?src=<tag>` (or `utm_source`) and `?from=<host>` are validated (`src/source.ts`) and carried by the buttons, the tabs and the form to the account a sign-up makes |
 | `GET /login/forgot` | - | what to do about a forgotten password (no email reset yet) |
-| `POST /api/auth/password/signup` | Origin | `{ email, password, next? }` → `{ ok, account, next }` + session and device cookies; 400 with the rule a password breaks, 409 for an email that already signs in |
+| `POST /api/auth/password/signup` | Origin | `{ email, password, next?, src?, from? }` → `{ ok, account, next }` + session and device cookies; 400 with the rule a password breaks, 409 for an email that already signs in |
 | `POST /api/auth/password/login` | Origin | `{ email, password, next? }` → `{ ok, next }` + session (or `next: "/login/passkey"` and the step's cookie for an account with a passkey) + device cookie; 400 for a wrong password or an unknown email (one answer), 429 while the account's delay runs |
 | `POST /api/auth/password` | cookie + Origin | change (`{ current, password }`, or `{ password }` after a fresh passkey) or add (`{ email?, password }`) the account's password → `{ ok, changed \| added }`; 403 `{ confirm: true }` when a passkey must answer first; 403 for a bearer token |
 | `GET /login/passkey` | `__Host-gc_mfa` | the passkey step after a password, Google or GitHub for an account with a passkey; 400 page when the step expired or is missing |
@@ -395,7 +399,7 @@ minutes in a single-use row named by the `gc_pending` cookie).
 | `GET /login/device?code=ABCD-EFGH` | cookie optional | signed in: the code and the request, Approve and Deny; signed out: the code and the ways to sign in, whether or not the code is live |
 | `GET /auth/google`, `GET /auth/google/callback` | - | Google sign-in (404 page when not configured); `?link=1` needs a session |
 | `GET /auth/github`, `GET /auth/github/callback` | - | GitHub sign-in, same rules |
-| `POST /api/auth/passkey/register/options` | Origin (+ cookie to add) | `{}`: signed in, the account adds a passkey (403 `{ confirm: true }` when the account has one and this session has not proved a passkey in 5 minutes); signed out, a passkey sign-up (rate-limited like the password sign-up) → `{ id, publicKey }` (WebAuthn creation options, binary fields base64url). Its verify answers a sign-up with the session cookie and `next: "/account?welcome=1"` |
+| `POST /api/auth/passkey/register/options` | Origin (+ cookie to add) | `{}` (a sign-up may send `{ next?, src?, from? }`): signed in, the account adds a passkey (403 `{ confirm: true }` when the account has one and this session has not proved a passkey in 5 minutes); signed out, a passkey sign-up (rate-limited like the password sign-up) → `{ id, publicKey }` (WebAuthn creation options, binary fields base64url). Its verify answers a sign-up with the session cookie and `next: "/account?welcome=1"` |
 | `POST /api/auth/passkey/register/verify` | cookie + Origin | `{ id, credential: { id, rawId, type, response: { clientDataJSON, attestationObject, transports } } }` → `{ ok, account }` (the passkey is added; no new session) |
 | `POST /api/auth/passkey/login/options` | Origin | `{}` → `{ id, publicKey }` (empty `allowCredentials`) |
 | `POST /api/auth/passkey/login/verify` | Origin | `{ id, credential: { ..., response: { clientDataJSON, authenticatorData, signature, userHandle } } }` → `{ ok, account }` + session |
@@ -551,6 +555,26 @@ belongs to, before or with the collector deploy that has it:
 
 Without the migration nothing breaks: the page's POST answers 204 and keeps nothing, and the admin page says it has
 no data. A link to one recording is `/account/apps/<id>?rec=<recording>#recordings`.
+
+### Where a new account came from: migration 0041 (owner steps)
+
+`accounts.source` and `accounts.source_host` (both TEXT, NULL for every account made before), read by genclass.dev's
+admin page only. `/signup`, `/login` and `/start` read `?src=` (or `utm_source`; `src` wins) and `?from=`; a tag is
+lower-cased and must match `^[a-z0-9][a-z0-9._-]{0,39}$`, a host `^[a-z0-9](?:[a-z0-9.-]{0,78}[a-z0-9])?$` with a dot,
+anything else is dropped. The values travel like `next`: in the Google and GitHub buttons' links and their
+server-side state, in the page's JSON to the password and passkey sign-up, in the row of a sign-up that waits for a
+choice. `recordSource` writes them right after each of the three places that insert an account, and only into empty
+columns; a sign-up whose `next` is `/login/device` (the `genclass` command) and has no tag gets `cli`. The GitHub
+App's Continue with GitHub (`/github/connect`) starts on github.com and keeps none. Tests: `test/signup-source.test.ts`.
+In this order:
+
+1. PRIVACY.md "Accounts on genclass.dev" says so; the site's `/privacy` should say the same before its links carry
+   the two values.
+2. `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote` (migration 0041; it only adds two nullable
+   columns). 0033 to 0040 are left for `feat/platform-parity` (#348), as 0023 is for `feat/partner-api`.
+3. `npx --yes wrangler@4 deploy` (the collector), then the site.
+
+Without the migration nothing breaks: the write fails quietly, the account is made and no source is kept.
 
 ### Migration 0010 (`migrations/0010_visits_funnels.sql`)
 

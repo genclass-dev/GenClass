@@ -74,6 +74,7 @@ import { afterBatch } from "./paid.js";
 import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
+import { querySource, sourceParams } from "./source.js";
 import { selfPage, type SelfEnv } from "./self.js";
 import { applyLock, linkSession, linkUnlocked, lockKind, lockedJson, readBody, readLock, routeLink, startPasskeyOptions, unlockPage } from "./link-lock.js";
 import { countryOf, firstPlanWith, hasAnalytics, hasDashboard, hasProblems, hasPrompts, pickRange, problemsLock, projectAccess, usePrivatePlans, viewRanges } from "./plans.js";
@@ -532,12 +533,16 @@ function accountHtml(status: number, body: string, nonce: string): Response {
  * POST /start, the one click, for someone not signed in (routeAuth takes the signed-in case first). A form post is sent
  * on to the app's setup page; the page's script asks for JSON, so it can copy the command while the click still counts.
  */
-async function startApp(request: Request, env: Env, now: Date): Promise<Response> {
+async function startApp(request: Request, url: URL, env: Env, now: Date): Promise<Response> {
   const wantsJson = (request.headers.get("accept") ?? "").includes("application/json");
+  // where the visitor came from (?src=, ?from= on the form's address; src/source.ts): it goes on to the setup page,
+  // whose Save to an account carries it to the sign-up. Nothing is kept with the app.
+  const source = querySource(request, url.searchParams);
+  const came = sourceParams(source);
   const refuse = (status: number, error: string, headers: Record<string, string> = {}): Response => {
     if (wantsJson) return json(status, { ok: false, error }, headers);
     const nonce = randomBase62(22);
-    return new Response(startPage(nonce, { error }), { status, headers: { ...securityHeaders(nonce, {}, { account: true }), ...headers } });
+    return new Response(startPage(nonce, { error, source }), { status, headers: { ...securityHeaders(nonce, {}, { account: true }), ...headers } });
   };
   if (!env.DB) return refuse(503, "dashboards unavailable");
   const read = await readBody(request);
@@ -546,7 +551,7 @@ async function startApp(request: Request, env: Env, now: Date): Promise<Response
   const again = (status: number, error: string, headers: Record<string, string> = {}): Response => {
     if (wantsJson) return json(status, { ok: false, error }, headers);
     const nonce = randomBase62(22);
-    return new Response(startPage(nonce, { error, name: typeof read.body.name === "string" ? read.body.name : "" }), { status, headers: { ...securityHeaders(nonce, {}, { account: true }), ...headers } });
+    return new Response(startPage(nonce, { error, name: typeof read.body.name === "string" ? read.body.name : "", source }), { status, headers: { ...securityHeaders(nonce, {}, { account: true }), ...headers } });
   };
   const slow = await creationLimited(request, env.DB, env, now);
   if (slow) return again(429, slow, { "retry-after": "60" });
@@ -556,8 +561,9 @@ async function startApp(request: Request, env: Env, now: Date): Promise<Response
   const p = await createProject(env.DB, name, now);
   await applyLock(env.DB, p.token, lock, now);
   const cookie = await linkSession(env, env.DB, p.token, now);
-  const to = `/start/${p.secret}`;
-  if (wantsJson) return json(201, { url: to, copiedUrl: `${to}?copied=1`, token: p.token, command: setupCommand(p.token) }, { "set-cookie": cookie });
+  const page = `/start/${p.secret}`;
+  const to = `${page}${came ? `?${came}` : ""}`;
+  if (wantsJson) return json(201, { url: to, copiedUrl: `${page}?copied=1${came ? `&${came}` : ""}`, token: p.token, command: setupCommand(p.token) }, { "set-cookie": cookie });
   return new Response(null, { status: 303, headers: { location: to, "cache-control": "no-store", "set-cookie": cookie } });
 }
 
@@ -692,10 +698,10 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
   }
 
   if (path === "/start") {
-    if (m === "POST") return startApp(request, env, now);
+    if (m === "POST") return startApp(request, url, env, now);
     if (m !== "GET" && m !== "HEAD") return null;
     const nonce = randomBase62(22);
-    return accountHtml(200, startPage(nonce), nonce);
+    return accountHtml(200, startPage(nonce, { source: querySource(request, url.searchParams) }), nonce);
   }
 
   // what to do after the one click: the command, the agent links and whether the first page load has arrived
@@ -710,7 +716,7 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     }
     return accountHtml(
       200,
-      setupPage(nonce, { token: p.token, secret: setup[1]!, lastEvent: p.last_event ?? null, runtimeReady: runtimeHasTokens(env), endpoint: ownEndpoint(env), copied: url.searchParams.get("copied") === "1" }),
+      setupPage(nonce, { token: p.token, secret: setup[1]!, lastEvent: p.last_event ?? null, runtimeReady: runtimeHasTokens(env), endpoint: ownEndpoint(env), copied: url.searchParams.get("copied") === "1", source: querySource(request, url.searchParams) }),
       nonce,
     );
   }

@@ -14,6 +14,7 @@ import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
 import { markSvg } from "./mark.js";
+import { sourceHref, type SignupSource } from "./source.js";
 import { COPY_JS, icon, ICON_LINKS, LOCK_JS, STUDIO_FONTS, studioPage, THEME_COLOR_METAS, THEME_HEAD_JS, THEME_JS, themeButton, type ProductMenu, type RailItem } from "./studio.js";
 
 export { embed, esc };
@@ -291,8 +292,18 @@ export const MESH_SCRIPT = "https://genclass.dev/signin-mesh.js?v=2";
 /** As on genclass.dev: Docs, Sign in, the theme button and one compact green button. Narrow screens drop Docs. */
 const DEFAULT_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login">Sign in</a>${themeButton("thm")}<a class="btn" href="/start">Get started</a>`;
 
-/** The nav of /start itself and the unlock page: no button to the page you are on. */
-export const QUIET_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login">Sign in</a>${themeButton("thm")}`;
+/**
+ * The nav of /start itself and the unlock page: no button to the page you are on. `query` ("" or "?src=..." ready for an
+ * href) is where a /start visitor came from, carried on to the sign-in page (src/source.ts).
+ */
+const quietNav = (query = ""): string => `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login${query}">Sign in</a>${themeButton("thm")}`;
+export const QUIET_NAV = quietNav();
+
+/** Where the visitor came from as the start of a query, ready for an href ("" when the address carried nothing). */
+const sourceQuery = (source: SignupSource | null | undefined, first = "?"): string => {
+  const params = sourceHref(source);
+  return params ? `${first}${params}` : "";
+};
 
 /** The description, canonical link and link-preview tags of a page meant to be found (opts.index); nothing otherwise. */
 function searchMeta(title: string, opts: ShellOptions): string {
@@ -429,7 +440,7 @@ const START_JS = `
     ev.preventDefault(); err.textContent = ""; go.disabled = true; var label = go.textContent; go.textContent = "Creating...";
     var name = (document.getElementById("nm").value || "").trim();
     gcLkBody(f, "/api/start/passkey", { name: name })
-      .then(function(lock){ var b = { name: name }; for (var k in lock) b[k] = lock[k]; return gcLkPost("/start", b); })
+      .then(function(lock){ var b = { name: name }; for (var k in lock) b[k] = lock[k]; return gcLkPost("/start" + (f.getAttribute("action") || "").replace(/^[^?]*/, ""), b); })
       .then(function(j){ location.href = j.url; })
       .catch(function(e){ err.textContent = gcLkWhy(e); go.disabled = false; go.textContent = label; });
   });
@@ -443,23 +454,28 @@ export function lockFields(o: { legend: string; autocomplete: "new-password" | "
 </fieldset>`;
 }
 
-/** /start: name the app, protect its link with a passkey or a password, create. Signed in, /account/new answers instead. */
-export function startPage(nonce: string, opts: { error?: string; name?: string } = {}): string {
+/**
+ * /start: name the app, protect its link with a passkey or a password, create. Signed in, /account/new answers instead.
+ * `source`: where the visitor came from (?src=, ?from=), carried by the form's action (the script posts to the same
+ * query) and the sign-in links, never shown.
+ */
+export function startPage(nonce: string, opts: { error?: string; name?: string; source?: SignupSource | null } = {}): string {
+  const came = sourceQuery(opts.source);
   const body = `
 <div class="st">
   <h1>Create your dashboard</h1>
   <p class="lead">Free. No sign-up.</p>
-  <form id="f" class="st-card" method="post" action="/start" data-lock>
+  <form id="f" class="st-card" method="post" action="/start${came}" data-lock>
     <div class="fld"><label for="nm">App name</label><input type="text" id="nm" name="name" maxlength="80" placeholder="my-app" autocomplete="off" spellcheck="false" value="${esc(opts.name ?? "")}"></div>
     ${lockFields({ legend: "Protect it with", autocomplete: "new-password" })}
     <p id="err" class="lk-err" role="alert">${opts.error ? esc(opts.error) : ""}</p>
     <button class="btn green xl" id="go" type="submit">Create dashboard</button>
   </form>
-  <p class="st-alt">Have an account? <a href="/login">Sign in</a></p>
+  <p class="st-alt">Have an account? <a href="/login${came}">Sign in</a></p>
   <p class="st-alt">Or set everything up with one command in your app's folder: <code>npx genclass</code>. <a href="https://genclass.dev/docs/cli">How it works</a></p>
 </div>
 <style nonce="${nonce}">${START_CSS}</style>`;
-  return shell(nonce, "Create your dashboard | GenClass", body, START_JS, { account: true, nav: QUIET_NAV, lock: true });
+  return shell(nonce, "Create your dashboard | GenClass", body, START_JS, { account: true, nav: quietNav(came), lock: true });
 }
 
 export interface SetupView {
@@ -471,6 +487,8 @@ export interface SetupView {
   endpoint?: string | null;
   /** The button's script already put the command on the clipboard. */
   copied?: boolean;
+  /** Where the visitor came from (?src=, ?from= on /start, kept on this page's address): Save to an account carries it on. */
+  source?: SignupSource | null;
 }
 
 /** /start/<secret>: what to do next, and whether it has worked yet. The secret is the app's private dashboard link's. */
@@ -501,7 +519,7 @@ ${connect}
     <li><b>Run your app.</b></li>
     <li><b>Deploy it.</b> <span class="setup-status${v.lastEvent ? " live" : ""}" id="st" aria-live="polite"><i></i><span id="stt">${v.lastEvent ? "Connected." : "Waiting for your first visitor."}</span></span></li>
   </ol>
-  <div class="row"><a class="btn green" href="/dashboard/${esc(v.secret)}">Open my dashboard</a><a class="btn ghost" id="save" href="/signup?next=${encodeURIComponent("/account?save=1")}">Save to an account</a></div>
+  <div class="row"><a class="btn green" href="/dashboard/${esc(v.secret)}">Open my dashboard</a><a class="btn ghost" id="save" href="/signup?next=${encodeURIComponent("/account?save=1")}${sourceQuery(v.source, "&amp;")}">Save to an account</a></div>
   <p class="muted small">Bookmark this page to get back here.</p>
 </section>
 <details class="mt-l"${v.endpoint ? " open" : ""}><summary>Other ways to add it</summary><div class="stack mt-s"><div id="snips" class="stack"></div></div></details>
