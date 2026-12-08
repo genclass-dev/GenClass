@@ -17,7 +17,8 @@ name: Release Astro integration
 #
 # The integration only injects the import of the runtime (`@genclass/runtime/auto`), a peer dependency: the run checks
 # that the runtime this repository builds, which the fixture site is built with, is on npm, and that it and the one
-# `npm install @genclass/runtime@beta` gets are inside the integration's peer range.
+# `npm install @genclass/runtime` gets (npm's `latest`, the README's install line) are inside the integration's peer
+# range.
 # Being on npm is the listing: astro.build/integrations reads npm weekly for the keywords `astro-integration` and
 # `withastro`, which the run holds in package.json (docs/adoption/listings/astro-integration.md). Nothing is submitted
 # from here.
@@ -73,14 +74,14 @@ jobs:
           # the keywords the integrations library and `astro add` find the package by
           node -e 'const k = require("./packages/astro/package.json").keywords; for (const w of ["astro-integration", "withastro"]) if (!k.includes(w)) { console.error("keyword missing: " + w); process.exit(1); }'
           # the runtime this repository builds is the one the fixture site below is built with: npm must serve that
-          # version, and the peer range must take it and the version `npm install @genclass/runtime@beta` gets
+          # version, and the peer range must take it and the version `npm install @genclass/runtime` gets
           RT=$(node -p "require('./packages/runtime/package.json').version")
           PEER=$(node -p "require('./packages/astro/package.json').peerDependencies['@genclass/runtime']")
           IN_RANGE=$(npm view "@genclass/runtime@$PEER" version --json)
-          BETA=$(npm view @genclass/runtime dist-tags.beta)
-          echo "runtime here $RT, npm's beta $BETA, peer range $PEER"
+          LATEST=$(npm view @genclass/runtime dist-tags.latest)
+          echo "runtime here $RT, npm's latest $LATEST, peer range $PEER"
           grep -qF "\"$RT\"" <<< "$IN_RANGE" || { echo "::error::@genclass/runtime $RT is not on npm inside the peer range"; exit 1; }
-          grep -qF "\"$BETA\"" <<< "$IN_RANGE" || { echo "::error::npm's beta, @genclass/runtime $BETA, is outside the peer range"; exit 1; }
+          grep -qF "\"$LATEST\"" <<< "$IN_RANGE" || { echo "::error::npm's latest, @genclass/runtime $LATEST, is outside the peer range"; exit 1; }
 
       - name: Install
         run: npm ci --no-audit --no-fund
@@ -120,7 +121,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
           npm init -y > /dev/null
-          npm install --no-audit --no-fund --ignore-scripts "$GITHUB_WORKSPACE/packages/astro/${{ steps.pack.outputs.file }}" @genclass/runtime@beta
+          npm install --no-audit --no-fund --ignore-scripts "$GITHUB_WORKSPACE/packages/astro/${{ steps.pack.outputs.file }}" @genclass/runtime
           npm ls @genclass/astro @genclass/runtime astro
           node --input-type=module -e 'const g = (await import("@genclass/astro")).default; const i = g(); console.log("integration:", typeof g, i.name, Object.keys(i.hooks).join(","))' | grep -qx "integration: function @genclass/astro astro:config:setup"
 
@@ -148,7 +149,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/verify" && cd "$RUNNER_TEMP/verify"
           npm init -y > /dev/null
           for i in $(seq 1 40); do npm view "@genclass/astro@$VERSION" version --prefer-online && break; sleep 20; done
-          for i in $(seq 1 10); do npm install --no-audit --no-fund --ignore-scripts "@genclass/astro@$VERSION" @genclass/runtime@beta && break; sleep 30; done
+          for i in $(seq 1 10); do npm install --no-audit --no-fund --ignore-scripts "@genclass/astro@$VERSION" @genclass/runtime && break; sleep 30; done
           for i in $(seq 1 20); do npm audit signatures && break; echo "attestations not served yet, retry $i"; sleep 30; done
           # the published integration is importable by name next to the runtime, with the default export `astro add` needs
           npm ls @genclass/astro @genclass/runtime astro

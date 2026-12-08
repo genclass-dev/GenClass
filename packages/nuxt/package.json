@@ -23,6 +23,7 @@
     "devtools",
     "monitoring"
   ],
+  "author": "GenClass, Inc. (https://genclass.dev)",
   "exports": {
     ".": {
       "types": "./dist/types.d.mts",
@@ -55,7 +56,7 @@
     "@nuxt/kit": "^4.6.2"
   },
   "peerDependencies": {
-    "@genclass/runtime": ">=0.3.0-beta.1"
+    "@genclass/runtime": ">=0.3.0"
   },
   "devDependencies": {
     "@nuxt/module-builder": "^1.0.3",

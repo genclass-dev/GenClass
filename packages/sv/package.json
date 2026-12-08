@@ -20,6 +20,7 @@
     "stale-response",
     "duplicate-request"
   ],
+  "author": "GenClass, Inc. (https://genclass.dev)",
   "exports": {
     ".": {
       "default": "./dist/index.js"

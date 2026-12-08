@@ -15,10 +15,10 @@ export type Mode = "observe" | "guard";
 
 export const RUNTIME = "@genclass/runtime";
 /**
- * What `npm install @genclass/runtime` writes for the release the GenClass README documents
- * (`0.3.0-beta.1`). The caret also takes later 0.3.0 betas and 0.3.x.
+ * What `npm install @genclass/runtime` writes for the release the GenClass README documents (`0.3.0`, npm's
+ * `latest`). The caret takes 0.3.x and no 0.3.0 prerelease.
  */
-export const RUNTIME_RANGE = "^0.3.0-beta.1";
+export const RUNTIME_RANGE = "^0.3.0";
 /** @genclass/runtime's CLI marker (packages/runtime/bin/lib/edit.mjs): `remove` deletes exactly the marked code. */
 export const MARK = "genclass:init";
 

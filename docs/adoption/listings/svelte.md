@@ -2,9 +2,11 @@
 
 Where the SvelteKit add-on (`packages/sv`, npm `@genclass/sv`) can be listed, with the text to paste. Submit only
 after `@genclass/sv@0.1.0` is on npm (`.github/workflows/release-sv.yml` on a `sv-v0.1.0` tag; the first version is
-the owner's one publish from the run's `sv-tarball` artifact). The add-on writes `@genclass/runtime` `^0.3.0-beta.1`,
-which npm resolves to the newest 0.3.0 beta (checked 2026-11-19: `0.3.0-beta.7`, the `beta` tag); the release run
-stops if that stops being true.
+the owner's one publish from the run's `sv-tarball` artifact). On 2026-12-08 it is not (`npm view @genclass/sv`
+answers 404). The add-on writes `@genclass/runtime` `^0.3.0`, which npm resolves to `0.3.0`, the stable release and
+npm's `latest` (checked 2026-12-08); the release run stops if that stops being true. The same day the packed add-on
+was applied to a new SvelteKit app through `sv` 1.7.1, npm's `latest` (the add-on is built and tested with 1.1.1):
+it wrote the dependency, the import in `src/hooks.client.ts` and the telemetry opt-out in `src/app.html`.
 
 ## npm keyword search (no submission)
 

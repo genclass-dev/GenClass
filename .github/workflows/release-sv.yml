@@ -18,7 +18,7 @@ name: Release Svelte CLI add-on
 #
 # The add-on writes a range of @genclass/runtime into the app's package.json (RUNTIME_RANGE in packages/sv/src/edit.ts):
 # the run checks that the runtime this repository builds, which the end-to-end apps run, is on npm, and that it and
-# the one `npm install @genclass/runtime@beta` gets are inside that range.
+# the one `npm install @genclass/runtime` gets (npm's `latest`) are inside that range.
 # Being on npm is the listing: the Svelte CLI's docs send people to packages with the `sv-add` keyword, which the run
 # holds in package.json, and `npx sv add @genclass` reads the package from npm (docs/adoption/listings/svelte.md).
 # Nothing is submitted from here.
@@ -72,15 +72,15 @@ jobs:
           # what the Svelte CLI needs of a community add-on: the keyword its docs search by, and `sv` as a peer
           node -e 'const p = require("./packages/sv/package.json"); if (!p.keywords.includes("sv-add")) { console.error("keyword missing: sv-add"); process.exit(1); } if (!p.peerDependencies.sv) { console.error("sv is not a peer dependency"); process.exit(1); }'
           # the runtime this repository builds is the one the end-to-end apps below run: npm must serve that version,
-          # and the range the add-on writes must take it and the version `npm install @genclass/runtime@beta` gets
+          # and the range the add-on writes must take it and the version `npm install @genclass/runtime` gets
           RT=$(node -p "require('./packages/runtime/package.json').version")
           RANGE=$(grep -oE 'RUNTIME_RANGE = "[^"]+"' packages/sv/src/edit.ts | cut -d'"' -f2)
           test -n "$RANGE"
           IN_RANGE=$(npm view "@genclass/runtime@$RANGE" version --json)
-          BETA=$(npm view @genclass/runtime dist-tags.beta)
-          echo "runtime here $RT, npm's beta $BETA, written range $RANGE"
+          LATEST=$(npm view @genclass/runtime dist-tags.latest)
+          echo "runtime here $RT, npm's latest $LATEST, written range $RANGE"
           grep -qF "\"$RT\"" <<< "$IN_RANGE" || { echo "::error::@genclass/runtime $RT is not on npm inside the range the add-on writes"; exit 1; }
-          grep -qF "\"$BETA\"" <<< "$IN_RANGE" || { echo "::error::npm's beta, @genclass/runtime $BETA, is outside the range the add-on writes"; exit 1; }
+          grep -qF "\"$LATEST\"" <<< "$IN_RANGE" || { echo "::error::npm's latest, @genclass/runtime $LATEST, is outside the range the add-on writes"; exit 1; }
 
       - name: Install
         run: npm ci --no-audit --no-fund

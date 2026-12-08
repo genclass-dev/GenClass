@@ -17,7 +17,7 @@ name: Release Nuxt module
 #
 # The module only generates the import of the runtime (`@genclass/runtime/auto`), a peer dependency: the run checks
 # that the runtime this repository builds, which the fixture app is built with, is on npm, and that it and the one
-# `npm install @genclass/runtime@beta` gets are inside the module's peer range.
+# `npm install @genclass/runtime` gets (npm's `latest`, the README's install line) are inside the module's peer range.
 # After the first version is on npm: the nuxt.com/modules entry can be synced (docs/adoption/listings/nuxt-modules.yml;
 # a pull request to nuxt/modules by the owner, nothing is submitted from here).
 
@@ -70,14 +70,14 @@ jobs:
           # (`! grep` would not stop a `bash -e` step, so the refusals here are spelled out)
           if grep -qF "## $PKG (unreleased)" packages/nuxt/CHANGELOG.md; then echo "::error::the CHANGELOG still calls $PKG unreleased"; exit 1; fi
           # the runtime this repository builds is the one the fixture app below is built with: npm must serve that
-          # version, and the peer range must take it and the version `npm install @genclass/runtime@beta` gets
+          # version, and the peer range must take it and the version `npm install @genclass/runtime` gets
           RT=$(node -p "require('./packages/runtime/package.json').version")
           PEER=$(node -p "require('./packages/nuxt/package.json').peerDependencies['@genclass/runtime']")
           IN_RANGE=$(npm view "@genclass/runtime@$PEER" version --json)
-          BETA=$(npm view @genclass/runtime dist-tags.beta)
-          echo "runtime here $RT, npm's beta $BETA, peer range $PEER"
+          LATEST=$(npm view @genclass/runtime dist-tags.latest)
+          echo "runtime here $RT, npm's latest $LATEST, peer range $PEER"
           grep -qF "\"$RT\"" <<< "$IN_RANGE" || { echo "::error::@genclass/runtime $RT is not on npm inside the peer range"; exit 1; }
-          grep -qF "\"$BETA\"" <<< "$IN_RANGE" || { echo "::error::npm's beta, @genclass/runtime $BETA, is outside the peer range"; exit 1; }
+          grep -qF "\"$LATEST\"" <<< "$IN_RANGE" || { echo "::error::npm's latest, @genclass/runtime $LATEST, is outside the peer range"; exit 1; }
 
       - name: Install
         run: npm ci --no-audit --no-fund
@@ -119,7 +119,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
           npm init -y > /dev/null
-          npm install --no-audit --no-fund --ignore-scripts "$GITHUB_WORKSPACE/packages/nuxt/${{ steps.pack.outputs.file }}" @genclass/runtime@beta
+          npm install --no-audit --no-fund --ignore-scripts "$GITHUB_WORKSPACE/packages/nuxt/${{ steps.pack.outputs.file }}" @genclass/runtime
           npm ls @genclass/nuxt @genclass/runtime
           node --input-type=module -e 'const m = (await import("@genclass/nuxt")).default; const meta = await m.getMeta(); console.log("module:", meta.name, meta.configKey)' | grep -qx "module: @genclass/nuxt genclass"
 
@@ -147,7 +147,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/verify" && cd "$RUNNER_TEMP/verify"
           npm init -y > /dev/null
           for i in $(seq 1 40); do npm view "@genclass/nuxt@$VERSION" version --prefer-online && break; sleep 20; done
-          for i in $(seq 1 10); do npm install --no-audit --no-fund --ignore-scripts "@genclass/nuxt@$VERSION" @genclass/runtime@beta && break; sleep 30; done
+          for i in $(seq 1 10); do npm install --no-audit --no-fund --ignore-scripts "@genclass/nuxt@$VERSION" @genclass/runtime && break; sleep 30; done
           for i in $(seq 1 20); do npm audit signatures && break; echo "attestations not served yet, retry $i"; sleep 30; done
           # the published module is importable by name next to the runtime, and says who it is
           npm ls @genclass/nuxt @genclass/runtime
