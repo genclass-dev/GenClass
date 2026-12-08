@@ -75,6 +75,7 @@ import {
   offerFor,
   type Offer,
   type Plan,
+  hasCli,
 } from "./plans.js";
 import {
   applyRetention,
@@ -130,7 +131,8 @@ export async function proVia(c: C, account: Auth["account"]): Promise<"plan" | "
   if (!PAID_PLANS.length || !canBuy(c.env, account)) return "open";
   const own = await accountAccess(c.db, account.id, c.env, c.now);
   if (own.source === "open") return "open";
-  if (own.source !== null) return "plan";
+  // its own plan, or Free when Free's file gives what Pro gave (entitlement `cli`: every plan since plans.json version 10)
+  if (own.source !== null || hasCli(own)) return "plan";
   for (const owner of await activeOwners(c.db, c.env, account.id, c.now)) if ((await accountAccess(c.db, owner, c.env, c.now)).source !== null) return "team";
   return null;
 }
@@ -147,9 +149,15 @@ async function proAnswer(c: C): Promise<Response> {
   const plan = PAID_PLANS[0];
   return json(200, { ok: true, pro: via !== null, via, trial_days: via === null && plan ? (await trialFor(c.db, a.account.id, plan)) || null : null });
 }
+/** The 402 for an app past the apps its account's plan covers (accessIn's lock): its plan page, never a feature list. */
+const lockedApp = (c: C, id: string): Response => {
+  const url = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(id)}`;
+  return json(402, { ok: false, error: `this app is past the apps your plan covers; see ${url}`, locked: true, needs_plan: true, upgrade_url: url });
+};
 /** The 403 for something the account's plan leaves out, naming the plans that include it. */
 const upgrade = (c: C, what: Entitlement): Response => {
-  const plans = PLANS.filter((p) => entitled(p, what)).map((p) => p.name);
+  // the plans to move to: never Free, which since plans.json version 10 has nearly every entitlement
+  const plans = PLANS.filter((p) => p.id !== FREE.id && entitled(p, what)).map((p) => p.name);
   // "Pro and Enterprise", "Pro, Business and Enterprise"
   const names = plans.length > 1 ? `${plans.slice(0, -1).join(", ")} and ${plans[plans.length - 1]}` : plans[0];
   const has = plans.length ? `is part of the ${names} plan${plans.length > 1 ? "s" : ""}` : "is not part of any plan";
@@ -388,7 +396,8 @@ async function continueWith(c: C, id: string): Promise<Response> {
   const p = await ownedProject(c, a.account.id, id);
   if (!p || !p.id) return fail(404, "not found");
   const access = await projectAccess(c.db, p, c.env, c.now);
-  if (!access.source || access.locked) return fail(409, `${p.name} needs a plan first`);
+  // an app its account's plan covers: a paid plan, or Free since it holds what Pro did (entitlement `cli`, version 10)
+  if (access.locked || (!access.source && !hasCli(access))) return fail(409, `${p.name} needs a plan first`);
   await c.db.prepare("UPDATE projects SET plan_chosen = ? WHERE id = ? AND account_id = ? AND plan_chosen IS NULL").bind(c.now.toISOString(), p.id, a.account.id).run();
   return json(200, { ok: true, plan: access.plan.id });
 }
@@ -868,8 +877,10 @@ export async function integrationsFor(c: C, f: Fetch, accountId: string, project
   const a = { account: { id: accountId } };
   const p = await ownedProject(c, a.account.id, projectId);
   if (!p || !p.id) return fail(404, "not found");
-  // the project's own plan (a grant gives its plan's forwarding too: src/plans.ts projectAccess)
-  const plan = (await projectAccess(c.db, p, c.env, c.now)).plan;
+  // the project's own plan (a grant gives its plan's forwarding too: src/plans.ts projectAccess); a locked app has none
+  const pa = await projectAccess(c.db, p, c.env, c.now);
+  if (pa.locked) return lockedApp(c, p.id);
+  const plan = pa.plan;
 
   if (kindRaw === null) {
     if (write) return method();
@@ -986,7 +997,9 @@ export async function exportFor(c: C, accountId: string, projectId: string): Pro
   const who = { accountId };
   const p = await ownedProject(c, who.accountId, projectId);
   if (!p) return fail(404, "not found");
-  const plan: Plan = (await projectAccess(c.db, p, c.env, c.now)).plan;
+  const pa = await projectAccess(c.db, p, c.env, c.now);
+  if (pa.locked && p.id) return lockedApp(c, p.id);
+  const plan: Plan = pa.plan;
   if (!entitled(plan, "export")) return upgrade(c, "export");
   if (await overBudget(c.env.EXPORT_LIMIT, "export", who.accountId)) return tooMany();
   const q = c.url.searchParams;

@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+- **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
+  says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
+  says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.
+- **Docs: TELEMETRY.md says exactly what situation text can hold of a body.** The "never, in either setting" list
+  named request and response bodies without a qualifier; with `include: { situation: true }` the situation text can
+  hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource
+  message, as the runtime has always built it. Nothing the runtime sends changes. SECURITY.md's supported-versions
+  sentence now matches its own table (the newest release and the newest `0.2.x`).
+
+## 0.3.0 (2026-12-05)
+
+- **0.3.0 is the stable release.** It is 0.3.0-beta.11 plus the changes below, and npm's `latest` moves to it from
+  0.2.3, so `npm install @genclass/runtime` and `npx @genclass/runtime init` install it without `@beta`. The `beta`
+  dist-tag points at 0.3.0 too, so an existing `@beta` line keeps working. Every install line in the READMEs, the
+  docs, the templates and the CLI's printed commands drops `@beta`. `heal` stays experimental and Live Watch stays
+  marked beta: those labels are about the features, not the package. Upgrading from 0.2.x: read the 0.3.0-beta.0 to
+  beta.11 entries below.
+- **`init`, `login` and `scan` no longer describe the old Free.** genclass.dev's plans moved up one tier on
+  2026-12-04: Free has every problem with its fix, the genclass command and the full page check. The lines under a
+  dashboard link point to genclass.dev/pricing instead of saying Free shows the totals, and the hosted page check's
+  free view says the rest comes with a free genclass.dev account. Nothing the runtime does or sends changes.
+- **Security: `requests.protect` and `requests.ignore` now match the path a server routes on.** Both lists matched the
+  URL exactly as the app sent it, so a request to `/api/check%6Fut`, `/api/checkout;jsessionid=1` or
+  `/api/check%6Fut%2Fconfirm` was not covered by `protect: ["/api/checkout"]` or `"preset:payments"`, although a
+  server decodes those to the same endpoint. In guard or heal mode such a request was an ordinary subject: with a
+  model that asked for it, heal could retry it (with an idempotency key) or block it. Now an entry that does not
+  match the URL as sent is also tried on the URL with its path percent-decoded, `;` path parameters dropped, dot
+  segments resolved and repeated slashes collapsed (the form `routes` rules already used for the page's path;
+  `util/match.ts` `normalizeRequestUrl`). The query string is matched as sent, matching stays case-sensitive, and
+  `requests.labels` are unchanged. Both lists only take interventions away, so the broader match never adds one.
+  Affected: every version with `requests.protect`, 0.2.3 included; `observe` mode never acted on any request.
+  Reported privately (SECURITY.md).
+- **Docs: where a protected request's causal chain ends.** INTERCEPTION.md said protection covers everything a
+  protected response's callbacks cause. That holds for what the causal context reaches: the callbacks themselves,
+  their promise continuations in the same task, and `setTimeout` / `setInterval` callbacks they schedule. Work
+  deferred through an API GenClass does not wrap (`requestAnimationFrame`, `MessageChannel`, `postMessage`, the
+  others in its "Not wrapped or observed" list) starts a new chain: a store write made there is an ordinary write.
+  The page now says so and names the `routes` rule that keeps a whole page observe-only. No behaviour change.
+
 ## 0.3.0-beta.11 (2026-12-03)
 
 - **Live Watch measures how fast every page paints, and where in an element a click lands.** With `watch` on, the

@@ -25,6 +25,9 @@
 import { CLIENT_JS, ORG_CSS, orgRail } from "../account-pages.js";
 import { DASH_CSS, esc, orgName, shell } from "../pages.js";
 import { PLANS_FILE } from "../plans.js";
+
+/** Free reviews private repositories too (plans.json version 10, the owner's 2026-12-04 decision): any account does. */
+const FREE_PRIVATE = (PLANS_FILE.plans[0]?.entitlements as Record<string, boolean | undefined> | undefined)?.github_private === true;
 import { studioPage } from "../studio.js";
 import { SETTINGS_PATH } from "./settings.js";
 import { WORKFLOW_LINK_JS, WORKFLOW_PATH, workflowLinkData } from "./workflow-file.js";
@@ -100,7 +103,7 @@ function steps(slug: string): string {
   return `<div class="steps">
 <div><h3>Use the fixture in your Playwright tests</h3>
 <p>The fixture puts the GenClass runtime on each page under test, in observe mode: it reports and never holds, delays or changes anything your app does. With chaos on, each seed delays and reorders responses differently.</p>
-${snippet("Install", "npm i -D @genclass/playwright @genclass/runtime@beta")}
+${snippet("Install", "npm i -D @genclass/playwright @genclass/runtime")}
 ${snippet("Configure", FIXTURE)}</div>
 <div><h3>Upload the race files from your workflow</h3>
 <p>The fixture writes one small JSON file per test and seed to <code>test-results/genclass</code>. ${esc(slug)}[bot] reads the artifact when the workflow run finishes, also for pull requests from forks, whose own token cannot comment.</p>
@@ -132,13 +135,13 @@ function inShort(privateRepos: "plan" | "open"): string {
 <li><b>What it does:</b> on a pull request it posts one check and, when something is flagged, one comment: a request that left twice, an older response applied over a newer one, a write that was overwritten, each with its test, its seeds and the evidence line.</li>
 <li><b>What it reads:</b> the race files your workflow uploads, never your source code. It cannot read, clone or change your code, branches, workflows, secrets or settings, and it never opens a pull request.</li>
 <li><b>What installing changed:</b> nothing. Nothing is written when the app is installed, and the GenClass runtime is not added to your app or your repositories: it runs only on the pages your tests open in that workflow's run.</li>
-<li><b>What it costs:</b> public repositories are free, for every account and organization. ${privateRepos === "open" ? "This server reviews private repositories too." : "Private repositories come with Team or Enterprise."}</li>
+<li><b>What it costs:</b> public repositories are free, for every account and organization. ${privateRepos === "open" ? "This server reviews private repositories too." : FREE_PRIVATE ? "Private repositories are free too, once the installation is connected to a genclass.dev account." : "Private repositories come with a paid plan."}</li>
 <li><b>How to remove it:</b> uninstall it in your GitHub settings. Uninstalling the app deletes what was kept for it at once.</li>
 </ul>`;
 }
 
 /** /github: what the app is and does, for someone who has not installed it. */
-export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open" }): string {
+export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open"; url?: string; listed?: boolean }): string {
   const bot = `${esc(o.slug)}[bot]`;
   const body = `
 <style nonce="${nonce}">${GH_CSS}</style>
@@ -178,10 +181,13 @@ export function githubLandingPage(nonce: string, o: { slug: string; privateRepos
   <h2 class="h2l">Plans</h2>
   <ul class="facts">
     <li><b>Public repositories:</b> free, for every account and organization.</li>
-    <li><b>Private repositories:</b> ${o.privateRepos === "open" ? "included while the app is in beta." : `with the Team or Enterprise plan (<a href="/account/billing">the plans</a>). Without one, a private repository is not read at all.`}</li>
+    <li><b>Private repositories:</b> ${o.privateRepos === "open" ? "included while the app is in beta." : FREE_PRIVATE ? `with any genclass.dev account, Free included (<a href="/account/github">connect it</a>). Without one, a private repository is not read at all.` : `with a paid plan (<a href="/account/billing">the plans</a>). Without one, a private repository is not read at all.`}</li>
   </ul>
 </section>`;
-  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: true });
+  // what a search result and a link preview say about the page (the lead paragraph, shortened)
+  const description = `The ${o.slug}[bot] GitHub App comments on pull requests with what your Playwright tests hit: requests sent twice, older responses applied over newer ones.`;
+  // listed (the default) is false only for a copy of the page on a host that is not this server's own address
+  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: o.listed !== false, description, canonical: o.url, image: "https://genclass.dev/og-dark.jpg?v=3" });
 }
 
 /**

@@ -86,9 +86,9 @@ describe("asked of genclass.dev with this sign-in", () => {
     expect(v).toMatchObject({ ok: true, verified: true, host: "shop.example.com", meta: META });
     expect(s.seen).toEqual([{ method: "GET", path: "/api/scan/verify?url=shop.example.com%2Fapp", auth: `Bearer ${SESSION}`, body: undefined }]);
   });
-  it("verify: a sign-in genclass.dev does not accept, and no Pro, say what to do", async () => {
+  it("verify: a sign-in genclass.dev does not accept, and a plan without the site check, say what to do", async () => {
     expect(await siteVerified("shop.example.com", CREDS, { fetchFn: server({ verify: () => [401, { ok: false, code: "signin" }] }).fetchFn })).toEqual({ ok: false, error: "genclass.dev did not accept this sign-in. Sign in again: npx genclass login" });
-    expect(await siteVerified("shop.example.com", CREDS, { fetchFn: server({ verify: () => [402, { ok: false, code: "pro" }] }).fetchFn })).toEqual({ ok: false, error: "The site check comes with Solo Dev: npx genclass upgrade" });
+    expect(await siteVerified("shop.example.com", CREDS, { fetchFn: server({ verify: () => [402, { ok: false, code: "pro" }] }).fetchFn })).toEqual({ ok: false, error: "The site check is not in this account's plan: npx genclass plan" });
   });
   it("the check: always the verified one, the test account in the body, its progress, then the report", async () => {
     const s = server({ crawl: DONE });

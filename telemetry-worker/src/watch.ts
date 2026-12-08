@@ -8,6 +8,8 @@
 //   The dashboard's reads (src/collector.ts for a private link, src/auth.ts for an account's app): the recordings
 //   list and who is on the site now (watchList), one recording's chunks (watchChunks), the live socket (watchLive),
 //   and from src/watch-heat.ts the heatmap (/heat) and one recording as a story (/<rec>?story=1).
+//   Whose visit (genclass.dev's own dashboard only, src/self.ts): pairRecording, behind POST /api/account/self-watch
+//   in src/auth.ts, keeps which account a recording under GenClass's own app belongs to (migration 0030).
 //
 // Invariants:
 // - Scale: a chunk goes straight to R2 (watch/<token>/<rec>/<seq>.json.gz); D1 is written once when a recording
@@ -34,7 +36,7 @@ import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, read
 
 export const WATCH_SCHEMA = "genclass-watch/1";
 /** The runtime that records (InitOptions.watch). */
-export const WATCH_RUNTIME = "0.3.0-beta.11";
+export const WATCH_RUNTIME = "0.3.0";
 export const MAX_BODY = 1024 * 1024;
 export const MAX_JSON = 8 * 1024 * 1024;
 export const MAX_EVENTS = 5000;
@@ -590,6 +592,7 @@ export async function watchApi(
     await deleteChunks(env.BUCKET, recPrefix(token, m[1]!));
     await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).run();
     await forgetHeat(db, token, m[1]!);
+    await forgetPairs(db, token, m[1]!);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   }
   if (!get) return json(405, { ok: false, error: "method not allowed" });
@@ -624,6 +627,7 @@ export async function forgetRecordings(db: D1Like, bucket: BucketLike, tokens: s
   for (const t of tokens) {
     await db.prepare("DELETE FROM watch_recordings WHERE token = ?").bind(t).run().catch(() => undefined);
     await forgetHeat(db, t);
+    await forgetPairs(db, t);
     await deleteChunks(bucket, `watch/${t}/`).catch(() => undefined);
   }
 }
@@ -637,12 +641,55 @@ export async function watchRetention(db: D1Like, bucket: BucketLike, now: Date, 
       await deleteChunks(bucket, recPrefix(r.token, r.rec));
       await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(r.token, r.rec).run();
       await forgetHeat(db, r.token, r.rec);
+      await forgetPairs(db, r.token, r.rec);
     } catch {
       /* the next run tries again */
     }
   }
   await heatRetention(db, now);
+  // pairings whose recording never arrived, or went another way (on its own: the table comes with migration 0030)
+  const stale = new Date(now.getTime() - (RECORDING_DAYS + 2) * 86_400_000).toISOString();
+  await db.prepare("DELETE FROM watch_accounts WHERE at < ?").bind(stale).run().catch(() => undefined);
   return old.results.length;
+}
+
+// ------------------------------------------------------------------------------------------ whose visit
+
+/** Pairings one account may make in a day: a tab makes one per recording, so anything near this is not a person. */
+export const PAIRS_A_DAY = 200;
+
+/**
+ * The signed-in account's own visit to genclass.dev's dashboard: `rec`, a recording under GenClass's own app (`token`,
+ * SELF_TOKEN), is theirs (migration 0030; POST /api/account/self-watch in src/auth.ts, sent by the page, src/self.ts).
+ * The first account to say so keeps it. Nothing is checked against the recording, whose row may not exist yet (its
+ * first chunk can still be on its way), so a row here proves nothing by itself: a reader joins it to watch_recordings.
+ */
+export async function pairRecording(db: D1Like, token: string, rec: string, accountId: string, now: Date): Promise<void> {
+  const day = new Date(now.getTime() - 86_400_000).toISOString();
+  await db
+    .prepare("INSERT OR IGNORE INTO watch_accounts (token, rec, account_id, at) SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM watch_accounts WHERE account_id = ? AND at >= ?) < ?")
+    .bind(token, rec, accountId, now.toISOString(), accountId, day, PAIRS_A_DAY)
+    .run();
+}
+
+/** The pairings of an app's recordings, or of one of them, when the recordings go. */
+async function forgetPairs(db: D1Like, token: string, rec?: string): Promise<void> {
+  await (rec ? db.prepare("DELETE FROM watch_accounts WHERE token = ? AND rec = ?").bind(token, rec) : db.prepare("DELETE FROM watch_accounts WHERE token = ?").bind(token)).run().catch(() => undefined);
+}
+
+/**
+ * A deleted account takes its own visits to the dashboard with it: the recordings paired with it (chunks, rows,
+ * heatmap rows), then the pairings. At most `max` recordings; any left are tied to no account from then on and go
+ * with the sweep.
+ */
+export async function forgetAccountVisits(db: D1Like, bucket: BucketLike, accountId: string, max = 500): Promise<void> {
+  const mine = await db.prepare("SELECT token, rec FROM watch_accounts WHERE account_id = ? LIMIT ?").bind(accountId, max).all<{ token: string; rec: string }>();
+  for (const r of mine.results) {
+    await deleteChunks(bucket, recPrefix(r.token, r.rec)).catch(() => undefined);
+    await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(r.token, r.rec).run().catch(() => undefined);
+    await forgetHeat(db, r.token, r.rec);
+  }
+  await db.prepare("DELETE FROM watch_accounts WHERE account_id = ?").bind(accountId).run();
 }
 
 // ------------------------------------------------------------------------------------------ the player's frame

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.22
+
+- **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex
+  and Cursor to Ollama and Aider, plus ChatGPT and Claude data exports with `--import`), asks before reading, then
+  counts tokens (input, output, reasoning, cache), conversations, messages, models, sessions, peak hours, streaks and
+  tool calls, and prices them at list API prices. Duplicates are dropped and estimated figures are marked. Nothing is
+  uploaded: it prints a summary card that never shows a line of your messages, keeps the year in
+  `~/.genclass/wrapped` (readable by you only) and opens genclass.dev/wrapped with the year in the address fragment,
+  which browsers never send. Free, no account. `--last` reopens it, `--no-quotes` keeps no lines of messages.
+
+- **npm description and author.** The description starts with "The genclass command:", and `package.json` names the
+  author, GenClass, Inc. Nothing the command does changes.
+
+## 0.3.21
+
+- **Installs `@genclass/runtime` 0.3.0 and `@genclass/mcp` 0.2.4.** 0.3.0 is the runtime's stable release (npm's
+  `latest`), with the `requests.protect` path fix; the commands the setup prints no longer name `@beta`.
+
+## 0.3.20
+
+- **Every command works on a free account.** genclass.dev's plans moved up one tier on 2026-12-04 (billing/plans.json
+  version 10): Free now has what Solo Dev had, the genclass command included. The command no longer treats "the
+  command runs" as "the account pays": a Free account is never told it is on Solo Dev, its apps within Free's 3 are not
+  sent to a plan page, the line after each command appears only for an app past its plan's apps, `upgrade` offers Solo
+  Dev's 10 apps, suggestions show as many items as the server says, and the help and page-check lines say a free
+  account has every command and the full report.
+
 ## 0.3.19
 
 - **`genclass recordings` and `genclass heatmap` say what the problems were.** A visit's line used to end in "12

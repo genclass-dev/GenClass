@@ -919,6 +919,9 @@ function workspace(o: StudioOptions): string {
     : `<div class="sb-ws"><span class="sb-cr static sb-org">${o.link?.locked ? `<span class="sb-lk" title="Protected">${icon("lock", 13)}</span>` : ""}<span class="nm">Private link</span>${badge("Free")}</span></div>`;
 }
 
+/** GenClass AI Wrapped 2026 (genclass.dev/wrapped): a plain line in the account menu (the header button went, owner 2026-12-06). */
+const WRAPPED_URL = "https://genclass.dev/wrapped";
+
 /** The header: the project switcher (or the page's name), Connect; search, the theme, help and the account. */
 function header(o: StudioOptions): string {
   const p = o.project;
@@ -945,7 +948,7 @@ function header(o: StudioOptions): string {
   const help = `<div class="dd"><button class="sb-ib" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Help">${icon("help", 15)}</button><div class="dd-m end" role="menu" hidden><button type="button" data-tour-start>${icon(
     "compass",
     14,
-  )}Take the tour</button><a href="https://genclass.dev/docs">${icon("book", 14)}Docs</a><a href="https://discord.gg/kN9kRnFtZm">${icon("message", 14)}Discord</a><a href="https://github.com/genclass-dev/GenClass/issues/new">${icon(
+  )}Take the tour</button><a href="https://genclass.dev/docs">${icon("book", 14)}Docs</a><a href="https://discord.gg/KyKbg6HR76">${icon("message", 14)}Discord</a><a href="https://github.com/genclass-dev/GenClass/issues/new">${icon(
     "sparkles",
     14,
   )}Send feedback</a><a href="https://github.com/genclass-dev/GenClass/issues/new?title=False%20detection%3A%20">${icon("alert", 14)}Report a false detection</a>${
@@ -954,7 +957,7 @@ function header(o: StudioOptions): string {
   const me = o.user
     ? `<div class="dd"><button class="sb-av" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Account">${esc((o.user.label.replace(/^@/, "").charAt(0) || "?").toUpperCase())}</button><div class="dd-m end" role="menu" hidden><div class="who">${esc(
         o.user.label,
-      )}${o.user.sub ? `<small>${esc(o.user.sub)}</small>` : ""}</div><hr><a href="/account">${icon("box", 14)}All apps</a><a href="/account#settings">${icon("settings", 14)}Account settings</a><a href="/account/billing">${icon(
+      )}${o.user.sub ? `<small>${esc(o.user.sub)}</small>` : ""}</div><hr><a href="/account">${icon("box", 14)}All apps</a><a href="${WRAPPED_URL}">${icon("sparkles", 14)}AI Wrapped 2026</a><a href="/account#settings">${icon("settings", 14)}Account settings</a><a href="/account/billing">${icon(
         "receipt",
         14,
       )}Billing</a><hr><form method="post" action="/logout"><button type="submit">${icon("logout", 14)}Sign out</button></form></div></div>`

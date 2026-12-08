@@ -761,7 +761,7 @@ button, sends a request with no timeout, and re-enables the button in `finally`;
 - Not in `checkPage()` (no runtime, no requests to watch).
 ### 3.25 `ad-heavy`
 
-Added 2026-10-25 at the owner's request ("the classifier should detect strange sites, like too many ads, warped text").
+Added 2026-10-25 at the owner's request: detect strange sites, such as pages with too many ads or warped text.
 It is a measured check like the others: geometry of elements the markup names as ad slots, against fixed shares taken
 from the Coalition for Better Ads standards. It does not judge whether an ad is good, and it never feeds the model.
 
@@ -1202,7 +1202,7 @@ receives every report.
   applied. It reads `rt.checks?.()` and `on("check")` defensively for older runtimes and `MockRuntime`.
 - `@genclass/runtime/visual` also exports `checkPage(options?): Promise<CheckFinding[]>`, report-only and without a
   runtime, for the developer's own Playwright or Cypress tests and for the bench.
-- `npx @genclass/runtime@beta scan <url> [--json] [--phone] [--hosted | --local]` (alias `audit`; bin/lib/scan.mjs)
+- `npx @genclass/runtime scan <url> [--json] [--phone] [--hosted | --local]` (alias `audit`; bin/lib/scan.mjs)
   runs the full runtime on any URL in headless Chromium at desktop and phone sizes (observe, telemetry off, no model,
   `visual: { on: true }`), with `rt.checkNow()`, four Tab presses and a scroll to the end, and prints `rt.checks()`
   merged across the sizes with a score; without Playwright it uses the genclass.dev page check (never for a local

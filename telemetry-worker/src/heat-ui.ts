@@ -851,7 +851,7 @@ function heatClient(): void {
     elPaint.appendChild(h);
     if (!j.measured) {
       const note = mk("div", "rc-note");
-      note.appendChild(mk("span", "", "No paint timing yet. Every page load is measured once your app runs @genclass/runtime " + (j.runtime || "") + " or later: npm install @genclass/runtime@beta"));
+      note.appendChild(mk("span", "", "No paint timing yet. Every page load is measured once your app runs @genclass/runtime " + (j.runtime || "") + " or later: npm install @genclass/runtime"));
       elPaint.appendChild(note);
     }
     const pages: any[] = j.pages || [];

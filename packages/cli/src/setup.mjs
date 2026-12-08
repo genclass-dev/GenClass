@@ -9,8 +9,9 @@
 // - One next step at a time, always the first one open in the fixed order, and every run starts from what is true
 //   now: stopping at any point and running `genclass` again continues where it left off, and a step done by hand or
 //   by another tool counts.
-// - The setup comes first and Pro's free trial after it (the owner's call, 2026-11-24): Pro's step is the last but
-//   the suggestions, which are Pro's, and nothing before it asks for Pro.
+// - Nothing in the setup asks for a paid plan: every command works on Free since genclass.dev's plans.json version 10.
+//   On a server that still sells the command, the setup comes first and that plan's free trial after it (the owner's
+//   call, 2026-11-24): its step is the last but the suggestions, which wait for it.
 // - On a terminal a step starts on Enter, and Enter is the yes for what the step's sentence says it will write (s
 //   skips it for this run, q stops). With --yes nothing is asked: every step that needs no person is done, and what
 //   only a person can do (install the GitHub App, deploy) is printed with its address; the sign-in prints its link
@@ -348,7 +349,9 @@ async function walk(o, deps, auto) {
       if (auto || !deps.runSuggest) {
         note(`Run ${c.cyan("npx genclass suggest")} to see what your app is missing.`);
         result = "skipped";
-      } else result = (await deps.runSuggest({ cwd: o.cwd, fromSetup: true, paid: state.steps.find((x) => x.id === "plan")?.state === "done" })) === 0 ? "done" : "failed";
+      }
+      // how many items the account's plan shows in full is the server's (the overview's suggestions.shown, null: all)
+      else result = (await deps.runSuggest({ cwd: o.cwd, fromSetup: true, ...(state.account?.suggestions ? { shown: state.account.suggestions.shown } : {}) })) === 0 ? "done" : "failed";
     }
     if (o.report) await o.report({ type: "step", step, result });
     if (result === "failed") {

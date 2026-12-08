@@ -1,8 +1,7 @@
 # GenClass threat model
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
-and what remains. It covers the runtime on `main` (version string 0.3.0-beta.1; on 2026-10-24 npm `latest` was 0.2.2
-and `beta` was 0.3.0-beta.0), its default model package
+and what remains. It covers the runtime on `main` (version string 0.3.0, npm `latest` since 2026-12-05), its default model package
 (`@genclass/runtime-model` 0.2.0), the telemetry collector and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:
 [INTERCEPTION.md](../../packages/runtime/INTERCEPTION.md) (the full list of what GenClass wraps and what each action
@@ -41,7 +40,7 @@ coding-agent bridge (0.3.0-beta.1), was written on 2026-10-22 with that feature 
 A JavaScript library in the page's own origin. It wraps `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, the
 timers, `history` and `Storage` methods, listens to user and error events, and (with `autoState`) hooks React's
 DevTools interface and the Redux DevTools globals. From what it observes it builds a short text, the *situation*, and,
-for salient ones, asks a small classification model (ONNX, in a Web Worker) to pick a diagnosis and one action from a
+for salient ones, asks a small model (ONNX, in a Web Worker) to pick a diagnosis and one action from a
 fixed list the runtime offers for that subject. A policy gate decides whether that action runs. The model cannot run
 code, call APIs or name an action that was not offered.
 
@@ -97,7 +96,7 @@ gate, or run hostile code.
   ([decide/policy.ts](../../packages/runtime/src/decide/policy.ts) `gate`). In `observe` (the default) nothing it says
   changes anything (`test/invariants/observe.test.ts`).
 - Inference runs in a module Web Worker; the ONNX graph has no network or DOM access.
-- Self-hosting: `npx @genclass/runtime@beta fetch-model <dir>` plus `model: { baseUrl, ortWasmPaths }` and a
+- Self-hosting: `npx @genclass/runtime fetch-model <dir>` plus `model: { baseUrl, ortWasmPaths }` and a
   Content-Security-Policy limiting `connect-src`, `script-src` and `worker-src` to your origin
   ([README](../../packages/runtime/README.md#content-security-policy-and-self-hosting)). The script-tag build pins
   every URL it loads later to its own version ([cdn/config.ts](../../packages/runtime/src/cdn/config.ts)).
@@ -128,7 +127,7 @@ submitted) contains text meant to push the model towards an action, the way prom
 
 **Mitigations.**
 
-- The model is a classifier over a fixed label set, not an instruction follower; the situation text quotes values as
+- The model picks one label from a fixed set and does not follow instructions; the situation text quotes values as
   data in a fixed format ([situation/serialize.ts](../../packages/runtime/src/situation/serialize.ts)), and each value
   summary is truncated (about 60 to 90 characters, [util.ts](../../packages/runtime/src/util.ts) `describe`).
 - What it can choose is limited to the actions offered for that subject, each with preconditions the runtime checks
@@ -143,7 +142,7 @@ submitted) contains text meant to push the model towards an action, the way prom
   follow actions.
 - Every action is recorded with what it changed and, where possible, can be undone.
 
-**Residual.** An adversarial input can, in principle, flip a classifier. The impact is bounded by the mode and the
+**Residual.** An adversarial input can, in principle, change the label such a model picks. The impact is bounded by the mode and the
 offered actions for that one subject: in guard, dropping a response's writes over newer data, coalescing or delaying a
 request; in heal also block, retry, serve from cache, hedge, roll back. `observe` and `requests.protect` remove it.
 
@@ -378,7 +377,7 @@ consents (ANALYTICS.md section 5).
 
 ## T12. CLI account credentials
 
-**Threat.** `npx @genclass/runtime@beta login` (0.3.0; `npx @genclass/runtime login` once 0.3.0 is `latest`) keeps a
+**Threat.** `npx @genclass/runtime login` (0.3.0) keeps a
 genclass.dev session on the developer's machine; whoever reads it can act as that session.
 
 **Mitigations.** The session token (`gcs_...`) is stored in `$XDG_CONFIG_HOME/genclass/credentials.json`, else
@@ -434,7 +433,7 @@ tools ([AGENT.md](AGENT.md) section 6).
 2. The model card is not pinned by an app-supplied hash; the model's meta gate can lower thresholds or margins
    (and, for a gain gate, raise `tauGain`, which `policy.thresholds` does not pin), and a hostile model controls its
    own probabilities; onnxruntime-web's wasm has no sha256 check; SRI covers only the script tag's own file.
-3. Adversarial data may flip the classifier within the offered actions of one subject (guard/heal only).
+3. Adversarial data may flip the model's choice within the offered actions of one subject (guard/heal only).
 4. Up to 30 model evaluations per minute and one hold budget of latency per held subject can be forced (guard/heal).
 5. Name-based redaction misses personal data in ordinarily named fields; with situation text opted in
    (`telemetry: { include: { situation: true } }`), such data leaves the page.

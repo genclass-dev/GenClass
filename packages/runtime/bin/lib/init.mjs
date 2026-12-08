@@ -29,18 +29,19 @@ const REPO = "https://github.com/genclass-dev/GenClass/blob/main";
 export const TELEMETRY_URL = `${REPO}/packages/runtime/TELEMETRY.md`;
 export const INTERCEPTION_URL = "https://genclass.dev/docs/interception";
 export const PRIVACY_URL = `${REPO}/PRIVACY.md`;
-/** The plans page: forwarding to Sentry, PostHog and Datadog is not part of the free runtime; the genclass.dev collector does it on the Team and Enterprise plans. */
+/** The plans page: forwarding to Sentry, PostHog and Datadog is not part of the free runtime; the genclass.dev collector does it for an account's apps. */
 export const PRICING_URL = "https://genclass.dev/pricing";
 /**
- * What a dashboard shows, said under every dashboard link the CLI prints: Free the totals, Pro the rest (since
- * 2026-11-12). Through a host CLI (`genclass`, whose commands come with Pro: init and connect run there only once
- * the account has it) the lines do not offer Pro again: they say where the rest is.
+ * What a dashboard shows, said under every dashboard link the CLI prints. No plan is named here: what each plan shows
+ * is genclass.dev's (billing/plans.json; since its version 10, 2026-12-04, Free has every problem, its fix prompts and
+ * visitor analytics too), so the lines point at the plans page. Through a host CLI (`genclass`) they say where the
+ * same is in the terminal.
  */
 export const FREE_LINES = HOST_CLI
   ? ["Every problem, the pages it happens on, a fix prompt for each and visitor analytics, in the terminal:", `${CMD} dashboard`]
   : [
-      "Free shows this app's totals for the last 7 days. Every problem, the pages it happens on, a fix prompt for",
-      `each and visitor analytics come with Pro (7 days free): ${PRICING_URL}. This link again: ${CMD} dashboard`,
+      "The dashboard: every problem, the pages it happens on, a fix prompt for each and visitor analytics.",
+      `What each plan shows: ${PRICING_URL}. This link again: ${CMD} dashboard`,
     ];
 
 export const USAGE = `Usage:
@@ -65,9 +66,10 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
   --token <gc_...> use this app token (no network). By default, on a new setup and only once you
                    approve the changes (or pass --yes), init creates one at genclass.dev (sending
                    package.json's name), writes it into what it adds, and saves the token and your
-                   private dashboard link in ${LOCAL_FILE} (the dashboard is free; visitor analytics
-                   come with the Pro plan; \`dashboard\` prints the link again). Signed in (\`login\`), init first asks
-                   whether the new app goes into your GenClass account instead (--yes or --in-account: it does)
+                   private dashboard link in ${LOCAL_FILE} (the dashboard is free, and \`dashboard\`
+                   prints the link again; what each plan shows: ${PRICING_URL}). Signed in
+                   (\`login\`), init first asks whether the new app goes into your GenClass account
+                   instead (--yes or --in-account: it does)
   --no-token       no token, no network (no dashboard; you can add one later: ${START_URL})
   --no-telemetry   turn off GenClass's anonymous diagnostics (on by default; see TELEMETRY.md and
                    PRIVACY.md). Written as an option file (genclass.config.ts/js, imported right before
@@ -376,7 +378,7 @@ function printMoneyAdvice(money, cfgFile) {
 
 /** The scan command (cli-scan): a headless pass of the measured checks over a URL. */
 // inside the `genclass` command it is that command's own scan
-export const SCAN_CMD = HOST_CLI ? `${CMD} scan <url>` : "npx @genclass/runtime@beta scan <url>";
+export const SCAN_CMD = HOST_CLI ? `${CMD} scan <url>` : "npx @genclass/runtime scan <url>";
 
 /** One sentence when the project looks mostly static (issue 94): GenClass has little to find there. */
 function printLittleToWatch(kind) {

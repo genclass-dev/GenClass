@@ -62,7 +62,7 @@ jobs:
       # Outside your project: your lockfile is untouched. npm does not install Playwright with it (an
       # optional peer dependency), so the run uses your project's own copy.
       - name: GenClass
-        run: npm install --prefix "$RUNNER_TEMP/genclass" @genclass/playwright @genclass/runtime@beta
+        run: npm install --prefix "$RUNNER_TEMP/genclass" @genclass/playwright @genclass/runtime
       - name: Your Playwright's browsers
         run: npx playwright install --with-deps
       # Your suite under two seeds, with GenClass on the pages it opens. Arguments after the path go

@@ -1,12 +1,14 @@
 // Live Watch and recordings, the collector side (src/watch.ts, docs/runtime/LIVE-WATCH.md sections 4 to 6): chunks to
-// R2, one row per recording within the plan's monthly limit (Free 5), live forwarding only on a plan with Live Watch
-// and only while someone watches, the dashboard's reads, retention, the room, the player's frame.
+// R2, one row per recording within the plan's monthly limit (Free 5,000 since plans.json version 10), live forwarding
+// only on a plan with Live Watch (every plan since version 10) and only while someone watches, the dashboard's reads,
+// retention, the room, the player's frame. A plan with 5 and without Live Watch: test/watch-v9.test.ts.
 import { gunzipSync, gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { chunkKey, cityOf, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
+import { FREE, planById } from "../src/plans.js";
+import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -99,20 +101,27 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     expect(JSON.stringify(row)).not.toMatch(/Mozilla|127\.0\.0\.1|Quebec|H2X|45\.5|73\.6|577|YUL/);
   });
 
-  it("Free keeps 5 recordings a month: the 6th is refused and not stored; the next month starts again", async () => {
-    const { env: e, r2: b } = env();
+  // plans.json version 10 (2026-12-04): Free keeps 5,000 recordings a month and has Live Watch; the limit and the
+  // gate on a plan with 5 and without Live Watch run on version 9's plans in test/watch-v9.test.ts
+  it("Free keeps its plan's recordings a month (5,000 since plans.json version 10): past them a new one is refused and not stored; the next month starts again", async () => {
+    const { env: e, sql, r2: b } = env();
     const p = await createProject(e.DB!, "Shop", now());
-    for (let i = 1; i <= 5; i++) expect((await chunk(e, p.token, { rec: REC(i) })).body).toMatchObject({ rec: true });
+    const limit = FREE.limits.recordings_per_month!;
+    expect(limit).toBe(5000);
+    for (let i = 1; i <= 6; i++) expect((await chunk(e, p.token, { rec: REC(i) })).body).toMatchObject({ rec: true });
+    // the month's other recordings, up to the limit
+    const ins = sql.db.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at) VALUES (?, ?, '2026-10', ?, ?)");
+    for (let i = 7; i <= limit; i++) ins.run(p.token, REC(i), now().toISOString(), now().toISOString());
     // a second chunk of a recording already kept is fine
     expect((await chunk(e, p.token, { rec: REC(3), s: 1 })).body).toMatchObject({ rec: true });
-    expect(await chunk(e, p.token, { rec: REC(6) })).toEqual({ status: 200, body: { ok: true, rec: false, reason: "limit" } });
-    expect(b.objects.has(chunkKey(p.token, REC(6), 0))).toBe(false);
+    expect(await chunk(e, p.token, { rec: REC(limit + 1) })).toEqual({ status: 200, body: { ok: true, rec: false, reason: "limit" } });
+    expect(b.objects.has(chunkKey(p.token, REC(limit + 1), 0))).toBe(false);
     resetWatchCaches();
     expect(await ok(e, p.token)).toEqual({ rec: false, live: false });
     setNow(new Date("2026-11-01T00:00:05Z"));
     resetWatchCaches();
     expect(await ok(e, p.token)).toEqual({ rec: true, live: false });
-    expect((await chunk(e, p.token, { rec: REC(7) })).body).toMatchObject({ rec: true });
+    expect((await chunk(e, p.token, { rec: REC(limit + 2) })).body).toMatchObject({ rec: true });
   });
 
   it("the row follows the runtime's summary every few chunks; a chunk of an unknown recording at that point is refused", async () => {
@@ -147,12 +156,12 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     expect(pre.headers.get("access-control-allow-origin")).toBe("*");
   });
 
-  it("forwards chunks live only on a plan with Live Watch and only while someone watches", async () => {
+  it("forwards chunks live on every plan since plans.json version 10, Free too, and only while someone watches", async () => {
     const idle = rooms(0);
     const { env: e, sql } = env({ WATCH: idle.ns });
     const free = await createProject(e.DB!, "Free shop", now());
     expect((await chunk(e, free.token)).body.live).toBe(false);
-    expect(idle.asked).toEqual([]);
+    expect(idle.pushed).toEqual([]);
     const { app } = await proApp(e, sql);
     expect((await chunk(e, app.token)).body.live).toBe(false);
     expect(idle.pushed).toEqual([]);
@@ -167,6 +176,10 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     expect(watching.pushed[0]).toMatchObject({ token: app.token, body: { t: "chunk", r: REC(1), s: 1, dev: "mobile", country: "CA", city: "Toronto", u: "/products/:id" } });
     expect(JSON.stringify(watching.pushed[0]!.body)).not.toContain("M5V");
     expect(watching.pushed[0]!.body.ev[1]).toEqual(["P", 10, 5, 5]);
+    // the Free app too, while someone watches it
+    expect(await ok(e, free.token)).toEqual({ rec: true, live: true });
+    expect((await chunk(e, free.token, { s: 1 })).body).toEqual({ ok: true, rec: true, live: true });
+    expect(watching.pushed.map((x) => x.token)).toEqual([app.token, free.token]);
   });
 });
 
@@ -197,7 +210,7 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     const { cookie, app } = await proApp(e, sql);
     for (let s = 0; s < 45; s++) await chunk(e, app.token, { s, events: [["P", s * 10, s, s]] });
     const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
-    expect(list.plan).toMatchObject({ id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1 });
+    expect(list.plan).toMatchObject({ id: "team", name: "Solo Dev", live_watch: true, limit: planById("team").limits.recordings_per_month, used: 1 });
     expect(list.upgrade).toBeNull();
     expect(list.recordings).toHaveLength(1);
     expect(list.recordings[0]).toMatchObject({ rec: REC(1), device: "mobile", entry: "/products/:id" });
@@ -218,18 +231,19 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     expect((await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie: other.cookie })).status).toBe(404);
   });
 
-  it("Free: its recordings and how many are left; Live Watch answers 402 with the trial", async () => {
-    const { env: e } = env({ WATCH: rooms(1).ns });
+  it("Free: its recordings, how many are left, and Live Watch (plans.json version 10)", async () => {
+    const watching = rooms(1);
+    const { env: e } = env({ WATCH: watching.ns });
     const { cookie } = await signedIn(e);
     const app = await createApp(e, cookie);
     await chunk(e, app.token);
     const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
-    expect(list.plan).toMatchObject({ id: "free", live_watch: false, limit: 5, used: 1 });
-    expect(list.upgrade).toMatchObject({ plan: "Solo Dev", trial_days: 7, limit: 5000 });
-    expect(list.live).toBeNull();
+    expect(list.plan).toMatchObject({ id: "free", live_watch: true, limit: FREE.limits.recordings_per_month, used: 1 });
+    expect(list.upgrade).toBeNull();
+    expect(list.live).toEqual([REC(1)]);
     const sock = await call(e, "GET", `/api/account/projects/${app.id}/watch/live`, { cookie, headers: { upgrade: "websocket" } });
-    expect(sock.status).toBe(402);
-    expect(await sock.json()).toMatchObject({ trial_days: 7 });
+    expect(await sock.text()).toBe("connected");
+    expect(watching.asked).toContain(`${app.token} /connect`);
   });
 
   it("a private link reads its app's recordings (Free's rule); the sample link says to show the sample", async () => {
@@ -238,7 +252,7 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     await chunk(e, p.token);
     const list = (await (await call(e, "GET", `/api/projects/${p.secret}/watch`)).json()) as any;
     expect(list.recordings).toHaveLength(1);
-    expect(list.plan).toMatchObject({ id: "free", limit: 5 });
+    expect(list.plan).toMatchObject({ id: "free", limit: FREE.limits.recordings_per_month });
     const one = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/${REC(1)}`)).json()) as any;
     expect(one.chunks).toHaveLength(1);
     expect((await call(e, "GET", `/api/projects/${p.secret}/watch/${REC(2)}`)).status).toBe(404);
@@ -444,6 +458,33 @@ describe("Live Watch: the player rebuilds a page with its own styles and images 
     expect(fd.querySelector("link")!.getAttribute("href")).toBe("https://shop.example/_next/static/chunks/a.css");
     await win.happyDOM.abort();
     win.close();
+  });
+});
+
+describe("Recordings: a link to one recording (?rec=<id>#recordings)", () => {
+  it("opens that recording's player on load; an id that is not in the list, or not an id, opens nothing", async () => {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const rec = "0123456789abcdef";
+    const at = new Date().toISOString();
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: 1, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [{ rec, started: at, last_at: at, device: "desktop", country: "CA", city: "Toronto", entry: "/account", dur_ms: 3000, pages: 1, clicks: 0, flags: 0, chunks: 1, ended: 1 }], live: [], runtime: "0.3.0-beta.11" };
+    const chunks = { chunks: [{ s: 0, ev: [["S", 0, { url: "https://genclass.dev/account", w: 1280, h: 800, route: "/account", dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}]], [0, 0]]] }], next: null };
+    const opened = async (query: string): Promise<boolean> => {
+      const win = new Window({ url: `https://genclass.dev/account/apps/0123456789abcdef${query}#recordings`, settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+      const doc = win.document;
+      doc.body.innerHTML = `<script type="application/json" id="project">{"name":"GenClass","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+      const fetchStub = async (u: string) => new win.Response(JSON.stringify(String(u).includes(`/watch/${rec}`) ? chunks : answer), { status: 200 });
+      new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), undefined);
+      await new Promise((r) => setTimeout(r, 120));
+      const on = doc.querySelector("#rc-stage iframe") !== null;
+      await win.happyDOM.abort();
+      win.close();
+      return on;
+    };
+    expect(await opened(`?rec=${rec}`)).toBe(true);
+    expect(await opened("")).toBe(false);
+    expect(await opened("?rec=fedcba9876543210")).toBe(false);
+    expect(await opened("?rec=../../x")).toBe(false);
   });
 });
 
@@ -768,7 +809,7 @@ describe("Live Watch: the screens always fit, and Esc goes back from anywhere (t
       const height = parseFloat(scr.style.height) + (phone ? 18 : 12) + 2 + (small ? 0 : 26) + 26;
       return { left: parseFloat(el.style.left), top: parseFloat(el.style.top), width: parseFloat(el.style.width), height, screenH: parseFloat(scr.style.height) };
     };
-    return { win, doc, recs, box };
+    return { win, doc, recs, box, socket };
   }
 
   it("1, 6 and 30 visitors: every screen is inside the area, none overlaps, and the screens fill it", async () => {
@@ -832,6 +873,97 @@ describe("Live Watch: the screens always fit, and Esc goes back from anywhere (t
     expect(v.classList.contains("following")).toBe(true);
     (doc.getElementById("lw-all") as any).click();
     expect(v.classList.contains("following")).toBe(false);
+    await win.happyDOM.abort();
+    win.close();
+  });
+});
+
+describe("Live Watch: 30 visitors changing pages stay counted and the rows stay still (30 visitors on genclass.dev, 2026-12-04)", () => {
+  async function dash(n: number) {
+    const { Window } = await import("happy-dom");
+    const mod = await import("../src/watch-ui.js");
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#live", settings: { disableIframePageLoading: true, disableCSSFileLoading: true, disableJavaScriptFileLoading: true } } as never);
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="project">{"name":"Shop","token":"gc_abcdefghijklmnopqrstuv","id":"0123456789abcdef","account":true}</script>` + mod.watchSections();
+    Object.defineProperty(doc.getElementById("lw-world")!, "clientWidth", { get: () => 1600, configurable: true });
+    Object.defineProperty(doc.getElementById("lw-void")!, "clientWidth", { get: () => 1600, configurable: true });
+    Object.defineProperty(doc.getElementById("lw-void")!, "clientHeight", { get: () => 800, configurable: true });
+    const answer = { plan: { id: "team", name: "Solo Dev", live_watch: true, limit: 5000, used: n, resets: "2026-12-01T00:00:00.000Z" }, upgrade: null, recordings: [], live: [], runtime: "0.3.0-beta.11" };
+    const fetchStub = async () => new win.Response(JSON.stringify(answer), { status: 200 });
+    let socket: any = null;
+    class FakeSocket {
+      onopen: any;
+      onmessage: any;
+      onclose: any;
+      onerror: any;
+      readyState = 1;
+      constructor() {
+        socket = this;
+        setTimeout(() => this.onopen && this.onopen(), 0);
+      }
+      send() {}
+      close() {}
+    }
+    new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16), FakeSocket);
+    for (let i = 0; i < 50 && !socket; i++) await new Promise((r) => setTimeout(r, 10));
+    const copy = (at: number, id: string) => ["S", at, { url: "https://shop.example/" + id, w: 1440, h: 900, route: "/" + id, dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}], [2, 1, 1, "body", {}], [3, 2, 1, "p", { id }]], [0, 0]];
+    const send = (rec: string, s: number, ev: any[]) => socket.onmessage({ data: JSON.stringify({ t: "chunk", r: rec, s, dev: "desktop", country: "CA", city: "Waterloo", u: "/", ev }) });
+    const recs = Array.from({ length: n }, (_, i) => (i + 1).toString(16).padStart(16, "0"));
+    for (const rec of recs) send(rec, 0, [copy(0, "home")]);
+    await new Promise((r) => setTimeout(r, 60));
+    return { win, doc, recs, send, copy };
+  }
+
+  it("a page's leave that comes in the chunk before the next page's copy never marks a visitor still browsing as gone", async () => {
+    const { win, doc, recs, send, copy } = await dash(30);
+    expect(doc.getElementById("lw-count")!.textContent).toBe("30");
+    // each visitor opens the next page: the leave at the end of chunk 1 (900 ms after its first event), the next
+    // page's copy in chunk 2 at once after it, as the browser sends them
+    for (const rec of recs) {
+      send(rec, 1, [["P", 1000, 10, 10], ["X", 1900]]);
+      send(rec, 2, [copy(2050, "product")]);
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+    // all 30 still on the site, the count says so, and every screen shows the new page
+    expect(doc.getElementById("lw-count")!.textContent).toBe("30");
+    expect(doc.getElementById("lw-split")!.textContent).toContain("30 desktop");
+    expect(doc.querySelectorAll(".lw-tile:not(.gone)").length).toBe(30);
+    await win.happyDOM.abort();
+    win.close();
+  });
+
+  it("a later chunk never plays before what an earlier one still has waiting: a screen's events land in order", async () => {
+    const { win, doc, recs, send } = await dash(1);
+    const tile = doc.querySelector(".lw-tile") as any;
+    // a page change 600 ms into chunk 1, then chunk 2 with the next one at once: chunk 1's plays first
+    send(recs[0]!, 1, [["P", 1000, 5, 5], ["U", 1600, "/products/:id"]]);
+    send(recs[0]!, 2, [["U", 1700, "/cart"]]);
+    expect(tile.querySelector(".lw-url").textContent).toBe("/cart");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tile.querySelector(".lw-url").textContent).toBe("/cart");
+    await win.happyDOM.abort();
+    win.close();
+  });
+
+  it("a screen pressed stays where it is while others arrive; the click follows the screen that was pressed", async () => {
+    const { win, doc, send, copy } = await dash(5);
+    const first = doc.querySelector(".lw-tile") as any;
+    const at = { left: first.style.left, top: first.style.top, width: first.style.width };
+    first.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    // ten more visitors arrive while the button is down: the rows hold still
+    for (let i = 0; i < 10; i++) send((100 + i).toString(16).padStart(16, "0"), 0, [copy(0, "home")]);
+    await new Promise((r) => setTimeout(r, 80));
+    expect({ left: first.style.left, top: first.style.top, width: first.style.width }).toEqual(at);
+    // the button comes up over the gap between screens: the click still follows the one pressed
+    win.dispatchEvent(new win.PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    doc.getElementById("lw-world")!.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    expect(doc.getElementById("lw-void")!.classList.contains("following")).toBe(true);
+    expect(first.classList.contains("focus")).toBe(true);
+    // back to everyone: all 15 laid out, the first one moved to its place among them
+    doc.body.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(doc.querySelectorAll(".lw-tile").length).toBe(15);
+    expect(first.style.width).not.toBe(at.width);
     await win.happyDOM.abort();
     win.close();
   });
@@ -995,5 +1127,97 @@ describe("Recordings: a row says what its problems were (the owner, 2026-12-02: 
     expect([...doc.querySelectorAll("#rc-mks .mk.f")].map((m) => m.getAttribute("title"))).toEqual(["JS error: TypeError: x is not a function (app.js:120)", "GenClass finding: Stale response: GET /api/search was answered.", "JS error"]);
     await win.happyDOM.abort();
     win.close();
+  });
+});
+
+describe("Live Watch: whose visit, on genclass.dev's own dashboard (migration 0030, src/self.ts)", () => {
+  /** GenClass's own app (SELF_TOKEN) in its owner's account, and two customers signed in beside it. */
+  async function own() {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    e.SELF_TOKEN = app.token;
+    const bo = await signedIn(e, "bo@example.com"), cy = await signedIn(e, "cy@example.com");
+    const say = (who: { cookie: string } | null, rec: unknown, origin?: string) => call(e, "POST", "/api/account/self-watch", { body: { rec }, cookie: who?.cookie, origin });
+    const pairs = () => sql.rows("SELECT rec, account_id FROM watch_accounts ORDER BY rec");
+    const keys = () => [...b.objects.keys()].filter((k) => k.startsWith("watch/")).sort();
+    return { e, sql, app, owner: cookie, bo, cy, say, pairs, keys };
+  }
+
+  it("the page's POST keeps which account a recording is: signed in, our origin, a recording's id; the first to say so", async () => {
+    const { e, sql, app, bo, cy, say, pairs } = await own();
+    expect((await say(null, REC(1))).status).toBe(401);
+    expect((await say(bo, REC(1), "https://evil.example")).status).toBe(403);
+    expect((await call(e, "GET", "/api/account/self-watch", { cookie: bo.cookie })).status).toBe(405);
+    for (const bad of ["", "nope", REC(1).toUpperCase(), `${REC(1)}0`, 7, null]) expect((await say(bo, bad)).status, String(bad)).toBe(400);
+    expect(pairs()).toEqual([]);
+    const ok = await say(bo, REC(1));
+    expect(ok.status).toBe(204);
+    expect(await ok.text()).toBe("");
+    expect(sql.rows("SELECT * FROM watch_accounts")).toEqual([{ token: app.token, rec: REC(1), account_id: bo.account.id, at: now().toISOString() }]);
+    // said again, by them or by someone else: the same answer, and the first row stays as it is
+    const first = now().toISOString();
+    setNow(new Date(now().getTime() + 60_000));
+    expect((await say(bo, REC(1))).status).toBe(204);
+    expect((await say(cy, REC(1))).status).toBe(204);
+    expect(sql.rows("SELECT * FROM watch_accounts")).toEqual([{ token: app.token, rec: REC(1), account_id: bo.account.id, at: first }]);
+    expect((await say(cy, REC(2))).status).toBe(204);
+    expect(pairs()).toEqual([{ rec: REC(1), account_id: bo.account.id }, { rec: REC(2), account_id: cy.account.id }]);
+  });
+
+  it("a collector without SELF_TOKEN (one you host yourself) has no such route and keeps nothing", async () => {
+    const { env: e, sql } = env();
+    const s = await signedIn(e);
+    expect((await call(e, "POST", "/api/account/self-watch", { body: { rec: REC(1) }, cookie: s.cookie })).status).toBe(404);
+    e.SELF_TOKEN = "not-an-app-key";
+    expect((await call(e, "POST", "/api/account/self-watch", { body: { rec: REC(1) }, cookie: s.cookie })).status).toBe(404);
+    expect(sql.rows("SELECT * FROM watch_accounts")).toEqual([]);
+  });
+
+  it(`an account pairs at most ${PAIRS_A_DAY} recordings a day; the answer stays 204`, async () => {
+    const { sql, app, bo, cy, say } = await own();
+    const count = (id: string) => sql.rows("SELECT COUNT(*) AS n FROM watch_accounts WHERE account_id = ?", id)[0]!.n;
+    for (let i = 0; i < PAIRS_A_DAY; i++) sql.db.prepare("INSERT INTO watch_accounts (token, rec, account_id, at) VALUES (?, ?, ?, ?)").run(app.token, `f${String(i).padStart(15, "0")}`, bo.account.id, now().toISOString());
+    expect((await say(bo, REC(1))).status).toBe(204);
+    expect(count(bo.account.id)).toBe(PAIRS_A_DAY);
+    // someone else is not held back by it, and a day later neither are they
+    expect((await say(cy, REC(1))).status).toBe(204);
+    expect(count(cy.account.id)).toBe(1);
+    setNow(new Date(now().getTime() + 86_400_000 + 1000));
+    expect((await say(bo, REC(2))).status).toBe(204);
+    expect(count(bo.account.id)).toBe(PAIRS_A_DAY + 1);
+  });
+
+  it("a pairing goes with its recording: deleted in the dashboard, past its days, never arrived", async () => {
+    const { e, app, owner, bo, say, pairs } = await own();
+    await chunk(e, app.token, { rec: REC(1) });
+    await chunk(e, app.token, { rec: REC(2) });
+    for (const r of [1, 2, 3]) expect((await say(bo, REC(r))).status).toBe(204); // the third recording never arrives
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(2)}`, { cookie: owner })).status).toBe(204);
+    expect(pairs().map((p) => p.rec)).toEqual([REC(1), REC(3)]);
+    await e.DB!.prepare("UPDATE watch_recordings SET last_at = ? WHERE rec = ?").bind(new Date(now().getTime() - (RECORDING_DAYS + 1) * 86_400_000).toISOString(), REC(1)).run();
+    expect(await watchRetention(e.DB!, e.BUCKET, now())).toBe(1);
+    expect(pairs().map((p) => p.rec)).toEqual([REC(3)]);
+    setNow(new Date(now().getTime() + (RECORDING_DAYS + 3) * 86_400_000));
+    await watchRetention(e.DB!, e.BUCKET, now());
+    expect(pairs()).toEqual([]);
+  });
+
+  it("a deleted account takes its own visits with it: their recordings, chunks and pairings; nobody else's", async () => {
+    const { e, sql, app, owner, bo, cy, say, pairs, keys } = await own();
+    for (const r of [1, 2, 3, 4]) await chunk(e, app.token, { rec: REC(r) });
+    await say(bo, REC(1));
+    await say(bo, REC(2));
+    await say(cy, REC(3)); // REC(4): a visit of someone signed out, or before this change
+    expect(keys()).toHaveLength(4);
+    const gone = await call(e, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie: bo.cookie });
+    expect(gone.status).toBeLessThan(300);
+    expect(sql.rows("SELECT rec FROM watch_recordings ORDER BY rec")).toEqual([{ rec: REC(3) }, { rec: REC(4) }]);
+    expect(keys()).toEqual([chunkKey(app.token, REC(3), 0), chunkKey(app.token, REC(4), 0)]);
+    expect(pairs()).toEqual([{ rec: REC(3), account_id: cy.account.id }]);
+    // GenClass's own app deleted: its recordings and every pairing under it
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}`, { body: { confirm: "delete" }, cookie: owner })).status).toBe(204);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
+    expect(pairs()).toEqual([]);
+    expect(keys()).toEqual([]);
   });
 });

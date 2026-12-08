@@ -7,7 +7,7 @@ contact_links:
     url: https://github.com/genclass-dev/GenClass/discussions/categories/q-a
     about: Questions about installing, configuring or reading GenClass Runtime's reports.
   - name: GenClass Discord
-    url: https://discord.gg/kN9kRnFtZm
+    url: https://discord.gg/KyKbg6HR76
     about: Talk with the maintainers and other users.
   - name: Report a security vulnerability
     url: https://github.com/genclass-dev/GenClass/blob/main/SECURITY.md

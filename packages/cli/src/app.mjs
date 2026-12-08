@@ -18,14 +18,20 @@ import { fetchApp, signInIsOld } from "./api.mjs";
 import { planName, readState } from "./state.mjs";
 import { ago, bad, clean, header, hint, linkLine, note, proBox, PROMPT, typed, visible, warn, width, wrap } from "./tui.mjs";
 
-/** The views a Free app does not have (the server sends their data to Pro only), and what the Pro box says about each. */
+/**
+ * The views an app's plan may leave out (the server sends their data only to a plan that has them; every plan has
+ * them since plans.json version 10, so only an app past its plan's apps can be without them), and what the box says
+ * about each, with the plan the server names.
+ */
 const PRO_VIEWS = {
-  problems: "Every problem, the pages it happens on and what GenClass did come with Solo Dev.",
-  events: "The latest events, one per line, come with Solo Dev.",
-  report: "The period as Markdown comes with Solo Dev.",
-  fix: "Handing problems to your coding agent, with a fix prompt for each, comes with Solo Dev.",
+  problems: (plan) => `Every problem, the pages it happens on and what GenClass did come with ${plan}.`,
+  events: (plan) => `The latest events, one per line, come with ${plan}.`,
+  report: (plan) => `The period as Markdown comes with ${plan}.`,
+  fix: (plan) => `Handing problems to your coding agent, with a fix prompt for each, comes with ${plan}.`,
 };
-/** The views that are the fix prompts themselves: a plan without them (entitlement prompts, not Free's) gets the Pro box. */
+/** The plan a lock names, as the boxes say it (the server's name, or "a bigger plan" when it named none). */
+const lockPlan = (lock) => clean(lock?.plan ?? "a bigger plan", 20);
+/** The views that are the fix prompts themselves: a plan without them (entitlement prompts) gets the box. */
 const PROMPT_VIEWS = new Set(["fix"]);
 
 /** "Dec 1" for an ISO time (UTC). */
@@ -134,14 +140,14 @@ export function render(app, state, o = {}) {
     out();
     out(`  ${c.green(sym.ok)} No problems found in this period.`);
   }
-  // Free: the totals above, and the way to the rest
-  if (app.problemsPlan) proBox("The problems, the pages they happen on and a fix prompt for each come with Solo Dev. Free shows the totals.", app.problemsPlan);
+  // a plan without the problem lists: the totals above, and the way to the rest
+  if (app.problemsPlan) proBox(`The problems, the pages they happen on and a fix prompt for each come with ${lockPlan(app.problemsPlan)}. This app's plan shows the totals.`, app.problemsPlan);
   else table("Problems", rows(app.problems), all ? 200 : 5, KINDS, all);
-  // Free past its problems a month: the lists stop at the day that took it past, the totals above do not
+  // a plan past its problems a month: the lists stop at the day that took it past, the totals above do not
   if (app.problemsLimit?.held) {
     const L = app.problemsLimit;
     const since = new Date(`${L.from}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-    proBox(`Free lists up to ${n(L.limit)} problems a month. The ${n(L.held)} found since ${since} are in the totals above, not the lists: their pages and fix prompts come with ${L.plan ?? "Solo Dev"}.`, L);
+    proBox(`This app's plan lists up to ${n(L.limit)} problems a month. The ${n(L.held)} found since ${since} are in the totals above, not the lists: their pages and fix prompts come with ${lockPlan(L)}.`, L);
   }
   if (all) table("Possible problems (lower confidence)", rows(app.possible), 200, KINDS, all);
   table("Visual checks", rows(app.checks), all ? 200 : 3, null, all);
@@ -288,9 +294,9 @@ export async function appView(o = {}, deps = {}, view) {
   if ("code" in picked) return picked.code;
   let { state } = picked;
   const { creds, target } = picked;
-  // an app of the account with no plan chosen opens its plan page first, as its page on genclass.dev does. An app
-  // the account's plan covers goes on whether or not Continue was clicked; one past what a paying account's plan
-  // covers has said so (Enterprise, by email), and its numbers are not the plan's
+  // an app past the apps its plan covers opens its plan page first, as its page on genclass.dev does. An app the
+  // account's plan covers (Free's within Free's apps too) goes on; one past what a paying account's plan covers has
+  // said so (a bigger plan), and its numbers are not the plan's
   if (!o.json && interactive()) {
     const p = await planNow({ cwd: o.cwd, yes: o.yes, noBrowser: o.noBrowser }, deps, target.id);
     if (p === "locked") {
@@ -341,16 +347,16 @@ export async function appView(o = {}, deps = {}, view) {
   const needs = app.problemsPlan && PRO_VIEWS[view.name] ? app.problemsPlan : app.promptsPlan && PROMPT_VIEWS.has(view.name) ? app.promptsPlan : null;
   if (o.json) {
     if (needs) {
-      out(JSON.stringify({ ok: false, locked: true, error: `${PRO_VIEWS[view.name]}`, plan: needs.plan, trial_days: needs.trialDays, upgrade_url: needs.upgradeUrl, run: "npx genclass upgrade" }, null, 2));
+      out(JSON.stringify({ ok: false, locked: true, error: PRO_VIEWS[view.name](lockPlan(needs)), plan: needs.plan, trial_days: needs.trialDays, upgrade_url: needs.upgradeUrl, run: "npx genclass upgrade" }, null, 2));
       return 0;
     }
     out(JSON.stringify((view.json ?? ((a, st, t) => ({ ok: true, app: t.name, ...a })))(app, state, target), null, 2));
     return 0;
   }
-  // Free sees the totals only (the server left the rest out): these views are Pro's, and say so with the way to it
+  // a plan without what this view shows (the server left it out): said, with the plan the server names and the way to it
   if (needs) {
     header({ app: target.name, framework: state.app.token === target.token ? state.app.framework : null, account: state.account?.label, plan: planName(state, target.token), host: state.host });
-    proBox(PRO_VIEWS[view.name], needs);
+    proBox(PRO_VIEWS[view.name](lockPlan(needs)), needs);
     out();
     return 0;
   }

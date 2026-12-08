@@ -34,11 +34,11 @@ outcome, and the fixture logs nothing to the page's console. No runtime dependen
 ## Install
 
 ```bash
-npm install -D @genclass/playwright @genclass/runtime@beta
+npm install -D @genclass/playwright @genclass/runtime
 ```
 
-Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later, which is on the `beta` dist-tag (`latest` is
-0.2.x, which has no agent entry, so the fixture stops with an error naming it). The package is ESM only. A test
+Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later (0.3.0 is npm's `latest`; 0.2.x has no agent entry,
+so the fixture stops with an error naming it). The package is ESM only. A test
 project that is CommonJS (no `"type": "module"`) needs Node 20.19+ or 22.12+, where `require` loads ES modules, and,
 to type-check its specs, `module` and `moduleResolution` set to `nodenext` (or `bundler`).
 
@@ -192,7 +192,7 @@ For a suite that already exists: no import changes in a spec, nothing is added t
 runs your own Playwright with GenClass on the pages your tests open:
 
 ```bash
-npm install -D @genclass/playwright @genclass/runtime@beta
+npm install -D @genclass/playwright @genclass/runtime
 npx genclass-playwright-run            # every argument goes to "playwright test": --project, --grep, a file, ...
 ```
 
@@ -283,7 +283,7 @@ replaced by its default and reported in the summary; it never fails a run.
 [`docs/github-app/workflows/genclass.yml`](https://github.com/genclass-dev/GenClass/blob/main/docs/github-app/workflows/genclass.yml)
 is a whole workflow to copy to `.github/workflows/genclass.yml`: on pull requests, with `contents: read` only, it
 installs your dependencies with the package manager your lockfile names, installs `@genclass/playwright` and
-`@genclass/runtime@beta` outside your project (so your `package.json` and lockfile are untouched), installs the
+`@genclass/runtime` outside your project (so your `package.json` and lockfile are untouched), installs the
 browsers your Playwright wants, runs the command and uploads `test-results/genclass` as the artifact
 `genclass-races`, which [genclass-dev[bot]](https://github.com/genclass-dev/GenClass/blob/main/docs/github-app/README.md)
 reads. It assumes that `npx playwright test` works on a fresh checkout, which usually means your config has a

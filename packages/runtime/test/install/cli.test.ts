@@ -267,7 +267,7 @@ describe("init / remove on fixture projects", () => {
   it("a mostly static project gets one note naming the visual checks and the scan command (issue 94)", () => {
     const none = cli(project({ "index.html": PAGE, "app.js": "document.title = 'x';\n" }), "init", "--dry-run");
     expect(none.out).toContain("No fetch, XHR, WebSocket or EventSource call was found in your sources");
-    expect(none.out).toContain("npx @genclass/runtime@beta scan <url>");
+    expect(none.out).toContain("npx @genclass/runtime scan <url>");
     const one = cli(project({ "index.html": PAGE.replace("</head>", `  <script src="app.js"></script>\n</head>`), "app.js": "fetch('/weather');\n" }), "init", "--dry-run");
     expect(one.out).toContain("Your page has one script");
     const busy = cli(project({ "index.html": PAGE.replace("</head>", `  <script src="a.js"></script>\n  <script src="b.js"></script>\n</head>`), "a.js": "fetch('/a');\n", "b.js": "new WebSocket('wss://x');\n" }), "init", "--dry-run");
@@ -1196,11 +1196,11 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     expect(files[".gitignore"]).toBe("node_modules\n.genclass.local\n");
     expect(r.out).toContain(LINK);
     expect(r.out).toContain("keep this link private; it is the only way to open your dashboard".replace(/^k/, "K"));
-    // the notice says what Free shows, that the rest comes with Pro and its 3 free days, and how to get the link again
-    expect(r.out).toContain("Free shows this app's totals");
-    expect(r.out.replace(/\s+/g, " ")).toContain("come with Pro (7 days free)");
+    // the notice says what the dashboard shows, where each plan's is (no plan named: plans.json version 10), and how
+    // to get the link again
+    expect(r.out.replace(/\s+/g, " ")).toContain("What each plan shows: https://genclass.dev/pricing");
     expect(r.out).toContain(`${CMD} dashboard`);
-    expect(r.out).not.toMatch(/needs\s+Pro|trial for analytics/i);
+    expect(r.out).not.toMatch(/needs\s+Pro\b|trial for analytics|with Pro\b|Free shows/i);
     // again: the token is already there, no network, nothing to do
     const r2 = cliEnv({ GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log }, dir, "init", "--yes", "--no-install");
     expect(r2.code, r2.out).toBe(0);

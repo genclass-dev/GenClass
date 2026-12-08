@@ -4,8 +4,7 @@ _Last updated: 2026-12-02._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
-GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below; the app is not
-available yet).
+GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below).
 
 ## Who we are
 
@@ -103,8 +102,8 @@ came from, devices, countries, new or returning, entry and exit pages and funnel
 (time, route or function name, diagnosis, action). Dashboards do not show the situation text. Data from browsers that opted out or
 send Global Privacy Control never reaches a dashboard.
 
-When a developer creates a token with `npx @genclass/runtime@beta init` (runtime 0.3.0-beta.0 and later;
-`npx @genclass/runtime init` once 0.3.0 is `latest`), after approving its changes, the tool sends us the name in
+When a developer creates a token with `npx @genclass/runtime init` (runtime 0.3.0-beta.0 and
+later), after approving its changes, the tool sends us the name in
 their project's `package.json`. When they create one at https://genclass.dev/start, we receive the app name they
 type, if any. We keep one record per token: the token, that name, when it was created,
 when data first and last arrived, a one-way hash of the dashboard link's secret, and the account it belongs to, if
@@ -145,8 +144,8 @@ app's users, as with any error reporting.
 ## Accounts on genclass.dev
 
 An account is optional: GenClass, its diagnostics and the private dashboard links work without one. A developer who
-creates one (at genclass.dev/signup, or with `npx @genclass/runtime@beta login`, runtime 0.3.0-beta.0 and later;
-`npx @genclass/runtime login` once 0.3.0 is `latest`) can keep their apps in one place. An account stores:
+creates one (at genclass.dev/signup, or with `npx @genclass/runtime login`, runtime 0.3.0-beta.0 and
+later) can keep their apps in one place. An account stores:
 
 - **An email address:** as Google returned it when you sign in with Google, or as you typed it (trimmed and
   lowercased) when you sign up with an email and a password or add a password to your account, together with whether
@@ -161,8 +160,10 @@ creates one (at genclass.dev/signup, or with `npx @genclass/runtime@beta login`,
   passwords. Forgotten when you change your password, when you delete your account, or after 400 days unused.
 - **Your passkeys' public keys** and, for each, when it was added and last used and how the browser said it connects
   (for example "this device"). The private key never leaves your device.
-- **Your Google account id** (the OpenID `sub`) if you sign in with Google, and **your GitHub user id and login** if
-  you sign in with GitHub. Google and GitHub sign-in tokens are used once and not kept.
+- **Your Google account id** (the OpenID `sub`) and **the address of your Google profile picture** if you sign in
+  with Google (updated at each Google sign-in; genclass.dev shows that picture in its header while you are signed in,
+  fetching it itself so your browser does not contact Google), and **your GitHub user id and login** if you sign in
+  with GitHub. Google and GitHub sign-in tokens are used once and not kept.
 - **Your sign-in sessions:** for the browser and for each terminal you signed in with the CLI, a one-way hash of the
   session secret, when it was created, last used and expires, when it last used a passkey, and the name the CLI gave
   itself (such as "genclass-runtime 0.3.0").
@@ -189,6 +190,12 @@ app, which only people at GenClass can open. So on these pages you send what the
 visitor sends: the diagnostics, and a Live Watch recording of the page (its layout and text, the pointer, clicks and
 scrolling). The text is what your dashboard shows you: your apps' names, their page paths, counts and lists of
 problems.
+
+On the pages you use signed in, the page also tells us which recording is yours: the recording's id, sent to
+genclass.dev with your sign-in and kept with your account's id. People at GenClass use it to see how much each
+account uses the dashboard and to open that account's recordings. It is deleted with the recording, and when you
+delete your account the recordings of your own visits are deleted with it. A recording of the sample dashboard or of
+a public page belongs to no account.
 
 In a recording, e-mail addresses and long numbers are dots, what you type is dots, and a conversation with Cluks is
 dots. Your app keys are dots or an empty box. An agent link, an export key, the setup prompts and commands, and the
@@ -220,13 +227,13 @@ and when either account or the project is deleted.
 
 ## Paid plans, payments and Stripe
 
-Free costs nothing, Pro (named Team until 12 November 2026) and Business are sold on genclass.dev for an account (Pro at a
-flat monthly price since 24 November 2026; Business per seat, monthly or yearly, since 29 November 2026; per developer
-from 13 November, per project on 12 November 2026 only), and
-Enterprise is agreed in writing. A plan decides what your dashboard shows, never what is collected: an app that turned visitor analytics on has
-them counted on Free too, and they show once its plan includes them. A paid plan (Pro; the Individual plan was one
-until 22 October 2026) is paid through Stripe, which processes payments
-for us. We keep the number of developers a subscription pays for (for one bought per project on 12 November 2026,
+Free costs nothing. Solo Dev (named Team until 12 November 2026, then Pro until 29 November 2026) and Startup (named
+Business until 29 November 2026) are sold on genclass.dev for an account (Solo Dev at a flat monthly price since 24
+November 2026; Startup per seat, monthly or yearly, since 29 November 2026; per developer from 13 November, per
+project on 12 November 2026 only), and Enterprise is agreed in writing. A plan decides what your dashboard shows,
+never what is collected: an app past the apps its plan covers is still counted, and shows once a plan covers it. A
+paid plan (Solo Dev or Startup; the Individual plan was one until 22 October 2026) is paid through Stripe, which
+processes payments for us. We keep the number of developers a subscription pays for (for one bought per project on 12 November 2026,
 which app it pays for), next to its status. When you choose Free for an app, we keep when, the reason you picked and anything you wrote (at most 500 characters), and we read them to improve our plans. When you upgrade, we send Stripe
 your account's email (if it has one) and your GenClass account id, and you type your card or other payment details
 into Stripe's own checkout page: they go to Stripe and never reach GenClass. Stripe handles them under its own privacy
@@ -234,9 +241,10 @@ policy (stripe.com/privacy) and keeps your invoices and receipts, which you can 
 billing page.
 
 GenClass stores only your Stripe customer id, your subscription id, the subscription's status and renewal or end date,
-and your plan. Never card numbers, bank details or billing addresses. For a purchase of the Individual plan we also keep a
-record of the purchase (account id, email, subscription id, time) so that a person from GenClass can write to the buyer
-to start the work.
+and your plan. Never card numbers, bank details or billing addresses. For a purchase of a plan with a custom
+model trained by GenClass (Startup since 4 December 2026; the Individual plan until 22 October 2026) we also keep a record of the
+purchase (account id, email, subscription id, time) so that a person from GenClass can write to the buyer to start the
+work.
 
 **Forwarding** is off unless an account turns it on for one of its apps. Then, for each new likely detection
 from that app (never a possible one), GenClass sends a short record to the services that account chose (Sentry,
@@ -248,9 +256,10 @@ are stored encrypted.
 **Export** lets an account download, or read with an export key, the events GenClass received for its own apps, as
 stored. Export keys are stored as one-way hashes.
 
-For apps on a plan with a year of history (Enterprise, and the Individual plan while it was paid for), the dashboard
-data and the stored events are kept for 1 year instead of 90 days: for Individual, also for 30 days after the paid
-period ends; for Enterprise, until the agreement ends. Then they are deleted as for every other app. Deleting your
+For apps on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise; the Individual plan while it
+was paid for), the dashboard data and the stored events are kept longer than 90 days, at most 1 year: for a paid plan,
+also for 30 days after the paid period ends; for one agreed in writing, until the agreement ends. Then they are
+deleted as for every other app. Deleting your
 account cancels a paid plan at once and deletes the forwarding settings, export keys and stored copies made for your apps; Stripe keeps its
 own records of past payments as the law requires.
 
@@ -330,7 +339,7 @@ delete one. A developer's coding agent reads the same through `@genclass/mcp` wh
 dashboard link (`genclass_sessions`, `genclass_heatmap`): that text then goes to the agent they chose, on their
 machine, under their own agreement with its maker. Nothing new is collected for any of it.
 
-**`genclass ask`** (the Pro plan) answers a question about an app in words. The question, and at most three earlier questions and
+**`genclass ask`** (every plan) answers a question about an app in words. The question, and at most three earlier questions and
 answers of the same sitting, leave the developer's machine. On genclass.dev we add the numbers that account's
 dashboard already shows for the app and period (page paths, kinds of problem, counts, what the runtime did, what the
 coding agent reported and, where the plan has visitor analytics, visits, sources, devices, countries and the names
@@ -411,7 +420,7 @@ A report holds what your apps' dashboards already show you under each app's plan
 page, the measured checks, visitor numbers when the plan has them), the GitHub App's reviews of your linked
 repositories, new sign-ins, terminals and passkeys on your account, and your last `genclass suggest` answer. Nothing
 new is collected for it, and visitors' IP addresses never are: the section on unusual activity reads patterns in the
-counts, not addresses. For an app on a paid plan, the numbers its dashboard shows and the report's own list of
+counts, not addresses. For your apps, the numbers their dashboards show and the report's own list of
 problems (titles, counts and page names, never your email, your account id, an app's key or anything a visitor typed)
 are sent to OpenAI's API, with the same key as `genclass ask`, so a model can write the short summary at the top; it
 is not stored or logged. The report is sent only to your account's email, through Cloudflare Email Sending, from

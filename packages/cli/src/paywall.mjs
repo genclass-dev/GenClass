@@ -1,23 +1,24 @@
-// The genclass command is Pro's (the owner's call, 2026-11-13: "let's make the entire CLI paid"), but its setup is
-// not (the owner's call, 2026-11-24: people set their app up first and start the trial after, once they have built
-// something). Every command but the setup's (cli.mjs SETUP_COMMANDS: a sign-in, no Pro), the sign-in's, the plan's,
-// help and remove asks genclass.dev first whether the account has Pro (paid, in its trial, GenClass's grant, or a
-// place in a paying team) and, without it, shows the one way on: Pro, its free trial first (the card is asked for up
-// front, on Stripe), started in the browser. There is no Free in the terminal: the website keeps Free.
+// Whether the genclass command runs for this account, asked of genclass.dev (`cli` in GET /api/cli/overview). Since
+// genclass.dev's plans.json version 10 (2026-12-04, the owner: "keep pro limits on everything for the Free as well,
+// and get loads of users") every plan has the whole command, Free too (entitlement `cli`): signed in, every command
+// runs, and plans differ in apps, history, model runs and team (genclass.dev/pricing). A server that still sells the
+// command (cli.paid false: an older or self-hosted one, or a plan file without `cli`) keeps the paywall it had (the
+// owner's calls, 2026-11-13 and 2026-11-24): every command but the setup's (cli.mjs SETUP_COMMANDS: a sign-in only),
+// the sign-in's, the plan's, help and remove shows the one way on, that plan with its free trial first, started in
+// the browser.
 //
 // Invariants:
-// - Nothing is sold before the setup: signing in shows no card, and the setup's commands need only the sign-in. The
-//   card comes at the end of the setup (state.mjs, Pro's step) or when a command that is Pro's is asked for.
-// - Signed out, a command that is Pro's signs in first and shows the plan right after it.
-// - The answer is genclass.dev's (`cli` in GET /api/cli/overview, api.mjs cliOf). A server that does not say (an
-//   older or self-hosted one) locks nothing, and neither does one that cannot be reached: its own routes refuse
-//   what is Pro's (402) when it is back.
+// - Nothing is sold before the setup: signing in shows no card, and the setup's commands need only the sign-in.
+// - Signed out, a command signs in first (free); the server decides the rest after it.
+// - The answer is genclass.dev's (api.mjs cliOf). A server that does not say locks nothing, and neither does one that
+//   cannot be reached: its own routes refuse what its plan leaves out when it is back.
+// - `cli.paid` says only that the command runs. Whether the account pays is its plan's (state.mjs accountPaid).
 // - The command never says to go back to the terminal: it opens the checkout, waits for the payment itself and goes
 //   on with the command that was asked for.
-// - Without a terminal (--yes, --json, a coding agent) nothing is opened and nothing waits: one line with the
-//   checkout address, and exit code 1.
-// - Asked once per process: once Pro is seen, the home's commands (home.mjs) go on without asking again. The home's
-//   commands pass this gate like any other (the home can be opened before the sign-in, by q).
+// - Without a terminal (--yes, --json, a coding agent) nothing is opened and nothing waits: one line with what to
+//   do, and exit code 1.
+// - Asked once per process: once the command is seen to run, the home's commands (home.mjs) go on without asking
+//   again. The home's commands pass this gate like any other (the home can be opened before the sign-in, by q).
 
 import { readCredentials } from "../../runtime/bin/lib/account.mjs";
 import { accountLabel } from "../../runtime/bin/lib/init.mjs";
@@ -26,6 +27,9 @@ import { fetchOverview } from "./api.mjs";
 import { clean, good, homeOpen, note, planCard, PROMPT, typed, warn } from "./tui.mjs";
 
 let seen = false;
+// how many items of a suggest answer the account's plan shows (the overview's suggestions.shown: null is all),
+// remembered from the last overview read here; undefined when no server said (suggest/index.mjs)
+let shown;
 // the card was shown in this process (the home): a later command that needs Pro gets one line, not the card again
 let cardShown = false;
 // the last command was stopped by the gate: the home's after-command line (manage.mjs freeLine) is not said again
@@ -34,6 +38,7 @@ let refused = false;
 /** For tests: forget that Pro was seen in this process. */
 export const forgetPro = () => {
   seen = false;
+  shown = undefined;
   cardShown = false;
   refused = false;
 };
@@ -44,8 +49,19 @@ export const resetRefused = () => {
   refused = false;
 };
 
-/** Whether this process has seen the account's Pro (the gate passed, or Pro was started here). */
+/** Whether this process has seen the command run for the account (the gate passed, or the plan was started here). */
 export const proSeen = () => seen;
+
+/**
+ * How many items of a suggest answer the account's plan shows in full, as the last overview read in this process
+ * said (null: all of them), or undefined when no server said.
+ */
+export const serverShown = () => shown;
+
+/** Remembers what an overview said about the account (api.mjs fetchOverview), for serverShown. */
+function heard(me) {
+  if (me?.ok && me.suggestions && (me.suggestions.shown === null || Number.isInteger(me.suggestions.shown))) shown = me.suggestions.shown;
+}
 
 /**
  * Tells the runtime CLI's modules (init, connect) where a new app of this account goes, for the lines that say so:
@@ -67,10 +83,10 @@ export function noteAccount(who) {
 export function needsProJson(cli, signedIn = true, from = null) {
   return {
     ok: false,
-    error: "the genclass command comes with Solo Dev",
+    error: `the genclass command comes with ${cli?.plan ?? "a paid plan"}`,
     needs_pro: true,
     signed_in: signedIn,
-    plan: cli?.plan ?? "Solo Dev",
+    plan: cli?.plan ?? null,
     price: cli?.price ?? null,
     trial_days: cli?.trialDays ?? null,
     checkout_url: cli?.checkoutUrl ?? null,
@@ -173,6 +189,9 @@ export async function startPro(cli, offer, o = {}, deps = {}) {
   const { checkout } = await import("./actions.mjs");
   if (await checkout({ ...card, pro: true }, o, deps)) {
     seen = true;
+    // the plan just started shows every suggestion item (every paid plan, in plans.json version 9 and 10): never the
+    // count the overview said before it
+    shown = null;
     return true;
   }
   return false;
@@ -206,6 +225,7 @@ export async function requireSignIn(o = {}, deps = {}) {
   }
   const me = await fetchOverview(creds, deps);
   if (me.ok) noteAccount({ plan: me.plan, cli: me.cli, teamPlan: me.account?.teamPlan });
+  heard(me);
   if (me.ok && me.cli?.paid) seen = true;
   return 0;
 }
@@ -221,16 +241,18 @@ export async function requirePro(o = {}, deps = {}) {
   if (seen) return 0;
   let creds = readCredentials();
   if (!creds) {
+    // signed out: the account comes first, and it is free (plans.json version 10: every command works on Free); the
+    // server says the rest once signed in
     if (o.yes || o.json || !interactive()) {
-      if (o.json) out(JSON.stringify(needsProJson(null, false)));
+      if (o.json) out(JSON.stringify({ ok: false, error: "not signed in", signed_in: false, run: "npx genclass login" }));
       else {
         out();
-        warn("Sign in first: npx genclass login. The genclass command comes with Solo Dev; its free trial starts right after the sign-in.");
+        warn("Sign in to genclass.dev first (free): npx genclass login");
       }
       return 1;
     }
     out();
-    note("Sign in to genclass.dev first. Solo Dev, with its free trial, comes right after.");
+    note("Sign in to genclass.dev first (free).");
     const signIn = deps.signIn ?? (await import("./actions.mjs")).signIn;
     if ((await signIn(o)) !== "done") return 1;
     creds = readCredentials();
@@ -238,6 +260,7 @@ export async function requirePro(o = {}, deps = {}) {
   }
   const me = await fetchOverview(creds, deps);
   if (me.ok) noteAccount({ plan: me.plan, cli: me.cli, teamPlan: me.account?.teamPlan });
+  heard(me);
   // a server that cannot be reached, or one that does not say, locks nothing here (its own routes still do)
   if (!me.ok || !me.cli || me.cli.paid) {
     if (me.ok && me.cli?.paid) seen = true;
@@ -253,20 +276,23 @@ export async function requirePro(o = {}, deps = {}) {
 }
 
 /**
- * After `genclass login`: no card (the owner's call, 2026-11-24: the setup comes first, the trial after it). An
- * account with Pro hears so in one line; one without it hears, in one line, that the setup is free and the trial
- * comes after it. Never changes the login's exit code. Returns whether the account has Pro (true too when the
- * server does not say or cannot be reached: nothing is locked then).
+ * After `genclass login`: no card (the owner's call, 2026-11-24: the setup comes first). An account the command runs
+ * for (every plan since plans.json version 10) hears so in one line, with its plan's own name; on a server that still
+ * sells the command, one without it hears, in one line, that the setup is free and the plan comes after it. Never
+ * changes the login's exit code. Returns whether the command runs (true too when the server does not say or cannot
+ * be reached: nothing is locked then).
  */
 export async function afterLogin(o = {}, deps = {}) {
   const creds = readCredentials();
   if (!creds) return false;
   const me = await fetchOverview(creds, deps);
   if (me.ok) noteAccount({ plan: me.plan, cli: me.cli, teamPlan: me.account?.teamPlan });
+  heard(me);
   if (!me.ok || !me.cli) return true;
   if (me.cli.paid) {
     seen = true;
-    if (!o.json) note(`${clean(me.plan && me.plan.id !== "free" ? me.plan.name : "Solo Dev", 20)} is on: every genclass command works.`);
+    // the plan's own name (Free on Free), never a paid plan's for an account that has none
+    if (!o.json) note(me.plan?.name ? `You are on ${clean(me.plan.name, 20)}: every genclass command works.` : "Every genclass command works.");
     return true;
   }
   if (!o.json) {

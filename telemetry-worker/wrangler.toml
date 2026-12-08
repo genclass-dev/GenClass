@@ -13,6 +13,7 @@ logpush = false
 routes = [
   { pattern = "genclass.dev/dashboard*", zone_name = "genclass.dev" },
   { pattern = "genclass.dev/start*", zone_name = "genclass.dev" },
+  { pattern = "genclass.dev/cyber-safe*", zone_name = "genclass.dev" },
   { pattern = "genclass.dev/api/*", zone_name = "genclass.dev" },
   # Accounts (src/auth.ts). Unknown paths under these prefixes are handed to the site like the ones above.
   { pattern = "genclass.dev/login*", zone_name = "genclass.dev" },
@@ -44,7 +45,7 @@ command = "node scripts/cluks-docs.mjs"
 # deploy) to every release once release.yml has published it and jsDelivr serves it: 0.3.0-beta.5 now, "0.3.0" at 0.3.0
 # (with RUNTIME_PKG).
 [vars]
-RUNTIME_ON_NPM = "0.3.0-beta.11"
+RUNTIME_ON_NPM = "0.3.0"
 # Where a one-line notice goes when someone unsubscribes on genclass.dev/unsubscribe (src/unsubscribe.ts): the inbox
 # of whoever writes that email, so they see it before they write again. Unset: the row is saved and no notice is sent.
 UNSUBSCRIBE_NOTIFY = "sarah@genclass.dev"

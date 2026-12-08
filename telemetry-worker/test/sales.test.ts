@@ -37,6 +37,9 @@ describe("POST /api/sales: the site's Contact sales form", () => {
     expect(w.sent[0]).toMatchObject({ to: "mehar@genclass.dev", from: { email: "report@genclass.dev", name: "GenClass" }, replyTo: "ada@example.com", subject: "Sales request: Analytical Engines (51-200 people)" });
     expect(w.sent[0]!.text).toContain("Email: ada@example.com");
     expect(w.sent[0]!.text).toContain("What they need:\nSelf-hosting and 40 apps.");
+    // the plan in the plans file's words, and the way to the Sales Navigator, where the request waits as a contact
+    expect(w.sent[0]!.text).toContain("Plan: Enterprise");
+    expect(w.sent[0]!.text).toContain("Sales Navigator: https://genclass.dev/admin/sales#today");
     // the chat notice names the request and the team size, never the person
     expect(w.hooks).toHaveLength(1);
     const notice = JSON.stringify(w.hooks[0]);
@@ -73,6 +76,18 @@ describe("POST /api/sales: the site's Contact sales form", () => {
     expect(w.keys().filter((k) => k.startsWith("sales/"))).toEqual([]);
     expect(w.sent).toEqual([]);
     expect(w.hooks).toEqual([]);
+  });
+
+  it("a request names Startup (business) or Solo Dev (team, or pro from an older page), and the page it came from", async () => {
+    for (const [plan, words] of [["business", "Startup"], ["team", "Solo Dev"], ["pro", "Solo Dev"]] as const) {
+      const w = world();
+      const r = await call(w.env, "POST", "/api/sales", { body: { ...REQUEST, plan, page: "/startups" }, fetch: w.fetch });
+      expect(r.status).toBe(200);
+      const key = w.keys().find((k) => k.startsWith("sales/"))!;
+      expect(w.kept(key)).toMatchObject({ plan, page: "/startups" });
+      expect(w.sent[0]!.text).toContain(`Plan: ${words}`);
+      expect(w.sent[0]!.text).toContain("A sales request from genclass.dev (/startups).");
+    }
   });
 
   it("an unknown team size or plan is kept as none and enterprise; without EMAIL or a webhook the request is still kept", async () => {

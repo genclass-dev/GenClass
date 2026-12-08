@@ -8,8 +8,9 @@
 // - Simple first: the list of commands is short numbered lines, shown once and again on an empty Enter or `help`.
 //   A number runs that command. A mistyped command names the nearest one. A line that is not a command and reads
 //   like a sentence is a question (ask.mjs).
-// - After every command, an app on Free that can have a paid plan here is told so in one line (the owner's call,
-//   2026-11-12: every query says it), with the way up: upgrade.
+// - After every command, one line when there is something to do about the plan (the owner's call, 2026-11-12: every
+//   query says it): an app past the apps its plan covers, or, on a server that still sells the command, that plan
+//   (manage.mjs freeLine). Since plans.json version 10 every command works on Free, so on Free it is usually silent.
 // - It never opens without someone at a terminal: piped, in CI or with --yes the command prints and ends as before.
 // - A command that fails does not end the home: its message is printed and the prompt comes back.
 
@@ -42,17 +43,21 @@ export const COMMANDS = [
   ["site <url>", "check your whole site, signed in too", false],
   ["apps", "the apps in your account", false],
   ["plan", "your plan and what it includes", false],
-  ["upgrade", "start Solo Dev, or see your plan", false],
+  ["upgrade", "a bigger plan, in the browser", false],
   ["team", "the people on your plan", false],
   ["status", "where the setup stands", false],
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
+  ["wrapped", "AI Wrapped: your year in AI", false],
 ];
 
 const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
 
-/** The short list on Free (the account has no Pro): the commands that work there, numbered on their own. */
+/**
+ * The short list signed out, or on a server that still sells the command (cli.paid false): the commands that work
+ * there, numbered on their own. Since plans.json version 10 a signed-in account has every command (the full list).
+ */
 export const FREE_MENU = [
   ["upgrade", "start Solo Dev: its free trial first"],
   ["setup", "set this app up (free)"],
@@ -114,13 +119,13 @@ export function menu(all = false, free = false) {
     if (all) {
       const names = COMMANDS.map(([n]) => n);
       for (let i = 0; i < names.length; i += 4) out(`    ${c.cyan(names.slice(i, i + 4).map((n) => n.padEnd(13)).join(""))}`);
-      note("All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
+      note(free === "out" ? "Every command works once you sign in, and the account is free: setup signs you in." : "All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
       return;
     }
     const pad = Math.max(...FREE_MENU.map(([n]) => n.length)) + 2;
     FREE_MENU.forEach(([name, what], i) => out(`  ${c.gray(String(i + 1).padStart(2))}  ${c.cyan(name.padEnd(pad))}${c.gray(what)}`));
     out(`      ${c.cyan("help".padEnd(pad))}${c.gray("every command")}   ${c.cyan("q")} ${c.gray("leave")}`);
-    note(free === "out" ? "Not signed in: setup signs you in. fix <url> and scan <url> need no account." : "You are on Free: the other commands come with Solo Dev.");
+    note(free === "out" ? "Not signed in: setup signs you in (free), then every command works. fix <url> and scan <url> need no account." : "You are on Free: the other commands come with Solo Dev.");
     return;
   }
   out(`  ${c.bold("What next?")} ${c.gray("A number, a command, or a question.")}`);

@@ -15,7 +15,7 @@ export type Mode = "observe" | "guard";
 
 export const RUNTIME = "@genclass/runtime";
 /**
- * What `npm install @genclass/runtime@beta` writes for the release the GenClass README documents
+ * What `npm install @genclass/runtime` writes for the release the GenClass README documents
  * (`0.3.0-beta.1`). The caret also takes later 0.3.0 betas and 0.3.x.
  */
 export const RUNTIME_RANGE = "^0.3.0-beta.1";

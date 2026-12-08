@@ -125,7 +125,7 @@ export function scanText(r: ScanReport, via: string, stderr: string): string {
       if (f.fix) out.push(`  fix: ${clean(f.fix, 400)}${f.fixNote ? ` (${clean(f.fixNote, 300)})` : ""}`);
     }
     if (shown.length > 60) out.push(`… and ${shown.length - 60} more in the JSON below.`);
-    if (locked) out.push(`… and ${locked} more that genclass.dev's free view counts without their details (what, where, the fix): those come with GenClass Pro. Fix the ones above.`);
+    if (locked) out.push(`… and ${locked} more that genclass.dev's free view counts without their details (what, where, the fix): those come with a free genclass.dev account (npx genclass login). Fix the ones above.`);
   }
   for (const note of r.notes ?? []) out.push(`Note: ${clean(note, 300)}`);
   const said = stderr

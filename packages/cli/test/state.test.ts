@@ -8,7 +8,7 @@ import { run as runInit } from "../../runtime/bin/lib/init.mjs";
 import { chooseAppPlan, choosePlan, planNow } from "../src/actions.mjs";
 import { forgetPro, requirePro } from "../src/paywall.mjs";
 import { status } from "../src/setup.mjs";
-import { agentConfigs, appsBelow, genclassWorkflows, hasPlaywright, planName, readState, stateJson, WORKFLOW_PATH } from "../src/state.mjs";
+import { accountPaid, agentConfigs, appsBelow, genclassWorkflows, hasPlaywright, planName, readState, stateJson, WORKFLOW_PATH } from "../src/state.mjs";
 import { renamedRepo } from "../src/git.mjs";
 import { saveNotes } from "../src/store.mjs";
 import { planCard } from "../src/tui.mjs";
@@ -32,7 +32,8 @@ describe("genclass: the state of a project (src/state.mjs header)", () => {
   it("a folder that is no web app says so, and signing in is still the next step", async () => {
     const dir = tempDir();
     const s = await readState({ cwd: dir }, { runGit: noGit });
-    expect(states(s)).toEqual({ account: "next", plan: "todo", runtime: "blocked", "app-plan": "optional", dashboard: "optional", workflow: "optional", "github-app": "optional", agent: "optional", suggestions: "todo" });
+    // signed out the plan is no step to do: the account is free and every command works on it (plans.json version 10)
+    expect(states(s)).toEqual({ account: "next", plan: "optional", runtime: "blocked", "app-plan": "optional", dashboard: "optional", workflow: "optional", "github-app": "optional", agent: "optional", suggestions: "todo" });
     expect(s.next?.id).toBe("account");
     expect(s.steps.find((x) => x.id === "runtime")!.detail).toContain("no web app in this folder");
     expect(s.app.isApp).toBe(false);
@@ -45,7 +46,7 @@ describe("genclass: the state of a project (src/state.mjs header)", () => {
     const server = fakeServer({});
     const s = await readState({ cwd: dir }, { runGit: noGit, fetchFn: server.fetchFn });
     expect(server.calls).toEqual([]);
-    expect(states(s)).toEqual({ account: "next", plan: "todo", runtime: "todo", "app-plan": "optional", dashboard: "todo", workflow: "optional", "github-app": "optional", agent: "todo", suggestions: "todo" });
+    expect(states(s)).toEqual({ account: "next", plan: "optional", runtime: "todo", "app-plan": "optional", dashboard: "todo", workflow: "optional", "github-app": "optional", agent: "todo", suggestions: "todo" });
     // the step says that visitors are counted too, and names the command that does that (init alone leaves them off)
     const rt = s.steps.find((x) => x.id === "runtime")!;
     expect(rt).toMatchObject({ run: "npx genclass init --analytics", detail: "Vite + React" });
@@ -130,8 +131,9 @@ describe("genclass: the state of a project (src/state.mjs header)", () => {
     // reviewing
     expect(pr(await read(status({ evidence: true, prs: 4 })))).toMatchObject({ state: "done", detail: "reviewing · 4 pull requests so far" });
     expect(pr(await read(status({ evidence: true, prs: 1 })))).toMatchObject({ detail: "reviewing · 1 pull request so far" });
-    // a private repository without a plan, and a paused one, wait and say why
-    expect(pr(await read(status({ private: true, needs_plan: true })))).toMatchObject({ state: "waiting", detail: "private repository: reviews come with Solo Dev" });
+    // a private repository the server cannot tie to a plan (every plan reviews them since plans.json version 10: an
+    // installation not connected to this account), and a paused one, wait and say why
+    expect(pr(await read(status({ private: true, needs_plan: true })))).toMatchObject({ state: "waiting", detail: "private repository: connect this installation to your genclass.dev account (genclass.dev/account/github)" });
     expect(pr(await read(status({ paused: true })))).toMatchObject({ state: "waiting" });
     // a genclass.dev with no GitHub App (a collector someone hosts themselves): the step does not apply
     const noApp = await readState({ cwd: dir }, { runGit: git, fetchFn: fakeServer({ "GET /api/cli/overview": { json: overview({ projects: [project({ last_event: "2026-11-12T09:00:00.000Z" })], github: { app: false, install_url: null, connect_url: null } }) } }).fetchFn });
@@ -225,9 +227,12 @@ describe("genclass: the state of a project (src/state.mjs header)", () => {
     // the gate's side doors)
     const s = await readState({ cwd: dir, skip: ["account"] }, { runGit: noGit });
     expect(s.next).toBeNull();
-    // before the sign-in, the first screen says the setup is free and the trial comes after it (2026-11-24)
-    expect(s.steps[0].why).toBe("Opens genclass.dev. The setup is free; Solo Dev's 7-day free trial comes after it.");
-    expect(s.steps.find((x) => x.id === "plan")!.detail).toBe("7 days free, prices on genclass.dev/pricing");
+    // before the sign-in, the first screen says the account and the setup are free (plans.json version 10), and names
+    // no paid plan or trial
+    expect(s.steps[0].why).toBe("Opens genclass.dev. The account is free, and so is the setup.");
+    expect(s.steps[0].more).toContain("Plans and prices: genclass.dev/pricing.");
+    expect(s.steps.find((x) => x.id === "plan")).toMatchObject({ state: "optional", detail: "", title: "Plan" });
+    expect(JSON.stringify(s.steps)).not.toMatch(/Solo Dev|free trial|Free stays on the website/);
     // before the sign-in no price, seat or plan count is written in the command: they are genclass.dev's
     expect(JSON.stringify(s.steps)).not.toMatch(/\$\d|developer \/ month|per developer/);
     // with Pro, a skipped step is not the next one
@@ -376,10 +381,11 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
   it("the setup needs no Pro (the owner's call, 2026-11-24): Pro's step comes after the setup's steps, and only the suggestions wait for it", async () => {
     const dir = tempDir();
     viteApp(dir);
-    // signed out: the sign-in first; Pro's step is the last but the suggestions
+    // signed out: the sign-in first; the plan's step is the last but the suggestions, with nothing to do (the server
+    // says after the sign-in whether anything is sold)
     const out = await readState({ cwd: dir }, { runGit: noGit });
     expect(out.steps.map((x) => x.id)).toEqual(["account", "runtime", "app-plan", "dashboard", "workflow", "github-app", "agent", "plan", "suggestions"]);
-    expect(out.steps.find((x) => x.id === "plan")).toMatchObject({ state: "todo", after: "account" });
+    expect(out.steps.find((x) => x.id === "plan")).toMatchObject({ state: "optional", after: "account" });
     expect(out.next?.id).toBe("account");
     signIn();
     const locked = fakeServer({ "GET /api/cli/overview": { json: overview({ offer: OFFER, cli: LOCKED }) } });
@@ -395,12 +401,12 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     expect(without.next).toBeNull();
     expect(without.steps.find((x) => x.id === "suggestions")!.state).toBe("todo");
     expect(step.more).toContain("nothing is charged if you cancel before the 7 days end");
-    expect(step.more).toContain("Free stays on the website");
+    expect(step.more).not.toContain("Free stays on the website");
     expect(s.account?.cli).toEqual({ paid: false, plan: "Solo Dev", price: "$15 / developer / month", trialDays: 7, checkoutUrl: CHECKOUT });
     // Pro (paid, in its trial, a grant): done, and the runtime is next
     const paid = await readState({ cwd: dir }, { runGit: noGit, fetchFn: fakeServer({ "GET /api/cli/overview": { json: overview(PRO) } }).fetchFn });
-    // done, with no "Pro" after the step's own name Pro
-    expect(paid.steps.find((x) => x.id === "plan")).toMatchObject({ state: "done", detail: "" });
+    // done, titled with the account's own plan, and nothing said after it
+    expect(paid.steps.find((x) => x.id === "plan")).toMatchObject({ state: "done", title: "Solo Dev", detail: "" });
     expect(paid.next?.id).toBe("runtime");
     // with Pro the suggestions are next once the setup's steps are skipped
     const paidLater = await readState({ cwd: dir, skip: ["runtime", "agent"] }, { runGit: noGit, fetchFn: fakeServer({ "GET /api/cli/overview": { json: overview(PRO) } }).fetchFn });
@@ -449,12 +455,15 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     // signed out, with nobody to sign in: what to run, exit code 1
     forgetPro();
     deleteCredentials();
-    expect(flat(await printed(async () => expect(await requirePro({ yes: true }, { fetchFn })).toBe(1)))).toContain("Sign in first: npx genclass login");
+    expect(flat(await printed(async () => expect(await requirePro({ yes: true }, { fetchFn })).toBe(1)))).toContain("Sign in to genclass.dev first (free): npx genclass login");
+    // and as data, the sign-in's own answer: no plan, price or checkout before the server has said anything
+    expect(JSON.parse(await printed(async () => expect(await requirePro({ json: true }, { fetchFn })).toBe(1)))).toEqual({ ok: false, error: "not signed in", signed_in: false, run: "npx genclass login" });
   });
 
-  it("every command but signing in, the plan, status, help and remove passes the gate first; the setup's pass with the sign-in (src/cli.mjs FREE_COMMANDS, SETUP_COMMANDS)", async () => {
+  it("every command but signing in, the plan, status, help, remove and AI Wrapped passes the gate first; the setup's pass with the sign-in (src/cli.mjs FREE_COMMANDS, SETUP_COMMANDS)", async () => {
     const { FREE_COMMANDS, SETUP_COMMANDS, run } = await import("../src/cli.mjs");
-    expect(FREE_COMMANDS).toEqual(["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version"]);
+    // wrapped needs no account at all: it reads this computer and never talks to genclass.dev
+    expect(FREE_COMMANDS).toEqual(["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "wrapped"]);
     expect(SETUP_COMMANDS).toEqual(["setup", "init", "connect", "apps", "onboard"]);
     deleteCredentials();
     forgetPro();
@@ -462,12 +471,13 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     viteApp(dir);
     for (const cmd of ["dashboard", "problems", "suggest", "connections", "export"]) {
       const said = await printed(async () => expect(await run([cmd, "--yes", "--cwd", dir]), cmd).toBe(1));
-      expect(flat(said), cmd).toContain("Sign in first: npx genclass login. The genclass command comes with Solo Dev");
+      expect(flat(said), cmd).toContain("Sign in to genclass.dev first (free): npx genclass login");
+      expect(flat(said), cmd).not.toContain("Solo Dev");
     }
     // fix with a problem's kind or number is the production problems' fix: Pro's, never mistaken for a local page
     for (const argv of [["fix", "stale"], ["fix", "2"], ["fix", "all"]]) {
       const said = await printed(async () => expect(await run([...argv, "--yes", "--cwd", dir]), argv.join(" ")).toBe(1));
-      expect(flat(said), argv.join(" ")).toContain("Sign in first: npx genclass login. The genclass command comes with Solo Dev");
+      expect(flat(said), argv.join(" ")).toContain("Sign in to genclass.dev first (free): npx genclass login");
     }
     // the setup's commands need the sign-in, and say the setup is free
     for (const argv of [["init"], ["connect"], ["analytics", "on"]]) {
@@ -478,7 +488,7 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     expect(JSON.parse(await printed(async () => expect(await requireSignIn({ json: true })).toBe(1)))).toEqual({ ok: false, error: "not signed in", signed_in: false, run: "npx genclass login" });
     // the home's commands pass the gate too (the home opens on q before the sign-in)
     const nested = await printed(async () => expect(await run(["suggest", "--no-model", "--yes", "--cwd", dir], { nested: true })).toBe(1));
-    expect(flat(nested)).toContain("Sign in first: npx genclass login");
+    expect(flat(nested)).toContain("Sign in to genclass.dev first (free): npx genclass login");
     // a page check is free, signed out too, as on the website (2026-11-25): scan and audit pass no gate (a loopback
     // address is never sent to the hosted check, so this asks nothing of genclass.dev)
     for (const cmd of ["scan", "audit"]) {
@@ -537,9 +547,10 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     // continued: done, the same
     expect((await read(app({ plan_chosen: true }))).steps.find((x) => x.id === "app-plan")).toMatchObject({ state: "done", detail: "Solo Dev" });
     expect((await read(app({ plan: { id: "team", name: "Solo Dev", source: "comp" }, plan_chosen: true }))).steps.find((x) => x.id === "app-plan")).toMatchObject({ detail: "Solo Dev (set up by GenClass)" });
-    // a fourth app on Pro: locked, more apps are Enterprise's; a choice made earlier does not close it
+    // an app past the apps a paying plan covers: locked, more apps come with a bigger plan; a choice made earlier does
+    // not close it
     const fourth = (await read(app({ plan: { id: "free", name: "Free", source: null }, needs_plan: true, plan_chosen: true }))).steps.find((x) => x.id === "app-plan")!;
-    expect(fourth).toMatchObject({ state: "next", detail: "Your plan covers no more apps", why: "Your plan covers no more apps. More apps come with Enterprise, by email." });
+    expect(fourth).toMatchObject({ state: "next", detail: "Your plan covers no more apps", why: "Your plan covers no more apps. More apps come with a bigger plan: genclass.dev/pricing." });
     expect(fourth.offer).toMatchObject({ needs: true, paying: true, current: null });
     // the fourth app with nobody at a terminal: the line and the address, and the walk goes on
     const said = await printed(async () => expect(await chooseAppPlan(await read(app({ plan: { id: "free", name: "Free", source: null }, needs_plan: true })), { yes: true, noBrowser: true })).toBe("skipped"));
@@ -569,10 +580,12 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     expect(flat(said)).not.toMatch(/has no plan yet|Open |Waiting/);
     // the app named by its id, the same
     expect(await printed(async () => expect(await planNow({ cwd: dir, announce: true }, { readState: async () => read(app({})) }, "p1")).toBe("covered"))).toContain("on your Solo Dev plan");
-    // a fourth app on Pro: nothing to pay for (more apps are Enterprise's), so nothing is opened or waited for
+    // an app past a paying plan's apps: nothing to pay for here (more apps come with a bigger plan), so nothing is
+    // opened or waited for
     const fourth = app({ plan: { id: "free", name: "Free", source: null }, needs_plan: true });
     const locked = await printed(async () => expect(await planNow({ cwd: dir }, { readState: async () => read(fourth) })).toBe("locked"));
-    expect(flat(locked)).toContain("Your plan covers no more apps, and shop is one more. More apps come with Enterprise, by email.");
+    expect(flat(locked)).toContain("Your plan covers no more apps, and shop is one more. More apps come with a bigger plan: genclass.dev/pricing.");
+    expect(flat(locked)).not.toContain("Enterprise");
     expect(flat(locked)).toContain(`${url}&from=cli`);
     expect(locked).not.toMatch(/Waiting|No payment yet|has no plan yet/);
     // an account without Pro: no plan page before the setup is done (Pro's step covers the app; 2026-11-24), and the
@@ -583,8 +596,11 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     const freeStep = (await onFree(freeApp)).steps.find((x) => x.id === "app-plan")!;
     expect(freeStep).toMatchObject({ state: "optional", detail: "with Solo Dev, after the setup" });
     expect(freeStep.offer).toBeUndefined();
-    // a server that does not say whether the command is sold (no `cli`) but sells plans per app: chosen in the browser
-    const freeSaid = await printed(async () => expect(await planNow({ cwd: dir }, { readState: async () => onFree(freeApp, {}) })).toBe("open"));
+    // a server that does not say whether the command is sold (no `cli`): a Free app within Free's apps has nothing to
+    // choose (plans.json version 10), so no page opens
+    expect(await printed(async () => expect(await planNow({ cwd: dir }, { readState: async () => onFree(freeApp, {}) })).toBe("none"))).toBe("");
+    // one past Free's apps waits for its plan, chosen in the browser
+    const freeSaid = await printed(async () => expect(await planNow({ cwd: dir }, { readState: async () => onFree({ ...freeApp, needs_plan: true }, {}) })).toBe("open"));
     expect(flat(freeSaid)).toContain(`shop has no plan yet. Choose it in the browser: ${url}&from=cli`);
     // nothing to choose: Continue clicked, or GenClass's grant continued, or a team's app
     for (const p of [app({ plan_chosen: true }), app({ plan: { id: "team", name: "Solo Dev", source: "comp" }, plan_chosen: true }), project({ shared: true })]) {
@@ -593,6 +609,46 @@ describe("genclass: the setup first, Pro after it, and each app's plan page (src
     // the header names this app's plan, not the account's best one
     const st = await read(app({ plan: { id: "free", name: "Free", source: null } }));
     expect(planName({ ...st, account: { ...st.account, plan: { id: "team", name: "Solo Dev" } } } as never)).toBe("Free");
+  });
+
+  it("plans.json version 10: Free has the command (cli paid) and pays nothing; a Free app within Free's apps has nothing to choose, one past them waits with the server's number", async () => {
+    const dir = tempDir();
+    viteApp(dir);
+    await addRuntime(dir);
+    signIn();
+    const url = `${HOST}/account/billing?project=p1`;
+    const OFFER10 = { ...OFFER, price: "$25 / month", free: { name: "Free", apps: 3, history_days: 90, suggestions_shown: null } };
+    const FREE10 = { plan: { id: "free", name: "Free" }, cli: { paid: true, via: "plan" }, offer: OFFER10 };
+    const freeApp = (extra: object = {}) => project({ id: "p1", plan: { id: "free", name: "Free", source: null }, needs_plan: false, plan_chosen: false, plan_url: url, ...extra });
+    const read = (p: object) => readState({ cwd: dir }, { runGit: noGit, fetchFn: fakeServer({ "GET /api/cli/overview": { json: overview({ ...FREE10, projects: [p] }) } }).fetchFn });
+    const s = await read(freeApp());
+    // the command runs; whether the account pays is its plan's, never cli.paid
+    expect(s.account?.cli).toMatchObject({ paid: true });
+    expect(accountPaid(s.account)).toBe(false);
+    expect(accountPaid({ plan: { id: "team" }, cli: { paid: true } })).toBe(true);
+    expect(accountPaid({ plan: { id: "free" }, cli: { paid: true, via: "team" } })).toBe(true);
+    expect(accountPaid({ plan: { id: "free", via: "team" }, cli: null })).toBe(true);
+    expect(accountPaid({ plan: null, cli: { paid: true } })).toBe(true);
+    expect(accountPaid({ plan: null, cli: { paid: false } })).toBe(false);
+    expect(accountPaid(null)).toBe(false);
+    // no plan step to do and no plan page: the plan step is quiet, the app's plan is Free
+    expect(s.steps.find((x) => x.id === "plan")).toMatchObject({ state: "optional", title: "Free", detail: "", human: null });
+    const ap = s.steps.find((x) => x.id === "app-plan")!;
+    expect(ap).toMatchObject({ state: "done", detail: "Free" });
+    expect(ap.offer).toBeUndefined();
+    expect(["plan", "app-plan"]).not.toContain(s.next?.id);
+    expect(JSON.stringify(s.steps)).not.toMatch(/Solo Dev|free trial|Free stays on the website/);
+    expect(stateJson(s).steps.find((x) => x.id === "plan")).toMatchObject({ state: "optional", run: null, human: null });
+    expect(await printed(async () => expect(await planNow({ cwd: dir, announce: true }, { readState: async () => read(freeApp()) })).toBe("none"))).toBe("");
+    // plan_chosen (what the server sends for such an app) changes nothing
+    expect((await read(freeApp({ plan_chosen: true }))).steps.find((x) => x.id === "app-plan")).toMatchObject({ state: "done", detail: "Free" });
+    // an app past Free's apps waits on its page, with the server's number and plan
+    const over = (await read(freeApp({ needs_plan: true }))).steps.find((x) => x.id === "app-plan")!;
+    expect(over).toMatchObject({ state: "next", detail: "Free covers 3 apps: this one needs Solo Dev" });
+    expect(over.offer).toMatchObject({ needs: true, paying: false, current: null });
+    const waits = await printed(async () => expect(await chooseAppPlan(await read(freeApp({ needs_plan: true })), { yes: true, noBrowser: true })).toBe("skipped"));
+    expect(flat(waits)).toContain("Free covers 3 apps and this is one more: it needs Solo Dev, $25 / month.");
+    expect(flat(waits)).not.toMatch(/limited|Enterprise/);
   });
 
   it("the card is the paid plan, large, in the server's words, as wide as the welcome card", async () => {

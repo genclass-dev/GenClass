@@ -1,8 +1,7 @@
 # GenClass Runtime: questions and answers
 
-Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3.0-beta.0 (npm
-`beta`) and 0.2.2 (npm `latest`; the dist-tags on 2026-10-22), both with the model
-`@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
+Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3.0 (npm
+`latest` since 2026-12-05), with the model `@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
 is from
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) (the compatibility
 details from [compat/RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)), which
@@ -154,7 +153,7 @@ session id, versions, mode, device class, and the app's hostname and id-normalis
 opts in. The collector adds a coarse country and stores no IP address or user agent. With an app token (0.3.0) they
 also carry the token and the names of `protect()`ed functions. Opt out with `GenClass.init({ telemetry: false })`
 (script tag: `data-telemetry="off"`; meta tag: `telemetry=off`; or `window.GENCLASS_CONFIG = { telemetry: false }`),
-`npx @genclass/runtime@beta init --no-telemetry`, `?genclass=no-telemetry` or
+`npx @genclass/runtime init --no-telemetry`, `?genclass=no-telemetry` or
 `localStorage.setItem("genclass.telemetry", "off")`; Global Privacy Control is honoured.
 
 Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md),
@@ -163,15 +162,15 @@ Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packa
 ## What does it cost? Does it need an API key?
 
 The runtime and model are free, open source (Apache-2.0) and need no API key or server. The plans of the optional
-genclass.dev service are defined in `billing/plans.json`, which the collector and the pricing page read, and it
-defines three (since 2026-11-11). Free is what finds, shows and fixes the problems: the dashboard's problems for one
-person, 3 apps and the last 7 days, the coding-agent loop on your machine, and the GitHub App on public repositories.
-Pro, US$25 a month for one developer and up to 3 apps, adds the GitHub App on private repositories, visitor
-analytics, forwarding, data export and 90 days of history; Business, US$79 a seat a month (5 to 200 seats, or US$790
-a seat a year), adds your team, up to 10 apps and 180 days. Enterprise, agreed by email, adds your own classifier, which GenClass trains,
-GenClass's models in its cloud, a year of history and contract terms. Your data is kept 90 days on every plan, so an
-upgrade shows what was counted before it. A collector you host yourself locks nothing. The pricing page shows the
-plans in force.
+genclass.dev service are defined in `billing/plans.json`, which the collector and the pricing page read. Free has
+everything for one developer and up to 3 apps: every problem with a fix prompt for your coding agent, the `genclass`
+command, asking about your app in plain words, visitor analytics, Live Watch (beta), alerts, export, the GitHub App
+on public and private repositories and 90 days of history. Solo Dev, for one developer, adds more apps, longer
+history, more recordings and more model runs a day. Startup, sold per seat, adds your team, any number of apps, a
+year of history and a custom model trained by GenClass. Enterprise is Startup on agreed terms: a contract,
+invoices and self-hosting. Your data is kept at least 90 days on every plan, so an upgrade shows what was counted
+before it. A collector you host yourself locks nothing. The pricing page shows the plans in force, with their prices
+and limits.
 
 Details: [genclass.dev/pricing](https://genclass.dev/pricing),
 [billing/plans.json](https://github.com/genclass-dev/GenClass/blob/main/billing/plans.json).
@@ -199,7 +198,7 @@ Details: [packages/playwright](https://github.com/genclass-dev/GenClass/blob/mai
 
 `?genclass=off` in the URL installs nothing on that page load; `localStorage.genclass = "off"` does the same until
 you remove it. `enabled: false` installs nothing. `rt.disable()` releases anything held and restores what GenClass
-wrapped. `npx @genclass/runtime@beta remove` takes out the lines `init` added to your code and uninstalls the package
+wrapped. `npx @genclass/runtime remove` takes out the lines `init` added to your code and uninstalls the package
 when nothing else imports it (if you edited a marked line, it changes nothing and lists where). It keeps
 `.genclass.local` and its `.gitignore` line, and a dashboard `init` created stays on genclass.dev.
 `?genclass=no-telemetry` turns off only the diagnostics.
@@ -218,6 +217,6 @@ Details: [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/ru
 ## Where can I ask something else?
 
 In [GitHub Discussions](https://github.com/genclass-dev/GenClass/discussions/categories/q-a) or on
-[Discord](https://discord.gg/kN9kRnFtZm). Report bugs and false detections in
+[Discord](https://discord.gg/KyKbg6HR76). Report bugs and false detections in
 [Issues](https://github.com/genclass-dev/GenClass/issues); the false-detection template asks for the console
 group and `rt.explain(id)`.

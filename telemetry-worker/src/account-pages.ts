@@ -9,7 +9,7 @@
 // form-action 'self' (for the sign-out form).
 // Copy buttons use gcCopy (pages.ts): the Clipboard API, else the text is selected for the person to copy.
 
-import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, shell, SIGNED_IN_NAV } from "./pages.js";
+import { agentPrompt, CDN_SCRIPT, DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
 import { entitled, FREE, planById } from "./plans.js";
 
@@ -923,7 +923,7 @@ export function accountPage(nonce: string, v: AccountView): string {
   <a class="btn" href="${esc(v.trial.start)}" id="starttrial"><span>${v.trial.days ? `Start your ${v.trial.days}-day free trial` : `Start ${esc(v.trial.plan)}`}</span></a>
   ${v.trial.days ? `<p>${v.trial.days} days free, then ${esc(v.trial.price)}. Cancel before the trial ends and you pay nothing.</p>` : ""}
   <p class="skipit"><a href="/account/new" id="skiptrial">Skip</a></p></div></div>`
-      : `<div class="pgrid"><div class="empty-p"><h2>Create your first app</h2><p>Set it up and watch GenClass work first. The trial comes last.</p><div class="row"><a class="btn" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a><a class="btn ghost" href="/account/get-started">Get started</a></div></div></div>`;
+      : `<div class="pgrid"><div class="empty-p"><h2>Create your first app</h2><p>Set it up and watch GenClass work. Free has every feature.</p><div class="row"><a class="btn" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a><a class="btn ghost" href="/account/get-started">Get started</a></div></div></div>`;
   // with the GitHub App set up on this server, its page sits next to New project (src/github/pages.ts)
   const newBtn = `<a class="btn sm" href="/account/new" id="newproj">${icon("plus", 14)}<span>New app</span></a>`;
   const newProject = v.githubApp ? `<div class="row"><a class="btn sm ghost" href="/account/github" id="ghapp">${icon("bot", 14)}<span>GitHub</span></a>${newBtn}</div>` : newBtn;
@@ -1266,52 +1266,170 @@ export const GS_CSS = `
 .gs-cmd .btn{border-width:0 0 0 1px;min-height:0}
 .gs-help{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:24px;font-size:13.5px;color:var(--ink3)}
 .gs-help a{color:var(--ink2)}
+.wz-rail{display:flex;list-style:none;margin:22px 0 16px;border:1px solid var(--rule);background:var(--s75)}
+.wz-rail li{flex:1;display:flex;align-items:center;gap:10px;min-width:0;padding:12px 16px;font-size:14px;color:var(--ink3)}
+.wz-rail li+li{border-left:1px solid var(--rule)}
+.wz-rail li>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz-rail li.now{color:var(--ink);font-weight:600;background:var(--panel);box-shadow:inset 0 -2px 0 var(--accent)}
+.wz-rail li.done{color:var(--ink2)}
+.wz-n{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--rule3);font:600 12.5px/1 var(--mono)}
+.wz-rail li.now .wz-n{background:var(--accent);border-color:var(--accent);color:var(--on-green)}
+.wz-rail li.done .wz-n{border-color:var(--accent);color:var(--accent)}
+.wz{border:1px solid var(--rule);background:var(--panel);padding:28px 28px 30px}
+.wz+.wz{margin-top:12px}
+.wz h2{font-size:24px;line-height:1.25;letter-spacing:-.01em}
+.wz-sub{color:var(--ink2);font-size:15px;line-height:1.55;margin-top:6px;max-width:62ch}
+.wz-field{display:flex;gap:10px;margin-top:22px;max-width:640px}
+.wz-field input{flex:1;min-width:0;min-height:52px;padding:0 16px;border:1px solid var(--rule3);background:var(--ctl);color:var(--ink);font:500 18px var(--sans)}
+.wz-field input::placeholder{color:var(--ph)}
+.wz-field input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
+.wz .hint{margin-top:10px}
+.wz-go{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 26px;border:0;background:var(--accent);color:var(--on-green);font:700 16px/1 var(--sans);cursor:pointer;white-space:nowrap;text-decoration:none}
+.wz-go:hover{filter:brightness(1.1);color:var(--on-green)}
+.wz-go:disabled{opacity:.6;cursor:progress}
+.wz-go:focus-visible,.wz-way:focus-visible,.wz-copy:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.wz-err{margin-top:10px;color:var(--warn);font-size:14px}
+.wz-err:empty{display:none}
+.wz-ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:22px}
+.wz-way{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:14px 16px;border:1px solid var(--rule2);background:var(--s75);color:var(--ink2);font:14px/1.4 var(--sans);cursor:pointer}
+.wz-way b{color:var(--ink);font-size:15.5px;font-weight:600}
+.wz-way span{font-size:13px;color:var(--ink3)}
+.wz-way:hover{border-color:var(--rule3)}
+.wz-way[aria-selected="true"]{border-color:var(--accent);background:var(--accent-t);box-shadow:inset 0 0 0 1px var(--accent)}
+.wz-panel{margin-top:18px}
+.wz-panel>p{color:var(--ink2);font-size:15px;line-height:1.55;max-width:66ch}
+.wz-panel>*+*{margin-top:12px}
+.wz-code{padding:14px 16px;border:1px solid var(--rule2);background:var(--code);color:var(--codeink);font:13.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto}
+.wz-line{display:flex;align-items:stretch;border:1px solid var(--rule2);background:var(--code);min-width:0}
+.wz-line code{flex:1;min-width:0;padding:12px 14px;color:var(--codeink);font:14px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.wz-copy{flex:none;min-width:84px;padding:0 16px;border:0;border-left:1px solid var(--rule2);background:var(--accent);color:var(--on-green);font:700 14px var(--sans);cursor:pointer}
+.wz-copy:hover{filter:brightness(1.1)}
+.wz-fine{color:var(--ink3);font-size:13.5px}
+.wz-fine code,.wz-panel>p code{font:13px var(--mono);color:var(--ink)}
+.wz-wait{display:flex;gap:16px;align-items:flex-start;padding:22px 28px}
+.wz-wait h2{font-size:17px}
+.wz-wait p{color:var(--ink2);font-size:14.5px;margin-top:4px;max-width:66ch}
+.wz-spin{flex:none;width:18px;height:18px;margin-top:3px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:ob-spin .8s linear infinite}
+.wz-wait.idle .wz-spin{animation:none;border-color:var(--rule3)}
+.wz-skip{margin-top:14px;font-size:14px}
+.wz-skip a{color:var(--ink2)}
+.wz-done h2{display:flex;align-items:center;gap:12px}
+.wz-ok{display:inline-grid;place-items:center;width:32px;height:32px;background:var(--accent);color:var(--on-green);font-size:17px}
+.wz-done .wz-go{margin-top:20px}
+.gs-more{margin-top:28px}
+.gs-more>.gs-prog-row{display:flex;justify-content:flex-end;padding:10px 18px 0;border-top:1px solid var(--rule)}
+.gs-more>.ob{margin:10px 18px 18px}
+@media (prefers-reduced-motion:reduce){.wz-spin{animation:none}}
+@media (max-width:640px){.wz{padding:20px 16px 22px}.wz-field{flex-direction:column}.wz-ways{grid-template-columns:minmax(0,1fr)}.wz-rail li{padding:10px;font-size:12.5px;gap:6px}.wz-rail li>span:last-child{white-space:normal}.wz-wait{padding:18px 16px}}
 @media (max-width:640px){.gs-ways{grid-template-columns:minmax(0,1fr)}.gs-way+.gs-way{border-left:0;border-top:1px solid var(--rule)}}
 `;
 
 /** The command's marks (packages/cli/src/tui.mjs): done, next, waiting on a person, the command's own, later. */
 const OB_MARK: Record<string, string> = { done: "✔", next: "●", waiting: "◌", auto: "→", later: "○", optional: "–", todo: "○", blocked: "✖" };
 
+/** The three steps a new account sees on Get started, and the step it is on (1: name the app, 2: add GenClass, 3: done). */
+export function wizardStep(g: import("./auth.js").Glance): 1 | 2 | 3 {
+  return !g.first ? 1 : g.first.live ? 3 : 2;
+}
+
 /**
- * Get started (the owner, 2026-11-24: "the onboarding system actually gives you a command for the CLI ... it goes
- * through the entire setup ... the CLI should connect to the dashboard and should show you a visualization"): one
- * command, `npx genclass onboard <code>` (POST /api/account/onboard), which signs the terminal in with its code and
- * runs the whole setup; the steps below it are the command's own, drawn from what this server knows (src/auth.ts
- * glance) and, while it runs, from what the command reports (GET /api/account/onboard). Creating the app by hand,
- * and its own connect command, stay under "No terminal?".
+ * Get started, step by step (the owner, 2026-12-05, after a new user's recording showed him clicking the page's
+ * words and leaving: "you click get started and you have to type your app name, and then you can do the whole
+ * setup"). One thing at a time:
+ *   1. no app yet: one field, the app's name (filled in with the site this browser checked, SITE_CHECKED_JS), and
+ *      Continue, which makes the app (POST /api/account/projects) and reloads this page on step 2;
+ *   2. the first app has no visit yet: three ways to add GenClass to it (a prompt for the coding agent, the setup
+ *      command, the script tag), each with its Copy, and under them the wait for the first visit, which this page
+ *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives;
+ *   3. a visit arrived: the dashboard's button.
+ * The genclass command's whole setup (`npx genclass onboard`, ONBOARD_JS: tests, the GitHub App, the coding agent's
+ * tools) stays under it from step 2 on, folded until step 3. Every key, command and prompt sits under
+ * data-genclass-block (test/self.test.ts).
  */
 export function getStartedPage(nonce: string, v: GetStartedView): string {
   const g = v.glance;
   const n = g.steps.filter((x) => x.done).length;
   const f = g.first;
+  const step = wizardStep(g);
   const row = (s: import("./auth.js").SetupStep): string =>
     `<li class="ob-row ${s.state}" data-key="${s.key}"><span class="ob-g" aria-hidden="true">${OB_MARK[s.state] ?? "○"}</span><span class="ob-t">${esc(s.title)}</span><span class="ob-d">${esc(s.detail)}</span>${
       s.link ? `<a class="ob-a" href="${esc(s.link.href)}">${esc(s.link.label)}</a>` : "<span></span>"
     }</li>`;
-  const cmd = (c: string, label: string): string =>
-    `<div class="gs-cmd" data-genclass-block><code>${esc(c)}</code><button class="btn sm ghost" type="button" data-copy="${esc(c)}" aria-label="${esc(label)}">Copy</button></div>`;
-  const byHand = f
-    ? `<div class="gs-way"><h2>Connect ${esc(f.name)} by hand</h2><p>In your app's folder, this adds GenClass to ${esc(f.name)} with its key. Then open a page of your app.</p>${v.command ? cmd(v.command, `Copy the command that connects ${f.name}`) : ""}<div class="gs-acts"><a class="btn sm ghost" href="/account/apps/${esc(f.id)}#connect">Other ways to connect</a></div></div>`
-    : `<div class="gs-way"><h2>Create the app here</h2><p id="gs-app-t">Name it. It gets its own key and dashboard, and its page shows the ways to connect it.</p><div class="gs-acts"><a class="btn" id="gs-new" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a></div></div>`;
-  const body = `
-<div class="sb-page gs" id="mc" tabindex="-1">
-<div class="gs-top"><div><h1>Get started</h1><p>One command sets GenClass up in your app, the whole setup the genclass command does, and this page shows each step as it runs.</p></div><span class="gs-prog" id="gs-prog"><b>${n}</b> of ${g.steps.length} done</span></div>
-<div class="gs-bar" data-n="${n}" aria-hidden="true"><i></i></div>
+  const STEPS = ["Name your app", "Add GenClass", "See your first visit"];
+  const rail = `<ol class="wz-rail" aria-label="Setup">${STEPS.map((t, i) => {
+    const k = i + 1 < step || step === 3 ? "done" : i + 1 === step ? "now" : "todo";
+    return `<li class="${k}"${k === "now" ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${k === "done" ? "✔" : i + 1}</span><span>${t}</span></li>`;
+  }).join("")}</ol>`;
+  let card: string;
+  if (!f) {
+    card = `<section class="wz" aria-labelledby="wz-h"><form id="wz-name" novalidate>
+<h2 id="wz-h">What's your app called?</h2>
+<p class="wz-sub">The website or web app you want GenClass to watch. You can rename it later.</p>
+<div class="wz-field"><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. My Shop or myshop.com" required autofocus aria-labelledby="wz-h"><button class="wz-go" type="submit" id="wz-go"><span>Continue</span></button></div>
+<p class="hint" id="namehint" hidden>From the site you checked. You can change it.</p>
+<p class="wz-err" id="wz-err" role="alert"></p>
+</form></section>`;
+  } else if (step === 2) {
+    const prompt = agentPrompt(f.token);
+    const command = v.command ?? setupCommand(f.token);
+    const tag = `<script src="${CDN_SCRIPT}" data-token="${f.token}"></script>`;
+    const tab = (id: string, title: string, sub: string, on: boolean) =>
+      `<button type="button" role="tab" class="wz-way" id="wz-t-${id}" aria-controls="wz-p-${id}" aria-selected="${on}"${on ? "" : ' tabindex="-1"'}><b>${title}</b><span>${sub}</span></button>`;
+    const line = (id: string, code: string, what: string) =>
+      `<div class="wz-line"><code id="${id}">${esc(code)}</code><button class="wz-copy" type="button" data-copy="${esc(code)}" data-target="${id}" aria-label="Copy ${what}">Copy</button></div>`;
+    card = `<section class="wz" aria-labelledby="wz-h">
+<h2 id="wz-h">Add GenClass to ${esc(f.name)}</h2>
+<p class="wz-sub">Pick the way that suits you. It takes about a minute.</p>
+<div class="wz-ways" role="tablist" aria-label="How to add GenClass">${tab("agent", "My coding agent", "Claude Code, Cursor, Codex", true)}${tab("cli", "A terminal", "One command in your app's folder", false)}${tab("tag", "A script tag", "Plain HTML, WordPress, Webflow", false)}</div>
+<div data-genclass-block>
+<div class="wz-panel" role="tabpanel" id="wz-p-agent" aria-labelledby="wz-t-agent">
+<p>Open your coding agent in your app's folder and paste this. It adds GenClass and checks that your app still works.</p>
+<pre class="wz-code" id="wz-prompt" tabindex="0">${esc(prompt)}</pre>
+<button class="wz-go" type="button" data-copy="${esc(prompt)}" data-target="wz-prompt" aria-label="Copy the prompt for your coding agent">Copy prompt</button>
+</div>
+<div class="wz-panel" role="tabpanel" id="wz-p-cli" aria-labelledby="wz-t-cli" hidden>
+<p>In your app's folder, run:</p>
+${line("wz-cmd", command, `the command that connects ${f.name}`)}
+<p class="wz-fine">It finds your framework and adds GenClass. <code>npx ${esc(RUNTIME_PKG)} remove</code> undoes it.</p>
+</div>
+<div class="wz-panel" role="tabpanel" id="wz-p-tag" aria-labelledby="wz-t-tag" hidden>
+<p>Paste this into your site's <code>&lt;head&gt;</code>, on every page.</p>
+${line("wz-tag", tag, `the script tag for ${f.name}`)}
+</div>
+</div>
+</section>
+<section class="wz wz-wait" id="wz-wait" data-app="${esc(f.id)}" aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">Waiting for the first visit</h2><p id="wz-wt" role="status">Publish the change, then open your live site. This page moves on by itself. Visits on localhost are not sent.</p></div></section>
+<p class="wz-skip"><a href="/account/apps/${esc(f.id)}">Skip for now and open the dashboard</a></p>`;
+  } else {
+    card = `<section class="wz wz-done" aria-labelledby="wz-h">
+<h2 id="wz-h"><span class="wz-ok" aria-hidden="true">✔</span> ${esc(f.name)} is connected</h2>
+<p class="wz-sub">GenClass is watching it. Your dashboard fills in as people use your app.</p>
+<a class="wz-go" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
+</section>`;
+  }
+  // the genclass command's whole setup: from step 2 on, folded until the app is connected
+  const more = !f
+    ? ""
+    : `<details class="gs-other gs-more"${step === 3 ? " open" : ""}><summary>More you can set up: tests, GitHub reviews, your coding agent's tools</summary>
+<div class="gs-prog-row"><span class="gs-prog" id="gs-prog"><b>${n}</b> of ${g.steps.length} done</span></div>
 <section class="ob" id="ob" aria-labelledby="ob-h">
 <div class="ob-bar"><span class="ob-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ob-title" id="ob-h">npx genclass onboard</span><span class="ob-live" id="ob-live" role="status"><i></i><span id="ob-live-t">not running</span></span></div>
 <div class="ob-cmd">
-<div class="ob-ask" id="ob-ask"><p><b>Run one command in your app's folder.</b> It signs in with its own code, adds GenClass to your app, puts the app in your account, adds the test workflow and connects your coding agent. Nothing to do by hand.</p><button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button></div>
+<div class="ob-ask" id="ob-ask"><p><b>One command does the whole setup.</b> Run it in your app's folder: it adds the test workflow, connects your coding agent and shows each step here.</p><button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button></div>
 <div id="ob-got" data-genclass-block hidden><div class="ob-line"><span class="p" aria-hidden="true">$</span><code id="ob-code"></code><button class="ob-copy" type="button" id="ob-copy">Copy</button></div><p class="ob-fine"><span id="ob-fine">Works once, for 10 minutes. Paste it to Claude Code, Cursor or Codex and they run it too.</span> <a href="#" id="ob-new">New command</a></p></div>
 <p class="ob-err" id="ob-err" role="alert" hidden></p>
 </div>
 <ol class="ob-rows" id="ob-rows" aria-label="The setup">${g.setup.map(row).join("")}</ol>
 <ol class="ob-log" id="ob-log" aria-label="What it did"></ol>
 </section>
-<details class="gs-other"${f ? "" : " open"}><summary>No terminal? Two other ways</summary><div class="gs-ways">
-${byHand}
-<div class="gs-way"><h2>Ask your coding agent</h2><p>Get your command above and paste it to Claude Code, Cursor, Codex or Gemini CLI: it runs the setup in your project and this page shows it.</p><div class="gs-acts"><a class="btn sm ghost" href="https://genclass.dev/docs/coding-agents" target="_blank" rel="noopener">How it works with agents</a></div></div>
-</div></details>
-<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">The genclass command</a><a href="https://discord.gg/kN9kRnFtZm" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
+</details>`;
+  const body = `
+<div class="sb-page gs" id="mc" tabindex="-1">
+<div class="gs-top"><div><h1>Get started</h1><p>Three steps, and GenClass is watching your app.</p></div></div>
+${rail}
+${card}
+${more}
+<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a><a href="https://discord.gg/KyKbg6HR76" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
 </div>`;
   return studioPage(nonce, {
     title: "Get started | GenClass",
@@ -1325,9 +1443,56 @@ ${byHand}
     railLabel: "Organization",
     css: DASH_CSS + ORG_CSS + GS_CSS,
     body: body + appNamesJson(v.projects),
-    script: CLIENT_JS + ONBOARD_JS + (f ? "" : SITE_CHECKED_JS),
+    script: CLIENT_JS + (f ? ONBOARD_JS : SITE_CHECKED_JS) + WIZARD_JS,
   });
 }
+
+/**
+ * Get started's steps in the browser: step 1's form makes the app and reloads on step 2; step 2's tabs switch the
+ * way shown (arrow keys too), and the page asks GET /api/account/projects every 4 s while the tab is shown (at once
+ * when it comes back), for half an hour, and reloads on step 3 once the app has its first visit.
+ */
+export const WIZARD_JS = `
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var f = $("wz-name");
+  if (f) {
+    var name = $("appname"), b = $("wz-go"), err = $("wz-err");
+    f.addEventListener("submit", function(ev){
+      ev.preventDefault(); err.textContent = "";
+      if (!name.value.trim()) { err.textContent = "Type your app's name first."; name.focus(); return; }
+      gcBusy(b, true, "Creating...");
+      gcPost("/api/account/projects", { name: name.value }).then(function(){ location.replace("/account/get-started"); }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    });
+  }
+  var tabs = [].slice.call(document.querySelectorAll(".wz-way"));
+  function pick(t, focus){
+    tabs.forEach(function(x){ var on = x === t; x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1; var p = $(x.getAttribute("aria-controls")); if (p) p.hidden = !on; });
+    if (focus) t.focus();
+  }
+  tabs.forEach(function(t, i){
+    t.addEventListener("click", function(){ pick(t, false); });
+    t.addEventListener("keydown", function(e){
+      var k = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!k) return;
+      e.preventDefault(); pick(tabs[(i + k + tabs.length) % tabs.length], true);
+    });
+  });
+  var wait = $("wz-wait");
+  if (!wait) return;
+  var id = wait.getAttribute("data-app"), began = Date.now(), timer = null;
+  function check(){
+    clearTimeout(timer);
+    if (Date.now() - began > 1800000) { $("wz-wt").textContent = "Still waiting. Open your live site, then reload this page."; wait.classList.add("idle"); return; }
+    if (document.hidden) return;
+    fetch("/api/account/projects", { credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      var p = j && (j.projects || []).filter(function(x){ return x.id === id; })[0];
+      if (p && (p.first_event || p.last_event)) { location.replace("/account/get-started"); return; }
+      timer = setTimeout(check, 4000);
+    }, function(){ timer = setTimeout(check, 8000); });
+  }
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) check(); });
+  timer = setTimeout(check, 4000);
+})();`;
 
 /**
  * Get started's script: "Get my command" asks POST /api/account/onboard and shows the command; the page then asks GET

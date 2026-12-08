@@ -289,7 +289,11 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
       expect(lines.join("\n")).toContain("npx genclass dashboard");
     }
     // no price, seat or plan count is written in the command: the price is genclass.dev's (plans.json changes it)
-    expect(usage(60).replace(/\s+/g, " ")).toContain("Prices: https://genclass.dev/pricing");
+    expect(usage(60).replace(/\s+/g, " ")).toContain("https://genclass.dev/pricing");
+    // plans.json version 10: every command works with a free account, and the help says so, never a paid plan's name
+    expect(usage(60).replace(/\s+/g, " ")).toContain("Every command works with a free genclass.dev account; scan <url> and fix <url> need none. Plans differ in apps, history, model runs and team");
+    expect(usage(80).replace(/\s+/g, " ")).toContain("the three worst in full (signed in: all of them)");
+    expect(USAGE).not.toMatch(/Solo Dev|free trial|comes with Pro/);
     expect(USAGE).not.toMatch(/\$\d|developer \/ month|per developer/);
     // the browser opens only for someone at a terminal (none here: a coding agent, CI, a pipe), never with --no-browser
     expect(openBrowser("https://genclass.dev/account", {})).toBe(false);
@@ -307,8 +311,9 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
     expect(status).toContain("GenClass");
     expect(status).toContain("shop");
     expect(status).toContain("Next  Sign in");
-    // the setup first, Pro's trial after it (the owner's call, 2026-11-24)
-    expect(status).toContain("Later    Runtime • Dashboard • Coding agent • Solo Dev • Suggestions");
+    // signed out the plan is no step to do (plans.json version 10: the account is free, every command works on it)
+    expect(status).toContain("Later    Runtime • Dashboard • Coding agent • Suggestions");
+    expect(status).not.toContain("Solo Dev");
     expect(status).toContain("Every part: npx genclass status --all");
     // the full list on request: every part of GenClass by name
     const all = execFileSync(process.execPath, [main, "status", "--all", "--cwd", dir], { env, encoding: "utf8" });

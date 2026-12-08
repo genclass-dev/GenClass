@@ -22,7 +22,7 @@ Thanks for looking. Issues and pull requests are welcome.
   `npm deprecate` on the registry, so `npx genclass-runtime init` still installs its newest npm version, 0.1.0-beta.3,
   with an unsupported runtime and no deprecation warning from npm. Marking it is a maintainer step:
   `npm deprecate genclass-runtime "Use @genclass/runtime: npx @genclass/runtime init"`. Use
-  `npx @genclass/runtime@beta init` (or `npx @genclass/runtime init` for 0.2.x).
+  `npx @genclass/runtime init`.
 - `sim/`, `realapps/`, `training/` produce and train on the model's data; `demos/`, `compat/`, `bench/heal/`
   evaluate the result; `bench/visual/` measures the visual checks' false reports, recall and cost (GitHub Actions
   only). `docs/runtime/RESULTS.md` is where every measured number lives.

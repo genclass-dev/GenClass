@@ -191,7 +191,7 @@ export function heatText(j: Record<string, unknown>): string {
 
   const pages = list(j.pages);
   out.push("How fast each page paints (75th percentile of real page loads; FCP good is 1,800 ms or less and poor is over 3,000 ms; LCP good is 2,500 ms or less and poor is over 4,000 ms):");
-  if (!int(j.measured)) out.push(`No paint timing yet: every page load is measured once the app runs @genclass/runtime ${clean(j.runtime, 20)} or later (npm install @genclass/runtime@beta).`);
+  if (!int(j.measured)) out.push(`No paint timing yet: every page load is measured once the app runs @genclass/runtime ${clean(j.runtime, 20)} or later (npm install @genclass/runtime).`);
   for (const p of pages.slice(0, 40)) {
     const loads = int(obj(p.lcp).n) || int(obj(p.fcp).n);
     const bits = [`- ${q(p.route, 100)}`, loads ? many(loads, "page load") : `${many(p.views, "view")}, no full page load measured`];

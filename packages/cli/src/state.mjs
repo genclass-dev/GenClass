@@ -13,9 +13,11 @@
 // - Every part of GenClass is a step (account, runtime, dashboard, test workflow, GitHub App, coding agent,
 //   suggestions), so nothing is set up somewhere this list does not show. A step that does not apply to a project
 //   says why and never blocks the ones after it.
-// - The setup comes before Pro (the owner's call, 2026-11-24): the sign-in, the runtime, the test workflow, the GitHub
-//   App and the coding agent need no Pro, and Pro's step (its free trial) comes once they are done or skipped. Only
-//   the steps after it (suggestions) wait for Pro.
+// - Every genclass command works with a free account since genclass.dev's plans.json version 10 (2026-12-04, the
+//   owner: "keep pro limits on everything for the Free as well"): the server says so in `cli` (paid: true on Free).
+//   "The command runs" (cli.paid) and "the account pays" (accountPaid: the account's plan is not Free) are two
+//   questions. A server that still sells the command (cli.paid false: an older or self-hosted one) keeps its step:
+//   the setup first, its plan after it (the owner's call, 2026-11-24), and only the suggestions wait for it.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -27,7 +29,7 @@ import { accountLabel, inspectProject } from "../../runtime/bin/lib/init.mjs";
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { gitInfo, renamedRepo } from "./git.mjs";
 import { readNotes } from "./store.mjs";
-import { ago } from "./tui.mjs";
+import { ago, clean } from "./tui.mjs";
 import { planViteSettings } from "./vite.mjs";
 
 /** Where the one workflow file goes (docs/github-app/workflows/genclass.yml). */
@@ -74,11 +76,20 @@ export function hasPlaywright(cwd, project) {
 }
 
 /**
- * What the command costs, said before the sign-in: the setup is free, and the price is genclass.dev's. No price,
- * seat or plan count is written here (plans.json changes them): once signed in, the server says them in its own
- * words (`cli.price`, the 402 needs_pro body).
+ * What the command costs, said before the sign-in: the account is free, and the plans are genclass.dev's. No price,
+ * seat, app or plan count is written here (plans.json changes them): once signed in, the server says them in its own
+ * words (`cli`, `offer`, the plan's limits).
  */
-export const PRO_TERMS = "After the setup, Solo Dev: 7 days free, card on Stripe. Prices: genclass.dev/pricing.";
+export const PRO_TERMS = "The account is free. Plans and prices: genclass.dev/pricing.";
+
+/** How many apps Free covers, in words ("Free covers 3 apps"), from the number the server sent (offer.free.apps). */
+export function freeCovers(free) {
+  const apps = free?.apps;
+  return `${clean(free?.name ?? "Free", 20)} covers ${apps === 1 ? "one app" : Number.isInteger(apps) && apps > 0 ? `${apps} apps` : "no more apps"}`;
+}
+
+/** Where more apps come from for an account whose plan covers no more: a bigger plan (Solo Dev's 10 go to Startup). */
+export const MORE_APPS = "More apps come with a bigger plan: genclass.dev/pricing";
 
 /** Free's limits as a few words ("3 apps, 7 days of history, your top 3 suggestions"), from the numbers the server sent. */
 export function freeLimits(free) {
@@ -182,7 +193,8 @@ export async function readState(o = {}, deps = {}) {
 
   /** @type {Step[]} */
   const steps = [];
-  // whether the command works for this account (it is Pro's): null when the server does not say
+  // whether the command works for this account (every plan's since plans.json version 10): null when the server does
+  // not say. Whether the account pays is another question: accountPaid
   const cli = me?.cli ?? null;
   // what this command remembers about the project between runs (store.mjs): its site, the last suggestions, the plan chosen
   const notes = readNotes(cwd);
@@ -203,15 +215,14 @@ export async function readState(o = {}, deps = {}) {
           : otherHost
             ? `the saved session is for ${otherHost}`
             : "",
-    // said before anyone signs up: the setup is free, the rest is Pro's, with its trial after the setup (the owner's
-    // calls, 2026-11-13 and 2026-11-24)
+    // said before anyone signs up: the account is free (plans.json version 10: every command works on Free)
     // the host the sign-in opens (genclass.dev, or GENCLASS_HOST in a test)
-    // someone signing in again (a saved session, or an app set up in this folder) already has an account and maybe
-    // Pro: the price is said only to someone new (the 0.3.9 user stories: it was quoted to a payer after logout)
+    // someone signing in again (a saved session, or an app set up in this folder) already has an account and maybe a
+    // plan: nothing about plans is said to them (the 0.3.9 user stories: a price was quoted to a payer after logout)
     why: creds || st.token
       ? `Opens ${host.overridden && !host.error ? new URL(host.host).host : "genclass.dev"} to sign you in again.`
-      : `Opens ${host.overridden && !host.error ? new URL(host.host).host : "genclass.dev"}. The setup is free; Solo Dev's 7-day free trial comes after it.`,
-    more: `Your account is where your apps, their dashboards and your plan live. New here? It is made on that page. Nothing is typed in the terminal. ${PRO_TERMS} Free stays on the website: one app and its totals.`,
+      : `Opens ${host.overridden && !host.error ? new URL(host.host).host : "genclass.dev"}. The account is free, and so is the setup.`,
+    more: `Your account is where your apps, their dashboards and your plan live. New here? It is made on that page. Nothing is typed in the terminal. ${PRO_TERMS}`,
     run: "npx genclass login",
     human: "approve the sign-in in your browser",
   });
@@ -255,11 +266,12 @@ export async function readState(o = {}, deps = {}) {
     human: null,
   });
 
-  // 2b. this app's plan page (genclass.dev/account/billing?project=<id>): every new app of the account sees it once
-  // (the owner's call, 2026-11-13: the paywall for everyone, and a paying account clicks Continue with Pro), and an
-  // app past the ones its plan covers waits there (past Free's one: Pro; past Pro's: Enterprise, by email). An app of
-  // a team the account is in has nothing to choose: its owner does. An account without Pro sees no plan page here:
-  // Pro's step, once the setup is done, covers the app (the owner's call, 2026-11-24: no paywall before the setup)
+  // 2b. this app's plan page (genclass.dev/account/billing?project=<id>): an app past the apps its plan covers waits
+  // there (past Free's: Solo Dev; past a paid plan's: a bigger plan), and a paying account's new app may continue
+  // with its plan there once (never required). A Free app within Free's apps has nothing to choose (plans.json version
+  // 10): no page opens for it. An app of a team the account is in has nothing to choose: its owner does. On a server
+  // that still sells the command (cli.paid false), its plan's step, once the setup is done, covers the app (the
+  // owner's call, 2026-11-24: no paywall before the setup)
   const proLater = !!cli && !cli.paid;
   const appOffer = proLater ? null : appPlanOffer(app, me?.offer ?? null, accountPaid(me));
   steps.push({
@@ -269,7 +281,9 @@ export async function readState(o = {}, deps = {}) {
     // an app the account's plan already covers (paid, in its trial, GenClass's grant) has its plan: the step is done,
     // so no page opens and nothing waits (the 0.3.9 user stories: a third browser page right after paying, and a
     // setup that stopped there). Its plan page stays one link away, in the detail
-    state: proLater ? "optional" : appOffer ? (appOffer.current && !appOffer.needs ? "done" : "todo") : app?.plan?.source && !app.needsPlan && !app.shared ? "done" : "optional",
+    // an app with its plan is done: paid, granted, or on Free within Free's apps where the command runs on Free
+    // (plans.json version 10), never "left out"
+    state: proLater ? "optional" : appOffer ? (appOffer.current && !appOffer.needs ? "done" : "todo") : app?.plan && !app.needsPlan && !app.shared && (app.plan.source || cli?.paid) ? "done" : "optional",
     blocking: !(appOffer?.current && !appOffer.needs),
     detail: !me || !app?.plan
       ? (app?.shared ? "the team's owner chooses it" : "")
@@ -279,13 +293,13 @@ export async function readState(o = {}, deps = {}) {
         ? appOffer.needs
           ? appOffer.paying
             ? `${appOffer.current ?? "Your plan"} covers no more apps`
-            : `Free covers ${appOffer.free.apps === 1 ? "one app" : `${appOffer.free.apps ?? 1} apps`}: this one needs ${appOffer.plan.name}`
+            : `${freeCovers(appOffer.free)}: this one needs ${appOffer.plan.name}`
           : appOffer.current
             ? `covered by ${appOffer.current}`
             : `${appOffer.plan.name}, ${appOffer.price}`
         : `${app.plan.name}${app.plan.source === "comp" ? " (set up by GenClass)" : ""}`,
     why: appOffer?.needs && appOffer.paying
-      ? "Your plan covers no more apps. More apps come with Enterprise, by email."
+      ? `Your plan covers no more apps. ${MORE_APPS}.`
       : appOffer?.current
         ? `Every new app has its plan page once. ${appOffer.current} covers this one: continue with it there.`
         : "This app's plan, on its page in your browser.",
@@ -340,7 +354,9 @@ export async function readState(o = {}, deps = {}) {
   else if (!repo || !repo.ok) Object.assign(gh, repo?.missing ? { state: "waiting", detail: "check it at genclass.dev/account/github", run: null } : { detail: `could not check${repo ? ` (${repo.reason})` : ""}` });
   else if (!repo.known) Object.assign(gh, { detail: "continue with GitHub to check", human: "install the GitHub App and continue with GitHub in your browser" });
   else if (!repo.installed) Object.assign(gh, { detail: `not on ${git.github} yet`, human: "install the GitHub App on this repository" });
-  else if (repo.needsPlan) Object.assign(gh, { state: "waiting", detail: "private repository: reviews come with Solo Dev", run: null });
+  // every plan reviews private repositories since plans.json version 10: an installation the server cannot tie to a
+  // plan is one not connected to this account yet
+  else if (repo.needsPlan) Object.assign(gh, { state: "waiting", detail: "private repository: connect this installation to your genclass.dev account (genclass.dev/account/github)", run: null });
   else if (repo.paused) Object.assign(gh, { state: "waiting", detail: "paused on your GitHub page at genclass.dev", run: null });
   else if (repo.evidence) Object.assign(gh, { state: "done", detail: repo.prs ? `reviewing · ${repo.prs} pull request${repo.prs === 1 ? "" : "s"} so far` : "reviewing" });
   else Object.assign(gh, { state: "waiting", detail: "installed · open a pull request and the first review appears", run: null, human: workflows.length ? "commit the workflow file and open a pull request" : "open a pull request" });
@@ -379,33 +395,39 @@ export async function readState(o = {}, deps = {}) {
     human: null,
   });
 
-  // 6b. Pro: the genclass command is Pro's (the owner's call, 2026-11-13: "let's make the entire CLI paid"), but not
-  // its setup (the owner's call, 2026-11-24: set the app up first, start the trial after). Once the parts above are
-  // done, an account without it (Pro paid or in its trial, GenClass's grant, a place in a paying team) starts it in
-  // the browser: the free trial first, the card on Stripe. The steps after this one are Pro's and wait for it. A
-  // server that does not say (`cli`), or sells nothing here, has no step.
+  // 6b. the plan. Since plans.json version 10 every plan has the whole command (`cli` paid on Free too): the step is
+  // done on a paid plan, a grant or a team's seat, and optional on Free and signed out (a bigger plan is a choice,
+  // never a wait). A server that still sells the command (cli.paid false: an older or self-hosted one) keeps the step
+  // as it was (the owner's calls, 2026-11-13 and 2026-11-24): once the setup is done the account starts that plan in
+  // the browser, its free trial first, and the steps after it wait for it. A server that does not say (`cli`) has no
+  // step to do.
+  const sells = !!cli && !cli.paid;
+  const paying = accountPaid(me);
+  const planTitle = sells ? cli.plan : clean(me?.plan?.name ?? "Plan", 20);
   steps.push({
     id: "plan",
-    title: "Solo Dev",
-    doing: cli && !cli.paid ? (cli.trialDays ? `Start your ${cli.trialDays}-day free trial` : `Start ${cli.plan}`) : "Solo Dev",
-    state: !me ? (creds && offline !== "expired" ? "optional" : "todo") : !cli ? "optional" : cli.paid ? "done" : "todo",
+    title: planTitle,
+    doing: sells ? (cli.trialDays ? `Start your ${cli.trialDays}-day free trial` : `Start ${cli.plan}`) : planTitle,
+    // done on a plan that pays (or a team's) and on a genclass.dev with every plan open (it sells nothing)
+    state: !me || !cli ? "optional" : sells ? "todo" : paying || cli.via === "open" ? "done" : "optional",
+    // nothing is said on Free or signed out (an optional step's detail is read as "left out here")
     detail: !me
-      ? creds || st.token
-        ? ""
-        : "7 days free, prices on genclass.dev/pricing"
-      : cli && !cli.paid
+      ? ""
+      : sells
         ? `${cli.price ?? cli.plan}${cli.trialDays ? `, ${cli.trialDays} days free` : ""}`
-        : cli?.paid && cli.via === "team"
+        : cli?.via === "team" || me.plan?.via === "team"
           ? "through your team's plan"
-          : cli?.paid && cli.via === "open"
+          : cli?.via === "open"
             ? "open on this genclass.dev"
-            : me.plan && me.plan.id !== "free" && me.plan.name !== "Solo Dev"
-              ? me.plan.name
-              : "",
-    why: cli && !cli.paid ? `The dashboard, problems, fixes and suggestions come with ${cli.plan}${cli.trialDays ? `, ${cli.trialDays} days free to start` : ""}.` : me ? "The dashboard, problems, fixes and suggestions come with Solo Dev." : PRO_TERMS,
-    more: `${cli && !cli.paid && cli.trialDays ? `The trial opens in your browser and the card is asked for there, on Stripe: nothing is charged if you cancel before the ${cli.trialDays} days end. ` : "Solo Dev opens in your browser and is paid there, on Stripe. "}Free stays on the website: one app and its totals. Plans and prices: genclass.dev/pricing.`,
+            : "",
+    why: sells
+      ? `The dashboard, problems, fixes and suggestions come with ${cli.plan}${cli.trialDays ? `, ${cli.trialDays} days free to start` : ""}.`
+      : me && cli
+        ? "Every genclass command works on your plan. Plans and prices: genclass.dev/pricing."
+        : PRO_TERMS,
+    more: `${sells && cli.trialDays ? `The trial opens in your browser and the card is asked for there, on Stripe: nothing is charged if you cancel before the ${cli.trialDays} days end. ` : "A paid plan opens in your browser and is paid there, on Stripe. "}Plans differ in apps, history, model runs and team. Plans and prices: genclass.dev/pricing.`,
     run: "npx genclass upgrade",
-    human: cli && !cli.paid ? `start ${cli.plan} in your browser: ${cli.checkoutUrl}` : null,
+    human: sells ? `start ${cli.plan} in your browser: ${cli.checkoutUrl}` : null,
     ...(cli ? { cli } : {}),
     after: "account",
   });
@@ -454,23 +476,32 @@ export async function readState(o = {}, deps = {}) {
   };
 }
 
-/** The account has a plan (paid, in its trial, a grant) or, as far as the command goes, a paying team. */
-export const accountPaid = (me) => !!me && (me.cli ? me.cli.paid : !!me.plan && me.plan.id !== "free");
+/**
+ * The account pays (a paid plan, in its trial, GenClass's grant) or works on a paying team's plan. Read from the
+ * account's own plan (the overview's `plan`: the team's for a member, the grant's for a grant), never from `cli.paid`,
+ * which says only that the command runs (true on Free since plans.json version 10). A server that sends no plan:
+ * `cli.paid` is all there is.
+ * @param {{ plan?: { id: string, via?: string } | null, cli?: { paid: boolean, via?: string | null } | null } | null} me
+ */
+export const accountPaid = (me) => !!me && (me.plan ? me.plan.id !== "free" || me.plan.via === "team" || me.cli?.via === "team" : !!me.cli?.paid);
 
 /**
  * What one app's plan page is for, from the account's overview: null when the app has nothing to choose there (no
- * such app, a team's app, a choice made and covered, a server that sells nothing). Else the offer the page shows:
- * `current` (the plan that covers it: Continue), `needs` (past the apps its plan covers), `paying` (the account has
- * a plan), and the page itself as `checkoutUrl`.
+ * such app, a team's app, a choice made and covered, a Free app within the apps Free covers, a server that sells
+ * nothing). Else the offer the page shows: `current` (the plan that covers it: Continue), `needs` (past the apps its
+ * plan covers: the server's needs_plan), `paying` (accountPaid), and the page itself as `checkoutUrl`.
  * @param {object | null} app the app as the overview lists it (api.mjs withPlan)
  * @param {object | null} accountOffer the overview's `offer` (the account on Free)
  * @param {boolean} paying accountPaid
  */
 export function appPlanOffer(app, accountOffer, paying) {
   if (!app || app.shared || !app.plan || !app.planUrl || (app.planChosen && !app.needsPlan)) return null;
+  // on Free and within the apps Free covers (plans.json version 10: everything but the app count, history and model
+  // runs): nothing to choose, whatever plan_chosen says
+  if (!app.needsPlan && !app.plan.source) return null;
   const covered = !!app.plan.source && !app.needsPlan;
   if (!covered && !accountOffer && !paying) return null;
-  const base = accountOffer ?? { plan: { name: "Solo Dev" }, price: "", summary: null, features: [], free: { name: "Free", apps: null } };
+  const base = accountOffer ?? { plan: { name: "a bigger plan" }, price: "", summary: null, features: [], free: { name: "Free", apps: null } };
   return { ...base, checkoutUrl: `${app.planUrl}&from=cli`, project: { id: app.id, name: app.name, token: app.token }, needs: app.needsPlan === true, current: covered ? app.plan.name : null, paying: !!paying, chosen: app.planChosen === true };
 }
 

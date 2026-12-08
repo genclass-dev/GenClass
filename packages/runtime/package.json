@@ -1,7 +1,7 @@
 {
   "name": "@genclass/runtime",
-  "version": "0.3.0-beta.11",
-  "description": "Browser library that reports race conditions in web apps while they happen (stale responses, double submits, inconsistent state, failure storms) using a small on-device model. Report-only by default; an opt-in guard mode can prevent a few of them.",
+  "version": "0.3.0",
+  "description": "GenClass runtime: a browser library that reports the bugs that raise no error in web apps (double submits, stale responses, race conditions), with the evidence, using a small on-device model. Reports only by default; guard mode is opt-in. Live Watch (beta) is off by default.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -37,7 +37,13 @@
     "on-device-ai",
     "webgpu",
     "wasm",
-    "onnx"
+    "onnx",
+    "frontend-monitoring",
+    "real-user-monitoring",
+    "session-recording",
+    "heatmap",
+    "visual-bugs",
+    "web-vitals"
   ],
   "author": "GenClass, Inc. (https://genclass.dev)",
   "sideEffects": [

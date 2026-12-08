@@ -17,11 +17,12 @@ FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every p
 
 | | Free | Solo Dev | Startup | Enterprise |
 |---|---|---|---|---|
-| Recordings kept a month, per app | 5 | 5,000 | 20,000 | no limit |
-| Live Watch | sample screens behind the trial | yes | yes | yes |
+| Recordings kept a month, per app | 5,000 | 20,000 | no limit | no limit |
+| Live Watch | yes | yes | yes | yes |
 
-(`billing/plans.json` `limits.recordings_per_month` and the `live_watch` entitlement; a collector you host yourself
-locks nothing.)
+(`billing/plans.json` version 10, 2026-12-04, `limits.recordings_per_month` and the `live_watch` entitlement; until
+then Free kept 5 and saw Live Watch's sample screens behind the trial, and Solo Dev kept 5,000 and Startup 20,000. A
+collector you host yourself locks nothing.)
 
 ## 1. What is recorded
 
@@ -181,12 +182,16 @@ monthly count bound how many.
   last 30, side by side, starting from the latest copy of the page among them, or looking back 60 chunks at a time
   for it; the screen shows as soon as one copy has come and plays forward as the rest does. The store is read ten
   chunks a request, six requests at once (a Worker keeps at most six storage connections open), and each request
-  reads its chunks in parallel. Click a screen (or Tab to it and press Enter) to follow it:
+  reads its chunks in parallel. A screen's events always play in order: what an earlier chunk still has waiting
+  plays at once before the next chunk starts (a page's leave landing after the next page's copy counted a visitor
+  still browsing as gone; 30 visitors on genclass.dev, 2026-12-04). While a screen is pressed the rows hold still,
+  and the click follows the screen that was pressed. Click a screen (or Tab to it and press Enter) to follow it:
   it is shown alone, as large as fits beside a panel that lists the visit and what they do ("Clicked 'Add to cart'",
   from the rebuilt page's own button text), with "2 of 9" and buttons for the previous and next visitor. Esc or
   Everyone goes back, and the arrow keys go to the previous or next visitor, wherever the focus is on the page (not
-  while typing in a field, nor under the recording player). Free sees sample screens behind a card with the trial; an
-  app that has never recorded is told how to turn it on.
+  while typing in a field, nor under the recording player). A plan without Live Watch (Free until plans.json version
+  10; none since) sees sample screens behind a card with the trial; an app that has never recorded is told how to turn
+  it on.
 - **Recordings**: the table the Activity view uses (when, first page, device, location, pages, length, problems, Play),
   this month's count against the plan's limit, and a player: play and pause, 1x to 8x, skip idle time, a timeline
   with page loads, clicks and problems, arrow keys to jump 5 s. An app with no recordings gets the one line to add and

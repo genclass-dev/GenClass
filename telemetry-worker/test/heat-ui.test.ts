@@ -382,7 +382,7 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
     for (const pg of a.pages as any[]) Object.assign(pg, { fcp: null, lcp: null, ttfb: null, largest: null, parts: null, measured: 0 });
     const p = await page(APP, ACCOUNT, a);
     expect(p.errors).toEqual([]);
-    expect(p.text()).toContain("No paint timing yet. Every page load is measured once your app runs @genclass/runtime 0.3.0-beta.11 or later: npm install @genclass/runtime@beta");
+    expect(p.text()).toContain("No paint timing yet. Every page load is measured once your app runs @genclass/runtime 0.3.0-beta.11 or later: npm install @genclass/runtime");
     expect(p.heatEl.querySelectorAll(".hm-els tbody tr").length).toBe(2);
     await p.close();
   });

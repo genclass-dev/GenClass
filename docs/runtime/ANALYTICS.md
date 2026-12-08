@@ -4,9 +4,9 @@ GenClass interaction analytics count page views, engaged time, scroll depth and 
 clicks) per element, for an app's own dashboard on genclass.dev. They are off by default, need telemetry on and the
 app's token (or a custom telemetry endpoint), are turned off by every telemetry opt-out and Global Privacy Control,
 never record element text, and never reach the model or a decision. Status: merged into `main` on 2026-10-18 and
-shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22, npm's `beta` dist-tag); visits, funnels, navigation paths
-and the version check (sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25); the newest release is
-0.3.0-beta.5 (2026-11-02). npm's `latest`, 0.2.3, has no analytics (section 4.1).
+shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22); visits, funnels, navigation paths and the version check
+(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0, npm's `latest` since 2026-12-05, has all
+of it; 0.2.x has no analytics (section 4.1).
 
 Design written 2026-10-17 and **approved by the owner the same day** with every recommendation in
 [section 9](#9-decisions-for-the-owner) (AGENTS.md rule 8: widening what telemetry sends needs that OK). **Built**
@@ -16,9 +16,9 @@ from this note are in [section 10](#10-implementation-notes). First-load cost:
 [RESULTS.md section 15](RESULTS.md#analytics). Adopting them on genclass.dev itself is section 7: the site pinned
 0.2.2 when this was written, and its pages were unchanged as of 2026-10-25 (sections 10 and 11.3).
 
-**Plans (2026-11-11).** On genclass.dev the dashboard shows these analytics on the Team and Enterprise plans
-(`billing/plans.json`, the `analytics` entitlement). The collector counts them for every app that turns them on,
-whatever its plan, and leaves them out of the stats it serves to a plan without them
+**Plans.** On genclass.dev the dashboard shows these analytics on every plan since `billing/plans.json` version 10
+(2026-12-04; on paid plans only from 2026-11-11 until then; the `analytics` entitlement). The collector counts them
+for every app that turns them on, whatever its plan, and leaves them out of the stats it serves to a plan without them
 (`telemetry-worker/src/dashboard.ts` stripAnalytics), so an upgrade shows what was counted before it. Nothing in the
 runtime changes with the plan, and a collector you host yourself shows them to everyone.
 
@@ -27,7 +27,7 @@ default so they can see visitors": from genclass 0.3.14 the setup's runtime step
 new `--analytics` flag, which writes `analytics: true` next to the app's token (`data-analytics="on"` on a script
 tag, `analytics=on` in the Astro meta line). The step's sentence and init's lines say what is counted, the consent
 advice of section 5 and the switch before anything is written; `genclass setup --no-analytics` leaves them out and
-`genclass analytics on` / `off` changes it later (`off` without Pro, like every opt-out). The runtime's own default
+`genclass analytics on` / `off` changes it later (`off` on every plan, like every opt-out). The runtime's own default
 stays off (`init` without the flag, the script tag, `GenClass.init()`), and an app set up before that release is not
 changed. Section 5 still holds: an app with visitors in the EU, the EEA or the UK starts analytics after consent.
 
@@ -184,7 +184,7 @@ adds counters for `interactions` events, in the existing `daily` and `hourly` ta
 
 Interaction counters get their own per-batch budget (200 counters), so they never push out the diagnostics counters
 (`MAX_COUNTERS`). A batch that repeats one already counted is skipped as today. Retention is the dashboard's: 90 days
-(1 year on Enterprise), hourly rows 48 hours.
+(a year on a paid plan), hourly rows 48 hours.
 
 **Dashboard.** A "How visitors use this app" section on the app dashboard (`src/pages.ts`, every plan, the same range
 picker), filled once the app has sent `interactions` events (before that, the setup below, with the runtime they
@@ -201,7 +201,7 @@ need: section 4.1), using the page's existing table and card styles:
   and 11) and Funnels (Fig. 4: per step the visits, the share of step 1 and of the step before, where most visits are
   lost, and an editor: a name and one route per line). For an app without analytics the Visitors view is one big
   button, "Copy the prompt for your coding agent" (the same button sits in account mode's Connect panel), that copies
-  a prompt to install `@genclass/runtime@beta`, add `analytics: true` with the app's token to whichever config the app
+  a prompt to install `@genclass/runtime`, add `analytics: true` with the app's token to whichever config the app
   uses, respect consent with `runtime.analytics.start()`, run the dev server once and say where the numbers appear.
 
 The footer stays true and gets one clause: "…and, for apps that turn on interaction analytics, page views, time on
@@ -248,10 +248,9 @@ GenClass.init({ token: "gc_…", analytics: true });
 
 ### 4.1 Which runtime: loud, never silent
 
-Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1**, on npm's `beta` dist-tag (install it with
-`npm install @genclass/runtime@beta`, `npx @genclass/runtime@beta init`, or a script tag pinned to the exact version,
-`@0.3.0-beta.5` on 2026-11-03). npm's `latest` is still `0.2.3` until 0.3.0 is stable, and `0.2.x` and `0.3.0-beta.0`
-have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
+Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1** and are in 0.3.0, npm's `latest` since
+2026-12-05 (install it with `npm install @genclass/runtime`, `npx @genclass/runtime init`, or a script tag pinned to
+the exact version, `@0.3.0`). `0.2.x` and `0.3.0-beta.0` have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
 `runtime.analytics`, nothing sent; a TypeScript app gets a type error for the unknown option). Those releases cannot
 change, so every path that the newest line controls says it instead:
 
@@ -266,7 +265,7 @@ change, so every path that the newest line controls says it instead:
 - **The CLI.** `init` prints its version and the dist-tag it came from, says when npm has a newer release, and
   upgrades an older `@genclass/runtime` in the project instead of keeping it (packages/runtime/README.md, "Which
   version").
-- **`genclass_setup`** (`@genclass/mcp`) prints `npm install @genclass/runtime@beta` for a project on 0.2.x, on a range
+- **`genclass_setup`** (`@genclass/mcp`) prints `npm install @genclass/runtime` for a project on 0.2.x, on a range
   without a version (`*`, `latest`) or with an older installed copy.
 - **The dashboard.** Under the copy-prompt button, the Visitors view of an app without interaction data says that
   analytics need 0.3.0-beta.1 or later with the install line and names the app's older runtime versions from its own
@@ -345,8 +344,9 @@ a consent banner (section 7 step 4).
    default-on clickstream from every app using GenClass would change what the library is.
 3. **Element key sources**: data attributes, then ids, then link targets, then stable class names, then a structural
    path. Recommended. The stricter alternative drops ids and class names (more `nth-of-type` paths, less readable).
-4. **Storage**: `interactions` events stored in R2 with the batch (90 days, 1 year on the Enterprise plan, and in
-   the data export, which was a paid feature when this was written, on every plan from 2026-10-19 and part of Team and Enterprise since 2026-11-11), but never
+4. **Storage**: `interactions` events stored in R2 with the batch (90 days, a year on a paid plan, and in the data
+   export, which was a paid feature when this was written, on every plan from 2026-10-19, paid plans' only from
+   2026-11-11, and every plan's again since plans.json version 10, 2026-12-04), but never
    used for model training. The alternative strips them from R2 and keeps only the dashboard counters.
 5. **genclass.dev**: which of the two options in section 7 step 3, and how to handle consent for EU, EEA and UK
    visitors (section 7 step 4).
@@ -382,8 +382,9 @@ What the build (2026-10-18) does where this note was not specific, or differs:
 - **Admin.** `site/src/admin.js` marks `genclass.dev` and `www.genclass.dev` as test hosts, so their sessions,
   decisions and detections stay out of the model numbers unless "Include test traffic" is ticked; it never reads
   `interactions` events.
-- **Not done here:** `billing/plans.json` still says "Interaction analytics (coming next)" for Free (every plan has it); it becomes
-  available when a runtime with analytics is on npm. genclass.dev's own pages are unchanged (section 7).
+- **Not done here:** genclass.dev's own pages are unchanged (section 7). (`billing/plans.json` said "Interaction
+  analytics (coming next)" for Free until a runtime with analytics was on npm; version 10 lists visitor analytics on
+  every plan.)
 
 ## 11. Navigation paths (2026-10-25)
 

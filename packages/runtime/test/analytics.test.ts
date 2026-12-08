@@ -206,7 +206,7 @@ describe("interaction analytics: loud when the code is missing or from another v
     expect(versionMismatch(undefined)).toBeNull();
     expect(versionMismatch(RUNTIME_VERSION)).toBeNull();
     expect(versionMismatch("0.0.0-other")).toContain(`is @genclass/runtime ${RUNTIME_VERSION} but the script tag that loaded it is 0.0.0-other`);
-    expect(versionMismatch("0.0.0-other")).toContain(`need ${ANALYTICS_SINCE} or later: npm install @genclass/runtime@beta`);
+    expect(versionMismatch("0.0.0-other")).toContain(`need ${ANALYTICS_SINCE} or later: npm install @genclass/runtime`);
     expect(ANALYTICS_SINCE).toBe("0.3.0-beta.1");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     analyticsRegistry.loader = analyticsLoader(chunk, "0.0.0-other", URL0, () => undefined);

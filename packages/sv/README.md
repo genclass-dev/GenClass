@@ -36,7 +36,7 @@ SvelteKit runs `src/hooks.client` in the browser before the app starts, so GenCl
 components and stores. Server rendering, hydration and your server code are not touched. Nothing is drawn on your
 pages: the add-on never adds GenClass's devtools overlay.
 
-Every line it adds carries the `genclass:init` marker that `npx @genclass/runtime@beta init` writes, so GenClass's own
+Every line it adds carries the `genclass:init` marker that `npx @genclass/runtime init` writes, so GenClass's own
 CLI recognises the setup and can take it out again. Running the add-on twice adds nothing twice; running it again
 with other answers switches the mode or the telemetry line in place.
 
@@ -90,7 +90,7 @@ To turn GenClass off for a page load: `?genclass=off`.
 ## Remove it
 
 ```sh
-npx @genclass/runtime@beta remove
+npx @genclass/runtime remove
 ```
 
 It deletes the marked lines and the hooks file if the add-on created it, gives `src/app.html` back as it was, and

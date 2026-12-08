@@ -27,12 +27,18 @@
 //   nonce still decides every inline script.
 // - The tag is `defer`, as on the site: a slow or blocked jsDelivr never holds up the dashboard. The page's own inline
 //   scripts run before it, so requests they start while the page loads are not seen; everything after is.
+// - Whose visit: the recorder sends without cookies, so a recording names no account. On the signed-in pages (under
+//   /account, never the sample dashboard) a second, inline script (selfPair) reads the recording's id, which the
+//   recorder keeps in sessionStorage, and posts it to this worker with the session cookie (POST
+//   /api/account/self-watch, src/auth.ts; src/watch.ts pairRecording). That is all it sends, and only when a
+//   recording exists: an opt-out, a visit from a consent region or a blocked CDN means no id and no request.
+//   PRIVACY.md "GenClass on genclass.dev's own pages" says so; change the two together.
 // - Never throws into a response: any failure returns the page as it was.
 
 /** The runtime these pages load, with the script-tag file's SRI hash (`npx @genclass/runtime@<version> init --dry-run`
  * prints it) and the onnxruntime-web version that runtime depends on (its package.json). Change the three together. */
-export const SELF_RUNTIME = "0.3.0-beta.11";
-export const SELF_RUNTIME_SRI = "sha384-cSpUObr6tezhHnQ7gG2RdTgOATkoTMaWOhHmGr/n/NIZ27kAhQQxWoOHGy1RUFSw";
+export const SELF_RUNTIME = "0.3.0";
+export const SELF_RUNTIME_SRI = "sha384-ogQ2qocSdS1O81cIU/MOFmkWTeQyyovH0cD7AxHuLxhBBk6UyXCsECp0t8tZTY6E";
 export const SELF_ORT = "1.30.0";
 
 const CDN = "https://cdn.jsdelivr.net/npm";
@@ -76,13 +82,40 @@ function endpointOf(env: SelfEnv): URL | null {
   }
 }
 
-/** The script tag (and, for a collector of your own, the line that names its endpoint), ending in a newline. */
-export function selfTag(nonce: string, token: string, endpoint: URL | null = null): string {
+/** The signed-in pages, where a recording is paired with the account (never the sample dashboard, which has none). */
+const SIGNED_IN = /^\/account(\/|$)/;
+
+/** Where the recorder keeps its recording's id: the runtime's STORE_KEY (packages/runtime/src/watch/index.ts) + the app's key. */
+export const WATCH_STORE = "genclass.watch.";
+
+/**
+ * Whose visit: the inline script that tells the collector which recording is the signed-in account's. It reads
+ * sessionStorage[WATCH_STORE + token] (`{ r: <16 hex>, ... }`) 3, 10 and 30 seconds after the page loads and again
+ * when the tab is looked at, and posts a new id once: `{ rec }`, same origin, with the session cookie.
+ */
+export function selfPair(nonce: string, token: string): string {
+  return (
+    `<script nonce="${nonce}">(function(){var k="${WATCH_STORE}${token}",sent="";` +
+    `function tell(){try{var v=JSON.parse(sessionStorage.getItem(k)||"null"),r=v&&v.r;` +
+    `if(typeof r!=="string"||r===sent||!/^[0-9a-f]{16}$/.test(r))return;sent=r;` +
+    `fetch("/api/account/self-watch",{method:"POST",credentials:"same-origin",keepalive:true,headers:{"content-type":"application/json"},body:JSON.stringify({rec:r})})` +
+    `.catch(function(){sent=""})}catch(e){}}` +
+    `[3000,10000,30000].forEach(function(ms){setTimeout(tell,ms)});` +
+    `document.addEventListener("visibilitychange",function(){if(!document.hidden)setTimeout(tell,3000)})})();</script>\n`
+  );
+}
+
+/**
+ * The script tag (and, for a collector of your own, the line that names its endpoint; with `pair`, the lines that say
+ * whose visit it is), ending in a newline.
+ */
+export function selfTag(nonce: string, token: string, endpoint: URL | null = null, pair = false): string {
   // JSON inside a script element: "<" written as \u003c, so the address can never close the element
   const cfg = endpoint ? `<script nonce="${nonce}">window.GENCLASS_CONFIG=${JSON.stringify({ telemetry: { endpoint: endpoint.href } }).replace(/</g, "\\u003c")}</script>\n` : "";
   return (
     `${cfg}<script nonce="${nonce}" src="${RUNTIME_DIR}dist/genclass.global.min.js" integrity="${SELF_RUNTIME_SRI}" crossorigin="anonymous" defer ` +
-    `data-mode="heal" data-visual="fix" data-watch="on" data-token="${token}"></script>\n`
+    `data-mode="heal" data-visual="fix" data-watch="on" data-token="${token}"></script>\n` +
+    (pair ? selfPair(nonce, token) : "")
   );
 }
 
@@ -114,7 +147,8 @@ export async function selfPage(request: Request, env: SelfEnv, res: Response): P
     if (!token || !TOKEN_RE.test(token) || request.method !== "GET" || res.status !== 200) return res;
     if (!(res.headers.get("content-type") ?? "").startsWith("text/html")) return res;
     const url = new URL(request.url);
-    if (!selfWatched(url.pathname.replace(/\/+$/, ""))) return res;
+    const path = url.pathname.replace(/\/+$/, "");
+    if (!selfWatched(path)) return res;
     const csp = res.headers.get("content-security-policy") ?? "";
     const nonce = /script-src 'nonce-([A-Za-z0-9_-]+)'/.exec(csp)?.[1];
     if (!nonce) return res;
@@ -125,7 +159,7 @@ export async function selfPage(request: Request, env: SelfEnv, res: Response): P
     const at = html.indexOf(HEAD_START);
     if (at < 0) return page(html);
     const cut = at + HEAD_START.length;
-    return page(html.slice(0, cut) + selfTag(nonce, token, endpoint) + html.slice(cut), policy);
+    return page(html.slice(0, cut) + selfTag(nonce, token, endpoint, SIGNED_IN.test(path)) + html.slice(cut), policy);
   } catch {
     return html === null ? res : page(html);
   }

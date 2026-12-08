@@ -1,4 +1,4 @@
-// Forwarding (a paid feature): each new detection an owned app reports is sent, server-side from the collector, to
+// Forwarding (on every plan since billing/plans.json version 10; a paid feature before): each new detection an owned app reports is sent, server-side from the collector, to
 // the destinations its owner turned on: Sentry (envelope API), PostHog (capture API), Datadog (logs intake), Slack
 // (incoming webhook) or any HTTPS endpoint (JSON signed with HMAC-SHA256).
 //

@@ -89,7 +89,7 @@ export default defineAddon({
       options.telemetry
         ? `Anonymous diagnostics are on for your deployed site (never from localhost). To turn them off, add ${color.path('<meta name="genclass" content="telemetry=off" />')} to ${color.path(`${directory.src}/app.html`)}. What is sent: ${color.website(TELEMETRY_DOC)}`
         : `Anonymous diagnostics are off: ${color.path(`${directory.src}/app.html`)} has ${color.path('<meta name="genclass" content="telemetry=off" />')}. What turning them on would send: ${color.website(TELEMETRY_DOC)}`,
-      `To take GenClass out again: ${color.command("npx @genclass/runtime@beta remove")}`,
+      `To take GenClass out again: ${color.command("npx @genclass/runtime remove")}`,
     ];
   },
 });

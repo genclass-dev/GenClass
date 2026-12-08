@@ -394,7 +394,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
 });
 
 describe("snippets: the runtime that reads the token", () => {
-  it("the script tag pins an exact version (the unversioned URL serves npm's latest, 0.2.x, which ignores a token)", () => {
+  it("the script tag pins an exact version (the unversioned URL serves npm's latest and the CDN cache may serve an older one)", () => {
     expect(CDN_SCRIPT).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime@\d+\.\d+\.\d+(-[0-9a-z.]+)?$/);
     expect(CDN_SCRIPT).toBe(`https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`);
     // while it is a prerelease the npm and npx commands name its dist-tag (plain `@genclass/runtime` installs latest)
@@ -402,10 +402,10 @@ describe("snippets: the runtime that reads the token", () => {
     for (const html of [setupOf(), setupOf({ runtimeReady: true }), dashboardPage("n", { name: "a", token: "gc_TestToken0123456789abc", created: "", lastEvent: null })]) {
       expect(html).toContain(CDN_SCRIPT);
       expect(html).not.toMatch(/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime["' ]/);
-      // npm and npx name the beta dist-tag while the runtime that reads keys is a prerelease
+      // npm and npx name a dist-tag only while the newest runtime is a prerelease (0.3.0 is latest: none)
       expect(html).toContain(`npx ${RUNTIME_PKG} init`);
       expect(html.includes(`npm i ${RUNTIME_PKG}`) || html.includes(`npm install ${RUNTIME_PKG}`)).toBe(true);
-      expect(html).not.toMatch(/npx @genclass\/runtime (init|login)/);
+      expect(html).not.toContain("@genclass/runtime@beta");
     }
     // until RUNTIME_ON_NPM reaches it, /start and private dashboards say first that it is not on npm yet
     expect(setupOf()).toContain("Not on npm yet.");
@@ -1184,7 +1184,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Cyber Safe", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -1198,6 +1198,13 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(vh("#usage")).toBe(true);
     expect(vh("#pname")).toBe(true);
     expect(r.text("#vtitle")).toBe("Problems");
+    // Cyber Safe took Activity's place in the rail (recent activity stays under the Problems menu)
+    (r.doc.querySelector('.snav a[href="#cyber"]') as unknown as HTMLElement).click();
+    expect(vh("#cyber")).toBe(false);
+    expect(vh("#found")).toBe(true);
+    expect(r.doc.querySelector("#cyber")!.getAttribute("data-cyber")).toBe("/api/account/projects/0123456789abcdef/cyber");
+    expect(r.doc.querySelector('.sb-pm a[href="#recent-s"]')).not.toBeNull();
+    (r.doc.querySelector('.snav a[href="#found"]') as unknown as HTMLElement).click();
     expect(vh('.sb-pm[aria-label="Problems"]')).toBe(false);
     expect(vh('.sb-pm[aria-label="Visitors"]')).toBe(true);
     expect(r.doc.querySelector('.snav a[href="#found"]')!.getAttribute("aria-current")).toBe("true");
@@ -2067,18 +2074,18 @@ describe("the site the visitor checked names their first app (the owner, 2026-11
   const site = (o: Record<string, unknown> = {}) => ({ host: "polarparts.ca", name: "polarparts.ca", at: Date.now() - DAY, ...o });
   const firstRun = () => getStartedPage("n", { account, projects: [], glance: glanceOf(), command: null });
 
-  it("Get started: with no app yet, the first step creates the app under the site checked", () => {
+  it("Get started: with no app yet, the name field is filled in with the site checked, and says so", () => {
     const { doc, close } = run(firstRun(), site());
-    expect(doc.querySelector("#gs-new")!.getAttribute("href")).toBe("/account/new?name=polarparts.ca");
-    expect(doc.querySelector("#gs-app-t")!.textContent).toBe("Start with polarparts.ca, the site you checked. You can rename it.");
+    expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("polarparts.ca");
+    expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(false);
     close();
   });
 
-  it("Get started: nothing kept, kept over 14 days ago, a blank or broken value, or storage that throws: the plain step", () => {
+  it("Get started: nothing kept, kept over 14 days ago, a blank or broken value, or storage that throws: an empty field", () => {
     for (const [kept, opts] of [[undefined, {}], [site({ at: Date.now() - 15 * DAY }), {}], [site({ name: "  " }), {}], ["{not json", {}], [site(), { throws: true }]] as const) {
       const { doc, close } = run(firstRun(), kept, opts);
-      expect(doc.querySelector("#gs-new")!.getAttribute("href")).toBe("/account/new");
-      expect(doc.querySelector("#gs-app-t")!.textContent).toBe("Name it. It gets its own key and dashboard, and its page shows the ways to connect it.");
+      expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("");
+      expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(true);
       close();
     }
   });
@@ -2087,7 +2094,7 @@ describe("the site the visitor checked names their first app (the owner, 2026-11
     const g = glanceOf({ first: { id: shop.id, name: "Shop", token: "gc_TestToken0123456789abc", live: false }, steps: [{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: false }] });
     const html = getStartedPage("n", { account, projects: [shop], glance: g, command: "npx genclass init gc_TestToken0123456789abc" });
     expect(html).not.toContain(SITE_CHECKED_JS);
-    expect(html).not.toContain('id="gs-new"');
+    expect(html).not.toContain('id="appname"');
   });
 
   it("Create a new app: an empty name is filled in with the site checked, and says so; the visitor can still change it", () => {

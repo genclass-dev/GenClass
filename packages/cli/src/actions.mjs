@@ -27,7 +27,7 @@ import { c, interactive, out, printChange, stopOnEnter, sym } from "../../runtim
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
 import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
-import { accountPaid, agentConfigs, appPlanOffer, WORKFLOW_PATH } from "./state.mjs";
+import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, planCard, spinner, warn } from "./tui.mjs";
 import { planViteSettings } from "./vite.mjs";
 
@@ -101,14 +101,15 @@ export async function signIn(o = {}) {
   return "done";
 }
 
-// ------------------------------------------------------------------------------------------------ 6b. Pro
+// ------------------------------------------------------------------------------------------- 6b. the plan
 
 /**
- * The Pro step, once the setup's steps are done (state.mjs, step "plan"; the owner's call, 2026-11-24: set the app up
- * first, start the trial after): the rest of the genclass command is Pro's (2026-11-13), so an account without it
- * sees the paywall (paywall.mjs startPro): the card, then Enter, which opens the checkout with its free trial and
- * waits for the payment. There is no Free here. Returns "done" once Pro is on, "skipped" when there is nothing to
- * start, and "quit" otherwise (the walk ends: what is after it is Pro's).
+ * The plan step, once the setup's steps are done (state.mjs, step "plan"; the owner's call, 2026-11-24: set the app up
+ * first, start the trial after). Since plans.json version 10 every plan has the whole command, so there is nothing to
+ * start ("skipped"). On a server that still sells the command (cli.paid false), an account without it sees the
+ * paywall (paywall.mjs startPro): the card, then Enter, which opens the checkout with its free trial and waits for
+ * the payment. Returns "done" once the plan is on, "skipped" when there is nothing to start, and "quit" otherwise
+ * (the walk ends: what is after it waits for the plan).
  * @param {{ fetchFn?: typeof fetch, waitMs?: number, everyMs?: number }} [deps]
  */
 export async function choosePlan(state, o = {}, deps = {}) {
@@ -117,7 +118,8 @@ export async function choosePlan(state, o = {}, deps = {}) {
   // the app has GenClass and is in the account: that is said first, above the card
   const setUp = state.steps.find((s) => s.id === "runtime")?.state === "done";
   // seen once already in this process (the prompt): one line, not the card again
-  const opts = { ...o, ...(setUp ? { lead: "Your app is set up." } : {}), again: setUp ? "Your app is set up. The rest comes with Solo Dev." : "The rest comes with Solo Dev." };
+  const rest = `The rest comes with ${clean(cli.plan, 20)}.`;
+  const opts = { ...o, ...(setUp ? { lead: "Your app is set up." } : {}), again: setUp ? `Your app is set up. ${rest}` : rest };
   return (await (await import("./paywall.mjs")).startPro(cli, state.account?.offer ?? null, opts, deps)) ? "done" : "quit";
 }
 
@@ -147,13 +149,14 @@ export function upgradeOffer(state, name = null) {
 }
 
 /**
- * An app of the account with no plan chosen yet (on Free, nothing paid, granted or chosen on its page): the owner's
- * rule (2026-11-12) is that it has its plan chosen before anything else, Pro or Free with a reason, so this opens its
- * plan page in the browser and waits for the choice. `id` names the app; without it, this folder's. Without a
- * terminal it says where the page is and goes on. Returns "chosen", "none" (nothing to choose: a plan, a grant, a
- * choice already, nothing sold, or an account without Pro yet, whose Pro step comes after the setup), "covered" (the account's plan covers it; Continue was not clicked yet, which
- * blocks nothing), "locked" (past the apps a paying account's plan covers: Enterprise, by email) or "open" (the
- * choice was not made).
+ * An app of the account past the apps its plan covers (the server's needs_plan): it waits on its plan page, which
+ * this opens in the browser, waiting for the choice. A Free app within Free's apps has nothing to choose (plans.json
+ * version 10; state.mjs appPlanOffer). `id` names the app; without it, this folder's. Without a terminal it says
+ * where the page is and goes on. Returns "chosen", "none" (nothing to choose: a plan, a grant, a choice already, an
+ * app Free covers, nothing sold, or, on a server that still sells the command, an account without it yet, whose plan
+ * step comes after the setup), "covered" (the account's plan covers it; Continue was not clicked yet, which blocks
+ * nothing), "locked" (past the apps a paying account's plan covers: a bigger plan, genclass.dev/pricing) or "open"
+ * (the choice was not made).
  */
 export async function planNow(o = {}, deps = {}, id = null) {
   let state;
@@ -162,15 +165,15 @@ export async function planNow(o = {}, deps = {}, id = null) {
   } catch {
     return "none";
   }
-  // an account without Pro sees no plan page before the setup is done: Pro's step, at the end of it, covers the app
-  // (the owner's call, 2026-11-24)
+  // on a server that still sells the command, an account without it sees no plan page before the setup is done: its
+  // plan's step, at the end of it, covers the app (the owner's call, 2026-11-24)
   if (state.account?.cli && !state.account.cli.paid) return "none";
   const app = (state.projects ?? []).find((p) => (id ? p.id === id : p.token === state.app?.token) && !p.shared);
-  // version 5 (2026-11-13): every new app sees its plan page, a paying account's too (it goes on with its plan
-  // there), and an app its plan does not cover waits there (state.mjs appPlanOffer)
+  // an app its plan does not cover waits on its page; a paying account's new app may continue with its plan there
+  // (state.mjs appPlanOffer)
   const offer = appPlanOffer(app, state.account?.offer ?? null, !!state.account && accountPaid(state.account));
   if (!offer) return "none";
-  // past the apps a paying account's plan covers: nothing to pay for here, more apps are Enterprise's (by email)
+  // past the apps a paying account's plan covers: nothing to pay for here, more apps come with a bigger plan
   if (offer.needs && offer.paying && !offer.appsPerUnit) {
     if (!o.json) await projectPlan(offer, o, deps);
     return "locked";
@@ -208,20 +211,19 @@ export async function checkout(offer, o = {}, deps = {}) {
 
 /**
  * One app's plan, on its page in the browser (genclass.dev/account/billing?project=<id>): the paid plan large, with
- * its price and what it has, and a very small "Try for free (limited)" under it (none for an app past the ones Free
- * covers). The command opens the page and waits for the choice made there: a payment, or Free for now. Without a
- * terminal (--yes, a coding agent) it opens the page and goes on, and the step stays open until the choice is made.
- * Returns "done" once the app has its plan; "quit" when the wait ended without a choice (the setup stops there);
- * "skipped" without a terminal.
+ * its price and what it has. The command opens the page and waits for the choice made there: a payment, or Free for
+ * an app Free still covers. Without a terminal (--yes, a coding agent) it opens the page and goes on, and the step
+ * stays open until the choice is made. Returns "done" once the app has its plan; "quit" when the wait ended without
+ * a choice (the setup stops there); "skipped" without a terminal.
  * @param {{ plan: { name: string }, price: string, free: { name: string, apps: number | null }, checkoutUrl: string, project: { id: string, name: string, token: string }, needs: boolean }} offer
  */
 export async function projectPlan(offer, o = {}, deps = {}) {
   const name = clean(offer.project.name, 30);
-  // a paying account past the apps its plan covers: its page sells nothing (more apps are Enterprise's, by email),
-  // so nothing is opened or waited for: the line, where the address is, and the setup goes on
+  // a paying account past the apps its plan covers: its page sells nothing for it (more apps come with a bigger
+  // plan), so nothing is opened or waited for: the line, where the address is, and the setup goes on
   if (offer.needs && offer.paying && !offer.appsPerUnit) {
     out();
-    warn(`Your plan covers no more apps, and ${name} is one more. More apps come with Enterprise, by email.`);
+    warn(`Your plan covers no more apps, and ${name} is one more. ${MORE_APPS}.`);
     out(`  ${c.gray("The address, on its plan page:")}`);
     out(`    ${c.cyan(offer.checkoutUrl)}`);
     note("Or delete an app you no longer need, in the browser.");
@@ -235,8 +237,8 @@ export async function projectPlan(offer, o = {}, deps = {}) {
       : offer.needs && offer.paying
         ? `Your plan covers no more apps: add ${offer.appsPerUnit} more for ${name} on its plan page.`
         : offer.needs
-          ? `Free covers ${offer.free.apps === 1 ? "one app" : `${offer.free.apps ?? 1} apps`} and this is one more: it needs ${offer.plan.name}${offer.price ? `, ${offer.price}` : ""}.`
-          : `${offer.price ? `${offer.plan.name} is ${offer.price}.` : `${offer.plan.name} is on the plan page.`} Or try ${offer.free.name.toLowerCase()} for now (limited), on the same page.`,
+          ? `${freeCovers(offer.free)} and this is one more: it needs ${offer.plan.name}${offer.price ? `, ${offer.price}` : ""}.`
+          : `${offer.price ? `${offer.plan.name} is ${offer.price}, on the plan page.` : `${offer.plan.name} is on the plan page.`} ${name} stays on ${clean(offer.free?.name ?? "Free", 20)} until then.`,
   );
   if (o.yes || !interactive()) {
     out(`  Open  ${c.cyan(offer.checkoutUrl)}`);
@@ -245,9 +247,14 @@ export async function projectPlan(offer, o = {}, deps = {}) {
   }
   const got = await waitForPlan(offer, o, deps);
   if (got) return "done";
-  // the setup goes on only once the app has its plan: Team, or Free with what stops the person from paying (the
-  // owner's call, 2026-11-12)
-  note(offer.current ? `${name} goes on with ${clean(offer.current, 20)} once you continue on ${offer.checkoutUrl}` : `${name} has no plan yet: ${offer.needs ? offer.plan.name : `${offer.plan.name}, or ${offer.free.name} for now`}, on ${offer.checkoutUrl}`);
+  // an app past its plan's apps goes on only once it has a plan; one Free covers (upgrade asked for) stays on Free
+  note(
+    offer.current
+      ? `${name} goes on with ${clean(offer.current, 20)} once you continue on ${offer.checkoutUrl}`
+      : offer.needs
+        ? `${name} has no plan yet: ${offer.plan.name}, on ${offer.checkoutUrl}`
+        : `${name} stays on ${clean(offer.free?.name ?? "Free", 20)}. ${offer.plan.name} is on ${offer.checkoutUrl}`,
+  );
   return "quit";
 }
 
@@ -278,13 +285,15 @@ async function waitForPlan(offer, o = {}, deps = {}) {
       else if (p?.plan && (p.plan.id !== "free" || p.plan.source) && !p.needsPlan) got = "paid";
       // Free counts only when it is chosen now: a choice made before this wait is not an answer to it
       else if (p?.planChosen && !offer.chosen && !offer.needs && !p.needsPlan) got = "free";
-    } else if (me.cli ? me.cli.paid : me.plan && me.plan.id !== "free") got = "paid";
+    }
+    // the account's own plan, never cli.paid (the command runs on Free too since plans.json version 10)
+    else if (accountPaid(me)) got = "paid";
     if (got) break;
   }
   await stop.done();
   if (got === "kept") sp.stop("ok", `${app} goes on with ${clean(offer.current, 20)}.`);
   else if (got === "paid") sp.stop("ok", `${offer.plan.name} is active${app ? ` for ${app}` : ""}. Thank you.`);
-  else if (got === "free") sp.stop("ok", `${app} is on ${offer.free.name} for now (limited).`);
+  else if (got === "free") sp.stop("ok", `${app} is on ${clean(offer.free?.name ?? "Free", 20)}.`);
   else sp.stop("warn", app && !offer.needs ? "No choice yet." : `No payment yet: ${clean(offer.plan.name, 20)} is not started.`);
   return got;
 }

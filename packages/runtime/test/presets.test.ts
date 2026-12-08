@@ -72,3 +72,66 @@ describe("protect presets (OPTIONS-SPEC §4.4)", () => {
     expect(s.rt.decisions().some((d) => d.reason === "protected")).toBe(true);
   });
 });
+
+// A server routes on the decoded path: "/api/check%6Fut", "/api/checkout;jsessionid=1" and "//api/./checkout" reach the
+// same handler as "/api/checkout". requests.protect (and requests.ignore) match the URL as sent or that second form
+// (util/match.ts normalizeRequestUrl), as routes[] already do for the page's path. Reported privately, 2026-11-18.
+describe("requests.protect matches the path a server routes on (OPTIONS-SPEC §4.4; INTERCEPTION.md, What it never does)", () => {
+  /** The fake server keys its routes by the parsed pathname (the URL parser already resolves dot segments). */
+  const at = (path: string) => new URL(path, "http://app.test/").pathname;
+  const LOOKALIKES = ["/api/check%6Fut", "/api/checkout;jsessionid=1", "/api/check%6Fut%2Fconfirm", "//api/./checkout", "/api/x/%2E%2E/checkout", "/api/checkout%3Bv=1/"];
+
+  it.each(LOOKALIKES)('"preset:payments" protects %s: one send, no retry, reason "protected"', async (path) => {
+    const adv = new Adversary(insist("retry"));
+    const s = setup({ mode: "heal", triage: "always", decider: adv, breaker: false, requests: { protect: ["preset:payments"] }, policy: { idempotencyHeaders: ["Idempotency-Key"] } });
+    adv.clock = s.clock;
+    s.server.on("POST", at(path), { status: 503, body: {}, latency: 10 });
+    const p = s.fetch(path, { method: "POST", body: "{}", headers: { "Idempotency-Key": "k1" } });
+    await s.clock.advance(5000);
+    expect((await p).status).toBe(503);
+    expect([...s.server.hits.values()].reduce((a, b) => a + b, 0)).toBe(1);
+    expect(ran(s.rt)).toEqual([]);
+    expect(s.rt.decisions().some((d) => d.reason === "protected")).toBe(true);
+  });
+
+  it.each(["/api/check%6Fut", "/api/checkout;jsessionid=1", "//api/checkout", "/api/./checkout"])('a literal "/api/checkout" protects %s from a model that insists on block', async (path) => {
+    const adv = new Adversary(insist("block"));
+    const s = setup({ mode: "heal", triage: "always", decider: adv, breaker: false, requests: { protect: ["/api/checkout"] } });
+    adv.clock = s.clock;
+    s.server.on("POST", at(path), { status: 200, body: { ok: true }, latency: 10 });
+    const p = s.fetch(path, { method: "POST", body: "{}" });
+    await s.clock.advance(5000);
+    expect((await p).status).toBe(200);
+    expect([...s.server.hits.values()].reduce((a, b) => a + b, 0)).toBe(1);
+    expect(ran(s.rt)).toEqual([]);
+  });
+
+  it("globs, a trailing-slash prefix, RegExps and predicates see the second form too; the query is kept as sent", () => {
+    const m = (list: (string | RegExp | ((r: { url: string }) => boolean))[], url: string) => !!compileMatchers(list as never, "match", true).match({ url, method: "POST", channel: "fetch" });
+    expect(m(["/api/*/pay"], "http://app.test/api/v1;x=2/p%61y")).toBe(true);
+    expect(m(["/api/cart/"], "http://app.test/api/c%61rt/")).toBe(true);
+    expect(m(["/api/cart/"], "http://app.test/api/c%61rt/items?id=%31")).toBe(true);
+    expect(m(["http://app.test/api/cart"], "http://app.test//api/cart")).toBe(true);
+    expect(m([/\/pay$/], "http://app.test/pa%79")).toBe(true);
+    expect(m([(r) => r.url.endsWith("/api/pay?a=%31")], "http://app.test/api/p%61y?a=%31")).toBe(true);
+    expect(m(["/api/checkout"], "http://app.test/api/products?next=%2Fapi%2Fcheckout")).toBe(false);
+    expect(m(["/api/checkout"], "http://app.test/api/check%ZZout")).toBe(false);
+    expect(m(["/api/checkout"], "http://app.test/api/CHECKOUT")).toBe(false);
+  });
+
+  it("without the flag (labels) a matcher still sees only the URL as sent", () => {
+    expect(matches(["/api/checkout"], "http://app.test/api/check%6Fut")).toBe(false);
+  });
+
+  it('requests.ignore passes "/api/tr%61ck" through like "/api/track": the model is never asked', async () => {
+    const adv = new Adversary(insist("retry"));
+    const s = setup({ mode: "heal", triage: "always", decider: adv, breaker: false, requests: { ignore: ["/api/track"] }, policy: { idempotencyHeaders: ["Idempotency-Key"] } });
+    adv.clock = s.clock;
+    s.server.on("POST", "/api/tr%61ck", { status: 503, body: {}, latency: 10 });
+    const p = s.fetch("/api/tr%61ck", { method: "POST", body: "{}", headers: { "Idempotency-Key": "k1" } });
+    await s.clock.advance(5000);
+    expect((await p).status).toBe(503);
+    expect(s.server.log).toHaveLength(1);
+    expect(adv.calls).toHaveLength(0);
+  });
+});

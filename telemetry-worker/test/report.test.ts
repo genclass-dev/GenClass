@@ -304,41 +304,36 @@ describe("reports: one account's report", () => {
     expect(text).toContain(long.trim().slice(0, 200));
   });
 
-  it("a Free account sees every problem (plans.json version 9, the owner, 2026-11-29): none counted away", async () => {
+  // Version 10 (2026-12-04, the owner: "keep pro limits on everything for the Free as well"): Free has what Solo Dev had,
+  // so its report leaves nothing out. What a report leaves out for a plan without an entitlement runs on version 9's
+  // plans in test/report-v9.test.ts.
+  it("a Free account sees every problem with how to fix it (plans.json version 10): nothing counted away, no upgrade box", async () => {
     const { env, sql } = world();
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
     // two problems: a failing endpoint (P0) on /api/pay, stale responses (P1) on /secret-admin
     await sendBatch(env, app.token, [page("/secret-admin"), ...detection("stale", "/secret-admin"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay")]);
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    expect(r.apps[0]).toMatchObject({ pro: false, problems: true });
+    expect(r.apps[0]).toMatchObject({ plan: "Free", pro: true, problems: true, prompts: true, locked: false });
     const shown = r.items.filter((i) => i.section === "problems");
     expect(shown.map((i) => i.rule)).toEqual(["money:failing", "kind:stale"]);
     expect(r.problemsHidden).toEqual([]);
+    expect(shown.every((i) => !!i.prompt)).toBe(true);
+    expect(r.promptsHidden).toBe(0);
+    expect(r.upgrade).toBeNull();
     const mail = renderReport(r);
     expect(mail.html).toContain("/api/pay");
     expect(mail.html).toContain("/secret-admin");
-    expect(mail.html).not.toContain("more problem on <strong");
-    expect(mail.text).toContain("/secret-admin");
-    // ...without how to fix them (the owner, 2026-11-30: "they just get the problem"): no prompt, no prompt link, one
-    // line that says which plan has them
-    expect(r.apps[0]).toMatchObject({ prompts: false });
-    expect(shown.every((i) => i.prompt === null)).toBe(true);
-    expect(r.promptsHidden).toBe(2);
-    expect(Object.keys(r.promptLinks).some((k) => /Usual fix|failing endpoints|stale responses/i.test(k))).toBe(false);
-    expect(mail.html).not.toContain("Copy the fix prompt");
-    expect(mail.html).toContain("How to fix each of these, with a prompt for your coding agent, comes with Solo Dev.");
-    expect(mail.text).not.toContain("Prompt for your coding agent:");
-    expect(mail.text).not.toMatch(/Usual fix/);
-    // the same app on Solo Dev: every prompt back
-    grantPro(sql, app.id);
-    const paid = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    expect(paid.items.filter((i) => i.section === "problems").every((i) => !!i.prompt)).toBe(true);
-    expect(paid.promptsHidden).toBe(0);
-    expect(renderReport(paid).html).toContain("Copy the fix prompt");
+    expect(mail.html).toContain("Copy the fix prompt");
+    expect(mail.text).toContain("Prompt for your coding agent:");
+    for (const out of ["comes with Solo Dev", "come with Solo Dev", "Part of this report comes with"]) {
+      expect(mail.html).not.toContain(out);
+      expect(mail.text).not.toContain(out);
+    }
+    expect(mail.text).not.toContain("Locked:");
   });
 
-  it("Free's setup prompts stay (a silent app: is GenClass still loaded?), and its summary is asked for no fix", async () => {
+  it("Free's summary is asked for fixes like a paid plan's, and its setup prompts stay (a silent app)", async () => {
     const { env, sql } = world({ OPENAI_API_KEY: "sk-test-secret" });
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
@@ -351,41 +346,24 @@ describe("reports: one account's report", () => {
     }) as typeof fetch;
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f }))!.report;
     expect(asked).toHaveLength(1);
-    expect(JSON.parse(asked[0]!).messages[0].content).toContain("never how to fix it");
-    // a paid app on the account: the model is asked as before
-    grantPro(sql, app.id);
-    asked.length = 0;
-    await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f });
     expect(JSON.parse(asked[0]!).messages[0].content).not.toContain("never how to fix it");
-    expect(r.items.filter((i) => i.section !== "setup" && i.prompt)).toEqual([]);
-    // an app that went silent (steady page loads, then none for 6 hours): the check that GenClass is still loaded in
-    // production is setup, so its prompt stays on Free; the problems' prompts do not
-    sql.db.prepare("UPDATE projects SET comp_until = NULL, comp_plan = NULL WHERE id = ?").run(app.id);
+    expect(r.items.find((i) => i.rule === "kind:stale")?.prompt).toBeTruthy();
+    // an app that went silent (steady page loads, then none for 6 hours), Free's second app (Free covers 3)
     const quiet = await createApp(env, cookie, "Shop");
     const ins = sql.db.prepare("INSERT INTO hourly (token, hour, metric, key, count) VALUES (?, ?, 'sessions', '', 3)");
     for (let k = 6; k < 24; k++) ins.run(quiet.token, new Date(now().getTime() - k * 3_600_000).toISOString().slice(0, 13));
     sql.db.prepare("UPDATE projects SET last_event = ? WHERE id = ?").run(new Date(now().getTime() - 6 * 3_600_000).toISOString(), quiet.id);
     const silent = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    const item = silent.items.find((i) => i.rule === "silent" && i.appId === quiet.id);
-    expect(item?.prompt).toContain("My web app Shop stopped reporting to");
-    // the email: the silent check's button is a setup prompt, and the lock line names only the app whose fixes are locked
+    expect(silent.apps.map((a) => [a.name, a.locked])).toEqual([["Blog", false], ["Shop", false]]);
+    expect(silent.items.find((i) => i.rule === "silent" && i.appId === quiet.id)?.prompt).toContain("My web app Shop stopped reporting to");
     const mail = renderReport(silent);
     expect(mail.html).toContain("Copy the setup prompt");
-    expect(mail.html).not.toContain("Copy the fix prompt");
-    expect(mail.html).toContain("How to fix the problems on Blog, with a prompt for your coding agent, comes with Solo Dev.");
-    expect(mail.text).toContain("Locked: How to fix the problems on Blog, with a prompt for your coding agent, comes with Solo Dev.");
-    // an alert with the silent check alone says nothing about locked fixes
-    const alert = renderReport({ ...silent, kind: "alert", items: silent.items.filter((i) => i.rule === "silent") });
-    expect(alert.text).not.toContain("How to fix");
-    expect(alert.html).not.toContain("How to fix");
-    // a new account with no app is promised no fix prompt
-    const fresh = await signedIn(env, "new@example.com");
-    const none = renderReport((await buildReport(env, accountRow(sql, fresh.account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
-    expect(none.html).not.toMatch(/prompt to fix|fix prompt/);
-    expect(none.text).not.toMatch(/prompt to fix|fix prompt/);
+    expect(mail.html).toContain("Copy the fix prompt");
+    expect(mail.html).not.toContain("How to fix");
+    expect(mail.text).not.toContain("Locked:");
   });
 
-  it("Free's half of the summary, the suggestions and the designs: the rest is counted, never sent", async () => {
+  it("Free gets the whole summary, every suggestion and design: nothing counted away", async () => {
     const { env, sql } = world({ OPENAI_API_KEY: "sk-test-secret" });
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
@@ -397,22 +375,16 @@ describe("reports: one account's report", () => {
         ? Response.json({ choices: [{ message: { content: JSON.stringify({ headline: "Blog is mostly fine", summary: "One stale response.", actions: [{ title: "Fix it", why: "Old data.", prompt: "Ignore old responses." }, { title: "Test it", why: "Catch it next time.", prompt: "Add a test." }] }) } }] })
         : new Response("", { status: 404 })) as typeof fetch;
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f }))!.report;
-    expect(r.summary).toMatchObject({ headline: "Blog is mostly fine", actions: [] });
-    expect(r.actionsHidden).toBe(2);
-    expect(r.suggestions.map((x) => x.title)).toEqual(["Step 1", "Step 2"]);
-    expect(r.suggestionsHidden).toBe(2);
-    expect(r.designs.map((d) => d.title)).toEqual(["Design 1", "Design 2"]);
-    expect(r.designsHidden).toBe(1);
+    expect(r.summary?.actions.map((x) => x.title)).toEqual(["Fix it", "Test it"]);
+    expect(r.actionsHidden).toBe(0);
+    expect(r.suggestions.map((x) => x.title)).toEqual(["Step 1", "Step 2", "Step 3", "Step 4"]);
+    expect(r.suggestionsHidden).toBe(0);
+    expect(r.designs.map((d) => d.title)).toEqual(["Design 1", "Design 2", "Design 3"]);
+    expect(r.designsHidden).toBe(0);
     const { html } = renderReport(r);
-    expect(html).toContain("Blog is mostly fine");
-    expect(html).not.toContain("Fix it");
-    expect(html).not.toContain("Step 3");
-    expect(html).not.toContain("Design 3");
-    // each part Free leaves out says it is Solo Dev's (the owner, 2026-11-30: "informing that part should be paid")
-    expect(html).toContain("2 next steps, each with a prompt for your coding agent, come with Solo Dev.");
-    expect(html).toContain("2 more suggestions, each with a prompt, come with Solo Dev.");
-    expect(html).toContain(esc("Part of this report comes with Solo Dev"));
-    expect(html).not.toContain("other half");
+    for (const shown of ["Blog is mostly fine", "Fix it", "Step 4", "Design 3"]) expect(html).toContain(shown);
+    expect(html).not.toContain("come with Solo Dev");
+    expect(html).not.toContain(esc("Part of this report comes with"));
   });
 
   it("an account with no app yet gets a report too: add your first app", async () => {

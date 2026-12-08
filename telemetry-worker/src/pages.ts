@@ -9,6 +9,7 @@
 // nonce; dynamic text is inserted with textContent in scripts and escaped (esc) in server-rendered HTML.
 
 import { HEAT_CSS, HEAT_JS, heatSections } from "./heat-ui.js";
+import { CYBER_CSS, CYBER_JS, cyberSection } from "./cyber-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
@@ -24,13 +25,11 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
 /**
  * The runtime the snippets install: always the newest release on npm, prerelease or not (release.yml: set it with
  * RUNTIME_ON_NPM after each publish). The script tag pins it: the unversioned jsDelivr URL serves npm's `latest`
- * (0.2.x until 0.3.0, which ignores a key and analytics) and may serve an older release from the CDN cache. While it
- * is a prerelease, the npm and npx commands name its dist-tag (`@beta`): without it they install `latest`. At 0.3.0
- * set SNIPPET_RUNTIME to "0.3.0" and RUNTIME_PKG to "@genclass/runtime" (and RUNTIME_ON_NPM in wrangler.toml), then
- * deploy.
+ * and may serve an older release from the CDN cache. 0.3.0 is `latest` (2026-12-05), so the npm and npx commands name
+ * no dist-tag; if a later line ships as prereleases first, RUNTIME_PKG names its tag (`@beta`) until its release.
  */
-export const SNIPPET_RUNTIME = "0.3.0-beta.11";
-export const RUNTIME_PKG = "@genclass/runtime@beta";
+export const SNIPPET_RUNTIME = "0.3.0";
+export const RUNTIME_PKG = "@genclass/runtime";
 export const CDN_SCRIPT = `https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`;
 /** What local and private hosts do, as the runtime behaves (src/telemetry/config.ts) and PRIVACY.md says. */
 const LOCAL_HOSTS =
@@ -65,7 +64,7 @@ export const LOGO =
   `<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`;
 
 /** The MCP server for coding agents, pinned as its own install blocks pin it (packages/mcp/src/clients.ts). */
-export const MCP_PKG = "@genclass/mcp@0.2.3";
+export const MCP_PKG = "@genclass/mcp@0.2.4";
 
 /** The package names and URLs installPrompt names; passed in, so the page script runs the same function. */
 export interface PromptNames {
@@ -278,6 +277,12 @@ export interface ShellOptions {
    * the `noindex, nofollow` every other page of this worker carries. The response must send the same X-Robots-Tag.
    */
   index?: boolean;
+  /** An indexed page's search snippet: a meta description (also its og:description). */
+  description?: string;
+  /** An indexed page's own address: its canonical link and og:url, with the Open Graph and X card tags. */
+  canonical?: string;
+  /** The picture a link preview shows (og:image), with canonical. */
+  image?: string;
 }
 
 /** genclass.dev's sign-in backdrop script; bump ?v= with site/public/signin-mesh.js (assets are cached immutably). */
@@ -288,6 +293,21 @@ const DEFAULT_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a h
 
 /** The nav of /start itself and the unlock page: no button to the page you are on. */
 export const QUIET_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login">Sign in</a>${themeButton("thm")}`;
+
+/** The description, canonical link and link-preview tags of a page meant to be found (opts.index); nothing otherwise. */
+function searchMeta(title: string, opts: ShellOptions): string {
+  if (!opts.index) return "";
+  const lines: string[] = [];
+  if (opts.description) lines.push(`<meta name="description" content="${esc(opts.description)}">`);
+  if (opts.canonical) {
+    lines.push(`<link rel="canonical" href="${esc(opts.canonical)}">`, '<meta property="og:type" content="website">', '<meta property="og:site_name" content="GenClass">',
+      `<meta property="og:url" content="${esc(opts.canonical)}">`, `<meta property="og:title" content="${esc(title)}">`);
+    if (opts.description) lines.push(`<meta property="og:description" content="${esc(opts.description)}">`);
+    if (opts.image) lines.push(`<meta property="og:image" content="${esc(opts.image)}">`);
+    lines.push(`<meta name="twitter:card" content="${opts.image ? "summary_large_image" : "summary"}">`);
+  }
+  return lines.map((l) => `${l}\n`).join("");
+}
 
 /** The page frame shared by every page this worker serves. */
 export function shell(nonce: string, title: string, body: string, script: string, opts: ShellOptions = {}): string {
@@ -302,7 +322,7 @@ export function shell(nonce: string, title: string, body: string, script: string
 <meta name="robots" content="${opts.index ? "index, follow" : "noindex, nofollow"}">
 <meta name="referrer" content="${opts.account ? "same-origin" : "no-referrer"}">
 <title>${esc(title)}</title>
-${ICON_LINKS}
+${searchMeta(title, opts)}${ICON_LINKS}
 ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
 <script nonce="${nonce}">${THEME_HEAD_JS}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2574,11 +2594,11 @@ const DASH_JS = `
   (function(){
     var VIEW = { top: "overview", trend: "overview", usage: "overview", advisor: "overview", getc: "overview", found: "problems", "possible-s": "problems", where: "pages", did: "pages",
       "recent-s": "activity", visits: "visitors", "ix-sources": "visitors", "ix-devices": "visitors", "ix-sessions": "visitors", "ix-entry": "visitors", "ix-funnels": "visitors", clicks: "visitors", moves: "visitors",
-      "health-s": "health", adv: "health", loop: "loop", live: "live", recordings: "recordings", heat: "heat", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
+      "health-s": "health", adv: "health", loop: "loop", cyber: "cyber", live: "live", recordings: "recordings", heat: "heat", mcp: "mcp", "mcp-tools": "mcp", "mcp-json": "mcp", settings: "settings", keys: "settings", moveproj: "settings", delproj: "settings", forwarding: "forwarding", "export": "export" };
     // each view's title; a second entry would be a one-line description under it (none today)
     var TITLE = {
       problems: ["Problems"], pages: ["Pages and actions"], activity: ["Activity"], visitors: ["Visitors"], health: ["Health"],
-      loop: ["Closed loop"], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], heat: ["Heatmap", "Where visitors click, and how fast every page paints."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
+      loop: ["Closed loop"], cyber: ["Cyber Safe", "Fixes for your stack that you have not applied, ranked by how soon they can be used against you."], live: ["Live Watch", "Every visitor's screen, as it happens. Beta."], recordings: ["Recordings", "Replay a visit: every page, click and scroll, with typed text hidden."], heat: ["Heatmap", "Where visitors click, and how fast every page paints."], mcp: ["MCP"], settings: ["Project Settings"], forwarding: ["Integrations"], "export": ["Export"]
     };
     var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
@@ -3153,7 +3173,7 @@ ${
       { href: "#found", label: "Problems", icon: "alert", count: "c-found" },
       { href: "#where", label: "Pages", icon: "file", count: "c-pages" },
       { href: "#did", label: "Actions", icon: "shield", count: "c-did" },
-      { href: "#recent-s", label: "Activity", icon: "list" },
+      ...(acct ? [{ href: "#cyber", label: "Cyber Safe", icon: "lock", tag: "New" } as RailItem] : []),
     ],
     [
       { href: "#visits", label: "Visitors", icon: "pointer", count: "c-visits", id: "nav-visits" },
@@ -3168,10 +3188,10 @@ ${
   const menus: ProductMenu[] = [
     {
       title: "Problems",
-      view: "problems pages",
+      view: "problems pages activity",
       groups: [
         { label: "Found", items: [{ href: "#found", label: "Problems found" }, { href: "#possible-s", label: "Possible issues" }] },
-        { label: "Where", items: [{ href: "#where", label: "Pages" }, { href: "#did", label: "Actions" }] },
+        { label: "Where", items: [{ href: "#where", label: "Pages" }, { href: "#did", label: "Actions" }, { href: "#recent-s", label: "Recent activity" }] },
       ],
     },
     {
@@ -3339,6 +3359,7 @@ ${connect}
   <div class="flowwrap"><svg class="flow" id="loopsvg" role="img" aria-labelledby="loopkinds-h"></svg></div>
   <p class="loop-foot" id="loop-foot"></p>
 </section>
+${acct?.current ? cyberSection(`/api/account/projects/${acct.current}/cyber`) : ""}
 </div>
 ${watchSections()}
 ${heatSections()}
@@ -3365,9 +3386,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WATCH_CSS + HEAT_CSS,
+    css: DASH_CSS + WATCH_CSS + HEAT_CSS + CYBER_CSS,
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") : DASH_JS) + WATCH_JS + HEAT_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS : DASH_JS) + WATCH_JS + HEAT_JS,
     tour: "dashboard",
     link: acct ? null : (opts.link ?? null),
   });

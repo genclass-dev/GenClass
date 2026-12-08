@@ -170,6 +170,9 @@ describe("genclass_scan: the hosted check's free view", () => {
     expect(text).toContain("csp-missing");
     expect(text).not.toContain(': "" at ""');
     expect(text).toContain("… and 2 more that genclass.dev's free view counts without their details");
+    // plans.json version 10: every genclass.dev account gets them, Free too; no paid plan is named
+    expect(text).toContain("those come with a free genclass.dev account (npx genclass login)");
+    expect(text).not.toMatch(/GenClass Pro|Solo Dev/);
   });
 });
 
