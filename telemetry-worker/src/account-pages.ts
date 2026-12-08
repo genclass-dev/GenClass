@@ -9,9 +9,9 @@
 // form-action 'self' (for the sign-out form).
 // Copy buttons use gcCopy (pages.ts): the Clipboard API, else the text is selected for the person to copy.
 
-import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, shell, SIGNED_IN_NAV } from "./pages.js";
+import { agentPrompt, CDN_SCRIPT, DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
-import { entitled, FREE } from "./plans.js";
+import { entitled, FREE, planById } from "./plans.js";
 
 /** How many feature lines a pitch shows before "N more" (the owner, 2026-11-13: less written on the plan). */
 export const PITCH_SHOWN = 5;
@@ -30,7 +30,7 @@ export function pitchList(lines: string[], shown = PITCH_SHOWN): string {
 
 export const ACCOUNT_CSS = `
 /* the sign-in look's palette (the shell's tokens, pages.ts CSS) in the light theme; dark stays the default */
-:root[data-theme="light"]{--paper:#fcfcfc;--panel:#f7f7f7;--ink:#171717;--ink2:#525252;--ink3:#6b6b6b;--rule:#e6e6e6;--rule2:#dcdcdc;--line:#8a8a8a;--accent:#0a7c4a;--accent-x:#0a7c4a;--accent-f:#0a7c4a;--accent-t:#e8f5ee;--warn:#c2410c;--warn-f:#d9480f;--warn-t:#fdeee9;--bar:#6b6b6b;--bar2:#0a7c4a;--bar3:#d9480f;--ink-h:#000000;--green-h:#086a3f;--on-green:#ffffff;--head:rgba(252,252,252,.8);--code:#f3f3f3;--codeink:#171717}
+:root[data-theme="light"]{--paper:#FAF8F4;--panel:#FFFFFF;--ink:#15171F;--ink2:#4A4E5C;--ink3:#5F6473;--rule:#E6E2D9;--rule2:#DCD7CC;--line:#8A8D99;--accent:#0A6A49;--accent-x:#0A6A49;--accent-f:#15171F;--accent-t:#E9F2EC;--warn:#B53A25;--warn-f:#E0533B;--warn-t:#FBEDE9;--bar:#5F6473;--bar2:#0A6A49;--bar3:#E0533B;--ink-h:#000000;--green-h:#2C2F3A;--on-green:#FAF8F4;--head:rgba(250,248,244,.85);--code:#F3F0EA;--codeink:#15171F}
 code{font-family:var(--mono);font-size:.9em}
 .eb{font:500 12.5px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}
 .auth{max-width:440px;margin:0 auto;padding:44px 0 64px;overflow-wrap:anywhere}
@@ -507,6 +507,92 @@ export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } 
   return authPage(nonce, "Join a team | GenClass", inner, script);
 }
 
+/**
+ * /account/move/<code> opened by another account than the one the request names: who is signed in, the address it went
+ * to (masked), and one button that signs out and comes back to the link for the sign-in.
+ */
+export function moveOtherAccountPage(nonce: string, o: { code: string; me: string; to: string }): string {
+  const back = `/account/move/${o.code}`;
+  const inner = `
+<h1>This request is for another GenClass account</h1>
+<p class="lead">You are signed in as <b>${esc(o.me)}</b>, but the email went to <b>${esc(o.to)}</b>. Sign in as that account to accept or decline.</p>
+<form method="post" action="/logout?next=${encodeURIComponent(back)}" class="acts"><button class="btn green" type="submit"><span>Sign out and switch accounts</span></button> <a class="btn ghost" href="/account">Your apps</a></form>`;
+  return authPage(nonce, "This request is for another account | GenClass", inner, "");
+}
+
+/**
+ * /account/move/<code>, the link a move request emails (src/move.ts): the signed-in account the request names is asked
+ * to take `project` from `from`. `lockedAt`: the projects its plan covers when this one would be past them (locked
+ * until an upgrade or a removal), else null.
+ */
+export function movePage(nonce: string, o: { code: string; project: string; from: string; me: string; lockedAt: number | null }): string {
+  const lock =
+    o.lockedAt === null
+      ? ""
+      : `<p class="notice n-bad">Your plan covers ${o.lockedAt} project${o.lockedAt === 1 ? "" : "s"}, and you have that many already. ${esc(o.project)} would be locked until you upgrade or remove a project.</p>`;
+  const inner = `
+<h1>Move ${esc(o.project)} into your account?</h1>
+<p class="lead"><b>${esc(o.from)}</b> wants to give you the project <b>${esc(o.project)}</b>. You are signed in as <b>${esc(o.me)}</b>.</p>
+<ul class="lead">
+<li>Its key, dashboards, data and settings come with it, so nothing changes on the site.</li>
+<li>Its old private dashboard link stops working, and its alert integrations and a linked GitHub repository are removed: set up your own after.</li>
+<li>It leaves ${esc(o.from)}'s account.</li>
+</ul>
+${lock}
+<div class="acts"><button class="btn green" id="accept" type="button"><span>Accept the project</span></button> <button class="btn ghost" id="decline" type="button"><span>Decline</span></button></div>
+<p class="err" id="err" role="alert"></p>
+<script type="application/json" id="cfg">${JSON.stringify({ code: o.code }).replace(/</g, "\\u003c")}</script>`;
+  const script = `
+(function(){
+  var ok = document.getElementById("accept"), no = document.getElementById("decline"), err = document.getElementById("err"), cfg = JSON.parse(document.getElementById("cfg").textContent);
+  function go(b, what, busy){
+    err.textContent = ""; gcBusy(b, true, busy); (b === ok ? no : ok).disabled = true;
+    gcPost("/api/account/moves/" + what, { code: cfg.code }).then(function(j){ location.href = j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); (b === ok ? no : ok).disabled = false; });
+  }
+  ok.addEventListener("click", function(){ go(ok, "accept", "Moving..."); });
+  no.addEventListener("click", function(){ go(no, "decline", "Declining..."); });
+})();`;
+  return authPage(nonce, "Accept a project | GenClass", inner, script);
+}
+
+/**
+ * /account/appsumo, where an AppSumo buyer redeems a code (src/appsumo.ts): signed in as `me`, the code from ?code=
+ * filled in, and what the account holds already (`codes`, `plan`). `ready`: the codes secret is set on this server.
+ */
+export function appsumoPage(nonce: string, o: { me: string; code: string; codes: number; plan: string | null; ready: boolean; max: number }): string {
+  if (!o.ready) {
+    return messagePage(nonce, { title: "AppSumo codes are not set up yet", text: "Write to mehar@genclass.dev with your code and we will add your plan by hand.", links: [["Your apps", "/account"]] });
+  }
+  const full = o.codes >= o.max;
+  const have = o.codes
+    ? `<p class="lead">Your AppSumo code is on this account: you have <b>${esc(o.plan ?? "")}</b> for life. There is no subscription, so nothing is ever billed.</p>`
+    : `<p class="lead">Signed in as <b>${esc(o.me)}</b>. Paste the code from your AppSumo purchase: it gives you ${esc(planById("team").name)} for life, with nothing ever billed.</p>`;
+  const form = full
+    ? `<div class="acts"><a class="btn green" href="/account/get-started">Set up your app</a> <a class="btn ghost" href="/account">Your apps</a></div>`
+    : `<form id="f" novalidate><label for="code">Your AppSumo code</label><input id="code" name="code" autocomplete="off" spellcheck="false" placeholder="GC-XXXXXXXXXXXX-XXXXXXXX" value="${esc(o.code)}" required><div class="acts"><button class="btn green" id="go" type="submit"><span>Redeem</span></button> <a class="btn ghost" href="/account">Not now</a></div></form>`;
+  const inner = `
+<h1>Redeem your AppSumo code</h1>
+${have}
+${form}
+<p class="err" id="err" role="alert"></p>
+<p class="notice n-ok" id="ok" role="status" hidden></p>`;
+  const script = full
+    ? ""
+    : `
+(function(){
+  var f = document.getElementById("f"), b = document.getElementById("go"), err = document.getElementById("err"), ok = document.getElementById("ok"), input = document.getElementById("code");
+  f.addEventListener("submit", function(e){
+    e.preventDefault(); err.textContent = ""; ok.hidden = true; gcBusy(b, true, "Redeeming...");
+    gcPost("/api/account/appsumo", { code: input.value }).then(function(j){
+      ok.textContent = (j.already ? "This code is on your account already. " : "Done. ") + "You have " + j.plan + " for life.";
+      ok.hidden = false;
+      setTimeout(function(){ location.href = j.next || "/account"; }, 1800);
+    }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+  });
+})();`;
+  return authPage(nonce, "Redeem your AppSumo code | GenClass", inner, script);
+}
+
 export function appNotFoundPage(nonce: string): string {
   return messagePage(nonce, { title: "App not found", text: "This app does not exist, or it belongs to another account.", links: [["Your apps", "/account"]] });
 }
@@ -583,6 +669,7 @@ ${signInWays({ ...v.providers, next: v.next })}
 <ul class="scope" id="scopelist">
   <li>list and create apps, add an app from its private dashboard link, and write a project key into your project</li>
   <li>show your apps' dashboards, visitor analytics and stored events</li>
+  <li>show your apps' recordings as text: what a visitor did on each page, where visitors click, how fast pages paint, and who is on the site now</li>
   <li>ask GenClass's model about an app (your question and the app's numbers go to the model)</li>
   <li>show and change where an app's alerts are sent, its funnels, and its private dashboard link</li>
   <li>show your plan and your team, and make a team invite link</li>
@@ -675,6 +762,8 @@ export interface AccountView {
   plan?: string;
   /** This server runs the GitHub App (src/github/config.ts): the projects view links to /account/github. */
   githubApp?: boolean;
+  /** No app yet: the page goes on to /account/get-started unless the address names a part of it (#settings). */
+  getStarted?: boolean;
   /**
    * A new account on Free that can buy (no app yet): its first screen is the paid plan's trial, with a tiny Skip on to
    * its first app (the owner's call, 2026-11-13: "our entire goal is for them to put their credit cards in").
@@ -701,18 +790,18 @@ export const ORG_CSS = `
 .psearch .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--ink3);pointer-events:none}
 .psearch input{min-height:32px;padding-left:32px;font-size:13px}
 .pgrid{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px}
-.pcard{position:relative;display:flex;flex-direction:column;gap:14px;min-height:176px;padding:20px 20px 16px;background:var(--panel);border:1px solid var(--rule);border-radius:6px;transition:border-color .15s,background .15s;min-width:0}
+.pcard{position:relative;display:flex;flex-direction:column;gap:14px;min-height:176px;padding:20px 20px 16px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;transition:border-color .15s,background .15s;min-width:0}
 .pcard:hover{border-color:var(--rule3);background:var(--card-h)}
 .pcard h2{font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:16px}
 .pcard h2 a{text-decoration:none;color:inherit}
-.pcard h2 a::after{content:"";position:absolute;inset:0;border-radius:6px}
+.pcard h2 a::after{content:"";position:absolute;inset:0;border-radius:10px}
 .pcard .pk{font:12px var(--mono);color:var(--ink3);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pcard .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px;color:var(--ink3);margin-top:auto}
 .pcard .acts{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--ink3)}
 .pcard .acts>span{min-width:0;overflow-wrap:anywhere}
-.pnew{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:176px;border:1px dashed var(--rule2);border-radius:6px;color:var(--ink3);text-decoration:none;font-size:13px}
+.pnew{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:176px;border:1px dashed var(--rule2);border-radius:10px;color:var(--ink3);text-decoration:none;font-size:13px}
 .pnew:hover{border-color:var(--rule3);color:var(--ink);background:var(--s75)}
-.empty-p{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:12px;padding:56px 16px;border:1px dashed var(--rule2);border-radius:6px;text-align:center}
+.empty-p{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:12px;padding:56px 16px;border:1px dashed var(--rule2);border-radius:10px;text-align:center}
 .empty-p h2{font-size:16px}
 .empty-p p{font-size:13px;color:var(--ink3);max-width:52ch}
 .empty-p.trial{border-style:solid;border-color:var(--accent);gap:10px;padding:32px 20px 24px}
@@ -734,7 +823,7 @@ export const ORG_CSS = `
 .acct-form label{display:block;font-size:13px;color:var(--ink2);margin-bottom:6px}
 .err{font-size:13px;color:var(--warn);margin-top:8px}
 .err:empty{display:none}
-.notice{margin:0 0 20px;padding:10px 14px;border:1px solid var(--rule);border-radius:6px;background:var(--s75);font-size:13.5px;color:var(--ink2)}
+.notice{margin:0 0 20px;padding:10px 14px;border:1px solid var(--rule);border-radius:10px;background:var(--s75);font-size:13.5px;color:var(--ink2)}
 .notice b{font-weight:500;color:var(--ink)}
 .notice.n-ok{border-color:var(--accent-b);background:var(--accent-t)}.notice.n-ok b{color:var(--accent)}
 .notice.n-bad{border-color:var(--warn-b);background:var(--warn-t)}.notice.n-bad b{color:var(--warn)}
@@ -759,6 +848,7 @@ table.dt td form{display:inline}
 .newp .pnl-f{justify-content:space-between}
 .newp .pnl-f .row{margin-left:auto}
 .newp .pnl-f .err{margin:0}
+.frow .hint{margin-top:8px}
 @media (max-width:640px){.frow{grid-template-columns:1fr}.frow>label,.frow>.l{padding-top:0}}
 @media (max-width:600px){
   table.dt.rows thead{display:none}
@@ -777,10 +867,7 @@ table.dt td form{display:inline}
 /** The organization's rail (Studio's: Projects, Billing, and its settings at the foot). */
 export function orgRail(current: "projects" | "billing" | "settings"): { rail: RailItem[][]; railEnd: RailItem[] } {
   return {
-    rail: [
-      [{ href: "/account#projects", label: "Projects", icon: "box", current: current === "projects" }],
-      [{ href: "/account/billing", label: "Billing", icon: "receipt", current: current === "billing" }],
-    ],
+    rail: [[{ href: "/account/billing", label: "Plans and billing", icon: "receipt", current: current === "billing" }]],
     railEnd: [{ href: "/account#settings", label: "Account settings", icon: "settings", current: current === "settings" }],
   };
 }
@@ -790,6 +877,7 @@ const SETTINGS_MENU: ProductMenu = {
   title: "Account settings",
   view: "settings",
   groups: [
+    { label: "Account", items: [{ href: "#account-id", label: "Account ID", icon: "user" }] },
     { label: "Security", items: [{ href: "#security", label: "Ways in", icon: "shield" }, { href: "#password", label: "Password", icon: "key" }, { href: "#passkeys", label: "Passkeys", icon: "key" }] },
     { label: "Access", items: [{ href: "#sessions", label: "Sessions", icon: "monitor" }, { href: "#cli", label: "Terminals", icon: "terminal" }] },
     { label: "Notifications", items: [{ href: "/account/report", label: "Email reports", icon: "message" }] },
@@ -812,9 +900,9 @@ export function accountPage(nonce: string, v: AccountView): string {
     .map((p) => {
       const live = !!p.last_event;
       return `<li class="pcard" data-name="${esc(p.name.toLowerCase())}">
-  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk">${esc(p.token)}</p></div>
+  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk" data-genclass-mask>${esc(p.token)}</p></div>
   <div class="meta"><span class="bdg ${live ? "brand" : "warning"}"><i></i>${live ? "Live" : "Waiting"}</span>${live ? `<span>Last event ${time(p.last_event, "ago")}</span>` : ""}</div>
-  <div class="acts"><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button>${
+  <div class="acts"><span data-genclass-block><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button></span>${
     p.team
       ? `<span>Team of ${esc(p.team)}</span>`
       : p.privateLink
@@ -826,8 +914,8 @@ export function accountPage(nonce: string, v: AccountView): string {
     .join("\n");
   const grid = v.projects.length
     ? `<ul class="pgrid" id="pgrid">${cards}
-<li><a class="pnew" href="/account/new">${icon("plus", 18)}New project</a></li></ul>
-<p class="quiet hidden" id="pnone">No project matches your search.</p>`
+<li><a class="pnew" href="/account/new">${icon("plus", 18)}New app</a></li></ul>
+<p class="quiet hidden" id="pnone">No app matches your search.</p>`
     : v.trial
       ? `<div class="pgrid"><div class="empty-p trial" id="trial"><h2>${v.trial.days ? `Start your ${v.trial.days}-day free trial` : `Start ${esc(v.trial.plan)}`}</h2>
   <p class="tp">${esc(v.trial.plan)}, ${esc(v.trial.price)}</p>
@@ -835,9 +923,9 @@ export function accountPage(nonce: string, v: AccountView): string {
   <a class="btn" href="${esc(v.trial.start)}" id="starttrial"><span>${v.trial.days ? `Start your ${v.trial.days}-day free trial` : `Start ${esc(v.trial.plan)}`}</span></a>
   ${v.trial.days ? `<p>${v.trial.days} days free, then ${esc(v.trial.price)}. Cancel before the trial ends and you pay nothing.</p>` : ""}
   <p class="skipit"><a href="/account/new" id="skiptrial">Skip</a></p></div></div>`
-      : `<div class="pgrid"><div class="empty-p"><h2>Create your first project</h2><p>Fastest: run <code>npx genclass</code> in your app's folder. It creates the project here and sets GenClass up.</p><a class="btn" href="/account/new">${icon("plus", 14)}<span>New project</span></a></div></div>`;
+      : `<div class="pgrid"><div class="empty-p"><h2>Create your first app</h2><p>Set it up and watch GenClass work. Free has every feature.</p><div class="row"><a class="btn" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a><a class="btn ghost" href="/account/get-started">Get started</a></div></div></div>`;
   // with the GitHub App set up on this server, its page sits next to New project (src/github/pages.ts)
-  const newBtn = `<a class="btn sm" href="/account/new" id="newproj">${icon("plus", 14)}<span>New project</span></a>`;
+  const newBtn = `<a class="btn sm" href="/account/new" id="newproj">${icon("plus", 14)}<span>New app</span></a>`;
   const newProject = v.githubApp ? `<div class="row"><a class="btn sm ghost" href="/account/github" id="ghapp">${icon("bot", 14)}<span>GitHub</span></a>${newBtn}</div>` : newBtn;
 
   const keyRows = v.passkeys
@@ -902,10 +990,10 @@ ${rows.map((s, i) => sessionRow(s, kind, i)).join("\n")}
 <div class="sb-page" id="mc" tabindex="-1">
 ${v.notice ? `<p class="notice n-${v.notice.kind}" role="status"><b>${v.notice.kind === "ok" ? "Done." : "Not changed."}</b> ${esc(v.notice.text)}</p>` : ""}
 <div id="projects" data-v="projects">
-<header class="sb-ph"><div><h1>Projects</h1></div></header>
+<header class="sb-ph"><div><h1>Apps</h1></div></header>
 ${planBlock}
 <section id="apps">
-  <div class="ptool"><div class="psearch">${icon("search", 14)}<input type="search" id="psearch" placeholder="Search for a project" aria-label="Search for a project" autocomplete="off"></div>${newProject}</div>
+  <div class="ptool"><div class="psearch">${icon("search", 14)}<input type="search" id="psearch" placeholder="Search your apps" aria-label="Search your apps" autocomplete="off"></div>${newProject}</div>
   ${grid}
   <p class="err" id="linkerr" role="alert"></p>
 </section>
@@ -920,6 +1008,11 @@ ${planBlock}
 </div>
 <div id="settings" data-v="settings">
 <header class="sb-ph"><div><h1>Account settings</h1><p class="who">${who} · since ${time(a.created)}</p></div></header>
+<section class="blk" id="account-id">
+  <div class="blk-h"><h2>Account ID</h2></div>
+  <div class="acct-form"><code id="acid">${esc(a.id)}</code><button class="btn sm ghost" type="button" data-copy="${esc(a.id)}" aria-label="Copy your account ID">Copy</button></div>
+  <p class="intro">To receive a project from another GenClass account, give its owner this ID. You get an email and accept it before anything moves.</p>
+</section>
 <section class="blk" id="security">
   <div class="blk-h"><h2>Security</h2></div>
   <div class="tablewrap"><table class="dt rows"><thead><tr><th>Method</th><th>Details</th><th>Added</th><th>Last used</th><th></th></tr></thead><tbody>
@@ -955,7 +1048,7 @@ ${planBlock}
 </section>
 </div>
 </div>
-<script type="application/json" id="acfg">${embed({ claim: !!v.pick?.claim, save: !!v.pick?.save })}</script>`;
+<script type="application/json" id="acfg">${embed({ claim: !!v.pick?.claim, save: !!v.pick?.save, start: !!v.getStarted })}</script>`;
 
   const script = `
 (function(){
@@ -1047,6 +1140,8 @@ ${planBlock}
     gcFresh(function(){ return gcRegister(); }).then(function(){ location.reload(); }, function(e){ pkerr.textContent = gcWhy(e); gcBusy(add, false); });
   });
   var cfg = JSON.parse(document.getElementById("acfg").textContent);
+  // no app yet: Get started, unless the address names a part of this page (#settings, #security...)
+  if (cfg.start && !location.hash) { location.replace("/account/get-started"); return; }
   // back from signing in on a locked dashboard link: return to it (its link was kept in this tab only), where the app
   // can be added to this account; otherwise the link field below is ready for it
   // back from "Save it to a free account" on /start/<secret>: add that app (its link was kept in this tab only) and open it
@@ -1066,8 +1161,9 @@ ${planBlock}
   }
 })();`;
   return studioPage(nonce, {
-    title: "Projects | GenClass",
+    title: "Apps | GenClass",
     account: true,
+    here: "home",
     org: { name: orgName(labelOf(a)), plan: v.plan ?? "Free", href: "/account" },
     projects: v.projects.map((p) => ({ id: p.id, name: p.name })),
     project: null,
@@ -1076,7 +1172,7 @@ ${planBlock}
     railLabel: "Organization",
     menus: [SETTINGS_MENU],
     commands: [
-      { group: "Actions", label: "New project", href: "/account/new", icon: "plus" },
+      { group: "Actions", label: "New app", href: "/account/new", icon: "plus" },
       { group: "Actions", label: "Import a dashboard", href: "/account#claim", icon: "link" },
     ],
     css: DASH_CSS + ORG_CSS,
@@ -1085,12 +1181,423 @@ ${planBlock}
   });
 }
 
+/** /account/get-started: the steps from the account's glance (src/auth.ts glance), its first app's connect command. */
+export interface GetStartedView {
+  account: AccountView["account"];
+  projects: { id: string; name: string }[];
+  glance: import("./auth.js").Glance;
+  /** The command that connects the first app (pages.ts setupCommand), or null before there is one. */
+  command: string | null;
+}
+
+/**
+ * Get started's own look: the header, then the setup as a terminal (dark in both themes, as the genclass command's own
+ * screen is): the command, the steps with the command's marks (✔ done, ● next, ◌ waiting on a person, → the command
+ * does it, ○ later), the step running and what each step came to; the ways without a terminal under it.
+ */
+export const GS_CSS = `
+.gs{max-width:920px}
+.gs-top{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-end;justify-content:space-between}
+.gs-top p{color:var(--ink2);font-size:15px;margin-top:6px;max-width:62ch}
+.gs-prog{font:13px var(--mono);color:var(--ink3);white-space:nowrap}
+.gs-prog b{color:var(--ink);font-weight:600}
+.gs-bar{height:4px;background:var(--s300);margin:18px 0 22px;overflow:hidden}
+.gs-bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .4s}
+.gs-bar[data-n="1"] i{width:25%}.gs-bar[data-n="2"] i{width:50%}.gs-bar[data-n="3"] i{width:75%}.gs-bar[data-n="4"] i{width:100%}
+.ob{background:#0F1115;color:#E9EBF1;border:1px solid #232832;box-shadow:0 24px 60px -28px rgba(8,10,14,.6)}
+.ob [hidden]{display:none!important}
+.ob-bar{display:flex;align-items:center;gap:10px;height:42px;padding:0 16px;border-bottom:1px solid #232832;font:12.5px var(--mono);color:#858C9C}
+.ob-dots{display:inline-flex;gap:6px}.ob-dots i{width:10px;height:10px;border-radius:50%;background:#2A2F39}
+.ob-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-live{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;max-width:55%;overflow:hidden;text-overflow:ellipsis}
+.ob-live i{flex:none;width:7px;height:7px;border-radius:50%;background:#5B6272}
+.ob-live.on{color:#E9EBF1}.ob-live.on i{background:#3DDC97;animation:ob-pulse 1.4s ease-in-out infinite}
+@keyframes ob-pulse{50%{opacity:.3}}
+.ob-cmd{padding:20px 18px 16px;border-bottom:1px solid #232832}
+.ob-ask{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;justify-content:space-between}
+.ob-ask p{max-width:60ch;color:#AEB4C2;font-size:14.5px;line-height:1.55}
+.ob-ask p b{color:#fff;font-weight:600}
+.ob-go{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border:0;background:#3DDC97;color:#06140D;font:700 15px/1 var(--sans);cursor:pointer;white-space:nowrap}
+.ob-go:hover{background:#6BE7AE;color:#06140D}
+.ob-go:disabled{opacity:.6;cursor:progress}
+.ob-go:focus-visible,.ob-copy:focus-visible,.ob-a:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.ob-line{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;background:#0A0C0F;border:1px solid #323946;font:14px/1.4 var(--mono);min-width:0}
+.ob-line .p{color:#3DDC97;flex:none}
+.ob-line code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:#fff;font:inherit}
+.ob-copy{flex:none;min-height:34px;padding:0 14px;border:1px solid #323946;background:#161A21;color:#E9EBF1;font:600 13px var(--sans);cursor:pointer}
+.ob-copy:hover{border-color:#E9EBF1;background:#1E232C;color:#fff}
+.ob-fine{margin-top:9px;font-size:12.5px;line-height:1.5;color:#858C9C}
+.ob-fine a{color:#AEB4C2}
+.ob-err{margin-top:10px;color:#FF8A70;font-size:13.5px}
+.ob-rows{list-style:none;padding:8px 18px 6px;font:13.5px/1.5 var(--mono)}
+.ob-row{display:grid;grid-template-columns:20px 128px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:38px;padding:4px 0;border-bottom:1px dashed #1E232C}
+.ob-row:last-child{border-bottom:0}
+.ob-g{display:inline-grid;place-items:center;width:16px;color:#5B6272;font-weight:700}
+.ob-row.done .ob-g{color:#3DDC97}
+.ob-row.next .ob-g{color:#fff}
+.ob-row.waiting .ob-g{color:#F2C879}
+.ob-row.blocked .ob-g{color:#FF8A70}
+.ob-row.running .ob-g{color:transparent;position:relative}
+.ob-row.running .ob-g::after{content:"";position:absolute;width:11px;height:11px;border:2px solid #3DDC97;border-right-color:transparent;border-radius:50%;animation:ob-spin .7s linear infinite}
+@keyframes ob-spin{to{transform:rotate(360deg)}}
+.ob-row.running{background:linear-gradient(90deg,rgba(61,220,151,.08),transparent 70%)}
+.ob-t{color:#E9EBF1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ob-row.later .ob-t,.ob-row.auto .ob-t,.ob-row.optional .ob-t{color:#AEB4C2}
+.ob-d{color:#858C9C;font:13px/1.45 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-row.done .ob-d,.ob-row.running .ob-d{color:#C9CED9}
+.ob-a{color:#3DDC97;font:600 13px var(--sans);white-space:nowrap;text-decoration:none;border-bottom:1px solid rgba(61,220,151,.4)}
+.ob-a:hover{color:#6BE7AE;border-bottom-color:#6BE7AE}
+.ob-log{list-style:none;padding:10px 18px 16px;border-top:1px solid #232832;font:12.5px/1.7 var(--mono);color:#AEB4C2}
+.ob-log:empty{display:none}
+.ob-log li.done{color:#3DDC97}.ob-log li.failed{color:#FF8A70}
+@media (prefers-reduced-motion:reduce){.ob-live.on i,.ob-row.running .ob-g::after{animation:none}}
+@media (max-width:640px){.ob-row{grid-template-columns:18px minmax(0,1fr) auto;gap:8px 10px}.ob-d{grid-column:2/-1;white-space:normal}.ob-cmd{padding:16px 14px}.ob-rows{padding:6px 14px}}
+.gs-other{margin-top:22px;border:1px solid var(--rule);background:var(--panel)}
+.gs-other>summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:14.5px;color:var(--ink)}
+.gs-other>summary::marker{color:var(--ink3)}
+.gs-ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;border-top:1px solid var(--rule)}
+.gs-way{padding:18px;min-width:0}
+.gs-way+.gs-way{border-left:1px solid var(--rule)}
+.gs-way h2{font-size:15.5px}
+.gs-way p{color:var(--ink2);font-size:14px;margin-top:4px;max-width:52ch}
+.gs-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.gs-cmd{display:flex;align-items:stretch;margin-top:12px;max-width:100%;min-width:0;border:1px solid var(--rule2);background:var(--code)}
+.gs-cmd code{flex:1;min-width:0;padding:9px 12px;font:12.5px/1.5 var(--mono);color:var(--codeink);overflow-x:auto;white-space:nowrap}
+.gs-cmd .btn{border-width:0 0 0 1px;min-height:0}
+.gs-help{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:24px;font-size:13.5px;color:var(--ink3)}
+.gs-help a{color:var(--ink2)}
+.wz-rail{display:flex;list-style:none;margin:22px 0 16px;border:1px solid var(--rule);background:var(--s75)}
+.wz-rail li{flex:1;display:flex;align-items:center;gap:10px;min-width:0;padding:12px 16px;font-size:14px;color:var(--ink3)}
+.wz-rail li+li{border-left:1px solid var(--rule)}
+.wz-rail li>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz-rail li.now{color:var(--ink);font-weight:600;background:var(--panel);box-shadow:inset 0 -2px 0 var(--accent)}
+.wz-rail li.done{color:var(--ink2)}
+.wz-n{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--rule3);font:600 12.5px/1 var(--mono)}
+.wz-rail li.now .wz-n{background:var(--accent);border-color:var(--accent);color:var(--on-green)}
+.wz-rail li.done .wz-n{border-color:var(--accent);color:var(--accent)}
+.wz{border:1px solid var(--rule);background:var(--panel);padding:28px 28px 30px}
+.wz+.wz{margin-top:12px}
+.wz h2{font-size:24px;line-height:1.25;letter-spacing:-.01em}
+.wz-sub{color:var(--ink2);font-size:15px;line-height:1.55;margin-top:6px;max-width:62ch}
+.wz-field{display:flex;gap:10px;margin-top:22px;max-width:640px}
+.wz-field input{flex:1;min-width:0;min-height:52px;padding:0 16px;border:1px solid var(--rule3);background:var(--ctl);color:var(--ink);font:500 18px var(--sans)}
+.wz-field input::placeholder{color:var(--ph)}
+.wz-field input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
+.wz .hint{margin-top:10px}
+.wz-go{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 26px;border:0;background:var(--accent);color:var(--on-green);font:700 16px/1 var(--sans);cursor:pointer;white-space:nowrap;text-decoration:none}
+.wz-go:hover{filter:brightness(1.1);color:var(--on-green)}
+.wz-go:disabled{opacity:.6;cursor:progress}
+.wz-go:focus-visible,.wz-way:focus-visible,.wz-copy:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.wz-err{margin-top:10px;color:var(--warn);font-size:14px}
+.wz-err:empty{display:none}
+.wz-ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:22px}
+.wz-way{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:14px 16px;border:1px solid var(--rule2);background:var(--s75);color:var(--ink2);font:14px/1.4 var(--sans);cursor:pointer}
+.wz-way b{color:var(--ink);font-size:15.5px;font-weight:600}
+.wz-way span{font-size:13px;color:var(--ink3)}
+.wz-way:hover{border-color:var(--rule3)}
+.wz-way[aria-selected="true"]{border-color:var(--accent);background:var(--accent-t);box-shadow:inset 0 0 0 1px var(--accent)}
+.wz-panel{margin-top:18px}
+.wz-panel>p{color:var(--ink2);font-size:15px;line-height:1.55;max-width:66ch}
+.wz-panel>*+*{margin-top:12px}
+.wz-code{padding:14px 16px;border:1px solid var(--rule2);background:var(--code);color:var(--codeink);font:13.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto}
+.wz-line{display:flex;align-items:stretch;border:1px solid var(--rule2);background:var(--code);min-width:0}
+.wz-line code{flex:1;min-width:0;padding:12px 14px;color:var(--codeink);font:14px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.wz-copy{flex:none;min-width:84px;padding:0 16px;border:0;border-left:1px solid var(--rule2);background:var(--accent);color:var(--on-green);font:700 14px var(--sans);cursor:pointer}
+.wz-copy:hover{filter:brightness(1.1)}
+.wz-fine{color:var(--ink3);font-size:13.5px}
+.wz-fine code,.wz-panel>p code{font:13px var(--mono);color:var(--ink)}
+.wz-wait{display:flex;gap:16px;align-items:flex-start;padding:22px 28px}
+.wz-wait h2{font-size:17px}
+.wz-wait p{color:var(--ink2);font-size:14.5px;margin-top:4px;max-width:66ch}
+.wz-spin{flex:none;width:18px;height:18px;margin-top:3px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:ob-spin .8s linear infinite}
+.wz-wait.idle .wz-spin{animation:none;border-color:var(--rule3)}
+.wz-skip{margin-top:14px;font-size:14px}
+.wz-skip a{color:var(--ink2)}
+.wz-done h2{display:flex;align-items:center;gap:12px}
+.wz-ok{display:inline-grid;place-items:center;width:32px;height:32px;background:var(--accent);color:var(--on-green);font-size:17px}
+.wz-done .wz-go{margin-top:20px}
+.gs-more{margin-top:28px}
+.gs-more>.gs-prog-row{display:flex;justify-content:flex-end;padding:10px 18px 0;border-top:1px solid var(--rule)}
+.gs-more>.ob{margin:10px 18px 18px}
+@media (prefers-reduced-motion:reduce){.wz-spin{animation:none}}
+@media (max-width:640px){.wz{padding:20px 16px 22px}.wz-field{flex-direction:column}.wz-ways{grid-template-columns:minmax(0,1fr)}.wz-rail li{padding:10px;font-size:12.5px;gap:6px}.wz-rail li>span:last-child{white-space:normal}.wz-wait{padding:18px 16px}}
+@media (max-width:640px){.gs-ways{grid-template-columns:minmax(0,1fr)}.gs-way+.gs-way{border-left:0;border-top:1px solid var(--rule)}}
+`;
+
+/** The command's marks (packages/cli/src/tui.mjs): done, next, waiting on a person, the command's own, later. */
+const OB_MARK: Record<string, string> = { done: "✔", next: "●", waiting: "◌", auto: "→", later: "○", optional: "–", todo: "○", blocked: "✖" };
+
+/** The three steps a new account sees on Get started, and the step it is on (1: name the app, 2: add GenClass, 3: done). */
+export function wizardStep(g: import("./auth.js").Glance): 1 | 2 | 3 {
+  return !g.first ? 1 : g.first.live ? 3 : 2;
+}
+
+/**
+ * Get started, step by step (the owner, 2026-12-05, after a new user's recording showed him clicking the page's
+ * words and leaving: "you click get started and you have to type your app name, and then you can do the whole
+ * setup"). One thing at a time:
+ *   1. no app yet: one field, the app's name (filled in with the site this browser checked, SITE_CHECKED_JS), and
+ *      Continue, which makes the app (POST /api/account/projects) and reloads this page on step 2;
+ *   2. the first app has no visit yet: three ways to add GenClass to it (a prompt for the coding agent, the setup
+ *      command, the script tag), each with its Copy, and under them the wait for the first visit, which this page
+ *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives;
+ *   3. a visit arrived: the dashboard's button.
+ * The genclass command's whole setup (`npx genclass onboard`, ONBOARD_JS: tests, the GitHub App, the coding agent's
+ * tools) stays under it from step 2 on, folded until step 3. Every key, command and prompt sits under
+ * data-genclass-block (test/self.test.ts).
+ */
+export function getStartedPage(nonce: string, v: GetStartedView): string {
+  const g = v.glance;
+  const n = g.steps.filter((x) => x.done).length;
+  const f = g.first;
+  const step = wizardStep(g);
+  const row = (s: import("./auth.js").SetupStep): string =>
+    `<li class="ob-row ${s.state}" data-key="${s.key}"><span class="ob-g" aria-hidden="true">${OB_MARK[s.state] ?? "○"}</span><span class="ob-t">${esc(s.title)}</span><span class="ob-d">${esc(s.detail)}</span>${
+      s.link ? `<a class="ob-a" href="${esc(s.link.href)}">${esc(s.link.label)}</a>` : "<span></span>"
+    }</li>`;
+  const STEPS = ["Name your app", "Add GenClass", "See your first visit"];
+  const rail = `<ol class="wz-rail" aria-label="Setup">${STEPS.map((t, i) => {
+    const k = i + 1 < step || step === 3 ? "done" : i + 1 === step ? "now" : "todo";
+    return `<li class="${k}"${k === "now" ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${k === "done" ? "✔" : i + 1}</span><span>${t}</span></li>`;
+  }).join("")}</ol>`;
+  let card: string;
+  if (!f) {
+    card = `<section class="wz" aria-labelledby="wz-h"><form id="wz-name" novalidate>
+<h2 id="wz-h">What's your app called?</h2>
+<p class="wz-sub">The website or web app you want GenClass to watch. You can rename it later.</p>
+<div class="wz-field"><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. My Shop or myshop.com" required autofocus aria-labelledby="wz-h"><button class="wz-go" type="submit" id="wz-go"><span>Continue</span></button></div>
+<p class="hint" id="namehint" hidden>From the site you checked. You can change it.</p>
+<p class="wz-err" id="wz-err" role="alert"></p>
+</form></section>`;
+  } else if (step === 2) {
+    const prompt = agentPrompt(f.token);
+    const command = v.command ?? setupCommand(f.token);
+    const tag = `<script src="${CDN_SCRIPT}" data-token="${f.token}"></script>`;
+    const tab = (id: string, title: string, sub: string, on: boolean) =>
+      `<button type="button" role="tab" class="wz-way" id="wz-t-${id}" aria-controls="wz-p-${id}" aria-selected="${on}"${on ? "" : ' tabindex="-1"'}><b>${title}</b><span>${sub}</span></button>`;
+    const line = (id: string, code: string, what: string) =>
+      `<div class="wz-line"><code id="${id}">${esc(code)}</code><button class="wz-copy" type="button" data-copy="${esc(code)}" data-target="${id}" aria-label="Copy ${what}">Copy</button></div>`;
+    card = `<section class="wz" aria-labelledby="wz-h">
+<h2 id="wz-h">Add GenClass to ${esc(f.name)}</h2>
+<p class="wz-sub">Pick the way that suits you. It takes about a minute.</p>
+<div class="wz-ways" role="tablist" aria-label="How to add GenClass">${tab("agent", "My coding agent", "Claude Code, Cursor, Codex", true)}${tab("cli", "A terminal", "One command in your app's folder", false)}${tab("tag", "A script tag", "Plain HTML, WordPress, Webflow", false)}</div>
+<div data-genclass-block>
+<div class="wz-panel" role="tabpanel" id="wz-p-agent" aria-labelledby="wz-t-agent">
+<p>Open your coding agent in your app's folder and paste this. It adds GenClass and checks that your app still works.</p>
+<pre class="wz-code" id="wz-prompt" tabindex="0">${esc(prompt)}</pre>
+<button class="wz-go" type="button" data-copy="${esc(prompt)}" data-target="wz-prompt" aria-label="Copy the prompt for your coding agent">Copy prompt</button>
+</div>
+<div class="wz-panel" role="tabpanel" id="wz-p-cli" aria-labelledby="wz-t-cli" hidden>
+<p>In your app's folder, run:</p>
+${line("wz-cmd", command, `the command that connects ${f.name}`)}
+<p class="wz-fine">It finds your framework and adds GenClass. <code>npx ${esc(RUNTIME_PKG)} remove</code> undoes it.</p>
+</div>
+<div class="wz-panel" role="tabpanel" id="wz-p-tag" aria-labelledby="wz-t-tag" hidden>
+<p>Paste this into your site's <code>&lt;head&gt;</code>, on every page.</p>
+${line("wz-tag", tag, `the script tag for ${f.name}`)}
+</div>
+</div>
+</section>
+<section class="wz wz-wait" id="wz-wait" data-app="${esc(f.id)}" aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">Waiting for the first visit</h2><p id="wz-wt" role="status">Publish the change, then open your live site. This page moves on by itself. Visits on localhost are not sent.</p></div></section>
+<p class="wz-skip"><a href="/account/apps/${esc(f.id)}">Skip for now and open the dashboard</a></p>`;
+  } else {
+    card = `<section class="wz wz-done" aria-labelledby="wz-h">
+<h2 id="wz-h"><span class="wz-ok" aria-hidden="true">✔</span> ${esc(f.name)} is connected</h2>
+<p class="wz-sub">GenClass is watching it. Your dashboard fills in as people use your app.</p>
+<a class="wz-go" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
+</section>`;
+  }
+  // the genclass command's whole setup: from step 2 on, folded until the app is connected
+  const more = !f
+    ? ""
+    : `<details class="gs-other gs-more"${step === 3 ? " open" : ""}><summary>More you can set up: tests, GitHub reviews, your coding agent's tools</summary>
+<div class="gs-prog-row"><span class="gs-prog" id="gs-prog"><b>${n}</b> of ${g.steps.length} done</span></div>
+<section class="ob" id="ob" aria-labelledby="ob-h">
+<div class="ob-bar"><span class="ob-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ob-title" id="ob-h">npx genclass onboard</span><span class="ob-live" id="ob-live" role="status"><i></i><span id="ob-live-t">not running</span></span></div>
+<div class="ob-cmd">
+<div class="ob-ask" id="ob-ask"><p><b>One command does the whole setup.</b> Run it in your app's folder: it adds the test workflow, connects your coding agent and shows each step here.</p><button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button></div>
+<div id="ob-got" data-genclass-block hidden><div class="ob-line"><span class="p" aria-hidden="true">$</span><code id="ob-code"></code><button class="ob-copy" type="button" id="ob-copy">Copy</button></div><p class="ob-fine"><span id="ob-fine">Works once, for 10 minutes. Paste it to Claude Code, Cursor or Codex and they run it too.</span> <a href="#" id="ob-new">New command</a></p></div>
+<p class="ob-err" id="ob-err" role="alert" hidden></p>
+</div>
+<ol class="ob-rows" id="ob-rows" aria-label="The setup">${g.setup.map(row).join("")}</ol>
+<ol class="ob-log" id="ob-log" aria-label="What it did"></ol>
+</section>
+</details>`;
+  const body = `
+<div class="sb-page gs" id="mc" tabindex="-1">
+<div class="gs-top"><div><h1>Get started</h1><p>Three steps, and GenClass is watching your app.</p></div></div>
+${rail}
+${card}
+${more}
+<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a><a href="https://discord.gg/KyKbg6HR76" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
+</div>`;
+  return studioPage(nonce, {
+    title: "Get started | GenClass",
+    account: true,
+    org: { name: orgName(labelOf(v.account)), plan: g.plan, href: "/account" },
+    projects: v.projects,
+    project: null,
+    user: { label: labelOf(v.account), sub: orgName(labelOf(v.account)) },
+    ...orgRail("projects"),
+    here: "start",
+    railLabel: "Organization",
+    css: DASH_CSS + ORG_CSS + GS_CSS,
+    body: body + appNamesJson(v.projects),
+    script: CLIENT_JS + (f ? ONBOARD_JS : SITE_CHECKED_JS) + WIZARD_JS,
+  });
+}
+
+/**
+ * Get started's steps in the browser: step 1's form makes the app and reloads on step 2; step 2's tabs switch the
+ * way shown (arrow keys too), and the page asks GET /api/account/projects every 4 s while the tab is shown (at once
+ * when it comes back), for half an hour, and reloads on step 3 once the app has its first visit.
+ */
+export const WIZARD_JS = `
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var f = $("wz-name");
+  if (f) {
+    var name = $("appname"), b = $("wz-go"), err = $("wz-err");
+    f.addEventListener("submit", function(ev){
+      ev.preventDefault(); err.textContent = "";
+      if (!name.value.trim()) { err.textContent = "Type your app's name first."; name.focus(); return; }
+      gcBusy(b, true, "Creating...");
+      gcPost("/api/account/projects", { name: name.value }).then(function(){ location.replace("/account/get-started"); }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    });
+  }
+  var tabs = [].slice.call(document.querySelectorAll(".wz-way"));
+  function pick(t, focus){
+    tabs.forEach(function(x){ var on = x === t; x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1; var p = $(x.getAttribute("aria-controls")); if (p) p.hidden = !on; });
+    if (focus) t.focus();
+  }
+  tabs.forEach(function(t, i){
+    t.addEventListener("click", function(){ pick(t, false); });
+    t.addEventListener("keydown", function(e){
+      var k = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!k) return;
+      e.preventDefault(); pick(tabs[(i + k + tabs.length) % tabs.length], true);
+    });
+  });
+  var wait = $("wz-wait");
+  if (!wait) return;
+  var id = wait.getAttribute("data-app"), began = Date.now(), timer = null;
+  function check(){
+    clearTimeout(timer);
+    if (Date.now() - began > 1800000) { $("wz-wt").textContent = "Still waiting. Open your live site, then reload this page."; wait.classList.add("idle"); return; }
+    if (document.hidden) return;
+    fetch("/api/account/projects", { credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      var p = j && (j.projects || []).filter(function(x){ return x.id === id; })[0];
+      if (p && (p.first_event || p.last_event)) { location.replace("/account/get-started"); return; }
+      timer = setTimeout(check, 4000);
+    }, function(){ timer = setTimeout(check, 8000); });
+  }
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) check(); });
+  timer = setTimeout(check, 4000);
+})();`;
+
+/**
+ * Get started's script: "Get my command" asks POST /api/account/onboard and shows the command; the page then asks GET
+ * /api/account/onboard (every 1.5 s while a run goes on or a command was just made, every 6 s otherwise, for half an
+ * hour, never while the tab is hidden) and draws the run: each step's mark and words, the step running, the log. A run
+ * from before this page's own command is drawn too (one started from another tab), not one older than two hours.
+ */
+export const ONBOARD_JS = `
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var MARK = ${JSON.stringify(OB_MARK)};
+  var KEY = { "github-app": "github" };
+  var made = 0, seen = "", timer = null, began = Date.now();
+  function live(t, on){ $("ob-live-t").textContent = t; $("ob-live").className = "ob-live" + (on ? " on" : ""); }
+  function row(key, state, detail, running){
+    var li = document.querySelector('.ob-row[data-key="' + key + '"]'); if (!li) return;
+    li.className = "ob-row " + (running ? "running" : state);
+    li.querySelector(".ob-g").textContent = running ? "" : (MARK[state] || "\\u25CB");
+    if (detail) li.querySelector(".ob-d").textContent = detail;
+  }
+  function draw(run){
+    var now = run.now ? (KEY[run.now.id] || run.now.id) : null;
+    (run.steps || []).forEach(function(s){ var k = KEY[s.id] || s.id; if (k === "app-plan") return; row(k, s.state === "todo" ? "later" : s.state, s.detail, now === k); });
+    if (now) row(now, "next", run.now.doing, true);
+    var log = $("ob-log"); log.textContent = "";
+    (run.log || []).slice(-10).forEach(function(l){
+      var li = document.createElement("li"); li.className = l.result;
+      li.textContent = (l.result === "done" ? "\\u2714 " : l.result === "failed" ? "\\u2716 " : "\\u2192 ") + l.doing + (l.result === "skipped" || l.result === "quit" ? ": left for later" : l.result === "failed" ? ": did not finish" : "");
+      log.appendChild(li);
+    });
+    if (run.finished) live(run.exit ? "finished, a step needs you" : "done in your terminal", false);
+    else live(run.now ? "running: " + run.now.doing : "running in your terminal", true);
+    counts();
+  }
+  // the count over the steps and the sidebar's, from the server's own words, as the run moves them
+  function counts(rows){
+    fetch("/api/account/glance", { credentials: "same-origin", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(g){
+      if (!g || !g.steps) return;
+      // no run reported (a genclass without onboard, or none yet): the steps as this server sees them
+      if (rows && g.setup) g.setup.forEach(function(s){ row(s.key, s.state, s.detail, false); });
+      var n = 0; g.steps.forEach(function(x){ if (x.done) n++; });
+      var p = $("gs-prog"); if (p && p.firstChild) p.firstChild.textContent = String(n);
+      var bar = document.querySelector(".gs-bar"); if (bar) bar.setAttribute("data-n", String(n));
+      var side = $("gs-n"); if (side) { side.textContent = n + "/" + g.steps.length; side.classList.toggle("done", n === g.steps.length); }
+    }).catch(function(){});
+  }
+  function later(ms){ clearTimeout(timer); if (Date.now() - began < 1800000) timer = setTimeout(ask, ms); }
+  function ask(){
+    if (document.hidden) return later(4000);
+    fetch("/api/account/onboard", { credentials: "same-origin", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      var run = j && j.run;
+      if (run && run.at !== seen) { seen = run.at; draw(run); }
+      else if (!run && made) counts(true);
+      later(run && !run.finished ? 1500 : made && Date.now() - made < 900000 ? 2000 : 6000);
+    }, function(){ later(6000); });
+  }
+  function make(e){
+    if (e) e.preventDefault();
+    var b = $("ob-make"); $("ob-err").hidden = true; gcBusy(b, true, "Making your command...");
+    gcPost("/api/account/onboard", {}).then(function(j){
+      made = Date.now(); $("ob-code").textContent = j.command; $("ob-ask").hidden = true; $("ob-got").hidden = false; gcBusy(b, false);
+      // the plain setup (npm's genclass has no onboard yet): it signs in in the browser, and this page follows the account
+      if (!j.code) { $("ob-fine").textContent = "Run it in your app's folder. It opens genclass.dev once to sign you in, then sets everything up; this page follows along."; $("ob-new").hidden = true; }
+      live("waiting for your terminal", true); later(1500);
+    }, function(err){ $("ob-err").textContent = gcWhy(err); $("ob-err").hidden = false; gcBusy(b, false); });
+  }
+  $("ob-make").addEventListener("click", make);
+  $("ob-new").addEventListener("click", make);
+  $("ob-copy").addEventListener("click", function(){
+    var b = this, t = $("ob-code").textContent;
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ b.textContent = "Copied"; setTimeout(function(){ b.textContent = "Copy"; }, 1600); }, function(){});
+  });
+  later(300);
+})();`;
+
+/**
+ * The site the visitor checked on genclass.dev (the home page's live crawl or the page check keep it in this browser,
+ * localStorage "gc-site": { host, name, at }, for 14 days): with no app yet, Get started's first step creates the app
+ * under that name (the owner, 2026-11-24: "it should write down polarparts.ca, whatever website you were actually
+ * working on ... and let them change it"). Read on the page only; never sent anywhere but the new-app form's own field.
+ */
+/** The account's app names for SITE_CHECKED_JS (it suggests no name an app already has), in a hidden element. */
+const appNamesJson = (projects: { name: string }[] | undefined): string =>
+  `<div id="appnames" hidden data-names="${esc(JSON.stringify((projects ?? []).map((p) => p.name)))}"></div>`;
+
+export const SITE_CHECKED_JS = `
+(function(){
+  var s = null; try { s = JSON.parse(localStorage.getItem("gc-site") || "null"); } catch (e) {}
+  if (!s || typeof s.name !== "string" || !s.name.trim() || !(Date.now() - (s.at || 0) < 14 * 864e5)) return;
+  var n = s.name.trim().slice(0, 80);
+  // an app of the account already has that name (the page lists them in #appnames): nothing to suggest
+  var an = document.getElementById("appnames"), have = []; try { have = JSON.parse((an && an.getAttribute("data-names")) || "[]"); } catch (e) {}
+  if (have.some(function(x){ return String(x).trim().toLowerCase() === n.toLowerCase(); })) return;
+  var b = document.getElementById("gs-new"), t = document.getElementById("gs-app-t"), name = document.getElementById("appname"), hint = document.getElementById("namehint");
+  if (b) { b.href = "/account/new?name=" + encodeURIComponent(n); if (t) t.textContent = "Start with " + n + ", the site you checked. You can rename it."; }
+  if (name && !name.value) { name.value = n; if (hint) hint.hidden = false; }
+})();`;
+
 export interface NewProjectView {
   account: AccountView["account"];
   /** The account's projects (the header's switcher) and its plan's name (the organization's badge). */
   projects: { id: string; name: string }[];
   plan?: string;
-  /** The name filled in (?name=, from the page check's "Fix it with GenClass"); empty for none. */
+  /** The name filled in (?name=: the site checked, from the page check's "Fix it with GenClass" or genclass.dev's
+   *  "Get started free" after a check); empty for none, and then the page fills in the site this browser checked last. */
   suggested?: string;
 }
 
@@ -1103,10 +1610,10 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 <form class="pnl newp" id="new-app" novalidate>
-  <div class="pnl-h"><h1>Create a new project</h1></div>
+  <div class="pnl-h"><h1>Create a new app</h1></div>
   <div class="frow"><label for="org">Organization</label><div><select id="org" disabled><option>${esc(org)}</option></select></div></div>
-  <div class="frow"><label for="appname">Project name</label><div><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Acme checkout" required autofocus${v.suggested ? ` value="${esc(v.suggested)}"` : ""}></div></div>
-  <div class="pnl-f"><p class="err" id="newerr" role="alert"></p><div class="row"><a class="btn ghost" href="/account">Cancel</a><button class="btn" type="submit" id="newgo"><span>Create new project</span></button></div></div>
+  <div class="frow"><label for="appname">App name</label><div><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Acme checkout" required autofocus${v.suggested ? ` value="${esc(v.suggested)}"` : ""}><p class="hint" id="namehint"${v.suggested ? "" : " hidden"}>From the site you checked. You can change it.</p></div></div>
+  <div class="pnl-f"><p class="err" id="newerr" role="alert"></p><div class="row"><a class="btn ghost" href="/account">Cancel</a><button class="btn" type="submit" id="newgo"><span>Create app</span></button></div></div>
 </form>
 <p class="intro newp"><a href="/account#claim">Import an existing dashboard</a></p>
 </div>`;
@@ -1115,13 +1622,13 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
   var f = document.getElementById("new-app"), b = document.getElementById("newgo"), err = document.getElementById("newerr"), name = document.getElementById("appname");
   f.addEventListener("submit", function(ev){
     ev.preventDefault(); err.textContent = "";
-    if (!name.value.trim()) { err.textContent = "Give the project a name."; name.focus(); return; }
+    if (!name.value.trim()) { err.textContent = "Give the app a name."; name.focus(); return; }
     gcBusy(b, true, "Creating...");
-    gcPost("/api/account/projects", { name: name.value }).then(function(j){ location.href = "/account/billing?project=" + encodeURIComponent(j.project.id) + "&new=1"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    gcPost("/api/account/projects", { name: name.value }).then(function(j){ location.href = "/account/apps/" + encodeURIComponent(j.project.id) + "#connect"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
 })();`;
   return studioPage(nonce, {
-    title: "New project | GenClass",
+    title: "New app | GenClass",
     account: true,
     org: { name: org, plan: v.plan ?? "Free", href: "/account" },
     projects: v.projects,
@@ -1130,8 +1637,8 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
     ...orgRail("projects"),
     railLabel: "Organization",
     css: DASH_CSS + ORG_CSS,
-    body,
-    script: CLIENT_JS + script,
+    body: body + appNamesJson(v.projects),
+    script: CLIENT_JS + SITE_CHECKED_JS + script,
   });
 }
 

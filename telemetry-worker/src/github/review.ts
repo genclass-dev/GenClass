@@ -49,8 +49,12 @@ import {
   type SignatureSummary,
   type TestSummary,
 } from "../../../packages/playwright/src/summarize.js";
+import { FREE } from "../plans.js";
 import { parseRaces } from "../../../packages/playwright/src/schema.js";
 import type { RacesFileInput } from "../../../packages/playwright/src/types.js";
+
+/** Free reviews private repositories (plans.json version 10): an unentitled installation is one no account manages. */
+const FREE_PRIVATE = FREE.entitlements.github_private === true;
 import type { CiEvidence, ProductionEvidence } from "./evidence.js";
 import type { RepoSettings } from "./settings.js";
 
@@ -549,8 +553,11 @@ export function renderCheck(m: ReviewModel, o: CheckOptions = { entitled: true }
     return {
       status: "completed",
       conclusion: "neutral",
-      title: "Private repositories need a plan",
-      summary: `${m.mention}[bot] is free on public repositories. This repository is private, so nothing was read and nothing is posted here. ${o.plansUrl ? `[See the plans](${o.plansUrl}).` : ""}`.trim(),
+      title: FREE_PRIVATE ? "Private repositories need a genclass.dev account" : "Private repositories need a plan",
+      summary: (FREE_PRIVATE
+        ? `${m.mention}[bot] is free on public repositories, and on private ones once their installation is connected to a genclass.dev account (any plan, Free included). This repository is private and its installation is not, so nothing was read and nothing is posted here. ${o.plansUrl ? `[How to connect it](${o.plansUrl}).` : ""}`
+        : `${m.mention}[bot] is free on public repositories. This repository is private, so nothing was read and nothing is posted here. ${o.plansUrl ? `[See the plans](${o.plansUrl}).` : ""}`
+      ).trim(),
       text: "",
     };
   }
@@ -674,8 +681,10 @@ export function renderStopped(why: StopReason, m: { mention: string; held: boole
   let conclusion: CheckOutput["conclusion"] = "neutral";
   switch (why) {
     case "plan":
-      title = "Private repositories need a plan";
-      summary = `This repository is private and its installation has no plan that includes private repositories, so this commit's race files are not read.`;
+      title = FREE_PRIVATE ? "Private repositories need a genclass.dev account" : "Private repositories need a plan";
+      summary = FREE_PRIVATE
+        ? `This repository is private and its installation is not connected to a genclass.dev account (any plan, Free included), so this commit's race files are not read.`
+        : `This repository is private and its installation has no plan that includes private repositories, so this commit's race files are not read.`;
       break;
     case "repo-paused":
       title = "Reviews are paused";

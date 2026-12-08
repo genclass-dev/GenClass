@@ -5,8 +5,8 @@ tests run, the runtime watches the page under test: a request that left twice, a
 one, a write that was overwritten. The fixture writes that to small files, your workflow uploads them, and the app
 posts one check and one comment with each finding's test, its seeds and the evidence line.
 
-It reads the race files your workflow uploads, never your source code. It is free on public repositories; private
-repositories come with the Team plan ([Plans](#plans)).
+It reads the race files your workflow uploads, never your source code. It is free on public repositories, and on
+private ones with a free genclass.dev account ([Plans](#plans)).
 
 - Install: <https://genclass.dev/github> (or `https://github.com/apps/genclass-dev/installations/new`)
 - Code: [`telemetry-worker/src/github/`](../../telemetry-worker/src/github/)
@@ -45,7 +45,7 @@ repositories come with the Team plan ([Plans](#plans)).
    responses differently ([`packages/playwright`](../../packages/playwright/README.md) has every option).
 
    ```bash
-   npm i -D @genclass/playwright @genclass/runtime@beta
+   npm i -D @genclass/playwright @genclass/runtime
    ```
 
    ```ts
@@ -338,16 +338,16 @@ uninstalls goes up by one, and says nothing about who left.
 
 - **Public repositories are free**, for every account and organization, with no limit on repositories or pull
   requests other than the [limits](#limits) below. Nothing in the app can make a public repository need a plan.
-- **Private repositories come with Team or Enterprise** (announced here on 2026-11-11; Team is US$15 a developer a
-  month, <https://genclass.dev/pricing>). From 2026-11-10 to the day the collector with these plans was deployed the
-  app reviewed private repositories for everyone. A private repository without such a plan is not read at all: it
-  gets one neutral check that says so, on the first pull request the app sees there, once per repository, and no
-  comment.
+- **Private repositories are free too, with a GenClass account** (every plan, Free included, since 2026-12-04;
+  <https://genclass.dev/pricing>). From 2026-11-11 until then they came with a paid plan, and from 2026-11-10 to the
+  day the collector with those plans was deployed the app reviewed private repositories for everyone. A private
+  repository whose installation no GenClass account manages is not read at all: it gets one neutral check that says
+  so, on the first pull request the app sees there, once per repository, and no comment.
 - **A self-hosted collector** reviews every repository: it sells no plans (`PLAN_GATES = "open"`, or
   `GITHUB_APP_PRIVATE_REPOS = "open"`).
 - **Whose plan counts.** The plan that counts for an installation's private repositories is the plan of the GenClass
   account that manages it. An installation on your own GitHub account is managed by the GenClass account you connect
-  GitHub from (Connect GitHub on the account page, or Continue with GitHub after installing). For an organization, the managing account is set when the plan is agreed: write to
+  GitHub from (Connect GitHub on the account page, or Continue with GitHub after installing). For an organization, the managing account is set by hand: write to
   mehar@genclass.dev. Being able to push to a repository does not make an account the manager of its installation.
   <https://genclass.dev/account/github> shows for each installation whether your account, another account or no
   account manages it.
@@ -422,7 +422,8 @@ pull request up again at its next event, or at the sweep.
   downloaded or has expired; the check names it. `@genclass-dev review` ends the check with what can be read, and so
   does the sweep, about an hour later.
 - **No comment.** The default posts one only when something is flagged (`comment: always` changes that).
-- **A private repository shows "Private repositories need a plan".** See [Plans](#plans).
+- **A private repository shows "Private repositories need a genclass.dev account"** ("need a plan" before
+  2026-12-04). Its installation is not managed by a GenClass account yet: see [Plans](#plans).
 - **Settings do not apply.** The file must be on the default branch; the check lists any mistake in it. Changes are
   picked up within two minutes.
 

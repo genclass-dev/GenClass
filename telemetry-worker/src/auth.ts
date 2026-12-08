@@ -38,11 +38,13 @@
 // - Nothing is logged; the client IP is only a rate-limit key (hashed), never stored.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
-import { liveFixUsage } from "./usage.js";
+import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
+import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
 import {
   accountPage,
   appNotFoundPage,
+  getStartedPage,
   devicePage,
   forgotPage,
   loginPage,
@@ -70,6 +72,7 @@ import {
   sha256Hex,
   stats,
   stripAnalytics,
+  lockPrompts,
   stripProblems,
   type D1Like,
   type Project,
@@ -78,12 +81,14 @@ import { appExtrasData, appExtrasHtml } from "./billing-pages.js";
 import { linkUnlocked } from "./link-lock.js";
 import { forgetExports } from "./export.js";
 import { githubApp } from "./github/config.js";
+import { latestRun, onboardReady } from "./onboard.js";
 import { forgetAccount as forgetAccountGithub, unlinkProject } from "./github/store.js";
 import { json, mediaType, readCapped } from "./http.js";
 import { dashboardPage, ownEndpoint, securityHeaders, setupCommand } from "./pages.js";
 import { DEVICE_FAILURES, DEVICE_MS, DUMMY_HASH, FAILURE_WINDOW_MS, FREE_FAILURES, MAX_DELAY_MS, PASSWORD_MAX, delayAfter, hashPassword, needsRehash, passwordProblem, verifyPassword, waitText } from "./password.js";
-import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planParam, FREE, hasAnalytics, hasDashboard, hasProblems, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
+import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
 import { trialFor } from "./billing.js";
+import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
 import { cancelForDeletion } from "./stripe.js";
 import {
@@ -115,6 +120,13 @@ export const MFA_MS = 5 * MINUTE;
 export const FRESH_MS = 5 * MINUTE;
 /** Where to write about an account whose passkeys are all lost, or whose password is forgotten (no email reset yet). */
 export const RECOVERY_CONTACT = "mehar@genclass.dev";
+/**
+ * Where a visitor who is already signed in goes from /signup, /login or a Google or GitHub start without ?next (owner,
+ * 2026-12-05: someone already signed in sees their account, not Get started). The hash names the account page's Apps
+ * view, so an account with no app stays on its account page instead of being sent on to Get started (the page's script
+ * does that only for a bare /account). A sign-in that just finished still lands on /account.
+ */
+export const SIGNED_IN_HOME = "/account#projects";
 /** Global ceiling on apps created in accounts per minute (anonymous creation has its own, collector.ts). */
 const MAX_ACCOUNT_PROJECTS_PER_MINUTE = 60;
 
@@ -840,6 +852,22 @@ interface Identity {
   email: string | null;
   emailVerified: boolean;
   login: string | null;
+  /** Google's picture address (googlePicture), null for GitHub and when Google gave none */
+  picture: string | null;
+}
+
+/**
+ * The `picture` claim of a checked Google id_token when it is an https address on googleusercontent.com (where Google
+ * keeps profile pictures), else null. genclass.dev's site worker fetches it for the header (migration 0031).
+ */
+export function googlePicture(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 1000) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !u.username && !u.password && !u.port && /(^|\.)googleusercontent\.com$/.test(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One OAuth flow in progress, as stored server-side (challenges, kind `oauth:<provider>`). */
@@ -892,7 +920,7 @@ async function oauthStart(c: C): Promise<{ next: string | null; link: string | n
     if (!session) return redirect(`/login?next=${encodeURIComponent("/account")}`);
     return { next: "/account", link: session.account.id, sid: session.sessionId };
   }
-  if (session) return redirect(next ?? "/account");
+  if (session) return redirect(next ?? SIGNED_IN_HOME);
   // every start stores a row, so starts are rate limited like the passkey options
   if (await overLimit(c, "oauth")) return tooManyPage();
   return { next, link: null, sid: null };
@@ -1002,6 +1030,7 @@ async function googleCallback(c: C): Promise<Response> {
     email,
     emailVerified: !!email && (claims.email_verified === true || claims.email_verified === "true"),
     login: null,
+    picture: googlePicture(claims.picture),
   };
   return done(await finishProvider(c, ident, st));
 }
@@ -1073,7 +1102,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
     }
     if (owner && owner.id !== session.account.id) return redirect(`/account?error=${ident.provider}_taken`);
     if (ident.provider === "google") {
-      await c.db.prepare("UPDATE accounts SET google_sub = ? WHERE id = ?").bind(ident.sub, session.account.id).run();
+      await c.db.prepare("UPDATE accounts SET google_sub = ?, google_picture = ? WHERE id = ?").bind(ident.sub, ident.picture, session.account.id).run();
     } else {
       await c.db.prepare("UPDATE accounts SET github_id = ?, github_login = ? WHERE id = ?").bind(ident.sub, ident.login, session.account.id).run();
     }
@@ -1081,6 +1110,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
   }
   if (owner) {
     if (ident.provider === "github") await c.db.prepare("UPDATE accounts SET github_login = ? WHERE id = ?").bind(ident.login, owner.id).run();
+    else await c.db.prepare("UPDATE accounts SET google_picture = ? WHERE id = ?").bind(ident.picture, owner.id).run();
     // an account with a passkey: the passkey step first, then the session
     return signInTo(c, owner.id, st.next, ident.provider);
   }
@@ -1106,7 +1136,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
  */
 export async function signInWithGithubIdentity(c: C, who: { id: number; login: string }, next: string): Promise<{ response: Response; accountId: string | null }> {
   const sub = String(who.id);
-  const response = await finishProvider(c, { provider: "github", sub, email: null, emailVerified: false, login: who.login }, { s: "", next: safeNext(next), link: null, sid: null });
+  const response = await finishProvider(c, { provider: "github", sub, email: null, emailVerified: false, login: who.login, picture: null }, { s: "", next: safeNext(next), link: null, sid: null });
   const row = await c.db.prepare("SELECT id FROM accounts WHERE github_id = ?").bind(sub).first<{ id: string }>();
   return { response, accountId: row?.id ?? null };
 }
@@ -1122,7 +1152,7 @@ export async function oauthStartLimited(c: C): Promise<Response | null> {
 async function createProviderAccount(c: C, ident: Identity): Promise<string> {
   const id = randomBase62(22);
   await c.db
-    .prepare("INSERT INTO accounts (id, email, email_verified, google_sub, github_id, github_login, created) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .prepare("INSERT INTO accounts (id, email, email_verified, google_sub, github_id, github_login, google_picture, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(
       id,
       ident.email,
@@ -1130,6 +1160,7 @@ async function createProviderAccount(c: C, ident: Identity): Promise<string> {
       ident.provider === "google" ? ident.sub : null,
       ident.provider === "github" ? ident.sub : null,
       ident.provider === "github" ? ident.login : null,
+      ident.provider === "google" ? ident.picture : null,
       c.now.toISOString(),
     )
     .run();
@@ -1146,7 +1177,7 @@ async function confirmPending(c: C): Promise<Response> {
   if (!ch) return withCookies(fail(400, "this sign-in expired; start again"), [clear]);
   const d = ch.data;
   if ((d.provider !== "google" && d.provider !== "github") || typeof d.sub !== "string") return withCookies(fail(400, "this sign-in expired; start again"), [clear]);
-  const ident: Identity = { provider: d.provider, sub: d.sub, email: cleanEmail(d.email), emailVerified: d.emailVerified === true, login: typeof d.login === "string" ? d.login : null };
+  const ident: Identity = { provider: d.provider, sub: d.sub, email: cleanEmail(d.email), emailVerified: d.emailVerified === true, login: typeof d.login === "string" ? d.login : null, picture: d.provider === "google" ? googlePicture(d.picture) : null };
   const col = ident.provider === "google" ? "google_sub" : "github_id";
   const owner = await c.db.prepare(`SELECT id FROM accounts WHERE ${col} = ?`).bind(ident.sub).first<{ id: string }>();
   const next = safeNext(typeof d.next === "string" ? d.next : null);
@@ -1545,6 +1576,37 @@ async function deviceApprove(c: C): Promise<Response> {
   return json(200, { ok: true, status: approve ? "approved" : "denied" });
 }
 
+/**
+ * POST /api/account/onboard: `npx genclass onboard <code>` for the signed-in account. The code is the device flow's
+ * own secret (POST /api/device/token takes it), in a row this account has already approved: the browser session that
+ * asks for it is the approval, so the terminal needs no second trip to the browser. Good once, for ten minutes, as a
+ * terminal's code is; asked for at most as often as the device flow's codes are.
+ */
+async function onboardCommand(c: C, a: Auth): Promise<Response> {
+  if (await overLimit(c, "device")) return tooMany();
+  // npm's genclass does not have the command yet: the plain setup, which signs in in the browser itself
+  if (!(await onboardReady(c.env, c.opts.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i)), c.now.getTime())))
+    return json(200, { ok: true, code: null, command: "npx genclass@latest", expires_in: null }, { "cache-control": "no-store" });
+  const device = randomSecret(32);
+  const hash = await sha256Hex(device);
+  const iso = c.now.toISOString();
+  const expires = new Date(c.now.getTime() + DEVICE_CODE_MS).toISOString();
+  for (let attempt = 0; ; attempt++) {
+    const user = newUserCode();
+    try {
+      await c.db.batch([
+        c.db.prepare("DELETE FROM device_codes WHERE user_code = ? AND expires <= ?").bind(user, iso),
+        c.db
+          .prepare("INSERT INTO device_codes (hash, user_code, status, account_id, client, created, expires, poll_interval) VALUES (?, ?, 'approved', ?, NULL, ?, ?, ?)")
+          .bind(hash, user, a.account.id, iso, expires, DEVICE_INTERVAL_S),
+      ]);
+      return json(200, { ok: true, code: device, command: `npx genclass@latest onboard ${device}`, expires_in: DEVICE_CODE_MS / 1000 }, { "cache-control": "no-store" });
+    } catch (e) {
+      if (attempt >= 4) throw e;
+    }
+  }
+}
+
 // --------------------------------------------------------------------------------------------- account API
 
 const signedOut = (): Response => fail(401, "not signed in");
@@ -1696,6 +1758,24 @@ async function turnOffLink(c: C, id: string): Promise<Response> {
 }
 
 /**
+ * PATCH /api/account/projects/<id> { name }: rename an owned app (Cluks's "rename an app", src/cluks.ts, after the
+ * person approved it). Only the name changes: the key, the data and the links stay. Only the signed-in browser, and
+ * only the app's owner: a team's member reads the owner's apps and changes none (src/team.ts).
+ */
+async function renameProject(c: C, id: string): Promise<Response> {
+  const a = await browserWriter(c, "an app can be renamed");
+  if (a instanceof Response) return a;
+  const body = await readJson(c, 1024);
+  if (body instanceof Response) return body;
+  if (typeof body.name !== "string" || !body.name.trim()) return fail(400, "send the new name");
+  const p = await ownedProject(c, a.account.id, id);
+  if (!p) return fail(404, "not found");
+  const name = sanitizeName(body.name);
+  await c.db.prepare("UPDATE projects SET name = ? WHERE id = ? AND account_id = ?").bind(name, id, a.account.id).run();
+  return json(200, { project: projectJson(c, { ...p, name }) });
+}
+
+/**
  * DELETE /api/account/projects/<id> { confirm: "delete" }: delete an owned app with everything kept for it (its stats,
  * visits, the agent's reports and log, its paid features, its export copies) and the app itself. Its key stops counting
  * at once: batches the app still sends are stored as batches without a known key are (R2 only) and reach no dashboard.
@@ -1722,6 +1802,12 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   ]);
   // its extra keys (migration 0022) go with it; before that migration the table is missing and there is nothing to delete
   await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
+  // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
+  await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
+  // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
+  await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
+  // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
+  await forgetRecordings(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, [p.token]).catch(() => undefined);
   // a repository linked to it by the GitHub App is unlinked (on its own: its tables come with migration 0013)
@@ -1791,6 +1877,26 @@ async function removeCredential(c: C, id: string): Promise<Response> {
  * sessions, pending sign-in codes and the account row go. Apps created in the account (no private link) are deleted with their stats; apps
  * that still have a private link leave the account and keep working through that link, as before they were added.
  */
+/**
+ * POST /api/account/self-watch { rec }: genclass.dev's own signed-in pages run GenClass and record into GenClass's
+ * app (src/self.ts); the page says here which recording is this account's visit (src/watch.ts pairRecording), so
+ * GenClass can see how each account uses the dashboard. Only where SELF_TOKEN is set; answers 204 whether or not a
+ * row was written.
+ */
+async function selfWatch(c: C): Promise<Response> {
+  const token = c.env.SELF_TOKEN;
+  if (!token || !/^gc_[A-Za-z0-9]{22}$/.test(token)) return fail(404, "not found");
+  if (!originOk(c)) return csrfFail();
+  const a = await webSession(c);
+  if (!a) return signedOut();
+  const body = await readJson(c, 256);
+  if (body instanceof Response) return body;
+  if (typeof body.rec !== "string" || !REC_RE.test(body.rec)) return fail(400, "rec is a recording's id");
+  // a database without migration 0030 has no table yet: nothing is kept, and the page is told nothing went wrong
+  await pairRecording(c.db, token, body.rec, a.account.id, c.now).catch(() => undefined);
+  return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+}
+
 async function deleteAccount(c: C): Promise<Response> {
   const a = await browserWriter(c, "an account can be deleted");
   if (a instanceof Response) return a;
@@ -1806,8 +1912,11 @@ async function deleteAccount(c: C): Promise<Response> {
   const own = "SELECT token FROM projects WHERE account_id = ? AND private_link = 0";
   const owned = "SELECT id FROM projects WHERE account_id = ?";
   // `genclass suggest`'s count of model runs goes with the account (on its own: its table comes with migration 0015)
-  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ?").bind(id).run().catch(() => undefined);
+  // and Cluks's count of questions (src/cluks.ts), kept in the same table under "cluks:<account id>"
+  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ? OR account_id = ?").bind(id, `cluks:${id}`).run().catch(() => undefined);
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
+  // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
+  await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
   await c.db.batch([
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
@@ -1829,9 +1938,194 @@ async function deleteAccount(c: C): Promise<Response> {
   ]);
   for (const p of gone.results ?? []) forgetToken(p.token);
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
+  // their recordings (src/watch.ts)
+  await forgetRecordings(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
+  // and its own visits to this dashboard, recorded under GenClass's app (src/self.ts; on its own: migration 0030)
+  await forgetAccountVisits(c.db, c.env.BUCKET, id).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody
   await forgetAccountGithub(c.db, id).catch(() => undefined);
+  // requests to move a project from or to it (migration 0027, src/move.ts)
+  await c.db.prepare("DELETE FROM project_moves WHERE from_account = ? OR to_account = ?").bind(id, id).run().catch(() => undefined);
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
+}
+
+/** The sidebar's plan card and the Get started steps, in the server's words (GET /api/account/glance, /account/get-started). */
+export interface Glance {
+  ok: true;
+  /** The plan's name as the card says it: "Free", "Pro", "Pro trial". */
+  plan: string;
+  /** Beside the name: "plan", "2 days left", "from GenClass". */
+  status: string;
+  trial: boolean;
+  apps: { used: number; of: number | null };
+  note: string | null;
+  action: { label: string; href: string; primary: boolean } | null;
+  /** The four that count for the sidebar's Get started (n/4): the account, the runtime in an app, its first page, a plan. */
+  steps: { key: "account" | "runtime" | "dashboard" | "plan"; done: boolean }[];
+  /** The genclass command's setup, step by step as `npx genclass` shows it (packages/cli/src/state.mjs), with what this
+   *  server can see of each: Get started draws it and follows it live while the command runs in the visitor's terminal. */
+  setup: SetupStep[];
+  /** The account's first app, for the steps' links and its connect command. */
+  first: { id: string; name: string; token: string; live: boolean } | null;
+  /** The paid plan sold first (Pro), its price, its days free for this account (0: none) and where it starts. */
+  sold: { name: string; price: string; days: number; start: string } | null;
+}
+
+/** One step of the setup as Get started shows it. `auto`: the command does it on the visitor's machine, where this
+ *  server cannot see it (the test workflow file, the coding agent's configuration); `later`: not yet, it waits on an
+ *  earlier step; `waiting`: on the person (deploy, open a pull request). */
+export interface SetupStep {
+  key: "account" | "runtime" | "dashboard" | "workflow" | "github" | "agent" | "plan" | "suggestions";
+  title: string;
+  state: "done" | "next" | "waiting" | "auto" | "later";
+  detail: string;
+  link: { label: string; href: string } | null;
+}
+
+/**
+ * What the account has and has done, for the sidebar and Get started (the owner, 2026-11-24: set the whole app up
+ * first, then the 7-day trial): its own apps (not a team's), whether one has sent an event, its plan or trial, a
+ * terminal session. Never writes.
+ */
+export async function glance(c: C, a: Auth): Promise<Glance> {
+  return (await glanceRead(c, a)).glance;
+}
+
+/**
+ * glance, and the apps it read on the way (Get started's header lists them, so it asks once). Every read that does
+ * not need another's answer goes out at once (the owner, 2026-12-05: Get started took 4.3 s to show anything for a
+ * visitor far from the database, 17 round trips one after another; test/round-trips.test.ts counts them): the
+ * account's plan, its apps, its billing, the apps its plan covers, its teams' owners, a terminal session, the GitHub
+ * App's repository, the oldest app and the trial's days, whether or not the answer turns out to be needed.
+ */
+export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps: Project[] }> {
+  const env = c.env;
+  const id = a.account.id;
+  const plan = PAID_PLANS[0] ?? null;
+  const sellable = !!plan && canBuy(env, a.account);
+  // the GitHub App on a repository linked to one of the account's apps, and whether it has reviewed a pull request
+  // there (a review needs the race files the test workflow uploads: the workflow runs)
+  const gh = async (): Promise<{ repo: string | null; reviewed: boolean }> => {
+    if (!githubApp(env)) return { repo: null, reviewed: false };
+    try {
+      const r = await c.db
+        .prepare(
+          "SELECT full_name, EXISTS (SELECT 1 FROM github_prs WHERE reviews > 0 AND repo_id IN (SELECT repo_id FROM github_repos WHERE project_id IN (SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL))) AS reviewed FROM github_repos WHERE project_id IN (SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL) ORDER BY updated DESC LIMIT 1",
+        )
+        .bind(id, id)
+        .first<{ full_name: string; reviewed: number }>();
+      return { repo: r?.full_name ?? null, reviewed: !!r?.full_name && !!r.reviewed };
+    } catch {
+      /* the GitHub App's tables answer nothing here: its steps stay the command's */
+      return { repo: null, reviewed: false };
+    }
+  };
+  const [access, all, billing, of, owners, cliRow, oldest, ghRead, trialDays] = await Promise.all([
+    accountAccess(c.db, id, env, c.now),
+    accountProjects(c, id),
+    accountBilling(c.db, id, env),
+    appsCovered(c.db, id, env, c.now),
+    // read before knowing it is needed (only without a plan of its own); a failure here is asked again below
+    activeOwners(c.db, env, id, c.now).catch(() => null),
+    c.db.prepare("SELECT 1 AS x FROM auth_sessions WHERE account_id = ? AND kind = 'cli' LIMIT 1").bind(id).first(),
+    // the oldest, in the order plans count apps (src/plans.ts coverage): the one Free covers (own is sorted by name)
+    c.db.prepare("SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL ORDER BY created, rowid LIMIT 1").bind(id).first<{ id: string }>(),
+    gh(),
+    sellable ? trialFor(c.db, id, plan!) : Promise.resolve(0),
+  ]);
+  const every = all.filter((p) => p.id);
+  const own = every.filter((p) => p.account_id === id);
+  // a member of a team whose owner has a plan: the team's plan covers them, so nothing is sold to them here, and the
+  // team's apps count for their first steps (an app a member adds goes into the team's account)
+  let team: string | null = null;
+  if (access.source === null) {
+    const list = owners ?? (await activeOwners(c.db, env, id, c.now));
+    const theirs = await Promise.all(list.map((owner) => accountAccess(c.db, owner, env, c.now)));
+    team = theirs.find((t) => t.source !== null)?.plan.name ?? null;
+  }
+  const mine = own.length ? own : team ? every : own;
+  const buy = sellable && access.source === null && !team;
+  const days = buy ? trialDays : 0;
+  const trialing = access.source === "paid" && billing.subscription_status === "trialing";
+  const leftMs = billing.current_period_end ? Date.parse(billing.current_period_end) - c.now.getTime() : NaN;
+  const left = trialing && Number.isFinite(leftMs) ? Math.max(0, Math.ceil(leftMs / 86400000)) : null;
+  const live = mine.some((p) => !!p.first_event);
+  const cli = !!cliRow;
+  const { repo, reviewed } = ghRead;
+  const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
+  const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
+  // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
+  const paid = access.source !== null || !!team || hasCli(access);
+  // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account
+  const runtime = live || (cli && mine.length > 0);
+  const sold = plan && start && canBuy(env, a.account) ? { name: plan.name, price: priceText(plan, countryOf(c.req)), days, start } : null;
+  const setup: SetupStep[] = [
+    { key: "account", title: "Account", state: "done", detail: cli ? "signed in, here and in your terminal" : "signed in", link: null },
+    {
+      key: "runtime",
+      title: "Runtime",
+      state: runtime ? "done" : "next",
+      detail: runtime
+        ? `${first?.name ?? "your app"} is in your account`
+        : first
+          ? `${first.name} is in your account: the command adds GenClass to its code`
+          : "the command finds your framework, adds GenClass and puts the app in your account",
+      link: null,
+    },
+    { key: "dashboard", title: "Dashboard", state: live ? "done" : runtime ? "waiting" : "later", detail: live ? "pages are arriving" : "deploy, then open your live site once", link: live && first ? { label: "Open", href: `/account/apps/${first.id}` } : null },
+    { key: "workflow", title: "Test workflow", state: reviewed ? "done" : "auto", detail: reviewed ? `running on ${repo}` : "the command adds it when your app has Playwright tests", link: null },
+    {
+      key: "github",
+      title: "GitHub App",
+      state: reviewed ? "done" : repo ? "waiting" : "auto",
+      detail: reviewed ? `reviewing pull requests on ${repo}` : repo ? `on ${repo}: open a pull request` : "comments on a pull request when a page ends up wrong",
+      link: githubApp(env) && !reviewed ? { label: repo ? "Your repositories" : "Install", href: "/account/github" } : null,
+    },
+    { key: "agent", title: "Coding agent", state: "auto", detail: "the command adds GenClass's tools to Claude Code, Cursor and others in your project", link: null },
+    {
+      key: "plan",
+      title: paid ? (team ? "Plan" : access.plan.name) : (sold?.name ?? "Plan"),
+      state: paid ? "done" : runtime && sold ? "next" : "later",
+      detail: paid ? (team ? "with your team" : trialing ? `trial, ${left ?? 0} day${left === 1 ? "" : "s"} left` : access.source === null ? `every feature, ${access.plan.limits.apps === null ? "any number of apps" : `up to ${access.plan.limits.apps} apps`}` : access.plan.name) : sold ? `${sold.price}${sold.days ? `, ${sold.days} days free` : ""}, after the setup` : "",
+      link: !paid && sold ? { label: sold.days ? `Start ${sold.days}-day free trial` : `Start ${sold.name}`, href: sold.start } : null,
+    },
+    { key: "suggestions", title: "Suggestions", state: paid ? "auto" : "later", detail: "npx genclass suggest: what your app is missing, most important first", link: null },
+  ];
+  const apps =
+    of !== null && own.length > of
+      ? `${own.length} apps, ${of} covered`
+      : `${own.length} of ${of === null ? "any number of" : of} app${of === 1 ? "" : "s"}`;
+  const g: Glance = {
+    ok: true,
+    plan: team ?? (access.source === null ? "Free" : trialing ? `${access.plan.name} trial` : access.plan.name),
+    status: team ? "with your team" : left !== null ? `${left} day${left === 1 ? "" : "s"} left` : access.source === "comp" ? (access.lifetime ? "for life" : "from GenClass") : "plan",
+    trial: trialing,
+    apps: { used: own.length, of },
+    note: access.source === "open" || team ? null : apps,
+    action: buy && plan && start ? { label: days ? `Start ${days}-day free trial` : `Upgrade to ${plan.name}`, href: start, primary: own.length > 0 && !paid } : { label: "Plans and billing", href: "/account/billing", primary: false },
+    steps: [
+      { key: "account", done: true },
+      { key: "runtime", done: runtime },
+      { key: "dashboard", done: live },
+      { key: "plan", done: paid },
+    ],
+    setup,
+    first: first ? { id: first.id!, name: first.name, token: first.token, live: !!first.first_event } : null,
+    sold,
+  };
+  return { glance: g, apps: every };
+}
+
+/** The signed-in account as the pages show it (no read: it came with the session). */
+function accountOf(a: Auth): AccountView["account"] {
+  return {
+    id: a.account.id,
+    email: a.account.email,
+    emailVerified: !!a.account.email_verified,
+    google: !!a.account.google_sub,
+    githubLogin: a.account.github_id ? a.account.github_login : null,
+    created: a.account.created,
+  };
 }
 
 async function accountView(c: C, a: Auth): Promise<AccountView> {
@@ -1854,14 +2148,7 @@ async function accountView(c: C, a: Auth): Promise<AccountView> {
     current: r.id === a.sessionId,
   });
   return {
-    account: {
-      id: a.account.id,
-      email: a.account.email,
-      emailVerified: !!a.account.email_verified,
-      google: !!a.account.google_sub,
-      githubLogin: a.account.github_id ? a.account.github_login : null,
-      created: a.account.created,
-    },
+    account: accountOf(a),
     projects: await (async () => {
       const teams = new Map((await membershipsOf(c.db, c.env, a.account.id, c.now)).map((t) => [t.ownerId, t.email ?? (t.githubLogin ? `@${t.githubLogin}` : "a team")]));
       return (await accountProjects(c, a.account.id)).map((p) => {
@@ -1944,14 +2231,17 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
         await teamAppChosen(c, p.id);
         return json201 ? json(201, { url: to, copiedUrl: to, token: p.token, command: setupCommand(p.token) }) : redirect(to, [], 303);
       }
-      // the form's way on is the new app's plan page first (it then goes on to the app's setup)
-      return json201 ? json(201, { url: to, copiedUrl: to, token: p.token, command: setupCommand(p.token) }) : redirect(`/account/billing?project=${encodeURIComponent(p.id ?? "")}&new=1`, [], 303);
+      // the form's way on is the new app's plan page first (it then goes on to the app's setup), unless Free covers it:
+      // since plans.json version 10 Free has what Pro had (entitlement `cli`), so there is nothing to choose
+      const acc = await projectAccess(c.db, { ...p, account_id: home }, env, c.now);
+      const free = acc.source === null && !acc.locked && hasCli(acc);
+      return json201 ? json(201, { url: to, copiedUrl: to, token: p.token, command: setupCommand(p.token) }) : redirect(free ? to : `/account/billing?project=${encodeURIComponent(p.id ?? "")}&new=1`, [], 303);
     }
     case "/signup":
     case "/login": {
       if (!get) return method();
       const next = safeNext(url.searchParams.get("next"));
-      if (await webSession(c)) return redirect(next ?? "/account");
+      if (await webSession(c)) return redirect(next ?? SIGNED_IN_HOME);
       const notice = path === "/login" ? loginNotice(url) : null;
       const o = { google: c.cfg.google, github: c.cfg.github, next, notice };
       return page(200, (n) => (path === "/login" ? loginPage(n, o) : signupPage(n, o)));
@@ -1973,27 +2263,36 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (!originOk(c)) return csrfFail();
       const a = await webSession(c);
       if (a) await c.db.prepare("UPDATE auth_sessions SET revoked = ? WHERE id = ? AND revoked IS NULL").bind(c.now.toISOString(), a.sessionId).run();
-      return redirect("/login?signed_out=1", [clearCookie(c, c.cfg.session)], 303);
+      // ?next= (a page that asked for another account, such as a move link): the sign-in goes back there
+      const next = safeNext(url.searchParams.get("next"));
+      return redirect(next ? `/login?signed_out=1&next=${encodeURIComponent(next)}` : "/login?signed_out=1", [clearCookie(c, c.cfg.session)], 303);
     }
     case "/account": {
       if (!get) return method();
       const a = await webSession(c);
       if (!a) return redirect("/login?next=%2Faccount");
+      // where every sign-up lands (?welcome=1): with no app yet, straight on to Get started from here, so a new account
+      // does not wait for this page and then for its script to send it on (one app read instead of the whole page)
+      if (url.searchParams.get("welcome") === "1" && !url.searchParams.has("claim") && !url.searchParams.has("save") && !(await accountProjects(c, a.account.id)).length) {
+        return redirect("/account/get-started");
+      }
       const view = await accountView(c, a);
       view.notice = accountNotice(url);
-      // a new account's first screen is the paid plan's trial, with a tiny Skip on to its first app (the owner's call,
-      // 2026-11-13: "our entire goal is for them to put their credit cards in")
-      const sold = PAID_PLANS[0];
-      if (!view.projects.length && sold && canBuy(env, a.account) && (await accountAccess(c.db, a.account.id, env, c.now)).source === null) {
-        view.trial = {
-          plan: sold.name,
-          price: priceText(sold, countryOf(c.req)),
-          days: (await trialFor(c.db, a.account.id, sold)) || null,
-          features: pitchLines(sold),
-          start: `/account/billing?plan=${encodeURIComponent(planParam(sold))}&start=1`,
-        };
-      }
+      // a new account sets its app up first, then the trial (the owner, 2026-11-24: "it should let you set up your
+      // entire app first before letting you put your credit card in"): with no app yet, the page sends the browser on
+      // to Get started unless the address names a part of it (#settings) or a link is being added (?claim, ?save); a
+      // notice keeps the page, except the one every sign-up lands on (?welcome=1), which is the case Get started is for
+      const notice = !!view.notice && url.searchParams.get("welcome") !== "1";
+      view.getStarted = !view.projects.length && !url.searchParams.has("claim") && !url.searchParams.has("save") && !notice;
       return page(200, (n) => accountPage(n, view));
+    }
+    case "/account/get-started": {
+      if (!get) return method();
+      const a = await webSession(c);
+      if (!a) return redirect("/login?next=%2Faccount%2Fget-started");
+      // the glance's own reads give the header's apps too (src/auth.ts glanceRead): no second read of the account
+      const { glance: g, apps } = await glanceRead(c, a);
+      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null }));
     }
     case "/account/new": {
       // Studio's "Create a new project" (the form posts to /api/account/projects, as the CLI does)
@@ -2077,8 +2376,25 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (!a) return signedOut();
       return json(200, { account: accountJson(a.account), projects: (await accountProjects(c, a.account.id)).map((p) => projectJson(c, p)) });
     }
+    case "/api/account/glance": {
+      if (!get) return method();
+      const a = await webSession(c);
+      if (!a) return signedOut();
+      return json(200, await glance(c, a), { "cache-control": "no-store" });
+    }
+    case "/api/account/onboard": {
+      // Get started's command (src/onboard.ts): POST makes it, GET follows the run it starts
+      const a = await webSession(c);
+      if (!a) return signedOut();
+      if (get) return json(200, { ok: true, run: await latestRun(c.db, a.account.id, c.now) }, { "cache-control": "no-store" });
+      if (m !== "POST") return method();
+      if (!originOk(c)) return csrfFail();
+      return onboardCommand(c, a);
+    }
     case "/api/account":
       return m === "DELETE" ? deleteAccount(c) : method();
+    case "/api/account/self-watch":
+      return post ? selfWatch(c) : method();
     case "/api/account/projects": {
       if (get) {
         const a = await authenticate(c);
@@ -2111,7 +2427,25 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     // visitor analytics are left out for a plan without them, and counted all the same (src/dashboard.ts stripAnalytics)
     const planUrl = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`;
     const shown = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${c.cfg.origin}/account/billing` });
-    return json(200, { ...(hasProblems(access) ? shown : stripProblems(shown, problemsLock(planUrl, countryOf(c.req)))), usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+    const lock = problemsLock(planUrl, countryOf(c.req));
+    // the lists stop at the plan's problems a month (Free: 5,000; src/usage.ts limitProblems), the totals never do
+    const listed = hasProblems(access) ? await limitProblems(c.db, shown, p.token, access.plan, c.now, lock) : stripProblems(shown, lock);
+    // how to fix each problem (the advice and the coding agent's prompt) comes with a paid plan (entitlement `prompts`)
+    return json(200, { ...(hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(planUrl, countryOf(c.req), "prompts"))), usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+  }
+  // Live Watch and recordings (src/watch.ts): the list, one recording's chunks, the live socket; the app's plan decides
+  const watch = /^\/api\/account\/projects\/([^/]+)\/watch(\/[^/]+)?$/.exec(path);
+  if (watch) {
+    const a = await authenticate(c);
+    if (!a) return signedOut();
+    if (a.via !== "cookie") return fail(403, "a command line session reads recordings as text: genclass recordings, genclass heatmap");
+    const p = await readableProject(c, a.account.id, watch[1]!);
+    if (!p) return fail(404, "not found");
+    const access = await projectAccess(c.db, p, env, c.now);
+    if (!hasDashboard(access)) return lockedJson(c, access, p.id);
+    // deleting a recording is the owner's (not a team member's), from our own pages
+    const canDelete = c.req.method === "DELETE" && p.account_id === a.account.id && originOk(c);
+    return watchApi(c.req, url, watch[2] ?? "", env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`, canDelete);
   }
   const fun = /^\/api\/account\/projects\/([^/]+)\/funnels$/.exec(path);
   if (fun) {
@@ -2128,7 +2462,7 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
   const link = /^\/api\/account\/projects\/([^/]+)\/link$/.exec(path);
   if (link) return m === "DELETE" ? turnOffLink(c, link[1]!) : post ? makeLink(c, link[1]!) : method();
   const proj = /^\/api\/account\/projects\/([^/]+)$/.exec(path);
-  if (proj) return m === "DELETE" ? deleteProject(c, proj[1]!) : method();
+  if (proj) return m === "DELETE" ? deleteProject(c, proj[1]!) : m === "PATCH" ? renameProject(c, proj[1]!) : method();
   const ses = /^\/api\/account\/sessions\/([^/]+)$/.exec(path);
   if (ses) return m === "DELETE" ? revokeSession(c, ses[1]!) : method();
   const cred = /^\/api\/account\/credentials\/([^/]+)$/.exec(path);
@@ -2150,8 +2484,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     if (mine && PAID_PLANS.length && canBuy(env, a.account)) {
       // version 5 (2026-11-13): the paywall for every new app, a paying account included (it clicks Continue with
       // Pro), and for an app its plan does not cover
-      const row = await c.db.prepare("SELECT plan_chosen FROM projects WHERE id = ?").bind(p.id).first<{ plan_chosen: string | null }>();
-      if (!row?.plan_chosen || access.locked) return redirect(`/account/billing?project=${encodeURIComponent(p.id!)}`);
+      // setup first (2026-11-24): a new app opens its dashboard and Connect at once; the plan page waits only for an
+      // app past what the account's plan covers
+      if (access.locked) return redirect(`/account/billing?project=${encodeURIComponent(p.id!)}`);
     }
     const base = {
       account: { apps, current: p.id!, email: a.account.email ?? (a.account.github_login ? `@${a.account.github_login}` : null), plan: access.plan.name },
@@ -2193,8 +2528,8 @@ export function lockedJson(c: { cfg: AuthConfig; env: Env }, access?: { locked?:
     const url = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(projectId)}`;
     const covers = (n: number | null | undefined) => (n === 1 ? "one app" : `${n ?? "its"} apps`);
     const error = access.locked === "free_projects"
-      ? `since 13 November 2026 Free covers ${covers(FREE.limits.apps)}, your oldest, and this one is past it: it needs ${PAID_PLANS[0]?.name ?? "a paid plan"}; start it at ${url}`
-      : `your plan covers ${covers(access.apps)}, and this one is past them: more apps come with Enterprise (${PLANS_FILE.contact}); see ${url}`;
+      ? `Free covers ${covers(FREE.limits.apps)}, your oldest, and this one is past it: it needs ${PAID_PLANS[0]?.name ?? "a paid plan"}; start it at ${url}`
+      : `your plan covers ${covers(access.apps)}, and this one is past them: more apps come with ${planById("business").name} or ${planById("enterprise").name} (${PLANS_FILE.contact}); see ${url}`;
     return json(402, { ok: false, error, locked: true, needs_plan: true, upgrade_url: url });
   }
   const url = `${c.cfg.origin}/account/billing`;
@@ -2249,4 +2584,6 @@ export async function authRetention(db: D1Like, now: Date): Promise<void> {
     // team invite links past their 7 days (src/team.ts)
     db.prepare("DELETE FROM team_invites WHERE expires < ?").bind(iso),
   ]);
+  // requests to move a project past their 7 days (src/move.ts; on their own: the table comes with migration 0027)
+  await db.prepare("DELETE FROM project_moves WHERE expires < ?").bind(iso).run().catch(() => undefined);
 }

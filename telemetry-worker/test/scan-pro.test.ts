@@ -23,35 +23,40 @@ async function user(env: E, email = "ada@example.com") {
   const me = await signedIn(env, email);
   return { ...me, bearer: await cliToken(env, me.cookie) };
 }
-const team = (sql: ReturnType<typeof setup>["sql"], accountId: string, seats = 3) =>
-  setPlan(sql, accountId, "team", { stripe_mode: "live", seats, subscription_id: "sub_t000000001", subscription_status: "active", current_period_end: "2026-12-13T12:00:00.000Z" });
+/** A paid account on `plan` (Pro: id team) as the webhook leaves it; Pro holds one developer, Business the whole team. */
+const team = (sql: ReturnType<typeof setup>["sql"], accountId: string, plan = "team") =>
+  setPlan(sql, accountId, plan, { stripe_mode: "live", seats: null, subscription_id: "sub_t000000001", subscription_status: "active", current_period_end: "2026-12-13T12:00:00.000Z" });
 const pro = async (env: E, o: { cookie?: string; bearer?: string }) => {
   const r = await call(env, "GET", "/api/billing/pro", { ...o, origin: null });
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
 };
 
 describe("GET /api/billing/pro: whether a sign-in has Pro, for the page check", () => {
-  it("answers for a browser session and the genclass command's token alike: Free with its trial, Pro, a grant, a team's seat", async () => {
+  it("answers for a browser session and the genclass command's token alike: Free has it since version 10, as Solo Dev, Startup and a grant do (test/scan-pro-v9.test.ts: a Free without it)", async () => {
     const t = setup(LIVE);
     expect((await pro(t.env, {})).status).toBe(401);
     const me = await user(t.env);
-    const FREE = { ok: true, pro: false, via: null, trial_days: 3 };
-    expect(await pro(t.env, { cookie: me.cookie })).toEqual({ status: 200, body: FREE });
-    expect(await pro(t.env, { bearer: me.bearer })).toEqual({ status: 200, body: FREE });
-    team(t.sql, me.account.id);
+    // Free gives what Pro gave since plans.json version 10 (entitlement cli): Pro's page check, with no trial to offer
     const PRO = { ok: true, pro: true, via: "plan", trial_days: null };
+    expect(await pro(t.env, { cookie: me.cookie })).toEqual({ status: 200, body: PRO });
+    expect(await pro(t.env, { bearer: me.bearer })).toEqual({ status: 200, body: PRO });
+    team(t.sql, me.account.id);
     expect(await pro(t.env, { cookie: me.cookie })).toEqual({ status: 200, body: PRO });
     expect(await pro(t.env, { bearer: me.bearer })).toEqual({ status: 200, body: PRO });
     // GenClass's grant
     const g = await user(t.env, "grace@example.com");
     setPlan(t.sql, g.account.id, "free", { comp_until: "9999-12-31T00:00:00.000Z", comp_plan: "team" });
     expect((await pro(t.env, { cookie: g.cookie })).body).toMatchObject({ pro: true, via: "plan" });
-    // a seat on a paying owner's team
+    // Startup has everything Solo Dev has
+    team(t.sql, me.account.id, "business");
+    expect(await pro(t.env, { cookie: me.cookie })).toEqual({ status: 200, body: PRO });
+    expect(await pro(t.env, { bearer: me.bearer })).toEqual({ status: 200, body: PRO });
+    // a member of a paying owner's team has it through its own Free first
     const bob = await user(t.env, "bob@example.com");
-    expect((await pro(t.env, { bearer: bob.bearer })).body).toMatchObject({ pro: false });
+    expect(await pro(t.env, { bearer: bob.bearer })).toEqual({ status: 200, body: PRO });
     const inv = (await (await call(t.env, "POST", "/api/team/invites", { body: {}, cookie: me.cookie })).json()) as { url: string };
     expect((await call(t.env, "POST", "/api/team/join", { body: { code: inv.url.split("/").pop() }, cookie: bob.cookie })).status).toBe(200);
-    expect((await pro(t.env, { bearer: bob.bearer })).body).toEqual({ ok: true, pro: true, via: "team", trial_days: null });
+    expect(await pro(t.env, { bearer: bob.bearer })).toEqual({ status: 200, body: PRO });
     expect((await call(t.env, "POST", "/api/billing/pro", { cookie: me.cookie })).status).toBe(405);
   });
   it("is open where nothing is sold (no Stripe key), as the genclass command is", async () => {
@@ -68,25 +73,25 @@ describe("back to the report after Pro's checkout (?next=)", () => {
     expect(scanNext("/scan")).toBe("/scan");
     for (const bad of ["/account", "//evil.example", "https://evil.example", "/scanner", "/scan?url=a&next=//evil.example", null]) expect(scanNext(bad)).toBeNull();
   });
-  it("keeps it through the sign-in, sends a Pro account straight back, and puts it on Stripe's success and cancel addresses", async () => {
+  it("keeps it through the sign-in, sends an account that has Pro's page check (Free since version 10) straight back, and puts it on Stripe's success and cancel addresses", async () => {
     const t = setup(LIVE);
-    const start = `/account/billing?plan=pro&start=1&next=${encodeURIComponent(NEXT)}`;
+    const start = `/account/billing?plan=solo-dev&start=1&next=${encodeURIComponent(NEXT)}`;
     const out = await call(t.env, "GET", start, { origin: null });
     expect(out.status).toBe(302);
     const login = new URL(out.headers.get("location")!, "https://genclass.dev");
     expect(login.pathname).toBe("/login");
     expect(login.searchParams.get("next")).toBe(start);
     const me = await signedIn(t.env);
-    // Free: the plan page opens the checkout itself, and its script knows where to go after
+    // Free has Pro's page check since plans.json version 10: no checkout to open, straight back to the report
+    // (test/scan-pro-v9.test.ts: the plan page opens the checkout for a Free without it)
     const page = await call(t.env, "GET", start, { cookie: me.cookie, origin: null });
-    expect(page.status).toBe(200);
-    const html = await page.text();
-    const cfg = JSON.parse(/<script type="application\/json" id="cfg">([^<]*)<\/script>/.exec(html)![1]!.replace(/\\u003c/g, "<"));
-    expect(cfg).toMatchObject({ go: true, next: NEXT, done: false });
-    // a bad next is dropped
-    const bad = await (await call(t.env, "GET", "/account/billing?plan=pro&start=1&next=%2F%2Fevil.example", { cookie: me.cookie, origin: null })).text();
-    expect(bad).not.toContain("evil.example");
-    // the checkout: Stripe comes back to the plan page with next, which waits for the payment; a cancel goes to the report
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toBe(NEXT);
+    // a bad next is dropped: the plan page itself, which names no other site
+    const bad = await call(t.env, "GET", "/account/billing?plan=pro&start=1&next=%2F%2Fevil.example", { cookie: me.cookie, origin: null });
+    expect(bad.status).toBe(200);
+    expect(await bad.text()).not.toContain("evil.example");
+    // the checkout of Solo Dev, bought from Free: Stripe comes back to the plan page with next; a cancel goes to the report
     const s = fakeStripe();
     const r = await call(t.env, "POST", "/api/billing/checkout", { body: { plan: "team", next: NEXT }, cookie: me.cookie, fetch: s.fetch });
     expect(r.status).toBe(200);

@@ -1,11 +1,13 @@
 // `genclass site <address>`: the site check, a deeper look than the page check at a site the account owns (the owner's
-// call, 2026-11-17: the crawl left the website and lives in this command, which is Pro's). genclass.dev's scanner opens
-// the site's pages from that address, checks their links, clicks buttons, tabs and menus on each, runs axe-core and
-// reads each first screen, optionally signed in with a test account (POST /api/scan/crawl, about five minutes). Then
-// the findings, and the same choice as `genclass fix`: Enter starts the coding agent with them, c copies, p prints.
+// call, 2026-11-17: the crawl left the website and lives in this command, on every plan since plans.json version 10).
+// genclass.dev's scanner opens the site's pages from that address, checks their links, clicks buttons, tabs and menus
+// on each, runs axe-core and reads each first screen, optionally signed in with a test account (POST /api/scan/crawl,
+// about five minutes). Then the findings, and the same choice as `genclass fix`: Enter starts the coding agent with
+// them, c copies, p prints.
 //
 // Invariants:
-// - Pro is asked for before this runs (cli.mjs paid()), and genclass.dev checks again (402 without it).
+// - The gate asks first whether the command runs for the account (cli.mjs paid()), and genclass.dev checks again (402
+//   for a plan without it).
 // - Only a site the account has shown is its own is checked (GET /api/scan/verify): a meta tag on its home page, a file
 //   at /.well-known/genclass-verification.txt, or GenClass's own script tag with one of the account's app keys. Until
 //   then this prints the tag and the file and, on a terminal, checks again on Enter.
@@ -128,7 +130,7 @@ export async function siteVerified(address, creds, o = {}) {
       };
     }
     if (status === 401) return { ok: false, error: "genclass.dev did not accept this sign-in. Sign in again: npx genclass login" };
-    if (status === 402) return { ok: false, error: "The site check comes with Pro: npx genclass upgrade" };
+    if (status === 402) return { ok: false, error: "The site check is not in this account's plan: npx genclass plan" };
     return { ok: false, error: flat(body?.message || `the site check answered HTTP ${status}`, 200) };
   } catch (e) {
     return { ok: false, error: `could not reach the site check on ${base.replace(/^https:\/\//, "")}: ${flat(e?.cause?.code || e?.message || e, 120)}` };
@@ -180,7 +182,7 @@ export async function runSiteCheck(address, creds, signin, o = {}) {
       const j = await res.json().catch(() => null);
       if (j?.ok && j.report) return { report: j.report };
       if (res.status === 401) return { error: "genclass.dev did not accept this sign-in. Sign in again: npx genclass login" };
-      if (res.status === 402) return { error: "The site check comes with Pro: npx genclass upgrade" };
+      if (res.status === 402) return { error: "The site check is not in this account's plan: npx genclass plan" };
       if (j?.code === "unverified") return { error: flat(j.message, 200), code: "unverified", meta: flat(j.meta, 200), file: { path: flat(j.file?.path, 100), body: flat(j.file?.body, 100) } };
       const retry = Number(res.headers.get("retry-after")) || 0;
       if (WAIT_CODES.has(j?.code) && retry > 0 && retry <= 60 && Date.now() + retry * 1000 < until) {
@@ -319,7 +321,7 @@ export async function site(o, deps = {}) {
     return fail(got.error);
   }
   const r = got.report;
-  if (r?.gate?.locked) return fail("genclass.dev showed this sign-in the free view of the site check. It comes with Pro: npx genclass upgrade");
+  if (r?.gate?.locked) return fail("genclass.dev showed this sign-in the free view of the site check: the rest is not in this account's plan. npx genclass plan");
   const list = siteFindings(r);
   const score = Number.isFinite(r?.score?.value) ? r.score.value : null;
   const prompt = list.length ? sitePrompt(r, list, address) : null;

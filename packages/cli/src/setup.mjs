@@ -9,6 +9,9 @@
 // - One next step at a time, always the first one open in the fixed order, and every run starts from what is true
 //   now: stopping at any point and running `genclass` again continues where it left off, and a step done by hand or
 //   by another tool counts.
+// - Nothing in the setup asks for a paid plan: every command works on Free since genclass.dev's plans.json version 10.
+//   On a server that still sells the command, the setup comes first and that plan's free trial after it (the owner's
+//   call, 2026-11-24): its step is the last but the suggestions, which wait for it.
 // - On a terminal a step starts on Enter, and Enter is the yes for what the step's sentence says it will write (s
 //   skips it for this run, q stops). With --yes nothing is asked: every step that needs no person is done, and what
 //   only a person can do (install the GitHub App, deploy) is printed with its address; the sign-in prints its link
@@ -18,14 +21,19 @@
 //   while someone can still type.
 // - A step that fails or is skipped does not stop the ones after it that do not depend on it.
 
+import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
+import { pollDeviceLogin, readCredentials, saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { detectProject } from "../../runtime/bin/lib/detect.mjs";
-import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
+import { apiHost } from "../../runtime/bin/lib/host.mjs";
+import { accountLabel } from "../../runtime/bin/lib/init.mjs";
+import { c, err, interactive, out } from "../../runtime/bin/lib/ui.mjs";
 import { addRuntime, addWorkflow, chooseAppPlan, choosePlan, connectAgent, connectGithubApp, signIn, watchFirstPage } from "./actions.mjs";
+import { reportOnboard } from "./api.mjs";
 import { brand, canDraw } from "./art.mjs";
 import { BUILD } from "./assets.mjs";
 import { appsBelow, planName, readState, stateJson } from "./state.mjs";
-import { barPara, card, checklist, header, homeOpen, nextBlock, note, pick, PROMPT, rule, summary, typed, warn } from "./tui.mjs";
+import { bad, barPara, card, checklist, header, homeOpen, nextBlock, note, pick, PROMPT, rule, spinner, summary, typed, warn } from "./tui.mjs";
 
 /**
  * Prints the header and the steps for a state: the short view, or with `details` every part and what is known
@@ -90,8 +98,17 @@ function showNext(step, details) {
   if (details && step.more) barPara(step.more);
 }
 
+/**
+ * A step this folder cannot have yet (no GitHub repository, no Playwright tests), said with why: at the end of the
+ * setup, before the prompt opens too (a person at a terminal saw the test workflow and the GitHub App vanish).
+ */
+function leftOut(state) {
+  const skipped = state.steps.filter((s) => s.state === "optional" && s.detail);
+  if (skipped.length) note(`Left out here: ${skipped.map((s) => `${s.title} (${s.detail})`).join(", ")}. npx genclass setup adds ${skipped.length === 1 ? "it" : "them"} once that changes.`);
+}
+
 /** The lines under the steps when nothing is left to walk through. */
-function closing(state) {
+export function closing(state) {
   out();
   const waiting = state.steps.filter((s) => s.state === "waiting");
   const blocked = state.steps.find((s) => s.state === "blocked");
@@ -106,12 +123,23 @@ function closing(state) {
     out(`  ${c.bold("Nothing more to do here right now.")}`);
     for (const s of waiting) note(`${s.title}: ${s.human ?? s.detail}.`);
   }
+  // a step this folder cannot have yet (no GitHub repository, no Playwright tests) is said, never left out without a
+  // word (the 2026-11-25 walk: the test workflow and the GitHub App vanished from the screen)
+  if (!blocked) leftOut(state);
   out();
   out(`  ${c.gray("Day to day")}`);
-  // the commands in one column with room after the longest, so the short name (genclass ...) keeps a gap too
+  // the commands in one column with room after the longest, so the short name (genclass ...) keeps a gap too; on
+  // Free only what works there (the 2026-11-25 onboarding walk: suggest and dashboard both opened the Pro card)
+  const free = !!state.account?.cli && !state.account.cli.paid;
   out(`    ${c.cyan("npx genclass".padEnd(25))}${c.gray("the prompt: commands, questions")}`);
-  out(`    ${c.cyan("npx genclass suggest".padEnd(25))}${c.gray("what your app is missing")}`);
-  if (state.app.token) out(`    ${c.cyan("npx genclass dashboard".padEnd(25))}${c.gray("what it found on your site")}`);
+  if (free) {
+    out(`    ${c.cyan("npx genclass fix <url>".padEnd(25))}${c.gray("your agent fixes a page's 3 worst problems")}`);
+    out(`    ${c.cyan("npx genclass scan <url>".padEnd(25))}${c.gray("a page's score")}`);
+    out(`    ${c.cyan("npx genclass upgrade".padEnd(25))}${c.gray("Solo Dev: every problem, dashboard, suggestions")}`);
+  } else {
+    out(`    ${c.cyan("npx genclass suggest".padEnd(25))}${c.gray("what your app is missing")}`);
+    if (state.app.token) out(`    ${c.cyan("npx genclass dashboard".padEnd(25))}${c.gray("what it found on your site")}`);
+  }
   out();
 }
 
@@ -131,7 +159,7 @@ export async function status(o = {}) {
     const typedHere = homeOpen() && cmd.startsWith("npx genclass ");
     barPara(`${c.gray(typedHere ? "Type" : "Run")} ${c.cyan(typedHere ? cmd.slice("npx genclass ".length) : cmd)}${step.human ? c.gray(`  (then: ${step.human})`) : ""}`, (l) => l);
     out();
-    if (!o.all) out(`  ${c.gray("Every part:")} ${c.cyan("npx genclass status --all")}`);
+    if (!o.all) out(`  ${c.gray("Every part:")} ${c.cyan(homeOpen() ? "status --all" : "npx genclass status --all")}`);
     out();
   } else closing(state);
   return 0;
@@ -140,7 +168,8 @@ export async function status(o = {}) {
 /**
  * `genclass setup` (and `genclass` on a terminal): walks the steps. `runSuggest` runs the suggestions step (passed in
  * by cli.mjs, so this module does not load the checks until they are needed). Exit code 0, or 1 when a step failed.
- * @param {{ cwd?: string, yes?: boolean, noBrowser?: boolean, json?: boolean, all?: boolean }} o
+ * @param {{ cwd?: string, yes?: boolean, noBrowser?: boolean, json?: boolean, all?: boolean, noAnalytics?: boolean }} o
+ *   noAnalytics: the runtime step adds GenClass without visitor analytics (they are on by default)
  * @param {{ runSuggest?: (o: object) => Promise<number> }} [deps]
  */
 export async function setup(o = {}, deps = {}) {
@@ -160,6 +189,66 @@ export async function setup(o = {}, deps = {}) {
   return walk(o, deps, auto);
 }
 
+/** A code from Get started: the device flow's own secret (telemetry-worker src/auth.ts onboardCommand). */
+const ONBOARD_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * `genclass onboard <code>`: the whole setup in one go, followed on genclass.dev (the owner, 2026-11-24: "the
+ * onboarding system actually gives you a command for the CLI ... it goes through the entire setup ... the CLI should
+ * connect to the dashboard and should show you a visualization of what's going on").
+ * - The code is a sign-in the account approved by asking for it on Get started: it is swapped for this terminal's
+ *   session at once, so nothing opens in the browser. Without a code the walk signs in the usual way.
+ * - Then the walk runs as with --yes: every step that needs no person is done; what only a person can do (install the
+ *   GitHub App, deploy, start the trial) is printed with its address.
+ * - Before and after every step it says where the setup stands (POST /api/cli/onboard): the steps' ids, states and
+ *   short words, nothing from the code. Get started draws them as they come. A report that fails changes nothing here.
+ * Exit code: the walk's (0, or 1 when a step failed); 1 when the code did not sign in; 2 for a code that is not one.
+ * @param {string | null} code
+ * @param {{ cwd?: string, noBrowser?: boolean, noAnalytics?: boolean }} o
+ * @param {{ fetchFn?: typeof fetch }} [deps]
+ */
+export async function onboard(code, o = {}, deps = {}) {
+  out();
+  out(`  ${c.bold(brand("GenClass"))} ${c.gray("· onboarding, shown live on your dashboard")}`);
+  out();
+  if (code) {
+    if (!ONBOARD_CODE_RE.test(code)) {
+      err(`genclass onboard: that is not a code from genclass.dev. Copy the whole command from ${c.cyan("genclass.dev/account/get-started")}`);
+      return 2;
+    }
+    const sp = spinner("Signing in with the code from genclass.dev");
+    const r = await pollDeviceLogin({ device_code: code, interval: 1, expires_in: 60 }, { fetchFn: deps.fetchFn });
+    if (!r.ok) {
+      sp.stop("bad", r.error === "expired_token" ? "That code has expired or was used already. Get a new one on genclass.dev/account/get-started." : `Could not sign in: ${r.reason}`);
+      return 1;
+    }
+    saveCredentials({ host: apiHost(), access_token: r.access_token, account: r.account });
+    sp.stop("ok", `Signed in as ${c.bold(accountLabel(r.account))}`);
+  }
+  const run = `run-${randomBytes(9).toString("base64url")}`;
+  const send = async (body) => {
+    const creds = readCredentials();
+    if (!creds) return;
+    try {
+      await reportOnboard(creds, { run, ...body }, { fetchFn: deps.fetchFn });
+    } catch {
+      /* the dashboard shows less; the setup goes on */
+    }
+  };
+  const report = async (ev) => {
+    if (ev.type === "state") {
+      const j = stateJson(ev.state);
+      await send({ steps: j.steps.map((x) => ({ id: x.id, title: x.title, state: x.state, detail: x.detail ?? "" })), app: { name: ev.state.app.name ?? "", framework: ev.state.app.framework ?? "" } });
+    } else if (ev.type === "step") await send({ step: { id: ev.step.id, doing: ev.step.doing, result: ev.result } });
+  };
+  note(`Your dashboard shows each step as it runs: ${apiHost().replace(/^https?:\/\//, "")}/account/get-started`);
+  out();
+  const exit = await walk({ ...o, yes: true, report }, {}, true);
+  await report({ type: "state", state: await readState({ cwd: o.cwd, noAnalytics: o.noAnalytics }) });
+  await send({ end: true, exit });
+  return exit;
+}
+
 /** The walk itself (setup): every step in order until nothing is left that this machine can do. */
 async function walk(o, deps, auto) {
   const skip = [];
@@ -169,8 +258,10 @@ async function walk(o, deps, auto) {
   let welcomed = false;
   let signInTries = 0;
   for (let turn = 0; turn < 14; turn++) {
-    const state = await readState({ cwd: o.cwd, skip });
+    const state = await readState({ cwd: o.cwd, skip, noAnalytics: o.noAnalytics });
     const step = state.next;
+    // genclass onboard: where the setup stands, for genclass.dev to show (a report that fails changes nothing here)
+    if (o.report) await o.report({ type: "state", state });
     let go = auto;
     // the view, and (on a terminal) the keys: Enter starts the step, d unfolds or folds every part, s skips, q stops
     for (;;) {
@@ -220,6 +311,7 @@ async function walk(o, deps, auto) {
           out();
           for (const s of waiting) note(`${s.title}: ${s.human ?? s.detail}.`);
         }
+        leftOut(state);
         return deps.home({ ...o, cwd: state.cwd, app: state.app.name ?? "" });
       }
       closing(state);
@@ -229,10 +321,14 @@ async function walk(o, deps, auto) {
     // Enter (or --yes) is the yes for what the step's sentence says it writes
     const so = { ...o, confirmed: true };
     let result = "skipped";
+    if (o.report) await o.report({ type: "step", step, result: "running" });
     if (step.id === "account") result = await signIn(so);
     else if (step.id === "plan" || step.id === "app-plan") {
       result = step.id === "plan" ? await choosePlan(state, so) : await chooseAppPlan(state, so);
-      // nothing after Pro works without it (paywall.mjs), and an app waits for its plan
+      // with --yes, Pro's step comes after the setup is done: its line says where the trial starts, and the walk ends
+      // as a finished setup does (exit code 0), since what is after it is Pro's
+      if (result === "quit" && auto && step.id === "plan") result = "skipped";
+      // what is after Pro is Pro's (paywall.mjs), and an app waits for its plan
       if (result === "quit") {
         // Pro's card has said how to start it later (one line is enough: the 0.3.9 user stories had three); the
         // plan page's wait said where the page is. Inside the prompt, setup is typed again, not npx genclass
@@ -253,8 +349,11 @@ async function walk(o, deps, auto) {
       if (auto || !deps.runSuggest) {
         note(`Run ${c.cyan("npx genclass suggest")} to see what your app is missing.`);
         result = "skipped";
-      } else result = (await deps.runSuggest({ cwd: o.cwd, fromSetup: true, paid: state.steps.find((x) => x.id === "plan")?.state === "done" })) === 0 ? "done" : "failed";
+      }
+      // how many items the account's plan shows in full is the server's (the overview's suggestions.shown, null: all)
+      else result = (await deps.runSuggest({ cwd: o.cwd, fromSetup: true, ...(state.account?.suggestions ? { shown: state.account.suggestions.shown } : {}) })) === 0 ? "done" : "failed";
     }
+    if (o.report) await o.report({ type: "step", step, result });
     if (result === "failed") {
       failed = true;
       // what went wrong is above, in the step's own words; this says that the walk goes on without it (not for the

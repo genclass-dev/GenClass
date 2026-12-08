@@ -3,15 +3,18 @@ name: genclass command
 # genclass (packages/cli): the one command that sets GenClass up. Builds the published bundle (one file, no
 # dependencies), runs its unit tests (the state of a project, what the guided setup writes, the suggestion checks on
 # hand-built facts and on stand-in sites) and its tests against the collector in process (telemetry-worker), then
-# runs the built command once. A separate workflow from ci.yml so it never blocks the main CI job. It reaches no
-# network: genclass.dev, the model and every site are stand-ins.
+# runs the built command once. It also tests and builds packages/wrapped (AI Wrapped), which the command bundles.
+# A separate workflow from ci.yml so it never blocks the main CI job. It reaches no network: genclass.dev, the model
+# and every site are stand-ins.
 
 on:
   push:
     paths:
       - "packages/cli/**"
+      - "packages/wrapped/**"
       - "packages/runtime/bin/**"
       - "telemetry-worker/src/cli.ts"
+      - "telemetry-worker/src/watch*.ts"
       - "telemetry-worker/src/suggest.ts"
       - "telemetry-worker/src/github/workflow-file.ts"
       - "docs/github-app/workflows/genclass.yml"
@@ -21,8 +24,10 @@ on:
   pull_request:
     paths:
       - "packages/cli/**"
+      - "packages/wrapped/**"
       - "packages/runtime/bin/**"
       - "telemetry-worker/src/cli.ts"
+      - "telemetry-worker/src/watch*.ts"
       - "telemetry-worker/src/suggest.ts"
       - "telemetry-worker/src/github/workflow-file.ts"
       - "docs/github-app/workflows/genclass.yml"
@@ -62,6 +67,12 @@ jobs:
       - name: Unit tests
         working-directory: packages/cli
         run: npx vitest run
+
+      - name: AI Wrapped (packages/wrapped, which `genclass wrapped` bundles; its web app builds)
+        working-directory: packages/wrapped
+        run: |
+          npx vitest run
+          node build.mjs
 
       - name: The built command runs, and names itself
         run: |

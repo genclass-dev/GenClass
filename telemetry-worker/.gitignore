@@ -1,3 +1,4 @@
 .wrangler/
 node_modules/
 .github-app.secrets.json
+generated/

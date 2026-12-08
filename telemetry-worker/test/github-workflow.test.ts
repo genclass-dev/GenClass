@@ -60,10 +60,10 @@ describe("github app: the workflow file a repository adds (docs/github-app/workf
     // a job of its own that is allowed to fail, as the check's sentence says
     expect(WORKFLOW_FILE).toContain("    continue-on-error: true\n");
     // why the link is off until the owner turns it on: the workflow installs this package from npm
-    expect(WORKFLOW_FILE).toContain("@genclass/playwright @genclass/runtime@beta");
+    expect(WORKFLOW_FILE).toContain("@genclass/playwright @genclass/runtime");
     // the measured sizes the cap was chosen against
-    expect(WORKFLOW_FILE).toHaveLength(2495);
-    expect(LINK).toHaveLength(4023);
+    expect(WORKFLOW_FILE).toHaveLength(2490);
+    expect(LINK).toHaveLength(4016);
   });
 });
 
@@ -256,7 +256,7 @@ describe("github app: what a check with no race files to read says, with the lin
     const unreadable = renderCheck(model({ ci: { ...noEvidence(), state: "ready", inputs: junk }, summary: summaryOf(junk, DEFAULT_SETTINGS) }), give);
     expect(unreadable.title).toBe("No race file could be read");
     const noPlan = renderCheck(model(), { entitled: false, plansUrl: "https://genclass.dev/github#plans", workflowLink: LINK });
-    expect(noPlan.title).toBe("Private repositories need a plan");
+    expect(noPlan.title).toBe("Private repositories need a genclass.dev account");
     const others = [pending, flagged, unreadable, noPlan, renderStopped("superseded", { mention: "genclass-dev", held: false }), renderUnsettled({ ci: noEvidence(), headSha: SHA1, mention: "genclass-dev", settings: DEFAULT_SETTINGS })];
     for (const c of others) expect(`${c.title}\n${c.summary}\n${c.text}`, c.title).not.toMatch(SHOWS_LINK);
     // the summary comment is rendered from the model alone: it is never handed the link
@@ -488,8 +488,8 @@ describe("github app: /github/setup with the link on and off (src/github/pages.t
     expect(r.status).toBe(200);
     const nonce = /script-src 'nonce-([A-Za-z0-9]+)'/.exec(csp)![1]!;
     expect(csp).toBe(
-      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}' https://api.fontshare.com https://fonts.googleapis.com; font-src https://cdn.fontshare.com https://fonts.gstatic.com; connect-src 'self'; ` +
-        "img-src 'self' data: https://genclass.dev; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; ` +
+        "img-src 'self' data: https://genclass.dev; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     );
     // the form: two inputs, "main" filled in, a submit button, no action
     const m = markup(html);
@@ -600,7 +600,7 @@ describe("github app: /github/setup with the link on and off (src/github/pages.t
       expect(html).toContain(`<p class="gh-p">Copy <a href="${SOURCE}"><code>workflows/genclass.yml</code></a> from the GenClass repository to <code>.github/workflows/genclass.yml</code> in yours. It runs your existing Playwright suite under GenClass in a job of its own that is allowed to fail, and uploads the race files.</p>`);
       // the two steps are still there, as the other way
       expect(html).toContain("Or in your own e2e job");
-      expect(html).toContain("npm i -D @genclass/playwright @genclass/runtime@beta");
+      expect(html).toContain("npm i -D @genclass/playwright @genclass/runtime");
     }
     expect(githubSetupPage("n", { slug: "genclass-dev", canConnect: true })).toBe(githubSetupPage("n", { slug: "genclass-dev", canConnect: true, workflowLink: null }));
     // the app's other page has no form either way

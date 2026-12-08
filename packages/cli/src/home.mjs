@@ -8,16 +8,17 @@
 // - Simple first: the list of commands is short numbered lines, shown once and again on an empty Enter or `help`.
 //   A number runs that command. A mistyped command names the nearest one. A line that is not a command and reads
 //   like a sentence is a question (ask.mjs).
-// - After every command, an app on Free that can have a paid plan here is told so in one line (the owner's call,
-//   2026-11-12: every query says it), with the way up: upgrade.
+// - After every command, one line when there is something to do about the plan (the owner's call, 2026-11-12: every
+//   query says it): an app past the apps its plan covers, or, on a server that still sells the command, that plan
+//   (manage.mjs freeLine). Since plans.json version 10 every command works on Free, so on Free it is usually silent.
 // - It never opens without someone at a terminal: piped, in CI or with --yes the command prints and ends as before.
 // - A command that fails does not end the home: its message is printed and the prompt comes back.
 
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
 import { BUILD } from "./assets.mjs";
-import { installedVersion, installGlobally, isShort, latestOnNpm, newer, readPrefs, savePrefs, shortNameWorks, useShortName, viaNpx } from "./name.mjs";
+import { installedVersion, installGlobally, latestOnNpm, newer, readPrefs, savePrefs, shortNameWorks, useShortName, viaNpx } from "./name.mjs";
 import { planName } from "./state.mjs";
-import { header, inHome, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
+import { clean, header, inHome, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
 
 /** The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. */
 export const COMMANDS = [
@@ -30,6 +31,9 @@ export const COMMANDS = [
   ["connections", "alerts, GitHub, your coding agent", true],
   ["suggest", "what your app is missing", true],
   ["profile", "your account and plan, and upgrade", true],
+  ["recordings", "visits, each one as a story", false],
+  ["heatmap", "where they click, FCP and LCP per page", false],
+  ["live", "who is on your site right now", false],
   ["health", "how GenClass runs on your pages", false],
   ["report", "the period as Markdown", false],
   ["export", "every stored event, as a file", false],
@@ -39,19 +43,26 @@ export const COMMANDS = [
   ["site <url>", "check your whole site, signed in too", false],
   ["apps", "the apps in your account", false],
   ["plan", "your plan and what it includes", false],
-  ["upgrade", "start Pro, or see what your plan has", false],
+  ["upgrade", "a bigger plan, in the browser", false],
   ["team", "the people on your plan", false],
   ["status", "where the setup stands", false],
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
+  ["wrapped", "AI Wrapped: your year in AI", false],
 ];
 
-const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "logout", "whoami", "version", "connect", "init", "audit"];
+const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
 
-/** The short list on Free (the account has no Pro): the commands that work there, numbered on their own. */
+/**
+ * The short list signed out, or on a server that still sells the command (cli.paid false): the commands that work
+ * there, numbered on their own. Since plans.json version 10 a signed-in account has every command (the full list).
+ */
 export const FREE_MENU = [
-  ["upgrade", "start Pro: its free trial first"],
+  ["upgrade", "start Solo Dev: its free trial first"],
+  ["setup", "set this app up (free)"],
+  ["fix <url>", "fix a page's 3 worst problems (free)"],
+  ["scan <url>", "check a page's score (free)"],
   ["profile", "your account and plan"],
   ["plan", "your plan and its limits"],
   ["status", "where the setup stands"],
@@ -98,8 +109,8 @@ export function read(line, known = NAMES, numbered = COMMANDS) {
 }
 
 /**
- * The list of commands: the short one, or every command. On Free (`free`) the short one is FREE_MENU, the commands
- * that work without Pro, and every command is listed by name only.
+ * The list of commands: the short one, or every command. On Free (`free`; "out" when signed out) the short one is
+ * FREE_MENU, the commands that work without Pro, and every command is listed by name only.
  */
 export function menu(all = false, free = false) {
   out();
@@ -108,13 +119,13 @@ export function menu(all = false, free = false) {
     if (all) {
       const names = COMMANDS.map(([n]) => n);
       for (let i = 0; i < names.length; i += 4) out(`    ${c.cyan(names.slice(i, i + 4).map((n) => n.padEnd(13)).join(""))}`);
-      note("All but upgrade, profile, plan, status, login and remove come with Pro.");
+      note(free === "out" ? "Every command works once you sign in, and the account is free: setup signs you in." : "All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
       return;
     }
     const pad = Math.max(...FREE_MENU.map(([n]) => n.length)) + 2;
     FREE_MENU.forEach(([name, what], i) => out(`  ${c.gray(String(i + 1).padStart(2))}  ${c.cyan(name.padEnd(pad))}${c.gray(what)}`));
     out(`      ${c.cyan("help".padEnd(pad))}${c.gray("every command")}   ${c.cyan("q")} ${c.gray("leave")}`);
-    note("You are on Free: the other commands come with Pro.");
+    note(free === "out" ? "Not signed in: setup signs you in (free), then every command works. fix <url> and scan <url> need no account." : "You are on Free: the other commands come with Solo Dev.");
     return;
   }
   out(`  ${c.bold("What next?")} ${c.gray("A number, a command, or a question.")}`);
@@ -126,47 +137,70 @@ export function menu(all = false, free = false) {
 
 const DAY = 24 * 60 * 60_000;
 
+let keptCurrent = false;
+
+/**
+ * Keeps the installed `genclass` current, after any command on a terminal and when the home opens (the 2026-11-25
+ * sandbox run: a copy installed by an earlier run never asked npm, because the check sat behind the test for a command
+ * that is not installed yet, which is always false once it is). A run through npx that is newer than the installed copy
+ * replaces it; the installed copy asks npm at most once a day and updates to what npm has. A failed update is tried
+ * again a day later and the screen says how by hand. Not with --json, without a terminal, in CI, or with
+ * GENCLASS_NO_INSTALL=1; once per process. Returns "updated", "failed" or "skipped".
+ */
+export async function keepCurrent(deps = {}) {
+  if (keptCurrent || process.env.CI || process.env.GENCLASS_NO_INSTALL || !(deps.interactive ?? interactive)()) return "skipped";
+  keptCurrent = true;
+  const p = readPrefs();
+  const now = deps.now ?? Date.now();
+  const install = deps.install ?? installGlobally;
+  const have = (deps.installedVersion ?? installedVersion)();
+  if (!have) return "skipped";
+  const npx = (deps.viaNpx ?? viaNpx)();
+  let want = null;
+  // npx ran the newest it knows: only an older installed copy is replaced; the installed copy itself asks npm
+  if (npx) want = newer(BUILD.version, have) ? BUILD.version : null;
+  else if (!(p.updateCheckedAt && now - Date.parse(p.updateCheckedAt) < DAY)) {
+    savePrefs({ updateCheckedAt: new Date(now).toISOString() });
+    const latest = await (deps.latest ?? latestOnNpm)();
+    want = latest && newer(latest, have) && newer(latest, BUILD.version) ? latest : null;
+  }
+  if (want && p.updateFailedAt && now - Date.parse(p.updateFailedAt) < DAY) want = null;
+  if (!want) return "skipped";
+  out();
+  const sp = spinner(`A newer genclass is out: updating ${have} to ${want}`);
+  const r = await install(want);
+  if (r.ok) {
+    savePrefs({ updateFailedAt: null });
+    sp.stop("ok", npx ? `Updated to ${want}.` : `Updated to ${want}: the next genclass you type runs it.`);
+    return "updated";
+  }
+  savePrefs({ updateFailedAt: new Date(now).toISOString() });
+  sp.stop("warn", `genclass ${want} is out, and this one is ${have}. It could not update itself.`);
+  note("By hand: npm install -g genclass@latest");
+  return "failed";
+}
+
+/** For tests: this process has not checked for a newer genclass yet. */
+export const forgetKeptCurrent = () => {
+  keptCurrent = false;
+};
+
 /**
  * Makes `genclass` alone work in the terminal: a run through npx on a terminal installs the command (npm install
  * -g genclass@<this version>) and says so (the owner's call, 2026-11-12: it installs itself). Not with --yes, without
  * a terminal, in CI, or with GENCLASS_NO_INSTALL=1; after a failure it is tried again a day later, and the screen
- * says how to do it by hand. npm uninstall -g genclass takes it out.
+ * says how to do it by hand. npm uninstall -g genclass takes it out. Once it is installed, keepCurrent keeps it
+ * current.
  */
 export async function installShortName(deps = {}) {
-  if (isShort() || process.env.CI || process.env.GENCLASS_NO_INSTALL || !(deps.interactive ?? interactive)()) return "skipped";
+  if (process.env.CI || process.env.GENCLASS_NO_INSTALL || !(deps.interactive ?? interactive)()) return "skipped";
   const p = readPrefs();
   const now = deps.now ?? Date.now();
   const install = deps.install ?? installGlobally;
   if ((deps.works ?? shortNameWorks)()) {
-    // the installed command stays current (the 0.3.7 walk: a Mac stayed on its first version): a run through npx,
-    // which runs the newest, replaces an older installed copy; the installed copy asks npm once a day
-    const have = (deps.installedVersion ?? installedVersion)();
-    const npx = (deps.viaNpx ?? viaNpx)();
-    let want = null;
-    if (have && npx) want = newer(BUILD.version, have) ? BUILD.version : null;
-    else if (have && !(p.updateCheckedAt && now - Date.parse(p.updateCheckedAt) < DAY)) {
-      savePrefs({ updateCheckedAt: new Date(now).toISOString() });
-      const latest = await (deps.latest ?? latestOnNpm)();
-      want = latest && newer(latest, have) ? latest : null;
-    }
-    if (want && p.updateFailedAt && now - Date.parse(p.updateFailedAt) < DAY) want = null;
-    let updated = false;
-    if (want) {
-      out();
-      const sp = spinner(`Updating the genclass command, ${have} to ${want}`);
-      const r = await install(want);
-      if (r.ok) {
-        savePrefs({ updateFailedAt: null });
-        sp.stop("ok", npx ? `Updated to ${want}.` : `Updated to ${want}: the next genclass you type runs it.`);
-        updated = true;
-      } else {
-        savePrefs({ updateFailedAt: new Date(now).toISOString() });
-        sp.stop("warn", `Could not update the genclass command: it stays ${have}.`);
-        note("By hand: npm install -g genclass@latest");
-      }
-    }
+    const r = await keepCurrent(deps);
     useShortName();
-    return updated ? "updated" : "skipped";
+    return r === "updated" ? "updated" : "skipped";
   }
   if (p.installFailedAt && now - Date.parse(p.installFailedAt) < DAY) return "skipped";
   out();
@@ -196,11 +230,16 @@ export async function installShortName(deps = {}) {
  */
 export function opening(state) {
   header({ app: state.app?.name, framework: state.app?.framework, account: state.account?.label, plan: planName(state), host: state.host });
-  const left = state.steps.filter((x) => x.state !== "done" && x.state !== "optional" && x.blocking !== false && x.state !== "waiting");
+  const cli = state.account?.cli;
+  const trial = cli && !cli.paid ? `${cli.trialDays ? `your ${cli.trialDays}-day free trial of ` : ""}${clean(cli.plan, 20)}` : null;
+  // what setup has left; without Pro, the parts before Pro's step (Pro and what comes with it are said on their own)
+  const at = trial ? state.steps.findIndex((x) => x.id === "plan") : -1;
+  const left = state.steps.filter((x, i) => (at < 0 || i < at) && x.state !== "done" && x.state !== "optional" && x.blocking !== false && x.state !== "waiting");
   // signed out (logout, an expired session) in a folder that is set up: the app is still set up, only the sign-in is
   // missing (the 0.3.9 user stories: after logout it said "not set up")
-  // on Free the next thing is Pro, whatever the folder (setup answers only that it goes on with Pro)
-  if (state.signedIn && state.account?.cli && !state.account.cli.paid) note(`You are on Free. Type upgrade to start ${state.account.cli.trialDays ? `your ${state.account.cli.trialDays}-day free trial of ` : ""}Pro: setup and the other commands come with it.`);
+  // on Free the setup comes first and Pro after it (the owner's call, 2026-11-24): what setup has left, else Pro
+  if (state.signedIn && trial && state.app?.token && !left.length) note(`Your app is set up. Type upgrade to start ${trial}: the dashboard, problems, fixes and suggestions come with it.`);
+  else if (state.signedIn && trial && state.app?.token) note(`Set up. ${left.length} more step${left.length === 1 ? "" : "s"} you can add (${left.map((x) => x.title).join(", ")}): type setup. Then ${trial}.`);
   else if (!state.signedIn && state.app?.token) note(state.sessionProblem === "expired" ? "Your sign-in expired. Type login to sign in again." : "Not signed in. Type login to sign in again.");
   else if (!state.signedIn) note("Not signed in, and GenClass is not in this app yet. Type setup: it starts with the sign-in.");
   else if (!state.app?.token) note("GenClass is not set up in this folder yet. Type setup to do it, one step at a time.");
@@ -217,7 +256,8 @@ export async function home(o = {}, deps = {}) {
   if (!interactive()) return 0;
   await installShortName(deps);
   // on Free the short list is what works there; once Pro is on (upgrade, here), the whole list
-  let free = !!o.free;
+  // ("out": signed out, the same list)
+  let free = o.free === "out" ? "out" : !!o.free;
   const pro = async () => (await import("./paywall.mjs")).proSeen();
   menu(false, free);
   inHome(o.app ?? "");
@@ -247,7 +287,14 @@ export async function home(o = {}, deps = {}) {
       note("help lists them all.");
       continue;
     }
-    const argv = got.command ?? ["ask", got.question];
+    let argv = got.command ?? ["ask", got.question];
+    // a page's command picked by its number, or typed alone: its address is asked for (on Free, fix alone is the
+    // page's fix, the one that works there)
+    if (argv.length === 1 && (argv[0] === "scan" || (free && argv[0] === "fix"))) {
+      const page = await typed(`  ${PROMPT()} ${c.gray("Which page? Its address:")} `);
+      if (page === null || !page.trim() || /^q$/i.test(page.trim())) continue;
+      argv = [argv[0], page.trim()];
+    }
     // the folder chosen at the start stays the folder
     const withCwd = o.cwd && !argv.includes("--cwd") ? [...argv, "--cwd", o.cwd] : argv;
     try {

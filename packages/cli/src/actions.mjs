@@ -26,7 +26,8 @@ import { run as runLogin } from "../../runtime/bin/lib/login.mjs";
 import { c, interactive, out, printChange, stopOnEnter, sym } from "../../runtime/bin/lib/ui.mjs";
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
-import { accountPaid, appPlanOffer, WORKFLOW_PATH } from "./state.mjs";
+import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
+import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, planCard, spinner, warn } from "./tui.mjs";
 import { planViteSettings } from "./vite.mjs";
 
@@ -100,20 +101,26 @@ export async function signIn(o = {}) {
   return "done";
 }
 
-// ------------------------------------------------------------------------------------------------ 1b. Pro
+// ------------------------------------------------------------------------------------------- 6b. the plan
 
 /**
- * The Pro step, right after the sign-in (state.mjs, step "plan"): the genclass command is Pro's (the owner's call,
- * 2026-11-13), so an account without it sees the paywall (paywall.mjs startPro): the card, then Enter, which opens
- * the checkout with its free trial and waits for the payment. There is no Free here. Returns "done" once Pro is on,
- * "skipped" when there is nothing to start, and "quit" otherwise (the walk stops: nothing after it works without Pro).
+ * The plan step, once the setup's steps are done (state.mjs, step "plan"; the owner's call, 2026-11-24: set the app up
+ * first, start the trial after). Since plans.json version 10 every plan has the whole command, so there is nothing to
+ * start ("skipped"). On a server that still sells the command (cli.paid false), an account without it sees the
+ * paywall (paywall.mjs startPro): the card, then Enter, which opens the checkout with its free trial and waits for
+ * the payment. Returns "done" once the plan is on, "skipped" when there is nothing to start, and "quit" otherwise
+ * (the walk ends: what is after it waits for the plan).
  * @param {{ fetchFn?: typeof fetch, waitMs?: number, everyMs?: number }} [deps]
  */
 export async function choosePlan(state, o = {}, deps = {}) {
   const cli = state.steps.find((s) => s.id === "plan")?.cli;
   if (!cli || cli.paid) return "skipped";
+  // the app has GenClass and is in the account: that is said first, above the card
+  const setUp = state.steps.find((s) => s.id === "runtime")?.state === "done";
   // seen once already in this process (the prompt): one line, not the card again
-  return (await (await import("./paywall.mjs")).startPro(cli, state.account?.offer ?? null, { ...o, again: "Setup goes on with Pro." }, deps)) ? "done" : "quit";
+  const rest = `The rest comes with ${clean(cli.plan, 20)}.`;
+  const opts = { ...o, ...(setUp ? { lead: "Your app is set up." } : {}), again: setUp ? `Your app is set up. ${rest}` : rest };
+  return (await (await import("./paywall.mjs")).startPro(cli, state.account?.offer ?? null, opts, deps)) ? "done" : "quit";
 }
 
 /** This app's plan page, in the walk (state.mjs, step "app-plan"): projectPlan with the step's offer. */
@@ -142,13 +149,14 @@ export function upgradeOffer(state, name = null) {
 }
 
 /**
- * An app of the account with no plan chosen yet (on Free, nothing paid, granted or chosen on its page): the owner's
- * rule (2026-11-12) is that it has its plan chosen before anything else, Pro or Free with a reason, so this opens its
- * plan page in the browser and waits for the choice. `id` names the app; without it, this folder's. Without a
- * terminal it says where the page is and goes on. Returns "chosen", "none" (nothing to choose: a plan, a grant, a
- * choice already, or nothing sold), "covered" (the account's plan covers it; Continue was not clicked yet, which
- * blocks nothing), "locked" (past the apps a paying account's plan covers: Enterprise, by email) or "open" (the
- * choice was not made).
+ * An app of the account past the apps its plan covers (the server's needs_plan): it waits on its plan page, which
+ * this opens in the browser, waiting for the choice. A Free app within Free's apps has nothing to choose (plans.json
+ * version 10; state.mjs appPlanOffer). `id` names the app; without it, this folder's. Without a terminal it says
+ * where the page is and goes on. Returns "chosen", "none" (nothing to choose: a plan, a grant, a choice already, an
+ * app Free covers, nothing sold, or, on a server that still sells the command, an account without it yet, whose plan
+ * step comes after the setup), "covered" (the account's plan covers it; Continue was not clicked yet, which blocks
+ * nothing), "locked" (past the apps a paying account's plan covers: a bigger plan, genclass.dev/pricing) or "open"
+ * (the choice was not made).
  */
 export async function planNow(o = {}, deps = {}, id = null) {
   let state;
@@ -157,12 +165,15 @@ export async function planNow(o = {}, deps = {}, id = null) {
   } catch {
     return "none";
   }
+  // on a server that still sells the command, an account without it sees no plan page before the setup is done: its
+  // plan's step, at the end of it, covers the app (the owner's call, 2026-11-24)
+  if (state.account?.cli && !state.account.cli.paid) return "none";
   const app = (state.projects ?? []).find((p) => (id ? p.id === id : p.token === state.app?.token) && !p.shared);
-  // version 5 (2026-11-13): every new app sees its plan page, a paying account's too (it goes on with its plan
-  // there), and an app its plan does not cover waits there (state.mjs appPlanOffer)
+  // an app its plan does not cover waits on its page; a paying account's new app may continue with its plan there
+  // (state.mjs appPlanOffer)
   const offer = appPlanOffer(app, state.account?.offer ?? null, !!state.account && accountPaid(state.account));
   if (!offer) return "none";
-  // past the apps a paying account's plan covers: nothing to pay for here, more apps are Enterprise's (by email)
+  // past the apps a paying account's plan covers: nothing to pay for here, more apps come with a bigger plan
   if (offer.needs && offer.paying && !offer.appsPerUnit) {
     if (!o.json) await projectPlan(offer, o, deps);
     return "locked";
@@ -200,20 +211,19 @@ export async function checkout(offer, o = {}, deps = {}) {
 
 /**
  * One app's plan, on its page in the browser (genclass.dev/account/billing?project=<id>): the paid plan large, with
- * its price and what it has, and a very small "Try for free (limited)" under it (none for an app past the ones Free
- * covers). The command opens the page and waits for the choice made there: a payment, or Free for now. Without a
- * terminal (--yes, a coding agent) it opens the page and goes on, and the step stays open until the choice is made.
- * Returns "done" once the app has its plan; "quit" when the wait ended without a choice (the setup stops there);
- * "skipped" without a terminal.
+ * its price and what it has. The command opens the page and waits for the choice made there: a payment, or Free for
+ * an app Free still covers. Without a terminal (--yes, a coding agent) it opens the page and goes on, and the step
+ * stays open until the choice is made. Returns "done" once the app has its plan; "quit" when the wait ended without
+ * a choice (the setup stops there); "skipped" without a terminal.
  * @param {{ plan: { name: string }, price: string, free: { name: string, apps: number | null }, checkoutUrl: string, project: { id: string, name: string, token: string }, needs: boolean }} offer
  */
 export async function projectPlan(offer, o = {}, deps = {}) {
   const name = clean(offer.project.name, 30);
-  // a paying account past the apps its plan covers: its page sells nothing (more apps are Enterprise's, by email),
-  // so nothing is opened or waited for: the line, where the address is, and the setup goes on
+  // a paying account past the apps its plan covers: its page sells nothing for it (more apps come with a bigger
+  // plan), so nothing is opened or waited for: the line, where the address is, and the setup goes on
   if (offer.needs && offer.paying && !offer.appsPerUnit) {
     out();
-    warn(`Your plan covers no more apps, and ${name} is one more. More apps come with Enterprise, by email.`);
+    warn(`Your plan covers no more apps, and ${name} is one more. ${MORE_APPS}.`);
     out(`  ${c.gray("The address, on its plan page:")}`);
     out(`    ${c.cyan(offer.checkoutUrl)}`);
     note("Or delete an app you no longer need, in the browser.");
@@ -227,8 +237,8 @@ export async function projectPlan(offer, o = {}, deps = {}) {
       : offer.needs && offer.paying
         ? `Your plan covers no more apps: add ${offer.appsPerUnit} more for ${name} on its plan page.`
         : offer.needs
-          ? `Free covers ${offer.free.apps === 1 ? "one app" : `${offer.free.apps ?? 1} apps`} and this is one more: it needs ${offer.plan.name}, ${offer.price}.`
-          : `${offer.plan.name} is ${offer.price}. Or try ${offer.free.name.toLowerCase()} for now (limited), on the same page.`,
+          ? `${freeCovers(offer.free)} and this is one more: it needs ${offer.plan.name}${offer.price ? `, ${offer.price}` : ""}.`
+          : `${offer.price ? `${offer.plan.name} is ${offer.price}, on the plan page.` : `${offer.plan.name} is on the plan page.`} ${name} stays on ${clean(offer.free?.name ?? "Free", 20)} until then.`,
   );
   if (o.yes || !interactive()) {
     out(`  Open  ${c.cyan(offer.checkoutUrl)}`);
@@ -237,9 +247,14 @@ export async function projectPlan(offer, o = {}, deps = {}) {
   }
   const got = await waitForPlan(offer, o, deps);
   if (got) return "done";
-  // the setup goes on only once the app has its plan: Team, or Free with what stops the person from paying (the
-  // owner's call, 2026-11-12)
-  note(offer.current ? `${name} goes on with ${clean(offer.current, 20)} once you continue on ${offer.checkoutUrl}` : `${name} has no plan yet: ${offer.needs ? offer.plan.name : `${offer.plan.name}, or ${offer.free.name} for now`}, on ${offer.checkoutUrl}`);
+  // an app past its plan's apps goes on only once it has a plan; one Free covers (upgrade asked for) stays on Free
+  note(
+    offer.current
+      ? `${name} goes on with ${clean(offer.current, 20)} once you continue on ${offer.checkoutUrl}`
+      : offer.needs
+        ? `${name} has no plan yet: ${offer.plan.name}, on ${offer.checkoutUrl}`
+        : `${name} stays on ${clean(offer.free?.name ?? "Free", 20)}. ${offer.plan.name} is on ${offer.checkoutUrl}`,
+  );
   return "quit";
 }
 
@@ -270,13 +285,15 @@ async function waitForPlan(offer, o = {}, deps = {}) {
       else if (p?.plan && (p.plan.id !== "free" || p.plan.source) && !p.needsPlan) got = "paid";
       // Free counts only when it is chosen now: a choice made before this wait is not an answer to it
       else if (p?.planChosen && !offer.chosen && !offer.needs && !p.needsPlan) got = "free";
-    } else if (me.cli ? me.cli.paid : me.plan && me.plan.id !== "free") got = "paid";
+    }
+    // the account's own plan, never cli.paid (the command runs on Free too since plans.json version 10)
+    else if (accountPaid(me)) got = "paid";
     if (got) break;
   }
   await stop.done();
   if (got === "kept") sp.stop("ok", `${app} goes on with ${clean(offer.current, 20)}.`);
   else if (got === "paid") sp.stop("ok", `${offer.plan.name} is active${app ? ` for ${app}` : ""}. Thank you.`);
-  else if (got === "free") sp.stop("ok", `${app} is on ${offer.free.name} for now (limited).`);
+  else if (got === "free") sp.stop("ok", `${app} is on ${clean(offer.free?.name ?? "Free", 20)}.`);
   else sp.stop("warn", app && !offer.needs ? "No choice yet." : `No payment yet: ${clean(offer.plan.name, 20)} is not started.`);
   return got;
 }
@@ -287,7 +304,10 @@ async function waitForPlan(offer, o = {}, deps = {}) {
  * The arguments the runtime step hands to the runtime CLI's `init` (a fresh project) or `connect` (added, not in
  * the account yet). `init` gets --no-devtools: GenClass set up by this command draws nothing on a page, not on the
  * deployed site (it never did) and not on localhost either (the developer overlay is left out). What it finds goes
- * to the browser console, the dashboard and `genclass dashboard`.
+ * to the browser console, the dashboard and `genclass dashboard`. It also gets --analytics (the owner's call,
+ * 2026-11-20): an app set up by this command counts its visitors from the first deploy, so `genclass analytics` and
+ * the dashboard's Visitors have something to show; the step's sentence and init's own lines say so before anything
+ * is written, and `setup --no-analytics` (o.noAnalytics) leaves it out.
  */
 export function runtimeArgs(state, o = {}) {
   const connect = state.steps.find((s) => s.id === "runtime")?.run === "npx genclass connect";
@@ -296,7 +316,7 @@ export function runtimeArgs(state, o = {}) {
   // account this is, and the account is the one signed in. init gets --in-account (signed in one step earlier, so
   // the app goes into that account without asking again), --no-devtools and --brief (the walk has its own header,
   // so init says the same things in a few lines)
-  return connect ? { cmd: "connect", args } : { cmd: "init", args: [...args, ...(state.signedIn ? ["--in-account"] : []), "--no-devtools", "--brief"] };
+  return connect ? { cmd: "connect", args } : { cmd: "init", args: [...args, ...(state.signedIn ? ["--in-account"] : []), "--no-devtools", ...(o.noAnalytics ? [] : ["--analytics"]), "--brief"] };
 }
 
 /**
@@ -320,7 +340,10 @@ export async function addRuntime(state, o = {}) {
     // step did not finish, so the walk says so and ends with exit code 1 instead of "done"
     const optedOut = args.some((a) => a === "--no-telemetry" || a === "--no-token" || a === "--no-network" || a === "--dry-run");
     if (state.signedIn && !after.token && !optedOut) {
-      warn("GenClass is in your code, but the app is not in your account yet: run npx genclass again to connect it.");
+      // set up by hand in a way connect cannot add the key to (a GenClass.init() call, a script tag, an integration):
+      // connect has said where it goes, and running the walk again before it is there would only say it again
+      if (after.handWritten) warn("GenClass is set up by hand here, so its key goes in by hand, as connect said above. Then run npx genclass again.");
+      else warn("GenClass is in your code, but the app is not in your account yet: run npx genclass again to connect it.");
       await addViteSettings(state, o);
       return "failed";
     }
@@ -355,6 +378,40 @@ export async function sameApp(state, o = {}) {
     const { init, parse } = await import("../../runtime/bin/lib/init.mjs");
     return init({ ...parse(args), token: app.token, ...(o.noInstall ? { noInstall: true } : {}) }, { cmd: "init", creds, app });
   };
+}
+
+/**
+ * `genclass analytics on` and `off`: turns visitor analytics on or off in what the setup added to this folder's app,
+ * with the runtime CLI's own init (it shows the one-line change and asks; --yes: no question). Nothing is sent. An
+ * app without GenClass is pointed at the setup, one set up by hand at its own GenClass.init(). Returns the exit code.
+ */
+export async function switchAnalytics(on, o = {}) {
+  let st = null;
+  try {
+    st = inspectProject({ cwd: o.cwd });
+  } catch {
+    st = null;
+  }
+  if (!st || st.fresh) {
+    out();
+    note(`GenClass is not in this app yet. ${c.cyan("npx genclass setup")} adds it${on ? ", with visitor analytics on" : ""}.`);
+    out();
+    return 1;
+  }
+  if (st.analytics === on) {
+    out();
+    good(`Visitor analytics are already ${on ? "on" : "off"} in this app.`);
+    if (on) note("Visits are counted on the deployed site, never from localhost.");
+    out();
+    return 0;
+  }
+  if (st.handWritten) {
+    out();
+    note(`GenClass is set up by hand here, so this command leaves the code alone: ${on ? "add analytics: true to" : "take analytics: true out of"} your GenClass.init({ ... }) options.`);
+    out();
+    return 1;
+  }
+  return runInit("init", ["--cwd", st.cwd, ...(o.yes ? ["--yes"] : []), on ? "--analytics" : "--no-analytics"]);
 }
 
 /** Shows the two Vite settings and writes them on a yes (--yes, or one question on a terminal). */
@@ -624,8 +681,58 @@ export function writeSkill(dir) {
   }
 }
 
-/** Adds the MCP server to the project's agent configuration after showing the change, and the skill next to it. */
+/**
+ * The coding agent step: GenClass's MCP server in the project's agent configuration and the skill next to it (shown
+ * first; skipped when a configuration already names it), then the dev-only lines that connect the running app to that
+ * server (the runtime CLI's `init --agent-link`, which shows them and asks like init's other edits; --yes applies).
+ * Ends with what is left: the agent has to load its MCP servers again.
+ */
 export async function connectAgent(state, o = {}) {
+  if (!agentConfigs(state.cwd).length) {
+    const wrote = await writeAgentConfig(state, o);
+    if (wrote !== "done") return wrote;
+  }
+  const link = await linkApp(state, o);
+  const reload = "reload your coding agent's MCP servers (Claude Code: /mcp) or start a new session in this folder";
+  note(
+    link === "linked"
+      ? `Left to do: ${reload}, and open your app's dev server. npx genclass fix needs neither reload: it starts Claude Code and Codex with GenClass attached.`
+      : link === "manual"
+        ? `Left to do: add the lines above to your app, then ${reload}.`
+        : link === "fresh"
+          ? `Left to do: ${reload}. Once GenClass is in your app (npx genclass setup), this step also connects your running app.`
+          : `Left to do: the lines that connect your running app (npx genclass setup offers them again), then ${reload}.`,
+  );
+  return "done";
+}
+
+/**
+ * The agent link in the app's entry (runtime bin/lib/agent-link.mjs): "linked" (now or before), "fresh" (no GenClass
+ * in the app yet: nothing to link), "manual" (no known place: the lines were printed) or "declined".
+ */
+async function linkApp(state, o) {
+  let st;
+  try {
+    st = inspectProject({ cwd: state.cwd });
+  } catch {
+    return "fresh";
+  }
+  if (st.fresh || st.project.refused || !st.project.framework) return "fresh";
+  const plan = planAgentLink(st.project, st.cwd, st.files);
+  if (plan.done) return "linked";
+  out();
+  const code = await runInit("init", ["--cwd", st.cwd, "--agent-link", "--brief", ...(o.yes ? ["--yes"] : [])]);
+  if (!plan.changes.length) return "manual";
+  try {
+    const now = inspectProject({ cwd: state.cwd });
+    return planAgentLink(now.project, now.cwd, now.files).done ? "linked" : "declined";
+  } catch {
+    return code === 0 ? "linked" : "declined";
+  }
+}
+
+/** Adds the MCP server to the project's agent configuration after showing the change, and the skill next to it. */
+async function writeAgentConfig(state, o = {}) {
   const plan = planAgentConfig(state.cwd);
   if (!plan.change) {
     warn(`${plan.reason}, so it was left alone. Add this to its "mcpServers" by hand:`);
@@ -658,6 +765,5 @@ export async function connectAgent(state, o = {}) {
   // the skill is the procedure the agent follows with those tools; a file the person made their own is left alone
   const skill = writeSkill(state.cwd);
   if (skill === "written") good(`Wrote ${c.bold(SKILL_PATH)} ${c.gray("(how the agent uses them)")}`);
-  note('Restart your coding agent in this folder, then ask it "is GenClass connected?". The first time, it shows two dev-only lines that connect your running app and adds them when you say yes.');
   return "done";
 }

@@ -286,8 +286,8 @@ tunnel's origin, because GitHub sends the browser back to the callback URL in th
   repositories are reviewed too, free, while the app is new. The rest of this section is what "plan" does, for a paid
   plan later or a self-hosted collector.
 - `GITHUB_APP_PRIVATE_REPOS = "plan"` (the default) reviews a private repository only when the GenClass account
-  managing the installation has a plan with `github_private` (`billing/plans.json`: Enterprise, so a grant by
-  `comp_until` is how an agreement is switched on), or the GitHub account has a paid plan on GitHub Marketplace.
+  managing the installation has a plan with `github_private` (`billing/plans.json`: every plan since version 10,
+  2026-12-04, Free included), or the GitHub account has a paid plan on GitHub Marketplace.
 - The account managing an installation is `github_installations.owner`. For an installation on a person's own GitHub
   account, the worker sets it when that person uses Connect GitHub (or Continue with GitHub on `/github/setup`): GitHub says who they are, and the installation is
   on that account. For an organization the worker never sets it. GitHub answers who administers an organization only

@@ -1,5 +1,7 @@
 // The routes the `genclass` command asks (packages/cli/src/api.mjs is the client). Checked before the account routes.
 //
+//   POST /api/cli/onboard               where `npx genclass onboard` stands, for Get started to show (src/onboard.ts)
+//
 //   GET  /api/cli/overview              the account, its plan, its apps, what suggestions it has left today, and
 //                                       for an account on Free the plan it can start (the command's plan step);
 //                                       `cli`: whether the command works for it (it is Pro's) and where Pro starts
@@ -19,11 +21,20 @@
 //   POST /api/cli/link?id=<app>         a new private dashboard link, for the coding agent's production numbers
 //   POST /api/cli/ask                   a question about an app, answered by the model from its numbers (src/ask.ts)
 //
+//   For a terminal approved from CLI_WATCH_FROM on (the approval page's line about recordings):
+//   GET  /api/cli/watch?id=<app>                     the app's recordings and who is on the site now (`genclass recordings`, `live`)
+//   GET  /api/cli/watch/story?id=<app>&rec=<rec>     one visit as a story (`genclass recording <id>`)
+//   GET  /api/cli/watch/heat?id=<app>&days&route&dev the heatmap: clicks, paint timings, findings (`genclass heatmap`)
+//
 // Invariants:
-// - The genclass command is Pro's (the owner's call, 2026-11-13): a CLI session of an account with neither a plan
-//   (paid, in its trial, or GenClass's grant) nor an active place in a team that has one gets 402 `needs_pro` from
-//   every route but the overview and the account (cliPaid). Nothing is locked where nothing is sold to the account,
-//   with PLAN_GATES open, or for a browser session: the website keeps Free.
+// - Since plans.json version 10 (2026-12-04) every plan has the command (entitlement `cli`), Free too. Before it, and
+//   for a plan file without the key: the genclass command is Pro's (the owner's call, 2026-11-13), its setup is not (2026-11-24: people set their app
+//   up first and start the trial after): a CLI session of an account with neither a plan (paid, in its trial, or
+//   GenClass's grant) nor an active place in a team that has one gets 402 `needs_pro` from every route but the
+//   overview, the account and the GitHub App's state (cliPaid; PRO_ROUTE_RE). The setup reads only those: the
+//   sign-in and the app in the account are the account routes' (src/auth.ts), and the GitHub App step waits on
+//   /api/cli/github. Nothing is locked where nothing is sold to the account, with PLAN_GATES open, or for a browser
+//   session: the website keeps Free.
 // - Every route needs a signed-in account: the CLI's session (a bearer token from `genclass login`) or, for the
 //   first three GETs, the browser session. Every other route takes the CLI's session only, so no page can make a
 //   signed-in browser spend an account's runs or change its settings through them.
@@ -40,6 +51,9 @@
 //   when the person approved it on a page that lists them (src/account-pages.ts, the scope list). Each one runs the
 //   code the browser's own route runs (src/billing.ts integrationsFor and exportFor, src/auth.ts makeLinkFor,
 //   src/dashboard.ts putFunnels, src/team.ts), so the owner check, the plan's rules and the limits are the same.
+// - The recordings' routes have their own date (CLI_WATCH_FROM) and run the dashboard's own code (src/watch.ts
+//   watchApi, with the app's plan). A terminal reads a visit as a story (sentences and click positions) and the
+//   heatmap's numbers; it never gets a recording's chunks (the copy of the page), the live socket, or a delete.
 // - What a terminal never does, whatever it was approved for: change how the account signs in, pay or change the
 //   plan, remove a member, turn a link's lock on or off, link a GitHub repository, or delete an app or the account.
 // - /api/cli/suggest stores nothing of what it is sent or answers (src/suggest.ts), and neither does /api/cli/ask
@@ -50,20 +64,22 @@ import { answer, appDigest, MAX_ASK_BYTES, readQuestion } from "./ask.js";
 import { accountContext, accountJson, accountProjects, authenticate, fail, lockedJson, makeLinkFor, ownedProject, projectJson, readableProject, readJson, upgradeJson, type Auth, type C } from "./auth.js";
 import { exportFor, integrationsFor, overBudget, tooMany, trialFor } from "./billing.js";
 import type { Env, HandleOptions } from "./collector.js";
-import { putFunnels, stats, stripAnalytics, stripProblems } from "./dashboard.js";
+import { putFunnels, stats, stripAnalytics, lockPrompts, stripProblems } from "./dashboard.js";
 import { isKind, KINDS } from "./forward.js";
 import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
-import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasDashboard, hasProblems, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
-import { liveFixUsage } from "./usage.js";
+import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
+import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
+import { ONBOARD_BODY_MAX, readReport, saveReport } from "./onboard.js";
+import { REC_RE, watchApi } from "./watch.js";
 
 /** A repository's full name as GitHub writes one. */
 const FULL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 
-// ------------------------------------------------------------------------- the genclass command is Pro's
+// ------------------------------------------------------------------------- the genclass command on a plan with `cli`
 
 /**
  * The plan an account works under: the best of its own (paid, its trial, GenClass's grant) and those of the teams it
@@ -115,7 +131,9 @@ async function teamPlanJson(c: C, work: { access: Access; owner: string | null }
 async function cliVia(c: C, a: Auth): Promise<"plan" | "team" | "open" | null> {
   if (a.via !== "bearer" || !PAID_PLANS.length || !canBuy(c.env, a.account)) return "open";
   const w = await workingAccess(c, a.account.id);
-  return w.access.source === null ? null : w.access.source === "open" ? "open" : w.team ? "team" : "plan";
+  // a plan whose file gives the command (entitlement `cli`; every plan since plans.json version 10, Free too)
+  if (w.access.source === null) return hasCli(w.access) ? "plan" : null;
+  return w.access.source === "open" ? "open" : w.team ? "team" : "plan";
 }
 
 /** The genclass command works for this session (cliVia). */
@@ -135,8 +153,11 @@ async function cliJson(c: C, a: Auth): Promise<{ paid: true; via: "plan" | "team
   return { paid: false, plan: plan.name, price: priceText(plan, countryOf(c.req)), trial_days: (await trialFor(c.db, a.account.id, plan)) || null, checkout_url: `${c.cfg.origin}/account/billing?plan=${planParam(plan)}&start=1` };
 }
 
-/** The routes that are Pro's for a CLI session: all but the overview and the account. */
-const PRO_ROUTE_RE = /^\/api\/cli\/(?:github|suggest|app|team\/invite|connections(?:\/[a-z]+(?:\/test)?)?|events|funnels|link|ask)$/;
+/**
+ * The routes that are Pro's for a CLI session: all but the overview, the account and the GitHub App's state, which
+ * the setup's GitHub App step reads (the setup needs no Pro; the owner's call, 2026-11-24).
+ */
+const PRO_ROUTE_RE = /^\/api\/cli\/(?:suggest|app|team\/invite|connections(?:\/[a-z]+(?:\/test)?)?|events|funnels|link|ask|watch(?:\/heat|\/story)?)$/;
 
 async function overview(c: C): Promise<Response> {
   const a = await authenticate(c);
@@ -168,7 +189,7 @@ async function withPlans(c: C, accountId: string): Promise<Record<string, unknow
   return (await accountProjects(c, accountId)).map((p) => {
     const j: Record<string, unknown> = { ...projectJson(c, p) };
     const a = p.account_id === accountId ? access.get(p.token) : undefined;
-    if (a) Object.assign(j, { plan: { id: a.plan.id, name: a.plan.name, source: a.source }, needs_plan: !!a.locked, plan_chosen: chosen.has(p.token), plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+    if (a) Object.assign(j, { plan: { id: a.plan.id, name: a.plan.name, source: a.source }, needs_plan: !!a.locked, plan_chosen: chosen.has(p.token) || (!a.locked && a.source === null && hasCli(a)), plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
     return j;
   });
 }
@@ -177,7 +198,9 @@ async function withPlans(c: C, accountId: string): Promise<Record<string, unknow
  * What an account on Free can start from the terminal (the genclass command's plan step): the first plan sold on
  * the site in its own words (billing/plans.json: name, price, the lines of its card), the address that opens its
  * checkout, and Free's limits in numbers. Null for an account that has a plan or a grant, on a server that sells
- * nothing, and for an account that cannot buy here (a test key and an account not on its list).
+ * nothing, and for an account that cannot buy here (a test key and an account not on its list). Since plans.json
+ * version 10 Free has what Pro had, so the offer is the upgrade to more apps and history, never a gate: an app Free
+ * covers is reported with plan_chosen (withPlans), so the command never stops on its plan page.
  */
 async function offerFor(c: C, account: { id: string; email: string | null }, access: Access, projects?: { row: { id?: string | null }; access: Access }[]): Promise<Record<string, unknown> | null> {
   const plan = PAID_PLANS[0];
@@ -235,8 +258,11 @@ async function app(c: C): Promise<Response> {
   const s = await stats(c.db, p, range, c.now);
   const planUrl = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`;
   const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: `${c.cfg.origin}/account/billing` });
-  // Free sees the totals only: the problems, pages, activity and fix prompts come with Pro (the browser's rule too)
-  const view = hasProblems(access) ? seen : stripProblems(seen, problemsLock(planUrl, countryOf(c.req)));
+  // the browser's rules: the lists up to the plan's problems a month (Free: 5,000), or the totals on a plan without them
+  const lock = problemsLock(planUrl, countryOf(c.req));
+  const listed = hasProblems(access) ? await limitProblems(c.db, seen, p.token, access.plan, c.now, lock) : stripProblems(seen, lock);
+  // how to fix each problem comes with a paid plan (entitlement `prompts`): the command prints the problems without it
+  const view = hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(planUrl, countryOf(c.req), "prompts"));
   const usage = await liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null);
   return json(200, { ...view, recent: view.recent.slice(0, APP_RECENT), dashboard_url: projectJson(c, p).dashboard_url, usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
 }
@@ -447,6 +473,64 @@ async function ask(c: C, f: Fetch): Promise<Response> {
   return json(200, { ok: true, answer: text, why: null, range: s.range, remaining_today: Math.max(0, lim.per_day - used), per_day: lim.per_day, upgrade_url: null });
 }
 
+/**
+ * CLI sessions created from this time on were approved on a page that says the terminal can show the apps'
+ * recordings (the scope list's line in src/account-pages.ts). It is set the way CLI_ACCOUNT_FROM was: deploy the page
+ * first, then a time that is not before that deploy. The page with that line was deployed on 2026-12-03 before
+ * 06:00 UTC; a terminal approved earlier, under the older text, is asked to sign in again.
+ */
+export const CLI_WATCH_FROM = "2026-12-03T06:00:00.000Z";
+
+/**
+ * The app's recordings for a terminal: the list with who is on the site now (""), the heatmap ("/heat") or one visit
+ * as a story ("/story", `rec`). The dashboard's own code and plan rules (src/auth.ts, the watch route); never a
+ * recording's chunks, the live socket or a delete.
+ */
+async function watch(c: C, sub: "" | "/heat" | "/story"): Promise<Response> {
+  const a = await authenticate(c);
+  if (!a) return fail(401, "not signed in");
+  if (a.via !== "bearer") return fail(403, "this is for the genclass command");
+  const s = await c.db.prepare("SELECT created FROM auth_sessions WHERE id = ?").bind(a.sessionId).first<{ created: string }>();
+  if (!s || s.created < CLI_WATCH_FROM) return json(403, { ok: false, error: "this sign-in was approved before the command could show recordings; sign in again: genclass login", reauth: true });
+  const p = await readableProject(c, a.account.id, c.url.searchParams.get("id") ?? "");
+  if (!p) return fail(404, "not found");
+  const access = await projectAccess(c.db, p, c.env, c.now);
+  if (!hasDashboard(access)) return lockedJson(c, access, p.id);
+  const url = new URL(c.url);
+  let at: string = sub;
+  if (sub === "/story") {
+    const rec = url.searchParams.get("rec") ?? "";
+    if (!REC_RE.test(rec)) return fail(400, "rec must be a recording's id (16 characters, from genclass recordings)");
+    url.searchParams.set("story", "1");
+    at = `/${rec}`;
+  }
+  const res = await watchApi(new Request(url, { method: "GET" }), url, at, c.env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`, false);
+  if (!res.ok) return res;
+  return json(200, { ...((await res.json()) as Record<string, unknown>), dashboard_url: projectJson(c, p).dashboard_url });
+}
+
+/**
+ * POST /api/cli/onboard: where `npx genclass onboard` stands (src/onboard.ts), for Get started to show while it runs.
+ * The command's own session only (a browser cannot write a run), and open without Pro: the setup is free.
+ */
+async function onboardReport(c: C): Promise<Response> {
+  const a = await authenticate(c);
+  if (!a) return fail(401, "not signed in");
+  if (a.via !== "bearer") return fail(403, "the genclass command reports here, with its own sign-in");
+  const raw = await c.req.text();
+  if (raw.length > ONBOARD_BODY_MAX) return fail(413, "body too large");
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return fail(400, "send JSON");
+  }
+  const r = readReport(body);
+  if (typeof r === "string") return fail(400, r);
+  await saveReport(c.db, a.account.id, r, c.now);
+  return json(200, { ok: true });
+}
+
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** The `genclass` command's routes; null for any other path. */
@@ -457,7 +541,8 @@ export async function routeCli(request: Request, url: URL, path: string, env: En
   const m = request.method;
   const get = m === "GET" || m === "HEAD";
   if (path === "/api/cli/overview") return get ? overview(c) : fail(405, "method not allowed");
-  // every other route is Pro's for a CLI session (cliPaid); the account's stays open, to say where Pro starts
+  // every other route is Pro's for a CLI session (cliPaid); the account's stays open, to say where Pro starts, and
+  // the GitHub App's state, which the setup waits on
   if (PRO_ROUTE_RE.test(path)) {
     const who = await authenticate(c);
     if (who) {
@@ -466,6 +551,7 @@ export async function routeCli(request: Request, url: URL, path: string, env: En
     }
   }
   if (path === "/api/cli/github") return get ? github(c) : fail(405, "method not allowed");
+  if (path === "/api/cli/onboard") return m === "POST" ? onboardReport(c) : fail(405, "method not allowed");
   if (path === "/api/cli/suggest") return m === "POST" ? suggest(c) : fail(405, "method not allowed");
   if (path === "/api/cli/app") return get ? app(c) : fail(405, "method not allowed");
   const f: Fetch = opts.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i));
@@ -478,5 +564,8 @@ export async function routeCli(request: Request, url: URL, path: string, env: En
   if (path === "/api/cli/funnels") return m === "PUT" ? funnels(c) : method();
   if (path === "/api/cli/link") return m === "POST" ? link(c) : method();
   if (path === "/api/cli/ask") return m === "POST" ? ask(c, f) : method();
+  if (path === "/api/cli/watch") return get ? watch(c, "") : method();
+  if (path === "/api/cli/watch/heat") return get ? watch(c, "/heat") : method();
+  if (path === "/api/cli/watch/story") return get ? watch(c, "/story") : method();
   return fail(404, "not found");
 }

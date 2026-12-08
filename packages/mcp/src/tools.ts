@@ -12,6 +12,7 @@ import { VERSION } from "./http.js";
 import { dashboardTarget, fetchProduction, type ProdStats } from "./production.js";
 import { runScan, type Runner, type ScanReport } from "./scan.js";
 import { ago, clean, cleanBlock, ms, q } from "./text.js";
+import { fetchHeat, fetchVisit, fetchVisits, heatText, pickVisit, visitsText, visitText } from "./visits.js";
 import type { ActStep, Finding, ScheduleSpec, Step } from "./types.js";
 
 export const SERVER_NAME = "genclass";
@@ -30,6 +31,7 @@ What to do first:
 - After you change code that fetches, submits, autosaves, polls, debounces, paginates or listens to a socket: genclass_explore {action:"start"}, run the same scenario once per armed page load (Playwright or a browser tool: load the page, do the steps, then await window.__GENCLASS_AGENT__.whenSettled()), then genclass_explore {action:"report"}. Do not call the change done while the report shows a race.
 - Before fixing a finding, confirm it: genclass_replay {action:"arm"}, do the same steps, genclass_replay {action:"result"}. If the user only asked what broke, report the cause and wait for a yes before you write a fix or a test. After a fix, replay again; "not reproduced" is the evidence. Offer the regression test from genclass_explain; add it to the repo once the user says yes.
 - Production numbers (sessions affected, which pages, which diagnoses): genclass_analytics {source:"production"}.
+- What real visitors did, so you build around them instead of guessing: genclass_sessions lists the recorded visits and, with {id}, tells one as a story (pages, clicks, what did not answer); genclass_heatmap gives where they click and each page's FCP and LCP with what to fix. Both read the dashboard (GENCLASS_DASHBOARD).
 - No connected page in genclass_status: genclass_setup prints an install line and the dev-only lines; show them to the user and wait for a yes before you run or add them.
 - Before calling a page or UI change done, after CSS or layout changes, or to audit a site you do not own: genclass_scan {url} loads it headless and lists unreadable text, broken images and fonts, sideways scrolling, covered controls, each with its element and a suggested fix. Wait for a yes before npx playwright install chromium or npm i -D playwright, and before hosted: true, which sends the URL to the genclass.dev page check.
 
@@ -129,6 +131,40 @@ export const TOOLS: ToolDef[] = [
       additionalProperties: false,
     },
     annotations: { title: "GenClass analytics", readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+  },
+  {
+    name: "genclass_sessions",
+    title: "Visitors' sessions",
+    description:
+      "What real visitors did on the live site, from GenClass's recordings (Recordings and Live Watch on the dashboard). Without id: the recorded visits, newest first, each with its id, device, where it started, pages, clicks, time and problems seen; live: true lists only who is on the site right now. With id (a visit's id, the start of one, or \"latest\"): that one visit as a story, in order: each page with how long they stayed and how fast it painted, what they clicked (the words on it and its selector in the markup), which clicks changed nothing, rage clicks, JavaScript errors. Use it when the user asks what users do, why they leave or get stuck, before you design or change a page, and to see the steps that led to a problem. Typed text is never recorded. Needs GENCLASS_DASHBOARD, the dashboard's private link.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "One visit: its id from the list (16 characters), the start of it, or \"latest\"." },
+        live: { type: "boolean", description: "Only the visitors on the site right now (Live Watch)." },
+        limit: { type: "number", description: "At most this many visits in the list (default 20, max 200)." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: "Visitors' sessions", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    _meta: { "anthropic/maxResultSizeChars": 120000 },
+  },
+  {
+    name: "genclass_heatmap",
+    title: "Heatmap and paint timings",
+    description:
+      "Every recorded visit to the live site added up (the dashboard's Heatmap): for every page, the first contentful paint (FCP) and largest contentful paint (LCP) as the exact 75th percentile in milliseconds with its rating, the element that is usually the largest and where its time goes; for one page (route, default the most clicked), the most clicked elements with their selectors, rage clicks, clicks that changed nothing, and how far down views scrolled; then the measured findings, each with what to do about it. Use it before a performance or layout change, to find what visitors click that does nothing, and to pick what to fix first from real use. Needs GENCLASS_DASHBOARD, the dashboard's private link.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "number", enum: [1, 7, 30], description: "The period in days (default 7; recordings are kept 30 days)." },
+        route: { type: "string", description: "The page whose clicks are listed, e.g. /pricing (default: the most clicked)." },
+        device: { type: "string", enum: ["desktop", "phone", "tablet"], description: "Clicks from this kind of device (default: the one with the most views)." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: "Heatmap and paint timings", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    _meta: { "anthropic/maxResultSizeChars": 120000 },
   },
   {
     name: "genclass_setup",
@@ -460,6 +496,29 @@ export async function callTool(name: string, args: Record<string, unknown>, ctx:
       return { text: out.join("\n").trim() };
     }
 
+    case "genclass_sessions":
+    case "genclass_heatmap": {
+      const target = dashboardTarget(ctx.env.GENCLASS_DASHBOARD);
+      if (!target) return { text: "Set GENCLASS_DASHBOARD to the dashboard's private link (https://genclass.dev/dashboard/<secret>) in the MCP server's environment: npx genclass agent link makes the link and adds it. It changes this client's settings, so ask the user first.", isError: true };
+      const f = ctx.fetch ?? fetch;
+      try {
+        if (name === "genclass_heatmap") {
+          const device = ({ desktop: "desktop", phone: "mobile", mobile: "mobile", tablet: "tablet" } as Record<string, string>)[String(args.device ?? "")];
+          return { text: heatText(await fetchHeat(target, { days: Number(args.days), route: typeof args.route === "string" && args.route.startsWith("/") ? args.route : undefined, device }, f)) };
+        }
+        if (typeof args.id === "string" && args.id.trim()) {
+          const word = args.id.trim().toLowerCase();
+          // an id is asked for as it is; the start of one, or "latest", is found in the list first
+          const rec = /^[0-9a-f]{16}$/.test(word) ? word : pickVisit(((await fetchVisits(target, f)).recordings as Record<string, unknown>[] | undefined) ?? [], word);
+          if (!rec) return { text: `No single visit matches ${q(args.id, 40)}. genclass_sessions without id lists the visits with their ids.`, isError: true };
+          return { text: visitText(await fetchVisit(target, rec, f)) };
+        }
+        return { text: visitsText(await fetchVisits(target, f), { live: args.live === true, limit: typeof args.limit === "number" ? args.limit : undefined }) };
+      } catch (e) {
+        return { text: `Could not read the dashboard: ${clean(e instanceof Error ? e.message : String(e), 200)}`, isError: true };
+      }
+    }
+
     case "genclass_setup":
       return { text: `This changed nothing. Show the user the lines below and wait for a yes before you run or add any of them.\n\n${setupText(ctx.cwd, ctx.client)}` };
 
@@ -587,9 +646,9 @@ export function setupText(cwd: string, client?: string | null): string {
   }
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
   const has = (n: string) => n in deps;
-  // the agent entry (@genclass/runtime/agent) and interaction analytics ship from 0.3.0-beta.1, the newest line (npm
-  // dist-tag beta); npm's `latest` is the older 0.2.x until 0.3.0, so a range without a version ("*", "latest") gets
-  // 0.2.x. The installed copy, when there is one, says what the project really runs.
+  // the agent entry (@genclass/runtime/agent) and interaction analytics ship from 0.3.0-beta.1; 0.2.x has neither, and
+  // a range without a version ("*", "latest") may have resolved to it, so it gets the pinned install line too. The
+  // installed copy, when there is one, says what the project really runs.
   const range = String(deps["@genclass/runtime"] ?? "");
   let have = range;
   try {
@@ -610,7 +669,7 @@ export function setupText(cwd: string, client?: string | null): string {
   const lines = [
     installed
       ? "@genclass/runtime is installed."
-      : `1. Install the newest runtime line (npm tag beta) at the exact version this server was tested with; the agent entry and analytics need 0.3.0-beta.1 or later, and 0.2.x, npm's latest, has neither${has("@genclass/runtime") ? `; this project has ${JSON.stringify(range)}${have !== range ? `, installed ${have}` : ""}` : ""}: npm install ${pinnedRuntime()}`,
+      : `1. Install the runtime at the exact version this server was tested with; the agent entry and analytics need 0.3.0-beta.1 or later, and 0.2.x has neither${has("@genclass/runtime") ? `; this project has ${JSON.stringify(range)}${have !== range ? `, installed ${have}` : ""}` : ""}: npm install ${pinnedRuntime()}`,
     `${installed ? "1" : "2"}. In ${where}:`,
     "```ts",
     `import { GenClass } from "@genclass/runtime";`,

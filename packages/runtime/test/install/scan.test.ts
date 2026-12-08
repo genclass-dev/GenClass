@@ -139,8 +139,9 @@ describe("scan: report pieces (bin/lib/scan.mjs)", () => {
     const text = formatReport(hostedReport("https://example.com/", free, SITE));
     expect(text).toContain("Score 41/100");
     expect(text).toContain("5 problems (1 critical, 3 serious, 1 minor)");
-    expect(text).not.toMatch(/null|undefined|with Pro  /);
-    expect(text.replace(/\s+/g, " ")).toContain("What the others are and how to fix them come with Pro");
+    expect(text).not.toMatch(/null|undefined|with Pro|Solo Dev/);
+    // plans.json version 10: every genclass.dev account gets the whole report, Free too
+    expect(text.replace(/\s+/g, " ")).toContain("What the others are and how to fix them come with a free genclass.dev account: npx genclass login.");
   });
 
   it("an older free view (no score): how many problems, the sample, and where the rest is; never a score of null", () => {
@@ -155,7 +156,7 @@ describe("scan: report pieces (bin/lib/scan.mjs)", () => {
     expect(r.locked).toEqual({ total: 5, severities: { critical: 1, serious: 3, minor: 1 } });
     expect(r.fullReport).toBe("https://genclass.dev/scan?url=https%3A%2F%2Fexample.com%2F");
     const text = formatReport(r);
-    expect(text).toContain("Score with Pro");
+    expect(text).toContain("Score with a free account");
     expect(text).toContain("5 problems (1 critical, 3 serious, 1 minor)");
     expect(text).toMatch(/Visual bugs\s+2 found/);
     expect(text).not.toMatch(/null|undefined/);

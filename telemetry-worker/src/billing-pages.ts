@@ -1,28 +1,33 @@
-// HTML for the paid plans: /account/billing (the plan, its renewal or end, the plans side by side, Upgrade, Switch and
-// Manage billing buttons, the seats of a plan sold per seat, and the team: members, invite links and the teams the
+// HTML for the paid plans: /account/billing (the plan, its renewal or end, what the account has used of it with its
+// limits, the plans side by side in one table with Start N days free (while the account still has its trial), Upgrade,
+// Switch and Manage billing buttons, the seats of a plan sold per seat, and the team: members, invite links and the teams the
 // account is a member of; src/team.ts) and the plan-dependent sections of an owned app's dashboard (forwarding and export, and the
 // note on the time ranges). A switch between two paid plans is a new Checkout (src/billing.ts checkout); back from it
 // the page waits for the new plan. Same shell, tokens and rules as the account pages; server-rendered text goes through esc(),
 // scripts insert text with textContent. Buttons that need Stripe are shown only to an account that can buy (a live
 // STRIPE_SECRET_KEY, or a test key and the account in STRIPE_TEST_ACCOUNTS). A plan agreed by email (Enterprise) has
-// Talk to us, a mailto link, whatever the key. Which plans include something is said from billing/plans.json
+// Contact sales, a link to genclass.dev's sales form, whatever the key. Which plans include something is said from billing/plans.json
 // (plansWith), never by name.
 
-import { CLIENT_JS, ORG_CSS, orgRail, PITCH_SHOWN, pitchList, time } from "./account-pages.js";
+import { CLIENT_JS, ORG_CSS, orgRail, pitchList, time } from "./account-pages.js";
 import type { Env } from "./collector.js";
 import type { D1Like, Project, Range } from "./dashboard.js";
 import { integrationRows, integrationsKey, KIND_NAMES, KINDS, maskConfig, openConfig, DATADOG_SITES, POSTHOG_HOSTS, type Kind } from "./forward.js";
 import { DASH_CSS, embed, esc, orgName } from "./pages.js";
 import { studioPage } from "./studio.js";
+import { suggestionLimits } from "./suggest.js";
 import {
   accountPlan,
   billingLive,
   byAgreement,
   entitled,
   GRACE_DAYS,
+  hasCli,
   keepDays,
+  hasYearly,
   LIVE_STATUSES,
   MAX_SEATS,
+  minSeats,
   PAID_PLANS,
   PAST_DUE_GRACE_DAYS,
   RETIRED_PLAN_IDS,
@@ -36,6 +41,7 @@ import {
   viewRanges,
   type Access,
   type Billing,
+  type Interval,
   type Entitlement,
   type Plan,
 } from "./plans.js";
@@ -46,7 +52,7 @@ const day = (iso: string | null): string => (iso ? time(iso, "date") : "");
 
 /** "A and B", "A, B or C": the names of the plans that include `e`, from billing/plans.json. */
 function plansWith(e: Entitlement, last: "and" | "or" = "and"): string {
-  const n = PLANS.filter((p) => entitled(p, e)).map((p) => p.name);
+  const n = PLANS.filter((p) => p.id !== "free" && entitled(p, e)).map((p) => p.name);
   return n.length > 1 ? `${n.slice(0, -1).join(", ")} ${last} ${n[n.length - 1]}` : (n[0] ?? "");
 }
 /** Every plan includes `e` (today: only the dashboard). */
@@ -76,6 +82,12 @@ export interface BillingView {
   picked: string | null;
   /** With a picked plan: open its checkout at once (?start=1, from the genclass command's plan step). */
   go?: boolean;
+  /** An offer link's code for the picked plan (?offer=, src/plans.ts offerFor): sent with its checkout, kept in the address. */
+  offer?: string | null;
+  /** The seats asked for on the pricing page (?seats=), for a per_seat plan's picker; left out: its minimum or the team's size. */
+  seats?: number | null;
+  /** The billing asked for on the pricing page (?interval=yearly), for a plan with a yearly price; left out: monthly. */
+  interval?: Interval;
   /** Back from a switch's Checkout (?to=<plan>): the plan it bought. */
   switchTo?: string | null;
   /** Started from a page check (?next=/scan?url=..., billing.ts scanNext): the checkout and this page go back there after. */
@@ -86,7 +98,23 @@ export interface BillingView {
   team?: Team;
   /** The teams this account is a member of (src/team.ts membershipsOf). */
   memberships?: { ownerId: string; email: string | null; githubLogin: string | null; joined: string; active: boolean }[];
+  /** What the account has used of its plan (src/billing.ts): the strip at the top of the page; left out, no strip. */
+  usage?: BillingUsage;
+  /** The days free each paid plan starts with for this account (src/billing.ts trialFor), by plan id; 0 or missing: none. */
+  trialDays?: Record<string, number>;
+  /** The AppSumo codes redeemed on this account (src/appsumo.ts), shown with a lifetime grant (access.lifetime). */
+  appsumo?: string[];
   now: Date;
+}
+
+/** What an account has used of its plan, against the plan's limits (billing/plans.json limits and suggestions). */
+export interface BillingUsage {
+  /** The account's own apps; `limit` null: no limit. */
+  apps: { used: number; limit: number | null };
+  /** Live fixes this month in the account's busiest app (the limit is per app), its name ("" with no app yet: 0), and when the month ends; null when unknown. */
+  liveFixes: { used: number; limit: number | null; resets: string; app: string } | null;
+  /** Suggestions (model runs) used today against the plan's per day; null when unknown. */
+  suggestions: { used: number; perDay: number } | null;
 }
 
 const BILLING_CSS = `
@@ -102,6 +130,7 @@ const BILLING_CSS = `
 .plan li.soon{color:var(--ink3)}
 .plan li.soon::before{border-color:var(--ink3)}
 .plan .act{margin-top:auto;padding-top:10px}
+.plans.life{grid-template-columns:minmax(0,440px)}
 .plan .tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font:500 10.5px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--accent);background:var(--accent-t);border:1px solid var(--accent-b)}
 .status{margin-top:6px;font-size:14px;line-height:1.55;max-width:80ch;color:var(--ink2)}
 .status b{color:var(--ink);font-weight:500}
@@ -130,6 +159,74 @@ const BILLING_CSS = `
   #projects table td.act a:not(.btn){display:inline-flex;align-items:center;min-height:32px}
 }
 @media (max-width:767px){.plan .tag{font-size:12px}}
+/* what the account has used: four quiet tiles, each a number against its limit and a thin bar (a progress element: the
+   CSP allows no style attribute), one calm colour whatever the share: a full Free plan is normal, and the line under
+   the bar says what lifts it */
+.usage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0 26px}
+.ut{background:var(--panel);border:1px solid var(--rule);padding:16px 18px 15px;display:flex;flex-direction:column;gap:9px;min-width:0}
+.ut-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px;color:var(--ink2);margin:0}
+.ut-h a{font-size:12.5px;color:var(--ink2);text-decoration:underline;text-decoration-color:var(--rule2);text-underline-offset:3px}
+.ut-h a:hover{color:var(--ink)}
+.ut-v{margin:0;font:400 25px/1.15 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ut-v .of{color:var(--ink3);font-size:17px}
+.ut-v.name{font:500 22px/1.2 var(--sans);letter-spacing:-.01em}
+.ut-bar{-webkit-appearance:none;appearance:none;display:block;width:100%;height:5px;border:0;border-radius:0;background:var(--rule);color:var(--accent);overflow:hidden}
+.ut-bar::-webkit-progress-bar{background:var(--rule)}
+.ut-bar::-webkit-progress-value{background:var(--accent)}
+.ut-bar::-moz-progress-bar{background:var(--accent)}
+.ut-track{display:block;height:5px;background:var(--rule)}
+.ut-s{margin:0;font-size:12.5px;color:var(--ink3);line-height:1.45;overflow-wrap:anywhere}
+@media (max-width:1080px){.usage{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.usage{gap:10px;margin:18px 0 22px}.ut{padding:12px 14px;gap:7px}.ut-v{font-size:21px}.ut-v .of{font-size:14px}.ut-v.name{font-size:19px}.ut-s{font-size:12px}}
+@media (max-width:340px){.usage{grid-template-columns:1fr}}
+/* the plans: one table, the plans across the top (name, price, what it is for, the button) and what each includes down
+   the side, so two plans compare along one line; it scrolls sideways inside its frame on a phone, the names column fixed */
+.cmpwrap{overflow-x:auto;margin:0 -20px -20px}
+table.cmp{width:100%;min-width:760px;border-collapse:collapse;table-layout:fixed;font-size:13.5px}
+table.cmp col.k{width:25%}
+table.cmp th,table.cmp td{padding:11px 18px;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule);font:400 13.5px/1.4 var(--sans);text-transform:none;letter-spacing:0;white-space:normal;background:none;color:var(--ink)}
+table.cmp tbody tr:last-child>*{border-bottom:0}
+table.cmp thead th{padding:20px 18px 18px;vertical-align:top}
+table.cmp tbody th,table.cmp thead th:first-child{position:sticky;left:0;z-index:1;background:var(--panel)}
+table.cmp tbody th{color:var(--ink2)}
+table.cmp .cur{background:var(--accent-t)}
+table.cmp thead th.cur{box-shadow:inset 0 2px 0 var(--accent)}
+.cmp-n{display:flex;align-items:center;gap:8px;font:500 16px/1.2 var(--sans);color:var(--ink)}
+.cmp .tag{border-radius:0;height:18px;padding:0 6px;font-size:10px}
+.cmp-pr{margin-top:10px;font:400 26px/1 var(--mono);color:var(--ink);white-space:nowrap}
+.cmp-pr small{font:13px var(--sans);color:var(--ink3);margin-left:6px}
+.cmp-pr.words{font-size:17px;line-height:26px}
+.cmp-sum{margin-top:10px;color:var(--ink2);font-size:13px;line-height:1.45;min-height:3.9em}
+.cmp-act{margin-top:14px;min-height:34px;display:flex;align-items:center}
+.cmp-act .btn{width:100%}
+.cmp-act .muted{font-size:12.5px;line-height:1.45}
+.cmp-note{margin-top:8px;font-size:12px;color:var(--ink3);line-height:1.4}
+table.cmp tr.cmp-g th{padding:16px 18px 8px;font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--ink3)}
+/* "yes", not "ck": Cluks's panel is .ck on every page (a shared name turned each tick into a 400 px panel, 2026-11-30) */
+.yes{display:inline-block;width:10px;height:6px;border-left:1.5px solid var(--accent);border-bottom:1.5px solid var(--accent);transform:rotate(-45deg) translate(1px,-2px)}
+.nope{display:inline-block;width:10px;height:1px;background:var(--ink3);opacity:.5;vertical-align:middle}
+.soon{color:var(--ink3);font-size:12.5px}
+#plans .seats{margin:0 0 8px}
+/* a plan sold per seat (Startup): Monthly or Yearly, the seats, the total, then the button, one under the other */
+.seatbuy{display:flex;flex-direction:column;gap:10px;width:100%}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line)}
+.seg button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:36px;padding:4px 6px;white-space:nowrap;font:500 12.5px/1.1 var(--sans);color:var(--ink2);text-align:center}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.seg em{font:500 10.5px/1 var(--mono);font-style:normal;color:var(--accent)}
+.seg button[aria-pressed="true"] em{color:inherit;opacity:.75}
+.seatrow{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+.seatrow label{font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--ink3)}
+.stepper{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;border:1px solid var(--line);background:var(--paper)}
+.stepper button{all:unset;box-sizing:border-box;cursor:pointer;min-height:34px;display:grid;place-items:center;font:500 15px/1 var(--mono);color:var(--ink)}
+.stepper button:hover{background:var(--accent-t)}
+.stepper input{width:100%;min-width:0;min-height:34px;padding:0;border:0;border-left:1px solid var(--line);border-right:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);text-align:center;font:500 14px var(--mono);-moz-appearance:textfield;appearance:textfield}
+.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.stepper button:focus-visible,.stepper input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.seattotal{margin:0;font:500 15px/1.2 var(--mono);color:var(--ink)}
+@media (max-width:600px){table.cmp{min-width:728px}table.cmp col.k{width:108px}table.cmp th,table.cmp td{padding:10px 12px;font-size:13px}table.cmp thead th{padding:16px 12px 14px}.cmp-pr{font-size:22px}.cmp-sum{min-height:0}table.cmp tr.cmp-g th{padding:14px 12px 8px}}
 `;
 
 /** The statuses of a subscription that exists and can still bill (src/stripe.ts HOLDING_STATUSES): one that can be cancelled. */
@@ -238,11 +335,37 @@ function gcCancel(project){
   });
 }`;
 
+/** An AppSumo lifetime grant (src/plans.ts isLifetime): the plan for life, with its own limits, never billed. */
+const lifetime = (a: Access): boolean => a.source === "comp" && a.lifetime === true;
+
+/** What a lifetime plan holds, in words: "up to 3 apps and one developer". */
+function lifetimeLimits(p: Plan): string {
+  const apps = p.limits.apps ? `up to ${p.limits.apps} app${p.limits.apps === 1 ? "" : "s"}` : "every app";
+  const seats = p.limits.seats === null || p.limits.seats === undefined ? "your whole team" : p.limits.seats === 1 ? "one developer" : `${p.limits.seats} people`;
+  return `${apps} and ${seats}`;
+}
+
+/** The status line of an AppSumo lifetime grant: the plan, its code, its limits, and that nothing is billed. */
+function lifetimeLine(v: BillingView): string {
+  const p = v.access.plan;
+  const codes = v.appsumo ?? [];
+  const ref = codes.length ? ` (AppSumo code <code>${esc(codes[0]!)}</code>)` : "";
+  return `You have <b>${esc(p.name)} for life</b> from AppSumo${ref}, for ${lifetimeLimits(p)}. It is not a subscription: there is no trial, nothing renews and nothing is ever billed. Questions: <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.`;
+}
+
+/** The one plan card of an AppSumo lifetime grant, in place of the plans on sale (no prices, no trial). */
+function lifetimeCard(v: BillingView): string {
+  const p = v.access.plan;
+  const lines = p.features.filter((f) => f.available && !/days free/i.test(f.text)).map((f) => `<li>${esc(f.text)}</li>`).join("");
+  return `<div class="plans life"><div class="plan cur"><h3>${esc(p.name)}</h3><p class="price">Lifetime, from AppSumo</p><p class="sum">${esc(p.summary)}</p><ul>${lines}</ul><div class="act"><span class="tag">Your plan, for life</span></div></div></div>`;
+}
+
 function statusLine(v: BillingView, plan: Plan): string {
   const b = v.billing;
   const name = `<b>${esc(plan.name)}</b>`;
   // a server with PLAN_GATES open (a self-hosted collector): nothing is sold and nothing is locked
   if (v.access.source === "open") return `This server gives every account everything in <b>${esc(v.access.plan.name)}</b>: it sells no plans (PLAN_GATES is open).`;
+  if (lifetime(v.access)) return lifetimeLine(v);
   if (plan.id === "free") {
     if (v.access.source === "comp") return `You have <b>${esc(v.access.plan.name)}</b>, set up by GenClass. Questions: <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.`;
     const overdue = !!b.subscription_id && (b.subscription_status === "past_due" || b.subscription_status === "unpaid");
@@ -275,14 +398,18 @@ function statusLine(v: BillingView, plan: Plan): string {
     return `You are on the ${name} plan, in a trial until ${day(b.current_period_end)}. When it ends your card is charged for the first month (${esc(priceText(plan, v.country ?? null))}). Cancel before then and nothing is charged; ${esc(plan.name)} then ends at once.`;
   }
   if (plan.per_seat === true && v.access.seats !== null) {
+    // no total: the account row does not say whether the subscription is monthly or yearly (Business, version 8)
     const n = v.access.seats;
-    const total = (priceFor(plan, v.country ?? null).price_usd_cents.monthly ?? 0) * n;
-    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>, ${esc(priceText(plan, v.country ?? null))} (${dollars(total)} a month). It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
+    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>. It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
   }
   return `You are on the ${name} plan, ${esc(priceText(plan, v.country ?? null))}. It renews on ${day(b.current_period_end)}. If you cancel, it ends that day.`;
 }
 
-function planColumn(v: BillingView, p: Plan, current: Plan): string {
+/** A seat total in US cents as the page's script writes it: "$395", "$10,270", "$1,027.50". */
+const total = (c: number): string => `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
+/** The button (or tag) under a plan's name, and the line under it: what this account can do with that plan now. */
+function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pick: boolean; act: string; note: string } {
   // the column marked as the account's: its paid plan, or the grant's
   const cur = p.id === (v.access.source === "comp" || v.access.source === "open" ? v.access.plan.id : current.id);
   const subscribed = !!v.billing.subscription_id && LIVE_STATUSES.has(v.billing.subscription_status ?? "") && current.id !== "free";
@@ -290,53 +417,220 @@ function planColumn(v: BillingView, p: Plan, current: Plan): string {
   // or switch cannot start
   const waiting = !!awaited(v, current);
   const pick = !cur && v.picked === p.id && v.live && !waiting;
-  // the first paid plan's button is the strong one, unless another was picked on the pricing page
-  // a plan sold per seat asks how many people first (the owner is one); Stripe's page shows it and lets them change it
+  // the days free this plan starts with for this account: said on the button while the account has them (never on a switch)
+  const days = !subscribed ? (v.trialDays?.[p.id] ?? 0) : 0;
+  const price = priceText(p, v.country ?? null).replace(" / month", " a month").replace(/ \/ (seat|project)/, " a $1");
+  // a plan sold per seat asks how many people first (the owner is one; at least the plan's minimum), and monthly or
+  // yearly when it has a yearly price; Stripe's page shows the seats and lets them change it
+  const min = minSeats(p);
+  const asked = v.picked === p.id && typeof v.seats === "number" ? v.seats : null;
+  const start = Math.min(MAX_SEATS, Math.max(min, asked ?? v.team?.used ?? min));
+  const yearly = hasYearly(p) && v.picked === p.id && v.interval === "yearly";
+  const id = esc(p.id);
+  // the total for the seats shown, a month (the visitor's country's price) or a year; the page's script keeps it in step
+  const m = priceFor(p, v.country ?? null).price_usd_cents.monthly ?? 0;
+  const y = hasYearly(p) ? p.price_usd_cents.yearly! : 0;
+  const save = (PLANS_FILE as { yearly_saving_percent?: number }).yearly_saving_percent;
+  const billed = hasYearly(p)
+    ? `<div class="seg" role="group" aria-label="Billed" data-interval="${id}" data-value="${yearly ? "yearly" : "monthly"}"><button type="button" data-set="monthly" aria-pressed="${!yearly}">Monthly</button><button type="button" data-set="yearly" aria-pressed="${yearly}">Yearly${save ? ` <em>&minus;${save}%</em>` : ""}</button></div>`
+    : "";
   const seats =
     p.per_seat === true
-      ? `<label class="seats" for="seats-${esc(p.id)}">Seats <input id="seats-${esc(p.id)}" type="number" inputmode="numeric" min="1" max="${MAX_SEATS}" step="1" value="${Math.max(1, v.team?.used ?? 1)}" data-seats="${esc(p.id)}"></label>`
+      ? `<div class="seatbox" data-seatbox="${id}" data-m="${m}" data-y="${y}">${billed}<div class="seatrow"><label for="seats-${id}">Seats</label><span class="stepper"><button type="button" data-step="-1" aria-label="One seat fewer">-</button><input id="seats-${id}" type="number" inputmode="numeric" min="${min}" max="${MAX_SEATS}" step="1" value="${start}" data-seats="${id}" data-min="${min}"><button type="button" data-step="1" aria-label="One seat more">+</button></span></div><p class="seattotal" aria-live="polite">${yearly ? `${total(y * start)} a year` : `${total(m * start)} a month`}</p></div>`
       : "";
+  // the first paid plan's button is the strong one, unless another was picked on the pricing page
+  const label = subscribed ? `Switch to ${esc(p.name)}` : days ? `Start ${days} days free` : `Upgrade to ${esc(p.name)}`;
   // a plan sold per project is bought on that project's own page, from the list below
   const buy = p.per_project === true
     ? v.projects?.length
       ? `<a class="btn" href="#projects"><span>Choose a project</span></a>`
       : '<span class="muted">Add a project first: run npx genclass in your app.</span>'
-    : `${seats}<button class="btn${p !== PAID_PLANS[0] && !pick ? " ghost" : ""}" type="button" data-plan="${esc(p.id)}"${pick ? " data-pick" : ""}><span>${subscribed ? "Switch to" : "Upgrade to"} ${esc(p.name)}</span></button>`;
-  const talk = `<a class="btn ghost" href="mailto:${esc(CONTACT)}?subject=${encodeURIComponent(`GenClass ${p.name}`)}"><span>Talk to us</span></a>`;
+    : `${seats ? '<div class="seatbuy">' + seats : ""}<button class="btn${p !== PAID_PLANS[0] && !pick ? " ghost" : ""}" type="button" data-plan="${esc(p.id)}"${pick ? " data-pick" : ""}${days ? ` aria-label="Start ${esc(p.name)} with ${days} days free"` : ""}><span>${label}</span></button>${seats ? "</div>" : ""}`;
+  // genclass.dev's Contact sales form (the site's /enterprise#contact, posting to /api/sales here)
+  const talk = `<a class="btn ghost" href="https://genclass.dev/enterprise#contact"><span>Contact sales</span></a>`;
   let act = "";
-  if (cur) act = `<span class="tag">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "This server" : "Your plan"}</span>`;
+  let note = "";
+  if (cur) act = `<span class="muted">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "On this server" : "Your current plan"}</span>`;
   else if (p.id === "free") act = subscribed && v.live ? '<span class="muted">To go back to Free, <a href="#manage">cancel your plan</a>.</span>' : "";
-  else if (byAgreement(p)) act = talk;
-  else if (v.live && !waiting) act = buy;
-  const features = p.features
-    .map((f, i) => {
-      const cls = [f.available ? "" : "soon", i >= PITCH_SHOWN ? "folded" : ""].filter(Boolean).join(" ");
-      return `<li${cls ? ` class="${cls}"` : ""}>${esc(f.text)}${f.available || /coming next/i.test(f.text) ? "" : " (coming next)"}</li>`;
+  else if (byAgreement(p)) {
+    act = talk;
+    note = "Terms, invoices and a contract to fit.";
+  } else if (v.live && !waiting) {
+    act = buy;
+    note = days ? `Then ${esc(price)}. Cancel any time before and you pay nothing.` : subscribed && v.billing.subscription_status === "active" ? "Unused days of your plan are refunded." : "";
+  }
+  return { cur, pick, act, note };
+}
+
+/** "7 days", "90 days", "1 year", "2 years": a plan's history. */
+const historyWords = (d: number): string => (d % 365 === 0 ? `${d / 365} year${d === 365 ? "" : "s"}` : `${d} days`);
+const count = (n: number): string => n.toLocaleString("en-US");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Dec 1": a day in UTC, for the month's end (the counters' month is UTC's, so a local date could say Nov 30). */
+const utcDay = (iso: string): string => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+};
+
+/** The limit rows of the plans table, from each plan's limits (billing/plans.json): [what, the plan's value]. */
+const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
+  ["Apps", (p) => (p.limits.apps === null ? "Any number" : count(p.limits.apps))],
+  ["History kept", (p) => historyWords(p.limits.history_days)],
+  ["People", (p) => (p.per_seat === true ? `${count(minSeats(p))} to ${count(MAX_SEATS)} seats` : p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
+  ["Problems listed a month", (p) => (p.limits.problems_per_month === null || p.limits.problems_per_month === undefined ? "Unlimited" : `${count(p.limits.problems_per_month)} per app`)],
+  ["Live fixes a month", (p) => (p.limits.live_fixes_per_month === null || p.limits.live_fixes_per_month === undefined ? "Unlimited" : `${count(p.limits.live_fixes_per_month)} per app`)],
+  ["Suggestions a day", (p) => count(suggestionLimits(p).per_day)],
+];
+
+/**
+ * A plan's feature line that the limit rows above already say (its apps, history, people, problems listed, live fixes, suggestions), or
+ * that is no feature: "Everything in ..." and the trial's own line (the button says that). Exported for the test that
+ * every line of billing/plans.json is either a row of the table or one of these.
+ */
+export const LIMIT_LINE = /^Everything in |days free|^(?:one|up to \d+|any number of) apps?$|history$|last \d+ days|seat limit|^\d+ to \d+ seats$|suggestions a day|live fixes|problems a month|no monthly limit/i;
+
+/** Whether `p` includes the feature `text`: its own line, or a plan it has "Everything in" (followed, never in a loop). */
+function includes(p: Plan, text: string, seen: Set<string> = new Set()): { available: boolean } | null {
+  if (seen.has(p.id)) return null;
+  seen.add(p.id);
+  for (const f of p.features) {
+    if (f.text === text) return { available: f.available };
+    const m = /^Everything in (.+)$/i.exec(f.text);
+    const from = m ? PLANS.find((x) => x.name.toLowerCase() === m[1]!.trim().toLowerCase()) : undefined;
+    const got = from ? includes(from, text, seen) : null;
+    if (got) return got;
+  }
+  return null;
+}
+
+/** The feature rows of the plans table: every line of every plan that the limit rows do not say, in the order of the plan that first has it. */
+export function featureRows(): string[] {
+  const rows: string[] = [];
+  for (const p of PLANS) for (const f of p.features) if (!LIMIT_LINE.test(f.text) && !rows.includes(f.text)) rows.push(f.text);
+  return rows;
+}
+
+/** The plans side by side: the plans across the top (name, price, what it is for, the button), the limits and features down the side. */
+function plansTable(v: BillingView, current: Plan): string {
+  const acts = PLANS.map((p) => ({ p, ...planAction(v, p, current) }));
+  const head = acts
+    .map(({ p, cur, pick, act, note }) => {
+      const c = priceFor(p, v.country ?? null).price_usd_cents.monthly;
+      const per = p.per_project === true ? " a project" : p.per_seat === true ? " a seat" : "";
+      const price = c === null ? '<div class="cmp-pr words">By agreement</div>' : `<div class="cmp-pr">${esc(dollars(c ?? 0))}<small>${c ? `${per} a month` : "forever"}</small></div>`;
+      const tag = cur ? ` <span class="tag">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "This server" : "Your plan"}</span>` : "";
+      return `<th scope="col" class="${[cur ? "cur" : "", pick ? "pick" : ""].filter(Boolean).join(" ")}" data-col="${esc(p.id)}"><div class="cmp-n">${esc(p.name)}${tag}</div>${price}<div class="cmp-sum">${esc(p.summary)}</div><div class="cmp-act">${act}</div>${note ? `<div class="cmp-note">${note}</div>` : ""}</th>`;
     })
     .join("");
-  const more = p.features.length - PITCH_SHOWN;
-  const fold = more > 0 ? `<details class="pmore pfold"><summary>${more} more</summary></details>` : "";
-  return `<div class="plan${cur ? " cur" : pick ? " pick" : ""}"><h3>${esc(p.name)}</h3><p class="price">${esc(priceText(p, v.country ?? null))}</p><p class="sum">${esc(p.summary)}</p><ul>${features}</ul>${fold}<div class="act">${act}</div></div>`;
+  const cell = (p: Plan, inner: string) => `<td${acts.find((x) => x.p === p)?.cur ? ' class="cur"' : ""}>${inner}</td>`;
+  const limits = LIMIT_ROWS.map(([what, of]) => `<tr><th scope="row">${esc(what)}</th>${PLANS.map((p) => cell(p, esc(of(p)))).join("")}</tr>`).join("");
+  const features = featureRows()
+    .map((text) => {
+      const cells = PLANS.map((p) => {
+        const got = includes(p, text);
+        return cell(p, !got ? '<span class="nope" role="img" aria-label="Not included"></span>' : got.available ? '<span class="yes" role="img" aria-label="Included"></span>' : '<span class="soon">Coming next</span>');
+      });
+      // a line that says "(coming next)" itself: the cell says it, the row names the feature
+      return `<tr><th scope="row">${esc(text.replace(/\s*\(coming next\)\s*$/i, ""))}</th>${cells.join("")}</tr>`;
+    })
+    .join("");
+  const groups = (label: string) => `<tr class="cmp-g"><th scope="rowgroup" colspan="${PLANS.length + 1}">${esc(label)}</th></tr>`;
+  return `<div class="cmpwrap"><table class="cmp"><colgroup><col class="k">${PLANS.map(() => "<col>").join("")}</colgroup><thead><tr><th scope="col" aria-label="Plan"></th>${head}</tr></thead><tbody>${groups("Limits")}${limits}${groups("What you get")}${features}</tbody></table></div>`;
+}
+
+/** The plan's state in a few words, for its tile: no subscription, a trial and its end, a renewal, an end. */
+function planState(v: BillingView, plan: Plan): string {
+  const b = v.billing;
+  if (v.access.source === "open") return "Everything, on this server";
+  if (lifetime(v.access)) return "For life, from AppSumo";
+  if (v.access.source === "comp") return "Set up by GenClass";
+  if (plan.id === "free" || !b.subscription_id) return plan.id === "free" ? "No subscription" : "Set up by GenClass";
+  if (b.subscription_status === "past_due" || b.subscription_status === "unpaid") return "Payment due: see Manage billing";
+  if (b.cancel_at_period_end) return `Ends ${day(b.current_period_end)}`;
+  if (b.subscription_status === "trialing") return `Free trial until ${day(b.current_period_end)}`;
+  return `Renews ${day(b.current_period_end)}`;
+}
+
+/** A used-against-limit bar; an empty track with no limit. */
+function bar(used: number, limit: number | null, what: string): string {
+  if (limit === null || limit <= 0) return '<span class="ut-track" aria-hidden="true"></span>';
+  return `<progress class="ut-bar" max="${limit}" value="${Math.min(used, limit)}" aria-label="${esc(what)}: ${count(used)} of ${count(limit)}"></progress>`;
+}
+
+/** One tile: a label (and a link), the number against its limit, the bar, a line under it. */
+function tile(label: string, value: string, b: string, sub: string, link = ""): string {
+  return `<div class="ut"><p class="ut-h"><span>${esc(label)}</span>${link}</p>${value}${b}<p class="ut-s">${sub}</p></div>`;
+}
+const numberOf = (used: number, limit: number | null): string => `<p class="ut-v">${count(used)}${limit === null ? "" : `<span class="of"> / ${count(limit)}</span>`}</p>`;
+
+/**
+ * What the account has used of its plan, at the top of the page: the plan, its apps, the busiest app's live fixes this
+ * month and today's suggestions, each against its limit. Nothing here is a new number: the apps are the account's,
+ * the fixes the dashboard's own counters (src/usage.ts), the suggestions the model's daily count (src/suggest.ts).
+ */
+function usageStrip(v: BillingView, plan: Plan): string {
+  const u = v.usage;
+  if (!u) return "";
+  const has = v.access.plan;
+  // the next plan that would lift a limit the account has reached, named in that tile's line
+  const after = (ok: (p: Plan) => boolean): Plan | undefined => PAID_PLANS.slice(PAID_PLANS.indexOf(has) + 1).find(ok) ?? PAID_PLANS.find((p) => p !== has && ok(p));
+  const tiles: string[] = [];
+  tiles.push(tile("Plan", `<p class="ut-v name">${esc(has.name)}</p>`, "", `${planState(v, plan)}<br>${historyWords(has.limits.history_days)} of history`));
+  const life = lifetime(v.access);
+  const moreApps = !life && u.apps.limit !== null && u.apps.used >= u.apps.limit ? after((p) => p.limits.apps === null || p.limits.apps > u.apps.limit!) : undefined;
+  tiles.push(
+    tile(
+      "Apps",
+      numberOf(u.apps.used, u.apps.limit),
+      bar(u.apps.used, u.apps.limit, "Apps"),
+      u.apps.limit === null ? "No limit" : life && u.apps.used >= u.apps.limit ? `For more, write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : moreApps ? `${esc(moreApps.name)}: ${moreApps.limits.apps === null ? "any number" : `up to ${count(moreApps.limits.apps)}`}` : `${count(Math.max(0, u.apps.limit - u.apps.used))} more on ${esc(has.name)}`,
+      v.projects?.length ? '<a href="#projects">Manage</a>' : "",
+    ),
+  );
+  if (u.liveFixes) {
+    const f = u.liveFixes;
+    const full = f.limit !== null && f.used >= f.limit;
+    tiles.push(
+      tile(
+        "Live fixes this month",
+        numberOf(f.used, f.limit),
+        bar(f.used, f.limit, "Live fixes this month"),
+        f.limit === null ? `No limit on ${esc(has.name)}` : full ? `Observe only until ${utcDay(f.resets)}: problems are still reported` : `${u.apps.used > 1 ? `${esc(f.app)}, ` : ""}Resets ${utcDay(f.resets)}`,
+      ),
+    );
+  }
+  if (u.suggestions) {
+    const s = u.suggestions;
+    tiles.push(tile("Suggestions today", numberOf(s.used, s.perDay), bar(s.used, s.perDay, "Suggestions today"), s.used >= s.perDay ? "Used up: more tomorrow" : "Resets at midnight UTC"));
+  }
+  return `<section class="usage" id="usage" aria-label="What you have used">${tiles.join("")}</section>`;
 }
 
 /** The account's projects, each with its plan and the way to change it (its own page). */
 function projectsSection(v: BillingView): string {
   if (!v.projects?.length) return "";
+  // the same words as the plans table: the days free the first paid plan starts with, while the account has them
+  const trial = PAID_PLANS[0] ? (v.trialDays?.[PAID_PLANS[0].id] ?? 0) : 0;
   const rows = v.projects
     .map((p) => {
       const a = p.access;
+      const life = a.lifetime === true;
       const what = a.locked
-        ? `<span class="tag" style="color:var(--warn);border-color:var(--warn)">Needs a plan</span>`
+        ? `<span class="tag" style="color:var(--warn);border-color:var(--warn)">${life ? "Not covered" : "Needs a plan"}</span>`
         : a.plan.id === "free"
           ? "Free"
-          : `<b>${esc(a.plan.name)}</b>${a.source === "comp" ? " (set up by GenClass)" : ""}`;
-      const act = a.source === "paid" ? `<a href="/account/billing?project=${encodeURIComponent(p.id)}">See plan</a>` : `<a class="btn${a.locked ? "" : " ghost"}" href="/account/billing?project=${encodeURIComponent(p.id)}"><span>${a.locked ? "Choose a plan" : "Upgrade"}</span></a>`;
+          : `<b>${esc(a.plan.name)}</b>${a.source === "comp" ? (life ? " (for life, from AppSumo)" : " (set up by GenClass)") : ""}`;
+      const act = a.source === "paid" || life ? `<a href="/account/billing?project=${encodeURIComponent(p.id)}">See plan</a>` : `<a class="btn${a.locked ? "" : " ghost"}" href="/account/billing?project=${encodeURIComponent(p.id)}"><span>${a.locked ? "Choose a plan" : trial ? `Start ${trial} days free` : "Upgrade"}</span></a>`;
       return `<tr><td>${esc(p.name)}</td><td>${what}</td><td class="act">${act}</td></tr>`;
     })
     .join("");
   return `<section class="blk team" id="projects">
   <div class="blk-h"><h2>Apps</h2><span class="aside">What your plan covers</span></div>
-  <p class="intro">Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}${PAID_PLANS[0] ? `; ${esc(PAID_PLANS[0].name)} covers ${PAID_PLANS[0].limits.apps ? `up to ${PAID_PLANS[0].limits.apps} apps` : "every app"}, ${esc(priceText(PAID_PLANS[0], v.country ?? null))}` : ""}. More apps come with Enterprise.</p>
+  <p class="intro">${
+    lifetime(v.access)
+      ? `Your ${esc(v.access.plan.name)} for life covers ${lifetimeLimits(v.access.plan)}, your oldest apps first. For more, write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.`
+      : `Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}${PAID_PLANS.map((p) => `; ${esc(p.name)} ${p.limits.apps ? `up to ${p.limits.apps} apps` : "every app"}, ${esc(priceText(p, v.country ?? null))}`).join("")}.${PAID_PLANS.every((p) => p.limits.apps !== null) ? " More apps come with Enterprise." : ""}`
+  }</p>
   <div class="tablewrap"><table><thead><tr><th>Project</th><th>Plan</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
 </section>`;
 }
@@ -397,11 +691,20 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
   // paying account included (Continue with Pro), and an app past what the plan covers waits here: more apps are
   // Enterprise's, by email
   const proFull = a.locked === "pro_apps";
-  const covered = !a.locked && a.source !== null;
+  // an AppSumo lifetime grant: no plan on sale is offered to it, and no price is shown (src/plans.ts isLifetime)
+  const life = a.lifetime === true;
+  // the account's plan by the apps it covers (a locked app's access carries Free's), and the next plan with more
+  const mine = proFull ? (PAID_PLANS.find((p) => p.limits.apps === a.apps) ?? offer) : offer;
+  const bigger = proFull && !life ? (PAID_PLANS.find((p) => p !== mine && (p.limits.apps ?? Infinity) > (a.apps ?? 0)) ?? null) : null;
+  // covered: a paid plan or grant, or Free when its file gives what Pro gave (entitlement `cli`, plans.json version 10)
+  const freeCovers = !a.locked && a.source === null && hasCli(a);
+  const covered = !a.locked && (a.source !== null || freeCovers);
   const status = a.source === "open"
     ? `This server gives every app everything in <b>${esc(a.plan.name)}</b>.`
     : proFull
-      ? `Your <b>${esc(offer?.name ?? "paid")}</b> plan covers up to ${a.apps ?? 0} apps, and <b>${name}</b> is one more. More apps come with <b>Enterprise</b>, agreed by email.`
+      ? `Your <b>${esc(mine?.name ?? "paid")}</b> plan${life ? ", for life from AppSumo," : ""} covers up to ${a.apps ?? 0} apps, and <b>${name}</b> is one more. ${
+          bigger ? `<b>${esc(bigger.name)}</b> covers ${bigger.limits.apps ? `up to ${bigger.limits.apps} apps` : "every app"}.` : "More apps come with <b>Enterprise</b>, agreed by email."
+        }`
       : paid
         ? v.sub.cancels
           ? `<b>${name}</b> is on <b>${esc(a.plan.name)}</b> until ${day(v.sub.periodEnd)}. It is cancelled and will not renew${ownSub ? "; you can resume it below" : ""}.`
@@ -409,9 +712,9 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
             ? `<b>${name}</b> is on <b>${esc(a.plan.name)}</b>. The last payment did not go through: update your card in Manage billing.`
             : `Your <b>${esc(a.plan.name)}</b> plan covers <b>${name}</b>${a.apps ? ` (up to ${a.apps} apps on your account)` : ""}.`
         : a.source === "comp"
-          ? `Your <b>${esc(a.plan.name)}</b> plan, set up by GenClass, covers <b>${name}</b>.`
+          ? `Your <b>${esc(a.plan.name)}</b> plan, ${life ? "for life from AppSumo" : "set up by GenClass"}, covers <b>${name}</b>.`
           : a.locked
-            ? `Since 13 November 2026 Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}, your oldest, and <b>${name}</b> is past it: it needs ${esc(offer?.name ?? "a paid plan")}.`
+            ? `Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}, your oldest, and <b>${name}</b> is past it: it needs ${esc(offer?.name ?? "a paid plan")}.`
             : (v.fromCli || v.isNew) && !v.chosen
               ? `<b>${name}</b> is in your account.`
               : `<b>${name}</b> is on <b>Free</b>.`;
@@ -426,18 +729,27 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
       : "";
   const test = v.testMode && v.live ? '<p class="notice" role="note"><b>Stripe test mode.</b> No real money moves. Pay with card 4242 4242 4242 4242, any future date and any CVC.</p>' : "";
   // the card's lines: the first few, the rest folded (the owner, 2026-11-13: "too much written in the plan details")
-  const features = offer ? pitchList(pitchLines(offer)) : "";
+  // the card is the app's own plan when it covers the app (Free since version 10), else the plan on offer
+  const shown = freeCovers ? a.plan : offer;
+  const features = shown ? pitchList(pitchLines(shown)) : "";
   const action = covered
     ? `<button class="btn" type="button" data-continue><span>Continue with ${esc(a.plan.name)}</span></button><p class="trialnote">Your current plan.${paid ? ` <a href="#" id="portal">Manage billing</a>` : ""}${ownSub ? (v.sub.cancels ? ` <a href="#" id="resumeplan">Resume plan</a>` : ` <a href="#" id="cancelplan">Cancel plan</a>`) : paid ? ` <a href="/account/billing#manage">Cancel plan</a>` : ""}</p>`
     : proFull
-        ? `<a class="btn" href="mailto:${esc(CONTACT)}?subject=${encodeURIComponent(`GenClass Enterprise: more than ${a.apps ?? 3} apps`)}"><span>Email us about Enterprise</span></a><p class="trialnote">Or remove an app you no longer use, and this one takes its place.</p>`
+        ? bigger && v.live
+          ? `<button class="btn" type="button" data-plan="${esc(bigger.id)}" data-pick><span>Switch to ${esc(bigger.name)}</span></button><p class="trialnote">${esc(priceText(bigger, v.country ?? null))}. Or remove an app you no longer use, and this one takes its place.</p>`
+          : `<a class="btn" href="mailto:${esc(CONTACT)}?subject=${encodeURIComponent(`GenClass Enterprise: more than ${a.apps ?? 3} apps`)}"><span>Email us about Enterprise</span></a><p class="trialnote">Or remove an app you no longer use, and this one takes its place.</p>`
       : v.live
         ? `<button class="btn" type="button" data-plan="${esc(offer!.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer!.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${esc(priceText(offer!, v.country ?? null))}. Cancel before the trial ends and you pay nothing.</p>` : ""}`
         : '<span class="muted">Paid plans are not on sale yet.</span>';
-  const card = offer && a.source !== "open"
-    ? `<div class="plan pick big"><h3>${esc(offer.name)}${covered ? ' <span class="tag">Your plan</span>' : ""}</h3><p class="price">${esc(priceText(offer, v.country ?? null))}</p>${features}
-  <div class="act">${action}</div></div>
-  ${a.locked || a.source !== null ? "" : `<p class="free"><a href="#why" class="linkish" id="free">Skip</a></p>
+  // on Free (covered), the plan with more apps and history under it, with its trial: upgrading stays one click
+  const more = freeCovers && v.live && offer
+    ? `<div class="plan pick"><h3>${esc(offer.name)}</h3><p class="price">${esc(priceText(offer, v.country ?? null))}</p>${pitchList(pitchLines(offer))}
+  <div class="act"><button class="btn ghost" type="button" data-plan="${esc(offer.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${esc(priceText(offer, v.country ?? null))}. Cancel before the trial ends and you pay nothing.</p>` : ""}</div></div>`
+    : "";
+  const card = shown && a.source !== "open"
+    ? `<div class="plan pick big"><h3>${esc(shown.name)}${covered ? ' <span class="tag">Your plan</span>' : ""}</h3><p class="price">${life ? "Lifetime, from AppSumo" : freeCovers ? "US$0, no card" : esc(priceText(shown, v.country ?? null))}</p>${features}
+  <div class="act">${action}</div></div>${more}
+  ${a.locked || covered ? "" : `<p class="free"><a href="#why" class="linkish" id="free">Skip</a></p>
   <dialog id="why" class="why" aria-labelledby="whyh">
     <form id="whyform">
       <h2 id="whyh">What's stopping you from paying?</h2>
@@ -451,6 +763,20 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
     : a.source === "open"
       ? `<div class="act"><button class="btn" type="button" data-continue><span>Continue</span></button></div>`
       : "";
+  // a locked app's dashboard is this page, so what its Project Settings would offer is here too: move it to an account
+  // with room for it (src/move.ts), or delete it to make room (the owner, 2026-11-30: stuck on a paywalled app)
+  const elsewhere = a.locked
+    ? `<section class="blk lk-else" id="else">
+  <div class="blk-h"><h2>Or move it, or delete it</h2></div>
+  <p class="intro">Give ${name} to another GenClass account with room for it: its key, data and settings go with it, so nothing changes on your site. Ask for their account ID (on their Account settings); they get an email and accept.</p>
+  <form class="acct-form mv-form" id="mvform" novalidate><input type="text" name="to" id="mvto" placeholder="Their account ID" autocomplete="off" spellcheck="false" maxlength="40" aria-label="The other account's ID"><button class="btn ghost" type="submit" id="mvsend"><span>Send request</span></button></form>
+  <p class="intro hidden" id="mvwait" role="status">Waiting for <b id="mvwho"></b> to accept, until <span id="mvuntil"></span>. <a href="#" id="mvcancel">Cancel request</a></p>
+  <p class="err" id="mverr" role="alert"></p>
+  <p class="intro">Or delete ${name} and all its data.</p>
+  <div class="acct-form"><button class="btn danger" type="button" id="delproj"><span>Delete ${name}</span></button></div>
+  <p class="err" id="delerr" role="alert"></p>
+</section>`
+    : "";
   const body = `
 <div class="sb-page planpage" id="mc" tabindex="-1">
 <header class="sb-ph" id="top"><div>
@@ -465,12 +791,52 @@ ${notice}${test}
   <p class="intro"><a href="/account/billing#projects">All your projects and their plans</a></p>
   ${ownSub && !v.sub.cancels ? cancelDialogs() : ""}
 </section>
+${elsewhere}
 </div>
 <script type="application/json" id="cfg">${embed({ project: v.project.id, go: v.go && !covered && !proFull && v.live, wait: v.done && !paid, cli: v.fromCli, isNew: !!v.isNew })}</script>`;
   const script = `
 (function(){
   gcDropQuery(["project"]);
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  // a locked app: move it to another account (src/move.ts), or delete it
+  (function(){
+    var f = document.getElementById("mvform"); if (!f) return;
+    var wait = document.getElementById("mvwait"), err = document.getElementById("mverr"), send = document.getElementById("mvsend");
+    var url = "/api/account/projects/" + encodeURIComponent(cfg.project) + "/move";
+    function call(m, body){
+      return fetch(url, { method: m, credentials: "same-origin", headers: { accept: "application/json", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
+        .then(function(r){ if (r.status === 204) return {}; return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) throw new Error((j && j.error) || "HTTP " + r.status); return j; }); });
+    }
+    function show(p){
+      f.classList.toggle("hidden", !!p); wait.classList.toggle("hidden", !p);
+      if (p) { document.getElementById("mvwho").textContent = p.to; document.getElementById("mvuntil").textContent = new Date(p.expires).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
+    }
+    call("GET").then(function(j){ show(j.pending); }, function(){});
+    f.addEventListener("submit", function(e){
+      e.preventDefault(); err.textContent = "";
+      var to = (f.elements.to.value || "").trim(); if (!to) { err.textContent = "Enter the other account's ID."; f.elements.to.focus(); return; }
+      gcBusy(send, true, "Sending...");
+      call("POST", { to: to }).then(function(j){ f.elements.to.value = ""; show(j.pending); }, function(x){ err.textContent = x.message.charAt(0).toUpperCase() + x.message.slice(1) + "."; }).then(function(){ gcBusy(send, false); });
+    });
+    document.getElementById("mvcancel").addEventListener("click", function(e){
+      e.preventDefault(); err.textContent = "";
+      call("DELETE").then(function(){ show(null); }, function(x){ err.textContent = x.message + "."; });
+    });
+    var d = document.getElementById("delproj"), derr = document.getElementById("delerr"), label = d.textContent;
+    d.addEventListener("click", function(){
+      derr.textContent = "";
+      // the first click asks, the second (within 6 s) deletes the project and its data
+      if (d.getAttribute("data-armed") !== "1") {
+        d.setAttribute("data-armed", "1"); d.querySelector("span").textContent = "Confirm: delete it and its data";
+        setTimeout(function(){ if (d.getAttribute("data-armed") === "1" && !d.disabled) { d.removeAttribute("data-armed"); d.querySelector("span").textContent = label; } }, 6000);
+        return;
+      }
+      gcBusy(d, true, "Deleting...");
+      fetch("/api/account/projects/" + encodeURIComponent(cfg.project), { method: "DELETE", credentials: "same-origin", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify({ confirm: "delete" }) })
+        .then(function(r){ if (r.ok) { location.href = "/account?deleted=project"; return; } return r.json().catch(function(){ return {}; }).then(function(j){ throw new Error((j && j.error) || "HTTP " + r.status); }); })
+        .catch(function(x){ derr.textContent = "Not deleted: " + x.message + "."; gcBusy(d, false); d.removeAttribute("data-armed"); d.querySelector("span").textContent = label; });
+    });
+  })();
   var b = document.querySelector("[data-plan]");
   if (b) b.addEventListener("click", function(){
     var err = document.getElementById("planerr"); err.textContent = "";
@@ -539,7 +905,7 @@ ${notice}${test}
     user: { label, sub: orgName(label) },
     ...orgRail("billing"),
     railLabel: "Organization",
-    css: DASH_CSS + ORG_CSS + BILLING_CSS + ".planpage .sb-ph{text-align:center}.planpage .sb-ph>div{margin:0 auto}.planpage #plan{background:none;border:0;box-shadow:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:0}.planpage #plan .intro{margin:20px auto 0;text-align:center}.planpage #plan .err:empty{display:none}.planpage .notice{max-width:440px;margin-left:auto;margin-right:auto}.planpage .acct-form{justify-content:center}.plan.big{width:100%;max-width:440px;padding:24px 24px 22px;gap:8px}.plan.big h3{font-size:24px;letter-spacing:-.01em}.plan.big .price{font-size:15px;font-weight:600;margin-top:2px}.plan.big ul{margin-top:6px;gap:6px}.plan.big li{font-size:13.5px}.plan.big .pmore{font-size:12.5px}.plan.big .pmore ul{margin-top:6px}.plan.big .act{padding-top:12px}.plan.big .act .btn{width:100%;justify-content:center;padding:11px 16px;font-size:14.5px}.free{margin-top:12px;font-size:11px;width:100%;max-width:440px;text-align:center}.linkish{background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--ink3);text-decoration:underline;cursor:pointer}.linkish:disabled{opacity:.6;cursor:default}.planpage .linkish{display:inline-block;padding:6px 12px;margin:-6px -12px}.trialnote{margin:10px 0 0;font-size:13px;color:var(--ink3);text-align:center;width:100%}dialog.why{margin:auto;max-height:calc(100vh - 32px);overflow:auto;max-width:460px;width:calc(100% - 32px);border:1px solid var(--rule);border-radius:14px;background:var(--paper);color:var(--ink);padding:24px 24px 20px}dialog.why::backdrop{background:rgba(0,0,0,.62)}dialog.why h2{font-size:21px;margin:0 0 4px}dialog.why fieldset{border:0;padding:0;margin:14px 0 6px}dialog.why label{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px;cursor:pointer}dialog.why textarea{margin-top:6px}.why-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.planpage #plan .cx .err:empty{display:none}" + CANCEL_CSS,
+    css: DASH_CSS + ORG_CSS + BILLING_CSS + ".planpage .sb-ph{text-align:center}.planpage .sb-ph>div{margin:0 auto}.planpage #plan{background:none;border:0;box-shadow:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:0}.planpage #plan .intro{margin:20px auto 0;text-align:center}.planpage #plan .err:empty{display:none}.planpage .notice{max-width:440px;margin-left:auto;margin-right:auto}.planpage .acct-form{justify-content:center}.plan.big{width:100%;max-width:440px;padding:24px 24px 22px;gap:8px}.plan.big h3{font-size:24px;letter-spacing:-.01em}.plan.big .price{font-size:15px;font-weight:600;margin-top:2px}.plan.big ul{margin-top:6px;gap:6px}.plan.big li{font-size:13.5px}.plan.big .pmore{font-size:12.5px}.plan.big .pmore ul{margin-top:6px}.plan.big .act{padding-top:12px}.plan.big .act .btn{width:100%;justify-content:center;padding:11px 16px;font-size:14.5px}.free{margin-top:12px;font-size:11px;width:100%;max-width:440px;text-align:center}.linkish{background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--ink3);text-decoration:underline;cursor:pointer}.linkish:disabled{opacity:.6;cursor:default}.planpage .linkish{display:inline-block;padding:6px 12px;margin:-6px -12px}.trialnote{margin:10px 0 0;font-size:13px;color:var(--ink3);text-align:center;width:100%}dialog.why{margin:auto;max-height:calc(100vh - 32px);overflow:auto;max-width:460px;width:calc(100% - 32px);border:1px solid var(--rule);border-radius:14px;background:var(--paper);color:var(--ink);padding:24px 24px 20px}dialog.why::backdrop{background:rgba(0,0,0,.62)}dialog.why h2{font-size:21px;margin:0 0 4px}dialog.why fieldset{border:0;padding:0;margin:14px 0 6px}dialog.why label{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px;cursor:pointer}dialog.why textarea{margin-top:6px}.why-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.planpage #plan .cx .err:empty{display:none}.planpage .lk-else{max-width:520px;margin:32px auto 0}.planpage .lk-else .acct-form{justify-content:flex-start}.planpage .lk-else .mv-form input{flex:1 1 200px;max-width:300px;font-family:var(--mono)}.planpage .lk-else .err:empty{display:none}" + CANCEL_CSS,
     body,
     script: CLIENT_JS + CANCEL_JS + script,
   });
@@ -559,14 +925,14 @@ function teamSection(v: BillingView): string {
   const t = v.team;
   if (!t) return "";
   const holds = t.seats === null || t.seats > 1;
-  const sold = PAID_PLANS.filter((p) => p.per_seat === true).map((p) => p.name);
+  const sold = PAID_PLANS.filter((p) => p.per_seat === true || p.limits.seats === null || (p.limits.seats ?? 1) > 1).map((p) => p.name);
   const aside = t.seats === null ? `${t.used} ${t.used === 1 ? "person" : "people"}` : `${t.used} of ${t.seats} seat${t.seats === 1 ? "" : "s"} used`;
   let own: string;
   if (!holds) {
     own = `<p class="intro">${
       t.access.plan.per_seat === true
         ? "Your plan has one seat, yours. Add seats in Manage billing to invite your team."
-        : `The ${esc(t.access.plan.name)} plan is for one person.${sold.length ? ` Members come with ${esc(sold.join(" and "))}: one seat each, and they open the dashboards of your apps with their own sign-in.` : ""}`
+        : `The ${esc(t.access.plan.name)} plan is for one person.${sold.length ? ` Your team comes with ${esc(sold.join(" and "))}: members open the dashboards of your apps with their own sign-in.` : ""}`
     }</p>`;
   } else {
     const over = t.members.some((m) => !m.active);
@@ -606,6 +972,13 @@ function teamSection(v: BillingView): string {
 </section>`;
 }
 
+/** "Pro and Business start with 7 days free. ": the plans this account can still try, when they all start with the same days. */
+function trialAside(v: BillingView): string {
+  const t = PAID_PLANS.filter((p) => (v.trialDays?.[p.id] ?? 0) > 0);
+  const days = new Set(t.map((p) => v.trialDays![p.id]));
+  return t.length && days.size === 1 ? `${esc(t.map((p) => p.name).join(" and "))} ${t.length > 1 ? "start" : "starts"} with ${[...days][0]} days free. ` : "";
+}
+
 export function billingPage(nonce: string, v: BillingView): string {
   const plan = planById(v.billing.plan);
   const want = awaited(v, plan);
@@ -639,12 +1012,27 @@ export function billingPage(nonce: string, v: BillingView): string {
     : "";
   const custom =
     PAID_PLANS.includes(plan) && entitled(plan, "custom_model") && !!v.billing.subscription_id
-      ? `<p class="status">A person from GenClass emails ${a.email ? esc(a.email) : "you"} within 1 business day of your purchase to start training your classifier. You can also write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>`
+      ? `<p class="status">A person from GenClass emails ${a.email ? esc(a.email) : "you"} within 1 business day of your purchase to start training your custom model. You can also write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>`
       : "";
   const test =
     v.testMode && v.live
       ? '<p class="notice" role="note"><b>Stripe test mode.</b> Only accounts listed in STRIPE_TEST_ACCOUNTS can buy, and no real money moves. Pay with card 4242 4242 4242 4242, any future date and any CVC.</p>'
       : "";
+  // an AppSumo lifetime grant sees its own plan, for life, and no plan on sale (no prices, no trial)
+  const life = lifetime(v.access);
+  const plansBlock = life
+    ? `<section class="blk" id="plans">
+  <div class="blk-h"><h2>Your plan</h2></div>
+  ${lifetimeCard(v)}
+  <p class="intro">Need more apps or a team? Write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>
+</section>`
+    : `<section class="blk" id="plans">
+  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly${PAID_PLANS.some(hasYearly) ? ` (${PAID_PLANS.filter(hasYearly).map((p) => esc(p.name)).join(" and ")} also yearly)` : ""}</span>` : ""}</div>
+  ${plansTable(v, plan)}
+  <p class="err" id="planerr" role="alert"></p>
+  ${switchNote}${managed}
+  <p class="intro">${esc(PLANS_FILE.footer).replace(esc(CONTACT), `<a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>`).replace("Contact sales", '<a href="https://genclass.dev/enterprise#contact">Contact sales</a>')}</p>
+</section>`;
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 <header class="sb-ph" id="top"><div>
@@ -653,13 +1041,8 @@ export function billingPage(nonce: string, v: BillingView): string {
   ${custom}
 </div></header>
 ${notice}${test}
-<section class="blk" id="plans">
-  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? '<span class="aside">US dollars, billed monthly</span>' : ""}</div>
-  <div class="plans">${PLANS.map((p) => planColumn(v, p, plan)).join("")}</div>
-  <p class="err" id="planerr" role="alert"></p>
-  ${switchNote}${managed}
-  <p class="intro">${esc(PLANS_FILE.footer).replace(esc(CONTACT), `<a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>`)}</p>
-</section>
+${usageStrip(v, plan)}
+${plansBlock}
 ${
   manage
     ? `<section class="blk" id="manage">
@@ -674,24 +1057,49 @@ ${
 ${projectsSection(v)}
 ${teamSection(v)}
 </div>
-<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}) })}</script>`;
+<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}), ...(v.offer && v.picked ? { offer: v.offer, offerPlan: v.picked } : {}) })}</script>`;
 
   const script = `
 (function(){
-  gcDropQuery([]);
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  // an offer link keeps its plan and code in the address, so a reload still shows the offer's days
+  gcDropQuery(cfg.offer ? ["plan", "offer"] : []);
   document.querySelectorAll("[data-plan]").forEach(function(b){
     b.addEventListener("click", function(){
       var err = document.getElementById("planerr"); err.textContent = "";
       var body = { plan: b.getAttribute("data-plan") }, seats = document.querySelector('[data-seats="' + body.plan + '"]');
       if (cfg.next) body.next = cfg.next;
+      if (cfg.offer && cfg.offerPlan === body.plan) body.offer = cfg.offer;
       if (seats) {
-        var n = Number(seats.value);
-        if (!(n >= 1 && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from 1 to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
+        var n = Number(seats.value), min = Number(seats.getAttribute("data-min")) || 1;
+        if (!(n >= min && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from " + min + " to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
         body.seats = n;
       }
+      var interval = document.querySelector('[data-interval="' + body.plan + '"]');
+      if (interval && interval.getAttribute("data-value") === "yearly") body.interval = "yearly";
       gcBusy(b, true, "Opening Stripe...");
       gcPost("/api/billing/checkout", body).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    });
+  });
+  // a plan sold per seat: Monthly or Yearly, the - and + buttons, and the total for the seats, kept in step
+  document.querySelectorAll("[data-seatbox]").forEach(function(box){
+    var input = box.querySelector("input"), out = box.querySelector(".seattotal"), seg = box.querySelector(".seg");
+    var min = Number(input.getAttribute("data-min")) || 1, max = Number(input.getAttribute("max")) || ${MAX_SEATS};
+    var m = Number(box.getAttribute("data-m")), y = Number(box.getAttribute("data-y"));
+    function money(c){ return "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 }); }
+    function seatsNow(){ return Math.min(max, Math.max(min, Math.round(Number(input.value)) || min)); }
+    function show(){ var n = seatsNow(), yr = seg && seg.getAttribute("data-value") === "yearly"; out.textContent = yr ? money(y * n) + " a year" : money(m * n) + " a month"; }
+    box.querySelectorAll("[data-step]").forEach(function(b){
+      b.addEventListener("click", function(){ input.value = String(Math.min(max, Math.max(min, seatsNow() + Number(b.getAttribute("data-step"))))); show(); });
+    });
+    input.addEventListener("input", show);
+    input.addEventListener("change", function(){ input.value = String(seatsNow()); show(); });
+    if (seg) seg.querySelectorAll("[data-set]").forEach(function(b){
+      b.addEventListener("click", function(){
+        seg.setAttribute("data-value", b.getAttribute("data-set"));
+        seg.querySelectorAll("[data-set]").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); });
+        show();
+      });
     });
   });
   // the team: an invite link is shown once; removing, revoking and leaving take two clicks (gcArm)
@@ -917,7 +1325,7 @@ ${rows}
   <pre class="code">${esc(curl)}</pre>
   ${keys}
   <form class="xf" id="keyf" novalidate><div class="f"><label for="keylabel">New export key</label><input id="keylabel" type="text" maxlength="60" autocomplete="off" placeholder="Name, e.g. warehouse sync"></div><button class="btn ghost" type="submit"><span>Create export key</span></button></form>
-  <p class="err" id="keyerr" role="alert"></p><p class="ok" id="keyok" role="status"></p>
+  <p class="err" id="keyerr" role="alert"></p><p class="ok" id="keyok" role="status" data-genclass-block></p>
   </details>`;
   }
 

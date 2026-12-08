@@ -18,13 +18,21 @@ import { fetchApp, signInIsOld } from "./api.mjs";
 import { planName, readState } from "./state.mjs";
 import { ago, bad, clean, header, hint, linkLine, note, proBox, PROMPT, typed, visible, warn, width, wrap } from "./tui.mjs";
 
-/** The views a Free app does not have (the server sends their data to Pro only), and what the Pro box says about each. */
+/**
+ * The views an app's plan may leave out (the server sends their data only to a plan that has them; every plan has
+ * them since plans.json version 10, so only an app past its plan's apps can be without them), and what the box says
+ * about each, with the plan the server names.
+ */
 const PRO_VIEWS = {
-  problems: "Every problem, the pages it happens on and what GenClass did come with Pro.",
-  events: "The latest events, one per line, come with Pro.",
-  report: "The period as Markdown comes with Pro.",
-  fix: "Handing problems to your coding agent, with a fix prompt for each, comes with Pro.",
+  problems: (plan) => `Every problem, the pages it happens on and what GenClass did come with ${plan}.`,
+  events: (plan) => `The latest events, one per line, come with ${plan}.`,
+  report: (plan) => `The period as Markdown comes with ${plan}.`,
+  fix: (plan) => `Handing problems to your coding agent, with a fix prompt for each, comes with ${plan}.`,
 };
+/** The plan a lock names, as the boxes say it (the server's name, or "a bigger plan" when it named none). */
+const lockPlan = (lock) => clean(lock?.plan ?? "a bigger plan", 20);
+/** The views that are the fix prompts themselves: a plan without them (entitlement prompts) gets the box. */
+const PROMPT_VIEWS = new Set(["fix"]);
 
 /** "Dec 1" for an ISO time (UTC). */
 const monthDay = (iso) => {
@@ -132,9 +140,15 @@ export function render(app, state, o = {}) {
     out();
     out(`  ${c.green(sym.ok)} No problems found in this period.`);
   }
-  // Free: the totals above, and the way to the rest
-  if (app.problemsPlan) proBox("The problems, the pages they happen on and a fix prompt for each come with Pro. Free shows the totals.", app.problemsPlan);
+  // a plan without the problem lists: the totals above, and the way to the rest
+  if (app.problemsPlan) proBox(`The problems, the pages they happen on and a fix prompt for each come with ${lockPlan(app.problemsPlan)}. This app's plan shows the totals.`, app.problemsPlan);
   else table("Problems", rows(app.problems), all ? 200 : 5, KINDS, all);
+  // a plan past its problems a month: the lists stop at the day that took it past, the totals above do not
+  if (app.problemsLimit?.held) {
+    const L = app.problemsLimit;
+    const since = new Date(`${L.from}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    proBox(`This app's plan lists up to ${n(L.limit)} problems a month. The ${n(L.held)} found since ${since} are in the totals above, not the lists: their pages and fix prompts come with ${lockPlan(L)}.`, L);
+  }
   if (all) table("Possible problems (lower confidence)", rows(app.possible), 200, KINDS, all);
   table("Visual checks", rows(app.checks), all ? 200 : 3, null, all);
   if (all && app.recent.length) {
@@ -153,9 +167,9 @@ export function render(app, state, o = {}) {
   if (app.visitors) {
     const v = app.visitors;
     const bounce = v.visits ? ` · ${Math.round((v.bounces / v.visits) * 100)}% left after one page` : "";
-    part("Visitors", v.visits ? `${plural(v.visits, "visit")} · ${plural(v.pages, "page view")}${bounce}` : c.gray("none counted in this period (analytics is opt-in: genclass.dev/docs)"));
+    part("Visitors", v.visits ? `${plural(v.visits, "visit")} · ${plural(v.pages, "page view")}${bounce}` : c.gray(!state.app ? "none counted in this period" : state.app.analytics ? "none counted in this period (the deployed site only)" : "off in this app: npx genclass analytics on"));
     if (v.visits && v.entry.length) for (const l of wrap(`came in on ${v.entry.slice(0, all ? 10 : 3).map((e) => `${clean(e.key, 30)} (${n(e.count)})`).join(", ")}`, width() - 4 - 15)) out(`  ${" ".repeat(15)}${c.gray(l)}`);
-  } else if (app.visitorsPlan) part("Visitors", c.gray(`visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Pro", 20)} plan${app.visitorsPlan.upgradeUrl ? `: ${app.visitorsPlan.upgradeUrl}` : ""}`));
+  } else if (app.visitorsPlan) part("Visitors", c.gray(`visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Solo Dev", 20)} plan${app.visitorsPlan.upgradeUrl ? `: ${app.visitorsPlan.upgradeUrl}` : ""}`));
   if (u && u.limit !== null) part("Live fixes", u.observeOnly ? c.yellow(`${n(u.used)} of ${n(u.limit)} this month · observing only`) : `${n(u.used)} of ${n(u.limit)} this month`);
   else if (u?.used) part("Live fixes", `${n(u.used)} this month · no limit`);
   const a = app.agent;
@@ -280,9 +294,9 @@ export async function appView(o = {}, deps = {}, view) {
   if ("code" in picked) return picked.code;
   let { state } = picked;
   const { creds, target } = picked;
-  // an app of the account with no plan chosen opens its plan page first, as its page on genclass.dev does. An app
-  // the account's plan covers goes on whether or not Continue was clicked; one past what a paying account's plan
-  // covers has said so (Enterprise, by email), and its numbers are not the plan's
+  // an app past the apps its plan covers opens its plan page first, as its page on genclass.dev does. An app the
+  // account's plan covers (Free's within Free's apps too) goes on; one past what a paying account's plan covers has
+  // said so (a bigger plan), and its numbers are not the plan's
   if (!o.json && interactive()) {
     const p = await planNow({ cwd: o.cwd, yes: o.yes, noBrowser: o.noBrowser }, deps, target.id);
     if (p === "locked") {
@@ -328,18 +342,21 @@ export async function appView(o = {}, deps = {}, view) {
     }
     return 1;
   }
+  // the plan that this view needs: the problem lists' (a plan without them), or the fix prompts' for genclass fix (Free
+  // since 2026-11-30: the problems, never how to fix them)
+  const needs = app.problemsPlan && PRO_VIEWS[view.name] ? app.problemsPlan : app.promptsPlan && PROMPT_VIEWS.has(view.name) ? app.promptsPlan : null;
   if (o.json) {
-    if (app.problemsPlan && PRO_VIEWS[view.name]) {
-      out(JSON.stringify({ ok: false, locked: true, error: `${PRO_VIEWS[view.name]}`, plan: app.problemsPlan.plan, trial_days: app.problemsPlan.trialDays, upgrade_url: app.problemsPlan.upgradeUrl, run: "npx genclass upgrade" }, null, 2));
+    if (needs) {
+      out(JSON.stringify({ ok: false, locked: true, error: PRO_VIEWS[view.name](lockPlan(needs)), plan: needs.plan, trial_days: needs.trialDays, upgrade_url: needs.upgradeUrl, run: "npx genclass upgrade" }, null, 2));
       return 0;
     }
     out(JSON.stringify((view.json ?? ((a, st, t) => ({ ok: true, app: t.name, ...a })))(app, state, target), null, 2));
     return 0;
   }
-  // Free sees the totals only (the server left the rest out): these views are Pro's, and say so with the way to it
-  if (app.problemsPlan && PRO_VIEWS[view.name]) {
+  // a plan without what this view shows (the server left it out): said, with the plan the server names and the way to it
+  if (needs) {
     header({ app: target.name, framework: state.app.token === target.token ? state.app.framework : null, account: state.account?.label, plan: planName(state, target.token), host: state.host });
-    proBox(PRO_VIEWS[view.name], app.problemsPlan);
+    proBox(PRO_VIEWS[view.name](lockPlan(needs)), needs);
     out();
     return 0;
   }

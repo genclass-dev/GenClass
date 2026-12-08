@@ -3,12 +3,14 @@
 import { describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import { ANALYTICS_RUNTIME, analyticsPrompt, CDN_SCRIPT, DASH_CSS, dashboardPage, DEFAULT_CHOICES, esc, installPrompt, KEY_RUNTIME, MCP_PKG, MESH_SCRIPT, notFoundPage, openSourcePage, openSourcePrompt, orgName, RUNTIME_PKG, securityHeaders, SNIPPET_RUNTIME, setupPage, startPage, type DashboardOptions } from "../src/pages.js";
-import { FRAME_SCALE, scaleCss, THEME_HEAD_JS } from "../src/studio.js";
+import { FRAME_SCALE, scaleCss, STUDIO_FONTS, THEME_HEAD_JS } from "../src/studio.js";
+import { markSvg } from "../src/mark.js";
 
 const setupOf = (o: Record<string, unknown> = {}) => setupPage("n", { token: "gc_TestToken0123456789abc", secret: "a".repeat(32), lastEvent: null, ...o });
-import { accountPage, devicePage, forgotPage, lockedLinkPage, loginPage, messagePage, newProjectPage, ORG_CSS, passkeyStepPage, pendingPage, signupPage } from "../src/account-pages.js";
+import { accountPage, devicePage, forgotPage, getStartedPage, lockedLinkPage, loginPage, messagePage, newProjectPage, ORG_CSS, passkeyStepPage, pendingPage, signupPage, SITE_CHECKED_JS } from "../src/account-pages.js";
+import type { Glance } from "../src/auth.js";
 import { sampleStats } from "../src/sample.js";
-import { stripAnalytics, stripProblems, type Stats } from "../src/dashboard.js";
+import { lockPrompts, stripAnalytics, stripProblems, type Stats } from "../src/dashboard.js";
 import { problemsLock } from "../src/plans.js";
 
 const NOW = new Date("2026-10-13T20:00:00Z");
@@ -41,7 +43,7 @@ function page(html: string): { body: string; script: string } {
  * mode, the Connect dialog's project list). `opts` as dashboardPage takes them: with `account` the account-mode page
  * (/account/apps/<id>: the Connect dialog's ways in, the period controls in #period, no #ptok or #snips).
  */
-async function render(stats: Stats, opts: DashboardOptions = {}, o: { url?: string; copied?: string[] } = {}) {
+async function render(stats: Stats, opts: DashboardOptions = {}, o: { url?: string; copied?: string[]; glance?: Glance; sample?: Stats } = {}) {
   const html = dashboardPage("NONCE", { name: stats.name, token: stats.token, created: stats.created, lastEvent: stats.lastEvent }, opts);
   const { body, script } = page(html);
   const win = new Window({ url: o.url ?? (opts.account ? `https://genclass.dev/account/apps/${opts.id}` : "https://genclass.dev/dashboard/sample") });
@@ -53,6 +55,10 @@ async function render(stats: Stats, opts: DashboardOptions = {}, o: { url?: stri
     if (init?.method && init.method !== "GET") writes.push(`${init.method} ${u}`);
     // POST .../link: an agent link (auth.ts makeLink)
     if (u.endsWith("/link")) return { ok: true, status: 201, json: async () => ({ dashboardUrl: `https://genclass.dev/dashboard/${"S".repeat(32)}` }) };
+    // the sidebar's plan card (src/studio.ts, GET /api/account/glance)
+    if (u === "/api/account/glance") return o.glance ? { ok: true, status: 200, json: async () => o.glance } : { ok: false, status: 401, json: async () => ({ ok: false }) };
+    // the tour's sample (GET /api/projects/sample), when a test gives one
+    if (o.sample && u.startsWith("/api/projects/sample")) return { ok: true, status: 200, json: async () => o.sample };
     return { ok: true, status: 200, json: async () => (u.startsWith("/api/account/projects?") || u === "/api/account/projects" ? { projects: [] } : stats) };
   };
   // a clipboard that records what was copied (the page's gcCopy writes with it)
@@ -220,11 +226,33 @@ describe("dashboard page: account mode (/account/apps/<id>) with live stats", ()
     // the Connect dialog: closed until the header's Connect opens it, and its status line says connected
     expect(r.doc.getElementById("m-connect")!.classList.contains("open")).toBe(false);
     expect(r.text("#cstatust")).toMatch(/^Connected\. First event /);
-    // the header: the organization (named after the account), the project and its live status
-    expect(r.text(".sb-crumbs")).toContain("dev's Org");
+    // the sidebar's workspace switcher: the organization (named after the account); the header: the project and its
+    // live status
+    expect(r.text(".sb-side .sb-ws.sb-org")).toContain("dev's Org");
+    expect(r.text(".sb-crumbs")).not.toContain("dev's Org");
+    expect(r.doc.querySelector(".sb-crumbs #hname")).not.toBeNull();
     expect(r.text("#hname")).toBe(st.name);
     expect(r.text("#hstatus")).toBe("Live");
     expect(r.doc.getElementById("cnote")).toBeNull(); // runtimeReady: no "Not on npm yet"
+    await r.close();
+  });
+
+  it("the tour's sample on an app with no data yet: never Live, and nothing of it left in the sidebar after the tour (the 2026-11-25 walk)", async () => {
+    const st = { ...sampleStats("7d", NOW), lastEvent: null };
+    const r = await render(st, { account, id: "0123456789abcdef", firstEvent: null }, { sample: sampleStats("7d", NOW) });
+    const gc = (r.win as unknown as { gcDash: { tourStart: () => Promise<boolean>; tourEnd: () => void } }).gcDash;
+    expect(await gc.tourStart()).toBe(true);
+    // the views show the sample's numbers; the app's own status says what they are
+    expect(r.hidden("content")).toBe(false);
+    expect(r.text("#hstatus")).toBe("Sample");
+    expect(r.text("#statust")).toBe("Sample data: your app has sent nothing yet");
+    expect(r.doc.getElementById("status")!.classList.contains("on")).toBe(false);
+    expect(r.text("#c-trend")).not.toBe("");
+    // the tour ends (Skip, or its last step): the app's own state again, with no sample count left in the sidebar
+    gc.tourEnd();
+    await new Promise((x) => setTimeout(x, 20));
+    expect(r.text("#hstatus")).toBe("Waiting");
+    for (const id of ["c-trend", "c-found", "c-pages", "c-did"]) expect(r.text(`#${id}`), id).toBe("");
     await r.close();
   });
 
@@ -251,8 +279,122 @@ describe("dashboard page: account mode (/account/apps/<id>) with live stats", ()
   });
 });
 
+describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the header holds the project or the page's name", () => {
+  const account = { id: "A".repeat(22), email: "ada@example.com", emailVerified: false, google: false, githubLogin: null, created: "2026-10-01T00:00:00.000Z" };
+  const shop = { id: "0123456789abcdef", name: "Shop", token: "gc_TestToken0123456789abc", dashboard_url: "", created: "2026-10-01T00:00:00.000Z", last_event: null, first_event: null, privateLink: false };
+  const view = { account, projects: [shop], passkeys: [], web: [], cli: [], password: null, providers: { google: false, github: false }, plan: "Free" };
+  /** A page's body in happy-dom (no script run), with its links as [text, href]. */
+  function parse(html: string) {
+    const win = new Window({ url: "https://genclass.dev/account" });
+    win.document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(html)![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
+    const doc = win.document;
+    const words = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const links = (sel: string) => [...doc.querySelectorAll(sel)].map((a) => [words(a), a.getAttribute("href")]);
+    return { doc, words, links, close: () => win.happyDOM.close() };
+  }
+
+  it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card and Documentation (no app list)", async () => {
+    const { doc, words, links, close } = parse(accountPage("n", view));
+    const side = doc.querySelector(".sb-shell > .sb-rail > .sb-side")!;
+    expect([...side.children].map((c) => c.className)).toEqual(["sb-brand", "dd sb-org sb-ws", "sb-scroll", "sb-foot"]);
+    expect(side.querySelector(".sb-brand")!.getAttribute("href")).toBe("/account");
+    expect(words(side.querySelector(".sb-brand"))).toBe("GenClass");
+    // the workspace switcher moved from the header to the sidebar; its menu says apps
+    expect(words(side.querySelector(".sb-ws .nm"))).toBe("ada's Org");
+    expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
+    expect(links(".sb-ws .dd-m a")).toEqual([["ada's Org", "/account"], ["All apps", "/account"], ["Billing", "/account/billing"], ["Account settings", "/account#settings"]]);
+    // Workspace: Get started, Home (this page); the apps are in the header's switcher and on Home (the owner, 2026-11-30)
+    expect(links('.sb-scroll > nav.sb-nav[aria-label="Workspace"] a')).toEqual([["Get started", "/account/get-started"], ["Home", "/account"]]);
+    expect(doc.querySelector('.sb-nav a[href="/account"]')!.getAttribute("aria-current")).toBe("page");
+    expect(doc.querySelector('.sb-nav a[href="/account/get-started"]')!.getAttribute("aria-current")).toBeNull();
+    expect(doc.querySelector(".sb-nav #gs-n")).not.toBeNull();
+    // the page's own menu: Plans and billing, and Account settings at its end; no Projects item
+    expect(links(".sb-scroll > nav.snav a")).toEqual([["Plans and billing", "/account/billing"], ["Account settings", "/account#settings"]]);
+    expect(doc.querySelector('.snav a[href="/account#projects"]')).toBeNull();
+    // the foot: the plan card (its plan's name until /api/account/glance answers), and Documentation
+    expect(words(doc.querySelector(".sb-foot #sb-plan #sbp-n"))).toBe("Free");
+    expect(links("#sb-plan a")).toEqual([["Plans and billing", "/account/billing"]]);
+    expect(links(".sb-foot nav a")).toEqual([["Documentation", "https://genclass.dev/docs"]]);
+    // the header: the page's name in place of a project
+    expect(words(doc.querySelector(".sb-top .sb-crumbs"))).toBe("Apps");
+    close();
+    // Get started marks itself
+    const gs = parse(getStartedPage("n", { account, projects: [shop], glance: glanceOf(), command: null }));
+    expect(gs.doc.querySelector('.sb-nav a[href="/account/get-started"]')!.getAttribute("aria-current")).toBe("page");
+    expect(gs.doc.querySelector('.sb-nav a[href="/account"]')!.getAttribute("aria-current")).toBeNull();
+    expect(gs.words(gs.doc.querySelector(".sb-crumbs"))).toBe("Get started");
+    gs.close();
+  });
+
+  it("an app's page: the project switcher in the header (Apps, All apps, New app), no list of apps in the sidebar, its own menu under its name", async () => {
+    const acct = { apps: [{ id: "0123456789abcdef", name: "Shop" }, { id: "fedcba9876543210", name: "Blog" }], current: "0123456789abcdef", email: "ada@example.com" };
+    const { doc, words, links, close } = parse(dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent: null }, { account: acct, id: "0123456789abcdef" }));
+    expect(words(doc.querySelector(".sb-crumbs #hname"))).toBe("Shop");
+    expect(words(doc.querySelector(".sb-crumbs .dd-m .dd-l"))).toBe("Apps");
+    expect(links(".sb-crumbs .dd-m a")).toEqual([["Shop", "/account/apps/0123456789abcdef"], ["Blog", "/account/apps/fedcba9876543210"], ["All apps", "/account"], ["New app", "/account/new"]]);
+    expect(doc.querySelector(".sb-crumbs .sb-org")).toBeNull();
+    // the sidebar lists no apps (the owner, 2026-11-30: the switcher and Home reach them); neither Home nor Get started is the page's
+    expect(doc.querySelectorAll(".sb-nav a.sb-app, .sb-nav .sb-add")).toHaveLength(0);
+    expect(doc.querySelectorAll('.sb-nav a[aria-current="page"]')).toHaveLength(0);
+    // the app's own menu under its name, then its settings
+    const scroll = [...doc.querySelector(".sb-scroll")!.children].map((c) => c.className);
+    expect(scroll).toEqual(["sb-nav", "sb-gl", "snav"]);
+    expect(words(doc.querySelector(".sb-scroll > .sb-gl"))).toBe("Shop");
+    expect(doc.querySelector('.snav a[href="#settings"]')).not.toBeNull();
+    expect(doc.querySelector("#sb-plan")).not.toBeNull();
+    close();
+  });
+
+  it("a private link: no workspace links, no plan card; the static Private link box and the app's name", async () => {
+    const { doc, words, close } = parse(dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent: null }, { link: { locked: false } }));
+    expect(words(doc.querySelector(".sb-side .sb-ws .sb-org"))).toContain("Private link");
+    expect(doc.querySelector(".sb-nav")).toBeNull();
+    expect(doc.querySelector("#sb-plan")).toBeNull();
+    expect(doc.querySelector("#gs-n")).toBeNull();
+    expect(words(doc.querySelector(".sb-crumbs #hname"))).toBe("Shop");
+    expect(doc.querySelector(".sb-brand")!.getAttribute("href")).toBe("https://genclass.dev/");
+    close();
+  });
+
+  it("the plan card and Get started's count are filled from GET /api/account/glance, 400 ms after the page's own requests", async () => {
+    const acct = { apps: [{ id: "0123456789abcdef", name: "Shop" }], current: "0123456789abcdef", email: "dev@example.com" };
+    const glance = glanceOf({
+      plan: "Solo Dev trial",
+      status: "2 days left",
+      trial: true,
+      apps: { used: 1, of: 3 },
+      note: "1 of 3 apps",
+      action: { label: "Plans and billing", href: "/account/billing", primary: false },
+      steps: [
+        { key: "account", done: true },
+        { key: "runtime", done: true },
+        { key: "dashboard", done: false },
+        { key: "plan", done: true },
+      ],
+    });
+    const r = await render(sampleStats("7d", NOW), { account: acct, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true }, { glance });
+    // before 400 ms: the plan's name from the page, no glance asked for yet
+    expect(r.urls).not.toContain("/api/account/glance");
+    expect(r.text("#sbp-n")).toBe("Free");
+    await new Promise((res) => setTimeout(res, 450));
+    expect(r.urls).toContain("/api/account/glance");
+    expect(r.urls.indexOf("/api/account/glance")).toBeGreaterThan(r.urls.indexOf("/api/account/projects/0123456789abcdef/stats?range=7d"));
+    expect(r.text("#sbp-n")).toBe("Solo Dev trial");
+    expect(r.text("#sbp-s")).toBe("2 days left");
+    expect(r.doc.getElementById("sb-plan")!.hasAttribute("data-trial")).toBe(true);
+    expect((r.doc.getElementById("sbp-m") as unknown as { hidden: boolean }).hidden).toBe(false);
+    expect((r.doc.querySelector("#sbp-m i") as unknown as { style: { width: string } }).style.width).toBe("33%");
+    expect(r.text("#sbp-p")).toBe("1 of 3 apps");
+    const a = r.doc.getElementById("sbp-a")!;
+    expect([a.textContent, a.getAttribute("href"), a.className]).toEqual(["Plans and billing", "/account/billing", "btn sm ghost"]);
+    expect(r.text("#gs-n")).toBe("3/4");
+    expect(r.doc.getElementById("gs-n")!.classList.contains("done")).toBe(false);
+    await r.close();
+  });
+});
+
 describe("snippets: the runtime that reads the token", () => {
-  it("the script tag pins an exact version (the unversioned URL serves npm's latest, 0.2.x, which ignores a token)", () => {
+  it("the script tag pins an exact version (the unversioned URL serves npm's latest and the CDN cache may serve an older one)", () => {
     expect(CDN_SCRIPT).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime@\d+\.\d+\.\d+(-[0-9a-z.]+)?$/);
     expect(CDN_SCRIPT).toBe(`https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`);
     // while it is a prerelease the npm and npx commands name its dist-tag (plain `@genclass/runtime` installs latest)
@@ -260,10 +402,10 @@ describe("snippets: the runtime that reads the token", () => {
     for (const html of [setupOf(), setupOf({ runtimeReady: true }), dashboardPage("n", { name: "a", token: "gc_TestToken0123456789abc", created: "", lastEvent: null })]) {
       expect(html).toContain(CDN_SCRIPT);
       expect(html).not.toMatch(/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime["' ]/);
-      // npm and npx name the beta dist-tag while the runtime that reads keys is a prerelease
+      // npm and npx name a dist-tag only while the newest runtime is a prerelease (0.3.0 is latest: none)
       expect(html).toContain(`npx ${RUNTIME_PKG} init`);
       expect(html.includes(`npm i ${RUNTIME_PKG}`) || html.includes(`npm install ${RUNTIME_PKG}`)).toBe(true);
-      expect(html).not.toMatch(/npx @genclass\/runtime (init|login)/);
+      expect(html).not.toContain("@genclass/runtime@beta");
     }
     // until RUNTIME_ON_NPM reaches it, /start and private dashboards say first that it is not on npm yet
     expect(setupOf()).toContain("Not on npm yet.");
@@ -311,14 +453,47 @@ function everyPage(): [string, string][] {
     ["/login/device", devicePage("n", { signedIn: null, code: "BCDF-GHJK", typed: true, request: null, next: "/login/device?code=BCDF-GHJK", providers })],
     ["/account", accountPage("n", view)],
     ["/account/new", newProjectPage("n", { account: view.account, projects: [] })],
+    ["/account/get-started", getStartedPage("n", { account: view.account, projects: [], glance: glanceOf(), command: null })],
     ["pending", pendingPage("n", { email: "ada@example.com", provider: "google" })],
     ["message", messagePage("n", { title: "T", text: "x", links: [["One", "/a"]] })],
     ["/dashboard/<secret> (locked)", lockedLinkPage("n", { name: "a", signedIn: null, owner: "none", providers })],
   ];
 }
 
+/** A new Free account's glance (src/auth.ts glance) where Pro is sold, for /account/get-started; `over` changes parts of it. */
+function glanceOf(over: Partial<Glance> = {}): Glance {
+  return {
+    ok: true,
+    plan: "Free",
+    status: "plan",
+    trial: false,
+    apps: { used: 0, of: 1 },
+    note: "0 of 1 app",
+    action: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1", primary: false },
+    steps: [
+      { key: "account", done: true },
+      { key: "runtime", done: false },
+      { key: "dashboard", done: false },
+      { key: "plan", done: false },
+    ],
+    setup: [
+      { key: "account", title: "Account", state: "done", detail: "signed in", link: null },
+      { key: "runtime", title: "Runtime", state: "next", detail: "the command finds your framework, adds GenClass and puts the app in your account", link: null },
+      { key: "dashboard", title: "Dashboard", state: "later", detail: "deploy, then open your live site once", link: null },
+      { key: "workflow", title: "Test workflow", state: "auto", detail: "the command adds it when your app has Playwright tests", link: null },
+      { key: "github", title: "GitHub App", state: "auto", detail: "comments on a pull request when a page ends up wrong", link: null },
+      { key: "agent", title: "Coding agent", state: "auto", detail: "the command adds GenClass's tools to Claude Code, Cursor and others in your project", link: null },
+      { key: "plan", title: "Solo Dev", state: "later", detail: "$25 / month, 7 days free, after the setup", link: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1" } },
+      { key: "suggestions", title: "Suggestions", state: "later", detail: "npx genclass suggest: what your app is missing, most important first", link: null },
+    ],
+    first: null,
+    sold: { name: "Solo Dev", price: "$25 / month", days: 3, start: "/account/billing?plan=pro&start=1" },
+    ...over,
+  };
+}
+
 /** The pages in the Supabase Studio frame (src/studio.ts); the rest keep genclass.dev's own look. */
-const STUDIO = ["/dashboard", "/account/apps (locked)", "/account/apps", "/account", "/account/new"];
+const STUDIO = ["/dashboard", "/account/apps (locked)", "/account/apps", "/account", "/account/new", "/account/get-started"];
 
 /** CSS without its :root[data-theme="light"] blocks (the light theme's values, set only by the page's data-theme). */
 const withoutLight = (css: string) => css.replace(/:root\[data-theme="light"\]\{[^}]*\}/g, "");
@@ -351,20 +526,18 @@ describe("pages: two themes, dark by default and light by choice or by the syste
       expect(html.indexOf("color-scheme:dark;"), name).toBeLessThan(html.indexOf(':root[data-theme="light"]{'));
       // one set of dark tokens (no second set that could override them); light values only under data-theme="light"
       expect(withoutLight(html).match(/--paper:/g), name).toHaveLength(1);
-      expect(html, name).not.toMatch(/Outfit|Figtree|Geist/);
       expect(html, name).not.toContain("lockup-");
+      // one palette and one set of fonts for the frame and the site's pages (2026-11-24): genclass.dev's Geist, Geist
+      // Mono and Newsreader; Satoshi, JetBrains Mono, Inter and Source Code Pro are gone
+      expect(html, name).toContain('<meta name="theme-color" content="#0C0E12" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#FAF8F4" media="(prefers-color-scheme: light)">');
+      expect(html, name).toContain("--paper:#0C0E12;--panel:#14171D;--ink:#E9EBF1;");
+      expect(html, name).toContain("--paper:#FAF8F4;--panel:#FFFFFF;--ink:#15171F;");
+      expect(html, name).toContain(`<link rel="stylesheet" href="${STUDIO_FONTS}">`);
+      expect(html, name).toMatch(/--sans:"Geist",/);
+      expect(html, name).not.toMatch(/Satoshi|fontshare|JetBrains|Source\+Code|family=Inter|Outfit|Figtree/);
       if (STUDIO.includes(name)) {
-        expect(html, name).toContain('<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#fcfcfc" media="(prefers-color-scheme: light)">');
-        expect(html, name).toContain("--paper:#121212;--panel:#1f1f1f;--ink:#fafafa;");
-        expect(html, name).toContain("--paper:#fcfcfc;--panel:#ffffff;--ink:#171717;");
-        expect(html, name).toContain("https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Source+Code+Pro:wght@400;500&display=swap");
         expect(html, name).toMatch(/<body class="sb"[ >]/);
         expect(html, name).toContain("data-theme-toggle");
-      } else {
-        expect(html, name).toContain('<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">');
-        expect(html, name).toContain("--paper:#000000;--panel:#0B0B0A;--ink:#F0F1E9;");
-        expect(html, name).toContain("--paper:#ffffff;--panel:#f7f7f5;--ink:#141412;");
-        expect(html, name).toContain("https://api.fontshare.com/v2/css?f[]=satoshi@1&display=swap");
       }
     }
     expect(DASH_CSS).toContain(":root{--t1:#3987E5;--t2:#E8552F;--t3:#2AA3C7;--t4:#C98500;--t5:#B964C9;--t0:#88897F;--grid:#262626}");
@@ -437,26 +610,29 @@ describe("pages: genclass.dev's palette, buttons, header and focus ring on /star
     return (h * 60 + 360) % 360;
   };
 
-  it("the site's pages carry its tokens, its focus ring and its sticky header; the dashboards Studio's", () => {
+  it("the site's pages carry its tokens, its focus ring and its sticky header; the dashboards the frame's, in the same palette", () => {
+    // genclass.dev's palette (2026-11-24), the same on the site's pages and in the frame: ink text, the green for text,
+    // primary fills in ink (their label in paper), the red-orange (fills; text), the raised panel, the rules
+    const tokens = ["--ink:#E9EBF1", "--accent-f:#E9EBF1", "--on-green:#0C0E12", "--accent:#3DDC97", "--warn-f:#FF6A4D", "--warn:#FF8A70", "--panel:#14171D", "--rule:#222731", "--rule2:#2C323D"];
     for (const html of [startPage("n"), loginPage("n", { google: false, github: false, next: null })]) {
-      // site/src/css/base.css: bone text, the green (text, fills), the red-orange (fills; text), the raised black, the rules
-      for (const t of ["--ink:#F0F1E9", "--accent-f:#2FD07F", "--accent:#2FD07F", "--warn-f:#FF5A36", "--warn:#FF6B4A", "--panel:#0B0B0A", "--rule:#30312B", "--rule2:#46463E"]) expect(html).toContain(t);
+      for (const t of tokens) expect(html).toContain(t);
       expect(html).toContain(":focus-visible{outline:1px solid var(--accent);outline-offset:3px}");
       expect(html).toContain(':root[data-theme="light"]{');
       // square corners, as on the site (status dots stay round)
       expect(html).not.toMatch(/border-radius:[1-9]\d*px/);
     }
     expect(startPage("n")).toMatch(/header\.top\{position:sticky;top:0;/);
-    expect(startPage("n")).toContain('<a class="logo" href="https://genclass.dev/"><img src="https://genclass.dev/brand/mark-64.png?v=2" alt="" width="24" height="24">GenClass</a>');
-    // Studio: brand #3ecf8e, primary buttons on #006239, borders #2e2e2e, 6px corners, the 48px sticky header
+    expect(startPage("n")).toContain(`<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`);
+    // the frame: the same tokens, square buttons (primary in ink), the 56px sticky header
     const dash = dashboardPage("n", project);
-    for (const t of ["--accent:#3ecf8e", "--accent-f:#006239", "--rule:#2e2e2e", "--panel:#1f1f1f"]) expect(dash).toContain(t);
+    for (const t of tokens) expect(dash).toContain(t);
     expect(dash).toContain(":focus-visible{outline:2px solid var(--accent);outline-offset:2px}");
-    // the frame is drawn FRAME_SCALE (1.1) larger than written (src/studio.ts scaleCss): 48px reads 52.8px
-    expect(dash).toContain(scaleCss(".sb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:48px;"));
-    expect(dash).toContain(".sb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:52.8px;");
-    expect(dash).toContain(scaleCss(".btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;"));
-    expect(dash).toContain('<img src="https://genclass.dev/brand/mark-64.png?v=2" alt="" width="22" height="22">');
+    // the frame is drawn FRAME_SCALE (1.1) larger than written (src/studio.ts scaleCss): 56px reads 61.6px
+    expect(dash).toContain(scaleCss(".sb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:56px;"));
+    expect(dash).toContain(".sb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:61.6px;");
+    expect(dash).toContain(scaleCss(".btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 14px;border-radius:0;"));
+    expect(dash).toContain("border:1px solid var(--brand-b);background:var(--accent-f);color:var(--on-green);");
+    expect(dash).toContain(markSvg(24));
   });
 
   it("the frame is drawn 1.1 times larger than written from 768px wide: px lengths scale, hairlines and breakpoints stay", () => {
@@ -473,28 +649,30 @@ describe("pages: genclass.dev's palette, buttons, header and focus ring on /star
     expect(scaleCss("a{width:10px}", 1)).toBe("a{width:10px}");
     // only the frame's <style> elements: a script's "px" strings are left alone
     const dash = dashboardPage("n", project);
-    expect(dash).toContain(".sb-rail{position:sticky;top:52.8px;align-self:flex-start;height:calc(100vh - 52.8px);width:228.8px;flex:none;z-index:30}");
+    // the full-height sidebar: sticky at the top of the window, 248px written
+    expect(dash).toContain(".sb-rail{position:sticky;top:0;align-self:flex-start;height:100vh;width:272.8px;flex:none;z-index:50}");
     expect(dash).not.toMatch(/<script[^>]*>[^<]*\d\.\dpx/);
     // from 768px wide: the written CSS stays first (a phone draws it as written), the scaled copy follows in a media rule
     const head = /<style nonce="n">([\s\S]*?)<\/style>/.exec(dash)![1]!;
-    expect(head.indexOf(".sb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:48px;")).toBeLessThan(head.indexOf("@media (min-width:768px){"));
-    expect(head.slice(head.indexOf("@media (min-width:768px){"))).toContain("height:52.8px;");
+    expect(head.indexOf(".sb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:56px;")).toBeLessThan(head.indexOf("@media (min-width:768px){"));
+    expect(head.indexOf(".sb-rail{position:sticky;top:0;align-self:flex-start;height:100vh;width:248px;")).toBeLessThan(head.indexOf("@media (min-width:768px){"));
+    expect(head.slice(head.indexOf("@media (min-width:768px){"))).toContain("height:61.6px;");
   });
 
   it("scroll targets clear the sticky headers; one small button size per look; touch targets on coarse pointers", () => {
     expect(startPage("n")).toContain("html:has(header.top){scroll-padding-top:76px}");
     // the 320px header fits: a smaller gap below 361px
     expect(startPage("n")).toContain("@media (max-width:360px){header.top .wrap{gap:10px}}");
-    // the site: .btn.sm is 34px (44px on phones); Studio: 26px (40px on touch screens), with no per-place override
+    // the site: .btn.sm is 34px (44px on phones); the frame: 28px (40px on touch screens), with no per-place override
     const site = startPage("n") + messagePage("n", { title: "T", text: "x", links: [["One", "/a"]] });
     expect(site).toContain(".btn.sm{min-height:34px;");
     expect(site).toContain("@media (max-width:620px){.btn.sm{min-height:44px}}");
     const dash = dashboardPage("n", project);
-    expect(dash).toContain(scaleCss(".btn.sm,.btn.tiny{min-height:26px;padding:0 10px;font-size:12px}"));
+    expect(dash).toContain(scaleCss(".btn.sm,.btn.tiny{min-height:28px;padding:0 10px;font-size:12.5px}"));
     expect(dash).toContain(scaleCss("@media (pointer:coarse){.btn,.btn.sm,.btn.tiny{min-height:40px}"));
-    expect(dash).not.toMatch(/\.btn\.sm\{min-height:(28|30)px/);
-    // every #section under Studio's 48px header
-    expect(dash).toContain(scaleCss(".sb [id]{scroll-margin-top:64px}"));
+    expect(dash).not.toMatch(/\.btn\.sm\{min-height:\d/);
+    // every #section under the frame's 56px header
+    expect(dash).toContain(scaleCss(".sb [id]{scroll-margin-top:72px}"));
     expect(startPage("n")).toContain(".tablewrap{overflow-x:auto;padding-left:6px;margin-left:-6px}");
     // a route with a total but no per-type breakdown is drawn in the Other grey, not stale responses' red-orange
     expect(dash).toContain('i0.style.background = "var(--t0)"');
@@ -531,9 +709,10 @@ describe("pages: genclass.dev's palette, buttons, header and focus ring on /star
     // validate_palette.js --mode light passes on these on #ffffff and #f7f7f7 (pages.ts, the chart colours comment)
     expect(light).toEqual(["#2470D6", "#D4502B", "#1388AD", "#A86C00", "#A04FB5"]);
     for (const c of [...dark, ...light]) expect(hue(c) < 75 || hue(c) > 170, c).toBe(true);
-    // every slot is a visible mark on the site's black and on Studio's canvas and surface; the light ones on white
-    for (const c of dark) for (const bg of ["#000000", "#0B0B0A", "#121212", "#1f1f1f"]) expect(contrast(c, bg), `${c} on ${bg}`).toBeGreaterThanOrEqual(3);
-    for (const c of [...light, L.t0!]) for (const bg of ["#ffffff", "#f7f7f7", "#fcfcfc"]) expect(contrast(c, bg), `${c} on ${bg}`).toBeGreaterThanOrEqual(3);
+    // every slot is a visible mark on the frame's paper, panel and sidebar (the site's pages share them); the light ones
+    // on white, the validated light ground and the light paper and sidebar
+    for (const c of dark) for (const bg of ["#0C0E12", "#14171D", "#0F1116"]) expect(contrast(c, bg), `${c} on ${bg}`).toBeGreaterThanOrEqual(3);
+    for (const c of [...light, L.t0!]) for (const bg of ["#ffffff", "#f7f7f7", "#FAF8F4", "#F4F1EA"]) expect(contrast(c, bg), `${c} on ${bg}`).toBeGreaterThanOrEqual(3);
     expect(hue("#2FD07F")).toBeGreaterThan(75); // the check itself would catch the brand greens
     expect(hue("#3ecf8e")).toBeGreaterThan(75);
   });
@@ -561,8 +740,9 @@ describe("pages: the sign-in pages sit on genclass.dev's self-healing sphere, as
   it("the CSP allows the site's fonts and nothing more for scripts: the mesh loads by nonce", () => {
     const csp = securityHeaders("n")["content-security-policy"]!;
     expect(csp).toContain("script-src 'nonce-n';");
-    expect(csp).toContain("style-src 'nonce-n' https://api.fontshare.com https://fonts.googleapis.com;");
-    expect(csp).toContain("font-src https://cdn.fontshare.com https://fonts.gstatic.com;");
+    expect(csp).toContain("style-src 'nonce-n' https://fonts.googleapis.com;");
+    expect(csp).toContain("font-src https://fonts.gstatic.com;");
+    expect(csp).not.toContain("fontshare");
   });
 });
 
@@ -655,15 +835,15 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     const { doc, text, hidden, close } = await render(st);
     expect(hidden("prolock")).toBe(false);
     expect(text("#prolock b")).toBe("Free shows the totals");
-    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Pro. 3 days free, then $50 / developer / month. Cancel any time.");
+    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
     expect(doc.getElementById("prolocka")!.getAttribute("href")).toBe("https://genclass.dev/account/billing?project=p1");
-    expect(text("#prolocka")).toBe("Start your 3-day free trial");
+    expect(text("#prolocka")).toBe("Start your 7-day free trial");
     // the lists give way to the banner, so an empty list never reads as "no problems"
     for (const id of ["found", "possible-s", "where", "recent-s", "advisor", "adv-s", "fixall2"]) expect(hidden(id), id).toBe(true);
     expect(doc.getElementById("advn")!.parentElement!.classList.contains("hidden")).toBe(true);
     // the totals stay; the pages a problem was on come with Pro
     expect(text("#tiles > div:nth-child(1) .v")).toBe(nf.format(problems(st)));
-    expect(text("#tiles > div:nth-child(2) .v")).toBe("Pro");
+    expect(text("#tiles > div:nth-child(2) .v")).toBe("Solo Dev");
     // the rail's counts of the views Free does not have are left blank, never 0
     expect([doc.getElementById("c-found"), doc.getElementById("c-pages")].every(Boolean)).toBe(true);
     expect([text("#c-found"), text("#c-pages")]).toEqual(["", ""]);
@@ -671,7 +851,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     // a plans address that is not an https URL stays out of the link; without a trial the button names the plan
     const odd = await render(stripProblems(sampleStats("7d", NOW), { ...lock, upgrade_url: "javascript:alert(1)", trial_days: null }));
     expect(odd.doc.getElementById("prolocka")!.getAttribute("href")).toBe("/account/billing");
-    expect(odd.text("#prolocka")).toBe("Upgrade to Pro");
+    expect(odd.text("#prolocka")).toBe("Upgrade to Solo Dev");
     expect(odd.text("#prolockmsg")).not.toContain("days free");
     await odd.close();
     // the whole stats: no banner, the sections there
@@ -696,8 +876,8 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     for (const [i, b] of out.typeSeries.entries()) expect(b.counts).toEqual({ problems: Object.values(st.typeSeries[i]!.counts).reduce((x, y) => x + y, 0) });
     expect(out.locked!.problems).toEqual(lock);
     // with analytics left out too, both locks are there; the input is not changed
-    const both = stripProblems(stripAnalytics(st, { plan: "Pro", upgrade_url: "https://genclass.dev/account/billing" }), lock);
-    expect(both.locked).toEqual({ analytics: { plan: "Pro", upgrade_url: "https://genclass.dev/account/billing" }, problems: lock });
+    const both = stripProblems(stripAnalytics(st, { plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" }), lock);
+    expect(both.locked).toEqual({ analytics: { plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing" }, problems: lock });
     expect(both.breakdowns).toEqual({});
     expect(st.recent.length).toBeGreaterThan(0);
     expect(st.locked).toBeUndefined();
@@ -845,7 +1025,7 @@ describe("dashboard page: visitors, sources, devices, sessions, entry and exit p
     const html = dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent: null }, { account, id: "0123456789abcdef", origin: "https://genclass.dev" });
     const panel = /<section class="connect[\s\S]*?<\/section>/.exec(html)![0];
     const block = /<div class="cana">([\s\S]*?)<\/div><\/div>/.exec(panel)![1]!;
-    expect(block).toMatch(/^<div class="eb">Visitor analytics<\/div><div class="cprompt"><button class="btn green xl" type="button" data-copy="/);
+    expect(block).toMatch(/^<div class="eb">Visitor analytics<\/div><div class="cprompt" data-genclass-block><button class="btn green xl" type="button" data-copy="/);
     expect(block).toContain('aria-label="Copy the prompt for your coding agent">Copy prompt</button>');
     expect(block).toContain(esc("https://genclass.dev/account/apps/0123456789abcdef#visits"));
     expect(html).toContain('"funnelsUrl":"/api/account/projects/0123456789abcdef/funnels"');
@@ -985,7 +1165,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(orgName(null)).toBe("Personal");
     expect(r.text(".sb-org .nm")).toBe("dev's Org");
     expect(r.text(".sb-org .bdg")).toBe("Free");
-    // the project switcher lists every project in the account, then All projects and New project
+    // the project switcher lists every app in the account, then All apps and New app
     const sw = [...r.doc.querySelectorAll(".sb-crumbs .dd:not(.sb-org) .dd-m a")].map((a) => a.getAttribute("href"));
     expect(sw).toEqual(["/account/apps/0123456789abcdef", "/account/apps/fedcba9876543210", "/account", "/account/new"]);
     expect(r.doc.querySelector('.sb-crumbs a[href="/account/apps/0123456789abcdef"]')!.getAttribute("aria-current")).toBe("true");
@@ -1004,7 +1184,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Problems", "Pages", "Actions", "Activity", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
+      ["Project overview", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Cyber Safe", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -1018,10 +1198,33 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(vh("#usage")).toBe(true);
     expect(vh("#pname")).toBe(true);
     expect(r.text("#vtitle")).toBe("Problems");
+    // Cyber Safe took Activity's place in the rail (recent activity stays under the Problems menu)
+    (r.doc.querySelector('.snav a[href="#cyber"]') as unknown as HTMLElement).click();
+    expect(vh("#cyber")).toBe(false);
+    expect(vh("#found")).toBe(true);
+    expect(r.doc.querySelector("#cyber")!.getAttribute("data-cyber")).toBe("/api/account/projects/0123456789abcdef/cyber");
+    expect(r.doc.querySelector('.sb-pm a[href="#recent-s"]')).not.toBeNull();
+    (r.doc.querySelector('.snav a[href="#found"]') as unknown as HTMLElement).click();
     expect(vh('.sb-pm[aria-label="Problems"]')).toBe(false);
     expect(vh('.sb-pm[aria-label="Visitors"]')).toBe(true);
     expect(r.doc.querySelector('.snav a[href="#found"]')!.getAttribute("aria-current")).toBe("true");
     expect(r.doc.querySelector('.snav a[href="#top"]')!.getAttribute("aria-current")).toBe("false");
+    // Live Watch and Recordings (src/watch-ui.ts): their own views and titles; the data views' tools hide
+    (r.doc.querySelector('.snav a[href="#live"]') as unknown as HTMLElement).click();
+    expect(vh("#live")).toBe(false);
+    expect(vh("#found")).toBe(true);
+    expect(vh(".tools")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Live Watch");
+    (r.doc.querySelector('.snav a[href="#recordings"]') as unknown as HTMLElement).click();
+    expect(vh("#recordings")).toBe(false);
+    expect(vh("#live")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Recordings");
+    // the heatmap (src/heat-ui.ts): its own view next to them
+    (r.doc.querySelector('.snav a[href="#heat"]') as unknown as HTMLElement).click();
+    expect(vh("#heat")).toBe(false);
+    expect(vh("#recordings")).toBe(true);
+    expect(vh(".tools")).toBe(true);
+    expect(r.text("#vtitle")).toBe("Heatmap");
     // Project Settings: the key, the agent access; the tools of the data views hide
     (r.doc.querySelector('.snav a[href="#settings"]') as unknown as HTMLElement).click();
     expect(vh("#settings")).toBe(false);
@@ -1103,8 +1306,11 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(installPrompt(t)).toContain("3. Mode observe, as chosen on the dashboard: GenClass reports and never changes what the app does.");
     expect(installPrompt(t)).not.toContain("--mode");
     expect(installPrompt(t, null, { heal: true })).toBe(installPrompt(t));
+    // the dialog's defaults are observe (2026-11-24: detection first; fixing is ticked once a team trusts it)
+    expect(DEFAULT_CHOICES).toEqual({ guard: false, heal: false });
+    expect(installPrompt(t, null, DEFAULT_CHOICES)).toBe(installPrompt(t));
     // a self-hosted collector's endpoint is the one GENCLASS_CONFIG line left, before the script tag
-    expect(installPrompt(t, "https://c.example/v1/events", DEFAULT_CHOICES)).toContain(
+    expect(installPrompt(t, "https://c.example/v1/events", { guard: true, heal: true })).toContain(
       `   <script>window.GENCLASS_CONFIG = { telemetry: { endpoint: "https://c.example/v1/events" } };</script>\n   <script src="${CDN_SCRIPT}" data-token="${t}" data-mode="heal" data-visual="fix" data-devtools="local"></script>`,
     );
   });
@@ -1215,9 +1421,12 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     const p = b.getAttribute("data-copy")!;
     expect(b2.getAttribute("data-copy")).toBe(p);
     for (const x of st.breakdowns.detect_diagnosis!.filter((x) => x.key !== "expected")) expect(p).toMatch(new RegExp(`\\n- [^\\n]*${nf.format(x.count)} times?`));
-    expect(p).toContain("check genclass_findings lists from the dev page");
+    expect(p).toContain("genclass_findings also lists the checks from the dev page");
     expect(p).toContain("then wait for the loads yourself: check every 10 seconds (sleep 10 in a shell in between)");
-    expect(p).toContain("4. Replay the recorded order again: it must say not reproduced.");
+    expect(p).toContain("genclass_replay of the recorded order after the fix: it must say not reproduced.");
+    // the fix comes from the code first; without the MCP tools the agent skips the proof and installs nothing (2026-11-25)
+    expect(p).toContain("1. For each problem, the most frequent first: find the code behind it");
+    expect(p).toContain("do not install or configure anything for them now");
     // each problem's own prompt waits the same way
     expect(r.doc.querySelector("#issues [data-copy]")!.getAttribute("data-copy")).toContain("then wait for the loads yourself");
     await r.close();
@@ -1228,13 +1437,19 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     const r = await render(st, { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     const box = (k: string) => r.doc.querySelector(`#cchoices [data-choice="${k}"]`) as unknown as HTMLInputElement;
     const copied = () => r.doc.getElementById("cpinstall")!.getAttribute("data-copy");
-    // guard and heal start ticked, in the markup too: the prompt sets heal before and after the script runs
+    // nothing starts ticked (observe, 2026-11-24), in the markup too: the prompt sets no mode before and after the
+    // script runs
     expect(copied()).toBe(installPrompt(st.token, null, DEFAULT_CHOICES));
-    expect(box("guard").hasAttribute("checked")).toBe(true);
-    expect(box("heal").hasAttribute("checked")).toBe(true);
-    expect(box("heal").checked).toBe(true);
+    expect(copied()).toBe(installPrompt(st.token));
+    expect(box("guard").hasAttribute("checked")).toBe(false);
+    expect(box("heal").hasAttribute("checked")).toBe(false);
+    for (const k of ["guard", "heal", "badge", "agent", "deploy"]) expect(box(k).checked, k).toBe(false);
+    // guard, then heal with it: the heal mode
+    box("guard").click();
+    expect(copied()).toBe(installPrompt(st.token, null, { guard: true }));
     expect(box("heal").disabled).toBe(false);
-    for (const k of ["badge", "agent", "deploy"]) expect(box(k).checked, k).toBe(false);
+    box("heal").click();
+    expect(copied()).toBe(installPrompt(st.token, null, { guard: true, heal: true }));
     box("badge").click();
     box("deploy").click();
     expect(copied()).toBe(installPrompt(st.token, null, { guard: true, heal: true, badge: true, deploy: true }));
@@ -1272,8 +1487,8 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     const r = await render(st, { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     const box = (k: string) => r.doc.querySelector(`#cchoices [data-choice="${k}"]`) as unknown as HTMLInputElement;
     const copied = () => r.doc.getElementById("cpinstall")!.getAttribute("data-copy");
-    // Chromium restores boxes after the page script has run: a guard the visitor unticked comes back unticked, and heal,
-    // disabled then and so skipped, keeps the markup's tick; the prompt is still the default until pageshow
+    // Chromium restores boxes after the page script has run (here a ticked badge, guard still off); the prompt is still
+    // the default until pageshow, which also disables heal while guard is off
     box("guard").checked = false;
     box("badge").checked = true;
     expect(copied()).toBe(installPrompt(st.token, null, DEFAULT_CHOICES));
@@ -1316,6 +1531,46 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(s.doc.querySelector('a[href="#delproj"]')).toBeNull();
     expect(s.hidden("vdesc")).toBe(true);
     await s.close();
+  });
+
+  it("a plan without the fix prompts (Free since 2026-11-30): every problem with what it means and where, never how to fix it", async () => {
+    const lock = { ...problemsLock("https://genclass.dev/account/billing?project=p1", null, "prompts") };
+    expect(lock).toMatchObject({ plan: "Solo Dev", trial_days: 7 });
+    const st = lockPrompts(sampleStats("7d", NOW), lock);
+    const copied: string[] = [];
+    const r = await render(st, {}, { copied });
+    const kinds = [...st.breakdowns.detect_diagnosis!.filter((x) => x.key !== "expected"), ...st.breakdowns.check_kind!];
+    // the problems are all there, with their pages; no Fix: line, no prompt to copy, no Fix all
+    expect(r.doc.querySelectorAll("#issues .find")).toHaveLength(kinds.length);
+    expect(r.doc.querySelectorAll("#issues [data-copy], #advisor [data-copy]")).toHaveLength(0);
+    expect(r.text("#issues")).not.toContain("Fix:");
+    expect(r.text("#issues")).toContain("The same request was sent again with no new intent behind it.");
+    expect([...r.doc.querySelectorAll("#issues .acts a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual(kinds.map(() => ["Unlock the fix", "https://genclass.dev/account/billing?project=p1"]));
+    expect(r.doc.querySelectorAll("#advisor .acts a")).toHaveLength(6);
+    expect(r.hidden("fixall")).toBe(true);
+    expect(r.hidden("fixall2")).toBe(true);
+    expect(r.doc.getElementById("fixall")!.getAttribute("data-copy")).toBe("");
+    // no prompt text anywhere on the page
+    expect([...r.doc.querySelectorAll("[data-copy]")].map((b) => b.getAttribute("data-copy") ?? "").filter((t) => /How it is usually fixed|Usual fix|Fix a problem|Fix the problems/.test(t))).toEqual([]);
+    // the banner says what Free has, and the trial
+    expect(r.hidden("prolock")).toBe(false);
+    expect(r.text("#prolockt")).toBe("Free shows the problems. Solo Dev shows how to fix them");
+    expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
+    expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|Needs attention|The problems to look at first, most often first.");
+    // Copy as Markdown: the problems, their meaning and pages, no Fix: line
+    (r.doc.getElementById("mdcopy") as unknown as HTMLElement).click();
+    await new Promise((x) => setTimeout(x, 5));
+    expect(copied[0]).toMatch(/### Double submits: \d+/);
+    expect(copied[0]).not.toMatch(/^Fix: /m);
+    await r.close();
+    // the tour's sample on a Free app with no data keeps the app's lock (the sample itself has none)
+    const empty = lockPrompts({ ...sampleStats("7d", NOW), lastEvent: null }, lock);
+    const t = await render(empty, { account, id: "0123456789abcdef", firstEvent: null }, { sample: sampleStats("7d", NOW) });
+    expect(await (t.win as unknown as { gcDash: { tourStart(): Promise<boolean> } }).gcDash.tourStart()).toBe(true);
+    await new Promise((x) => setTimeout(x, 5));
+    expect(t.doc.querySelectorAll("#issues .find").length).toBeGreaterThan(0);
+    expect(t.doc.querySelectorAll("#issues [data-copy], #advisor [data-copy]")).toHaveLength(0);
+    await t.close();
   });
 
   it("Copy as Markdown: the period as a report a person or an agent can read (totals, problems with pages and fixes, latest detections)", async () => {
@@ -1380,9 +1635,11 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
     expect(prompt).toContain("GenClass removes the leaked lock");
     expect(prompt).toContain("Fix a problem GenClass measured in production in this web app (Sample storefront (simulated data)): scroll locked (the measured check scroll-lock-stuck)");
     expect(prompt).toContain("not a model finding");
-    expect(prompt).toContain("1. genclass_scan on /products/:id");
+    expect(prompt).toContain("1. Find the component and the CSS that render /products/:id");
+    expect(prompt).toContain("3. With the GenClass MCP tools: genclass_scan on /products/:id");
     expect(prompt).toContain("Open and close every dialog, menu and notice on the page");
-    expect(prompt).toContain("must not list scroll-lock-stuck any more");
+    expect(prompt).toContain("after the fix it must not list scroll-lock-stuck.");
+    expect(prompt).toContain("do not install or configure anything for them now");
     expect(prompt).toContain("then wait for the loads yourself");
     expect(prompt).not.toContain("genclass_replay");
     await r.close();
@@ -1424,15 +1681,20 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
     await r.close();
   });
 
-  it("the app's status counts them: Critical when they are not fixed live, Needs attention when every one was, Healthy with none", async () => {
+  it("the app's status counts them, never past Needs attention: on 1 in 10 page loads Needs attention, fewer Minor issues, all fixed Minor issues, none Healthy; no dot", async () => {
     let r = await render(checksOnly(10));
-    expect(r.text("#verdictt")).toBe("Critical");
-    expect(r.text("#verdicts")).toBe("10 problems not fixed live");
+    expect(r.text("#verdictt")).toBe("Needs attention");
+    expect(r.text("#verdicts")).toBe("10 measured checks not fixed live, on 10% of page loads");
+    expect(r.doc.querySelector("#verdict i")).toBeNull();
     expect(r.text("#tiles > div:nth-child(1) .v")).toBe("10");
     expect(r.text("#tiles > div:nth-child(2) .v")).toBe("1");
     await r.close();
+    r = await render(checksOnly(5));
+    expect(r.text("#verdictt")).toBe("Minor issues");
+    expect(r.doc.getElementById("verdict")!.classList.contains("minor")).toBe(true);
+    await r.close();
     r = await render(checksOnly(10, 10));
-    expect(r.text("#verdictt")).toBe("Needs attention");
+    expect(r.text("#verdictt")).toBe("Minor issues");
     expect(r.text("#verdicts")).toBe("All fixed live, not yet in the code");
     expect(r.text("#tiles > div:nth-child(3) .k")).toBe("Stopped by GenClass");
     expect(r.text("#tiles > div:nth-child(3) .v")).toBe("10");
@@ -1442,15 +1704,42 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
     await r.close();
   });
 
+  it("the status has degrees, by how often a page load met a problem not fixed live (the owner, 2026-11-30)", async () => {
+    // the model's problems out of 1,000 page loads: under 1 in 200 Minor issues, then Needs attention, Serious, Critical
+    const at = (bugs: number, o: { fixed?: number; errors?: number; sessions?: number } = {}) => {
+      const st = checksOnly(0);
+      st.totals = { ...st.totals, detections: bugs, interventions: o.fixed ?? 0, sessions: o.sessions ?? 1000, errors: o.errors ?? 0 };
+      return st;
+    };
+    const cases: [ReturnType<typeof at>, string, string, string][] = [
+      [at(3), "Minor issues", "minor", "3 problems not fixed live, on under 1% of page loads"],
+      [at(3, { errors: 1 }), "Needs attention", "warn", "3 problems not fixed live, on under 1% of page loads"],
+      [at(10), "Needs attention", "warn", "10 problems not fixed live, on 1% of page loads"],
+      [at(30), "Serious", "bad", "30 problems not fixed live, on 3% of page loads"],
+      [at(150), "Critical", "bad", "150 problems not fixed live, on 15% of page loads"],
+      [at(150, { fixed: 148 }), "Minor issues", "minor", "2 problems not fixed live, on under 1% of page loads"],
+      // without page loads to compare, the count alone
+      [at(50, { sessions: 0 }), "Needs attention", "warn", "50 problems not fixed live"],
+      [at(2000, { sessions: 0 }), "Critical", "bad", "2,000 problems not fixed live"],
+    ];
+    for (const [st, word, cls, sub] of cases) {
+      const r = await render(st);
+      expect(r.text("#verdictt"), sub).toBe(word);
+      expect(r.doc.getElementById("verdict")!.classList.contains(cls), sub).toBe(true);
+      expect(r.text("#verdicts")).toBe(sub);
+      await r.close();
+    }
+  });
+
   it("Fix them all names every check with its kind and measures the page again with genclass_scan", async () => {
     const r = await render(checksOnly(4));
     const b = r.doc.getElementById("fixall")!;
     expect(b.classList.contains("hidden")).toBe(false);
     const p = b.getAttribute("data-copy")!;
     expect(p).toContain("- Scroll locked (measured check scroll-lock-stuck), 4 times, on /.");
-    expect(p).toContain("run genclass_scan on its page instead");
-    expect(p).toContain("For a measured check, genclass_scan on its page must no longer list it.");
-    expect(p).toContain("every other check genclass_findings lists from the dev page");
+    expect(p).toContain("A measured check is a measurement of the page, so its fix is in the component or the CSS.");
+    expect(p).toContain("For a measured check, genclass_scan on its page before and after: it must no longer list it.");
+    expect(p).toContain("genclass_findings also lists the checks from the dev page");
     // the overview's first card is the check, with its own prompt
     expect(r.doc.querySelector("#advisor article h3 .bdg")!.textContent).toBe("Measured check");
     expect(r.doc.querySelector("#advisor [data-copy]")!.getAttribute("data-copy")).toContain("genclass_scan");
@@ -1478,7 +1767,7 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
   });
 });
 
-describe("/start/open-source: the open-source parts with no account; heal and the anonymous diagnostics on unless chosen off, and the page sends nothing", () => {
+describe("/start/open-source: the open-source parts with no account; observe (2026-11-24) and the anonymous diagnostics on unless chosen otherwise, and the page sends nothing", () => {
   /** The page in happy-dom with its own script run; `fetch` records any request (there must be none). */
   async function openSource(o: { refuse?: boolean; before?: (doc: Document) => void; pageshow?: boolean } = {}) {
     const html = openSourcePage("NONCE");
@@ -1499,13 +1788,16 @@ describe("/start/open-source: the open-source parts with no account; heal and th
     return { html, win, doc, urls, copied, box, copy, close: () => win.happyDOM.close() };
   }
 
-  it("the page's default prompt: heal, the anonymous diagnostics on and init's free dashboard link, no token to paste, the agent link, the MCP server with that link as a choice, the local scan", () => {
+  it("the page's default prompt: observe, the anonymous diagnostics on and init's free dashboard link, no token to paste, the agent link, the MCP server with that link as a choice, the local scan", () => {
     const p = openSourcePrompt(DEFAULT_CHOICES);
     expect(p).toContain(
       "No GenClass account and nothing to sign in to: step 2's init command (use it rather than the hand-written GenClass.init(), which has no token and so makes no dashboard link) creates the app's free dashboard link (it sends the package name, nothing else, and saves the private link in .genclass.local, which init adds to .gitignore; keep that link private), and GenClass's anonymous diagnostics stay on: its decisions and counts, no text from the page unless the app opts in, never from local hosts (every field: packages/runtime/TELEMETRY.md in that repository). Do every step yourself.",
     );
     expect(p).toContain(`npm install ${RUNTIME_PKG}`);
-    expect(p).toContain('const rt = GenClass.init({ autoState: true, mode: "heal", visual: { on: true, fix: true } });');
+    // observe (2026-11-24: detection first): no mode, no visual fix, anywhere in the prompt
+    expect(p).toBe(openSourcePrompt());
+    expect(p).toContain("const rt = GenClass.init({ autoState: true });");
+    for (const s of ["mode: \"", "data-mode", "--mode", "visual: {", "data-visual"]) expect(p, s).not.toContain(s);
     // GenClass.init finds React, Redux and Zustand state only with the discover import first and autoState: true
     expect(p).toContain('import "@genclass/runtime/discover"; // first');
     expect(p.indexOf('import "@genclass/runtime/discover"')).toBeLessThan(p.indexOf('import { GenClass } from "@genclass/runtime"'));
@@ -1513,12 +1805,20 @@ describe("/start/open-source: the open-source parts with no account; heal and th
     expect(p).toContain(
       "with GenClass's anonymous diagnostics on (the default: its decisions and counts go to genclass.dev from public hosts, never from local ones); the browser downloads its model and onnxruntime-web, public files, from cdn.jsdelivr.net",
     );
-    expect(p).toContain(`<script src="${CDN_SCRIPT}" data-mode="heal" data-visual="fix" data-devtools="local"></script>`);
-    expect(p).toContain(`npx ${RUNTIME_PKG} init --mode heal --yes does steps 1 and 2`);
-    expect(p).toContain('and adds step 3\'s dev-only overlay; the handle is then GenClass.runtime; add visual: { on: true, fix: true } to the option file it writes (data-visual="fix" on the tag it writes; Astro gets a <meta name="genclass"> line instead: add visual=fix to its content).)');
-    expect(p).toContain(
+    expect(p).toContain(`<script src="${CDN_SCRIPT}" data-devtools="local"></script>`);
+    expect(p).toContain(`npx ${RUNTIME_PKG} init --yes does steps 1 and 2`);
+    expect(p).toContain("and adds step 3's dev-only overlay; the handle is then GenClass.runtime.)");
+    expect(p).toContain("3. Mode observe, as chosen: GenClass reports and never changes what the app does.");
+    // Guard and Heal ticked: the heal mode, with the visual fix
+    const h = openSourcePrompt({ guard: true, heal: true });
+    expect(h).toContain('const rt = GenClass.init({ autoState: true, mode: "heal", visual: { on: true, fix: true } });');
+    expect(h).toContain(`<script src="${CDN_SCRIPT}" data-mode="heal" data-visual="fix" data-devtools="local"></script>`);
+    expect(h).toContain(`npx ${RUNTIME_PKG} init --mode heal --yes does steps 1 and 2`);
+    expect(h).toContain('and adds step 3\'s dev-only overlay; the handle is then GenClass.runtime; add visual: { on: true, fix: true } to the option file it writes (data-visual="fix" on the tag it writes; Astro gets a <meta name="genclass"> line instead: add visual=fix to its content).)');
+    expect(h).toContain(
       "3. Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos. In development builds also mount the devtools overlay",
     );
+    expect(h.split("\n").length).toBe(p.split("\n").length);
     // nothing turns the diagnostics off, and no aggressiveness or GENCLASS_CONFIG line is left
     for (const s of ["telemetry: false", "--no-telemetry", "data-telemetry", "aggressiveness", "GENCLASS_CONFIG", "Keep the default mode"]) expect(p, s).not.toContain(s);
     expect(p).toContain('rt.atom("search", { query: "", results: [] })');
@@ -1558,7 +1858,7 @@ describe("/start/open-source: the open-source parts with no account; heal and th
   });
 
   it("the quiet choice: telemetry off in the init line, on the tag and in init's flags, so no token and no dashboard link, nothing sent to genclass.dev", () => {
-    const p = openSourcePrompt({ ...DEFAULT_CHOICES, quiet: true });
+    const p = openSourcePrompt({ guard: true, heal: true, quiet: true });
     expect(p).toContain("leave GENCLASS_DASHBOARD and GENCLASS_REPORT unset");
     expect(p).toContain("No GenClass account and no token: nothing is sent to genclass.dev. Do every step yourself.");
     expect(p).not.toContain("dashboard link");
@@ -1575,8 +1875,8 @@ describe("/start/open-source: the open-source parts with no account; heal and th
     expect(p).not.toContain("genclass.dev/dashboard");
     // the same steps as the default prompt: only the opening, step 2's first line and the last step change
     expect(p.split("\n").length).toBe(openSourcePrompt(DEFAULT_CHOICES).split("\n").length);
-    // quiet with observe
-    const o = openSourcePrompt({ quiet: true });
+    // quiet with the default mode, observe
+    const o = openSourcePrompt({ ...DEFAULT_CHOICES, quiet: true });
     expect(o).toContain("const rt = GenClass.init({ telemetry: false, autoState: true });");
     expect(o).toContain(`<script src="${CDN_SCRIPT}" data-telemetry="off" data-devtools="local"></script>`);
     expect(o).toContain(`npx ${RUNTIME_PKG} init --no-telemetry --yes does steps 1 and 2 and shows the diff`);
@@ -1618,11 +1918,17 @@ describe("/start/open-source: the open-source parts with no account; heal and th
 
   it("the page: ticking the choices rewrites the copied prompt with the server's own openSourcePrompt, and it sends nothing", async () => {
     const r = await openSource();
-    // guard and heal start ticked: the copied prompt sets heal
+    // nothing starts ticked: the copied prompt is observe, and heal waits for guard
     expect(r.copy()).toBe(openSourcePrompt(DEFAULT_CHOICES));
-    expect(r.box("heal").checked).toBe(true);
+    expect(r.copy()).not.toContain('mode: "heal"');
+    for (const k of ["guard", "heal", "logs", "selfHost", "quiet", "deploy"]) expect(r.box(k).checked, k).toBe(false);
+    expect(r.box("heal").disabled).toBe(true);
+    // guard, then heal: the heal mode
+    r.box("guard").click();
     expect(r.box("heal").disabled).toBe(false);
-    for (const k of ["logs", "selfHost", "quiet", "deploy"]) expect(r.box(k).checked, k).toBe(false);
+    expect(r.copy()).toBe(openSourcePrompt({ guard: true }));
+    r.box("heal").click();
+    expect(r.copy()).toBe(openSourcePrompt({ guard: true, heal: true }));
     r.box("logs").click();
     r.box("selfHost").click();
     r.box("quiet").click();
@@ -1641,14 +1947,14 @@ describe("/start/open-source: the open-source parts with no account; heal and th
     // the commands copy too
     const cmds = [...r.doc.querySelectorAll(".cmds [data-copy]")].map((b) => b.getAttribute("data-copy"));
     expect(cmds).toEqual([
-      `npx ${RUNTIME_PKG} init --mode heal`,
+      `npx ${RUNTIME_PKG} init`,
       `// in the app's entry, after the lines init added\nimport { GenClass } from "@genclass/runtime";\nimport { connectAgent } from "@genclass/runtime/agent";\nif (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime);`,
       `// in the app's entry (Next.js: instrumentation-client.ts), after the lines init added\nimport { GenClass } from "@genclass/runtime";\nimport { connectAgent } from "@genclass/runtime/agent";\nif (process.env.NODE_ENV === "development" && GenClass.runtime) connectAgent(GenClass.runtime);`,
       `npx -y ${MCP_PKG} init`,
       `npx ${RUNTIME_PKG} scan http://localhost:5173/ --local`,
     ]);
     // the choices are a fieldset with a visible legend; the commands' titles are h3 under the section's h2
-    expect(r.doc.querySelector("fieldset#choices > legend")!.textContent).toBe("What the prompt sets up (Guard and Heal are on: the heal mode; both off is observe, which only reports)");
+    expect(r.doc.querySelector("fieldset#choices > legend")!.textContent).toBe("What the prompt sets up (both off is observe: it only reports; tick Guard, and Heal, when you trust it)");
     expect(r.doc.querySelectorAll(".cmds h3").length).toBe(5);
     expect(r.doc.querySelectorAll(".cmds h2").length).toBe(1);
     expect(r.urls).toEqual([]);
@@ -1661,8 +1967,8 @@ describe("/start/open-source: the open-source parts with no account; heal and th
   });
 
   it("boxes a browser brings back with the page (back, reload; no change event) rewrite the prompt on pageshow", async () => {
-    // Chromium restores boxes after the page script has run: a guard the visitor unticked comes back unticked, and heal,
-    // disabled then and so skipped, keeps the markup's tick; the prompt is still the default until pageshow
+    // Chromium restores boxes after the page script has run (here a ticked logs box, guard still off); the prompt is
+    // still the default until pageshow, which also disables heal while guard is off
     const r = await openSource();
     r.box("guard").checked = false;
     r.box("logs").checked = true;
@@ -1682,43 +1988,42 @@ describe("/start/open-source: the open-source parts with no account; heal and th
     const t = await openSource({ before: (doc) => ((doc.querySelector('#choices [data-choice="selfHost"]') as HTMLInputElement).checked = true) });
     expect(t.copy()).toBe(openSourcePrompt({ ...DEFAULT_CHOICES, selfHost: true }));
     await t.close();
-    const u = await openSource({ before: (doc) => ((doc.querySelector('#choices [data-choice="guard"]') as HTMLInputElement).checked = false) });
-    expect(u.copy()).toBe(openSourcePrompt());
+    const u = await openSource({ before: (doc) => ((doc.querySelector('#choices [data-choice="guard"]') as HTMLInputElement).checked = true) });
+    expect(u.copy()).toBe(openSourcePrompt({ guard: true }));
     expect(u.box("heal").checked).toBe(false);
-    expect(u.box("heal").disabled).toBe(true);
+    expect(u.box("heal").disabled).toBe(false);
     await u.close();
   });
 
-  it("the defaults are in the markup: guard and heal ticked, nothing else, and heal enabled until pageshow, when the browser restores boxes", async () => {
+  it("the defaults are in the markup: nothing ticked (observe), and heal enabled until pageshow, when the browser restores boxes", async () => {
     const r = await openSource({ pageshow: false });
-    // the server renders the prompt the ticked boxes make, so the page says the same without its script
+    // the server renders the prompt the boxes make, so the page says the same without its script
     expect(r.html).toContain(`data-copy="${esc(openSourcePrompt(DEFAULT_CHOICES))}"`);
-    expect(r.html).toMatch(/<input type="checkbox" data-choice="guard" checked>/);
-    expect(r.html).toMatch(/<input type="checkbox" data-choice="heal" checked>/);
-    for (const k of ["logs", "selfHost", "quiet", "deploy"]) expect(r.html, k).toMatch(new RegExp(`<input type="checkbox" data-choice="${k}">`));
+    for (const k of ["guard", "heal", "logs", "selfHost", "quiet", "deploy"]) expect(r.html, k).toMatch(new RegExp(`<input type="checkbox" data-choice="${k}">`));
     expect(r.html).not.toContain('data-choice="eager"');
     // Chromium skips disabled boxes when it restores them, so heal must not be disabled before pageshow
     expect(r.box("heal").disabled).toBe(false);
-    expect(r.box("heal").checked).toBe(true);
+    expect(r.box("heal").checked).toBe(false);
     expect(r.copy()).toBe(openSourcePrompt(DEFAULT_CHOICES));
-    // a restored unticked heal under a ticked guard stays unticked, and enabled
-    r.box("heal").checked = false;
+    // a restored ticked guard and heal come back as the heal mode on pageshow
+    r.box("guard").checked = true;
+    r.box("heal").checked = true;
     r.box("logs").checked = true;
     r.win.dispatchEvent(new r.win.Event("pageshow"));
-    expect(r.box("heal").checked).toBe(false);
+    expect(r.box("heal").checked).toBe(true);
     expect(r.box("heal").disabled).toBe(false);
-    expect(r.copy()).toBe(openSourcePrompt({ guard: true, logs: true }));
+    expect(r.copy()).toBe(openSourcePrompt({ guard: true, heal: true, logs: true }));
     await r.close();
-    // with nothing restored, pageshow keeps the defaults
+    // with nothing restored, pageshow keeps the defaults, and heal waits for guard
     const t = await openSource();
-    expect(t.box("heal").checked).toBe(true);
-    expect(t.box("heal").disabled).toBe(false);
+    expect(t.box("heal").checked).toBe(false);
+    expect(t.box("heal").disabled).toBe(true);
     expect(t.copy()).toBe(openSourcePrompt(DEFAULT_CHOICES));
     // the page says what stays on and what the one choice turns off
     expect(t.html).toContain("the runtime's anonymous diagnostics stay on");
     expect(t.html).toContain("<b>Nothing sent to genclass.dev</b>");
     expect(t.html).toContain("https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md");
-    expect(t.html).toContain("with <code>--no-telemetry</code> nothing is sent to genclass.dev, and without <code>--mode heal</code> the mode is observe");
+    expect(t.html).toContain("with <code>--no-telemetry</code> nothing is sent to genclass.dev; the mode is observe (it only reports) until you add <code>--mode guard</code> or <code>--mode heal</code>");
     await t.close();
   });
 
@@ -1751,5 +2056,71 @@ describe("/start/open-source: the open-source parts with no account; heal and th
     expect(startPage("n")).not.toContain("/start/open-source");
     for (const html of [loginPage("n", { google: false, github: false, next: null }), signupPage("n", { google: false, github: false, next: "/account/new?name=shop" })])
       expect(html).toContain('<a href="/start">Create a dashboard without an account</a>');
+  });
+});
+
+describe("the site the visitor checked names their first app (the owner, 2026-11-24: \"it should write down polarparts.ca ... and let them change it\")", () => {
+  const account = { id: "A".repeat(22), email: "ada@example.com", emailVerified: false, google: false, githubLogin: null, created: "2026-10-01T00:00:00.000Z" };
+  const shop = { id: "0123456789abcdef", name: "Shop" };
+  const DAY = 864e5;
+  /** The page's body in happy-dom, then its site script run with this browser's "gc-site" (or a storage that throws). */
+  function run(html: string, kept: unknown, opts: { throws?: boolean } = {}) {
+    const win = new Window({ url: "https://genclass.dev/account" });
+    win.document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(html)![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
+    const storage = { getItem: (k: string) => { if (opts.throws) throw new Error("blocked"); return k === "gc-site" && kept !== undefined ? (typeof kept === "string" ? kept : JSON.stringify(kept)) : null; } };
+    if (html.includes(SITE_CHECKED_JS)) new Function("document", "localStorage", SITE_CHECKED_JS)(win.document, storage);
+    return { doc: win.document, close: () => win.happyDOM.close() };
+  }
+  const site = (o: Record<string, unknown> = {}) => ({ host: "polarparts.ca", name: "polarparts.ca", at: Date.now() - DAY, ...o });
+  const firstRun = () => getStartedPage("n", { account, projects: [], glance: glanceOf(), command: null });
+
+  it("Get started: with no app yet, the name field is filled in with the site checked, and says so", () => {
+    const { doc, close } = run(firstRun(), site());
+    expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("polarparts.ca");
+    expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(false);
+    close();
+  });
+
+  it("Get started: nothing kept, kept over 14 days ago, a blank or broken value, or storage that throws: an empty field", () => {
+    for (const [kept, opts] of [[undefined, {}], [site({ at: Date.now() - 15 * DAY }), {}], [site({ name: "  " }), {}], ["{not json", {}], [site(), { throws: true }]] as const) {
+      const { doc, close } = run(firstRun(), kept, opts);
+      expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("");
+      expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(true);
+      close();
+    }
+  });
+
+  it("Get started with an app already: no site script on the page", () => {
+    const g = glanceOf({ first: { id: shop.id, name: "Shop", token: "gc_TestToken0123456789abc", live: false }, steps: [{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: false }] });
+    const html = getStartedPage("n", { account, projects: [shop], glance: g, command: "npx genclass init gc_TestToken0123456789abc" });
+    expect(html).not.toContain(SITE_CHECKED_JS);
+    expect(html).not.toContain('id="appname"');
+  });
+
+  it("Create a new app: an empty name is filled in with the site checked, and says so; the visitor can still change it", () => {
+    const { doc, close } = run(newProjectPage("n", { account, projects: [] }), site());
+    const input = doc.querySelector("#appname") as unknown as { value: string; readOnly: boolean };
+    expect(input.value).toBe("polarparts.ca");
+    expect(input.readOnly).toBe(false);
+    expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(false);
+    expect(doc.querySelector("#namehint")!.textContent).toBe("From the site you checked. You can change it.");
+    close();
+  });
+
+  it("Create a new app: ?name= wins over what this browser kept; with neither, no hint", () => {
+    const named = run(newProjectPage("n", { account, projects: [], suggested: "snowday-predictor.ca" }), site());
+    expect((named.doc.querySelector("#appname") as unknown as { value: string }).value).toBe("snowday-predictor.ca");
+    expect((named.doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(false);
+    named.close();
+    const none = run(newProjectPage("n", { account, projects: [] }), undefined);
+    expect((none.doc.querySelector("#appname") as unknown as { value: string }).value).toBe("");
+    expect((none.doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(true);
+    none.close();
+  });
+
+  it("Create a new app: no suggestion when an app of the account already has that name", () => {
+    const { doc, close } = run(newProjectPage("n", { account, projects: [{ id: shop.id, name: "PolarParts.ca" }] }), site());
+    expect((doc.querySelector("#appname") as unknown as { value: string }).value).toBe("");
+    close();
   });
 });

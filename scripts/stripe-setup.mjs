@@ -4,7 +4,8 @@
 //   STRIPE_SECRET_KEY=sk_test_... node scripts/stripe-setup.mjs     test mode first
 //   STRIPE_SECRET_KEY=sk_live_... node scripts/stripe-setup.mjs     then live
 //
-// The key is for GenClass's own Stripe account ("GenClass", in the Stripe organization "GenClass"). GenClass used to
+// The key is for GenClass's own Stripe account, "GenClass, Inc." (acct_1UbrVURxjlQiodf9, since 2026-11-28; before
+// that, "GenClass", acct_1UQIFDKdAcQCxrpH). GenClass used to
 // bill through a Stripe account shared with another business, and this script keeps the rules it had then: it creates,
 // finds and edits only GenClass's own objects, and never lists, changes, archives or deletes anything else
 // (telemetry-worker/README.md, "Stripe object ownership"):
@@ -77,6 +78,8 @@ export const API_VERSION = /export const STRIPE_VERSION = "([^"]+)"/.exec(stripe
 export const EVENTS = [...(/export const WEBHOOK_EVENTS = \[([^\]]+)\]/.exec(stripeTs)?.[1] ?? "").matchAll(/"([a-z_.]+)"/g)].map((m) => m[1]);
 /** The offer to stay's coupon id and terms, as the worker has them (src/stripe.ts RETENTION_COUPON, RETENTION_MAX). */
 export const RETENTION_COUPON = /export const RETENTION_COUPON = "([a-z0-9_]+)"/.exec(stripeTs)?.[1];
+/** The most seats one account holds on a per_seat plan (telemetry-worker/src/plans.ts MAX_SEATS): the portal's maximum. */
+export const MAX_SEATS = Number(/export const MAX_SEATS = (\d+);/.exec(readFileSync(join(WORKER, "src/plans.ts"), "utf8"))?.[1] ?? 200);
 const retentionMax = /export const RETENTION_MAX = \{ percent: (\d+), months: (\d+) \}/.exec(stripeTs);
 export const RETENTION = retentionMax ? { percent: Number(retentionMax[1]), months: Number(retentionMax[2]) } : null;
 const PLANS = JSON.parse(readFileSync(process.env.GENCLASS_PLANS_FILE ? resolve(process.env.GENCLASS_PLANS_FILE) : join(ROOT, "billing/plans.json"), "utf8"));
@@ -114,7 +117,7 @@ function form(params) {
 /**
  * The Billing Portal's subscription_update feature. Plans sold by quantity (billing/plans.json per_seat or per_app) let the buyer
  * change the seats or apps there: a quantity update of that product's own prices and nothing else (never a switch of price),
- * charged or credited at once. Only products and prices this run found or made (`made`: plan id to { product,
+ * charged or credited at once, between the plan's limits.min_seats (Business: 5; else 1) and MAX_SEATS. Only products and prices this run found or made (`made`: plan id to { product,
  * planned, prices }); a product only planned in a dry run, or one with no price yet, is left out, and with none the
  * feature stays off, as before per-seat plans.
  */
@@ -123,9 +126,9 @@ export function seatUpdate(plans, made = {}) {
   // is then a list
   const products = plans
     .filter((p) => p.per_seat === true || p.per_app === true)
-    .flatMap((p) => [].concat(made[p.id] ?? []))
+    .flatMap((p) => [].concat(made[p.id] ?? []).map((m) => ({ ...m, min: Number.isInteger(p.limits?.min_seats) && p.limits.min_seats >= 1 ? p.limits.min_seats : 1 })))
     .filter((m) => !m.planned && m.prices.length)
-    .map((m) => ({ product: m.product, prices: m.prices }));
+    .map((m) => ({ product: m.product, prices: m.prices, adjustable_quantity: { enabled: true, minimum: m.min, maximum: MAX_SEATS } }));
   return products.length ? { enabled: true, default_allowed_updates: ["quantity"], proration_behavior: "always_invoice", products } : { enabled: false };
 }
 

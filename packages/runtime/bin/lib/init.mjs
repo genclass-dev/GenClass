@@ -14,8 +14,9 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readText, walkSkipped, walkSources } from "./detect.mjs";
-import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText } from "./edit.mjs";
+import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
 import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./plan.mjs";
+import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
 import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tokenInFiles } from "./token.mjs";
@@ -28,25 +29,28 @@ const REPO = "https://github.com/genclass-dev/GenClass/blob/main";
 export const TELEMETRY_URL = `${REPO}/packages/runtime/TELEMETRY.md`;
 export const INTERCEPTION_URL = "https://genclass.dev/docs/interception";
 export const PRIVACY_URL = `${REPO}/PRIVACY.md`;
-/** The plans page: forwarding to Sentry, PostHog and Datadog is not part of the free runtime; the genclass.dev collector does it on the Team and Enterprise plans. */
+/** The plans page: forwarding to Sentry, PostHog and Datadog is not part of the free runtime; the genclass.dev collector does it for an account's apps. */
 export const PRICING_URL = "https://genclass.dev/pricing";
 /**
- * What a dashboard shows, said under every dashboard link the CLI prints: Free the totals, Pro the rest (since
- * 2026-11-12). Through a host CLI (`genclass`, whose commands come with Pro: init and connect run there only once
- * the account has it) the lines do not offer Pro again: they say where the rest is.
+ * What a dashboard shows, said under every dashboard link the CLI prints. No plan is named here: what each plan shows
+ * is genclass.dev's (billing/plans.json; since its version 10, 2026-12-04, Free has every problem, its fix prompts and
+ * visitor analytics too), so the lines point at the plans page. Through a host CLI (`genclass`) they say where the
+ * same is in the terminal.
  */
 export const FREE_LINES = HOST_CLI
   ? ["Every problem, the pages it happens on, a fix prompt for each and visitor analytics, in the terminal:", `${CMD} dashboard`]
   : [
-      "Free shows this app's totals for the last 7 days. Every problem, the pages it happens on, a fix prompt for",
-      `each and visitor analytics come with Pro (3 days free): ${PRICING_URL}. This link again: ${CMD} dashboard`,
+      "The dashboard: every problem, the pages it happens on, a fix prompt for each and visitor analytics.",
+      `What each plan shows: ${PRICING_URL}. This link again: ${CMD} dashboard`,
     ];
 
 export const USAGE = `Usage:
   genclass-runtime init   [--mode observe|guard|heal] [--token <gc_...> | --no-token]
-                          [--no-telemetry | --telemetry] [--model-url <url>]
+                          [--no-telemetry | --telemetry] [--analytics | --no-analytics]
+                          [--model-url <url>]
                           [--sink console-json|webhook:<url>]
-                          [--yes] [--dry-run] [--no-install] [--devtools] [--no-network] [--cwd <dir>]
+                          [--yes] [--dry-run] [--no-install] [--devtools] [--agent-link] [--no-network]
+                          [--cwd <dir>]
   genclass-runtime remove [--yes] [--dry-run] [--keep-package] [--cwd <dir>]
 
 init     finds your framework, installs ${PKG} (this version, ${VERSION}; an older one already in the
@@ -62,9 +66,10 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
   --token <gc_...> use this app token (no network). By default, on a new setup and only once you
                    approve the changes (or pass --yes), init creates one at genclass.dev (sending
                    package.json's name), writes it into what it adds, and saves the token and your
-                   private dashboard link in ${LOCAL_FILE} (the dashboard is free; visitor analytics
-                   come with the Pro plan; \`dashboard\` prints the link again). Signed in (\`login\`), init first asks
-                   whether the new app goes into your GenClass account instead (--yes or --in-account: it does)
+                   private dashboard link in ${LOCAL_FILE} (the dashboard is free, and \`dashboard\`
+                   prints the link again; what each plan shows: ${PRICING_URL}). Signed in
+                   (\`login\`), init first asks whether the new app goes into your GenClass account
+                   instead (--yes or --in-account: it does)
   --no-token       no token, no network (no dashboard; you can add one later: ${START_URL})
   --no-telemetry   turn off GenClass's anonymous diagnostics (on by default; see TELEMETRY.md and
                    PRIVACY.md). Written as an option file (genclass.config.ts/js, imported right before
@@ -72,6 +77,15 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
                    --no-token (a dashboard only gets data while telemetry is on)
   --telemetry      undo --no-telemetry: back to the default (on, but never from local hosts); init
                    takes the opt-out out and writes no telemetry option of its own
+  --analytics      turn on visitor analytics for this app's dashboard (off by default): page views, time
+                   on a page, scroll depth, clicks per element (named from markup, never its text), where
+                   visits come from and the device class. No cookies; one localStorage entry holds the
+                   visit. They need the app's token and telemetry on, never run on localhost, and every
+                   telemetry opt-out and Global Privacy Control turn them off. Written as analytics: true
+                   in the option file, data-analytics="on" on a script tag, analytics=on in the Astro
+                   meta line. Where the law asks for consent to analytics (the EU, EEA and UK), leave
+                   them off and call runtime.analytics.start() once the visitor agrees (TELEMETRY.md)
+  --no-analytics   undo --analytics: init takes the option out again (back to the default, off)
   --model-url <u>  use a self-hosted model directory (made with \`fetch-model\`), e.g. /genclass-model/,
                    with ONNX Runtime from <u>ort/ (for a Content-Security-Policy without cdn.jsdelivr.net)
   --sink <name>    also send every detection and intervention to your own side, with no new dependency:
@@ -87,6 +101,11 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
   --no-install     do not run the package manager
   --devtools       also add the devtools overlay on your dev pages (off by default; --no-devtools
                    is still accepted and changes nothing)
+  --agent-link     also add the dev-only lines that connect your running app to your coding agent
+                   (GenClass's MCP server, npx -y @genclass/mcp init), right after the auto import:
+                   import { connectAgent } from "@genclass/runtime/agent" and a call to it under
+                   import.meta.env.DEV (Next.js and webpack: process.env.NODE_ENV === "development"), so a
+                   production build drops them. On an app that already has GenClass, only those lines
   --no-network     do not ask npm for newer releases (--dry-run, --no-token and --no-telemetry do not
                    ask either)
   --keep-package   remove: leave ${PKG} installed
@@ -113,8 +132,11 @@ const BOOL = {
   sync: "sync",
   "no-telemetry": "noTelemetry",
   telemetry: "telemetry",
+  analytics: "analytics",
+  "no-analytics": "noAnalytics",
   "no-token": "noToken",
   "in-account": "inAccount",
+  "agent-link": "agentLink",
   brief: "brief",
   help: "help",
   h: "help",
@@ -158,6 +180,9 @@ export function parse(argv, spec = { bool: BOOL, value: VALUE }) {
   }
   if (o.mode && !MODES.includes(o.mode)) throw new UsageError(`--mode must be observe, guard or heal`);
   if (o.noTelemetry && o.telemetry) throw new UsageError(`--telemetry and --no-telemetry contradict each other`);
+  if (o.analytics && o.noAnalytics) throw new UsageError(`--analytics and --no-analytics contradict each other`);
+  if (o.analytics && o.noTelemetry) throw new UsageError(`--analytics needs telemetry on (visitor analytics are sent with it): drop --no-telemetry`);
+  if (o.analytics && o.noToken) throw new UsageError(`--analytics needs the app's token (visitor analytics only feed its dashboard): drop --no-token`);
   if (o.token !== undefined && o.noToken) throw new UsageError(`--token and --no-token contradict each other`);
   if (o.token !== undefined && o.noTelemetry) throw new UsageError(`--no-telemetry means no token (a dashboard only gets data while telemetry is on): drop --token`);
   if (o.token !== undefined && !TOKEN_RE.test(o.token)) throw new UsageError(`--token must be "gc_" followed by 22 letters or digits (get one: ${START_URL})`);
@@ -353,7 +378,7 @@ function printMoneyAdvice(money, cfgFile) {
 
 /** The scan command (cli-scan): a headless pass of the measured checks over a URL. */
 // inside the `genclass` command it is that command's own scan
-export const SCAN_CMD = HOST_CLI ? `${CMD} scan <url>` : "npx @genclass/runtime@beta scan <url>";
+export const SCAN_CMD = HOST_CLI ? `${CMD} scan <url>` : "npx @genclass/runtime scan <url>";
 
 /** One sentence when the project looks mostly static (issue 94): GenClass has little to find there. */
 function printLittleToWatch(kind) {
@@ -375,12 +400,14 @@ function printRecommendations(recs) {
 
 // ----------------------------------------------------------------------------------------- options
 
-/** The options init writes: { token?, telemetry?, model?, sinks? } (empty: none). */
+/** The options init writes: { token?, telemetry?, analytics?, model?, sinks? } (empty: none). */
 export function configOf(o, token) {
   const c = {};
   if (token) c.token = token;
   if (o.noTelemetry) c.telemetry = false;
   else if (o.telemetry) c.telemetry = true;
+  if (o.analytics) c.analytics = true;
+  else if (o.noAnalytics) c.analytics = false;
   if (o.modelUrl) {
     const u = o.modelUrl.endsWith("/") ? o.modelUrl : `${o.modelUrl}/`;
     c.model = { baseUrl: u, ortWasmPaths: `${u}ort/` };
@@ -428,6 +455,37 @@ function briefTelemetry(cfg) {
   out(`  ${c.gray(`Off: ${CMD} init --no-telemetry`)}`);
   out(`  ${c.gray("What is sent:")}`);
   out(`  ${c.gray(TELEMETRY_URL)}`);
+}
+
+/** What visitor analytics count and keep, in one sentence (TELEMETRY.md "Interaction analytics" is the full list). */
+const ANALYTICS_WHAT = "page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class go to this app's dashboard. No cookies; one localStorage entry holds the visit. Never from localhost.";
+/** The consent advice of TELEMETRY.md, said wherever init turns analytics on. */
+const ANALYTICS_CONSENT = "Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), turn them off and call runtime.analytics.start() once the visitor agrees.";
+export const ANALYTICS_URL = `${TELEMETRY_URL}#interaction-analytics`;
+/** The command that turns them off again: the `genclass` command has a short name for init's own flag. */
+const ANALYTICS_OFF = HOST_CLI ? `${CMD} analytics off` : `${CMD} init --no-analytics`;
+
+/** Visitor analytics disclosure (--analytics): that they are on, what is counted and kept, consent, how to turn them off. */
+function analyticsNotice(cfg, where) {
+  if (cfg.analytics === undefined) return;
+  if (cfg.analytics === false) {
+    row("Analytics", `off ${c.gray("(--no-analytics)")}`);
+    return;
+  }
+  row("Analytics", `${c.bold("on")} ${c.gray(`(--analytics${where ? `, written to ${where}` : ""})`)}`);
+  more(`Visitor analytics: ${ANALYTICS_WHAT}`);
+  more(ANALYTICS_CONSENT);
+  // on a line of its own, so a narrow terminal never breaks the command in two
+  more(`Off: ${c.cyan(ANALYTICS_OFF)}`);
+  more(`What is sent: ${ANALYTICS_URL}`);
+}
+
+/** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that analyticsNotice says. */
+function briefAnalytics(cfg) {
+  if (cfg.analytics !== true) return;
+  briefLines(`Visitor analytics are on: ${ANALYTICS_WHAT}`);
+  briefLines(ANALYTICS_CONSENT);
+  out(`  ${c.gray(`Off: ${ANALYTICS_OFF}`)}`);
 }
 
 /**
@@ -498,7 +556,10 @@ function cspAdvice(project, files, cfg) {
 
 /**
  * init with options on a project init already set up: the options file (or the script tag's attributes, or the
- * Astro meta line) changes in place, or is added next to the marked auto import. Returns the changes (may be empty).
+ * Astro meta line) changes in place, or is added next to the marked auto import. `marked` may also be a hand-written
+ * setup's files (keyFitsHandWritten): the options file then goes right before its own `/auto` import, and the line
+ * that imports it is marked, so `remove` takes out both and leaves the person's import. Returns the changes (may be
+ * empty).
  */
 function planConfigSwitch(project, cwd, marked, cfg, readText) {
   const changes = [];
@@ -516,7 +577,7 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
     let after = before;
     if (/\.html?$/.test(f)) after = switchTagConfig(before, cfg);
     else if (/\.astro$/.test(f)) after = switchMetaConfig(before, cfg);
-    else if (!isEmptyConfig({ ...cfg, telemetry: cfg.telemetry === true && !cfg.model ? undefined : cfg.telemetry })) {
+    else if (!isEmptyConfig(writtenConfig(cfg))) {
       // the JS line init wrote: put the options import right before it
       const lines = before.split("\n");
       // (a marked line, or a line inside a block init created)
@@ -529,7 +590,10 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
       let spec = posix(relative(dirname(f), file)).replace(/\.[cm]?[jt]sx?$/, "");
       if (!spec.startsWith(".")) spec = `./${spec}`;
       const indent = /^\s*/.exec(lines[at])[0];
-      lines.splice(at, 0, `${indent}import ${q}${spec}${q}${semi}${lines[at].includes(`// ${MARK}`) ? ` // ${MARK}` : ""}`);
+      // marked like the line it goes before, and always in a file init did not write (inside a block init created,
+      // the block's own markers cover it)
+      const markIt = lines[at].includes(`// ${MARK}`) || !hasMarker(before);
+      lines.splice(at, 0, `${indent}import ${q}${spec}${q}${semi}${markIt ? ` // ${MARK}` : ""}`);
       after = lines.join("\n");
       const ch = configFileChange(file, cfg);
       changes.push({ ...ch, rel: rel(file) });
@@ -543,6 +607,21 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
   return { changes, where };
 }
 
+/**
+ * Whether a hand-written setup (`manual`: its files, manualRefs) can be given its key without touching the person's
+ * code: it brings GenClass in with `import "@genclass/runtime/auto"` (or /auto/<mode>) in a JS or TS module and has no
+ * options file next to it yet, so the key goes into init's own options file, imported right before that line. A
+ * GenClass.init() call, a script tag, or the Nuxt and Astro integrations take the key in their own options: no.
+ */
+export function keyFitsHandWritten(project, cwd, manual) {
+  if (!manual?.length) return false;
+  try {
+    return planConfigSwitch(project, cwd, manual, { token: PENDING_TOKEN }, readText).changes.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ init
 
 /**
@@ -552,7 +631,7 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
 async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
   let changes = planned;
   if (what.mode) row("Mode", `${o.mode} ${c.gray("(switching what init added)")}`);
-  if (what.options) row("Options", `${what.options} ${c.gray("(changing what init added)")}`);
+  if (what.options) row("Options", `${what.options} ${c.gray(what.byHand ? "(in a file of its own, imported right before your GenClass import)" : "(changing what init added)")}`);
   out();
   out(`  ${c.bold("Changes")}`);
   out();
@@ -599,25 +678,91 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
   return { code: 0, applied: true, tk };
 }
 
+/**
+ * `init --agent-link` on an app that already has GenClass: the dev-only lines that connect its pages to the coding
+ * agent's MCP server (agent-link.mjs), shown and asked first (--yes applies, --dry-run only shows). Returns the exit
+ * code: 0 when they are there (added now, or already), 1 when they could not be placed (the lines are printed).
+ */
+async function addAgentLink(o, project, cwd, files) {
+  const plan = planAgentLink(project, cwd, files);
+  if (plan.done) {
+    row("Agent link", `already in ${plan.where}`);
+    out();
+    return 0;
+  }
+  if (!plan.changes.length) {
+    out(`  ${c.yellow(sym.warn)} Could not add the agent link here: ${plan.manual}.`);
+    out(`  Add these lines where the app starts, in a part only development builds run:`);
+    for (const l of agentLinkLines(devCondition(project) ?? undefined)) out(`    ${c.cyan(l)}`);
+    out();
+    return 1;
+  }
+  // the agent entry ships from 0.3.0-beta.1: an older runtime in the project would fail the dev build's import
+  const have = project.has?.(PKG) ? (installedVersion(cwd) ?? versionInSpec(project.deps[PKG])) : null;
+  if (!project.has?.(PKG)) out(`  ${c.yellow(sym.warn)} ${PKG} is not in package.json: install it (${CMD} init does) for these lines to build.`);
+  else if (have && compareVersions(have, "0.3.0-beta.1") === -1) out(`  ${c.yellow(sym.warn)} ${PKG} ${have} has no agent entry (0.3.0-beta.1 and later): ${CMD} init upgrades it.`);
+  row("Agent link", `${plan.changes[0].rel} ${c.gray("(development builds only: a production build drops these lines)")}`);
+  out();
+  out(`  ${c.bold("Changes")}`);
+  out();
+  for (const ch of plan.changes) printChange({ ...ch, file: ch.rel });
+  out();
+  if (o.dryRun) {
+    out(`  ${c.gray("Dry run: nothing was written.")}`);
+    out();
+    return 0;
+  }
+  if (!o.yes) {
+    const ok = await confirm("Add these lines?");
+    if (ok === null) {
+      out(`  Not a terminal, so nothing was written. Re-run with ${c.bold("--yes")} to add them.`);
+      out();
+      return 1;
+    }
+    if (!ok) {
+      out(`  Nothing changed.`);
+      out();
+      return 0;
+    }
+  }
+  for (const ch of plan.changes) writeChange(ch);
+  out(`  ${c.green(sym.ok)} ${c.bold("Agent link added.")} ${c.gray(`(${plan.changes.map((ch) => ch.rel).join(", ")}; ${CMD} remove takes it out)`)}`);
+  out();
+  return 0;
+}
+
 /** "the new app's token, telemetry off, model /genclass-model/, sinks webhook:/genclass" */
 const describeConfig = (cfg) =>
   [
     cfg.token ? (cfg.token === PENDING_TOKEN ? "the new app's token" : `token ${cfg.token}`) : null,
     cfg.telemetry === false ? "telemetry off" : cfg.telemetry ? "telemetry on" : null,
+    cfg.analytics === true ? "visitor analytics on" : cfg.analytics === false ? "visitor analytics off" : null,
     cfg.model ? `model ${cfg.model.baseUrl}` : null,
     cfg.sinks?.length ? `sinks ${cfg.sinks.join(", ")}` : null,
   ]
     .filter(Boolean)
     .join(", ");
 
-/** Telemetry as the marked files set it (an existing setup): false when init wrote the opt-out. */
+/**
+ * Telemetry and visitor analytics as the marked files set them (an existing setup): `telemetry: false` when init
+ * wrote the opt-out, `analytics: true` when it wrote the opt-in.
+ */
 function currentConfig(files) {
+  const cur = {};
   for (const f of files) {
     const t = readText(f) ?? "";
-    if (/GENCLASS_CONFIG\s*=\s*\{[^;]*\btelemetry\s*:\s*false/.test(t) || /data-telemetry=["']?off/.test(t) || /<meta[^>]*name=["']genclass["'][^>]*telemetry=off/.test(t)) return { telemetry: false };
+    if (/GENCLASS_CONFIG\s*=\s*\{[^;]*\btelemetry\s*:\s*false/.test(t) || /data-telemetry=["']?off/.test(t) || /<meta[^>]*name=["']genclass["'][^>]*telemetry=off/.test(t)) cur.telemetry = false;
+    if (analyticsIn(t)) cur.analytics = true;
   }
-  return {};
+  return cur;
 }
+
+/** Whether a file's text turns visitor analytics on: the options init writes, or `analytics: true` in a hand-written GenClass.init(). */
+const analyticsIn = (t) =>
+  /GENCLASS_CONFIG\s*=\s*\{[^;]*\banalytics\s*:\s*true\b/.test(t) ||
+  /GenClass\.init\(\s*\{[^)]*\banalytics\s*:\s*true\b/.test(t) ||
+  /data-analytics=["']?on\b/.test(t) ||
+  /<meta[^>]*name=["']genclass["'][^>]*\banalytics=on\b/.test(t);
 
 /**
  * --model-url pointing into the app's public folder that `fetch-model --ort wasm` filled: no WebGPU ONNX Runtime
@@ -660,9 +805,12 @@ function planToken(o, project, cwd, marked, fresh) {
   return { pending: true, name: project.pkg?.name || project.name };
 }
 
-/** cfg without its token (what init writes when no token could be created). */
+/**
+ * cfg without its token (what init writes when no token could be created), and without the analytics opt-in: visitor
+ * analytics only feed the app's dashboard, so without a token the runtime would warn on every page and record nothing.
+ */
 const withoutToken = (cfg) => {
-  const { token: _t, ...rest } = cfg;
+  const { token: _t, analytics: _a, ...rest } = cfg;
   return rest;
 };
 
@@ -860,7 +1008,11 @@ export function inspectProject(o) {
   const local = readLocal(cwd);
   // the key: in init's markers, else in a hand-written setup's files (GenClass.init({ token }), a meta tag, the
   // integrations' options), else in .genclass.local
-  return { cwd, project, files, marked, handWritten: !marked.length && manual.length > 0, fresh: !marked.length && !manual.length, token: tokenInFiles(marked) ?? tokenInFiles(manual) ?? local?.token ?? null, local };
+  // visitor analytics: on when init's options, or a hand-written setup's own, turn them on
+  const analytics = (marked.length ? marked : manual).some((f) => analyticsIn(readText(f) ?? ""));
+  const handWritten = !marked.length && manual.length > 0;
+  // keyFits: a hand-written setup that connect can give its key without touching the person's code (keyFitsHandWritten)
+  return { cwd, project, files, marked, handWritten, keyFits: handWritten && keyFitsHandWritten(project, cwd, manual), fresh: !marked.length && !manual.length, token: tokenInFiles(marked) ?? tokenInFiles(manual) ?? local?.token ?? null, local, analytics };
 }
 
 /**
@@ -920,11 +1072,18 @@ export async function init(o, ctx = {}) {
   const files = walkSources(cwd);
   const marked = files.filter((f) => hasMarker(readText(f) ?? ""));
   // a hand-written setup (no init markers): init leaves the code alone, so no token is created for it
-  const handWritten = !marked.length && manualRefs(files).length > 0;
-  const fresh = !marked.length && !manualRefs(files).length;
+  const manual = marked.length ? [] : manualRefs(files);
+  const handWritten = !marked.length && manual.length > 0;
+  const fresh = !marked.length && !manual.length;
+  // --agent-link on an app that already has GenClass (init's or its own): only the lines that connect it to the agent
+  if (o.agentLink && !fresh) return addAgentLink(o, project, cwd, files);
+  // ...except its key, when one is given for it (connect: the account's app, or a new one; --token) and it fits
+  // without touching the person's code (keyFitsHandWritten: `import "@genclass/runtime/auto"`, as GenClass's starter
+  // templates have it). The key goes into init's options file, imported right before that line, shown first
+  const keyed = handWritten && (!!o.token || ctx.create !== undefined) && !o.noToken && !o.noTelemetry && keyFitsHandWritten(project, cwd, manual);
   // no network here: a new project (tk.pending) is created only after the user approved the changes (settleToken)
   let tk;
-  if (handWritten) tk = { why: "GenClass is set up by hand here: pass token to GenClass.init()" };
+  if (handWritten && !keyed) tk = { why: "GenClass is set up by hand here: pass token to GenClass.init()" };
   else if (ctx.create !== undefined && !o.dryRun) tk = { pending: true, name: ctx.create, account: ctx.creds };
   else if (ctx.create !== undefined) tk = { why: "dry run", wouldCreate: true, account: ctx.creds, chosen: true };
   else {
@@ -932,7 +1091,16 @@ export async function init(o, ctx = {}) {
     if (ctx.app && tk.token === ctx.app.token) tk = { ...tk, source: `your account's app "${ctx.app.name}"`, app: ctx.app, account: ctx.creds };
   }
   if (tk.write) cfg = { token: tk.token, ...cfg };
-  else if (tk.pending) cfg = { token: PENDING_TOKEN, ...cfg };
+  // (a dry run of connect on a hand-written setup shows the change it would make, with the stand-in for the key)
+  else if (tk.pending || (keyed && tk.wouldCreate)) cfg = { token: PENDING_TOKEN, ...cfg };
+  // --analytics on a setup that has no token and gets none here (telemetry off, set up by hand, made without one):
+  // the option is not written, since the runtime would record nothing and warn on every page
+  const noAnalytics = cfg.analytics === true && !tk.token && !tk.pending && !tk.wouldCreate;
+  if (noAnalytics) {
+    const { analytics: _a, ...rest } = cfg;
+    cfg = rest;
+    row("Analytics", `not turned on: visitor analytics need this app's token and telemetry on (${tk.why ?? "no token"}). ${HOST_CLI ? `${CMD} setup` : `${CMD} connect`} gives the app one.`, c.yellow(sym.warn));
+  }
   // an older @genclass/runtime in the project (0.2.x from `npx @genclass/runtime init` without @beta) is upgraded:
   // without that, this init would write options and imports the installed runtime does not have
   const older = project.framework !== "html" ? olderRuntime(project, cwd) : null;
@@ -941,9 +1109,9 @@ export async function init(o, ctx = {}) {
   if (older) row("Package", `${PKG} ${older} is older than this init (${VERSION})${install ? "; init upgrades it" : ": upgrade it (--no-install)"}`, c.yellow(sym.warn));
   const spec = installSpec(o);
 
-  if (marked.length || manualRefs(files).length) {
-    const where = (marked.length ? marked : manualRefs(files)).map((f) => posix(relative(cwd, f)));
-    row("Setup", marked.length ? `already added by init in ${where.join(", ")}` : `GenClass is already imported in ${where.join(", ")}; init leaves your code alone`);
+  if (marked.length || manual.length) {
+    const where = (marked.length ? marked : manual).map((f) => posix(relative(cwd, f)));
+    row("Setup", marked.length ? `already added by init in ${where.join(", ")}` : `GenClass is already imported in ${where.join(", ")}; ${actor} ${keyed ? "adds this app's key next to it and leaves that import as it is" : "leaves your code alone"}`);
     // `init --mode <m>` again: switch what init added to that mode, in place (GenClass.init() keeps the first
     // runtime's options, so a later GenClass.init({ mode }) in app code would not change it)
     const switches = o.mode
@@ -955,9 +1123,9 @@ export async function init(o, ctx = {}) {
           .filter((ch) => ch.after !== ch.before)
       : [];
     // --no-telemetry / --telemetry / --model-url again: change (or add) the options init wrote, on top of a mode switch
-    if (marked.length && !isEmptyConfig(cfg)) {
+    if ((marked.length || keyed) && !isEmptyConfig(cfg)) {
       const byFile = new Map(switches.map((ch) => [ch.file, ch]));
-      const sw = planConfigSwitch(project, cwd, marked, cfg, (f) => byFile.get(f)?.after ?? readText(f));
+      const sw = planConfigSwitch(project, cwd, marked.length ? marked : manual, cfg, (f) => byFile.get(f)?.after ?? readText(f));
       for (const ch of sw.changes) {
         const prev = byFile.get(ch.file);
         byFile.set(ch.file, prev ? { ...ch, before: prev.before } : ch);
@@ -967,6 +1135,7 @@ export async function init(o, ctx = {}) {
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
     out();
     telemetryNotice(isEmptyConfig(cfg) ? currentConfig(marked) : { ...currentConfig(marked), ...cfg }, null);
+    analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
     tokenRow(tk);
     const overlay = o.devtools && !HOST_CLI ? null : overlayHint(project, overlayFiles(marked).map((f) => posix(relative(cwd, f))));
     if (overlay) row("Overlay", overlay, c.yellow(sym.warn));
@@ -975,7 +1144,7 @@ export async function init(o, ctx = {}) {
     cspAdvice(project, files, cfg);
     out();
     if (switches.length) {
-      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null }, tk);
+      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed }, tk);
       dashboardNotice(r.tk ?? tk, cwd, r.applied);
       return r.code;
     }
@@ -1003,7 +1172,13 @@ export async function init(o, ctx = {}) {
   // nothing init sets up is drawn on a page unless asked for (--devtools; never through a host CLI such as genclass):
   // findings go to the console and the dashboard. --no-devtools, the opt-out of 0.3.0-beta.6 and earlier, is a no-op
   const devtools = !!o.devtools && !o.noDevtools && !HOST_CLI;
-  const planFor = (config) => planInit(project, { mode: o.mode, devtools, cdn: o.cdn, sri: !o.noSri, sync: !!o.sync, strategy: o.strategy, config }, { pkgDir: PKG_DIR, version: VERSION });
+  const planFor = (config) => {
+    const p = planInit(project, { mode: o.mode, devtools, cdn: o.cdn, sri: !o.noSri, sync: !!o.sync, strategy: o.strategy, config }, { pkgDir: PKG_DIR, version: VERSION });
+    // --agent-link: the dev-only lines that connect the running app to the coding agent, after the auto import
+    if (!o.agentLink || p.manual || !p.changes.length) return p;
+    const linked = withAgentLink(project, p.changes);
+    return linked ? { ...p, changes: linked } : { ...p, notes: [...(p.notes ?? []), `The agent link was not added (${devCondition(project) ? "no auto import to put it after" : "no known way to tell this project's development builds"}). By hand, in a development-only part of the app: ${agentLinkLines().join(" ")}`] };
+  };
   const plan = planFor(cfg);
   if (plan.manual || !plan.changes.length) {
     out(`  ${c.yellow(sym.warn)} Could not add GenClass automatically: ${plan.manual ?? "nothing to change"}.`);
@@ -1015,14 +1190,18 @@ export async function init(o, ctx = {}) {
     row("Entry", posix(relative(cwd, plan.entry)));
     row("Mode", `${o.mode ?? "observe"}${o.mode ? "" : c.gray(" (default: reports only, never changes anything; --mode guard lets it act)")}`);
   }
-  const cfgAtOf = (changes, config) => changes.find((ch) => /genclass\.config\.[cm]?[jt]s$/.test(ch.file))?.rel ?? (config.telemetry === false || config.sinks?.length ? changes[0]?.rel : null);
+  const cfgAtOf = (changes, config) => changes.find((ch) => /genclass\.config\.[cm]?[jt]s$/.test(ch.file))?.rel ?? (config.telemetry === false || config.analytics === true || config.sinks?.length ? changes[0]?.rel : null);
   let cfgAt = cfgAtOf(plan.changes, cfg);
   if (brief) {
     out();
     out(`  ${c.bold(project.name)} ${c.gray(`${sym.dot} ${project.label}${project.pm ? ` ${sym.dot} ${project.pm}` : ""} ${sym.dot} ${posix(relative(cwd, plan.entry))}`)}`);
     briefLines(`Adds ${PKG} ${VERSION} in ${o.mode ?? "observe"} mode${o.mode ? "" : ": it reports and never changes anything"}.`, (l) => l);
     briefTelemetry(cfg);
-  } else telemetryNotice(cfg, cfgAt);
+    briefAnalytics(cfg);
+  } else {
+    telemetryNotice(cfg, cfgAt);
+    analyticsNotice(cfg, cfgAt);
+  }
   if (!ctx.creds) tk = await offerAccount(o, tk);
   if (brief && tk.pending && tk.account) briefLines(`The app goes into ${accountWhere(tk.account.account)} as "${String(tk.name ?? "").slice(0, 80) || "unnamed"}".`);
   else tokenRow(tk);
@@ -1079,6 +1258,9 @@ export async function init(o, ctx = {}) {
     return 1;
   }
   if (changes !== plan.changes) cfgAt = cfgAtOf(changes, tk.token ? cfg : withoutToken(cfg));
+  // no token could be made: the analytics opt-in was left out with it (withoutToken)
+  const analyticsOn = cfg.analytics === true && !!tk.token;
+  if (cfg.analytics === true && !tk.token) out(`  ${c.yellow(sym.warn)} Visitor analytics were left off: they need the app's token. Once the app has one: ${c.cyan(`${CMD} init --analytics`)}`);
   // a project created just now: keep its private link before writing anything else (it is shown only once)
   const saved = tk.created ? persistCreated(tk, cwd) : null;
   for (const ch of changes) {
@@ -1097,6 +1279,7 @@ export async function init(o, ctx = {}) {
   if (brief && (tk.created?.account || tk.app)) {
     out(`  ${c.green(sym.ok)} ${c.bold("GenClass is in your app.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
     briefLines("What it finds shows in the browser console as [GenClass] lines, and on your dashboard once the site is deployed.");
+    if (analyticsOn && HOST_CLI) briefLines(`Visitors are counted from then on too: ${CMD} analytics`);
     printMoneyAdvice(money, cfgAt);
     // the address part and the command each stay whole on a line of their own
     out(`  ${c.gray("Off for one page: ?genclass=off")}`);
@@ -1114,6 +1297,7 @@ export async function init(o, ctx = {}) {
   if (devtools && changes.some((ch) => /devtools/.test(ch.after))) out(`    ${sym.dot} An overlay at the bottom right of dev pages shows what GenClass sees (${c.bold("Alt+Shift+G")}).`);
   out(`    ${sym.dot} Findings also appear in the browser console as ${c.cyan("[GenClass] ...")} lines.`);
   if (cfg.sinks?.length) out(`    ${sym.dot} They also reach ${c.cyan(cfg.sinks.join(", "))}: ${cfg.sinks.map((s) => SINK_WHAT[sinkBase(s)] ?? s).join("; ")}.`);
+  if (analyticsOn) out(`    ${sym.dot} Visitors are counted on your dashboard once the site is deployed (never from localhost).`);
   out();
   printMoneyAdvice(money, cfgAt);
   printLittleToWatch(quiet);

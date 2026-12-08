@@ -12,8 +12,9 @@
 //   never as measured; a design whose site does not answer over HTTPS is dropped.
 // - The digest lives for one request. What is kept: a count per account and UTC day (suggest_usage), for the plan's
 //   daily number, which goes after 3 days; and the last answer per account and app (suggest_results: the plan, the
-//   ideas and the designs, not the digest), so Free can be shown it again, and a plan out of runs for the day its
-//   last one (a paid plan otherwise gets a new answer on every run).
+//   ideas and the designs, not the digest), so a plan that shows part of it (suggestions.shown; Free until plans.json
+//   version 10) can be shown it again, and a plan out of runs for the day its last one (a plan that shows every item
+//   otherwise gets a new answer on every run).
 // - What the request may hold is fixed here: an app's name, framework, site address, payment provider, host and what
 //   its site says it is about (title and description, 300 characters), and per failed check its id, area, title,
 //   weight and at most 3 evidence lines of 160 characters. Anything else in the body is dropped. The `genclass`
@@ -78,7 +79,7 @@ export interface Design {
   why: string | null;
   prompt: string;
 }
-/** One whole answer, as kept (suggest_results) and as Pro sees it. */
+/** One whole answer, as kept (suggest_results) and as a plan that shows every item (suggestions.shown null) sees it. */
 export interface SuggestAnswer {
   source: "model" | "checks";
   items: PlanItem[];
@@ -297,11 +298,87 @@ export const resetStandIns = (): void => standIns.clear();
  * that gains it starts using it without a change here. The key is never logged, nor is anything sent or answered.
  */
 export async function modelText(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<string | null> {
+  const m = await modelMessage(env, f, tag, body, timeoutMs);
+  return m && typeof m.content === "string" ? m.content : null;
+}
+
+/** One function call the model asked for: its name and its arguments as the JSON text it wrote (unchecked). */
+export interface ModelToolCall {
+  name: string;
+  arguments: string;
+}
+
+/**
+ * modelText for a request that offers the model tools (Cluks, src/cluks.ts): the answer's text, which may be null when
+ * it only calls tools, and the function calls it asked for, as written (at most 8; the caller checks every one).
+ * Null as modelText is. The calls are only returned: nothing here runs them.
+ */
+export async function modelMessage(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<{ content: string | null; tool_calls: ModelToolCall[] } | null> {
+  const res = await postModel(env, f, tag, MODEL_URL, body, timeoutMs);
+  if (!res) return null;
+  try {
+    const j = (await res.json().catch(() => null)) as { choices?: { message?: { content?: unknown; tool_calls?: unknown } }[] } | null;
+    const msg = j?.choices?.[0]?.message;
+    const text = msg?.content;
+    const calls: ModelToolCall[] = [];
+    for (const raw of (Array.isArray(msg?.tool_calls) ? msg!.tool_calls : []).slice(0, 8)) {
+      const fn = (raw && typeof raw === "object" ? (raw as { function?: unknown }).function : null) as { name?: unknown; arguments?: unknown } | null;
+      if (fn && typeof fn.name === "string" && fn.name.length <= 64) calls.push({ name: fn.name, arguments: typeof fn.arguments === "string" ? fn.arguments.slice(0, 8000) : "{}" });
+    }
+    if (typeof text !== "string" && !calls.length) return null;
+    return { content: typeof text === "string" ? text : null, tool_calls: calls };
+  } catch {
+    console.log(`${tag}: the model's answer could not be read`);
+    return null;
+  }
+}
+
+/** OpenAI's Responses API: a reasoning model takes function tools only here, not on /v1/chat/completions. */
+export const RESPONSES_URL = "https://api.openai.com/v1/responses";
+
+/**
+ * modelMessage on the Responses API (Cluks, src/cluks.ts; 2026-11-30: the configured reasoning model refused function
+ * tools on /v1/chat/completions, with or without reasoning_effort). `body(model)` is a Responses request (`input`,
+ * flat function `tools`, `max_output_tokens`). The answer's text is its output_text parts joined; the function calls
+ * are its function_call items, as written (at most 8, unchecked). Null as modelMessage is.
+ */
+export async function modelResponse(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<{ content: string | null; tool_calls: ModelToolCall[] } | null> {
+  const res = await postModel(env, f, tag, RESPONSES_URL, body, timeoutMs);
+  if (!res) return null;
+  try {
+    const j = (await res.json().catch(() => null)) as { output?: unknown } | null;
+    let text = "";
+    const calls: ModelToolCall[] = [];
+    for (const item of Array.isArray(j?.output) ? (j!.output as Record<string, unknown>[]) : []) {
+      if (!item || typeof item !== "object") continue;
+      if (item.type === "message" && Array.isArray(item.content)) {
+        for (const part of item.content as Record<string, unknown>[]) if (part && part.type === "output_text" && typeof part.text === "string") text += part.text;
+      } else if (item.type === "function_call" && typeof item.name === "string" && item.name.length <= 64 && calls.length < 8) {
+        calls.push({ name: item.name, arguments: typeof item.arguments === "string" ? item.arguments.slice(0, 8000) : "{}" });
+      }
+    }
+    if (!text && !calls.length) {
+      console.log(`${tag}: the model's answer held no text and no call`);
+      return null;
+    }
+    return { content: text || null, tool_calls: calls };
+  } catch {
+    console.log(`${tag}: the model's answer could not be read`);
+    return null;
+  }
+}
+
+/**
+ * One request to a model API at `url`, with the key: the response when it answered 2xx, else null (logged). When the
+ * key has no model of the configured name, the newest one it has of the same family and tier is asked instead
+ * (standIn), and the log says which. The key is never logged, nor is anything sent or answered.
+ */
+async function postModel(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, url: string, body: (model: string) => Record<string, unknown>, timeoutMs: number): Promise<Response | null> {
   const key = (env.OPENAI_API_KEY ?? "").trim();
   if (!key) return null;
   const wanted = modelName(env);
   const call = (model: string) =>
-    f(MODEL_URL, {
+    f(url, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
       body: JSON.stringify(body(model)),
@@ -326,9 +403,7 @@ export async function modelText(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL
       }
       standIns.set(wanted, other);
     }
-    const j = (await res.json().catch(() => null)) as { choices?: { message?: { content?: unknown } }[] } | null;
-    const text = j?.choices?.[0]?.message?.content;
-    return typeof text === "string" ? text : null;
+    return res;
   } catch (e) {
     console.log(`${tag}: the model request failed: ${e instanceof Error && e.name === "TimeoutError" ? "timeout" : "error"}`);
     return null;

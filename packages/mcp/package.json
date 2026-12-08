@@ -1,8 +1,8 @@
 {
   "name": "@genclass/mcp",
-  "version": "0.2.2",
+  "version": "0.2.4",
   "mcpName": "io.github.genclass-dev/genclass",
-  "description": "GenClass for coding agents: an MCP server that sees what happens inside your app's pages (clicks, requests, the order responses arrived, state writes, errors), re-runs them with the network answering in different orders to find race conditions, and replays one exact order to prove a fix. Runs on your machine; anything it sends is opt-in; no dependencies.",
+  "description": "GenClass MCP server: lets a coding agent see what happened in your web app's pages, re-run them with responses arriving in different orders to find race conditions, and replay one exact order to check a fix. Runs on your machine.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -10,7 +10,7 @@
     "url": "git+https://github.com/genclass-dev/GenClass.git",
     "directory": "packages/mcp"
   },
-  "homepage": "https://genclass.dev",
+  "homepage": "https://genclass.dev/docs/mcp",
   "bugs": { "url": "https://github.com/genclass-dev/GenClass/issues" },
   "keywords": [
     "mcp",
@@ -24,8 +24,17 @@
     "flaky",
     "debugging",
     "playwright",
-    "genclass"
+    "genclass",
+    "cursor",
+    "codex",
+    "vscode",
+    "windsurf",
+    "gemini-cli",
+    "ai-agents",
+    "browser-debugging",
+    "frontend-debugging"
   ],
+  "author": "GenClass, Inc. (https://genclass.dev)",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

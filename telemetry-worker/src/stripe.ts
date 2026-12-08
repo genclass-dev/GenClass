@@ -36,7 +36,7 @@
 // - A plan is granted only once Stripe has the money: a subscription the account has not been granted yet counts only
 //   when its latest invoice is paid (or asks for nothing), not when Stripe calls it active while a bank debit is still
 //   processing; invoice.paid brings it back when the payment clears.
-// - A trial only on an account's first subscription: a plan's trial_days (Team: 3) go on a Checkout for a customer that
+// - A trial only on an account's first subscription: a plan's trial_days (Pro: 7) go on a Checkout for a customer that
 //   has never had a subscription (billing.ts checkoutProject), never on a switch or a later one. Every Checkout still
 //   collects a payment method up front (payment_method_collection "always"), and a subscription in Stripe's trialing
 //   status that the account has not been granted yet counts only with a saved payment method (cardOnFile); Stripe
@@ -75,8 +75,9 @@
 //   NOTIFY_WEBHOOK) only once Stripe reports that plan's price paid: the subscription's latest invoice (fetched with it)
 //   is paid and has a positive line on that price (a first invoice, which a switch from another plan is too), seen on
 //   invoice.paid or on the subscription's own events.
-// - A plan sold per seat (billing/plans.json per_seat: Team) is one subscription item whose quantity is the seats: the
-//   buyer picks it on GenClass's billing page (1 to MAX_SEATS), Checkout shows it and lets them change it there, and
+// - A plan sold per seat (billing/plans.json per_seat: Business since version 8) is one subscription item whose quantity
+//   is the seats: the buyer picks it on GenClass's billing page (the plan's min_seats to MAX_SEATS), monthly or yearly
+//   when the plan has a yearly price, Checkout shows it and lets them change it there within the same range, and
 //   afterwards they change it in the Billing Portal (GenClass's configuration allows a quantity update for those
 //   products only, never a switch of price; scripts/stripe-setup.mjs). The webhook writes the quantity Stripe has now
 //   to accounts.seats with the plan, so seats follow the subscription like the plan does; src/team.ts reads them.
@@ -85,7 +86,7 @@
 import type { Env } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
-import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, ownedPrice, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Plan, type PlanId } from "./plans.js";
+import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
 
 export const STRIPE_API = "https://api.stripe.com";
@@ -415,16 +416,19 @@ export function managedPayments(env: Env, plan: Plan): boolean {
 export async function checkoutSession(
   env: Env,
   f: Fetch,
-  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null },
+  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; interval?: Interval; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null },
 ): Promise<string> {
   // free days only on a first subscription (the caller decides), never on a switch, and only what Stripe allows (1 to 730)
   const trialDays = !o.switchFrom && Number.isInteger(o.trialDays) && o.trialDays! >= 1 && o.trialDays! <= 730 ? o.trialDays! : 0;
-  // the price for the buyer's country (src/plans.ts priceFor), else the plan's own
-  const lookup = priceFor(o.plan, o.country).stripe_lookup_keys.monthly;
-  if (!lookup) throw new StripeError(`the ${o.plan.name} plan has no monthly price`, 400);
-  // a plan sold per seat: the quantity is the seats asked for, and the buyer can still change it on Stripe's page
+  // yearly: the plan's own yearly price (country prices are monthly only); monthly: the price for the buyer's country
+  // (src/plans.ts priceFor), else the plan's own
+  const yearly = o.interval === "yearly";
+  const lookup = yearly ? o.plan.stripe_lookup_keys.yearly : priceFor(o.plan, o.country).stripe_lookup_keys.monthly;
+  if (!lookup) throw new StripeError(`the ${o.plan.name} plan has no ${yearly ? "yearly" : "monthly"} price`, 400);
+  // a plan sold per seat: the quantity is the seats asked for (its minimum when none or too few), and the buyer can
+  // still change it on Stripe's page within the same range
   const perSeat = byQuantity(o.plan);
-  const seats = perSeat ? (cleanSeats(o.seats ?? 1) ?? 1) : 1;
+  const seats = perSeat ? (seatsToBuy(o.plan, o.seats ?? minSeats(o.plan)) ?? minSeats(o.plan)) : 1;
   if (o.switchFrom !== undefined && !idOf(o.switchFrom)) throw new StripeError("not a subscription id", 400);
   const closed: string[] = [];
   if (!o.fresh) {
@@ -473,7 +477,7 @@ export async function checkoutSession(
         mode: "subscription",
         customer: o.customer,
         client_reference_id: o.account.id,
-        line_items: [perSeat ? { price, quantity: seats, adjustable_quantity: { enabled: true, minimum: 1, maximum: MAX_SEATS } } : { price, quantity: 1 }],
+        line_items: [perSeat ? { price, quantity: seats, adjustable_quantity: { enabled: true, minimum: minSeats(o.plan), maximum: MAX_SEATS } } : { price, quantity: 1 }],
         // back from a switch, the page waits for the new plan
         success_url: backId ? `${back}&done=1` : `${o.origin}/account/billing?done=1${o.switchFrom ? `&to=${o.plan.id}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
         cancel_url: next ? `${o.origin}${next}` : back,
@@ -714,7 +718,10 @@ export interface SubscriptionState {
   lookupKey: string | null;
   periodEnd: string | null;
   cancelAtPeriodEnd: boolean;
-  /** For a plan sold per seat: the quantity of its subscription item (1 to MAX_SEATS; a larger one reads as MAX_SEATS). Else null. */
+  /**
+   * For a plan sold per seat, or a quantity above 1 (a subscription bought per seat before its plan became flat: Pro,
+   * plans.json version 7): the quantity of its subscription item (1 to MAX_SEATS; a larger one reads as MAX_SEATS). Else null.
+   */
   seats: number | null;
 }
 
@@ -756,7 +763,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
     lookupKey,
     periodEnd: isoOf(end),
     cancelAtPeriodEnd: status !== "canceled" && (sub?.cancel_at_period_end === true || typeof sub?.cancel_at === "number"),
-    seats: priced && byQuantity(priced) ? (cleanSeats(quantity) ?? (typeof quantity === "number" && quantity > MAX_SEATS ? MAX_SEATS : 1)) : null,
+    seats: priced && (byQuantity(priced) || (typeof quantity === "number" && quantity > 1)) ? (cleanSeats(quantity) ?? (typeof quantity === "number" && quantity > MAX_SEATS ? MAX_SEATS : 1)) : null,
   };
 }
 
@@ -1245,7 +1252,8 @@ export async function applySubscription(x: EventContext, account: BillingAccount
       "UPDATE accounts SET plan = ?, subscription_id = ?, subscription_status = ?, past_due_since = ?, current_period_end = ?, cancel_at_period_end = ?, " +
         "stripe_mode = ?, seats = ?, apps_kept = CASE WHEN ? = 'free' OR subscription_id IS NOT ? THEN NULL ELSE apps_kept END WHERE id = ? AND stripe_customer_id = ?",
     )
-    // the seats follow the subscription like the plan: a plan that is not sold per seat, or that ended, has none
+    // the seats follow the subscription like the plan: a plan that is not sold per seat (unless the subscription pays
+    // for more than one: bought per seat before version 7), or that ended, has none
     .bind(s.plan, subId, s.status, pastDueSince, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), s.plan === "free" ? null : s.seats, s.plan, subId, account.id, customer)
     .run();
   return { status: "applied", ours: true, account: account.id, plan: s.plan };

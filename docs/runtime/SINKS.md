@@ -2,7 +2,7 @@
 
 How to send GenClass's detections, interventions and other records to your own side: the `console-json` and
 `webhook` adapters, sinks by name in the zero-code setups, a sink of your own, what a record holds and what the webhook
-sends. For `@genclass/runtime` 0.3.0 (`0.3.0-beta.0` on the npm `beta` dist-tag). The option reference is in
+sends. For `@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`). The option reference is in
 [API.md](API.md#see-it-where-you-already-look) and [OPTIONS-SPEC.md](OPTIONS-SPEC.md) (§4.11).
 
 ## Which versions have sinks?
@@ -27,12 +27,12 @@ not turn a sink off, and a sink sends nothing to GenClass.
 With `/auto` or the script tag you write no adapter code yourself:
 
 ```bash
-npx @genclass/runtime@beta init --sink webhook:/genclass   # or console-json; repeat it or comma-separate
+npx @genclass/runtime init --sink webhook:/genclass   # or console-json; repeat it or comma-separate
 ```
 
 ```html
 <meta name="genclass" content="sink=webhook:/genclass+console-json">     <!-- + joins names: commas separate the meta keys -->
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.0" data-sink="webhook:/genclass,console-json"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0" data-sink="webhook:/genclass,console-json"></script>
 <script>window.GENCLASS_CONFIG = { sinks: ["webhook:https://collector.example/genclass"] };</script>
 ```
 

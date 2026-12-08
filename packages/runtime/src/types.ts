@@ -517,13 +517,18 @@ export interface RouteRule {
 }
 
 export interface RequestScope {
-  /** Pass-through: not observed at all (no op, no hold). */
+  /**
+   * Pass-through: not observed at all (no op, no hold). Like `protect`, an entry matches the URL as sent or with its
+   * path as a server routes on it.
+   */
   ignore?: RequestMatcher[];
   /**
    * Observed and reported, but never held, delayed, retried, replayed, hedged, coalesced, served from cache or
    * discarded; neither are the state writes its response callbacks make (the request's causal chain). Recommended for
    * payment, checkout and sign-in endpoints. A string "preset:payments" or "preset:auth" stands for that preset's
-   * matchers (`protectPreset()`, `PROTECT_PRESETS`), for JSON configs.
+   * matchers (`protectPreset()`, `PROTECT_PRESETS`), for JSON configs. An entry matches the URL as sent or with its
+   * path as a server routes on it (percent-decoded, `;` path parameters dropped, dot segments and repeated slashes
+   * resolved), so "/api/checkout" also covers "/api/check%6Fut" and "/api/checkout;jsessionid=1". Case-sensitive.
    */
   protect?: Array<RequestMatcher | `preset:${string}`>;
   /** Cross-origin requests are always passive; "ignore" also stops observing them. Default "observe". */
@@ -866,7 +871,7 @@ export interface InitOptions {
    * record on the console) and `@genclass/runtime/sinks/webhook` (batched POSTs to a URL you configure). The zero-code
    * entries also take them by name (`console-json:noevidence` sends no evidence text): `window.GENCLASS_CONFIG = {
    * sinks: ["webhook:/genclass"] }`, `<meta name="genclass" content="sink=console-json">`, `data-sink="console-json"`
-   * on the script tag, or `npx @genclass/runtime@beta init --sink webhook:/genclass`. Forwarding to Sentry, PostHog or
+   * on the script tag, or `npx @genclass/runtime init --sink webhook:/genclass`. Forwarding to Sentry, PostHog or
    * Datadog is not part of the runtime (on every genclass.dev plan, Free included, the GenClass collector forwards to
    * them once turned on: https://genclass.dev/pricing); a page config that names `sentry`, `posthog` or `datadog` gets one console warning
    * that says so and nothing else.
@@ -963,10 +968,31 @@ export interface InitOptions {
    * (`genclass.analytics.<token>`) holds the visit id and the visited-before flag. Where analytics need consent
    * (the EU, EEA and UK), leave it off and call `runtime.analytics.start()` once the visitor agrees. Also
    * `data-analytics="on"`, `<meta name="genclass" content="analytics=on">`, `window.GENCLASS_CONFIG.analytics`.
-   * Since 0.3.0-beta.1 (`npm install @genclass/runtime@beta`; 0.2.x, npm's `latest` until 0.3.0, ignores it). When the
+   * `init --analytics` writes it; the `genclass` command's setup does unless it is run with `--no-analytics`.
+   * Since 0.3.0-beta.1 (0.2.x ignores it). When the
    * analytics code does not load, `runtime.analytics.reason` is "error" (the script tag also warns on the console).
    */
   analytics?: boolean;
+  /**
+   * Live Watch and recordings for the app's dashboard (beta; docs/runtime/LIVE-WATCH.md, TELEMETRY.md "Live Watch"):
+   * records what the visitor's screen shows, as structure, not video: a copy of the page (its elements, text, styles,
+   * the text of each linked stylesheet it can read, once per recording, and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
+   * tab is visible, and flags for rage clicks, errors and GenClass findings. The dashboard plays each recording
+   * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, every plan).
+   * Never a script, an inline handler, the query string, a hidden input, a password, card or one-time-code field;
+   * typed values are dots of the same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`;
+   * e-mail addresses and runs of 9 or more digits in text are dots; `data-genclass-mask` turns an element's text into
+   * dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
+   * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)
+   * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
+   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off.** Needs telemetry on and the app's `token` (or your own
+   * `telemetry.endpoint`); every telemetry opt-out and Global Privacy Control turn it off too. One `sessionStorage`
+   * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording.
+   * genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them).
+   * Anywhere else the app asks first, leave it off and call `runtime.watch.start()` once the visitor agrees. Also `data-watch="on"`, `<meta name="genclass" content="watch=on">`,
+   * `window.GENCLASS_CONFIG.watch`. Since 0.3.0-beta.8.
+   */
+  watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
   /**
    * Automatic state discovery: find the app's state without registering stores. **Default: on in the zero-code
    * entries** (`@genclass/runtime/auto*`, the script tag); off with `GenClass.init()` / `createRuntime()` unless set
@@ -992,7 +1018,7 @@ export interface InitOptions {
    */
   visual?: boolean | "local" | VisualOptions;
   /**
-   * Your app's GenClass token (`gc_` + 22 letters/digits; get one with `npx @genclass/runtime@beta init` or at
+   * Your app's GenClass token (`gc_` + 22 letters/digits; get one with `npx @genclass/runtime init` or at
    * https://genclass.dev/start). Public: it only lets this app's telemetry batches be grouped under your private
    * dashboard link. It does nothing while telemetry is off (opt-outs and Global Privacy Control still win). An invalid
    * value logs one console warning and is ignored. Also `data-token`, `<meta name="genclass" content="token=...">`,
@@ -1393,6 +1419,25 @@ export interface AnalyticsStatus {
   stop(): void;
 }
 
+/** runtime.watch: whether this page is recorded for Live Watch and recordings (InitOptions.watch), and why not. */
+export interface WatchStatus {
+  readonly enabled: boolean;
+  /**
+   * Off: "option" (not turned on), "telemetry-off", "no-token", "stopped" (`stop()`), "error" (the code did not load
+   * or 3 sends failed in a row), "plan" (the app's plan records no more this month, or the collector has no Live
+   * Watch), "unavailable" (the collector did not answer), "sampled-out" (`sample`), "too-big" (a page over 25,000
+   * nodes), "limit" (an hour or 8 MB in one recording), "automation" (a crawler or an automated browser),
+   * "unsupported", "no-crypto".
+   */
+  readonly reason?: string;
+  /** The tab's recording id while one runs (the dashboard's Recordings list shows it). */
+  readonly recording: string | null;
+  /** Start recording (after the visitor consented). Returns whether it is on; nothing while telemetry is off. */
+  start(): boolean;
+  /** Stop recording and remove the tab's recording entry (the visitor withdrew consent). `start()` turns it on again. */
+  stop(): void;
+}
+
 export interface CreateOptions extends InitOptions {
   /** Default browserClock. */
   clock?: Clock;
@@ -1765,6 +1810,8 @@ export interface Runtime {
   readonly telemetry?: TelemetryStatus;
   /** Interaction analytics for this page (InitOptions.analytics): whether they are recorded, and the consent switch. */
   readonly analytics?: AnalyticsStatus;
+  /** Live Watch and recordings for this page (InitOptions.watch, beta): whether it is recorded, and the consent switch. */
+  readonly watch?: WatchStatus;
   /**
    * The last `n` measured visual check findings (InitOptions.visual), oldest first; at most 200 are kept. An empty
    * list until the checks have run (or when they are off).

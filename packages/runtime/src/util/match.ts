@@ -2,6 +2,9 @@
 // path when it starts with "/"); any other string is a prefix, matched against the absolute URL and, when it starts
 // with "/", also against the path. RegExps are used as given. Predicates run in try/catch: `onThrow` says whether a
 // throw counts as a match (protect) or not (ignore, labels, routes). Results are cached (LRU, 256 entries).
+// `requests.protect` and `requests.ignore` also try the URL's second form (normalizeRequestUrl: the path a server
+// routes on), so "/api/check%6Fut" and "/api/checkout;jsessionid=1" are "/api/checkout" to them. Both lists only take
+// interventions away, so the broader match is safe; labels match the URL as sent.
 
 export type Channel = "fetch" | "xhr" | "ws" | "sse";
 export interface MatchInput {
@@ -55,11 +58,12 @@ export interface CompiledMatcher<T = true> {
   hits: number;
 }
 
-export function compileMatchers(list: RequestMatcherLike[] | undefined, onThrow: "match" | "nomatch"): CompiledMatcher<true> {
-  return compileValued((list ?? []).map((m) => ({ match: m, value: true as const })), onThrow);
+/** `secondForm`: an entry that does not match the URL as sent is also tried on `normalizeRequestUrl(url)`. */
+export function compileMatchers(list: RequestMatcherLike[] | undefined, onThrow: "match" | "nomatch", secondForm = false): CompiledMatcher<true> {
+  return compileValued((list ?? []).map((m) => ({ match: m, value: true as const })), onThrow, secondForm);
 }
 
-export function compileValued<T>(list: { match: RequestMatcherLike; value: T }[] | undefined, onThrow: "match" | "nomatch"): CompiledMatcher<T> {
+export function compileValued<T>(list: { match: RequestMatcherLike; value: T }[] | undefined, onThrow: "match" | "nomatch", secondForm = false): CompiledMatcher<T> {
   const tests: { t: Test; v: T }[] = [];
   for (const e of list ?? []) {
     const t = compileOne(e.match, onThrow);
@@ -79,13 +83,17 @@ export function compileValued<T>(list: { match: RequestMatcherLike; value: T }[]
         cache.set(key, c);
         return c.v;
       }
-      const path = pathOf(r.url);
       let v: T | undefined;
-      for (const x of tests)
-        if (x.t(r, path)) {
-          v = x.v;
-          break;
-        }
+      // the URL as sent, then (ignore, protect) its second form when that differs
+      forms: for (const url of secondForm ? new Set([r.url, normalizeRequestUrl(r.url)]) : [r.url]) {
+        const q = { ...r, url };
+        const path = pathOf(url);
+        for (const x of tests)
+          if (x.t(q, path)) {
+            v = x.v;
+            break forms;
+          }
+      }
       cache.set(key, { v });
       if (cache.size > 256) cache.delete(cache.keys().next().value!);
       return v;
@@ -131,6 +139,24 @@ export function normalizeRoute(path: string): string {
     else out.push(seg);
   }
   return "/" + out.join("/");
+}
+
+/**
+ * A request URL's second form for `requests.protect` and `requests.ignore`: the same URL with its path as a server
+ * routes on it (`normalizeRoute`: percent-decoded, `;` path parameters dropped, dot segments resolved, repeated slashes
+ * collapsed). A trailing slash is kept, so a prefix such as "/api/cart/" still matches; the origin, query and fragment
+ * stay as sent. A URL that does not parse (a relative one) is returned unchanged.
+ */
+export function normalizeRequestUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const p = u.pathname;
+    const n = normalizeRoute(p);
+    u.pathname = n.length > 1 && p.endsWith("/") ? n + "/" : n;
+    return u.href;
+  } catch {
+    return url;
+  }
 }
 
 /** Labels: names only. [A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars. */

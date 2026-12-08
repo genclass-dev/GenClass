@@ -21,7 +21,7 @@ import { changeConnection, createInvite, fetchAccount, fetchApp, fetchOverview, 
 import { appArg, n, pickApp } from "./app.mjs";
 import { copyText, onPath } from "./fix.mjs";
 import { asking, refused } from "./session.mjs";
-import { accountPaid, planName, readState } from "./state.mjs";
+import { accountPaid, freeCovers, MORE_APPS, planName, readState } from "./state.mjs";
 import { ago, agree, bad, clean, good, header, homeOpen, linkLine, note, planCard, PROMPT, secret, spinner, typed, warn, width, wrap } from "./tui.mjs";
 import { agentSetup } from "./views.mjs";
 
@@ -92,20 +92,18 @@ export async function apps(o = {}, deps = {}) {
       } else {
         good(`Made ${c.bold(clean(r.name, 60))}.`);
         row("Project key", r.token);
-        // plans are per project: an app past the ones Free covers needs its own, and its page says so
+        // only an app past the apps its plan covers (the server's needs_plan) waits for a plan, and its page says so;
+        // the number Free covers is the server's (offer.free.apps), never written here
         const me = await fetchOverview(creds, deps).catch(() => null);
         const made = me?.ok ? me.projects.find((p) => p.token === r.token) : null;
         const full = !!made?.needsPlan && accountPaid(me);
         if (made?.needsPlan && made.planUrl) {
           // past the apps a paying account's plan covers: nothing to pay for, so nothing is opened or waited for
-          warn(full ? "Your plan covers no more apps: more come with Enterprise, by email." : "Free covers one app: this one needs Pro.");
+          warn(full ? `Your plan covers no more apps. ${MORE_APPS}.` : `${freeCovers(me?.offer?.free)}: this one needs ${clean(me?.offer?.plan?.name ?? "a bigger plan", 20)}.`);
           out(`  ${c.gray(full ? "The address, on its plan page:" : "Its plan:")}`);
           out(`    ${c.cyan(made.planUrl)}`);
-        } else if (made?.plan?.id === "free" && made.planUrl) {
-          out(`  ${c.gray("On Free (limited). Its plan:")}`);
-          out(`    ${c.cyan(made.planUrl)}`);
         }
-        // its plan is chosen now, on its page (Pro, or Free with a reason)
+        // an app past Free's apps has its plan chosen now, on its page; one a plan covers says so in one line
         if (made?.id && !full) await planNow({ cwd: o.cwd, noBrowser: o.noBrowser, announce: true }, deps, made.id);
         note("To put GenClass into that app's code, run npx genclass in its folder and pick this app.");
       }
@@ -146,6 +144,9 @@ export async function apps(o = {}, deps = {}) {
 
 const noLimit = (v, unit = "") => (v === null ? "no limit" : `${n(v)}${unit}`);
 
+/** An app's plan in a list: "needs a plan" only past the apps its plan covers (the server's needs_plan), else its plan's name (Free too). */
+const appPlanWords = (p) => (p.needsPlan ? c.yellow("needs a plan") : p.plan.id === "free" ? c.gray(clean(p.plan.name, 20)) : c.bold(clean(p.plan.name, 20)));
+
 /** `genclass plan`: the plan, what it holds and what is used; on Free, the paid plan and Enter to start it. */
 export async function plan(o = {}, deps = {}) {
   const s = await signedIn(o, deps, "plan");
@@ -154,13 +155,17 @@ export async function plan(o = {}, deps = {}) {
   const a = await asking(o, creds, (cr) => fetchAccount(cr, deps), deps);
   // plans per project: this folder's app's plan (the setup's plan step), else, from a server from before them, the
   // account's; an older sign-in or an older server: what the overview knows is still an answer
-  // the genclass command is Pro's: an account without it is shown where Pro starts (paywall.mjs), else this folder's
-  // app's plan page when it has one to see, else (a server from before plans per project) the account's offer
+  // on a server that still sells the command, an account without it is shown where that plan starts (paywall.mjs);
+  // else this folder's app's plan page when it has one to see (an app past its plan's apps), else (a server from
+  // before plans per project) the account's offer. A Free account's way up is one line (`upgrade`), never a wait
   const cli = state.account?.cli ?? null;
   const pro = cli && !cli.paid ? cli : null;
+  const paying = accountPaid(state.account);
   const step = state.steps.find((x) => x.id === "app-plan");
   const mine = (state.projects ?? []).filter((p) => p.plan);
   const offer = pro ? null : (step?.offer ?? (mine.length ? null : a.ok ? a.offer : null));
+  // the plan a Free account can move to, in the server's words (its offer), for one line and the JSON
+  const up = !pro && !paying ? ((a.ok ? a.offer : null) ?? state.account?.offer ?? null) : null;
   if (o.json) {
     const apps = mine.map((p) => ({ id: p.id, name: p.name, plan: p.plan, needs_plan: p.needsPlan, plan_url: p.planUrl, this_folder: p.token === state.app?.token }));
     const command = cli ? { paid: cli.paid, ...(cli.paid && cli.via ? { via: cli.via } : {}), ...(pro ? { checkout_url: pro.checkoutUrl, trial_days: pro.trialDays, price: pro.price } : {}) } : null;
@@ -172,7 +177,7 @@ export async function plan(o = {}, deps = {}) {
     const shown = member
       ? { plan: { id: member.id, name: member.name, via: "team", source: member.source, owner: member.owner }, limits: { ...limits, apps: member.apps, historyDays: member.historyDays, seats: null }, includes: member.includes ?? a.includes }
       : a.ok ? { plan: a.plan, limits, includes: a.includes } : {};
-    out(JSON.stringify(a.ok ? { ok: true, plan: shown.plan, ...(member ? { own_plan: a.plan } : {}), access: a.access, team_plan: a.teamPlan ?? null, limits: shown.limits, used: a.used, includes: shown.includes, subscription: a.subscription, billing_url: a.billingUrl, offer: offer ?? (pro ? a.offer : null), cli: command, apps } : { ok: true, plan: state.account?.plan ?? null, billing_url: state.account?.billingUrl ?? null, offer, cli: command, partial: a.reauth ? "sign in again for the limits: npx genclass login" : "this genclass.dev says no more" }, null, 2));
+    out(JSON.stringify(a.ok ? { ok: true, plan: shown.plan, ...(member ? { own_plan: a.plan } : {}), access: a.access, team_plan: a.teamPlan ?? null, limits: shown.limits, used: a.used, includes: shown.includes, subscription: a.subscription, billing_url: a.billingUrl, offer: offer ?? (pro ? a.offer : up), cli: command, apps } : { ok: true, plan: state.account?.plan ?? null, billing_url: state.account?.billingUrl ?? null, offer: offer ?? up, cli: command, partial: a.reauth ? "sign in again for the limits: npx genclass login" : "this genclass.dev says no more" }, null, 2));
     return 0;
   }
   top(state);
@@ -182,7 +187,7 @@ export async function plan(o = {}, deps = {}) {
     row("Plan", c.bold(clean(state.account?.plan?.name ?? "not known", 20)));
     if (a.reauth) note("For its limits and what is used: npx genclass login, once (this sign-in is from before the command could show them).");
   } else if (a.teamPlan && a.teamPlan.id !== a.plan.id) {
-    // a member of a paying team: its seat is one the team's owner pays for (Pro is per developer), so it shows the
+    // a member of a paying team: the team's owner pays for its place (whatever the plan charges for), so it shows the
     // team's plan, the team's apps and what that plan includes, never its own Free
     const t = a.teamPlan;
     const inc = t.includes ?? a.includes;
@@ -205,8 +210,8 @@ export async function plan(o = {}, deps = {}) {
     row("Apps", a.limits.apps === null || a.access === "comp" ? `${n(a.used.apps)} ${sym.dot} no limit` : `${n(a.used.apps)} of ${n(a.limits.apps)}`);
     row("History", a.limits.historyDays === null ? "" : `${n(a.limits.historyDays)} days`);
     row("People", a.limits.seats === null ? `${n(a.used.seats)} ${sym.dot} no limit` : `${n(a.used.seats)} of ${n(a.limits.seats)}`);
-    // without Pro neither suggest nor ask runs here: their model runs are Pro's
-    if (pro) row("Model runs", "come with Pro (suggest and ask)");
+    // on a server that still sells the command, neither suggest nor ask runs without it: their model runs are its plan's
+    if (pro) row("Model runs", `come with ${clean(pro.plan, 20)} (suggest and ask)`);
     else if (a.limits.suggestionsPerDay !== null) row("Model runs", `${n(a.used.suggestionsToday)} of ${n(a.limits.suggestionsPerDay)} used today ${sym.dot} suggest and ask share them`);
     const has = [a.includes.analytics && "visitor analytics", a.includes.forwarding && "alerts to Slack, Sentry and others", a.includes.export && "the stored events as a file", a.includes.privateRepositories && "private repositories"].filter(Boolean);
     const lacks = [!a.includes.analytics && "visitor analytics", !a.includes.forwarding && "alerts to Slack, Sentry and others", !a.includes.export && "the stored events as a file", !a.includes.privateRepositories && "private repositories"].filter(Boolean);
@@ -217,10 +222,7 @@ export async function plan(o = {}, deps = {}) {
   if (mine.length) {
     out();
     out(`  ${c.bold("Apps and their plans")}`);
-    for (const p of mine) {
-      const what = p.needsPlan ? c.yellow("needs a plan") : p.plan.id === "free" ? (p.planChosen ? c.gray("Free") : c.yellow("no plan chosen")) : c.bold(clean(p.plan.name, 20));
-      out(`    ${clean(p.name, 24).padEnd(24)}  ${what}${p.token === state.app?.token ? c.gray("  this folder") : ""}`);
-    }
+    for (const p of mine) out(`    ${clean(p.name, 24).padEnd(24)}  ${appPlanWords(p)}${p.token === state.app?.token ? c.gray("  this folder") : ""}`);
   }
   if (pro) {
     await (await import("./paywall.mjs")).startPro(pro, state.account?.offer ?? (a.ok ? a.offer : null), { ...o, card: true, again: `${clean(pro.plan, 20)} has every genclass command.` }, deps);
@@ -229,6 +231,8 @@ export async function plan(o = {}, deps = {}) {
   }
   if (!offer) {
     out();
+    // on Free: the plan it can move to, in one line (what it holds is on genclass.dev/pricing and in its card)
+    if (up) out(`  ${c.gray(`${clean(up.plan.name, 20)}${up.price ? `, ${clean(up.price, 40)}` : ""}:`)} ${c.cyan("npx genclass upgrade")}`);
     linkLine("Billing, in the browser", billingUrl);
     out();
     return 0;
@@ -257,14 +261,13 @@ export async function plan(o = {}, deps = {}) {
 
 // ------------------------------------------------------------------------------------- profile, upgrade, Free
 
-/** Free's limits in a few words, from the numbers the server sent ("3 apps, 100 live fixes a month"). */
-const freeWords = (free) =>
-  [free?.apps ? `${free.apps} app${free.apps === 1 ? "" : "s"}` : null, free?.liveFixes ? `${free.liveFixes} live fixes a month` : null, free?.historyDays ? `${free.historyDays} days of history` : null].filter(Boolean).join(", ");
-
 /**
- * The line after a command for an app on Free that can have a paid plan here: Free's limits and the way up. Printed
- * after every command of the home and at the end of a command run on its own (the owner's call, 2026-11-12). Nothing
- * for an app with a plan, signed out, or where nothing is sold. Returns whether it printed.
+ * The line after a command (the owner's call, 2026-11-12: every query says where the plan stands), printed after
+ * every command of the home and at the end of a command run on its own. Since plans.json version 10 every plan has
+ * the whole command, so it says something only when there is something to do: an app of the account is past the
+ * apps its plan covers (the server's needs_plan), or, on a server that still sells the command (cli.paid false),
+ * where that plan starts. Nothing signed out, nothing for an account with nothing past its plan. Returns whether it
+ * printed.
  */
 export async function freeLine(o = {}, deps = {}) {
   let state;
@@ -275,19 +278,21 @@ export async function freeLine(o = {}, deps = {}) {
   }
   if (!state.signedIn) return false;
   const cli = state.account?.cli ?? null;
-  const offer = cli?.paid ? null : (state.account?.offer ?? upgradeOffer(state));
-  if (!offer && !(cli && !cli.paid)) return false;
-  const lim = offer ? freeWords(offer.free) : "";
-  const name = clean(cli && !cli.paid ? cli.plan : offer.plan.name, 20);
-  const price = clean((cli && !cli.paid ? cli.price : null) ?? offer?.price ?? "", 40);
-  const days = cli && !cli.paid ? cli.trialDays : offer?.trialDays;
-  // the genclass command is Pro's: Free is the website's (one app and its totals), and the line says so
-  const [first = "", ...rest] = wrap(
-    cli && !cli.paid
-      ? `You are on Free${lim ? ` (${lim})` : ""}, on the website. Every genclass command comes with ${name}${days ? `, ${days} days free` : ""}: ${homeOpen() ? "type upgrade" : "npx genclass upgrade"}`
-      : `You are on Free, which has limits${lim ? ` (${lim})` : ""}. ${name} has everything, ${days ? `${days} days free, then ${price}` : `for ${price}`}. Upgrade now: ${homeOpen() ? "type upgrade" : "npx genclass upgrade"}`,
-    width() - 6,
-  );
+  const cmd = homeOpen() ? "type upgrade" : "npx genclass upgrade";
+  let text = null;
+  if (cli && !cli.paid) {
+    // a server that still sells the command: its plan, its trial and where it starts, in the server's words
+    text = `Setting up is free; the rest of genclass comes with ${clean(cli.plan, 20)}${cli.trialDays ? `, ${cli.trialDays} days free` : ""}: ${cmd}`;
+  } else {
+    const over = (state.projects ?? []).filter((p) => p.needsPlan && !p.shared);
+    if (!over.length) return false;
+    const names = over.length === 1 ? clean(over[0].name, 30) : `${over.length} of your apps`;
+    const offer = state.account?.offer ?? null;
+    text = accountPaid(state.account)
+      ? `${names} ${over.length === 1 ? "is" : "are"} past the apps your plan covers. ${MORE_APPS}`
+      : `${freeCovers(offer?.free)}, and ${names} ${over.length === 1 ? "is" : "are"} past them${offer ? `: ${clean(offer.plan.name, 20)}${offer.price ? `, ${clean(offer.price, 40)}` : ""}` : ""}. ${cmd}`;
+  }
+  const [first = "", ...rest] = wrap(text, width() - 6);
   out();
   out(`  ${c.yellow(sym.warn)} ${c.bold(first)}`);
   for (const l of rest) out(`    ${l}`);
@@ -295,15 +300,17 @@ export async function freeLine(o = {}, deps = {}) {
 }
 
 /**
- * `genclass upgrade`: a paid plan for this folder's app (--app for another), on its plan page in the browser: the
- * paid plan large and "Try for free (limited)" small. The terminal shows the plan's card and waits for the choice.
+ * `genclass upgrade`: a paid plan, on this folder's app's plan page in the browser (--app for another): the paid plan
+ * large, in the server's words. The terminal shows the plan's card and waits for the choice. On Free that is the
+ * server's offer (Solo Dev since plans.json version 10: more apps, history and model runs); an account that pays
+ * is told what it is on, and where bigger plans are.
  */
 export async function upgrade(o = {}, deps = {}) {
   const s = await signedIn(o, deps, "upgrade");
   if ("code" in s) return s.code;
   const { state } = s;
-  // an account without Pro starts it here, for the whole account: the paywall the other commands show (paywall.mjs).
-  // Until it is started this ends as they do: the needs_pro answer, exit code 1
+  // on a server that still sells the command, an account without it starts it here, for the whole account: the
+  // paywall the other commands show (paywall.mjs). Until it is started this ends as they do: needs_pro, exit code 1
   const cli = state.account?.cli ?? null;
   const paywall = await import("./paywall.mjs");
   if (cli && !cli.paid) {
@@ -318,19 +325,20 @@ export async function upgrade(o = {}, deps = {}) {
   }
   const billingUrl = state.account?.billingUrl ?? hostUrl("/account/billing");
   const here = (state.projects ?? []).find((p) => p.token === state.app?.token && p.plan && !p.shared) ?? null;
-  // Pro already: an app past the ones it covers is Enterprise's (by email); nothing else is for sale here
+  // a paying account (its own plan, never cli.paid): an app past the ones it covers needs a bigger plan; nothing is
+  // for sale here. Free reaches the offer
   const paying = accountPaid(state.account);
   const full = paying && here?.needsPlan ? here : null;
   const offer = paying ? null : upgradeOffer(state, o.app ?? null);
   const viaTeam = cli?.via === "team" || state.account?.plan?.via === "team";
   if (o.json) {
-    if (paying) out(JSON.stringify({ ok: true, paid: true, via: viaTeam ? "team" : (cli?.via ?? null), plan: state.account?.plan ?? null, app: here?.name ?? null, needs_plan: !!full, ...(full ? { error: "the plan covers no more apps: more come with Enterprise, by email", plan_url: full.planUrl } : {}), billing_url: billingUrl }));
+    if (paying) out(JSON.stringify({ ok: true, paid: true, via: viaTeam ? "team" : (cli?.via ?? null), plan: state.account?.plan ?? null, app: here?.name ?? null, needs_plan: !!full, ...(full ? { error: "the plan covers no more apps: more come with a bigger plan", plan_url: full.planUrl, pricing_url: "https://genclass.dev/pricing" } : {}), billing_url: billingUrl }));
     else out(JSON.stringify({ ok: true, app: offer?.project?.name ?? null, plan: offer?.plan ?? null, price: offer?.price ?? null, url: offer?.checkoutUrl ?? billingUrl }));
     return 0;
   }
   top(state);
   if (full) {
-    warn(`Your plan covers no more apps, and ${clean(full.name, 30)} is one more. More apps come with Enterprise, by email.`);
+    warn(`Your plan covers no more apps, and ${clean(full.name, 30)} is one more. ${MORE_APPS}.`);
     if (full.planUrl) {
       out(`  ${c.gray("The address, on its plan page:")}`);
       out(`    ${c.cyan(full.planUrl)}`);
@@ -340,10 +348,19 @@ export async function upgrade(o = {}, deps = {}) {
   }
   if (!offer) {
     if (paying) {
-      good(viaTeam ? "You are on your team's Pro: there is nothing to upgrade." : `You are on ${clean(state.account?.plan?.id !== "free" ? (state.account?.plan?.name ?? "Pro") : "Pro", 20)}: there is nothing to upgrade.`);
-      // a grant has no subscription and no seat count; a paid plan adds people as seats in Manage billing
-      if (state.account?.plan?.source === "comp") note("Set up by GenClass: it covers every app, with no seats to add.");
-      else if (!viaTeam) note("More people on it: add seats in Manage billing, on the billing page.");
+      // the account's own plan's name, never another's: a team's member has nothing to change, its owner chooses
+      const name = clean(state.account?.plan?.name ?? "your plan", 20);
+      if (viaTeam) good(`You are on your team's ${name}: its owner chooses the plan.`);
+      else if (state.account?.plan?.source === "comp" || state.account?.plan?.source === "open" || cli?.via === "open") {
+        // a grant has no subscription and no seat count; a genclass.dev with every plan open sells nothing
+        good(`You are on ${name}: there is nothing to upgrade.`);
+        if (state.account?.plan?.source === "comp") note("Set up by GenClass: it covers every app, with no seats to add.");
+      } else {
+        good(`You are on ${name}.`);
+        // a plan sold per seat (Startup, id business) adds people as seats in Manage billing; one that is not holds
+        // one developer, and a team comes with a plan that has seats
+        note(state.account?.plan?.id === "business" ? "More people on it: add seats in Manage billing, on the billing page." : "Bigger plans, with more apps and a team: genclass.dev/pricing");
+      }
     } else if (here && here.plan.id !== "free") good(`${clean(here.name, 30)} is on ${clean(here.plan.name, 20)}.`);
     else note("Nothing to upgrade here: genclass.dev sells nothing here.");
     out(`  ${c.gray("Billing, in the browser")}`);
@@ -384,14 +401,12 @@ export async function profile(o = {}, deps = {}) {
   top(state);
   out(`  ${c.bold("Profile")}`);
   row("Signed in as", clean(state.account?.label ?? "", 60));
-  row("Plan", onFree ? `Free ${c.gray(pro ? "(website only: the genclass command comes with Pro)" : "(limited)")}` : `${c.bold(clean(state.account?.plan?.name ?? "", 20))}${viaTeam ? c.gray(state.account?.plan?.source === "comp" ? "  on your team: set up by GenClass" : "  on your team: a seat its owner pays for") : state.account?.plan?.source === "comp" ? c.gray("  set up by GenClass") : ""}`);
+  // on Free every command works (plans.json version 10); a server that still sells the command says which plan has it
+  row("Plan", onFree ? `${clean(state.account?.plan?.name ?? "Free", 20)}${pro ? c.gray(` (the genclass command comes with ${clean(pro.plan, 20)})`) : ""}` : `${c.bold(clean(state.account?.plan?.name ?? "", 20))}${viaTeam ? c.gray(state.account?.plan?.source === "comp" ? "  on your team: set up by GenClass" : "  on your team: a seat its owner pays for") : state.account?.plan?.source === "comp" ? c.gray("  set up by GenClass") : ""}`);
   if (mine.length) {
     out();
     out(`  ${c.bold("Apps and their plans")}`);
-    for (const p of mine) {
-      const what = p.needsPlan ? c.yellow("needs a plan") : p.plan.id === "free" ? (p.planChosen ? c.gray("Free") : c.yellow("no plan chosen")) : c.bold(clean(p.plan.name, 20));
-      out(`    ${clean(p.name, 24).padEnd(24)}  ${what}${p.token === state.app?.token ? c.gray("  this folder") : ""}`);
-    }
+    for (const p of mine) out(`    ${clean(p.name, 24).padEnd(24)}  ${appPlanWords(p)}${p.token === state.app?.token ? c.gray("  this folder") : ""}`);
   }
   const choices = [];
   if (pro) choices.push([`${pro.trialDays ? `Start the ${pro.trialDays}-day free trial` : `Start ${clean(pro.plan, 20)}`}  ${c.gray(clean(pro.price ?? "", 40))}`, "npx genclass upgrade", () => upgrade(o, deps)]);
@@ -441,12 +456,13 @@ export async function team(o = {}, deps = {}) {
       return 1;
     }
     const r = await asking(o, creds, (cr) => createInvite(cr, deps), deps);
-    // on Pro, a refusal for the plan is a full team: seats are added in Manage billing, not by another plan
-    if (!r.ok && r.upgradeUrl && !r.needsPro && accountPaid(state.account)) {
-      if (o.json) out(JSON.stringify({ ok: false, error: "every seat is taken: add seats in Manage billing", billing_url: billing }));
+    // a plan for one person (Free, Solo Dev): genclass.dev refuses with where the plans are (upgrade_url); a team
+    // comes with a plan that has seats. A full team of a plan with seats is the server's own sentence (Manage billing)
+    if (!r.ok && r.upgradeUrl && !r.needsPro) {
+      if (o.json) out(JSON.stringify({ ok: false, error: `a team comes with ${TEAM_PLAN}`, pricing_url: PRICING, billing_url: billing }));
       else {
         top(state);
-        seatsFull(billing);
+        onePerson(state.account?.plan?.name ?? null);
       }
       return 1;
     }
@@ -493,18 +509,27 @@ export async function team(o = {}, deps = {}) {
   for (const i of t.invites) out(`    ${c.gray(`an invite link is open${i.expires ? ` until ${day(i.expires)}` : ""}`)}`);
   for (const m of t.memberships) out(`  ${c.gray("You are also in the team of")} ${clean(m.label, 50)}${m.active ? "" : c.gray(" (not active)")}`);
   out();
-  if (t.seats !== null && t.seats <= t.used && (a.access === "paid" || a.plan.id !== "free")) seatsFull(billing, t.seats);
-  else if (t.seats !== null && t.seats <= 1) {
-    out(`  ${c.bold(`${clean(a.plan.name, 20)} is for one person.`)}`);
-    note("A team comes with Pro: everyone you invite opens the same dashboards.");
-    out(`    ${c.cyan("npx genclass upgrade")}`);
-  } else {
+  // one seat on a plan not sold per seat (Free, Solo Dev): a team is another plan's; a plan with seats (Startup, id
+  // business) adds them in Manage billing
+  if (t.seats !== null && t.seats <= 1 && a.plan.id !== "business") onePerson(a.plan.name);
+  else if (t.seats !== null && t.seats <= t.used && (a.access === "paid" || a.plan.id !== "free")) seatsFull(billing, t.seats);
+  else {
     out(`  ${c.gray("Invite someone:")} ${c.cyan("npx genclass team invite")}`);
     out(`  ${c.gray(t.seats === null ? "Remove someone or change your plan, in the browser:" : "Remove someone or add seats, in the browser:")}`);
     out(`    ${c.cyan(billing)}`);
   }
   out();
   return 0;
+}
+
+/** The plan that holds a team (seats) in plans.json version 10, and where the plans are. */
+const TEAM_PLAN = "Startup";
+const PRICING = "https://genclass.dev/pricing";
+
+/** A plan for one person (Free, Solo Dev): a team comes with a plan that has seats. */
+function onePerson(planName) {
+  out(`  ${c.bold(`${clean(planName ?? "Your plan", 20)} is for one person.`)}`);
+  note(`A team comes with ${TEAM_PLAN}: everyone you invite opens the same dashboards. Plans: genclass.dev/pricing`);
 }
 
 /** A paid plan whose seats are all taken (one seat: the buyer's): more people come with more seats, in Manage billing. */
@@ -653,7 +678,7 @@ export async function connections(o = {}, deps = {}) {
     }
     if (!r.forwarding) {
       out();
-      out(`  ${c.bold(`Alerts come with the ${clean(r.plan ?? "Pro", 20)} plan.`)}  ${c.cyan("npx genclass plan")}`);
+      out(`  ${c.bold(r.plan ? `Alerts come with the ${clean(r.plan, 20)} plan.` : "Alerts are not in this app's plan.")}  ${c.cyan("npx genclass plan")}`);
     } else {
       out();
       out(`  ${c.gray("Set one up:")} ${c.cyan("npx genclass connections add slack")}`);
@@ -712,7 +737,7 @@ export async function exportEvents(o = {}, deps = {}) {
     if (!r.ok) {
       sp?.stop(null);
       if (toStd && !o.json) {
-        process.stderr.write(`genclass export: ${r.reauth ? "sign in again: npx genclass login" : r.upgradeUrl ? "the stored events as a file come with Pro: npx genclass plan" : (r.reason ?? "it did not work")}\n`);
+        process.stderr.write(`genclass export: ${r.reauth ? "sign in again: npx genclass login" : r.upgradeUrl ? "the stored events as a file are not in this app's plan: npx genclass plan" : (r.reason ?? "it did not work")}\n`);
         return 1;
       }
       return refused(r, { what: "The stored events as a file", command: ["export", o.from ? `--from ${o.from}` : "", o.to ? `--to ${o.to}` : "", o.format ? `--format ${o.format}` : "", o.out ? `--out ${o.out}` : ""].filter(Boolean).join(" "), browserUrl: target.dashboard_url, json: o.json });

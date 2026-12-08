@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COMMANDS as ALL, nearest, run } from "../src/cli.mjs";
-import { COMMANDS, FREE_MENU, home, installShortName, menu, read, words } from "../src/home.mjs";
+import { COMMANDS, forgetKeptCurrent, FREE_MENU, home, installShortName, keepCurrent, menu, read, words } from "../src/home.mjs";
 import { forgetShortName, readPrefs, savePrefs, shorten, shortNameWorks } from "../src/name.mjs";
 import { isolate, printed, tempDir, write } from "./helpers.js";
 import { plainLines, tooWide } from "./stats.js";
@@ -100,12 +100,12 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
     try {
       const ran: string[] = [];
       const install = async (v: string) => (ran.push(v), { ok: true, text: "" });
-      const fresh = () => forgetShortName();
+      const fresh = () => (forgetShortName(), forgetKeptCurrent());
       // npx runs the newest: an older installed copy is replaced by this version
       fresh();
       const up = await at58(async () => expect(await installShortName({ interactive: () => true, install, works: () => true, installedVersion: () => "0.3.6", viaNpx: () => true })).toBe("updated"));
       expect(ran).toEqual([BUILD.version]);
-      expect(plainLines(up).join(" ")).toContain(`Updating the genclass command, 0.3.6 to ${BUILD.version}`);
+      expect(plainLines(up).join(" ")).toContain(`A newer genclass is out: updating 0.3.6 to ${BUILD.version}`);
       expect(tooWide(up)).toEqual([]);
       // the same version installed: nothing to do, and nothing asked of npm
       let asked = 0;
@@ -124,6 +124,40 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
     } finally {
       if (before === undefined) delete process.env.CI;
       else process.env.CI = before;
+    }
+  });
+
+  it("every command keeps an installed copy current, once per process; a failed update says how by hand (the 2026-11-25 sandbox run)", async () => {
+    const before = process.env.CI;
+    delete process.env.CI;
+    try {
+      const ran: string[] = [];
+      let asked = 0;
+      const latest = async () => (asked++, "99.0.0");
+      const now = Date.now() + 9 * 24 * 60 * 60_000;
+      forgetKeptCurrent();
+      // an installed copy run on its own (not npx) asks npm and updates, whatever name the screens use
+      expect(await keepCurrent({ interactive: () => true, install: async (v: string) => (ran.push(v), { ok: true, text: "" }), installedVersion: () => "0.3.12", viaNpx: () => false, latest, now })).toBe("updated");
+      expect(ran).toEqual(["99.0.0"]);
+      // once per process: the home after a command does not ask again
+      expect(await keepCurrent({ interactive: () => true, install: async (v: string) => (ran.push(v), { ok: true, text: "" }), installedVersion: () => "0.3.12", viaNpx: () => false, latest, now })).toBe("skipped");
+      expect(asked).toBe(1);
+      // not installed (npx only), not a terminal: nothing is asked
+      forgetKeptCurrent();
+      expect(await keepCurrent({ interactive: () => true, installedVersion: () => null, latest, now: now + 2 * 24 * 60 * 60_000 })).toBe("skipped");
+      forgetKeptCurrent();
+      expect(await keepCurrent({ interactive: () => false, installedVersion: () => "0.3.12", latest, now: now + 2 * 24 * 60 * 60_000 })).toBe("skipped");
+      expect(asked).toBe(1);
+      // the update fails: one line with the new version, and the way by hand
+      forgetKeptCurrent();
+      const said = await at58(async () => expect(await keepCurrent({ interactive: () => true, install: async () => ({ ok: false, text: "EACCES" }), installedVersion: () => "0.3.12", viaNpx: () => false, latest, now: now + 3 * 24 * 60 * 60_000 })).toBe("failed"));
+      expect(plainLines(said).join(" ")).toContain("genclass 99.0.0 is out, and this one is 0.3.12");
+      expect(plainLines(said).join(" ")).toContain("npm install -g genclass@latest");
+      expect(tooWide(said)).toEqual([]);
+    } finally {
+      if (before === undefined) delete process.env.CI;
+      else process.env.CI = before;
+      forgetKeptCurrent();
     }
   });
 });
@@ -154,6 +188,8 @@ describe("genclass: the home (src/home.mjs)", () => {
     expect(read("show problems")).toEqual({ command: ["problems"] });
     expect(read("open dashboard")).toEqual({ command: ["dashboard"] });
     expect(read("1", undefined, FREE_MENU)).toEqual({ command: ["upgrade"] });
+    // the setup works on Free (the owner's call, 2026-11-24), so it is on the short list
+    expect(read("2", undefined, FREE_MENU)).toEqual({ command: ["setup"] });
     expect(read("npx genclass")).toEqual({ help: true });
     // every command the command line has, including the runtime's own, is a command here and never a question
     for (const cmd of ["connect", "init", "audit"]) expect(read(`${cmd} --name shop now`)).toEqual({ command: [cmd, "--name", "shop", "now"] });
@@ -208,9 +244,21 @@ describe("genclass: the home (src/home.mjs)", () => {
     const free = await at58(async () => expect(await home({ free: true }, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest })).toBe(0));
     expect(ran[1]).toEqual(["upgrade"]);
     const freeFlat = plainLines(free).join(" ").replace(/\s+/g, " ");
-    expect(freeFlat).toContain("You are on Free: the other commands come with Pro.");
+    expect(freeFlat).toContain("You are on Free: the other commands come with Solo Dev.");
     expect(freeFlat).not.toContain("what GenClass found on your live site");
     expect(tooWide(free)).toEqual([]);
+    // signed out: the same short list, which leads to the setup and the page's free commands; fix picked by its
+    // number asks for the page's address (2026-11-25)
+    type("3", "shop.example.com", "q");
+    const out = await at58(async () => expect(await home({ free: "out" }, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest })).toBe(0));
+    expect(ran[2]).toEqual(["fix", "shop.example.com"]);
+    const outFlat = plainLines(out).join(" ").replace(/\s+/g, " ");
+    expect(outFlat).toContain("fix <url> fix a page's 3 worst problems (free)");
+    // signing in is free, and every command works then (plans.json version 10)
+    expect(outFlat).toContain("Not signed in: setup signs you in (free), then every command works. fix <url> and scan <url> need no account.");
+    expect(outFlat).toContain("Which page? Its address:");
+    expect(outFlat).not.toContain("what GenClass found on your live site");
+    expect(tooWide(out)).toEqual([]);
   });
 
   it("opening: signed out in a folder that is set up says to sign in, not that it is not set up (the 0.3.9 user stories)", async () => {
@@ -222,10 +270,29 @@ describe("genclass: the home (src/home.mjs)", () => {
     expect(fresh).toContain("Not signed in, and GenClass is not in this app yet. Type setup");
     const unset = plainLines(await at58(() => opening({ ...base, app: { name: "shop", token: null }, signedIn: true, sessionProblem: null } as never))).join(" ");
     expect(unset).toContain("GenClass is not set up in this folder yet.");
-    // on Free the next thing is Pro, not setup
-    const free = plainLines(await at58(() => opening({ ...base, app: { name: "shop", token: null }, signedIn: true, sessionProblem: null, account: { cli: { paid: false, trialDays: 3 } } } as never))).join(" ").replace(/\s+/g, " ");
-    expect(free).toContain("You are on Free. Type upgrade to start your 3-day free trial of Pro");
-    expect(free).not.toContain("Type setup");
+    // on Free the setup comes first and Pro after it (the owner's call, 2026-11-24): not set up here, setup is next
+    const cli = { paid: false, plan: "Solo Dev", trialDays: 7 };
+    const free = plainLines(await at58(() => opening({ ...base, app: { name: "shop", token: null }, signedIn: true, sessionProblem: null, account: { cli } } as never))).join(" ").replace(/\s+/g, " ");
+    expect(free).toContain("GenClass is not set up in this folder yet. Type setup");
+    expect(free).not.toContain("Type upgrade");
+    // set up, with parts left before Pro's step: those, then the trial (a step after Pro's is not counted)
+    const steps = [
+      { id: "account", title: "Account", state: "done" },
+      { id: "runtime", title: "Runtime", state: "done" },
+      { id: "agent", title: "Coding agent", state: "todo" },
+      { id: "plan", title: "Solo Dev", state: "todo" },
+      { id: "suggestions", title: "Suggestions", state: "todo" },
+    ];
+    const some = plainLines(await at58(() => opening({ ...base, steps, signedIn: true, sessionProblem: null, account: { cli } } as never))).join(" ").replace(/\s+/g, " ");
+    expect(some).toContain("Set up. 1 more step you can add (Coding agent): type setup. Then your 7-day free trial of Solo Dev.");
+    // everything before Pro's step done: the trial is next
+    const done = steps.map((x) => (x.id === "agent" ? { ...x, state: "done" } : x));
+    const all = plainLines(await at58(() => opening({ ...base, steps: done, signedIn: true, sessionProblem: null, account: { cli } } as never))).join(" ").replace(/\s+/g, " ");
+    expect(all).toContain("Your app is set up. Type upgrade to start your 7-day free trial of Solo Dev");
+    // with Pro, a step after Pro's still counts as one left
+    const pro = done.map((x) => (x.id === "plan" ? { ...x, state: "done" } : x));
+    const paid = plainLines(await at58(() => opening({ ...base, steps: pro, signedIn: true, sessionProblem: null, account: { cli: { paid: true } } } as never))).join(" ").replace(/\s+/g, " ");
+    expect(paid).toContain("Set up. 1 more step you can add (Suggestions): type setup.");
   });
 
   it("a command typed with a word it does not take is told so, not run as something else", async () => {

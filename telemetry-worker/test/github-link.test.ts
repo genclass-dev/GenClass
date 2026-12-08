@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Like, D1Stmt } from "../src/dashboard.js";
 import { RETRY_WAIT_MS, RETRY_WITHIN_MS } from "../src/github/http.js";
 import { workflowLink, workflowLinkData } from "../src/github/workflow-file.js";
+import { handle } from "../src/collector.js";
 import { advance, call, cliToken, createApp, now, refusingLimiter, resetClock, setPlan, signedIn } from "./account-helpers.js";
 import { APP_ID, CLIENT_ID, deliver, fakeGithub, githubSetup, INSTALLATION, installationCreated, OWNER, pullRequest, REPO, result, SHA1, SHA2, signature, WEBHOOK_SECRET } from "./github-helpers.js";
 
@@ -84,12 +85,24 @@ describe("github app: its pages", () => {
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
     const html = await r.text();
     expect(html).toContain('<meta name="robots" content="index, follow">');
+    // a search result and a link preview say what the page is, under its own address
+    const desc = /<meta name="description" content="([^"]+)">/.exec(html)?.[1] ?? "";
+    expect(desc).toContain("genclass-dev[bot] GitHub App comments on pull requests");
+    expect(desc.length).toBeLessThanOrEqual(160);
+    expect(html).toContain('<link rel="canonical" href="https://genclass.dev/github">');
+    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: genclass-dev[bot]">');
+    expect(html).toContain('<meta property="og:image" content="https://genclass.dev/og-dark.jpg?v=3">');
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+    // the worker's other pages stay out of search: no description, no canonical
+    const login = await (await call(env, "GET", "/login", { origin: null })).text();
+    expect(login).not.toContain('rel="canonical"');
     expect(html).toContain('href="/github/install"');
     expect(html).toContain("genclass-dev[bot] is GenClass's GitHub App.");
     expect(html).toContain("It reads the race files your workflow uploads, never your source code.");
     expect(html).toContain("Not asked for:</b> repository contents");
     expect(html).toContain("<b>Public repositories:</b> free");
-    expect(html).toContain('with the Team or Enterprise plan (<a href="/account/billing">the plans</a>). Without one, a private repository is not read at all.');
+    // plans.json version 10: every plan includes private repositories, Free too (a paid plan under version 9: test/github-link-v9.test.ts)
+    expect(html).toContain('<b>Private repositories:</b> with any genclass.dev account, Free included (<a href="/account/github">connect it</a>). Without one, a private repository is not read at all.');
     expect(html).toContain("name: genclass-races");
     // nothing else on this worker became indexable
     expect((await call(env, "GET", "/login", { origin: null })).headers.get("x-robots-tag")).toBe("noindex, nofollow");
@@ -97,6 +110,25 @@ describe("github app: its pages", () => {
     expect(install.status).toBe(302);
     expect(install.headers.get("location")).toBe("https://github.com/apps/genclass-dev/installations/new");
     expect((await call(env, "POST", "/github", { body: {} })).status).toBe(405);
+  });
+
+  it("/github is listed at one address: the same page through another host says noindex", async () => {
+    const { env } = githubSetup();
+    for (const host of ["genclass-telemetry.example.workers.dev", "www.genclass.dev"]) {
+      const r = await handle(new Request(`https://${host}/github`), env, { now });
+      expect(r.status, host).toBe(200);
+      expect(r.headers.get("x-robots-tag"), host).toBe("noindex, nofollow");
+      const html = await r.text();
+      expect(html, host).toContain('<meta name="robots" content="noindex, nofollow">');
+      expect(html, host).not.toContain('rel="canonical"');
+      expect(html, host).toContain("genclass-dev[bot] is GenClass's GitHub App.");
+    }
+    // a server that runs under another address (AUTH_ORIGIN) lists its own page there
+    const own = githubSetup({ AUTH_ORIGIN: "https://races.example.com" });
+    const mine = await handle(new Request("https://races.example.com/github"), own.env, { now });
+    expect(mine.headers.get("x-robots-tag")).toBe("index, follow");
+    expect(await mine.text()).toContain('<link rel="canonical" href="https://races.example.com/github">');
+    expect((await handle(new Request("https://genclass.dev/github"), own.env, { now })).headers.get("x-robots-tag")).toBe("noindex, nofollow");
   });
 
   it("an app under another name is shown under that name, and an open server says private repositories are included", async () => {
@@ -117,7 +149,7 @@ describe("github app: its pages", () => {
     const strip = (h: string) => h.replace(/nonce="[^"]+"/g, "");
     expect(strip(await claimed.text())).toBe(strip(plain));
     expect(plain).toContain("genclass-dev[bot] is installed");
-    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime@beta");
+    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime");
     expect(plain).not.toContain(String(INSTALLATION));
     expect(sql.rows("SELECT * FROM github_installations")).toEqual([]);
   });
@@ -134,7 +166,7 @@ describe("github app: its pages", () => {
     // what installing did, and did not do
     expect(html).toContain("<b>What installing changed:</b> nothing. Nothing is written when the app is installed, and the GenClass runtime is not added to your app or your repositories");
     expect(html).toContain("<b>What it reads:</b> the race files your workflow uploads, never your source code.");
-    expect(html).toContain("<b>What it costs:</b> public repositories are free, for every account and organization. Private repositories come with Team or Enterprise.");
+    expect(html).toContain("<b>What it costs:</b> public repositories are free, for every account and organization. Private repositories are free too, once the installation is connected to a genclass.dev account.");
     expect(html).toContain("Uninstalling the app deletes what was kept for it at once.");
     expect(html.match(/<ul class="facts">/g)!.length).toBeGreaterThanOrEqual(1);
     // the button and the five lines come before the step, and everything else is folded away
@@ -612,24 +644,9 @@ describe("github app: who manages an installation (src/github/http.ts header, sr
     expect(await (await call(s.env, "GET", "/account/github", { cookie: first.me.cookie, origin: null })).text()).toContain("managed by another GenClass account");
   });
 
-  it("connecting never takes an installation from an account whose plan includes private repositories for one whose plan does not", async () => {
-    const s = githubSetup();
-    const paying = await connected("ada@example.com", s, ownAccount());
-    withPrivatePlan(s.sql, paying.me.account.id);
-    const free = await connected("ada.second@example.com", s, ownAccount());
-    expect(managerOf(s.sql)).toBe(paying.me.account.id);
-    // with such a plan of its own it takes over, as between two accounts without one
-    withPrivatePlan(s.sql, free.me.account.id);
-    await connect(s.env, free.me, ownAccount());
-    expect(managerOf(s.sql)).toBe(free.me.account.id);
-    // an account the operator set for it by hand is kept the same way
-    const company = await signedIn(s.env, "billing@example.com");
-    withPrivatePlan(s.sql, company.account.id);
-    s.sql.db.prepare("UPDATE github_installations SET owner = ? WHERE id = ?").run(company.account.id, INSTALLATION);
-    await connected("ada.third@example.com", s, ownAccount());
-    expect(managerOf(s.sql)).toBe(company.account.id);
-  });
-
+  // (connecting never takes an installation from an account whose plan includes private repositories for one whose plan
+  // does not: since plans.json version 10 every plan includes them, so that runs on version 9's plans, in
+  // test/github-link-v9.test.ts)
   it("an organization's private repositories are not read under the plan of an account that can push to one of its repositories, and that account cannot keep them from the plan of the one set for the organization", async () => {
     const s = githubSetup();
     const gh = fakeGithub();
@@ -753,13 +770,17 @@ describe("github app: linking a repository to a GenClass app", () => {
     // the repository they cannot push to has no control, and its private status shows
     expect(html).not.toContain('data-repo="7003"');
     expect(html).toContain("you need write access on GitHub to change it");
-    expect(html).toContain("not reviewed: private repositories need a plan");
+    // every plan includes private repositories since plans.json version 10, Free too: what is missing is managing the
+    // installation (an account whose plan leaves them out, Free's under version 9: test/github-link-v9.test.ts)
+    expect(html).toContain("not reviewed: your plan counts for the installations this account manages, and it does not manage this one");
+    expect(html).not.toContain("private repositories need a plan");
     expect(html).not.toContain("other/secret");
     const api = (await (await call(env, "GET", "/api/account/github", { cookie: me.cookie, origin: null })).json()) as any;
     expect(api.repos.map((x: any) => [x.name, x.push, x.project])).toEqual([
       ["acme/docs", false, null],
       ["acme/shop", true, null],
     ]);
+    expect(api.privatePlan).toBe(true);
     // an organization's installation: nobody manages it because someone can push to its repositories
     expect(api.installations).toEqual([{ id: INSTALLATION, login: "acme", type: "Organization", selection: "selected", suspended: false, managed: false, managedElsewhere: false }]);
     expect(html).toContain("<b>acme</b> (organization, selected repositories), managed by no GenClass account");

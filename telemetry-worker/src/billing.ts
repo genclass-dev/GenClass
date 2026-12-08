@@ -1,6 +1,6 @@
 // Routes for the paid plans. Checked before the account routes (src/auth.ts); null for any other path.
 //
-//   POST /api/billing/checkout {plan: "<id>", seats?, next?}  browser session + Origin; {url} of Stripe Checkout (with
+//   POST /api/billing/checkout {plan: "<id>", seats?, next?, offer?}  browser session + Origin; {url} of Stripe Checkout (with
 //                                                       switch: true when it replaces the plan already paid); `seats`
 //                                                       (1 to 200, default 1) for a plan sold per seat (Team); `next`
 //                                                       (/scan?url=..., scanNext): Stripe and the plan page return there
@@ -18,7 +18,9 @@
 //   POST /api/billing/resume {project_id?}             browser session + Origin; a plan set to end goes on
 //   GET  /api/billing                                  browser session; the plan and the subscription
 //   GET  /account/billing                              the plan page (src/billing-pages.ts); ?next=/scan?url=... goes
-//                                                       back to that report after the checkout (straight away with Pro)
+//                                                       back to that report after the checkout (straight away with Pro);
+//                                                       ?plan=<plan>&offer=<code>: an offer link (src/plans.ts offerFor),
+//                                                       its trial days instead of the plan's, kept through the sign-in
 //   GET  /account/trial                                to the account page (genclass.dev's pricing page linked
 //                                                       here until 2026-10-19), through sign-up when signed out
 //   GET|PUT|PATCH|DELETE /api/account/projects/<id>/integrations[/<kind>]   forwarding destinations (plans with
@@ -36,8 +38,9 @@
 // EXPORT_LIMIT's.
 
 import { accountContext, accountProjects, authenticate, csrfFail, fail, originOk, ownedProject, page, readJson, redirect, safeNext, webSession, type Auth, type C } from "./auth.js";
-import { billingPage, projectPlanPage } from "./billing-pages.js";
-import { liveFixUsage } from "./usage.js";
+import { billingPage, projectPlanPage, type BillingUsage } from "./billing-pages.js";
+import { suggestionLimits, usedToday } from "./suggest.js";
+import { liveFixUsage, monthOf } from "./usage.js";
 import type { Env, HandleOptions, RateLimiterLike } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like, type Project } from "./dashboard.js";
 import { decodeCursor, exportResponse, PAGE_MAX, parseTime } from "./export.js";
@@ -49,10 +52,14 @@ import {
   accountBilling,
   accountPlan,
   canBuy,
-  cleanSeats,
   countryOf,
   entitled,
+  hasYearly,
+  intervalOf,
+  isLifetime,
   MAX_SEATS,
+  minSeats,
+  seatsToBuy,
   FREE,
   PAID_PLANS,
   PLANS,
@@ -63,8 +70,12 @@ import {
   projectAccess,
   accountProjectsAccess,
   stripeMode,
+  type Access,
   type Entitlement,
+  offerFor,
+  type Offer,
   type Plan,
+  hasCli,
 } from "./plans.js";
 import {
   applyRetention,
@@ -120,7 +131,8 @@ export async function proVia(c: C, account: Auth["account"]): Promise<"plan" | "
   if (!PAID_PLANS.length || !canBuy(c.env, account)) return "open";
   const own = await accountAccess(c.db, account.id, c.env, c.now);
   if (own.source === "open") return "open";
-  if (own.source !== null) return "plan";
+  // its own plan, or Free when Free's file gives what Pro gave (entitlement `cli`: every plan since plans.json version 10)
+  if (own.source !== null || hasCli(own)) return "plan";
   for (const owner of await activeOwners(c.db, c.env, account.id, c.now)) if ((await accountAccess(c.db, owner, c.env, c.now)).source !== null) return "team";
   return null;
 }
@@ -137,10 +149,18 @@ async function proAnswer(c: C): Promise<Response> {
   const plan = PAID_PLANS[0];
   return json(200, { ok: true, pro: via !== null, via, trial_days: via === null && plan ? (await trialFor(c.db, a.account.id, plan)) || null : null });
 }
+/** The 402 for an app past the apps its account's plan covers (accessIn's lock): its plan page, never a feature list. */
+const lockedApp = (c: C, id: string): Response => {
+  const url = `${c.cfg.origin}/account/billing?project=${encodeURIComponent(id)}`;
+  return json(402, { ok: false, error: `this app is past the apps your plan covers; see ${url}`, locked: true, needs_plan: true, upgrade_url: url });
+};
 /** The 403 for something the account's plan leaves out, naming the plans that include it. */
 const upgrade = (c: C, what: Entitlement): Response => {
-  const plans = PLANS.filter((p) => entitled(p, what)).map((p) => p.name);
-  const has = plans.length ? `is part of the ${plans.join(" and ")} plan${plans.length > 1 ? "s" : ""}` : "is not part of any plan";
+  // the plans to move to: never Free, which since plans.json version 10 has nearly every entitlement
+  const plans = PLANS.filter((p) => p.id !== FREE.id && entitled(p, what)).map((p) => p.name);
+  // "Pro and Enterprise", "Pro, Business and Enterprise"
+  const names = plans.length > 1 ? `${plans.slice(0, -1).join(", ")} and ${plans[plans.length - 1]}` : plans[0];
+  const has = plans.length ? `is part of the ${names} plan${plans.length > 1 ? "s" : ""}` : "is not part of any plan";
   return json(403, { ok: false, error: `${what} ${has}; see ${c.cfg.origin}/account/billing`, upgrade_url: `${c.cfg.origin}/account/billing` });
 };
 
@@ -283,11 +303,18 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       // ?start=1 with a plan: the person chose it a moment ago (in the genclass command's plan step), so the page
       // opens that plan's checkout itself instead of waiting for one more click
       const go = !!picked && url.searchParams.get("start") === "1";
-      // ?next=/scan?url=...: started from a page check's "Start 3 days free"; Stripe and this page send the person back
+      // ?next=/scan?url=...: started from a page check's "Start 7 days free"; Stripe and this page send the person back
       const next = scanNext(url.searchParams.get("next"));
+      // ?offer=<code> with the plan it is for: an offer link's days free (src/plans.ts offerFor); an unknown code is dropped
+      const offerCode = url.searchParams.get("offer");
+      const offer = await offerFor(offerCode, picked, c.now);
       const a = await webSession(c);
       // the plan picked on the pricing page (and where to go after) survives the sign-in
-      if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
+      // ... with the seats and the billing picked there (a per_seat plan, a plan with a yearly price)
+      const seatsAsked = picked?.per_seat === true ? seatsToBuy(picked, Number(url.searchParams.get("seats"))) : null;
+      const yearlyAsked = !!picked && intervalOf(picked, url.searchParams.get("interval")) === "yearly";
+      const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${yearlyAsked ? "&interval=yearly" : ""}${offer ? `&offer=${encodeURIComponent(offerCode!)}` : ""}`;
+      if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${asked}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
       // already on Pro (its own, a grant, a team's seat): no second checkout, straight back to the report
       if (next && (await proVia(c, a.account)) !== null) return redirect(next);
       // a plan sold per project, picked on the pricing page or started from an older genclass command: the plan page
@@ -305,7 +332,16 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       const team = await teamOf(c.db, env, a.account.id, c.now);
       const memberships = await membershipsOf(c.db, env, a.account.id, c.now);
       const names = new Map((await accountProjects(c, a.account.id)).filter((x) => x.account_id === a.account.id).map((x) => [x.token, x.name]));
-      const projects = (await accountProjectsAccess(c.db, a.account.id, env, c.now)).filter((x) => names.has(x.row.token)).map((x) => ({ id: x.row.id!, name: names.get(x.row.token)!, access: x.access }));
+      const owned = (await accountProjectsAccess(c.db, a.account.id, env, c.now)).filter((x) => names.has(x.row.token));
+      const projects = owned.map((x) => ({ id: x.row.id!, name: names.get(x.row.token)!, access: x.access }));
+      // what the account has used of its plan, for the strip at the top: the counters the dashboard and the model keep
+      const usage = await billingUsage(c, a.account.id, access, owned.map((x) => ({ token: x.row.token, name: names.get(x.row.token)!, plan: x.access.plan })));
+      const trialDays: Record<string, number> = {};
+      for (const p of PAID_PLANS) trialDays[p.id] = await trialFor(c.db, a.account.id, p, 0, offer).catch(() => 0);
+      // an AppSumo lifetime grant shows its code (src/appsumo.ts, migration 0025)
+      const appsumo = access.lifetime
+        ? ((await c.db.prepare("SELECT code FROM appsumo_codes WHERE account_id = ? AND refunded IS NULL ORDER BY redeemed").bind(a.account.id).all<{ code: string }>().catch(() => ({ results: [] as { code: string }[] }))).results ?? []).map((r) => r.code)
+        : undefined;
       return page(200, (n) =>
         billingPage(n, {
           projects,
@@ -321,9 +357,16 @@ export async function routeBilling(request: Request, url: URL, path: string, env
           done: url.searchParams.get("done") === "1",
           picked: picked?.id ?? null,
           go,
+          ...(offer ? { offer: offerCode! } : {}),
+          // the pricing page's seat picker and Monthly/Yearly toggle (Business, version 8): kept only when they fit the plan
+          ...(picked && picked.per_seat === true ? { seats: seatsToBuy(picked, Number(url.searchParams.get("seats"))) } : {}),
+          ...(picked ? { interval: intervalOf(picked, url.searchParams.get("interval")) } : {}),
           next,
           switchTo: pickedPlan(url.searchParams.get("to"))?.id ?? null,
           managedPlans: PAID_PLANS.filter((p) => managedPayments(env, p)).map((p) => p.name),
+          usage,
+          trialDays,
+          appsumo,
           now: c.now,
         }),
       );
@@ -353,7 +396,8 @@ async function continueWith(c: C, id: string): Promise<Response> {
   const p = await ownedProject(c, a.account.id, id);
   if (!p || !p.id) return fail(404, "not found");
   const access = await projectAccess(c.db, p, c.env, c.now);
-  if (!access.source || access.locked) return fail(409, `${p.name} needs a plan first`);
+  // an app its account's plan covers: a paid plan, or Free since it holds what Pro did (entitlement `cli`, version 10)
+  if (access.locked || (!access.source && !hasCli(access))) return fail(409, `${p.name} needs a plan first`);
   await c.db.prepare("UPDATE projects SET plan_chosen = ? WHERE id = ? AND account_id = ? AND plan_chosen IS NULL").bind(c.now.toISOString(), p.id, a.account.id).run();
   return json(200, { ok: true, plan: access.plan.id });
 }
@@ -388,7 +432,7 @@ async function chooseFree(c: C, f: Fetch, id: string): Promise<Response> {
   const p = await ownedProject(c, a.account.id, id);
   if (!p || !p.id) return fail(404, "not found");
   const access = await projectAccess(c.db, p, c.env, c.now);
-  if (access.locked) return fail(409, access.locked === "pro_apps" ? "your plan covers no more apps: more apps come with Enterprise" : `Free covers ${FREE.limits.apps === 1 ? "one app" : `${FREE.limits.apps ?? 1} apps`}, and this one is past it: it needs a paid plan`);
+  if (access.locked) return fail(409, access.locked === "pro_apps" ? `your plan covers no more apps: more apps come with ${planById("business").name} or ${planById("enterprise").name}` : `Free covers ${FREE.limits.apps === 1 ? "one app" : `${FREE.limits.apps ?? 1} apps`}, and this one is past it: it needs a paid plan`);
   const at = c.now.toISOString();
   await c.db.batch([
     c.db.prepare("INSERT INTO plan_feedback (account_id, project_id, reason, note, created) VALUES (?, ?, ?, ?, ?)").bind(a.account.id, p.id, reason[0], note || null, at),
@@ -434,6 +478,10 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
   const body = await readJson(c, 1024);
   if (body instanceof Response) return body;
   if (!canBuy(c.env, a.account)) return fail(503, "paid plans are not on sale yet");
+  // an AppSumo lifetime grant is never moved into a trial or a subscription (src/plans.ts isLifetime)
+  if (isLifetime(await c.db.prepare("SELECT comp_until FROM accounts WHERE id = ?").bind(a.account.id).first<{ comp_until: string | null }>())) {
+    return fail(409, `your plan is for life, from AppSumo, and this account is never billed; for more apps or a team, write to ${PLANS_FILE.contact}`);
+  }
   const plan = PAID_PLANS.find((p) => p.id === body.plan);
   if (!plan) {
     if (!PAID_PLANS.length) return fail(400, `no plan is sold on genclass.dev: Free costs nothing, and Enterprise is agreed by email with ${PLANS_FILE.contact}`);
@@ -444,13 +492,21 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
     if (typeof body.project_id !== "string" || !body.project_id) return fail(400, `the ${plan.name} plan is bought for one project: send project_id`);
     return checkoutProject(c, f, a, plan, body.project_id);
   }
-  // a plan sold per seat (Pro since version 5): how many developers (the owner included); one when the page sends none
-  let seats = 1;
+  // a plan sold per seat (Business since version 8): how many people (the owner included); the plan's minimum when the
+  // page sends none
+  let seats = minSeats(plan);
   if (plan.per_seat === true && body.seats !== undefined) {
-    const n = cleanSeats(body.seats);
-    if (n === null) return fail(400, `seats is a whole number from 1 to ${MAX_SEATS}; for a larger team email ${PLANS_FILE.contact}`);
+    const n = seatsToBuy(plan, body.seats);
+    if (n === null) return fail(400, `seats is a whole number from ${minSeats(plan)} to ${MAX_SEATS}; for a larger team email ${PLANS_FILE.contact}`);
     seats = n;
   }
+  // monthly, or yearly for a plan with a yearly price (Business since version 8)
+  if (body.interval !== undefined && body.interval !== "monthly" && intervalOf(plan, body.interval) !== "yearly") {
+    return fail(400, `the ${plan.name} plan is billed monthly${hasYearly(plan) ? " or yearly" : ""}`);
+  }
+  const interval = intervalOf(plan, body.interval);
+  // from an offer link (src/plans.ts offerFor): its days free instead of the plan's; anything else is no offer
+  const offer = await offerFor(body.offer, plan, c.now);
   // started from an app's plan page: Stripe returns there; from a page check (next): Stripe and the plan page return to it
   const backTo = typeof body.project_id === "string" && (await ownedProject(c, a.account.id, body.project_id))?.id ? body.project_id : undefined;
   const next = backTo ? null : scanNext(typeof body.next === "string" ? body.next : null);
@@ -491,13 +547,13 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
         if (await foreignInvoice(c.env, f, customer.id, subs)) return refuseShared(c, f, account.id, customer.id, SHARED_INVOICE);
         // once the new subscription's first payment clears, the webhook refunds `held`'s unused time to its card and
         // cancels it; until then it stays
-        const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats, country: countryOf(c.req) });
+        const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats, interval, country: countryOf(c.req) });
         return json(200, { url, switch: true });
       }
     }
-    // the first subscription starts with the plan's trial (trialFor), once per account
-    const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0) : 0;
-    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, trialDays, backTo, country: countryOf(c.req), ...(next ? { next } : {}) });
+    // the first subscription starts with the plan's trial (trialFor), or an offer link's, once per account
+    const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0, offer) : 0;
+    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, interval, trialDays, backTo, country: countryOf(c.req), ...(next ? { next } : {}) });
     return json(200, { url, trial_days: trialDays || null });
   } catch (e) {
     return stripeFail(e);
@@ -716,12 +772,39 @@ async function resumePlan(c: C, f: Fetch): Promise<Response> {
 const LIVE_RESUME = new Set(["active", "trialing", "past_due"]);
 
 /**
- * The days free a purchase of `plan` starts with: the plan's trial_days (Pro: 3) for an account that has never had a
- * subscription, none of its apps and not the account (D1), and none on its Stripe customer (`stripeSubs`, any
- * status, when the caller has asked Stripe); else 0. One trial per account: a cancelled trial does not start another.
+ * What an account has used of its plan (the billing page's strip): its own apps against the plan's apps, the live
+ * fixes this month of its busiest app against that app's plan (the limit is per app, src/usage.ts), and today's
+ * suggestions against the plan's per day (src/suggest.ts). Reads only counters that exist; a part that cannot be read
+ * is left out (null), never guessed.
  */
-export async function trialFor(db: D1Like, accountId: string, plan: Plan, stripeSubs = 0): Promise<number> {
-  const days = Number.isInteger(plan.trial_days) && plan.trial_days! > 0 ? plan.trial_days! : 0;
+export async function billingUsage(c: C, accountId: string, access: Access, apps: { token: string; name: string; plan: Plan }[]): Promise<BillingUsage> {
+  let liveFixes: BillingUsage["liveFixes"] = null;
+  for (const x of apps) {
+    const u = await liveFixUsage(c.db, x.token, x.plan, c.now).catch(() => null);
+    if (!u) continue;
+    const share = (y: { used: number; limit: number | null }) => (y.limit ? y.used / y.limit : 0);
+    if (!liveFixes || share(u) > share(liveFixes) || (share(u) === share(liveFixes) && u.used > liveFixes.used)) liveFixes = { used: u.used, limit: u.limit, resets: u.resets, app: x.name };
+  }
+  // no app yet (a new account): nothing fixed, against the plan's limit per app, so the tile is there from the start
+  if (!apps.length) liveFixes = { used: 0, limit: access.plan.limits.live_fixes_per_month ?? null, resets: monthOf(c.now).resets, app: "" };
+  const lim = suggestionLimits(access.plan);
+  const used = await usedToday(c.db, accountId, c.now).catch(() => null);
+  return {
+    apps: { used: apps.length, limit: access.plan.limits.apps },
+    liveFixes,
+    suggestions: used === null ? null : { used, perDay: lim.per_day },
+  };
+}
+
+/**
+ * The days free a purchase of `plan` starts with: the plan's trial_days (Pro: 7), or `offer`'s days when it is for
+ * this plan (an offer link, src/plans.ts offerFor), for an account that has never had a subscription, none of its apps
+ * and not the account (D1), and none on its Stripe customer (`stripeSubs`, any status, when the caller has asked
+ * Stripe); else 0. One trial per account: a cancelled trial does not start another, with an offer or without.
+ */
+export async function trialFor(db: D1Like, accountId: string, plan: Plan, stripeSubs = 0, offer: Offer | null = null): Promise<number> {
+  const own = offer && offer.plan === plan.id ? offer.trial_days : plan.trial_days;
+  const days = Number.isInteger(own) && own! > 0 ? own! : 0;
   if (!days || stripeSubs > 0) return 0;
   const r = await db
     .prepare("SELECT (SELECT COUNT(*) FROM projects WHERE account_id = ? AND subscription_id IS NOT NULL) + (SELECT COUNT(*) FROM accounts WHERE id = ? AND subscription_id IS NOT NULL) AS n")
@@ -794,8 +877,10 @@ export async function integrationsFor(c: C, f: Fetch, accountId: string, project
   const a = { account: { id: accountId } };
   const p = await ownedProject(c, a.account.id, projectId);
   if (!p || !p.id) return fail(404, "not found");
-  // the project's own plan (a grant gives its plan's forwarding too: src/plans.ts projectAccess)
-  const plan = (await projectAccess(c.db, p, c.env, c.now)).plan;
+  // the project's own plan (a grant gives its plan's forwarding too: src/plans.ts projectAccess); a locked app has none
+  const pa = await projectAccess(c.db, p, c.env, c.now);
+  if (pa.locked) return lockedApp(c, p.id);
+  const plan = pa.plan;
 
   if (kindRaw === null) {
     if (write) return method();
@@ -912,7 +997,9 @@ export async function exportFor(c: C, accountId: string, projectId: string): Pro
   const who = { accountId };
   const p = await ownedProject(c, who.accountId, projectId);
   if (!p) return fail(404, "not found");
-  const plan: Plan = (await projectAccess(c.db, p, c.env, c.now)).plan;
+  const pa = await projectAccess(c.db, p, c.env, c.now);
+  if (pa.locked && p.id) return lockedApp(c, p.id);
+  const plan: Plan = pa.plan;
   if (!entitled(plan, "export")) return upgrade(c, "export");
   if (await overBudget(c.env.EXPORT_LIMIT, "export", who.accountId)) return tooMany();
   const q = c.url.searchParams;

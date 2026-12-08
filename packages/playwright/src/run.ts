@@ -306,7 +306,7 @@ export async function runCommand(argv: readonly string[], io: RunIo): Promise<nu
       const given = io.env[ENV.runtimeDir]?.trim();
       runtimeDir = findRuntimeDir(given ? resolve(io.cwd, given) : undefined, io.cwd);
     } catch (e) {
-      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run. Install @genclass/runtime@beta next to @genclass/playwright, or set ${ENV.runtimeDir} to its dist/ directory.\n`);
+      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run. Install @genclass/runtime next to @genclass/playwright, or set ${ENV.runtimeDir} to its dist/ directory.\n`);
       return 2;
     }
     const notesFile = join(io.tmpdir, `genclass-playwright-${io.id}.notes`);

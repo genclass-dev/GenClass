@@ -4,18 +4,27 @@
   "title": "GenClass",
   "description": "Find race conditions in your web app by reordering its responses, replay one, prove the fix.",
   "websiteUrl": "https://genclass.dev",
+  "icons": [
+    {
+      "src": "https://genclass.dev/brand/mark-512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
   "repository": {
     "url": "https://github.com/genclass-dev/GenClass",
     "source": "github",
     "subfolder": "packages/mcp"
   },
-  "version": "0.2.2",
+  "version": "0.2.4",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@genclass/mcp",
-      "version": "0.2.2",
+      "version": "0.2.4",
       "transport": {
         "type": "stdio"
       }

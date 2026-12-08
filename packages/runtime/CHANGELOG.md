@@ -1,5 +1,167 @@
 # Changelog
 
+## Unreleased
+
+- **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
+  says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
+  says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.
+- **Docs: TELEMETRY.md says exactly what situation text can hold of a body.** The "never, in either setting" list
+  named request and response bodies without a qualifier; with `include: { situation: true }` the situation text can
+  hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource
+  message, as the runtime has always built it. Nothing the runtime sends changes. SECURITY.md's supported-versions
+  sentence now matches its own table (the newest release and the newest `0.2.x`).
+
+## 0.3.0 (2026-12-05)
+
+- **0.3.0 is the stable release.** It is 0.3.0-beta.11 plus the changes below, and npm's `latest` moves to it from
+  0.2.3, so `npm install @genclass/runtime` and `npx @genclass/runtime init` install it without `@beta`. The `beta`
+  dist-tag points at 0.3.0 too, so an existing `@beta` line keeps working. Every install line in the READMEs, the
+  docs, the templates and the CLI's printed commands drops `@beta`. `heal` stays experimental and Live Watch stays
+  marked beta: those labels are about the features, not the package. Upgrading from 0.2.x: read the 0.3.0-beta.0 to
+  beta.11 entries below.
+- **`init`, `login` and `scan` no longer describe the old Free.** genclass.dev's plans moved up one tier on
+  2026-12-04: Free has every problem with its fix, the genclass command and the full page check. The lines under a
+  dashboard link point to genclass.dev/pricing instead of saying Free shows the totals, and the hosted page check's
+  free view says the rest comes with a free genclass.dev account. Nothing the runtime does or sends changes.
+- **Security: `requests.protect` and `requests.ignore` now match the path a server routes on.** Both lists matched the
+  URL exactly as the app sent it, so a request to `/api/check%6Fut`, `/api/checkout;jsessionid=1` or
+  `/api/check%6Fut%2Fconfirm` was not covered by `protect: ["/api/checkout"]` or `"preset:payments"`, although a
+  server decodes those to the same endpoint. In guard or heal mode such a request was an ordinary subject: with a
+  model that asked for it, heal could retry it (with an idempotency key) or block it. Now an entry that does not
+  match the URL as sent is also tried on the URL with its path percent-decoded, `;` path parameters dropped, dot
+  segments resolved and repeated slashes collapsed (the form `routes` rules already used for the page's path;
+  `util/match.ts` `normalizeRequestUrl`). The query string is matched as sent, matching stays case-sensitive, and
+  `requests.labels` are unchanged. Both lists only take interventions away, so the broader match never adds one.
+  Affected: every version with `requests.protect`, 0.2.3 included; `observe` mode never acted on any request.
+  Reported privately (SECURITY.md).
+- **Docs: where a protected request's causal chain ends.** INTERCEPTION.md said protection covers everything a
+  protected response's callbacks cause. That holds for what the causal context reaches: the callbacks themselves,
+  their promise continuations in the same task, and `setTimeout` / `setInterval` callbacks they schedule. Work
+  deferred through an API GenClass does not wrap (`requestAnimationFrame`, `MessageChannel`, `postMessage`, the
+  others in its "Not wrapped or observed" list) starts a new chain: a store write made there is an ordinary write.
+  The page now says so and names the `routes` rule that keeps a whole page observe-only. No behaviour change.
+
+## 0.3.0-beta.11 (2026-12-03)
+
+- **Live Watch measures how fast every page paints, and where in an element a click lands.** With `watch` on, the
+  recorder reads the browser's own paint entries on every page load, and on every page change inside the app where
+  the browser measures those (soft navigations): the first and the largest contentful paint in ms (FCP, LCP), the wait
+  for the page's first byte, the kind of load, the largest paint's element (its tag, a short name from its markup, an
+  image's address without its query, its size) and the largest paint's time in three parts. They go in the recording
+  as one `T` event per page view; a click's `C` event gains two numbers, 0 to 1000 across and down its element. The
+  app's dashboard adds them up in its new Heatmap (where visitors click most, FCP and LCP for every page, what to
+  fix), and the `genclass` command and `@genclass/mcp` read the same. **What is sent changes** for apps with `watch`
+  on: these numbers and names, no new page text (TELEMETRY.md "Live Watch and recordings"); every opt-out still turns
+  it off, and an app without `watch` sends nothing new. A view that was in a background tab before it painted reports
+  no timings. The recorder's lazy chunk is 9.1 KB minified and gzipped (7.0 KB before); the first load is unchanged.
+  Nothing of it reaches the event log, a situation or the model.
+
+- **A recording says what its problems were.** With `watch` on, a flag in a recording used to be only its kind (a rage
+  click, an error, a GenClass finding), so the dashboard could count a visit's problems and not name them. An error's
+  flag now carries the error's name, the first 120 characters of its message and its place (`file:line`); a finding's
+  flag carries its diagnosis, its subject and whether it was a possible one. The dashboard names them in the
+  Recordings list, the replay, Overview, Health and the Heatmap, and the `genclass` command and `@genclass/mcp` say
+  the same. **What is sent changes** for apps with `watch` on: an error's message is text the app wrote; it goes
+  through the recorder's masking (e-mail addresses and long digit runs are dots, query values are `…`), and with
+  `watch: { maskText: true }` only the error's name and the finding's diagnosis are sent (TELEMETRY.md "Live Watch
+  and recordings"). Recordings made by an older runtime keep saying only that an error or a finding happened.
+
+- **genclass.dev's dashboard and account pages run GenClass** (the collector on genclass.dev; nothing changes in the
+  runtime). The pages a signed-in developer uses (Home, Get started, New app, an app's dashboard, the report and
+  GitHub settings) and the sample dashboard load runtime 0.3.0-beta.10 from jsDelivr with its SRI hash, in heal mode
+  with the visual fixes and Live Watch on, and report to GenClass's own app, as genclass.dev's public pages already
+  did. Keys, agent links, export keys, setup prompts and the command that signs a terminal in are under
+  `data-genclass-block` (an empty box in a recording); a conversation with Cluks is under `data-genclass-mask`. The
+  sign-in pages, Plans and billing, private-link dashboards and the email report's preview are not touched. A
+  collector you host yourself adds nothing (`SELF_TOKEN` is unset there). PRIVACY.md, "GenClass on genclass.dev's own
+  pages"; `telemetry-worker/src/self.ts`.
+
+## 0.3.0-beta.10 (2026-12-01)
+
+- **Live Watch joins a long visit at once.** The recorder makes a fresh copy of the same page (marked `again: 1`, the
+  same node ids) once 24 chunks have gone since the last copy and 4 minutes have passed, while the tab is in sight
+  and the recording is under three quarters of its 8 MB, so copies never end a recording early. A visitor long on one
+  page then has a copy near the end of the recording, where the dashboard starts when someone opens Live Watch; before,
+  their screen was replayed from the start. The dashboard never shows such a copy as a page, and does not rebuild the
+  screen for it while playing forward. `COPY_AFTER`, `COPY_EVERY_MS` and `COPY_ROOM` in `src/watch/index.ts`.
+
+## 0.3.0-beta.9 (2026-11-30)
+
+- **Live Watch plays every app's own styles.** A linked stylesheet the page can read (its own, or another site's that
+  allows it) is recorded as its text, with its address for the url()s in it, once per recording: later pages send
+  only its key. A replay then never depends on loading the CSS again from the app: a private or local app, a deploy
+  that removed old CSS files, or a header that keeps them from other sites. Another site's sheet the page cannot read
+  is played from its address, as before. At most 400 KB a sheet and 1.5 MB a page; bigger ones play from their
+  address. The lazy recorder chunk grows by 0.4 KB gzip (6.9 KB); the first load does not change.
+
+## 0.3.0-beta.8 (2026-11-30)
+
+- **An app with no web page can list its errors on its GenClass dashboard** (the collector on genclass.dev; nothing
+  changes in the runtime, which still needs a web page). A desktop app, a server or a script gives the Sentry SDK it
+  already uses the project's DSN, `https://<project key>@genclass.dev/1` (on the dashboard under Project Settings, API
+  keys), and its errors and logged messages are listed under Errors: per kind of error its type, how many, the latest
+  message, the place and the stack. Of what the SDK sends, only that is kept: no local variables, source lines, the
+  stack's full paths, breadcrumbs, user or request data, traces, replays or attachments; addresses, e-mail addresses
+  and home folders' names are taken out of the text that is kept, on a best effort. The list comes with Pro, like
+  every list of problems; Free sees how many there were. What is kept and for how long (90 days) is in
+  [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) ("Errors from apps with no web page")
+  and `telemetry-worker/README.md`.
+
+- **Live Watch and recordings (beta): `watch: true`.** With the app's token, GenClass records what the visitor's
+  screen shows, as structure, not video, for the app's dashboard: Recordings replays a visit (every page, click and
+  scroll), and Live Watch shows every screen on the site at once while someone watches. **It sends page text**: the
+  page's elements, attributes, text and styles, then its changes, the pointer, clicks, scrolling, the window size and
+  page changes. Typed values are dots, password, card and one-time-code fields are never read, scripts, handlers,
+  iframe and media sources and the query string are never recorded, and e-mail addresses and long numbers in text are
+  dots; `data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` hide more,
+  `watch: { sample }` records a share of visits; crawlers and automated browsers are not recorded (`watch: {
+  automation: true }` for your own tests). The owner can delete any recording; deleting the app deletes them all. The collector keeps each recording's city and country as Cloudflare
+  names them, never the IP address. Off by default; every telemetry opt-out and Global Privacy Control
+  turn it off; a console line says so on each recorded page. The recorder is GenClass's own (no new dependency): a
+  lazy chunk, `dist/watch/index.js`, 5.9 KB gzip, that copies the page in 8 ms idle slices; the first load grows by
+  0.14 KB. `runtime.watch` is the consent switch (`start()`, `stop()`). Also `data-watch="on"`, `watch=on` in the meta
+  tag, `window.GENCLASS_CONFIG.watch` ([LIVE-WATCH.md](../../docs/runtime/LIVE-WATCH.md), TELEMETRY.md "Live Watch and
+  recordings").
+
+- **`init --agent-link` connects the app's development build to your coding agent.** It adds the three dev-only lines
+  that connect its pages to GenClass's MCP server (`@genclass/mcp`), right after the `@genclass/runtime/auto` import
+  (init's or your own): `import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from
+  "@genclass/runtime/agent"` and `if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)`.
+  Next.js and webpack test `process.env.NODE_ENV === "development"` instead. An app that starts GenClass with its own
+  top-level `const rt = GenClass.init(...)` gets the call on that `rt`, right after it. Each line carries init's
+  marker, and `remove` now recognises these statements, so it takes them out and leaves the file as it was. The diff is
+  shown and asked first (`--yes` applies it, `--dry-run` shows it). On an app with GenClass already in it, only these
+  lines are added; on a new setup they come with init's own changes. A build with no known development check
+  (Angular, Nuxt, Astro, plain HTML) is told the lines to add instead, and nothing is written. An app that already
+  imports the agent entry is left as it is. A production build drops the lines (`bin/lib/agent-link.mjs`, `edit.mjs`).
+
+- **`connect` gives a hand-written setup its key when it can do so without touching your code.** On an app that
+  brings GenClass in with its own `import "@genclass/runtime/auto"` (GenClass's starter templates do) and has no key,
+  `connect` used to create the app and print the key to add by hand. It now writes the key the way `init` writes its
+  options: a file of its own, `genclass.config.ts/js`, and one line importing it right before your import, both
+  inside init's markers, so `remove` takes them out and leaves your import. The diff is shown and asked first
+  (`--yes` applies it), the new app is created only once it is applied, and `--dry-run` shows it. `init --token`
+  does the same on such a setup. A `GenClass.init()` call, a script tag or the Nuxt and Astro integrations take the
+  key in their own options, so for them the key is printed as before (`bin/lib/init.mjs`, `login.mjs`).
+
+- **`scan`'s Top issues name a locked issue by its category** ("Security problem, details with Pro") instead of a
+  blank title, in the hosted check's free view; the note under the findings says your coding agent can fix the ones
+  shown now, free (`genclass fix <url>`).
+
+- **Pro's free trial is 7 days** (it was 3): `init`'s note about what Free shows and `scan`'s note about the free view
+  say so.
+
+- **`init --analytics`** turns on interaction analytics for the app's dashboard, and **`init --no-analytics`** takes
+  the option out again. The runtime's default is unchanged: off. `--analytics` writes `analytics: true` in the option
+  file (`genclass.config.ts/js`), `data-analytics="on"` on a plain HTML script tag, `analytics=on` in the Astro meta
+  line, all inside init's markers, so `remove` takes them out; on a setup init already made it changes that one
+  option in place. init says what is counted and kept (page views, time on a page, scroll depth, clicks per element,
+  where visits come from, the device class; no cookies, one `localStorage` entry), the consent advice for the EU, EEA
+  and UK, and how to turn it off, before anything is written. Analytics need the app's token and telemetry on: with
+  `--no-telemetry` or `--no-token` the flag is a usage error, a setup without a token is told so and gets no option,
+  and when a token cannot be made the option is left out with it. The `genclass` command's setup passes `--analytics`
+  from genclass 0.3.14 (owner, 2026-11-20), with `--no-analytics` to leave it out (`bin/lib/init.mjs`, `edit.mjs`).
+
 ## 0.3.0-beta.7 (2026-11-16)
 
 - **`init` no longer adds the devtools overlay** (owner, 2026-11-16: nothing GenClass sets up is drawn on a page;
