@@ -11,7 +11,7 @@ browser library that GenClass adds to your app.
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/genclass-dev/GenClass/blob/main/LICENSE)
 [![model](https://img.shields.io/badge/model-runs%20in%20the%20browser-brightgreen)](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md)
 
-[Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Measured results](docs/runtime/RESULTS.md) · [Pricing](https://genclass.dev/pricing) · [Enterprise](https://genclass.dev/enterprise) · [FAQ](FAQ.md) · [Discord](https://discord.gg/KyKbg6HR76)
+**Website and docs: [genclass.dev](https://genclass.dev)** · [Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Benchmarks](https://genclass.dev/benchmarks) · [Pricing](https://genclass.dev/pricing) · [Enterprise](https://genclass.dev/enterprise) · [FAQ](FAQ.md) · [Discord](https://discord.gg/KyKbg6HR76)
 
 ![Five small apps, each with one bug, and GenClass acting on each: a booking page that ignores clicks, the wrong client on an invoice, a menu that stopped scrolling, a flight search that turned Porto into Paris, and a Pay button with no readable label.](docs/media/genclass-live-fixes.gif)
 
@@ -30,7 +30,28 @@ A small model runs on the user's device, in a Web Worker, with no LLM call and n
 
 ## Quick start
 
-Free, with no account:
+```bash
+npx genclass   # signs you in (free), adds GenClass to your app and walks you through the rest
+```
+
+Run it in your web app's folder and press Enter for each step: account, runtime, dashboard, test workflow, GitHub
+App, coding agent, suggestions. Every step and every command work on a free account; paid plans add apps, history,
+model runs and a team ([genclass.dev/pricing](https://genclass.dev/pricing)). A step that does not fit your project is
+skipped, Enter also stops any wait, and running it again continues from where things are. It draws nothing on your
+pages. Then:
+
+```bash
+npx genclass dashboard   # what GenClass found on your live site, in the terminal
+npx genclass suggest     # what your app is missing, most important first
+```
+
+With a coding agent (Claude Code, Cursor, Codex), tell it to run `npx genclass status --json` and then
+`npx genclass setup --yes`: the command asks nothing when an agent runs it, and prints a link for each thing only you
+can do in your browser: approve the sign-in, install the GitHub App and, for an app past your plan's apps, open its
+plan page. The agent gives you the link, waits, then runs `setup --yes` again. Guide: [genclass.dev/docs/cli](https://genclass.dev/docs/cli);
+package: [`packages/cli`](packages/cli/README.md).
+
+With no account:
 
 ```bash
 npx @genclass/runtime init         # adds the runtime to your app; shows the diff first
@@ -61,20 +82,6 @@ is there ([more below](#new-your-coding-agent-can-see-the-race-replay-it-and-pro
 and asks first. Cursor, VS Code, Codex CLI, Gemini CLI and other clients:
 [one block each](packages/mcp/README.md#install).
 
-The guided setup, with a free account:
-
-```bash
-npx genclass   # signs you in, adds GenClass to your app and walks you through the rest
-```
-
-Run it in your web app's folder and press Enter for each step: account, runtime, dashboard, test workflow, GitHub
-App, coding agent, suggestions. Every step and every command work on a free account; paid plans add apps, history,
-model runs and a team ([pricing](https://genclass.dev/pricing)). After it, `npx genclass dashboard` shows what
-GenClass found on your live site, in the terminal, and `npx genclass suggest` what your app is missing, most
-important first. A coding agent runs `npx genclass status --json` and then `npx genclass setup --yes`, which ask
-nothing and print a link for each step only you can do in your browser. Guide:
-[genclass.dev/docs/cli](https://genclass.dev/docs/cli); package: [`packages/cli`](packages/cli/README.md).
-
 **Status: `@genclass/runtime@0.3.0`, the stable release (npm `latest`, 2026-12-05: `npm install @genclass/runtime`),
 with model `@genclass/runtime-model@0.2.0`.** `0.3.0-beta.0` to `beta.11` came before it (2026-10-15 to 2026-12-03),
 and the `beta` dist-tag points at `0.3.0` too. `0.2.x` is the older line. Both lines load the same model.
@@ -98,9 +105,9 @@ Or with no build step, first in `<head>`:
 <script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0"></script>
 ```
 
-It draws nothing on your pages. It runs in React, Next.js, Vue, SvelteKit, Angular, Solid and plain-HTML apps
-(measured in Chromium with an unpublished 0.1.0-beta.4 build and model 0.2.0 on 2026-10-10, not re-run on 0.2.2 or
-0.3.0: [compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
+It runs in React, Next.js, Vue, SvelteKit, Angular, Solid and plain-HTML apps (measured in Chromium with an
+unpublished 0.1.0-beta.4 build and model 0.2.0 on 2026-10-10, not re-run on 0.2.2 or 0.3.0:
+[compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
 
 - **That covers network, user actions, errors and timing in the whole app, and its state where it can be found.**
   React component state, Redux / Redux Toolkit stores and Zustand stores with `devtools` (in production builds only
