@@ -293,8 +293,8 @@ export const MESH_SCRIPT = "https://genclass.dev/signin-mesh.js?v=2";
 const DEFAULT_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login">Sign in</a>${themeButton("thm")}<a class="btn" href="/start">Get started</a>`;
 
 /**
- * The nav of /start itself and the unlock page: no button to the page you are on. `query` ("" or "?src=..." ready for an
- * href) is where a /start visitor came from, carried on to the sign-in page (src/source.ts).
+ * The nav of /start itself, its setup page and the unlock page: no button to the page you are on. `query` ("" or
+ * "?src=..." ready for an href) is where a /start visitor came from, carried on to the sign-in page (src/source.ts).
  */
 const quietNav = (query = ""): string => `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login${query}">Sign in</a>${themeButton("thm")}`;
 export const QUIET_NAV = quietNav();
@@ -487,7 +487,7 @@ export interface SetupView {
   endpoint?: string | null;
   /** The button's script already put the command on the clipboard. */
   copied?: boolean;
-  /** Where the visitor came from (?src=, ?from= on /start, kept on this page's address): Save to an account carries it on. */
+  /** Where the visitor came from (?src=, ?from= on /start, kept on this page's address): Save to an account and the header's Sign in carry it on. */
   source?: SignupSource | null;
 }
 
@@ -578,7 +578,7 @@ ${connect}
   }
   setTimeout(poll, 3000);
 })();`;
-  return shell(nonce, "Your app is ready | GenClass", body, script, { account: true, nav: QUIET_NAV });
+  return shell(nonce, "Your app is ready | GenClass", body, script, { account: true, nav: quietNav(sourceQuery(v.source)) });
 }
 
 // ------------------------------------------------------------------------------------- /start/open-source
