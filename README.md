@@ -22,8 +22,8 @@ measured CSS checks. `observe`, the default, only reports and changes nothing.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library: add one import, and it reports
 a late response that landed over newer data, a form sent twice and similar bugs, each with the events that led to it.
-A small model runs on the user's device, in a Web Worker, with no LLM call and no API key. By default it only reports
-(`observe`) and never holds, delays or changes anything; `guard` is opt-in and acts on a few cases
+A small model runs on the user's device, in a Web Worker; nothing is sent to make a decision. By default it only
+reports (`observe`) and never holds, delays or changes anything; `guard` is opt-in and acts on a few cases
 ([how often](#what-it-finds-measured)), and `heal` is experimental.
 
 <a id="install"></a>
