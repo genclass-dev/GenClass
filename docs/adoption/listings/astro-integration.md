@@ -45,8 +45,9 @@ it to `astro.config`).
   recommends), plus `tooling`, which files it under **Utilities**. `devtools` was not used on purpose: the "Dev
   Toolbar" category is for dev toolbar apps, which this integration is not. `performance` would also be a stretch.
 - `name`, `description`, `repository` (`genclass-dev/GenClass`, with `directory: packages/astro`) and `homepage`
-  (https://genclass.dev), the fields the catalog reads; `author` is GenClass, Inc., as on the other packages. If the catalog entry should point at the package's README instead of the site, change
-  `homepage` before publishing, or file the override issue below.
+  (https://genclass.dev), the fields the catalog reads; `author` is GenClass, Inc., as on the other packages. If the
+  catalog entry should point at the package's README instead of the site, change `homepage` before publishing, or
+  file the override issue below.
 - A default export that is a function (`genclass(options)`), so `astro add` works.
 - `astro` is a peer dependency. The guide notes some package managers do not install peer dependencies for
   integrations and users then see `Cannot find package` warnings; the README's install line names
