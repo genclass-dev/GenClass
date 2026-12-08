@@ -3,7 +3,8 @@
 //
 // Two values, both optional:
 // - a tag: ?src=<tag> on the address of a page (or the standard utm_source; src wins), lower-cased, TAG_RE or dropped;
-// - a host: the host name of the site that linked to genclass.dev, lower-cased, HOST_RE and a dot, or dropped. It
+// - a host: the host name of the site that linked to genclass.dev, lower-cased, HOST_RE and a dot, never an IP
+//   address (IP_END_RE: we keep no IP address, a linking page's included), or dropped. It
 //   comes as ?from=<host> (a page's script reads it from document.referrer and adds it to its links that lead to a
 //   sign-up) or, when the address has no from, from the request's own Referer header (a link on another site straight
 //   to /signup). Never one of GenClass's own hosts (refererHost).
@@ -35,6 +36,12 @@ import type { D1Like } from "./dashboard.js";
 export const TAG_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 /** A host name: lower case, at most 80 characters, a letter or a digit at both ends. It must also contain a dot. */
 export const HOST_RE = /^[a-z0-9](?:[a-z0-9.-]{0,78}[a-z0-9])?$/;
+/**
+ * A host that ends in a number is an IP address, not a site's name (the URL standard's own test: a last label of
+ * digits, or 0x and hex digits). Never kept: PRIVACY.md says no IP address is stored, and a page on someone's own
+ * network (192.168.1.20) is no linking site.
+ */
+export const IP_END_RE = /\.(?:\d+|0x[0-9a-f]*)$/;
 /** The tag of a sign-up the genclass command started, when the flow carried no tag of its own. */
 export const CLI_TAG = "cli";
 
@@ -54,11 +61,11 @@ export function sourceTag(v: unknown): string | null {
   return TAG_RE.test(s) ? s : null;
 }
 
-/** A host name, lower-cased, when it matches HOST_RE and contains a dot; else null. */
+/** A host name, lower-cased, when it matches HOST_RE, contains a dot and is no IP address (IP_END_RE); else null. */
 export function sourceHost(v: unknown): string | null {
   if (typeof v !== "string" || v.length > 80) return null;
   const s = v.toLowerCase();
-  return HOST_RE.test(s) && s.includes(".") ? s : null;
+  return HOST_RE.test(s) && s.includes(".") && !IP_END_RE.test(s) ? s : null;
 }
 
 /** The browser sent Global Privacy Control (Sec-GPC: 1). */
@@ -139,7 +146,8 @@ export function withSource(to: string, s: SignupSource | null | undefined): stri
  * - the tab keeps {"t": tag or null, "h": host or null} under "gc.src". A value that is set is never replaced in the
  *   tab; a null is filled by the first page view that has a value: the tag from the address (?src=, else
  *   ?utm_source=), the host from the address (?from=, which a redirect of this server or another page's script put
- *   there) or else from document.referrer (http(s), not this host, not genclass.dev or a name under it);
+ *   there) or else from document.referrer (http(s), not this host, not genclass.dev or a name under it), never an
+ *   IP address;
  * - a return from Google or GitHub (an address with ?error=, a page under /auth/ or /github/callback) has the
  *   provider as the page before: document.referrer is not used there;
  * - then every link whose path is /signup, /start, /login or /account/billing, and this server's own sign-up starts
@@ -154,10 +162,10 @@ export function withSource(to: string, s: SignupSource | null | undefined): stri
 export const SOURCE_JS = `
 (function(){
   try {
-    var KEY = "gc.src", TAG = ${TAG_RE}, HOST = ${HOST_RE}, OWN = ${OWN_HOST_RE};
+    var KEY = "gc.src", TAG = ${TAG_RE}, HOST = ${HOST_RE}, IP = ${IP_END_RE}, OWN = ${OWN_HOST_RE};
     var LEADS = /^\\/(signup|start|login|account\\/billing|auth\\/google|auth\\/github|github\\/connect)\\/?$/;
     var tagOf = function(v){ v = String(v || "").toLowerCase(); return TAG.test(v) ? v : null; };
-    var hostOf = function(v){ v = String(v || "").toLowerCase(); return HOST.test(v) && v.indexOf(".") >= 0 ? v : null; };
+    var hostOf = function(v){ v = String(v || "").toLowerCase(); return HOST.test(v) && v.indexOf(".") >= 0 && !IP.test(v) ? v : null; };
     var off = navigator.globalPrivacyControl === true;
     try { off = off || localStorage.getItem("genclass.telemetry") === "off"; } catch (e) {}
     if (off) { try { sessionStorage.removeItem(KEY); } catch (e) {} return; }

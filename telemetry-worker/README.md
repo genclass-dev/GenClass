@@ -561,13 +561,13 @@ no data. A link to one recording is `/account/apps/<id>?rec=<recording>#recordin
 
 `accounts.source` and `accounts.source_host` (both TEXT, NULL for every account made before), read by genclass.dev's
 admin page only. `/signup`, `/login` and `/start` read `?src=` (or `utm_source`; `src` wins) and `?from=`; a tag is
-lower-cased and must match `^[a-z0-9][a-z0-9._-]{0,39}$`, a host `^[a-z0-9](?:[a-z0-9.-]{0,78}[a-z0-9])?$` with a dot,
-anything else is dropped. The values travel like `next`: in the Google and GitHub buttons' links and their
-server-side state, in the page's JSON to the password and passkey sign-up, in the row of a sign-up that waits for a
-choice, in the row of the GitHub App's Continue with GitHub (`/github/connect`). `recordSource` writes them right
-after each of the three places that insert an account, and only into empty columns; a sign-up whose `next` is
-`/login/device` (the `genclass` command) and has no tag gets `cli`. Tests: `test/signup-source.test.ts`, and
-`test/github-link.test.ts` for Continue with GitHub.
+lower-cased and must match `^[a-z0-9][a-z0-9._-]{0,39}$`, a host `^[a-z0-9](?:[a-z0-9.-]{0,78}[a-z0-9])?$` with a dot
+and no number as its last label (an IP address is never kept), anything else is dropped. The values travel like `next`:
+in the Google and GitHub buttons' links and their server-side state, in the page's JSON to the password and passkey
+sign-up, in the row of a sign-up that waits for a choice, in the row of the GitHub App's Continue with GitHub
+(`/github/connect`). `recordSource` writes them right after each of the three places that insert an account, and only
+into empty columns; a sign-up whose `next` is `/login/device` (the `genclass` command) and has no tag gets `cli`. Tests:
+`test/signup-source.test.ts`, and `test/github-link.test.ts` for Continue with GitHub.
 
 Three more rules keep a visitor's values on the way to an entry page (`src/source.ts`):
 

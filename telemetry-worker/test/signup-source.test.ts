@@ -92,7 +92,7 @@ describe("sign-up source: the tag and the host (src/source.ts)", () => {
     for (const bad of ["", "a".repeat(41), "-hn", ".hn", "_hn", "h n", " hn", "hn/x", "hn?x=1", "<b>", "hn\n", "hé", 7, null, undefined, {}, ["hn"]]) expect(sourceTag(bad), JSON.stringify(bad)).toBeNull();
   });
 
-  it("a host is lower-cased, has a dot, at most 80 characters and a letter or digit at both ends; anything else is dropped", () => {
+  it("a host is lower-cased, has a dot, at most 80 characters and a letter or digit at both ends, and is no IP address; anything else is dropped", () => {
     expect(sourceHost("news.ycombinator.com")).toBe("news.ycombinator.com");
     expect(sourceHost("News.YCombinator.com")).toBe("news.ycombinator.com");
     expect(sourceHost("a.b")).toBe("a.b");
@@ -101,6 +101,10 @@ describe("sign-up source: the tag and the host (src/source.ts)", () => {
     for (const bad of ["", "localhost", "com", `${"a".repeat(77)}.com`, "example.com.", ".example.com", "-a.example", "example.com/pricing", "https://example.com", "example.com:8443", "a b.com", "ex_ample.com", "user@example.com", "<i>.com", 1, null, undefined]) {
       expect(sourceHost(bad), JSON.stringify(bad)).toBeNull();
     }
+    // an IP address is no site's name and is never kept (PRIVACY.md: no IP address): a host that ends in a number
+    for (const ip of ["127.0.0.1", "203.0.113.7", "192.168.1.20", "10.0.0.5", "1.1", "example.123", "10.0.0.0x1f", "0x7f.0.0.0x"]) expect(sourceHost(ip), ip).toBeNull();
+    // a name with digits in it is still a name
+    for (const name of ["1password.com", "4.example", "365.example.org", "0x.example", "a.b1", "10.0.0.5.nip.io"]) expect(sourceHost(name), name).toBe(name);
   });
 
   it("on an address src wins over utm_source; a request with Sec-GPC: 1 gives nothing; the values go into a link as a query", () => {
@@ -738,6 +742,8 @@ describe("sign-up source: with no from= on the address, the host of the Referer 
       expect(refererHost(at("/signup", bad || undefined)), bad).toBeNull();
     }
     expect(refererHost(at("/signup"))).toBeNull();
+    // a page served from an IP address (a server by its number, someone's own network) is never the linking site
+    for (const ip of ["http://203.0.113.7/post", "https://192.168.1.20:3000/", "http://10.0.0.5/wiki?x=1", "http://2130706433/", "http://0x7f.1/"]) expect(refererHost(at("/signup", ip)), ip).toBeNull();
   });
 
   it("querySource: from= wins; an invalid from= is dropped with nothing in its place; nothing under Sec-GPC: 1 or on a return from a provider", () => {
@@ -749,6 +755,8 @@ describe("sign-up source: with no from= on the address, the host of the Referer 
     expect(querySource(hn, q("from="))).toEqual({ src: null, from: "news.ycombinator.com" });
     expect(querySource(hn, q("from=cli"))).toEqual({ src: null, from: null });
     expect(querySource(hn, q(`from=${encodeURIComponent("evil.example/x")}`))).toEqual({ src: null, from: null });
+    expect(querySource(hn, q("from=203.0.113.7&src=hn"))).toEqual({ src: "hn", from: null });
+    expect(querySource(at("/signup", "http://192.168.1.20:3000/"), q("src=hn"))).toEqual({ src: "hn", from: null });
     expect(querySource(at("/signup", "https://genclass.dev/pricing"), q("src=hn"))).toEqual({ src: "hn", from: null });
     expect(querySource(at("/signup", HN.referer, GPC), q("src=hn"))).toEqual({ src: null, from: null });
     expect(querySource(at("/login", "https://github.com/"), q("error=github"))).toEqual({ src: null, from: null });
@@ -879,6 +887,13 @@ describe("sign-up source: the browser side every page of this worker runs for a 
     expect(view({ url: "http://localhost:8787/github", referrer: "http://localhost:8787/login" }).kept).toBe('{"t":null,"h":null}');
     expect(view({ url: "https://collector.example.workers.dev/github", referrer: "https://collector.example.workers.dev/start" }).kept).toBe('{"t":null,"h":null}');
     for (const tag of ["-hn", ".hn", "a".repeat(41), "h/n", "<b>"]) expect(view({ url: `${PAGE}?src=${encodeURIComponent(tag)}` }).kept, tag).toBe('{"t":null,"h":null}');
+    // never an IP address: as the page before, on the address, or in what the tab kept; the tag beside it stays
+    expect(view({ url: `${PAGE}?src=hn`, referrer: "http://203.0.113.7/post" }).kept).toBe('{"t":"hn","h":null}');
+    expect(view({ url: `${PAGE}?from=192.168.1.20`, referrer: "http://10.0.0.5/wiki" }).kept).toBe('{"t":null,"h":null}');
+    const numbered = view({ url: `${PAGE}?src=other`, stored: '{"t":"hn","h":"127.0.0.1"}', links: ["/signup"] });
+    expect(numbered.came).toEqual({ t: "hn", h: null });
+    expect(numbered.hrefs()).toEqual(["/signup?src=hn"]);
+    expect(view({ url: PAGE, referrer: "https://10.0.0.5.nip.io/" }).kept).toBe('{"t":null,"h":"10.0.0.5.nip.io"}');
   });
 
   it("a value that is set is never replaced in the tab; a null is filled by the first later page view that has a value", () => {
