@@ -14,7 +14,7 @@ import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
 import { markSvg } from "./mark.js";
-import { sourceHref, type SignupSource } from "./source.js";
+import { SOURCE_JS, sourceHref, type SignupSource } from "./source.js";
 import { COPY_JS, icon, ICON_LINKS, LOCK_JS, STUDIO_FONTS, studioPage, THEME_COLOR_METAS, THEME_HEAD_JS, THEME_JS, themeButton, type ProductMenu, type RailItem } from "./studio.js";
 
 export { embed, esc };
@@ -320,7 +320,10 @@ function searchMeta(title: string, opts: ShellOptions): string {
   return lines.map((l) => `${l}\n`).join("");
 }
 
-/** The page frame shared by every page this worker serves. */
+/**
+ * The page frame shared by every page this worker serves. Its script starts with SOURCE_JS (src/source.ts): the tab
+ * keeps where the visitor came from and the page's links that lead to a sign-up carry it.
+ */
 export function shell(nonce: string, title: string, body: string, script: string, opts: ShellOptions = {}): string {
   const header = opts.bare ? "" : `<header class="top"><div class="wrap">${LOGO}
 <nav>${opts.nav ?? DEFAULT_NAV}</nav></div></header>
@@ -343,7 +346,7 @@ ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
 <body${opts.mesh ? ' class="mesh"' : ""}>
 <a class="skip" href="#${esc(opts.skip ?? "main")}">Skip to content</a>
 ${header}<main class="wrap" id="main">${body}</main>
-<script nonce="${nonce}">${COPY_JS}${THEME_JS}${opts.lock ? LOCK_JS : ""}${SNIPPETS_JS}${script}</script>
+<script nonce="${nonce}">${SOURCE_JS}${COPY_JS}${THEME_JS}${opts.lock ? LOCK_JS : ""}${SNIPPETS_JS}${script}</script>
 ${opts.mesh ? `<canvas data-mesh aria-hidden="true"></canvas>\n<script nonce="${nonce}" src="${MESH_SCRIPT}" defer></script>\n` : ""}</body>
 </html>`;
 }

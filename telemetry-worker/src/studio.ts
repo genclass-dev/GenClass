@@ -14,13 +14,14 @@
 // fonts from Google Fonts only; no style attributes (the CSP allows styles by nonce only). Server-rendered text goes
 // through esc(); the frame's script inserts text with textContent and never throws into the page (every lookup is
 // null-checked, so the page scripts run the same in tests that render only <main>).
-// Imports only escape.ts and cluks-ui.ts (which imports nothing), so pages.ts, account-pages.ts and billing-pages.ts can
-// all use it without an import cycle. Every signed-in page (an organization and a person) gets Cluks, the helper:
+// Imports only escape.ts, cluks-ui.ts (which imports nothing) and source.ts (whose one import is a type), so pages.ts,
+// account-pages.ts and billing-pages.ts can all use it without an import cycle. Every signed-in page (an organization and a person) gets Cluks, the helper:
 // its button at the bottom right and its panel (src/cluks-ui.ts).
 
 import { CLUKS_CSS, CLUKS_JS, cluksHtml } from "./cluks-ui.js";
 import { esc } from "./escape.js";
 import { markSvg } from "./mark.js";
+import { SOURCE_JS } from "./source.js";
 
 // --------------------------------------------------------------------------------------------- icons
 
@@ -1054,7 +1055,9 @@ const sizesOnly = (css: string): string =>
 /**
  * The whole document: head (fonts, the frame's CSS, the page's CSS), the header, the rail, the product menus, <main>
  * with the page, the command menu, and one script (the copy helpers, the frame, the page). On a window SCALE_FROM_PX
- * wide or wider, every <style> in it is drawn FRAME_SCALE larger than written (scaleStyles).
+ * wide or wider, every <style> in it is drawn FRAME_SCALE larger than written (scaleStyles). With nobody signed in (a
+ * private link, the sample dashboard) the script starts with SOURCE_JS (src/source.ts): the tab keeps where the visitor
+ * came from and the page's Sign in, New dashboard and plan links carry it.
  */
 export function studioPage(nonce: string, o: StudioOptions): string {
   const rail = o.rail.map((g) => g.map(railLink).join("")).join("<hr>");
@@ -1108,7 +1111,7 @@ ${menus}
 ${commandMenu(o)}
 ${o.link && !o.link.locked ? protectDialog() : ""}
 ${cluks ? cluksHtml(icon) : ""}
-<script nonce="${nonce}">${COPY_JS}${THEME_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}${cluks ? CLUKS_JS : ""}</script>
+<script nonce="${nonce}">${o.user ? "" : SOURCE_JS}${COPY_JS}${THEME_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}${cluks ? CLUKS_JS : ""}</script>
 </body>
 </html>`);
 }

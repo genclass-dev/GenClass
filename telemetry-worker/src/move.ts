@@ -24,7 +24,7 @@
 //   is the confirmation. A command line session is refused on every route, like billing and teams.
 // - Never throws into the request: every failure is a JSON answer or a page.
 
-import { accountContext, fail, page, readJson, redirect, webSession, type C } from "./auth.js";
+import { accountContext, entryRedirect, fail, page, readJson, webSession, type C } from "./auth.js";
 import { messagePage, moveOtherAccountPage, movePage } from "./account-pages.js";
 import { browserRead, browserWrite, overBudget, tooMany } from "./billing.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -210,7 +210,7 @@ async function linkPage(c: C, code: string): Promise<Response> {
     page(404, (n) => messagePage(n, { title: "This move link does not work", text: "The project was accepted or declined already, the request was cancelled or replaced, or it is older than 7 days. Ask the project's owner to send a new one.", links: [["Your apps", "/account"]] }));
   if (!MOVE_CODE_RE.test(code)) return gone();
   const a = await webSession(c);
-  if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/move/${code}`)}`);
+  if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/move/${code}`)}`);
   const row = await moveByCode(c.db, code, c.now);
   if (!row) return gone();
   const [p, from, to] = await Promise.all([project(c.db, row.project_id), account(c.db, row.from_account), account(c.db, row.to_account)]);

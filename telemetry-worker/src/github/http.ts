@@ -63,7 +63,8 @@
 // - What the account page says the app is doing on a repository (race files read, pull requests written on) is shown
 //   only for repositories GitHub's answer lists for that person, and comes in one statement per 90 of them.
 
-import { accountContext, accountProjects, csrfFail, fail, getCookie, oauthStartLimited, originOk, ownedProject, page, readJson, redirect, signInWithGithubIdentity, webSession, type C } from "../auth.js";
+import { accountContext, accountProjects, csrfFail, entryRedirect, fail, getCookie, oauthStartLimited, originOk, ownedProject, page, readJson, redirect, signInWithGithubIdentity, webSession, type C } from "../auth.js";
+import { cleanSource, querySource, sourceFields } from "../source.js";
 import { messagePage } from "../account-pages.js";
 import type { Env, HandleOptions } from "../collector.js";
 import { randomBase62 } from "../dashboard.js";
@@ -243,7 +244,9 @@ const cookie = (c: C, name: string, value: string, maxAgeS: number, path: string
  * GET /github/connect: to GitHub's authorization page for the app, with a state kept on the server. Signed in, the
  * state belongs to the session ("Connect GitHub"). Not signed in ("Continue with GitHub" on /github/setup), it belongs
  * to this browser only, through the cookie that names its row: GitHub's answer to who this is then signs the person
- * in (connectCallback), so installing the app and having an account is one round trip.
+ * in (connectCallback), so installing the app and having an account is one round trip. Where that person came from
+ * (?src=, ?from= on this address, or its Referer's host; src/source.ts) waits in the same row, for the account the
+ * callback may make.
  */
 async function connectStart(c: C, cfg: GithubAppConfig): Promise<Response> {
   if (!cfg.clientId) return page(404, (n) => messagePage(n, { title: "Connecting GitHub is not set up", text: "This GenClass server has no client id and secret for its GitHub App, so it cannot ask GitHub who you are. Reviews work without it.", links: [["Your apps", "/account"]] }));
@@ -259,7 +262,7 @@ async function connectStart(c: C, cfg: GithubAppConfig): Promise<Response> {
     // no account to keep to one row, so these starts are rate limited like every sign-in start that stores one
     const limited = await oauthStartLimited(c);
     if (limited) return limited;
-    await insert.bind(id, state, null, JSON.stringify({ signin: true }), expires).run();
+    await insert.bind(id, state, null, JSON.stringify({ signin: true, ...sourceFields(querySource(c.req, c.url.searchParams)) }), expires).run();
   }
   const q = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: `${cfg.origin}/github/callback`, state });
   return redirect(`${cfg.web}/login/oauth/authorize?${q}`, [cookie(c, OAUTH_COOKIE, id, OAUTH_MS / 1000, "/github")]);
@@ -292,9 +295,9 @@ async function connectCallback(c: C, cfg: GithubAppConfig, f: Fetch): Promise<Re
     return bad(400, "This link expired or was opened in another browser. Start again from your account page.");
   }
   const a = await webSession(c);
-  let data: { sid?: unknown; signin?: unknown } = {};
+  let data: { sid?: unknown; signin?: unknown; src?: unknown; from?: unknown } = {};
   try {
-    data = (JSON.parse(row.data ?? "{}") ?? {}) as { sid?: unknown; signin?: unknown };
+    data = (JSON.parse(row.data ?? "{}") ?? {}) as typeof data;
   } catch {
     /* no session recorded */
   }
@@ -372,7 +375,8 @@ async function connectCallback(c: C, cfg: GithubAppConfig, f: Fetch): Promise<Re
   // Not signed in: GitHub's answer to who this is signs the person in, as GitHub sign-in does: to the account that
   // has this GitHub identity, or to a new one. With a passkey on the account the response is the passkey step, and
   // the session comes after it; the answer is kept for the account either way.
-  const { response, accountId } = await signInWithGithubIdentity(c, answer.grant.github, to);
+  // (a new account also keeps where the person came from, as the start read it)
+  const { response, accountId } = await signInWithGithubIdentity(c, answer.grant.github, to, cleanSource(data));
   if (accountId) await keepAnswer(c, accountId, answer);
   response.headers.append("set-cookie", clear);
   return response;
@@ -673,7 +677,7 @@ export async function routeGithub(request: Request, url: URL, path: string, env:
   if (path === "/account/github" || path === "/api/account/github") {
     if (!get) return fail(405, "method not allowed");
     const a = await webSession(c);
-    if (!a) return path.startsWith("/api/") ? fail(401, "not signed in") : redirect(`/login?next=${encodeURIComponent("/account/github")}`);
+    if (!a) return path.startsWith("/api/") ? fail(401, "not signed in") : entryRedirect(c, `/login?next=${encodeURIComponent("/account/github")}`);
     const view = await accountView(c, cfg, a.account.id, a.account.email ?? (a.account.github_login ? `@${a.account.github_login}` : "Your account"));
     return path.startsWith("/api/") ? json(200, view) : page(200, (n) => accountGithubPage(n, view));
   }

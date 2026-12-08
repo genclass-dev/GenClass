@@ -74,7 +74,7 @@ import { afterBatch } from "./paid.js";
 import { inflate, parseEnvelope, readEvents, SENTRY_MAX_BODY, SENTRY_MAX_DECODED, SENTRY_PATH, sentryKey, storeEnvelope } from "./sentry.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
-import { querySource, sourceParams } from "./source.js";
+import { querySource, sourceParams, withSource } from "./source.js";
 import { selfPage, type SelfEnv } from "./self.js";
 import { applyLock, linkSession, linkUnlocked, lockKind, lockedJson, readBody, readLock, routeLink, startPasskeyOptions, unlockPage } from "./link-lock.js";
 import { countryOf, firstPlanWith, hasAnalytics, hasDashboard, hasProblems, hasPrompts, pickRange, problemsLock, projectAccess, usePrivatePlans, viewRanges } from "./plans.js";
@@ -737,7 +737,8 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
 
   if (path === "/dashboard") {
     if (m !== "GET" && m !== "HEAD") return null;
-    return new Response(null, { status: 302, headers: { location: "/start", "cache-control": "no-store" } });
+    // on to the entry page, with where the visitor came from (src/source.ts)
+    return new Response(null, { status: 302, headers: { location: withSource("/start", querySource(request, url.searchParams)), "cache-control": "no-store" } });
   }
 
   const dash = /^\/dashboard\/([^/]+)$/.exec(path);

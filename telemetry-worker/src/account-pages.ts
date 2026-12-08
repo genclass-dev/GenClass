@@ -12,7 +12,7 @@
 import { agentPrompt, CDN_SCRIPT, DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
 import { entitled, FREE, planById } from "./plans.js";
-import { sourceHref, type SignupSource } from "./source.js";
+import { sourceFields, sourceHref, type SignupSource } from "./source.js";
 
 /** How many feature lines a pitch shows before "N more" (the owner, 2026-11-13: less written on the plan). */
 export const PITCH_SHOWN = 5;
@@ -339,7 +339,7 @@ function entryPage(nonce: string, o: AuthPageOptions, mode: "in" | "up"): string
   const tab = (m: "in" | "up", href: string, label: string): string =>
     `<a role="tab" href="${href}${q(o.next, o.source)}" data-m="${m}" aria-selected="${mode === m}">${label}</a>`;
   // what the page's script sends on with a sign-up: where to go next, and where the visitor came from when the address said
-  const cfg = { next: o.next, ...(o.source?.src ? { src: o.source.src } : {}), ...(o.source?.from ? { from: o.source.from } : {}) };
+  const cfg = { next: o.next, ...sourceFields(o.source) };
   const inner = `
 <h1>Welcome to GenClass</h1>
 ${o.notice ? `<p class="notice" role="status">${esc(o.notice)}</p>` : ""}
@@ -352,7 +352,7 @@ ${providers}
 <form class="pwf" id="pwf" novalidate>
   <div><label for="email">Email</label>
   <input id="email" name="email" type="email" autocomplete="username" maxlength="254" placeholder="you@example.com" required></div>
-  <div><div class="row"><label for="password">Password</label><a class="m-in" href="/login/forgot">Forgot?</a></div>
+  <div><div class="row"><label for="password">Password</label><a class="m-in" href="/login/forgot${q(null, o.source)}">Forgot?</a></div>
   <input id="password" name="password" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" maxlength="256"${mode === "up" ? ' placeholder="At least 10 characters"' : ""} required></div>
   <button class="btn prov green" type="submit"><span class="m-in">Sign in</span><span class="m-up">Create account</span></button>
 </form>
@@ -369,8 +369,10 @@ const ENTRY_JS = `
 (function(){
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
   gcDropQuery(["next", "src", "utm_source", "from"]);
-  // a sign-up sends on where the visitor came from (the address's ?src= and ?from=, checked by the server)
-  var came = { src: cfg.src || null, from: cfg.from || null };
+  // a sign-up sends on where the visitor came from: what the server read for this page (its address's ?src= and
+  // ?from=, or the linking site), else what this tab keeps from an earlier page (window.gcCame, src/source.ts SOURCE_JS)
+  var tab = window.gcCame || {};
+  var came = { src: cfg.src || tab.t || null, from: cfg.from || tab.h || null };
   var box = document.getElementById("entry"), err = document.getElementById("err"), f = document.getElementById("pwf"), pk = document.getElementById("pk"), pw = document.getElementById("password");
   if (!box || !f) return;
   function mode(){ return box.getAttribute("data-mode"); }
@@ -415,14 +417,17 @@ export function signupPage(nonce: string, o: AuthPageOptions): string {
   return entryPage(nonce, o, "up");
 }
 
-/** /login/forgot: no email reset exists yet (auth.ts resetSender), so the page says whom to write to. */
-export function forgotPage(nonce: string, o: { contact: string }): string {
+/**
+ * /login/forgot: no email reset exists yet (auth.ts resetSender), so the page says whom to write to. `source`: where
+ * the visitor came from (the sign-in page's Forgot? link carries it here), which Back to sign in carries back.
+ */
+export function forgotPage(nonce: string, o: { contact: string; source?: SignupSource | null }): string {
   const mail = `mailto:${o.contact}?subject=${encodeURIComponent("GenClass password")}`;
   const inner = `
 <h1>Forgot your password?</h1>
 <p class="lead">GenClass cannot email you a reset link yet. Write to <a href="${esc(mail)}">${esc(o.contact)}</a> from the address you sign in with, and we will reset it once we have checked that the account is yours.</p>
 <p class="lead">If your account also signs in with Google, GitHub or a passkey, use that now, then choose a new password on your account page under Security.</p>
-<div class="acts"><a class="btn green" href="${esc(mail)}">Email ${esc(o.contact)}</a><a class="btn ghost" href="/login">Back to sign in</a></div>`;
+<div class="acts"><a class="btn green" href="${esc(mail)}">Email ${esc(o.contact)}</a><a class="btn ghost" href="/login${q(null, o.source)}">Back to sign in</a></div>`;
   return authPage(nonce, "Forgot your password | GenClass", inner, "");
 }
 

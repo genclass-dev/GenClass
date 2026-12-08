@@ -60,7 +60,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/studio.ts` | the Supabase Studio frame the dashboards and the organization pages use: the 48px header (organization and project switchers, Connect, Feedback, search, help, the account menu), the icon rail that widens on hover, product menus, the dialog and tabs, the command menu (Ctrl/Cmd K), Studio's dark tokens and icons; the copy helpers every page shares |
 | `src/escape.ts` | `esc` and `embed`, for every page module |
 | `src/auth.ts` | accounts: Google, email and password, GitHub, passkeys (sign-in, the passkey step, fresh confirmations), sessions, CSRF, the device flow, owned apps, their routes and their retention |
-| `src/source.ts` | where a new account came from: the tag and the linking site's host an entry page's address carries, validated, carried through each way an account is made and written once with its row (`accounts.source`, `accounts.source_host`); nothing for a request with `Sec-GPC: 1` |
+| `src/source.ts` | where a new account came from: the tag and the linking site's host (on an address as `?src=` and `?from=`, or the host of the Referer header), validated, kept by every redirect of a signed-out visitor to an entry page, carried through each way an account is made and written once with its row (`accounts.source`, `accounts.source_host`); nothing for a request with `Sec-GPC: 1`. `SOURCE_JS` is the browser side every page for a signed-out visitor runs |
 | `src/link-lock.ts` | a private link protected by a password or a passkey: /start asks for one, the dashboard, setup page and their APIs (stats, status, funnels) open only in a browser that unlocked it (a 30-day cookie, its SHA-256 in `link_sessions`), the unlock page, and Protect for an open link (`migrations/0012_link_locks.sql`). The agent endpoint stays open |
 | `src/password.ts` | passwords: the PBKDF2 hash string, the rules for a new password, the schedule of the delay after wrong ones |
 | `scripts/password-hash.mjs` | for the owner: a hash string for a manual password reset ([Owner steps: a forgotten password](#owner-steps-a-forgotten-password)) |
@@ -222,8 +222,9 @@ verified it, a password's PBKDF2 hash string and its wrong-password counter, has
 where a password was right, passkey public keys, the Google `sub` and profile picture address and the GitHub id and login when used, session
 records (hashes, times, a label), which apps an account owns, and where a new account came from (`accounts.source`, a
 tag from the entry page's `?src=` or `utm_source`, or `cli`, and `accounts.source_host`, the linking site's host from
-`?from=`; `src/source.ts`: written once when the row is made, never for an account that exists, neither for a request
-with `Sec-GPC: 1`, shown to no user). A password is never stored or logged in readable
+`?from=` or, when the address has none, from the host of the request's Referer header; `src/source.ts`: written once
+when the row is made, never for an account that exists, neither for a request with `Sec-GPC: 1`, shown to no user).
+A password is never stored or logged in readable
 form; Google and GitHub access tokens are used once during sign-in and never stored; the client IP is only a hashed
 rate-limit key.
 
@@ -386,8 +387,8 @@ minutes in a single-use row named by the `gc_pending` cookie).
 
 | route | auth | behaviour |
 |---|---|---|
-| `GET /signup`, `GET /login` | - | the pages (`?next=` only to `/account...` or `/login/device...`); a signed-in visitor is redirected. GitHub, Google (each when its secrets are set), the email and password form, then a small Use a passkey. `?src=<tag>` (or `utm_source`) and `?from=<host>` are validated (`src/source.ts`) and carried by the buttons, the tabs and the form to the account a sign-up makes |
-| `GET /login/forgot` | - | what to do about a forgotten password (no email reset yet) |
+| `GET /signup`, `GET /login` | - | the pages (`?next=` only to `/account...` or `/login/device...`); a signed-in visitor is redirected. GitHub, Google (each when its secrets are set), the email and password form, then a small Use a passkey. `?src=<tag>` (or `utm_source`) and `?from=<host>` (without it, the host of the Referer header when that is another site) are validated (`src/source.ts`) and carried by the buttons, the tabs and the form to the account a sign-up makes |
+| `GET /login/forgot` | - | what to do about a forgotten password (no email reset yet); `?src=` and `?from=` go back to the sign-in page with Back to sign in |
 | `POST /api/auth/password/signup` | Origin | `{ email, password, next?, src?, from? }` → `{ ok, account, next }` + session and device cookies; 400 with the rule a password breaks, 409 for an email that already signs in |
 | `POST /api/auth/password/login` | Origin | `{ email, password, next? }` → `{ ok, next }` + session (or `next: "/login/passkey"` and the step's cookie for an account with a passkey) + device cookie; 400 for a wrong password or an unknown email (one answer), 429 while the account's delay runs |
 | `POST /api/auth/password` | cookie + Origin | change (`{ current, password }`, or `{ password }` after a fresh passkey) or add (`{ email?, password }`) the account's password → `{ ok, changed \| added }`; 403 `{ confirm: true }` when a passkey must answer first; 403 for a bearer token |
@@ -563,9 +564,36 @@ admin page only. `/signup`, `/login` and `/start` read `?src=` (or `utm_source`;
 lower-cased and must match `^[a-z0-9][a-z0-9._-]{0,39}$`, a host `^[a-z0-9](?:[a-z0-9.-]{0,78}[a-z0-9])?$` with a dot,
 anything else is dropped. The values travel like `next`: in the Google and GitHub buttons' links and their
 server-side state, in the page's JSON to the password and passkey sign-up, in the row of a sign-up that waits for a
-choice. `recordSource` writes them right after each of the three places that insert an account, and only into empty
-columns; a sign-up whose `next` is `/login/device` (the `genclass` command) and has no tag gets `cli`. The GitHub
-App's Continue with GitHub (`/github/connect`) starts on github.com and keeps none. Tests: `test/signup-source.test.ts`.
+choice, in the row of the GitHub App's Continue with GitHub (`/github/connect`). `recordSource` writes them right
+after each of the three places that insert an account, and only into empty columns; a sign-up whose `next` is
+`/login/device` (the `genclass` command) and has no tag gets `cli`. Tests: `test/signup-source.test.ts`, and
+`test/github-link.test.ts` for Continue with GitHub.
+
+Three more rules keep a visitor's values on the way to an entry page (`src/source.ts`):
+
+- **Redirects.** Every redirect of a signed-out visitor to `/login`, `/signup` or `/start` goes through one helper
+  (`entryRedirect` in `src/auth.ts`; `/dashboard` uses `withSource`) and keeps `src` and `from`: the account pages
+  (`/account`, `/account/get-started`, `/account/new`, `/account/apps/<id>`, `/account/github`, `/account/report`,
+  `/account/appsumo`, an invite or a move link), `/account/billing` (the site's plan buttons link to
+  `/account/billing?plan=...&start=1`) and `/account/trial`. A Google or GitHub sign-in that is cancelled goes back to
+  `/login?error=...` with what its flow kept, and so does Try again on a sign-in that did not finish. Forgot? and Back
+  to sign in carry them to `/login/forgot` and back.
+- **The Referer header.** When an address has no `from`, `querySource` uses the host of the request's Referer header
+  if it passes the host rule and is not one of GenClass's own (`genclass.dev`, any name under it, the host the request
+  came to). So a link on another site straight to `/signup`, or to a page that redirects there, is counted. Not on a
+  return from Google or GitHub (an address with `error`), where the Referer is the provider. A redirect of this
+  worker answers `Referrer-Policy: no-referrer`, so the host must be read where the redirect is made.
+- **The browser side.** `SOURCE_JS` runs first in the inline script of every page a signed-out visitor gets (`shell`
+  in `src/pages.ts`, `studioPage` in `src/studio.ts` when nobody is signed in, `/cyber-safe`), under the page's nonce.
+  It is the rule the public site's script follows, on the same `sessionStorage` key (`gc.src`,
+  `{"t": tag or null, "h": host or null}`), because both run under genclass.dev in one tab: a value that is set is
+  never replaced, a null is filled by the first page view that has one; then every link whose path is `/signup`,
+  `/start`, `/login` or `/account/billing`, and this worker's own `/auth/google`, `/auth/github` and
+  `/github/connect`, gets `src=` and `from=`. Nothing is kept or added with Global Privacy Control on or with
+  `localStorage` `genclass.telemetry` set to `off`. The sign-up page's script sends what the tab keeps when its own
+  address carries nothing. The server cannot see the `localStorage` setting: a tag on the address of an entry page
+  itself is still read for such a browser.
+
 In this order:
 
 1. PRIVACY.md "Accounts on genclass.dev" says so; the site's `/privacy` should say the same before its links carry
@@ -1346,7 +1374,7 @@ what it defends against: [`DESIGN.md`](../docs/github-app/DESIGN.md). Registerin
 | `GET /github` | the app's public page (the one page of this worker that may be indexed): what it does, what it may read and write, what it keeps, the plans |
 | `GET /github/install` | 302 to `https://github.com/apps/<slug>/installations/new` |
 | `GET /github/setup` | where GitHub sends someone after installing: what the app does and cannot do in five lines, the one step left, and "Continue with GitHub" (`/github/connect`). Static: its address is not trusted (GitHub warns that `installation_id` there can be made up) |
-| `GET /github/connect`, `GET /github/callback` | GitHub's OAuth for the app, with a state kept in `challenges` (kind `oauth:ghapp`, single use). From a browser session the state is bound to the session. From a browser that is not signed in ("Continue with GitHub") it is bound to the browser by the cookie that names its row, the start is rate limited (`AUTH_LIMIT`), and GitHub's answer to who the person is signs them in as GitHub sign-in does: to the account with that GitHub identity, or a new one; an account with a passkey gets the passkey step first. The callback asks GitHub who the person is and which installations of this app and which repositories they can reach, records the installations, keeps the answer 30 minutes (kind `ghapp:grant`) and drops the token |
+| `GET /github/connect`, `GET /github/callback` | GitHub's OAuth for the app, with a state kept in `challenges` (kind `oauth:ghapp`, single use). From a browser session the state is bound to the session. From a browser that is not signed in ("Continue with GitHub") it is bound to the browser by the cookie that names its row, the start is rate limited (`AUTH_LIMIT`), and GitHub's answer to who the person is signs them in as GitHub sign-in does: to the account with that GitHub identity, or a new one (which keeps the `?src=` and `?from=` the start's address carried, `src/source.ts`); an account with a passkey gets the passkey step first. The callback asks GitHub who the person is and which installations of this app and which repositories they can reach, records the installations, keeps the answer 30 minutes (kind `ghapp:grant`) and drops the token |
 | `GET /account/github`, `GET /api/account/github` | browser session: the installations, the repositories GitHub confirmed, what the app is doing on each (`evidence`: race files were read; `prs` and `last`: the pull requests it wrote on; `branch`: the default branch, for the button that opens the workflow file's editor), which of the account's apps each is linked to, and the links to the account's apps on repositories GitHub's answer does not list (`linked`: no answer in the last 30 minutes, or no access any more; a private one without its name) |
 | `POST /api/account/github/repos/<repo id>` | browser session + Origin; `{ project_id?: string \| null, paused?: boolean }`. 403 unless the 30-minute answer says the person can push to that repository, except `{ "project_id": null }` alone from the account that owns the linked app, which needs neither that answer nor push access (it takes the link away and changes nothing else); 404 unless the app is in their account |
 
