@@ -43,7 +43,8 @@ npx @genclass/runtime scan <url>   # checks any page for visual bugs; adds nothi
   [INSTALL.md](docs/runtime/INSTALL.md).
 - **`scan`** (alias `audit`) prints a score and each problem with its element and a suggested CSS fix. It runs on your
   machine when Playwright's Chromium is installed; without it the genclass.dev page check loads the page instead and
-  says so, never for a `localhost` or private address
+  says so, never for a `localhost` or private address. Signed out, that hosted report gives part of its findings in
+  full and counts the rest, which come with a free genclass.dev account
   ([Audit a page](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#audit-a-page)).
 
 For your coding agent:
@@ -53,9 +54,9 @@ npx -y @genclass/mcp@0.2.4 init   # adds the MCP server to this project (Claude 
 ```
 
 [`@genclass/mcp`](packages/mcp) is a free MCP server with no dependencies. It connects to your app's pages running
-on your machine (development builds, not your users' sessions) and gives the agent what happened in order, runs of
-your steps with the responses arriving in other orders, a replay of the order that broke, and a Playwright test that
-fails while the bug is there ([more below](#new-your-coding-agent-can-see-the-race-replay-it-and-prove-the-fix)).
+on your machine (development builds) and gives the agent what happened in order, runs of your steps with the
+responses arriving in other orders, a replay of the order that broke, and a Playwright test that fails while the bug
+is there ([more below](#new-your-coding-agent-can-see-the-race-replay-it-and-prove-the-fix)).
 `init` writes `.mcp.json` and the `genclass` skill, then shows the lines it would add to your app's development build
 and asks first. Cursor, VS Code, Codex CLI, Gemini CLI and other clients:
 [one block each](packages/mcp/README.md#install).
