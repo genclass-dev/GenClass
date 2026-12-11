@@ -10,7 +10,7 @@ import type { RuntimeImpl } from "../src/runtime.js";
 import { fromPairs } from "../src/cdn/config.js";
 import { watchRegistry } from "../src/watch/start.js";
 import { COPY_AFTER, COPY_EVERY_MS, deviceOf, dots, elementName, isAutomation, MAX_SHEET, sheetKey, watchEndpoint, maskTextValue, maskTyped, MASK, STORE_KEY, WATCH_NOTICE, type WatchEvent } from "../src/watch/index.js";
-import type { TelemetryTransport } from "../src/types.js";
+import type { CreateOptions, TelemetryTransport } from "../src/types.js";
 import { FakeClock, ScriptedDecider } from "./helpers.js";
 
 const TOKEN = "gc_abcdefghijklmnopqrstuv";
@@ -48,7 +48,7 @@ function collector(o: { ok?: unknown; reply?: unknown } = {}) {
 const quiet: TelemetryTransport = { send: () => Promise.resolve() };
 
 let rt: RuntimeImpl | null = null;
-async function wrun(o: { watch?: unknown; token?: string | null; telemetry?: false; ok?: unknown; reply?: unknown } = {}) {
+async function wrun(o: { watch?: unknown; token?: string | null; telemetry?: false; ok?: unknown; reply?: unknown; consent?: CreateOptions["consent"] } = {}) {
   const clock = new FakeClock();
   const c = collector({ ok: o.ok, reply: o.reply });
   watchRegistry.senders = c.senders;
@@ -61,6 +61,7 @@ async function wrun(o: { watch?: unknown; token?: string | null; telemetry?: fal
     telemetry: o.telemetry === false ? false : { transport: quiet },
     ...(o.token === null ? {} : { token: o.token ?? TOKEN }),
     ...("watch" in o ? { watch: o.watch as boolean } : { watch: true }),
+    ...(o.consent !== undefined ? { consent: o.consent } : {}),
   }) as RuntimeImpl;
   return { clock, rt, ...c };
 }
@@ -794,5 +795,90 @@ describe("Live Watch: paint timings on every page (LIVE-WATCH.md section 10)", (
     expect(elementName(el(`<h1 id="title" class="big">T</h1>`))).toBe("h1#title");
     expect(elementName(el(`<div id="radix-:r1:" class="css-1q2w3e4r card md:flex product-card sc-abc more"></div>`))).toBe("div.card.product-card");
     expect(elementName(el(`<p id="item-88213">x</p>`))).toBe("p");
+  });
+});
+
+describe("Live Watch under the consent gate (CONTRACT section 17; TELEMETRY.md Consent): analytics and diagnostics start it, storage keeps its tab entry", () => {
+  const keys = () => Object.keys(window.sessionStorage).filter((k) => k.startsWith(STORE_KEY));
+  /** Something on the page changes and the next chunk goes (the recorder keeps its tab entry at each chunk). */
+  const change = async (a: { clock: FakeClock; sent: Sent[] }, text: string) => {
+    const n = a.sent.length;
+    const p = document.createElement("p");
+    p.textContent = text;
+    document.body.appendChild(p);
+    for (let i = 0; i < 40 && a.sent.length === n; i++) {
+      await settle();
+      await a.clock.advance(1000);
+    }
+  };
+
+  it('consent "pending": nothing is asked, recorded or stored until the visitor grants analytics and diagnostics; then it records', async () => {
+    document.body.innerHTML = `<p>x</p>`;
+    const a = await wrun({ consent: "pending" });
+    for (let i = 0; i < 10; i++) {
+      await settle();
+      await a.clock.advance(1000);
+    }
+    expect(a.rt.watch).toMatchObject({ enabled: false, reason: "consent" });
+    // diagnostics alone are not enough: the recording is the visitor's analytics choice too
+    await a.rt.consent({ diagnostics: true });
+    expect(a.rt.watch?.start()).toBe(false);
+    expect(a.rt.watch?.reason).toBe("consent");
+    for (let i = 0; i < 10; i++) {
+      await settle();
+      await a.clock.advance(1000);
+    }
+    expect(a.asked).toEqual([]);
+    expect(a.sent).toEqual([]);
+    await a.rt.consent({ analytics: true });
+    await started(a);
+    expect(a.rt.watch?.enabled).toBe(true);
+  });
+
+  it("storage pending: it records, but reads and writes no tab entry; once storage is granted the next chunk keeps it", async () => {
+    document.body.innerHTML = `<p>x</p>`;
+    window.sessionStorage.setItem(STORE_KEY + TOKEN, JSON.stringify({ r: "0123456789abcdef", t0: Date.now(), s: 4, l: Date.now(), n: 1 }));
+    const seeded = window.sessionStorage.getItem(STORE_KEY + TOKEN);
+    const a = await wrun({ consent: { diagnostics: true, analytics: true } });
+    await started(a);
+    // an earlier page load's entry is not read (a new recording, asked for), nor written over
+    expect(a.asked).toHaveLength(1);
+    expect(a.sent[0]!.url.searchParams.get("r")).not.toBe("0123456789abcdef");
+    expect(window.sessionStorage.getItem(STORE_KEY + TOKEN)).toBe(seeded);
+    window.sessionStorage.clear();
+    await change(a, "more");
+    expect(keys()).toEqual([]);
+    await a.rt.consent({ storage: true });
+    await change(a, "and more");
+    expect(JSON.parse(window.sessionStorage.getItem(STORE_KEY + TOKEN)!)).toMatchObject({ r: a.rt.watch?.recording });
+    // storage withdrawn: the entry goes and is not written again, while the recording goes on for this page load
+    await a.rt.consent({ storage: false });
+    expect(keys()).toEqual([]);
+    const sent = a.sent.length;
+    await change(a, "still recorded");
+    expect(a.sent.length).toBeGreaterThan(sent);
+    expect(keys()).toEqual([]);
+    expect(a.rt.watch?.enabled).toBe(true);
+  });
+
+  it("a withdrawal stops the recording now and removes the tab's entry, with the option or without it", async () => {
+    for (const consent of ["granted", undefined] as const) {
+      document.body.innerHTML = `<p>x</p>`;
+      const a = await wrun(consent ? { consent } : {});
+      await started(a);
+      expect(keys()).toEqual([STORE_KEY + TOKEN]);
+      const at = a.sent.length;
+      expect(await a.rt.consent(false)).toMatchObject({ analytics: "denied", diagnostics: "denied", storage: "denied" });
+      expect(a.rt.watch).toMatchObject({ enabled: false, reason: "consent", recording: null });
+      expect(keys()).toEqual([]);
+      await change(a, "after the withdrawal");
+      expect(a.sent.length).toBe(at);
+      // granted again: a new recording (the entry was forgotten), asked for again
+      await a.rt.consent(true);
+      await vi.waitFor(() => expect(a.asked).toHaveLength(2));
+      a.rt.destroy();
+      rt = null;
+      window.sessionStorage.clear();
+    }
   });
 });

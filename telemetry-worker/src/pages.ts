@@ -1411,7 +1411,7 @@ const DASH_JS = `
   }
   function lower(s){ return s.charAt(0).toLowerCase() + s.slice(1); }
   // page loads the agent needs: it says what to do, then waits for them itself, so nobody has to type "done"
-  var WAIT = "When a step needs page loads on the dev page, tell me in one line exactly what to do there (for example: reload it and repeat the search fast), then wait for the loads yourself: check every 10 seconds (sleep 10 in a shell in between), for up to 5 minutes, instead of ending your turn.";
+  var WAIT = "When a step needs page loads on the dev page and you can drive a browser (Playwright from a script kept outside the repo, or a browser tool), do them yourself: load the page, do the steps, then await window.__GENCLASS_AGENT__.whenSettled(). Otherwise tell me in one line exactly what to do there (for example: reload it and repeat the search fast), then wait for the loads yourself: check every 10 seconds (sleep 10 in a shell in between), for up to 5 minutes, instead of ending your turn.";
   // the MCP server's tools prove a fix when the agent has them; without them nothing is set up for it (an agent told to
   // use them, without them, spent its turn adding the server: 2026-11-25), and a server added mid-session is only seen next time
   var MCP_OPTIONAL = "If the GenClass MCP tools (genclass_*) are not available to you, skip the steps that name them and say so at the end: do not install or configure anything for them now (a server added now is only seen in your next session; npx -y " + MCP + " init adds it for then).";

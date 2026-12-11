@@ -47,7 +47,7 @@ export const visible = (s) => String(s).replace(COLOUR, "").length;
 
 /** The words that follow `genclass` (or npm) in a command: its commands and their subcommands. */
 const SUBCOMMANDS = new Set(
-  "setup wrapped status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest".split(" "),
+  "setup wrapped status suggest flake dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest".split(" "),
 );
 /** The options of a command that take the word after them. */
 const VALUED = /^--?(cwd|app|range|out|from|to|format|agent|name|mode|token|url|model-url|sink|variant|ort|device)$/;
@@ -335,16 +335,18 @@ export function checklist(steps) {
  */
 export function summary(steps) {
   const room = width() - 4 - 3 - 9;
-  // a list of names that does not fit goes on under itself, never cut short with an ellipsis
+  // a list of names that does not fit goes on under itself, never cut short with an ellipsis; a line that goes on
+  // ends with " •", so a name that is not the last joins a line only with room for that too
   const names = (list) => {
+    const titles = list.map((s) => s.title);
     const lines = [];
     let line = "";
-    for (const t of list.map((s) => s.title)) {
-      if (line && visible(line) + 3 + t.length > room) {
+    titles.forEach((t, i) => {
+      if (line && visible(line) + 3 + t.length + (i < titles.length - 1 ? 2 : 0) > room) {
         lines.push(`${line} ${sym.dot}`);
         line = t;
       } else line = line ? `${line} ${sym.dot} ${t}` : t;
-    }
+    });
     if (line) lines.push(line);
     return lines;
   };

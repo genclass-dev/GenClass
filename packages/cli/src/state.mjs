@@ -22,10 +22,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readCredentialsFor } from "../../runtime/bin/lib/account.mjs";
-import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
+import { planAgentLink as planRuntimeLink } from "../../runtime/bin/lib/agent-link.mjs";
 import { detectProject } from "../../runtime/bin/lib/detect.mjs";
 import { hostConfig } from "../../runtime/bin/lib/host.mjs";
 import { accountLabel, inspectProject } from "../../runtime/bin/lib/init.mjs";
+import { installedRuntime, planAgentLink, seeItNow } from "./agentlink.mjs";
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { gitInfo, renamedRepo } from "./git.mjs";
 import { readNotes } from "./store.mjs";
@@ -47,6 +48,7 @@ export const WORKFLOW_PATH = ".github/workflows/genclass.yml";
  * @property {string} more     the fuller explanation (shown when the list is expanded)
  * @property {string | null} run    the command that does it, or null when a person has to do something else
  * @property {string | null} human  what a person has to do that no command can (approve in a browser, deploy)
+ * @property {string} [now]   what can be seen right now while the step waits (the dashboard: the dev server and its console)
  */
 
 const read = (file) => {
@@ -149,6 +151,30 @@ export function agentConfigs(dir) {
 }
 
 /**
+ * The runtime CLI's own agent link (`genclass-runtime init --agent-link`, runtime bin/lib/agent-link.mjs: the dev-only
+ * lines right after GenClass's import, or after a top-level GenClass.init() statement) for a setup that agentlink.mjs
+ * leaves to the person (`link`, its plan for `st`, is "manual"): GenClass added by hand, as an unmarked /auto import
+ * (GenClass's own starters) or a GenClass.init() call, where agentlink.mjs edits nothing (the owner, 2026-11-25: "the
+ * mcp setup leaves the app unwired"). Null when agentlink.mjs plans the link itself or the app is linked; when the
+ * runtime's upgrade comes first (agentlink.mjs found none with the agent entry: always for a setup init wrote, and for
+ * one by hand when a runtime without it is installed, since the link would stop its dev server); and when the
+ * runtime's planner has nothing to add either (a framework it cannot tell development builds in).
+ * @param {object} st inspectProject's answer
+ * @param {object | null} link agentlink.mjs planAgentLink(st)
+ */
+export function runtimeLinkPlan(st, link) {
+  if (link?.state !== "manual" || !st || st.fresh || st.project?.refused || !st.project?.framework) return null;
+  const byHand = st.handWritten || !(st.marked ?? []).length;
+  try {
+    if (link.upgrade && (!byHand || installedRuntime(st.cwd)?.agent === false)) return null;
+    const plan = planRuntimeLink(st.project, st.cwd, st.files ?? []);
+    return !plan.done && plan.changes.length ? plan : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * @param {{ cwd?: string, offline?: boolean, skip?: string[] }} [o]
  * @param {{ fetchFn?: typeof fetch, runGit?: (args: string[], cwd: string) => string | null, now?: number }} [deps]
  */
@@ -199,6 +225,15 @@ export async function readState(o = {}, deps = {}) {
   // what this command remembers about the project between runs (store.mjs): its site, the last suggestions, the plan chosen
   const notes = readNotes(cwd);
   const isApp = !project.refused && !!project.framework;
+  // the coding agent: GenClass's MCP server in a configuration here (or at the repository's root), and the dev page's
+  // link to it (agentlink.mjs: read from the files, nothing written)
+  const agents = [...new Set([...agentConfigs(cwd), ...(git.root && git.root !== cwd ? agentConfigs(git.root) : [])])];
+  let link = null;
+  try {
+    link = isApp ? planAgentLink(st) : null;
+  } catch {
+    link = null;
+  }
 
   // 1. the account
   steps.push({
@@ -271,9 +306,10 @@ export async function readState(o = {}, deps = {}) {
   // with its plan there once (never required). A Free app within Free's apps has nothing to choose (plans.json version
   // 10): no page opens for it. An app of a team the account is in has nothing to choose: its owner does. On a server
   // that still sells the command (cli.paid false), its plan's step, once the setup is done, covers the app (the
-  // owner's call, 2026-11-24: no paywall before the setup)
+  // owner's call, 2026-11-24: no paywall before the setup). A genclass.dev that sells nothing (self-hosted, or a local
+  // `wrangler dev`: cli.via "open") has no plan page to wait on
   const proLater = !!cli && !cli.paid;
-  const appOffer = proLater ? null : appPlanOffer(app, me?.offer ?? null, accountPaid(me));
+  const appOffer = proLater || cli?.via === "open" ? null : appPlanOffer(app, me?.offer ?? null, accountPaid(me));
   steps.push({
     id: "app-plan",
     title: "App plan",
@@ -296,7 +332,7 @@ export async function readState(o = {}, deps = {}) {
             : `${freeCovers(appOffer.free)}: this one needs ${appOffer.plan.name}`
           : appOffer.current
             ? `covered by ${appOffer.current}`
-            : `${appOffer.plan.name}, ${appOffer.price}`
+            : appOffer.price ? `${appOffer.plan.name}, ${appOffer.price}` : appOffer.plan.name
         : `${app.plan.name}${app.plan.source === "comp" ? " (set up by GenClass)" : ""}`,
     why: appOffer?.needs && appOffer.paying
       ? `Your plan covers no more apps. ${MORE_APPS}.`
@@ -319,9 +355,10 @@ export async function readState(o = {}, deps = {}) {
     state: !isApp ? "optional" : app?.last_event ? "done" : app ? "waiting" : "todo",
     detail: !isApp ? "" : app?.last_event ? `last page ${ago(app.last_event, now)}` : app ? "deploy, then open your site once" : "",
     why: "It fills once your live site has been opened.",
-    more: "GenClass sends nothing from localhost, so the dashboard starts with your deployed site. Deploy as you normally do, open the site, and run npx genclass again.",
+    more: `GenClass sends nothing from localhost, so the dashboard starts with your deployed site. Deploy as you normally do, open the site, and run npx genclass again. ${seeItNow(project, { agent: agents.length > 0 })}`,
     run: null,
     human: "deploy your app and open the live site once",
+    now: seeItNow(project, { agent: agents.length > 0 }),
     // nothing to watch for until the app is in the account: the walk does not offer it before
     after: "runtime",
   });
@@ -369,28 +406,35 @@ export async function readState(o = {}, deps = {}) {
     more: `The app reads the race files the test workflow uploads and posts one check and one comment, with the steps to see the problem. You install it on GitHub in your browser; this command only waits for GitHub's answer.${git.renamedFrom ? ` GitHub now calls this repository ${git.github} (this checkout's remote still says ${git.renamedFrom}); to update it: git remote set-url origin https://github.com/${git.github}.git` : ""}`,
   });
 
-  // 6. the coding agent
-  const agents = [...new Set([...agentConfigs(cwd), ...(git.root && git.root !== cwd ? agentConfigs(git.root) : [])])];
-  // the app's dev build reaches that server through three dev-only lines in its entry (agent-link.mjs): an app with
-  // GenClass and a known place for them is not connected until they are there (the owner, 2026-11-25: "the mcp setup
-  // leaves the app unwired")
-  let link = null;
-  try {
-    link = isApp && !st.fresh ? planAgentLink(project, cwd, st.files) : null;
-  } catch {
-    link = null;
-  }
-  const unlinked = !!link && !link.done && link.changes.length > 0;
+  // 6. the coding agent: done once its MCP server is configured and the dev page is linked to it, or the link cannot
+  // be planned here (a framework neither link knows, GenClass not added yet): then the MCP server is all this step
+  // writes, and it says what to add. An app with GenClass and a known place for the link is not connected until it is
+  // there (the owner, 2026-11-25: "the mcp setup leaves the app unwired"). A setup init wrote gets the link as a file
+  // of its own (agentlink.mjs: the app's code is never parsed); one GenClass was added to by hand, which agentlink.mjs
+  // leaves to the person, gets the runtime CLI's own dev-only lines in its entry (`init --agent-link`, runtime
+  // bin/lib/agent-link.mjs; runtimeLinkPlan)
+  const linkOpen = link?.state === "planned";
+  const linkFiles = linkOpen ? link.changes.map((ch) => ch.rel) : [];
+  // the link's own file and the entry that imports it (agentlink.mjs planAgentLink), or Astro's layouts
+  const linkMade = linkOpen ? link.changes.filter((ch) => ch.kind === "create").map((ch) => ch.rel) : [];
+  const linkEdited = linkOpen ? link.changes.filter((ch) => ch.kind !== "create").map((ch) => ch.rel) : [];
+  const linkWhere = linkMade.length
+    ? `A dev-only file, ${linkMade.join(", ")}${linkEdited.length ? `, imported right after GenClass's import in ${linkEdited.join(", ")},` : ""}`
+    : `A dev-only line after GenClass's import in ${linkFiles.join(", ")}`;
+  const byInit = runtimeLinkPlan(st, link);
+  const unlinked = !!byInit;
   steps.push({
     id: "agent",
     title: "Coding agent",
-    doing: agents.length && unlinked ? "Connect your running app to the agent" : "Connect your coding agent",
-    state: !isApp ? "optional" : agents.length && !unlinked ? "done" : "todo",
-    detail: agents.length ? `${agents.join(", ")}${unlinked ? " · your app is not connected yet" : ""}` : "",
-    why: agents.length && unlinked
-      ? `Adds three dev-only lines to ${link.changes[0].rel}, so the agent sees your running app. You see them first.`
-      : `Adds GenClass's tools and its skill to Claude Code, Cursor and other agents in this project${unlinked ? ", and the dev-only lines that connect your running app" : ""}.`,
-    more: `It adds GenClass's MCP server to the project's agent configuration (.mcp.json) and the skill that tells the agent how to use it (.claude/skills/genclass/SKILL.md). The server runs on your machine and lets an agent ask what went wrong on a page, replay it and check its fix.${link ? " It also adds three lines to your app's entry that only development builds run: they connect your dev pages to that server. A production build drops them, and npx genclass remove takes them out." : ""}`,
+    doing: agents.length && linkOpen ? "Link your dev page to your coding agent" : agents.length && unlinked ? "Connect your running app to the agent" : "Connect your coding agent",
+    state: !isApp ? "optional" : agents.length && !linkOpen && !unlinked ? "done" : "todo",
+    detail: agents.length ? `${agents.join(", ")}${link?.state === "linked" ? " · dev page linked" : linkOpen ? " · dev page not linked yet" : unlinked ? " · your app is not connected yet" : link?.state === "manual" ? " · dev page: link by hand" : ""}` : "",
+    why: agents.length && linkOpen
+      ? `${linkWhere} lets your agent see the page you run. You see it first.`
+      : agents.length && unlinked
+        ? `Adds three dev-only lines to ${byInit.changes[0].rel}, so the agent sees your running app. You see them first.`
+        : `Adds GenClass's tools and its skill to Claude Code, Cursor and other agents in this project${linkOpen ? ", and links your dev page to them" : unlinked ? ", and the dev-only lines that connect your running app" : ""}.`,
+    more: `It adds GenClass's MCP server to the project's agent configuration (.mcp.json) and the skill that tells the agent how to use it (.claude/skills/genclass/SKILL.md). The server runs on your machine and lets an agent ask what went wrong on a page, replay it and check its fix.${linkOpen ? ` It also links your dev page to it: ${linkWhere.replace(/^A/, "a")} calls connectAgent in development builds only (a production build leaves it out, and npx genclass remove takes it out), so the agent sees each click, request and response on localhost and can run them again in another order.` : unlinked ? " It also adds three lines to your app's entry that only development builds run: they connect your dev pages to that server. A production build drops them, and npx genclass remove takes them out." : link?.state === "manual" ? ` The link from your dev page to it is not added here (${link.why}): ask the agent "is GenClass connected?" and it shows the dev-only lines for this app.` : ""}`,
     run: "npx genclass setup",
     human: null,
   });
@@ -462,6 +506,9 @@ export async function readState(o = {}, deps = {}) {
     host: host.overridden && !host.error ? host.host : null,
     app: { name: app?.name ?? project.name ?? null, framework: project.label || null, isApp, token: st.token ?? null, analytics: !!st.analytics, dashboardUrl: app?.dashboard_url ?? st.local?.dashboardUrl ?? null, site: notes.site ?? null, ...(isApp ? {} : { below: appsBelow(cwd) }) },
     account: me ? { label: accountLabel(me.account), plan: me.plan, suggestions: me.suggestions, billingUrl: me.billingUrl, github: me.github, offer: me.offer ?? null, cli: me.cli ?? null, teamPlan: me.account?.teamPlan ?? null } : null,
+    /** the saved session's account when genclass.dev could not be asked (offline): the Account step counts it as
+     * done, so the header names it (as not checked); `account` stays null, since nothing confirmed the session */
+    savedAccount: !me && creds && offline && offline !== "expired" ? accountLabel(creds.account) : null,
     signedIn: !!me,
     /** the account's apps as genclass.dev lists them ([] signed out) */
     projects: me?.projects ?? [],
@@ -524,7 +571,7 @@ export function stateJson(s) {
     account: s.account ? { label: s.account.label, plan: s.account.plan } : null,
     github: s.git.github,
     // a step that does not apply here (optional: no git repository, no tests) has nothing for an agent to run
-    steps: s.steps.map((x) => ({ id: x.id, title: x.title, state: x.blocking === false && x.state !== "done" ? "optional" : x.state, detail: x.detail, run: x.state === "done" || x.state === "optional" || x.blocking === false ? null : forAgent(x.run), human: x.state === "done" || x.state === "optional" ? null : x.human })),
+    steps: s.steps.map((x) => ({ id: x.id, title: x.title, state: x.blocking === false && x.state !== "done" ? "optional" : x.state, detail: x.detail, run: x.state === "done" || x.state === "optional" || x.blocking === false ? null : forAgent(x.run), human: x.state === "done" || x.state === "optional" ? null : x.human , ...(x.now && x.state === "waiting" ? { now: x.now } : {}) })),
     next: agentNext ? { id: agentNext.id, title: agentNext.doing, run: forAgent(agentNext.run), human: agentNext.human, why: agentNext.why } : null,
     complete: s.complete,
   };

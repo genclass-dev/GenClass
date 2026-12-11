@@ -314,7 +314,8 @@ describe("genclass: the setup needs no paid plan, and on Free (plans.json versio
       // the setup ran to its end: exit code 0, and no trial, card or paid plan on the way
       expect(code).toBe(0);
       expect(walked).toContain("Connect your coding agent");
-      expect(walked).not.toMatch(/free trial|Start your|Solo Dev|\(limited\)|no plan yet/);
+      // (the trial's heading is "Start your N-day free trial"; "Start your dev server" is the Coding agent step's)
+      expect(walked).not.toMatch(/free trial|Start your \d+-day|Solo Dev|\(limited\)|no plan yet/);
       // the app's plan is Free, done, never "left out" or waiting on its page
       expect(walked).toMatch(/Done Account • Runtime • App plan/);
       expect(walked).not.toMatch(/Left out here: App plan/);

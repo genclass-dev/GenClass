@@ -24,7 +24,10 @@
 //   A recording stops after MAX_RECORDING_MS or MAX_BYTES, after 3 failed sends in a row, or when the collector says
 //   the app's plan records no more (`rec: false`).
 // - A recording is one tab's visit: sessionStorage keeps its id and next chunk number for IDLE_MS, so the pages of a
-//   multi-page site are one recording (each page load starts with a new copy). Written with rt.selfStorage set.
+//   multi-page site are one recording (each page load starts with a new copy). Written with rt.selfStorage set,
+//   through the runtime's own storage: under InitOptions.consent nothing is read or written there before the
+//   visitor's storage consent (each page load is then a recording of its own), and a withdrawal stops the recording
+//   and removes the entry (src/consent.ts; CONTRACT section 17).
 // - Paint timings (LIVE-WATCH.md section 10; the owner, 2026-12-02): the first and the largest contentful paint of
 //   every page load, and of every page change inside the app where the browser measures those (soft navigations), as
 //   the browser's own PerformanceObserver entries give them: numbers, the element's tag and a short name from its
@@ -163,7 +166,6 @@ interface G {
   navigator?: Navigator & { userAgentData?: { mobile?: boolean } };
   performance?: { timeOrigin?: number; getEntriesByType?: (type: string) => PerfEntry[]; getEntriesByName?: (name: string, type?: string) => PerfEntry[] };
   PerformanceObserver?: (new (fn: (list: { getEntries(): PerfEntry[] }) => void) => { observe(o: Record<string, unknown>): void; disconnect(): void }) & { supportedEntryTypes?: readonly string[] };
-  sessionStorage?: Storage;
   crypto?: { getRandomValues?: (a: Uint8Array) => Uint8Array };
   MutationObserver?: typeof MutationObserver;
   CompressionStream?: new (f: "gzip") => TransformStream<Uint8Array, Uint8Array>;
@@ -362,13 +364,15 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   }
   const origin0 = g.performance?.timeOrigin;
   const wall = (): number => Math.round((typeof origin0 === "number" ? origin0 : 0) + clock.now());
-  const owner = rt as unknown as { selfStorage: boolean };
+  // the runtime's own storage (runtime.ts storage()): none before the visitor's storage consent (InitOptions.consent,
+  // CONTRACT section 17; the recording then lasts this page load), removal always
+  const owner = rt as unknown as { selfStorage: boolean; storage(kind: "session", any?: boolean): Storage | undefined };
   const skey = STORE_KEY + (ctx.token ?? "endpoint");
   const store = (v: Stored | null): void => {
     owner.selfStorage = true;
     try {
-      if (v === null) g.sessionStorage?.removeItem(skey);
-      else g.sessionStorage?.setItem(skey, JSON.stringify(v));
+      if (v === null) owner.storage("session", true)?.removeItem(skey);
+      else owner.storage("session")?.setItem(skey, JSON.stringify(v));
     } catch {
       /* storage blocked: the recording lasts this page load */
     } finally {
@@ -377,7 +381,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   };
   const read = (): Stored | null => {
     try {
-      const v = JSON.parse(g.sessionStorage?.getItem(skey) ?? "null") as Stored | null;
+      const v = JSON.parse(owner.storage("session")?.getItem(skey) ?? "null") as Stored | null;
       return v && typeof v.r === "string" && typeof v.s === "number" && typeof v.t0 === "number" ? v : null;
     } catch {
       return null;

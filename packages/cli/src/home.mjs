@@ -11,12 +11,14 @@
 // - After every command, one line when there is something to do about the plan (the owner's call, 2026-11-12: every
 //   query says it): an app past the apps its plan covers, or, on a server that still sells the command, that plan
 //   (manage.mjs freeLine). Since plans.json version 10 every command works on Free, so on Free it is usually silent.
+//   Not after privacy, doctor and flake: they send nothing, and that line asks genclass.dev.
+// - Every command the command line has is a command here (cli.mjs COMMANDS), never a question or "no command".
 // - It never opens without someone at a terminal: piped, in CI or with --yes the command prints and ends as before.
 // - A command that fails does not end the home: its message is printed and the prompt comes back.
 
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
 import { BUILD } from "./assets.mjs";
-import { installedVersion, installGlobally, latestOnNpm, newer, readPrefs, savePrefs, shortNameWorks, useShortName, viaNpx } from "./name.mjs";
+import { installedVersion, installGlobally, latestOnNpm, lineOf, newer, readPrefs, savePrefs, shortNameWorks, useShortName, viaNpx } from "./name.mjs";
 import { planName } from "./state.mjs";
 import { clean, header, inHome, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
 
@@ -32,7 +34,7 @@ export const COMMANDS = [
   ["suggest", "what your app is missing", true],
   ["profile", "your account and plan, and upgrade", true],
   ["recordings", "visits, each one as a story", false],
-  ["heatmap", "where they click, FCP and LCP per page", false],
+  ["heatmap", "where they click, FCP and LCP by page", false],
   ["live", "who is on your site right now", false],
   ["health", "how GenClass runs on your pages", false],
   ["report", "the period as Markdown", false],
@@ -50,9 +52,26 @@ export const COMMANDS = [
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
   ["wrapped", "AI Wrapped: your year in AI", false],
+  // free and local (cli.mjs FREE_COMMANDS): after them the home asks genclass.dev nothing (LOCAL)
+  ["privacy", "what is sent and kept (free)", false],
+  ["doctor", "is the setup whole (doctor --fix)", false],
+  ["flake [tests]", "flaky test or racy app (free)", false],
 ];
 
-const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
+/** Every command the home hands to the command line: its own list and the ones it does not list. */
+export const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "onboard", "logout", "whoami", "version", "connect", "init", "audit"];
+
+/** The commands that send nothing: no line about the plan follows them (that line asks genclass.dev). */
+const LOCAL = ["privacy", "doctor", "flake"];
+
+/**
+ * Whether main.mjs keeps an installed copy current after the command line `argv` ran (keepCurrent, which may ask npm
+ * and install): not for output a program reads, not after remove, and not after the local commands (LOCAL: privacy
+ * and flake send nothing and install nothing; doctor reads npm's dist-tags itself, at most twice, and none with
+ * --offline).
+ */
+export const keepsCurrentAfter = (argv) =>
+  !argv.some((a) => ["--json", "--print", "--yes", "-y", "--help", "-h", "--version", "-v"].includes(a)) && argv[0] !== "remove" && !LOCAL.includes(argv[0]);
 
 /**
  * The short list signed out, or on a server that still sells the command (cli.paid false): the commands that work
@@ -119,7 +138,7 @@ export function menu(all = false, free = false) {
     if (all) {
       const names = COMMANDS.map(([n]) => n);
       for (let i = 0; i < names.length; i += 4) out(`    ${c.cyan(names.slice(i, i + 4).map((n) => n.padEnd(13)).join(""))}`);
-      note(free === "out" ? "Every command works once you sign in, and the account is free: setup signs you in." : "All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
+      note(free === "out" ? "Every command works once you sign in, and the account is free: setup signs you in." : "All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url>, fix <url> and the local privacy, doctor and flake come with Solo Dev.");
       return;
     }
     const pad = Math.max(...FREE_MENU.map(([n]) => n.length)) + 2;
@@ -144,25 +163,31 @@ let keptCurrent = false;
  * sandbox run: a copy installed by an earlier run never asked npm, because the check sat behind the test for a command
  * that is not installed yet, which is always false once it is). A run through npx that is newer than the installed copy
  * replaces it; the installed copy asks npm at most once a day and updates to what npm has. A failed update is tried
- * again a day later and the screen says how by hand. Not with --json, without a terminal, in CI, or with
- * GENCLASS_NO_INSTALL=1; once per process. Returns "updated", "failed" or "skipped".
+ * again a day later and the screen says how by hand. Not with --json, without a terminal, in CI, with
+ * GENCLASS_NO_INSTALL=1, or with the update opt-outs (NO_UPDATE_NOTIFIER, GENCLASS_NO_UPDATE); once per process. Only
+ * within one line: a prerelease (genclass@alpha) never replaces an installed copy, and an installed prerelease is
+ * never replaced (the pre-release check, 2026-11-14). Returns "updated", "failed" or "skipped".
  */
 export async function keepCurrent(deps = {}) {
   if (keptCurrent || process.env.CI || process.env.GENCLASS_NO_INSTALL || !(deps.interactive ?? interactive)()) return "skipped";
   keptCurrent = true;
+  // trying the alpha through npx must not swap someone's stable command for it, and a stable run never replaces an
+  // installed prerelease; the update opt-outs stop the daily check and the replacement
+  const version = deps.version ?? BUILD.version;
+  if (lineOf(version) || process.env.NO_UPDATE_NOTIFIER || process.env.GENCLASS_NO_UPDATE) return "skipped";
   const p = readPrefs();
   const now = deps.now ?? Date.now();
   const install = deps.install ?? installGlobally;
   const have = (deps.installedVersion ?? installedVersion)();
-  if (!have) return "skipped";
+  if (!have || lineOf(have)) return "skipped";
   const npx = (deps.viaNpx ?? viaNpx)();
   let want = null;
   // npx ran the newest it knows: only an older installed copy is replaced; the installed copy itself asks npm
-  if (npx) want = newer(BUILD.version, have) ? BUILD.version : null;
+  if (npx) want = newer(version, have) ? version : null;
   else if (!(p.updateCheckedAt && now - Date.parse(p.updateCheckedAt) < DAY)) {
     savePrefs({ updateCheckedAt: new Date(now).toISOString() });
     const latest = await (deps.latest ?? latestOnNpm)();
-    want = latest && newer(latest, have) && newer(latest, BUILD.version) ? latest : null;
+    want = latest && newer(latest, have) && newer(latest, version) ? latest : null;
   }
   if (want && p.updateFailedAt && now - Date.parse(p.updateFailedAt) < DAY) want = null;
   if (!want) return "skipped";
@@ -190,10 +215,14 @@ export const forgetKeptCurrent = () => {
  * -g genclass@<this version>) and says so (the owner's call, 2026-11-12: it installs itself). Not with --yes, without
  * a terminal, in CI, or with GENCLASS_NO_INSTALL=1; after a failure it is tried again a day later, and the screen
  * says how to do it by hand. npm uninstall -g genclass takes it out. Once it is installed, keepCurrent keeps it
- * current.
+ * current. A prerelease never installs itself.
  */
 export async function installShortName(deps = {}) {
   if (process.env.CI || process.env.GENCLASS_NO_INSTALL || !(deps.interactive ?? interactive)()) return "skipped";
+  // a prerelease (genclass@alpha) never installs itself or replaces an installed copy: trying the alpha through npx
+  // must not swap someone's stable command for it (pre-release check, 2026-11-14); npm install -g genclass@alpha by hand
+  const version = deps.version ?? BUILD.version;
+  if (lineOf(version)) return "skipped";
   const p = readPrefs();
   const now = deps.now ?? Date.now();
   const install = deps.install ?? installGlobally;
@@ -205,7 +234,7 @@ export async function installShortName(deps = {}) {
   if (p.installFailedAt && now - Date.parse(p.installFailedAt) < DAY) return "skipped";
   out();
   const sp = spinner("Adding the genclass command to your terminal");
-  const r = await install(BUILD.version);
+  const r = await install(version);
   if (!r.ok) {
     savePrefs({ installFailedAt: new Date(now).toISOString() });
     sp.stop("warn", "Could not add the genclass command. npx genclass keeps working.");
@@ -312,7 +341,7 @@ export async function home(o = {}, deps = {}) {
       /* nothing to read */
     }
     // (not after the commands that say where the plan stands themselves: status and setup show Pro's step)
-    if (!stopped && !["upgrade", "profile", "plan", "login", "logout", "remove", "status", "setup"].includes(argv[0])) {
+    if (!stopped && !["upgrade", "profile", "plan", "login", "logout", "remove", "status", "setup", ...LOCAL].includes(argv[0])) {
       try {
         await deps.afterCommand?.();
       } catch {
