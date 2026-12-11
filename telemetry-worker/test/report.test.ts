@@ -275,11 +275,10 @@ describe("reports: one account's report", () => {
     grantPro(sql, (await createApp(env, cookie, "Glyco site")).id);
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
     const { subject, html, text } = renderReport(r);
-    expect(subject).toBe("GenClass daily report, Glyco site: finish setting up");
-    expect(html).toContain("Glyco site isn&#39;t sending data yet");
-    expect(html).toContain("Ideas before the data");
-    expect(html).toContain("Once Glyco site sends its first page load");
-    for (const generic of ["Sites to learn from", "Website design", "Suggestions for your app"]) expect(html).not.toContain(generic);
+    expect(subject).toBe("Connect Glyco site to GenClass");
+    expect(html).toContain("Glyco site is in your account, but GenClass has not had a page load from it yet.");
+    expect(html).toContain("Your first report follows within a day.");
+    for (const generic of ["Sites to learn from", "Website design", "Suggestions for your app", "Ideas before the data"]) expect(html).not.toContain(generic);
     expect(text).not.toContain("WEBSITE DESIGN");
     // once it has measured data, the ideas and the showcase come back
     await sendBatch(env, (sql.db.prepare("SELECT token FROM projects WHERE name = 'Glyco site'").get() as { token: string }).token, [page("/")]);
@@ -396,8 +395,9 @@ describe("reports: one account's report", () => {
     expect(r.apps).toEqual([]);
     expect(r.items.map((i) => i.rule)).toContain("setup:first-app");
     const mail = renderReport(r);
-    expect(mail.subject).toBe("GenClass daily report: add your first app");
-    expect(mail.html).toContain("Add your first app to GenClass");
+    expect(mail.subject).toBe("Add your first app to GenClass");
+    expect(mail.html).toContain(">Add your first app to GenClass</h1>");
+    expect(mail.html).toContain(`href="https://genclass.dev/account"`);
     expect(mail.html).not.toContain("Your apps");
   });
 
@@ -488,26 +488,91 @@ describe("reports: the email's layout, summary first (the owner, 2026-11-15)", (
     await createApp(env, cookie, "Phone");
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
     const { html, text } = renderReport(r);
-    expect(html).toContain("Phone isn&#39;t sending data yet");
-    expect(html).toContain("GenClass hasn&#39;t had a page load from Phone yet.");
+    expect(html).toContain(">Connect Phone to GenClass</h1>");
+    expect(html).toContain("GenClass has not had a page load from it yet.");
     expect(html).not.toMatch(/\b0 (critical|important|worth a look)\b/);
     expect(html).not.toContain("1 worth a look");
     expect(html).not.toContain(">Your apps</h2>");
     const setup = esc(r.promptLinks[r.items.find((i) => i.rule === "setup:no-data")!.prompt!]!);
-    expect(at(html, setup)).toBeLessThan(h2(html, "Finish setting up"));
+    expect(at(html, setup)).toBeLessThan(h2(html, "What is left"));
+    expect(html.split(setup)).toHaveLength(2);
     expect(html).toContain("Copy the setup prompt</a></td>");
-    // the text part prints the prompt in full below, not its long link at the top
-    expect(text.slice(0, text.indexOf("----"))).not.toContain("/account/report/prompt");
+    // the text part prints the prompt in full, not its long link
+    expect(text).not.toContain("/account/report/prompt");
+    expect(text).toContain("Setup prompt for Phone:");
+    expect(text).toContain("npx @genclass/runtime init --token gc_");
   });
 
   it("several apps without data: the button names whose setup prompt it is", async () => {
     const { env, sql } = world();
     const { cookie, account } = await signedIn(env);
     for (const name of ["Shop", "Blog"]) await createApp(env, cookie, name);
-    const { html } = renderReport((await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
-    expect(html).toContain("2 apps aren&#39;t sending data yet");
-    expect(html).toContain("Once they send their first page load");
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    const { subject, html, text } = renderReport(r);
+    expect(subject).toBe("Connect your 2 apps to GenClass");
+    expect(html).toContain("Shop and Blog are in your account, but GenClass has not had a page load from them yet.");
     expect(html).toContain("Copy the setup prompt for Shop</a></td>");
+    // each app's own prompt: a link in the HTML, in full in the text
+    for (const i of r.items.filter((x) => x.rule === "setup:no-data")) expect(html).toContain(esc(r.promptLinks[i.prompt!]!));
+    expect(text).toContain("Setup prompt for Shop:");
+    expect(text).toContain("Setup prompt for Blog:");
+  });
+
+  it("a setup reminder is laid out as one: one thing to do, the steps, an example of a report, and that it stops", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    const none = renderReport((await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
+    await createApp(env, cookie, "Shop");
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    const one = renderReport(r);
+    for (const m of [none, one]) {
+      // not dressed as a report: no "daily report", no date, no schedule to choose, no security section
+      expect(m.subject).not.toMatch(/report/i);
+      expect(m.html).not.toMatch(/daily report|How often:|>Security<\/h2>|>Your apps<\/h2>/);
+      expect(m.html).not.toContain("Oct 13, 2026");
+      expect(m.text).not.toMatch(/daily report|^SECURITY$/m);
+      // the example is the rules' own wording, framed and labelled
+      expect(h2(m.html, "What a report looks like")).toBeGreaterThan(0);
+      for (const body of [m.html, m.text]) expect(body).toContain("An example, not your data. Your report lists each problem with the pages it happened on and how often.");
+      for (const t of [`${KINDS.duplicate!.name} on a payment page (/checkout)`, `${KINDS.failing!.name} on /api/orders`, KINDS.failing!.what, `${KINDS.stale!.name} on /search`, KINDS.stale!.what]) {
+        expect(m.html).toContain(esc(t));
+        expect(m.text).toContain(t);
+      }
+      expect(m.text).toContain("WHAT A REPORT LOOKS LIKE\nAn example, not your data.");
+      // it says it stops, and how to stop it now
+      for (const body of [m.html, m.text]) expect(body).toContain("GenClass sends it at most three times, then stays quiet until your app is connected.");
+      expect(m.html).toMatch(/href="https:\/\/genclass\.dev\/account\/report\/email\?a=[A-Za-z0-9]+&#38;t=[A-Za-z0-9_-]+&#38;every=off"[^>]*>Stop these emails<\/a>/);
+      expect(m.text).toMatch(/Stop these emails: https:\/\/genclass\.dev\/account\/report\/email\?a=[A-Za-z0-9]+&t=[A-Za-z0-9_-]+&every=off/);
+      // the owner's own sign-in is one quiet line
+      expect(m.html).toContain("Account activity: 1 new browser sign-in");
+      expect(m.html.length).toBeLessThan(20_000);
+    }
+    expect(h2(none.html, "Three steps")).toBeGreaterThan(0);
+    expect(none.text).toContain("1. Name your app.");
+    expect(h2(one.html, "What is left")).toBeGreaterThan(0);
+    expect(one.html).toContain("Already added it? Check the connection</a>");
+    expect(one.html).toContain(`href="${r.apps[0]!.dashboard}#connect"`);
+    expect(one.text).toContain("1. Add GenClass to Shop.");
+    expect(renderReport({ ...r, kind: "test" }).subject).toBe("[Test] Connect Shop to GenClass");
+    // when the first report comes is the account's own schedule
+    expect(one.html).toContain("Your first report follows within a day.");
+    expect(renderReport({ ...r, every: "weekly" }).html).toContain("Your first report follows on Monday.");
+    expect(renderReport({ ...r, every: "weekly" }).text).not.toContain("within a day");
+  });
+
+  it("an important account event before any data is still a report: the classic layout, with its security section", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    await createApp(env, cookie, "Shop");
+    await cliToken(env, cookie);
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    expect(r.items.map((i) => i.rule)).toContain("account:cli");
+    expect(setupOnly(r)).toBe(false);
+    const m = renderReport(r);
+    expect(m.subject).toBe("GenClass daily report, Shop: finish setting up");
+    expect(h2(m.html, "Security")).toBeGreaterThan(0);
+    expect(m.html).toContain("1 terminal was signed in to your account");
+    expect(m.html).not.toContain("What a report looks like");
   });
 
   it("a single alert says it once: its text, pages and prompt, no repeated details", async () => {
@@ -596,7 +661,7 @@ describe("reports: the hourly run", () => {
       if (box.sent.length > before) sentOn.push(d);
     }
     expect(sentOn).toEqual([13, 16, 19]);
-    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report, Shop: finish setting up"));
+    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("Connect Shop to GenClass"));
     // the slot kept moving, so the first data brings the report back the next morning, and every morning after
     expect(accountRow(sql, account.id).report_next).toBe("2026-11-01T13:00:00.000Z");
     setNow(new Date("2026-11-01T10:00:00Z"));
@@ -612,7 +677,7 @@ describe("reports: the hourly run", () => {
     const { cookie } = await signedIn(env, "ada@example.com");
     await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel);
     for (let d = 13; d <= 31; d++) await reportSweep(env, new Date(`2026-10-${d}T13:07:00Z`), noModel);
-    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report: add your first app"));
+    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("Add your first app to GenClass"));
     setNow(new Date("2026-11-01T15:00:00Z"));
     await createApp(env, cookie, "Shop");
     const sentOn: number[] = [];
@@ -633,8 +698,10 @@ describe("reports: the hourly run", () => {
     const r = (over: Record<string, unknown>) => ({ apps: [quiet], items: setupItem, ...over }) as unknown as Parameters<typeof setupOnly>[0];
     expect(setupOnly(r({}))).toBe(true);
     expect(setupOnly(r({ apps: [], items: [] }))).toBe(true);
-    // a sign-in listed in it, or an app that has sent data, makes it a report
-    expect(setupOnly(r({ items: [...setupItem, { ...setupItem[0]!, section: "security" }] }))).toBe(false);
+    // a new browser sign-in (worth a look) keeps it a reminder; an important account event, or an app that has sent
+    // data, makes it a report
+    expect(setupOnly(r({ items: [...setupItem, { ...setupItem[0]!, section: "security", p: 2 }] }))).toBe(true);
+    expect(setupOnly(r({ items: [...setupItem, { ...setupItem[0]!, section: "security", p: 1 }] }))).toBe(false);
     expect(setupOnly(r({ apps: [{ ...quiet, lastEvent: "2026-10-12T00:00:00.000Z" }] }))).toBe(false);
     // the recorded demo's numbers are not the app's own: still a reminder
     expect(setupOnly(r({ apps: [{ ...quiet, lastEvent: "2026-10-12T00:00:00.000Z", demo: true }] }))).toBe(true);

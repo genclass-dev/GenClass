@@ -19,8 +19,8 @@
 // - A report goes to the account's own email and nobody else; the account changes how often, or stops it, from the
 //   email's links (signed with a key derived from INTEGRATIONS_KEY) or from /account/report. 'off' stops alerts too.
 //   At most REPORT_DAILY_CAP emails an account a day, everything included; an alert is sent once a day per app and rule.
-// - A scheduled report with nothing measured in it (no app has sent data yet, and every item is a setup step) is a
-//   setup reminder, and reminders taper off: at most three in the eight days after the account's last setup step
+// - A scheduled report with nothing measured in it (no app has sent data yet, and every item is a setup step or a new
+//   browser sign-in) is a setup reminder, laid out as one (src/report-email.ts), and reminders taper off: at most three in the eight days after the account's last setup step
 //   (the account or its newest app was made), at least 60 hours apart, then none until an app sends data or another
 //   setup step is taken (setupOnly, setupReminderDue). The same email every day to someone who has not set up is what
 //   inboxes learn to file as spam, and that costs the accounts with real reports their inbox too (2026-12-11).
@@ -988,11 +988,12 @@ export const measuredApps = (r: Report): AppReport[] => r.apps.filter((x) => !!x
 
 /**
  * Whether a report has nothing measured to say: no app has sent data, and every item is a setup step ("add your first
- * app", "no page has reported yet", "connect GitHub"). Such a report is a setup reminder. A sign-in or another account
- * event listed in it makes it a report again. Pure.
+ * app", "no page has reported yet", "connect GitHub") or a new browser sign-in (worth a look, and on a new account the
+ * owner's own). Such a report is a setup reminder. An important account event (a terminal signed in, a passkey added,
+ * the password changed) makes it a report again, sent on its day. Pure.
  */
 export function setupOnly(r: Report): boolean {
-  return !measuredApps(r).length && r.items.every((i) => i.section === "setup");
+  return !measuredApps(r).length && r.items.every((i) => i.section === "setup" || (i.section === "security" && i.p === 2));
 }
 
 /**
