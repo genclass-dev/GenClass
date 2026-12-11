@@ -694,6 +694,8 @@ document.addEventListener("keydown", function(e){
     if (rail) rail.classList.remove("tour");
     document.removeEventListener("keydown", key, true); window.removeEventListener("resize", place);
     var d = D(); if (d && d.tourEnd) try { d.tourEnd(); } catch (e) {}
+    // the side panel the tour closed (suggestions from recordings) comes back
+    try { if (window.gcCluks && window.gcCluks.resume) window.gcCluks.resume(); } catch (e) {}
     try { window.scrollTo(0, 0); } catch (e) {}
     if (back && back.focus) try { back.focus({ preventScroll: true }); } catch (e) {}
   }

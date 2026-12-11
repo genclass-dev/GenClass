@@ -160,7 +160,7 @@ export const CLUKS_JS = `
     });
     if (busy) log.appendChild(el("p", "ck-m wait", "Thinking..."));
     if (fresh) fresh.hidden = !S.turns.length;
-    log.scrollTop = log.scrollHeight;
+    log.scrollTop = ins && !S.turns.length ? 0 : log.scrollHeight;
   }
 
   // what the server gets of the conversation: the person's words, and Cluks's with what became of each card
@@ -237,7 +237,9 @@ export const CLUKS_JS = `
   box.addEventListener("keydown", function(e){ if (e.key === "Escape") { e.stopPropagation(); show(false); } });
   form.addEventListener("submit", function(e){ e.preventDefault(); ask(q.value); });
   q.addEventListener("keydown", function(e){ if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(q.value); } });
-  window.gcCluks = { open: function(){ show(true); }, close: function(){ show(false); } };
+  // close: the tour hides the panel for its walk; resume: the side panel it hid comes back when the walk ends
+  var held = false;
+  window.gcCluks = { open: function(){ show(true); }, close: function(){ held = S.open && document.body.classList.contains("ck-side"); show(false); }, resume: function(){ if (held) { held = false; show(true); } } };
   if (S.open) show(true);
   // suggestions from recordings: the side panel opens by itself the first time the person opens Recordings, Live Watch
   // or the Heatmap, and Cluks says what it found in the project's recordings (src/cluks-insights.ts)
@@ -279,13 +281,15 @@ export const CLUKS_JS = `
       fetch(insUrl + (refresh ? "?refresh=1" : ""), { credentials: "same-origin", headers: { accept: "application/json" } })
         .then(function(r){ return r.json(); }).then(render, function(){ render(null); });
     };
-    var onView = function(){
+    // the dashboard says which view it shows (gc:view, src/pages.ts); the address's hash covers the first load
+    var onView = function(v){
       try {
-        if (opened || !/^#(recordings|live|heat)$/.test(location.hash)) return;
+        if (opened || !/^(recordings|live|heat)$/.test(v)) return;
         opened = true; show(true); if (!asked) load(false);
       } catch (e) {}
     };
-    window.addEventListener("hashchange", onView); onView();
+    document.addEventListener("gc:view", function(e){ onView(e && e.detail); });
+    window.addEventListener("hashchange", function(){ onView(location.hash.slice(1)); }); onView(location.hash.slice(1));
     b.addEventListener("click", function(){ if (!asked) load(false); });
   }
 })();
