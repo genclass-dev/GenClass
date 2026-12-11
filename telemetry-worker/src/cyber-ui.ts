@@ -2,6 +2,7 @@
 // nothing stored). One script serves both: the section's data-cyber attribute names the endpoint. Text from the
 // network is set with textContent only.
 import { esc } from "./escape.js";
+import { SOURCE_JS } from "./source.js";
 
 export const CYBER_CSS = `
 .cy-in{width:100%;min-height:120px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;padding:10px;border:1px solid var(--line,#d0d0d0);background:var(--bg2,#fff);color:inherit;box-sizing:border-box}
@@ -48,7 +49,10 @@ s.querySelector('[data-cycheck]').addEventListener('click',function(){var t=comp
 document.getElementById('cy-file').addEventListener('change',function(e){var f=e.target.files&&e.target.files[0];if(!f)return;f.text().then(function(t){ta.value=compact(t);});});
 if(!pub)go('GET');})();`;
 
-/** The public page at /cyber-safe: the checker with no account, for anyone. */
+/**
+ * The public page at /cyber-safe: the checker with no account, for anyone. Its script starts with SOURCE_JS
+ * (src/source.ts), so a visitor who lands here through a tagged link or from another site keeps that for the tab.
+ */
 export function cyberPublicPage(nonce: string): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cyber Safe: check your stack's patch window | GenClass</title>
@@ -64,5 +68,5 @@ h1{font-size:30px;margin:0 0 6px}.lead{color:#444;margin:0 0 22px;max-width:720p
 <p class="lead">AI tools now turn a published security fix into a working exploit in hours, and most teams take weeks to deploy it. Cyber Safe shows which of your packages and products have a fix out that you have not applied, which are already exploited, and what to do first. Nothing you paste is stored.</p>
 ${cyberSection("/api/cyber/check", { public: true })}
 <p class="quiet">Sources: <a href="https://osv.dev">OSV</a> and <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">CISA Known Exploited Vulnerabilities</a>. Up to ${60} items per check here; the GenClass dashboard checks your whole stack and keeps it.</p>
-</main><script nonce="${nonce}">${CYBER_JS}</script></body></html>`;
+</main><script nonce="${nonce}">${SOURCE_JS}${CYBER_JS}</script></body></html>`;
 }

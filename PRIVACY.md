@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-12-02._
+_Last updated: 2026-12-08._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -169,6 +169,14 @@ later) can keep their apps in one place. An account stores:
   itself (such as "genclass-runtime 0.3.0").
 - **The apps you own:** which of the records above (token, name, times) belong to your account, and whether an
   app's private dashboard link still opens it.
+- **Where you came from when you signed up:** a short tag from the link that brought you to genclass.dev (the `src` or
+  `utm_source` in its address) and the host name of the site that linked to us (no page address, and never a site
+  reached by an IP address), or `cli` for an account made from the `genclass` command. The site's name is what your
+  browser reports as the page you came from: our page reads it or, when another site links straight to a sign-in or
+  sign-up page, we read it from the Referer header of that request. Until you sign up, the two values wait in your
+  browser tab (its session storage) and in the addresses of our own links to the sign-up pages. It is kept once, when
+  the account is made, so we can count which links bring sign-ups. Only GenClass reads it, it goes to no third party and
+  sets no cookie, and nothing is kept when your browser sends Global Privacy Control.
 
 Nothing else: no readable password, no IP address, no browser fingerprint, no tracking cookies. The only cookies are
 the session cookie, set when you sign in, the device cookie (`__Host-gc_device`, 400 days), set when your password is

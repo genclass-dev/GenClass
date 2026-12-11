@@ -12,6 +12,7 @@
 import { agentPrompt, CDN_SCRIPT, DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
 import { entitled, FREE, planById } from "./plans.js";
+import { sourceFields, sourceHref, type SignupSource } from "./source.js";
 
 /** How many feature lines a pitch shows before "N more" (the owner, 2026-11-13: less written on the plan). */
 export const PITCH_SHOWN = 5;
@@ -155,8 +156,8 @@ function b2u(buf){ var b = new Uint8Array(buf), s = ""; for (var i = 0; i < b.le
 function u2b(s){ s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; var bin = atob(s), out = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out.buffer; }
 function gcPasskeys(){ return !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create); }
 /** Add a passkey to the signed-in account, or, signed out, create an account with it (the sign-up page). */
-function gcRegister(){
-  return gcPost("/api/auth/passkey/register/options", {}).then(function(o){
+function gcRegister(extra){
+  return gcPost("/api/auth/passkey/register/options", extra || {}).then(function(o){
     var pk = o.publicKey; pk.challenge = u2b(pk.challenge); pk.user.id = u2b(pk.user.id);
     (pk.excludeCredentials || []).forEach(function(c){ c.id = u2b(c.id); });
     return navigator.credentials.create({ publicKey: pk }).then(function(cred){
@@ -249,17 +250,24 @@ export function time(iso: string | null, f: "ago" | "date" | "time" = "date", em
   return `<time datetime="${esc(iso)}" data-f="${f}">${esc(fallback)}</time>`;
 }
 
-const q = (next: string | null): string => (next ? `?next=${encodeURIComponent(next)}` : "");
+/**
+ * The query of a sign-in link, ready for an href: where to go afterwards and, on an entry page, where the visitor came
+ * from (src/source.ts: the tag and the linking site's host, carried on to the account a sign-up makes; never shown).
+ */
+const q = (next: string | null, source?: SignupSource | null): string => {
+  const parts = [next ? `next=${encodeURIComponent(next)}` : "", sourceHref(source)].filter(Boolean);
+  return parts.length ? `?${parts.join("&amp;")}` : "";
+};
 
-const googleButton = (p: { google: boolean }, next: string | null): string =>
-  p.google ? `<a class="btn prov paper" href="/auth/google${q(next)}">${GOOGLE_G}<span>Continue with Google</span></a>` : "";
+const googleButton = (p: { google: boolean }, next: string | null, source?: SignupSource | null): string =>
+  p.google ? `<a class="btn prov paper" href="/auth/google${q(next, source)}">${GOOGLE_G}<span>Continue with Google</span></a>` : "";
 
-const githubButton = (p: { github: boolean }, next: string | null): string =>
-  p.github ? `<a class="btn prov paper" href="/auth/github${q(next)}">${GITHUB_MARK}<span>Continue with GitHub</span></a>` : "";
+const githubButton = (p: { github: boolean }, next: string | null, source?: SignupSource | null): string =>
+  p.github ? `<a class="btn prov paper" href="/auth/github${q(next, source)}">${GITHUB_MARK}<span>Continue with GitHub</span></a>` : "";
 
 /** The provider buttons, in the owner's order (2026-10-18): GitHub above Google; empty when neither is set up. */
-const providerButtons = (p: { google: boolean; github: boolean }, next: string | null): string =>
-  [githubButton(p, next), googleButton(p, next)].filter(Boolean).join("\n");
+const providerButtons = (p: { google: boolean; github: boolean }, next: string | null, source?: SignupSource | null): string =>
+  [githubButton(p, next, source), googleButton(p, next, source)].filter(Boolean).join("\n");
 
 /** Every way in, in the owner's order: GitHub, Google, an email and a password, then a small Use a passkey. */
 function signInWays(o: { google: boolean; github: boolean; next: string | null; signup?: boolean }): string {
@@ -298,13 +306,15 @@ export interface AuthPageOptions {
   next: string | null;
   /** A fixed message to show above the options (never text from the request). */
   notice?: string | null;
+  /** Where the visitor came from (?src=, ?from=; src/source.ts), already validated: carried by the buttons and the form, never shown. */
+  source?: SignupSource | null;
 }
 
 /**
  * The way in without an account, under the sign-in page: a dashboard of its own, protected (/start, link-lock.ts).
  * Not on a sign-in the genclass command started (next is /login/device): that one needs the account.
  */
-const optional = (): string => `<p class="opt">Just trying it? <a href="/start">Create a dashboard without an account</a>.</p>`;
+const optional = (source?: SignupSource | null): string => `<p class="opt">Just trying it? <a href="/start${q(null, source)}">Create a dashboard without an account</a>.</p>`;
 
 /** The passkey sign-in button's script: sign in, then go to `next` (or reload, on the device page). */
 const PASSKEY_LOGIN_JS = `
@@ -325,9 +335,11 @@ function gcPasskeyButton(b, err, then){
  * account with one), then an email and a password; under it, the way without an account (/start).
  */
 function entryPage(nonce: string, o: AuthPageOptions, mode: "in" | "up"): string {
-  const providers = providerButtons(o, o.next);
+  const providers = providerButtons(o, o.next, o.source);
   const tab = (m: "in" | "up", href: string, label: string): string =>
-    `<a role="tab" href="${href}${q(o.next)}" data-m="${m}" aria-selected="${mode === m}">${label}</a>`;
+    `<a role="tab" href="${href}${q(o.next, o.source)}" data-m="${m}" aria-selected="${mode === m}">${label}</a>`;
+  // what the page's script sends on with a sign-up: where to go next, and where the visitor came from when the address said
+  const cfg = { next: o.next, ...sourceFields(o.source) };
   const inner = `
 <h1>Welcome to GenClass</h1>
 ${o.notice ? `<p class="notice" role="status">${esc(o.notice)}</p>` : ""}
@@ -340,15 +352,15 @@ ${providers}
 <form class="pwf" id="pwf" novalidate>
   <div><label for="email">Email</label>
   <input id="email" name="email" type="email" autocomplete="username" maxlength="254" placeholder="you@example.com" required></div>
-  <div><div class="row"><label for="password">Password</label><a class="m-in" href="/login/forgot">Forgot?</a></div>
+  <div><div class="row"><label for="password">Password</label><a class="m-in" href="/login/forgot${q(null, o.source)}">Forgot?</a></div>
   <input id="password" name="password" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" maxlength="256"${mode === "up" ? ' placeholder="At least 10 characters"' : ""} required></div>
   <button class="btn prov green" type="submit"><span class="m-in">Sign in</span><span class="m-up">Create account</span></button>
 </form>
 <p class="err" id="err" role="alert"></p>
 </div>
 </div>
-${o.next?.startsWith("/login/device") ? "" : optional()}
-<script type="application/json" id="cfg">${embed({ next: o.next })}</script>`;
+${o.next?.startsWith("/login/device") ? "" : optional(o.source)}
+<script type="application/json" id="cfg">${embed(cfg)}</script>`;
   return authPage(nonce, mode === "in" ? "Sign in | GenClass" : "Create an account | GenClass", inner, ENTRY_JS);
 }
 
@@ -356,7 +368,11 @@ ${o.next?.startsWith("/login/device") ? "" : optional()}
 const ENTRY_JS = `
 (function(){
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
-  gcDropQuery(["next"]);
+  gcDropQuery(["next", "src", "utm_source", "from"]);
+  // a sign-up sends on where the visitor came from: what the server read for this page (its address's ?src= and
+  // ?from=, or the linking site), else what this tab keeps from an earlier page (window.gcCame, src/source.ts SOURCE_JS)
+  var tab = window.gcCame || {};
+  var came = { src: cfg.src || tab.t || null, from: cfg.from || tab.h || null };
   var box = document.getElementById("entry"), err = document.getElementById("err"), f = document.getElementById("pwf"), pk = document.getElementById("pk"), pw = document.getElementById("password");
   if (!box || !f) return;
   function mode(){ return box.getAttribute("data-mode"); }
@@ -380,13 +396,15 @@ const ENTRY_JS = `
     if (!p) { err.textContent = "Enter a password."; return; }
     if (up && Array.from(p.normalize ? p.normalize("NFC") : p).length < 10) { err.textContent = "Use at least 10 characters."; return; }
     busy(b, true);
-    gcPost(up ? "/api/auth/password/signup" : "/api/auth/password/login", { email: email, password: p, next: cfg.next || null })
+    var body = { email: email, password: p, next: cfg.next || null };
+    if (up) { body.src = came.src; body.from = came.from; }
+    gcPost(up ? "/api/auth/password/signup" : "/api/auth/password/login", body)
       .then(function(j){ location.href = j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); busy(b, false); });
   });
   if (!gcPasskeys()) { pk.disabled = true; pk.title = "This browser does not support passkeys."; }
   pk.addEventListener("click", function(){
     err.textContent = ""; busy(pk, true);
-    (mode() === "up" ? gcRegister() : gcLogin())
+    (mode() === "up" ? gcRegister({ next: cfg.next || null, src: came.src, from: came.from }) : gcLogin())
       .then(function(j){ location.href = cfg.next || (j && j.next) || "/account"; }, function(e){ err.textContent = gcWhy(e); busy(pk, false); });
   });
 })();`;
@@ -399,14 +417,17 @@ export function signupPage(nonce: string, o: AuthPageOptions): string {
   return entryPage(nonce, o, "up");
 }
 
-/** /login/forgot: no email reset exists yet (auth.ts resetSender), so the page says whom to write to. */
-export function forgotPage(nonce: string, o: { contact: string }): string {
+/**
+ * /login/forgot: no email reset exists yet (auth.ts resetSender), so the page says whom to write to. `source`: where
+ * the visitor came from (the sign-in page's Forgot? link carries it here), which Back to sign in carries back.
+ */
+export function forgotPage(nonce: string, o: { contact: string; source?: SignupSource | null }): string {
   const mail = `mailto:${o.contact}?subject=${encodeURIComponent("GenClass password")}`;
   const inner = `
 <h1>Forgot your password?</h1>
 <p class="lead">GenClass cannot email you a reset link yet. Write to <a href="${esc(mail)}">${esc(o.contact)}</a> from the address you sign in with, and we will reset it once we have checked that the account is yours.</p>
 <p class="lead">If your account also signs in with Google, GitHub or a passkey, use that now, then choose a new password on your account page under Security.</p>
-<div class="acts"><a class="btn green" href="${esc(mail)}">Email ${esc(o.contact)}</a><a class="btn ghost" href="/login">Back to sign in</a></div>`;
+<div class="acts"><a class="btn green" href="${esc(mail)}">Email ${esc(o.contact)}</a><a class="btn ghost" href="/login${q(null, o.source)}">Back to sign in</a></div>`;
   return authPage(nonce, "Forgot your password | GenClass", inner, "");
 }
 
