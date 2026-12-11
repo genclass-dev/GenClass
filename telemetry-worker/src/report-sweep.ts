@@ -7,6 +7,9 @@
 // - An account without a slot yet gets one (the next slot of its schedule) and nothing is sent that run: a deploy,
 //   or a new account, never sends a report at once.
 // - An hourly report with nothing critical or important, and nothing in its last hour, is not sent.
+// - A report with nothing measured in it (no app has sent data: "add your first app", "finish setting up") is a setup
+//   reminder: at most three in the eight days after the account's last setup step, then none until an app sends data
+//   (src/report.ts setupOnly, setupReminderDue). Its slot still moves on, so the report starts by itself.
 // - An alert goes out at most once a day per app and rule (report_alerts), only for P0 items, only to an account with
 //   alerts on and reports not 'off', and never in the same run as that account's report (the report holds the same
 //   items). Every email counts against the account's daily cap (src/report.ts claimSend).
@@ -28,6 +31,8 @@ import {
   nextSlot,
   originOf,
   sendReport,
+  setupOnly,
+  setupReminderDue,
   SWEEP_ACCOUNTS,
   type AccountRow,
   type Item,
@@ -76,6 +81,7 @@ export async function runReport(env: Env, a: AccountRow, now: Date, f: Fetch): P
   if (!built) return false;
   const r = built.report;
   if (every === "hourly" && !hourlyWorthSending(r)) return false;
+  if (setupOnly(r) && !setupReminderDue(r, a, now)) return false;
   if (r.summary) await db.prepare("UPDATE accounts SET report_model = ? WHERE id = ?").bind(now.toISOString(), a.id).run().catch(() => undefined);
   const sent = await sendReport(env, r, renderReport(r), now);
   // a report covers the P0 items it lists: no alert for them for a day

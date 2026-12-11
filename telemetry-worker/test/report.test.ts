@@ -16,6 +16,8 @@ import {
   KINDS,
   nextSlot,
   promptSignature,
+  setupOnly,
+  setupReminderDue,
   showcaseFor,
   summaryFromAnswer,
   type AccountRow,
@@ -579,6 +581,75 @@ describe("reports: the hourly run", () => {
     await sendBatch(env, app.token, [...detection("failing", "/api/x"), ...detection("failing", "/api/x"), ...detection("failing", "/api/x")]);
     expect(await reportSweep(env, new Date("2026-10-13T11:07:00Z"), noModel)).toEqual({ reports: 0, alerts: 0 });
     expect(box.sent).toHaveLength(0);
+  });
+
+  it("a setup reminder (no app has sent data) goes out on the 1st, 4th and 7th day, then stops; real data starts the daily report", async () => {
+    const { env, sql, box } = world();
+    setNow(new Date("2026-10-13T09:00:00Z"));
+    const { cookie, account } = await signedIn(env, "ada@example.com");
+    const app = await createApp(env, cookie, "Shop");
+    await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel); // the slot (today 13:00), nothing sent
+    const sentOn: number[] = [];
+    for (let d = 13; d <= 31; d++) {
+      const before = box.sent.length;
+      await reportSweep(env, new Date(`2026-10-${d}T13:07:00Z`), noModel);
+      if (box.sent.length > before) sentOn.push(d);
+    }
+    expect(sentOn).toEqual([13, 16, 19]);
+    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report, Shop: finish setting up"));
+    // the slot kept moving, so the first data brings the report back the next morning, and every morning after
+    expect(accountRow(sql, account.id).report_next).toBe("2026-11-01T13:00:00.000Z");
+    setNow(new Date("2026-11-01T10:00:00Z"));
+    await sendBatch(env, app.token, [page("/")]);
+    await reportSweep(env, new Date("2026-11-01T13:07:00Z"), noModel);
+    await reportSweep(env, new Date("2026-11-02T13:07:00Z"), noModel);
+    expect(box.sent.slice(3).map((m) => m.subject)).toEqual(["GenClass daily report, Shop: all clear", "GenClass daily report, Shop: all clear"]);
+  });
+
+  it("an account with no app is reminded three times too, and a new app starts three more", async () => {
+    const { env, box } = world();
+    setNow(new Date("2026-10-13T09:00:00Z"));
+    const { cookie } = await signedIn(env, "ada@example.com");
+    await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel);
+    for (let d = 13; d <= 31; d++) await reportSweep(env, new Date(`2026-10-${d}T13:07:00Z`), noModel);
+    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report: add your first app"));
+    setNow(new Date("2026-11-01T15:00:00Z"));
+    await createApp(env, cookie, "Shop");
+    const sentOn: number[] = [];
+    for (let d = 2; d <= 20; d++) {
+      const before = box.sent.length;
+      await reportSweep(env, new Date(`2026-11-${String(d).padStart(2, "0")}T13:07:00Z`), noModel);
+      if (box.sent.length > before) sentOn.push(d);
+    }
+    expect(sentOn).toEqual([2, 5, 8]);
+    expect(box.sent).toHaveLength(6);
+  });
+
+  it("setupOnly and setupReminderDue: what counts as a reminder, and when one is due", () => {
+    const s = fakeStats({ lastEvent: null });
+    const quiet = fakeApp(s, { lastEvent: null, created: "2026-10-10T00:00:00.000Z" });
+    const setupItem = appItems(quiet, s, null, "https://genclass.dev", NOW);
+    expect(setupItem.map((i) => i.section)).toEqual(["setup"]);
+    const r = (over: Record<string, unknown>) => ({ apps: [quiet], items: setupItem, ...over }) as unknown as Parameters<typeof setupOnly>[0];
+    expect(setupOnly(r({}))).toBe(true);
+    expect(setupOnly(r({ apps: [], items: [] }))).toBe(true);
+    // a sign-in listed in it, or an app that has sent data, makes it a report
+    expect(setupOnly(r({ items: [...setupItem, { ...setupItem[0]!, section: "security" }] }))).toBe(false);
+    expect(setupOnly(r({ apps: [{ ...quiet, lastEvent: "2026-10-12T00:00:00.000Z" }] }))).toBe(false);
+    // the recorded demo's numbers are not the app's own: still a reminder
+    expect(setupOnly(r({ apps: [{ ...quiet, lastEvent: "2026-10-12T00:00:00.000Z", demo: true }] }))).toBe(true);
+
+    const due = (created: string | null, sent: string | null, at: string) => setupReminderDue(r({}), { created, report_sent: sent }, new Date(at));
+    // never emailed, or not since the newest setup step (the app, made 2026-10-10): the first one always goes
+    expect(due("2026-10-01T00:00:00.000Z", null, "2026-12-01T13:07:00Z")).toBe(true);
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-09T13:07:00.000Z", "2026-12-01T13:07:00Z")).toBe(true);
+    // after it: 60 hours apart, inside eight days of the step
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-10T13:07:00.000Z", "2026-10-12T13:07:00Z")).toBe(false);
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-10T13:07:00.000Z", "2026-10-13T13:07:00Z")).toBe(true);
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-14T13:07:00.000Z", "2026-10-18T13:07:00Z")).toBe(false);
+    // no date to count from: the first one only
+    expect(setupReminderDue(r({ apps: [], items: [] }), { created: null, report_sent: null }, NOW)).toBe(true);
+    expect(setupReminderDue(r({ apps: [], items: [] }), { created: null, report_sent: "2026-10-01T00:00:00.000Z" }, NOW)).toBe(false);
   });
 
   it("sends nothing without the EMAIL binding; caps an account's emails a day", async () => {
