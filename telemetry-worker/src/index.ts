@@ -1,6 +1,7 @@
 // Worker entry point. Only the default export and the Durable Object class live here: the Workers runtime treats every
 // named export of the main module as an entrypoint, so the collector and dashboard code (and their constants) live in
 // collector.ts.
+import { insightSweep } from "./cluks-insights.js";
 import { authRetention } from "./auth.js";
 import { handle, reply, type Env } from "./collector.js";
 import { githubSweep, SWEEP_CRON } from "./github/handlers.js";
@@ -50,6 +51,8 @@ export default {
       ctx.waitUntil(githubSweep(env).catch(() => undefined));
       // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them
       if (env.BUCKET) ctx.waitUntil(storySweep(db, env.BUCKET, new Date()).catch(() => undefined));
+      // Cluks's suggestions from recordings, made ahead for the accounts that have them (src/cluks-insights.ts)
+      ctx.waitUntil(insightSweep(env as never, (u, i) => fetch(u, i), new Date()).catch(() => 0));
       return;
     }
     if (event?.cron === REPORT_CRON) {

@@ -1,7 +1,7 @@
 // Cluks's suggestions from recordings (src/cluks-insights.ts) and the side panel that shows them (src/cluks-ui.ts).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Window } from "happy-dom";
-import { insightDigest, insightsAllowed, parseInsights, type InsightRow } from "../src/cluks-insights.js";
+import { insightDigest, insightsAllowed, insightSweep, parseInsights, type InsightRow } from "../src/cluks-insights.js";
 import { CLUKS_JS, cluksHtml } from "../src/cluks-ui.js";
 import { dashboardPage } from "../src/pages.js";
 import { call, createApp, setup, signedIn } from "./account-helpers.js";
@@ -83,6 +83,31 @@ describe("Cluks suggestions: the route", () => {
     const again = (await (await call(w.env, "GET", `${path}?refresh=1`, { cookie: me.cookie })).json()) as any;
     expect(again.kept).toBe(true); // a second run within 10 minutes gives the kept one
     expect(models).toHaveLength(1);
+  });
+});
+
+describe("Cluks suggestions: made ahead by the cron", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("runs once for the owner's projects with recordings, then waits a day; other accounts never", async () => {
+    let runs = 0;
+    const f = async () => { runs++; return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ headline: "h", intro: "i", suggestions: [] }) }] }] })); };
+    const w = setup({ OPENAI_API_KEY: "sk-test-not-a-real-key" } as never);
+    const me = await signedIn(w.env, "mehar@daybot.ca");
+    const other = await signedIn(w.env, "ada@example.com");
+    const mine = await createApp(w.env, me.cookie, "Polar Parts");
+    await createApp(w.env, me.cookie, "Empty");
+    const theirs = await createApp(w.env, other.cookie, "Shop");
+    for (const t of [mine.token, theirs.token]) {
+      const r = ROWS[0]!;
+      await w.env.DB!.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at, device, dur_ms, pages, clicks) VALUES (?, ?, '2026-12', ?, ?, 'desktop', ?, ?, ?)").bind(t, r.rec, r.started, new Date().toISOString(), r.dur_ms, r.pages, r.clicks).run();
+      await w.env.DB!.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?)").bind(t, r.rec, new Date().toISOString(), new Date().toISOString(), r.story).run();
+    }
+    expect(await insightSweep(w.env as never, f, new Date())).toBe(1);
+    expect(runs).toBe(1);
+    expect(await insightSweep(w.env as never, f, new Date())).toBe(0);
+    expect(await insightSweep(w.env as never, f, new Date(Date.now() + 25 * 3.6e6))).toBe(1);
+    const kept = await w.env.DB!.prepare("SELECT token FROM cluks_insights").all<{ token: string }>();
+    expect(kept.results.map((x) => x.token)).toEqual([mine.token]);
   });
 });
 
