@@ -10,6 +10,7 @@
 
 import { HEAT_CSS, HEAT_JS, heatSections } from "./heat-ui.js";
 import { CYBER_CSS, CYBER_JS, cyberSection } from "./cyber-ui.js";
+import { insightsAllowed } from "./cluks-insights.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
@@ -3390,6 +3391,7 @@ ${opts.extra?.html ?? ""}
     body,
     script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS : DASH_JS) + WATCH_JS + HEAT_JS,
     tour: "dashboard",
+    ...(acct?.current && insightsAllowed(acct.email) ? { cluksInsights: `/api/account/projects/${acct.current}/cluks/insights` } : {}),
     link: acct ? null : (opts.link ?? null),
   });
 }
