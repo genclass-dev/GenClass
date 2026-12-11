@@ -66,7 +66,7 @@ export const CLUKS_CSS = `
   .ck-f textarea{font-size:16px}
 }
 /* the side panel (accounts with suggestions from recordings): full height on the right, the page moves over */
-body.ck-side .ck{top:0;right:0;bottom:0;height:100vh;height:100dvh;width:420px;max-width:100vw;border-width:0 0 0 1px;box-shadow:none;z-index:70}
+body.ck-side .ck{top:0;right:0;bottom:0;left:auto;height:100vh;height:100dvh;width:420px;max-width:100vw;border-width:0 0 0 1px;box-shadow:none;z-index:70}
 body.ck-side.ck-on .sb-shell{margin-right:420px}
 @media (max-width:1100px){body.ck-side.ck-on .sb-shell{margin-right:0}body.ck-side .ck{box-shadow:var(--shadow-l)}}
 .ck-ins{display:flex;flex-direction:column;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--rule)}

@@ -335,10 +335,36 @@ export async function routeInsights(c: C | null, request: Request, path: string,
     return json(200, { ok: false, error: "Cluks could not finish this time. Try again in a minute." });
   }
   const made = c.now.toISOString();
+  await keep(c.db, p.token, made, result);
+  return json(200, { ok: true, made, kept: false, ...result });
+}
+
+async function keep(db: D1Like, token: string, made: string, result: { visits: number }): Promise<void> {
   try {
-    await c.db.prepare("INSERT INTO cluks_insights (token, made, visits, result) VALUES (?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET made = excluded.made, visits = excluded.visits, result = excluded.result").bind(p.token, made, result.visits, JSON.stringify(result)).run();
+    await db.prepare("INSERT INTO cluks_insights (token, made, visits, result) VALUES (?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET made = excluded.made, visits = excluded.visits, result = excluded.result").bind(token, made, result.visits, JSON.stringify(result)).run();
   } catch {
     // before migration 0034: shown, not kept
   }
-  return json(200, { ok: true, made, kept: false, ...result });
+}
+
+/**
+ * Made ahead (the 20-minute cron), so the side panel opens with the suggestions ready: the projects of
+ * INSIGHT_ACCOUNTS that have recordings and no suggestions from the last day, two per sweep.
+ */
+export async function insightSweep(env: { DB?: D1Like; OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, now: Date): Promise<number> {
+  const db = env.DB;
+  if (!db || !env.OPENAI_API_KEY) return 0;
+  const owed = await db
+    .prepare(`SELECT p.token AS token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE lower(a.email) IN (${INSIGHT_ACCOUNTS.map(() => "?").join(", ")}) AND EXISTS (SELECT 1 FROM watch_stories s WHERE s.token = p.token) AND NOT EXISTS (SELECT 1 FROM cluks_insights i WHERE i.token = p.token AND i.made > ?) LIMIT 2`)
+    .bind(...INSIGHT_ACCOUNTS, new Date(now.getTime() - STALE_MS).toISOString())
+    .all<{ token: string }>();
+  let made = 0;
+  for (const { token } of owed.results ?? []) {
+    const result = await runInsights(env, f, await recentRows(db, token, now));
+    if (result) {
+      await keep(db, token, now.toISOString(), result);
+      made++;
+    }
+  }
+  return made;
 }
