@@ -62,6 +62,7 @@ import { routeMove } from "./move.js";
 import { routeAppsumo } from "./appsumo.js";
 import { routeReport } from "./report-routes.js";
 import { routeCyber } from "./cyber.js";
+import { routeInsights } from "./cluks-insights.js";
 import { cyberPublicPage } from "./cyber-ui.js";
 import { routeUnsubscribe } from "./unsubscribe.js";
 import type { EmailBinding } from "./report.js";
@@ -318,6 +319,12 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
     // without a database the account routes below answer "accounts unavailable"
     const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit)) : null;
     if (cy) return cy;
+  }
+  // Cluks's suggestions from recordings (src/cluks-insights.ts), before the account routes
+  if (/^\/api\/account\/projects\/[^/]+\/cluks\/insights$/.test(path)) {
+    const ic = accountContext(request, url, env, opts);
+    const ins = ic ? await routeInsights(ic, request, path, (u, i) => fetch(u, i)) : null;
+    if (ins) return ins;
   }
   // email reports (src/report-routes.ts): /account/report*, /api/account/report*, /api/report/*, before the account routes
   const report = await routeReport(request, url, path, env, opts);

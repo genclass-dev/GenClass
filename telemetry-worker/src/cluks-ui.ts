@@ -65,6 +65,23 @@ export const CLUKS_CSS = `
   .ck{right:16px;left:16px;bottom:16px;width:auto;max-width:none;height:calc(100dvh - 88px)}
   .ck-f textarea{font-size:16px}
 }
+/* the side panel (accounts with suggestions from recordings): full height on the right, the page moves over */
+body.ck-side .ck{top:0;right:0;bottom:0;height:100vh;height:100dvh;width:420px;max-width:100vw;border-width:0 0 0 1px;box-shadow:none;z-index:70}
+body.ck-side.ck-on .sb-shell{margin-right:420px}
+@media (max-width:1100px){body.ck-side.ck-on .sb-shell{margin-right:0}body.ck-side .ck{box-shadow:var(--shadow-l)}}
+.ck-ins{display:flex;flex-direction:column;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--rule)}
+.ck-ins-k{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}
+.ck-ins-h{font-family:var(--display);font-weight:var(--hw);font-size:18px;line-height:1.3}
+.ck-ins-i{font-size:13.5px;color:var(--ink2);line-height:1.55}
+.ck-ic{border:1px solid var(--rule2);background:var(--panel);padding:12px 14px;display:flex;flex-direction:column;gap:7px}
+.ck-ic-t{display:flex;gap:8px;align-items:flex-start}.ck-ic-t b{flex:1;font-size:14px;line-height:1.4}
+.ck-tag{font-size:11px;font-weight:600;padding:1px 6px;border:1px solid currentColor;white-space:nowrap}
+.ck-tag.high{color:var(--warn)}.ck-tag.medium{color:var(--ink2)}.ck-tag.low{color:var(--ink3)}
+.ck-ic p{font-size:13px;line-height:1.55;color:var(--ink2)}.ck-ic .ck-pg{font:12px var(--mono);color:var(--ink3)}
+.ck-l{display:block;font-size:11.5px;font-weight:600;color:var(--ink);margin-bottom:1px}
+.ck-ev{font-size:12.5px!important;color:var(--ink3)!important}
+.ck-w{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px}.ck-w a{color:var(--accent)}
+.ck-ins-f{font-size:12px;color:var(--ink3);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 @media print{.ck-b,.ck{display:none!important}}
 `;
 
@@ -130,10 +147,12 @@ export const CLUKS_JS = `
     h.appendChild(sug); return h;
   }
 
+  var ins = null;
   function draw(){
     log.textContent = "";
+    if (ins) log.appendChild(ins);
     if (ready === false) { log.appendChild(el("p", "ck-m wait", "Cluks is not set up on this server.")); q.disabled = true; if (send) send.disabled = true; if (fresh) fresh.hidden = true; return; }
-    if (!S.turns.length) log.appendChild(hello());
+    if (!S.turns.length && !ins) log.appendChild(hello());
     S.turns.forEach(function(t){
       if (t.r === "you") { log.appendChild(el("div", "ck-m you", t.t)); return; }
       var m = el("div", "ck-m" + (t.err ? " err" : "")); rich(m, t.t); log.appendChild(m);
@@ -205,6 +224,7 @@ export const CLUKS_JS = `
 
   function show(on){
     S.open = !!on; save(); box.hidden = !on; b.setAttribute("aria-expanded", on ? "true" : "false");
+    document.body.classList.toggle("ck-on", !!on);
     if (on) {
       draw();
       if (ready === null) fetch("/api/cluks", { credentials: "same-origin", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){ if (j) { ready = !!j.ready; draw(); } }, function(){});
@@ -219,5 +239,54 @@ export const CLUKS_JS = `
   q.addEventListener("keydown", function(e){ if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(q.value); } });
   window.gcCluks = { open: function(){ show(true); }, close: function(){ show(false); } };
   if (S.open) show(true);
+  // suggestions from recordings: the side panel opens by itself the first time the person opens Recordings, Live Watch
+  // or the Heatmap, and Cluks says what it found in the project's recordings (src/cluks-insights.ts)
+  var insUrl = document.body.getAttribute("data-ck-ins");
+  if (insUrl) {
+    document.body.classList.add("ck-side");
+    var asked = false, opened = false;
+    var setIns = function(node){ ins = node; draw(); log.scrollTop = 0; };
+    var note = function(t){ var d = el("div", "ck-ins"); d.appendChild(el("p", "ck-ins-k", "Cluks")); d.appendChild(el("p", "ck-m wait", t)); return d; };
+    var render = function(j){
+      if (!j || !j.ok) { setIns(note((j && j.error) || "Cluks could not read your recordings this time.")); return; }
+      var list = j.suggestions || [], d = el("div", "ck-ins");
+      if (!j.visits) { setIns(note("No recordings yet. Once visitors come, Cluks goes through them and tells you what to fix.")); return; }
+      d.appendChild(el("p", "ck-ins-k", list.length ? "Cluks found " + list.length + " suggestion" + (list.length === 1 ? "" : "s") : "Cluks found nothing to change"));
+      if (j.headline) d.appendChild(el("p", "ck-ins-h", j.headline));
+      if (j.intro) d.appendChild(el("p", "ck-ins-i", j.intro));
+      list.forEach(function(x){
+        var c = el("div", "ck-ic"), t = el("div", "ck-ic-t");
+        t.appendChild(el("b", null, x.title)); t.appendChild(el("span", "ck-tag " + x.impact, x.impact + " impact")); c.appendChild(t);
+        if (x.page) c.appendChild(el("p", "ck-pg", x.page));
+        var now = el("p"); now.appendChild(el("span", "ck-l", "What visitors do now")); now.appendChild(document.createTextNode(x.now)); c.appendChild(now);
+        var fix = el("p"); fix.appendChild(el("span", "ck-l", "The fix")); fix.appendChild(document.createTextNode(x.fix)); c.appendChild(fix);
+        if (x.evidence) c.appendChild(el("p", "ck-ev", x.evidence));
+        if (x.recordings && x.recordings.length) {
+          var w = el("p", "ck-w"); w.appendChild(el("span", null, "Watch it happen:"));
+          x.recordings.forEach(function(r, i){ var a = el("a", null, "Recording " + (i + 1)); a.href = location.pathname + "?rec=" + encodeURIComponent(r) + "#recordings"; w.appendChild(a); });
+          c.appendChild(w);
+        }
+        d.appendChild(c);
+      });
+      var f = el("p", "ck-ins-f", "From " + j.visits + " recordings" + (j.from ? ", " + j.from + " to " + j.to : "") + ".");
+      var again = el("button", "btn sm text", "Run again"); again.type = "button";
+      again.addEventListener("click", function(){ load(true); }); f.appendChild(again); d.appendChild(f);
+      setIns(d);
+    };
+    var load = function(refresh){
+      asked = true;
+      setIns(note("Going through your recordings to find what gets in your visitors' way. The first time takes about a minute."));
+      fetch(insUrl + (refresh ? "?refresh=1" : ""), { credentials: "same-origin", headers: { accept: "application/json" } })
+        .then(function(r){ return r.json(); }).then(render, function(){ render(null); });
+    };
+    var onView = function(){
+      try {
+        if (opened || !/^#(recordings|live|heat)$/.test(location.hash)) return;
+        opened = true; show(true); if (!asked) load(false);
+      } catch (e) {}
+    };
+    window.addEventListener("hashchange", onView); onView();
+    b.addEventListener("click", function(){ if (!asked) load(false); });
+  }
 })();
 `;
