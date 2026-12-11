@@ -23,6 +23,8 @@ const SAMPLES = 12;
 const SAMPLE_CHARS = 1800;
 const DEFAULT_ACCOUNTS = "mehar@daybot.ca";
 const STALE_MS = 24 * 3.6e6;
+/** Bumped when the agent changes: kept suggestions from an older agent are made again. */
+export const INSIGHT_VERSION = 2;
 const MIN_GAP_MS = 10 * 60e3;
 
 export interface InsightRow {
@@ -54,6 +56,9 @@ const STAGES: [string, RegExp][] = [
   ["checkout", /\/(checkout|payment|pay)\b/i],
   ["done", /\/(success|thank|thanks|confirmation|order-complete|receipt)\b/i],
 ];
+
+const ORDER = ["product", "add_to_cart", "cart", "checkout", "done"];
+const STEP: Record<string, string> = { product: "saw a product", add_to_cart: "clicked add to cart", cart: "opened the cart", checkout: "started checkout", done: "finished the order" };
 
 class Tally {
   private m = new Map<string, { sessions: Set<string>; n: number; recs: string[]; extra: Record<string, number> }>();
@@ -91,6 +96,7 @@ export function insightDigest(rows: InsightRow[]): { digest: Record<string, unkn
   const errors = new Tally(), findings = new Tally(), typing = new Tally(), away = new Tally(), loops = new Tally();
   const entryTime = new Map<string, number[]>(), exitTime = new Map<string, number[]>(), depth = new Map<string, number[]>();
   const paint = new Map<string, number[]>();
+  const visit = new Map<string, { secs: Record<string, number>; last: string }>();
   const stage: Record<string, Set<string>> = { product: new Set(), cart: new Set(), checkout: new Set(), done: new Set(), add_to_cart: new Set() };
   const byDev: Record<string, { n: number; one: number; cart: number; done: number; dur: number[] }> = {};
   let onePage = 0, idle = 0;
@@ -122,6 +128,10 @@ export function insightDigest(rows: InsightRow[]): { digest: Record<string, unkn
       if (p.lcp !== undefined) (paint.get(`${p.route} | ${p.dev}`) ?? paint.set(`${p.route} | ${p.dev}`, []).get(`${p.route} | ${p.dev}`)!).push(p.lcp);
     }
     for (const [name, re] of STAGES) if (routes.some((x) => re.test(x))) stage[name]!.add(r.rec);
+    const secs: Record<string, number> = {};
+    for (const p of s.pages) for (const [name, re] of STAGES) if (re.test(p.route)) secs[name] = (secs[name] ?? 0) + p.ms;
+    secs.add_to_cart = secs.product ?? 0;
+    visit.set(r.rec, { secs, last: last.route });
     if (stage.cart!.has(r.rec)) d.cart++;
     if (stage.done!.has(r.rec)) d.done++;
     for (const c of s.clicks) {
@@ -161,6 +171,14 @@ export function insightDigest(rows: InsightRow[]): { digest: Record<string, unkn
     back_and_forth: loops.top(8, 2).map((x) => ({ pages: x.key, visits: x.sessions, recordings: x.recs })),
     most_clicked: clicks.top(25, 2).map((x) => ({ element: x.key, visits: x.sessions, clicks: x.times, with_no_response: x.no_response, rage: x.rage, recordings: x.recs })),
     clicks_with_no_response: dead.top(15, 1).map((x) => ({ element: x.key, visits: x.sessions, clicks: x.times, recordings: x.recs })),
+    drop_offs: ORDER.slice(0, -1).flatMap((a, i) => {
+      const b = ORDER[i + 1]!, reached = [...stage[a]!], left = reached.filter((x) => !stage[b]!.has(x) && !stage.done!.has(x));
+      if (reached.length < 3) return [];
+      const ends = new Map<string, number>();
+      for (const x of left) ends.set(visit.get(x)!.last, (ends.get(visit.get(x)!.last) ?? 0) + 1);
+      const longest = [...left].sort((x, y) => (visit.get(y)!.secs[a] ?? 0) - (visit.get(x)!.secs[a] ?? 0) || x.localeCompare(y));
+      return [{ step: `${STEP[a]} -> ${STEP[b]}`, reached: reached.length, went_on: reached.length - left.length, stopped: left.length, stopped_pct: pct(left.length, reached.length), median_seconds_at_this_step_before_stopping: Math.round(median(left.map((x) => visit.get(x)!.secs[a] ?? 0)) / 1000), where_they_ended: [...ends.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([page, visits]) => ({ page, visits })), recordings: longest.slice(0, 3) }];
+    }),
     rage_clicks: rage.top(10, 1).map((x) => ({ element: x.key, visits: x.sessions, recordings: x.recs })),
     javascript_errors: errors.top(10, 1).map((x) => ({ error: x.key, visits: x.sessions, recordings: x.recs })),
     genclass_findings: findings.top(8, 1).map((x) => ({ finding: x.key, visits: x.sessions, recordings: x.recs })),
@@ -229,6 +247,10 @@ const SYSTEM = `You are Cluks, the analyst inside GenClass. You have just gone t
 
 Rules:
 - Every suggestion must come from the data. Quote the numbers (visits, shares, seconds) and name the exact page and element as the digest names them. If the data does not show it, do not say it.
+- Rank by reach: how many visits it touches, and how close those visitors were to buying or signing up. Start from drop_offs (the step that loses the most visitors, and how long they stayed before giving up) and exit_pages; a step where people spend minutes and then leave is a strong sign something there is hard or broken. Then entry pages most visits leave from.
+- A suggestion must rest on at least 3 visits, unless it is a clear bug (a JavaScript error, a duplicate request, clicks with no response on something that looks clickable); then say how many visits showed it. Never build one on a single visitor's habits.
+- "evidence" says it as "N of M visits" where you can.
+- A visit that ends on a checkout or payment page may have gone on to an outside payment page (Stripe, PayPal, Shopify), which recordings cannot follow: say that this is possible instead of calling it a bug, and suggest what to check.
 - "now": what visitors have to do today, step by step, in plain words, as you saw it in the recordings.
 - "fix": a concrete change a developer can make this week on that page (what to show, move, link, remove or make clickable). No generic advice: never "improve UX", "A/B test", "add analytics", "optimize performance" without saying exactly what.
 - Clicks with no response on an element that looks clickable, rage clicks and JavaScript errors are likely bugs: say so plainly.
@@ -236,14 +258,14 @@ Rules:
 - Typed text is hidden in recordings: never guess what anyone typed.
 - Some visits are quick bounces or bots: do not build a suggestion on visits with no clicks.
 - "recordings": up to 3 recording ids copied from the digest or stories that show the problem best.
-- "impact": high when it touches buying or signing up, or many visits.
+- "impact": high when it touches the buying or sign-up steps, or 5% of visits or more; low when it rests on fewer than 3 visits.
 - "headline": one sentence with the single most important thing. "intro": one or two sentences, first person, saying how many visits you went through and the dates, and what stood out.
 - Plain, short sentences. No em dashes, no hype, no emojis. Order suggestions by impact.`;
 
 /** One run: the digest and the samples to the model, its answer checked. Null when the model is unavailable. */
-export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, rows: InsightRow[]): Promise<(Insights & { visits: number; from: string | null; to: string | null }) | null> {
+export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, rows: InsightRow[]): Promise<(Insights & { v?: number; visits: number; from: string | null; to: string | null }) | null> {
   const { digest, samples, recs } = insightDigest(rows);
-  if (!digest.visits) return { headline: "", intro: "", suggestions: [], visits: 0, from: null, to: null };
+  if (!digest.visits) return { headline: "", intro: "", suggestions: [], v: INSIGHT_VERSION, visits: 0, from: null, to: null };
   const msg = await modelResponse(
     env,
     f,
@@ -261,7 +283,7 @@ export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?
     150_000,
   );
   const got = parseInsights(msg?.content ?? null, recs);
-  return got ? { ...got, visits: Number(digest.visits), from: digest.from as string | null, to: digest.to as string | null } : null;
+  return got ? { ...got, v: INSIGHT_VERSION, visits: Number(digest.visits), from: digest.from as string | null, to: digest.to as string | null } : null;
 }
 
 /** The model's answer, checked: strings cut, at most 5 suggestions, recording ids only from these recordings. */
@@ -316,7 +338,8 @@ export async function routeInsights(c: C | null, request: Request, path: string,
   }
   const age = kept ? c.now.getTime() - Date.parse(kept.made) : Infinity;
   const refresh = c.url.searchParams.get("refresh") === "1";
-  if (kept && (age < MIN_GAP_MS || (!refresh && age < STALE_MS))) {
+  const current = !!kept && kept.result.includes(`"v":${INSIGHT_VERSION},`);
+  if (kept && (age < MIN_GAP_MS || (!refresh && current && age < STALE_MS))) {
     try {
       return json(200, { ok: true, made: kept.made, kept: true, ...(JSON.parse(kept.result) as object) });
     } catch {
@@ -355,8 +378,8 @@ export async function insightSweep(env: { DB?: D1Like; OPENAI_API_KEY?: string; 
   const db = env.DB;
   if (!db || !env.OPENAI_API_KEY) return 0;
   const owed = await db
-    .prepare(`SELECT p.token AS token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE lower(a.email) IN (${INSIGHT_ACCOUNTS.map(() => "?").join(", ")}) AND EXISTS (SELECT 1 FROM watch_stories s WHERE s.token = p.token) AND NOT EXISTS (SELECT 1 FROM cluks_insights i WHERE i.token = p.token AND i.made > ?) LIMIT 2`)
-    .bind(...INSIGHT_ACCOUNTS, new Date(now.getTime() - STALE_MS).toISOString())
+    .prepare(`SELECT p.token AS token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE lower(a.email) IN (${INSIGHT_ACCOUNTS.map(() => "?").join(", ")}) AND EXISTS (SELECT 1 FROM watch_stories s WHERE s.token = p.token) AND NOT EXISTS (SELECT 1 FROM cluks_insights i WHERE i.token = p.token AND i.made > ? AND instr(i.result, ?) > 0) LIMIT 2`)
+    .bind(...INSIGHT_ACCOUNTS, new Date(now.getTime() - STALE_MS).toISOString(), `"v":${INSIGHT_VERSION},`)
     .all<{ token: string }>();
   let made = 0;
   for (const { token } of owed.results ?? []) {

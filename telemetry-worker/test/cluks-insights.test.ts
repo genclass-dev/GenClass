@@ -30,6 +30,8 @@ describe("Cluks suggestions: the digest of recordings", () => {
     expect((digest.rage_clicks as { element: string }[])[0]!.element).toBe('/cart | button "Estimate it now"');
     expect((digest.typing as unknown[]).length).toBe(0); // one visit typed: below the two-visit floor
     expect(digest.one_page_visits_pct).toBe(25);
+    expect((digest.drop_offs as { step: string }[]).map((x) => x.step)).toEqual(["saw a product -> clicked add to cart", "clicked add to cart -> opened the cart", "opened the cart -> started checkout"]);
+    expect((digest.drop_offs as unknown[])[2]).toEqual({ step: "opened the cart -> started checkout", reached: 3, went_on: 2, stopped: 1, stopped_pct: 33, median_seconds_at_this_step_before_stopping: 20, where_they_ended: [{ page: "/cart", visits: 1 }], recordings: ["r2"] });
     expect(samples[0]!.rec).toBe("r2"); // the rage click and the cart that did not finish come first
     expect(samples.some((x) => x.rec === "r4")).toBe(false); // no clicks, one page: not worth reading
     expect([...recs].sort()).toEqual(["r1", "r2", "r3", "r4"]);
