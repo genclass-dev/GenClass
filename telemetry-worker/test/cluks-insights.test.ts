@@ -114,6 +114,22 @@ describe("Cluks suggestions: made ahead by the cron", () => {
 });
 
 describe("Cluks side panel", () => {
+  it("opens when the dashboard switches to Live Watch from another view", async () => {
+    const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#overview" });
+    const doc = win.document;
+    doc.body.setAttribute("data-ck-ins", "/x/insights");
+    doc.body.innerHTML = `<div class="sb-shell"></div>${cluksHtml(() => "")}`;
+    const fetch = async () => ({ ok: true, json: async () => ({ ok: true, visits: 0 }) });
+    const el = (t: string, c?: string, x?: string) => { const e = doc.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+    new Function("window", "document", "location", "sessionStorage", "fetch", "el", CLUKS_JS)(win, doc, win.location, win.sessionStorage, fetch, el);
+    expect(doc.body.classList.contains("ck-on")).toBe(false);
+    doc.dispatchEvent(new win.CustomEvent("gc:view", { detail: "live" }) as never);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(doc.body.classList.contains("ck-on")).toBe(true);
+    expect(doc.getElementById("ck-log")!.textContent).toContain("No recordings yet");
+    await win.happyDOM.close();
+  });
+
   it("is on the owner's dashboard only", () => {
     const p = { name: "Polar Parts", token: "gc_x", created: "2026-10-01T00:00:00.000Z", lastEvent: null };
     const mine = dashboardPage("N", p, { account: { apps: [{ id: "0123456789abcdef", name: "Polar Parts" }], current: "0123456789abcdef", email: "mehar@daybot.ca" }, id: "0123456789abcdef" } as never);
@@ -145,6 +161,16 @@ describe("Cluks side panel", () => {
     expect(text).toContain("Show shipping early");
     expect(text).toContain("What visitors do now");
     expect(doc.querySelector(".ck-w a")!.getAttribute("href")).toBe("/account/apps/0123456789abcdef?rec=abc#recordings");
+    // the dashboard's own view change opens it too (it never fires hashchange): only once per page
+    (doc.getElementById("ck-x") as unknown as HTMLElement).click();
+    doc.dispatchEvent(new win.CustomEvent("gc:view", { detail: "heat" }) as never);
+    expect(doc.body.classList.contains("ck-on")).toBe(false);
+    (win as any).gcCluks.open();
+    // the welcome tour hides it for its walk and gives it back at the end
+    (win as any).gcCluks.close();
+    expect(doc.body.classList.contains("ck-on")).toBe(false);
+    (win as any).gcCluks.resume();
+    expect(doc.body.classList.contains("ck-on")).toBe(true);
     await win.happyDOM.close();
   });
 });
