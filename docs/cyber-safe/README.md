@@ -6,9 +6,14 @@ Safe checks what a project runs against OSV (exact version matching for npm, PyP
 Packagist, NuGet) and CISA's Known Exploited Vulnerabilities catalog, and ranks what to fix first: exploited in the
 wild, fresh fix inside or past the 24 h AI window, or older known flaw.
 
-- Dashboard: the **Cyber Safe** tab (it took the rail slot of Activity, which is still under Problems). Paste or
-  upload a package.json, package-lock.json, CycloneDX SBOM or one product per line; it is saved per project.
-- Public checker, no account, nothing stored: `genclass.dev/cyber-safe` (`POST /api/cyber/check`, 60 items).
+- Dashboard: the **Cyber Safe** tab checks the project by itself when it opens: the lockfiles of the GitHub
+  repository linked to the project (package-lock.json, pnpm-lock.yaml, yarn.lock or package.json, and
+  requirements.txt) and the public site its visits come from (headers, generator tag, script addresses and the
+  version strings React, Next.js, jQuery and Bootstrap leave in their bundles). The last check is kept 6 hours
+  (migration 0033); "Check again" runs a new one; "Add something we missed" takes a package.json, lockfile, SBOM or
+  product lines. Products found only on a site show exploits added in the last 180 days (KEV has no versions).
+- Public page `genclass.dev/cyber-safe`: type a website, press Check (`POST /api/cyber/check {site}`, or `{stack}`),
+  nothing stored; `?site=` runs it from a link. Only public https host names (no IP address, port or local name).
 - API for the CLI and CI: `GET`/`PUT /api/account/projects/<id>/cyber` with the `genclass` token.
 - Code: `telemetry-worker/src/cyber.ts`, `src/cyber-ui.ts`; table `cyber_stacks` (migration 0032).
 - Standalone, offline-capable tool for networks that cannot send anything out: github.com/MeharPro/patchclock.
@@ -31,3 +36,9 @@ through the live check, uses the newest release of each package as the clean con
 Limits: products without a version match by name only, so a listed product shows its KEV history and the owner
 checks the version; a package without a pinned version is skipped; OSV details are fetched for at most 60 advisories
 per check.
+
+## Detection on public sites (2026-12-11)
+
+`test/cyber-sites.live.test.ts` (`CYBER_LIVE=1`), one page load and up to six scripts per site: nextjs.org (next,
+react, react-dom), react.dev (react, react-dom), jquery.com (WordPress, PHP, jquery), wordpress.org (WordPress),
+genclass.dev (@genclass/runtime); getbootstrap.com: nothing found. 5 of 6.

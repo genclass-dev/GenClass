@@ -1,68 +1,86 @@
-// Cyber Safe's view: the dashboard section (signed in, saved per project) and the public page /cyber-safe (no account,
-// nothing stored). One script serves both: the section's data-cyber attribute names the endpoint. Text from the
-// network is set with textContent only.
+// Cyber Safe's view: the dashboard section (checks the project by itself on open: its linked repository and its
+// public site) and the public page /cyber-safe (type a website, press Check; nothing stored). One script serves both:
+// the section's data-cyber attribute names the endpoint. Text from the network is set with textContent only.
 import { esc } from "./escape.js";
 
 export const CYBER_CSS = `
-.cy-in{width:100%;min-height:120px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;padding:10px;border:1px solid var(--line,#d0d0d0);background:var(--bg2,#fff);color:inherit;box-sizing:border-box}
-.cy-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
-.cy-sum div{border:1px solid var(--line,#ddd);padding:10px 12px}.cy-sum b{display:block;font-size:22px}
-.cy-b0{color:#b00020;font-weight:700}.cy-b1{color:#b45000;font-weight:700}.cy-b2{color:#7a6400;font-weight:600}
-.cy-k{font-size:11px;border:1px solid currentColor;padding:0 5px;margin-left:4px}.cy-steps{margin:6px 0 0 16px;padding:0}
-.cy-row td{vertical-align:top}.cy-msg{margin-left:10px}`;
+.cy-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 14px}.cy-verdict{font-size:22px;font-weight:700}
+.cy-ok{color:var(--ok,#1a7f37)}.cy-bad{color:#c62828}.cy-src{flex:1 1 260px}
+.cy-item{display:grid;grid-template-columns:96px 1fr;gap:4px 14px;padding:12px 0;border-top:1px solid var(--line,#e5e5e5)}
+.cy-item:first-child{border-top:0}.cy-act{font-weight:600}.cy-why{font-size:13px;opacity:.75}
+.cy-b{font-size:12px;font-weight:700;align-self:start;padding:2px 0}.cy-b0{color:#d32f2f}.cy-b1{color:#e65100}.cy-b2{color:#9a7b00}.cy-b3{opacity:.6}
+.cy-item details{grid-column:2;font-size:13px}.cy-item ol{margin:6px 0 0 18px;padding:0}
+.cy-more{margin-top:16px}.cy-more summary{cursor:pointer;font-size:14px}.cy-more textarea{margin-top:8px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;min-height:110px}
+.cy-found{columns:2 240px;font-size:13px;margin:8px 0 0;padding-left:18px}`;
 
-/** The section; `api` is the endpoint (the project's, or /api/cyber/check on the public page). */
-export function cyberSection(api: string, opts: { public?: boolean } = {}): string {
-  return `<section class="blk" id="cyber" data-v="cyber" data-cyber="${esc(api)}"${opts.public ? ' data-public="1"' : ""} aria-labelledby="cy-h">
-  <div class="blk-h"><h2 id="cy-h">Cyber Safe</h2><span class="aside">Your stack's patch window</span></div>
-  <p class="poss-note">A security fix shows attackers where the bug is, and AI tools now turn a fix into a working exploit in hours. Paste a package.json, a package-lock.json, a CycloneDX SBOM, or one product per line (for example <code>Fortinet FortiOS 7.4.6</code> or <code>pypi:django@4.2.1</code>). Cyber Safe checks it against OSV and CISA's list of exploited flaws and says what to fix first.</p>
-  <textarea class="cy-in" id="cy-stack" spellcheck="false" aria-label="Your stack" placeholder="Paste package.json, a lockfile, an SBOM, or one product per line"></textarea>
-  <div class="row mt-s"><button class="btn" type="button" data-cycheck>${opts.public ? "Check" : "Check and save"}</button><label class="btn ghost">Upload a file<input type="file" id="cy-file" hidden accept=".json,.txt,.csv,.lock"></label><span class="cy-msg quiet" id="cy-msg" role="status"></span></div>
-  <div class="cy-sum hidden" id="cy-sum"></div>
-  <div class="tablewrap hidden" id="cy-tw"><table class="dt"><thead><tr><th>Priority</th><th>Package or product</th><th>Issue</th><th>Window</th><th>Do this</th></tr></thead><tbody id="cy-rows"></tbody></table></div>
-  <p class="quiet hidden" id="cy-0">Nothing in your stack is on a known list. Check again after each release.</p>
+const CORE = `<div class="cy-head"><span class="cy-verdict" id="cy-verdict" role="status">Checking your app...</span><span class="cy-src quiet" id="cy-src"></span><button class="btn sm ghost hidden" type="button" data-cyagain>Check again</button></div>
+  <div id="cy-list"></div>
+  <details class="cy-more hidden" id="cy-seen"><summary id="cy-seen-s">What we checked</summary><ul class="cy-found" id="cy-found"></ul></details>`;
+
+/** The dashboard section; `api` is the project's endpoint. */
+export function cyberSection(api: string): string {
+  return `<section class="blk" id="cyber" data-v="cyber" data-cyber="${esc(api)}" aria-labelledby="cy-h">
+  <div class="blk-h"><h2 id="cy-h">Cyber Safe</h2><span class="aside" id="cy-when"></span></div>
+  ${CORE}
+  <details class="cy-more" id="cy-add"><summary>Add something we missed</summary>
+    <p class="quiet">A package.json, a lockfile, an SBOM, or one product per line, like <code>Fortinet FortiOS 7.4.6</code>.</p>
+    <textarea id="cy-stack" spellcheck="false" aria-label="More to check"></textarea>
+    <div class="row mt-s"><button class="btn" type="button" data-cysave>Save and check</button></div>
+  </details>
 </section>`;
 }
 
-/** The client: load the saved stack, check on click, render. Lockfiles are cut to name@version lines before sending. */
+/** The client. On the dashboard it loads when the view opens; on the public page it waits for an address. */
 export const CYBER_JS = `
-(function(){var s=document.getElementById('cyber');if(!s)return;var api=s.getAttribute('data-cyber'),pub=s.getAttribute('data-public')==='1';
-var ta=document.getElementById('cy-stack'),msg=document.getElementById('cy-msg'),sum=document.getElementById('cy-sum'),tw=document.getElementById('cy-tw'),rows=document.getElementById('cy-rows'),none=document.getElementById('cy-0');
+(function(){var s=document.getElementById('cyber');if(!s)return;var api=s.getAttribute('data-cyber'),pub=s.hasAttribute('data-public');
+function $(i){return document.getElementById(i);}var V=$('cy-verdict'),SRC=$('cy-src'),L=$('cy-list'),again=s.querySelector('[data-cyagain]');
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
-function compact(t){try{var d=JSON.parse(t);if(d&&d.packages&&typeof d.packages==='object'){var out=[];for(var k in d.packages){var v=d.packages[k];if(k&&v&&v.version)out.push('npm:'+k.slice(k.lastIndexOf('node_modules/')+13)+'@'+v.version);}return out.join('\\n');}}catch(e){}return t;}
-var BC={'Act now':'cy-b0','Today':'cy-b1','This week':'cy-b2'};
-function show(d){if(!d||!d.ok){msg.textContent=(d&&d.error)||'Could not check right now.';return;}
-if(typeof d.stack==='string'&&!ta.value)ta.value=d.stack;rows.textContent='';sum.textContent='';
-if(!d.components){sum.classList.add('hidden');tw.classList.add('hidden');none.classList.add('hidden');return;}
-var b=d.bands||{},cards=[['Act now',b['Act now']||0],['Today',b['Today']||0],['Exploited in the wild',d.findings.filter(function(f){return f.kind==='exploited';}).length],['Checked',d.components]];
-cards.forEach(function(c){var x=el('div');x.appendChild(el('b',null,String(c[1])));x.appendChild(document.createTextNode(c[0]));sum.appendChild(x);});
-sum.classList.remove('hidden');none.classList.toggle('hidden',d.findings.length>0);tw.classList.toggle('hidden',!d.findings.length);
-d.findings.slice(0,200).forEach(function(f){var tr=el('tr','cy-row');var p=el('td');p.appendChild(el('span',BC[f.band]||'',f.band));p.appendChild(el('div','quiet',String(f.score)));tr.appendChild(p);
-var c=el('td');c.appendChild(el('b',null,f.component));c.appendChild(el('div','quiet',(f.version||'')+(f.eco?' · '+f.eco:'')));tr.appendChild(c);
-var i=el('td');var a=el('a',null,f.cves[0]||f.id);a.href=f.link;a.target='_blank';a.rel='noopener';i.appendChild(a);i.appendChild(el('span','cy-k',f.kind));i.appendChild(el('div','quiet',f.title));tr.appendChild(i);
-tr.appendChild(el('td',null,f.window));var st=el('td');var ol=el('ol','cy-steps');f.steps.forEach(function(x){ol.appendChild(el('li',null,x));});st.appendChild(ol);tr.appendChild(st);rows.appendChild(tr);});
-var miss=[];if(d.sources&&!d.sources.osv)miss.push('OSV');if(d.sources&&!d.sources.kev)miss.push('CISA');
-msg.textContent='Checked '+new Date(d.checked).toLocaleString()+(miss.length?' · could not reach '+miss.join(' and ')+', try again soon':'');}
-function go(method,body){msg.textContent='Checking...';return fetch(api,{method:method,credentials:'same-origin',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined}).then(function(r){return r.json();}).then(show).catch(function(){msg.textContent='Could not check right now.';});}
-s.querySelector('[data-cycheck]').addEventListener('click',function(){var t=compact(ta.value.trim());if(!t){msg.textContent='Paste your stack first.';return;}go(pub?'POST':'PUT',{stack:t});});
-document.getElementById('cy-file').addEventListener('change',function(e){var f=e.target.files&&e.target.files[0];if(!f)return;f.text().then(function(t){ta.value=compact(t);});});
-if(!pub)go('GET');})();`;
+var BC={'Act now':'cy-b0','Today':'cy-b1','This week':'cy-b2','Track':'cy-b3'};
+function action(f){if(f.eco)return f.fixed?'Upgrade '+f.component+' '+f.version+' to '+f.fixed:f.component+' '+f.version+': no fixed version yet';return f.component+(f.version?' '+f.version:'')+': '+f.title;}
+function show(d){if(!d||!d.ok){V.textContent=(d&&d.error)||'Could not check right now.';V.className='cy-verdict';return;}
+L.textContent='';var b=d.bands||{},now=(b['Act now']||0)+(b['Today']||0),n=(d.findings||[]).length,a=d.auto||{};
+var src=[];if(a.repo)src.push(a.repo);if(a.site)src.push(a.site);
+if(!d.components){V.textContent=pub?'We could not find anything to check on that site':'We could not find your stack yet';V.className='cy-verdict';
+SRC.textContent=pub?'Try another address, or paste a package.json below.':'Link your GitHub repository in Project Settings, or add GenClass to your site, and Cyber Safe checks it by itself.';var ad=$('cy-add');if(ad)ad.open=true;}
+else{V.textContent=now?now+' to fix now':n?'Nothing urgent':'All clear';V.className='cy-verdict '+(now?'cy-bad':'cy-ok');
+SRC.textContent='Checked '+d.components+(d.components===1?' thing':' things')+(src.length?' from '+src.join(' and '):'')+(n&&!now?' · '+n+' to plan for':'');}
+(d.findings||[]).slice(0,120).forEach(function(f){var it=el('div','cy-item');it.appendChild(el('span','cy-b '+(BC[f.band]||''),f.band));var m=el('div');
+m.appendChild(el('div','cy-act',action(f)));m.appendChild(el('div','cy-why',(f.cves[0]||f.id)+' · '+f.window));it.appendChild(m);
+var det=el('details');det.appendChild(el('summary',null,'How to fix'));var ol=el('ol');f.steps.forEach(function(x){ol.appendChild(el('li',null,x));});
+var lk=el('a',null,'Advisory');lk.href=f.link;lk.target='_blank';lk.rel='noopener';det.appendChild(ol);det.appendChild(lk);it.appendChild(det);L.appendChild(it);});
+var fd=d.found||[],seen=$('cy-seen'),ul=$('cy-found');ul.textContent='';fd.slice(0,400).forEach(function(x){ul.appendChild(el('li',null,x.name+' '+x.version+' · '+x.from));});
+seen.classList.toggle('hidden',!fd.length);$('cy-seen-s').textContent='What we checked ('+fd.length+')';
+if(typeof d.stack==='string'&&$('cy-stack')&&!$('cy-stack').value)$('cy-stack').value=d.stack;
+var w=$('cy-when');if(w&&d.checked)w.textContent='Checked '+new Date(d.checked).toLocaleString();if(again)again.classList.remove('hidden');}
+function go(method,url,body){V.textContent='Checking...';V.className='cy-verdict';return fetch(url,{method:method,credentials:'same-origin',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined}).then(function(r){return r.json();}).then(show).catch(function(){V.textContent='Could not check right now.';});}
+function compact(t){try{var d=JSON.parse(t);if(d&&d.packages&&typeof d.packages==='object'){var o=[];for(var k in d.packages){var v=d.packages[k];if(k&&v&&v.version)o.push('npm:'+k.slice(k.lastIndexOf('node_modules/')+13)+'@'+v.version);}return o.join('\\n');}}catch(e){}return t;}
+if(pub){var site=$('cy-site'),form=$('cy-form');form.addEventListener('submit',function(e){e.preventDefault();var t=$('cy-stack')&&$('cy-stack').value.trim();
+if(site.value.trim())go('POST',api,{site:site.value.trim()});else if(t)go('POST',api,{stack:compact(t)});else{V.textContent='Type your website first.';}});
+if(again)again.addEventListener('click',function(){form.requestSubmit();});var q=new URLSearchParams(location.search).get('site');if(q){site.value=q;form.requestSubmit();}else{V.textContent='';}return;}
+var sv=s.querySelector('[data-cysave]');if(sv)sv.addEventListener('click',function(){go('PUT',api,{stack:compact($('cy-stack').value.trim())});});
+if(again)again.addEventListener('click',function(){go('GET',api+'?refresh=1');});
+var started=false;function start(){if(started)return;started=true;go('GET',api);}
+if(location.hash==='#cyber')start();window.addEventListener('hashchange',function(){if(location.hash==='#cyber')start();});})();`;
 
-/** The public page at /cyber-safe: the checker with no account, for anyone. */
+/** The public page at /cyber-safe: type a website, press Check. */
 export function cyberPublicPage(nonce: string): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cyber Safe: check your stack's patch window | GenClass</title>
-<meta name="description" content="Free check: paste a package.json, lockfile, SBOM or product list and see which flaws attackers can exploit now, ranked by CISA's exploited list and fresh fixes.">
+<title>Cyber Safe: is your website safe from known attacks? | GenClass</title>
+<meta name="description" content="Free check: type your website and see which of its software has a known security flaw, which ones attackers are using right now, and what to fix first.">
 <link rel="canonical" href="https://genclass.dev/cyber-safe">
-<style nonce="${nonce}">body{font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#111;background:#fafaf8}main{max-width:1040px;margin:0 auto;padding:36px 20px}
-h1{font-size:30px;margin:0 0 6px}.lead{color:#444;margin:0 0 22px;max-width:720px}a{color:#1a4fb5}.blk-h h2{display:none}.aside{display:none}
-.btn{font:inherit;padding:8px 14px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}.btn.ghost{background:#fff;color:#111}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.mt-s{margin-top:10px}
-.hidden{display:none!important}.quiet{color:#666;font-size:13px}.dt{width:100%;border-collapse:collapse;background:#fff;border:1px solid #ddd}.dt th,.dt td{text-align:left;padding:8px 10px;border-bottom:1px solid #eee;font-size:14px}
-.poss-note{color:#333}${CYBER_CSS}</style></head><body><main>
+<style nonce="${nonce}">:root{color-scheme:light dark;--line:#e3e3e3;--ok:#1a7f37}body{font:16px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#fafaf8;color:#111}
+main{max-width:860px;margin:0 auto;padding:48px 20px}h1{font-size:34px;line-height:1.15;margin:0 0 10px}.lead{color:#444;margin:0 0 26px;max-width:640px}a{color:#1a4fb5}
+form{display:flex;gap:10px;flex-wrap:wrap}input,textarea{font:inherit;padding:12px 14px;border:1px solid #bbb;background:#fff;color:#111;box-sizing:border-box}input{flex:1 1 320px;font-size:18px}
+textarea{width:100%;font:13px/1.45 ui-monospace,Menlo,monospace;min-height:110px}.btn{font:inherit;font-weight:600;padding:12px 22px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}.btn.sm{padding:6px 12px;font-size:14px}.btn.ghost{background:transparent;color:inherit}
+.hidden{display:none!important}.quiet{color:#666;font-size:14px}#cyber{margin-top:28px}.foot{margin-top:36px}
+@media (prefers-color-scheme:dark){body{background:#0e1013;color:#eee}.lead{color:#bbb}.quiet{color:#999}a{color:#8ab4ff}input,textarea{background:#16191d;color:#eee;border-color:#444}.btn{background:#eee;color:#111;border-color:#eee}:root{--line:#2a2e33;--ok:#4cc26f}}
+${CYBER_CSS}</style></head><body><main>
 <p><a href="https://genclass.dev">GenClass</a></p>
-<h1>Is your stack inside the patch window?</h1>
-<p class="lead">AI tools now turn a published security fix into a working exploit in hours, and most teams take weeks to deploy it. Cyber Safe shows which of your packages and products have a fix out that you have not applied, which are already exploited, and what to do first. Nothing you paste is stored.</p>
-${cyberSection("/api/cyber/check", { public: true })}
-<p class="quiet">Sources: <a href="https://osv.dev">OSV</a> and <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">CISA Known Exploited Vulnerabilities</a>. Up to ${60} items per check here; the GenClass dashboard checks your whole stack and keeps it.</p>
+<h1>Is your website safe from known attacks?</h1>
+<p class="lead">Type your website. Cyber Safe reads its public files, finds the software it runs, and tells you what has a known flaw and what to fix first. Nothing is stored.</p>
+<form id="cy-form"><input id="cy-site" type="text" inputmode="url" autocomplete="url" placeholder="yourwebsite.com" aria-label="Your website"><button class="btn" type="submit">Check</button></form>
+<details class="cy-more"><summary class="quiet">Or paste a package.json, a lockfile or an SBOM</summary><textarea id="cy-stack" spellcheck="false" aria-label="Your stack"></textarea></details>
+<section id="cyber" data-cyber="/api/cyber/check" data-public>${CORE}</section>
+<p class="quiet foot">Sources: <a href="https://osv.dev">OSV</a> and <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">CISA's list of exploited flaws</a>. On <a href="https://genclass.dev">GenClass</a>, Cyber Safe also reads your code's lockfiles and checks again by itself.</p>
 </main><script nonce="${nonce}">${CYBER_JS}</script></body></html>`;
 }
