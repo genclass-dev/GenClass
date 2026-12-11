@@ -23,7 +23,7 @@
 // - An app on Free is counted, not listed: its problems' count shows with Pro's box, never its pages or prompts.
 
 import { esc } from "./escape.js";
-import { DESIGN_CHECKS, EVERY_WORDS, measuredApps, PRIORITY_WORDS, showcasePrompt, type AppReport, type Every, type Item, type Priority, type Report } from "./report.js";
+import { DESIGN_CHECKS, EVERY_WORDS, KINDS, measuredApps, PRIORITY_WORDS, setupOnly, showcasePrompt, type AppReport, type Every, type Item, type Priority, type Report } from "./report.js";
 
 /** Light colours (inline) and their dark twins (the <style> block): the dashboard's light theme and genclass.dev. */
 // genclass.dev's palette (the 2026-11-24 redesign: warm paper, soft ink, sage green; "dev mode" at night), with the
@@ -77,6 +77,7 @@ export function subjectOf(r: Report): string {
   const test = r.kind === "test" ? "[Test] " : "";
   const p0 = r.items.filter((i) => i.p === 0);
   if (r.kind === "alert" && p0[0]) return `${test}[P0] ${p0[0].app}: ${p0[0].title}${p0.length > 1 ? ` (+${p0.length - 1} more)` : ""}`.slice(0, 200);
+  if (isReminder(r)) return `${test}${reminderOf(r).subject}`.slice(0, 200);
   const c = counts(counted(r));
   const adj = ADJ[r.every] || "daily";
   if (!r.apps.length) return `${test}GenClass ${adj} report: add your first app`;
@@ -511,6 +512,142 @@ ${often ? `<p style="margin:0 0 8px">How often: ${often}</p>` : ""}<p style="mar
 </td></tr></table>`;
 }
 
+// --------------------------------------------------------------------------------------------- the setup reminder
+//
+// A scheduled report with nothing measured in it is not a report, and is not dressed as one: it is a short reminder
+// with one thing to do, the steps, an example of what a report holds, and a line that says it stops (src/report.ts
+// setupReminderDue sends at most three). Someone who signed up and did not finish decides here whether GenClass is
+// worth a minute or is spam.
+
+/** The reminder layout: nothing measured, and either no app yet or an app waiting for its first page load. */
+function isReminder(r: Report): boolean {
+  return r.kind !== "alert" && setupOnly(r) && (!r.apps.length || r.items.some((i) => i.rule === "setup:no-data"));
+}
+
+/** Three findings in the rules' own words (src/report.ts KINDS and appItems), shown as an example of a report. */
+const EXAMPLE: { p: Priority; title: string; detail: string }[] = [
+  { p: 0, title: `${KINDS.duplicate!.name} on a payment page (/checkout)`, detail: "On a page that takes money, this can charge someone twice or lose an order." },
+  { p: 0, title: `${KINDS.failing!.name} on /api/orders`, detail: KINDS.failing!.what },
+  { p: 1, title: `${KINDS.stale!.name} on /search`, detail: KINDS.stale!.what },
+];
+const EXAMPLE_NOTE = "An example, not your data. Your report lists each problem with the pages it happened on and how often.";
+const REMINDER_STOPS = "This is a setup reminder, not a daily email. GenClass sends it at most three times, then stays quiet until your app is connected.";
+/** When the first report comes once an app sends data: the account's own schedule (src/report.ts nextSlot). */
+const FIRST_REPORT: Record<Every, string> = {
+  hourly: "Your first report follows when GenClass has something to tell you.",
+  daily: "Your first report follows within a day.",
+  weekly: "Your first report follows on Monday.",
+  monthly: "Your first report follows on the 1st of the month.",
+  off: "What GenClass finds shows on your dashboard.",
+};
+
+interface Reminder {
+  subject: string;
+  headline: string;
+  text: string;
+  button: { href: string; label: string; prompt?: boolean } | null;
+  /** A quiet second link under the button. */
+  link: { href: string; label: string } | null;
+  stepsTitle: string;
+  /** Each step's title and its line: `html` for the HTML part, `text` for the plain one. */
+  steps: { title: string; html: string; text: string }[];
+  /** The apps waiting for their first page load, with their setup prompts (in full in the text part). */
+  waiting: Item[];
+}
+
+/** What the reminder says. Pure. */
+function reminderOf(r: Report): Reminder {
+  const npx = (text: boolean): string => (text ? "npx genclass" : code("npx genclass"));
+  const then = `The first page load connects it. ${FIRST_REPORT[r.every] ?? FIRST_REPORT.daily}`;
+  const last = { title: "Open your site once", html: then, text: then };
+  if (!r.apps.length) {
+    const add = r.items.find((i) => i.rule === "setup:first-app");
+    const step2 = (text: boolean): string => `Run ${npx(text)} in the app's folder, or paste the setup prompt into your coding agent.`;
+    return {
+      subject: "Add your first app to GenClass",
+      headline: "Add your first app to GenClass",
+      text: "Your account is ready and has no app yet. Add one and GenClass watches your live site for you: what breaks for your visitors, and on which pages.",
+      button: add?.link ? { href: add.link.href, label: add.link.label } : { href: r.links.account, label: "Add your first app" },
+      link: null,
+      stepsTitle: "Three steps",
+      steps: [{ title: "Name your app", html: "On genclass.dev, in your account.", text: "On genclass.dev, in your account." }, { title: "Add GenClass to it", html: step2(false), text: step2(true) }, last],
+      waiting: [],
+    };
+  }
+  const waiting = r.items.filter((i) => i.rule === "setup:no-data");
+  const first = waiting[0]!;
+  const one = waiting.length === 1;
+  const names = andList(waiting.map((i) => i.app));
+  const act = itemAction(r, first);
+  const per = (text: boolean): string =>
+    one
+      ? ""
+      : text
+        ? " Each app has its own prompt, below."
+        : ` Each app has its own: ${waiting.map((i) => { const href = (i.prompt && r.promptLinks[i.prompt]) || i.link?.href; return href ? a(href, i.app) : esc(i.app); }).join(GAP)}`;
+  const step1 = (text: boolean): string => `Paste the setup prompt into Claude Code, Codex or Cursor, or run ${npx(text)} in ${one ? "the app's" : "each app's"} folder.${per(text)}`;
+  return {
+    subject: one ? `Connect ${first.app} to GenClass` : `Connect your ${waiting.length} apps to GenClass`,
+    headline: one ? `Connect ${first.app} to GenClass` : `Connect your ${waiting.length} apps to GenClass`,
+    text: `${names} ${one ? "is" : "are"} in your account, but GenClass has not had a page load from ${one ? "it" : "them"} yet. One step is left. After it, GenClass tells you what breaks for your visitors, and on which pages.`,
+    button: act && !one ? { ...act, label: `${act.label} for ${first.app}` } : act,
+    link: first.link && first.link.href !== act?.href ? { href: first.link.href, label: "Already added it? Check the connection" } : null,
+    stepsTitle: "What is left",
+    steps: [{ title: one ? `Add GenClass to ${first.app}` : "Add GenClass to each app", html: step1(false), text: step1(true) }, { ...last, title: "Deploy, then open your site once" }],
+    waiting,
+  };
+}
+
+/** New browser sign-ins, as one quiet line (a reminder has no security section). */
+function activityLine(r: Report, text: boolean): string {
+  const i = r.items.find((x) => x.section === "security");
+  if (!i) return "";
+  const what = `Account activity: ${i.title}, ${i.detail}`;
+  if (text) return `${what}${i.link ? ` ${i.link.label}: ${i.link.href}` : ""}`;
+  return note(`${esc(what)}${i.link ? ` ${qa(i.link.href, i.link.label)}` : ""}`, "margin:8px 0 0");
+}
+
+function reminderHtml(r: Report, m: Reminder): string {
+  const lead = `<h1 class="gc-i1" style="margin:0;font-size:26px;line-height:33px;font-weight:700;letter-spacing:-0.01em;color:${C.ink}">${esc(m.headline)}</h1>
+<p class="gc-i1" style="margin:12px 0 0;font-size:16px;line-height:25px;color:${C.ink}">${esc(m.text)}</p>${m.button ? button(m.button.href, m.button.label) : ""}${m.link ? links([a(m.link.href, m.link.label)]) : ""}`;
+  const numbered = rows(
+    m.steps.map((s, k) => `<table ${TABLE}><tr><td class="gc-a" width="28" style="width:28px;vertical-align:top;font-size:15px;line-height:22px;font-weight:700;color:${C.green}">${k + 1}.</td><td style="vertical-align:top">${title(s.title)}${p(s.html, "margin-top:2px")}</td></tr></table>`),
+  );
+  // a framed panel, so nobody reads the example as findings on their own site
+  const example = `${note(esc(EXAMPLE_NOTE), "margin:4px 0 0")}<table ${TABLE} style="margin:14px 0 0"><tr><td class="gc-code" bgcolor="${C.code}" style="background:${C.code};border:1px solid ${C.rule};padding:4px 18px 16px">${rows(
+    EXAMPLE.map((x) => barred(x.p, `${title(x.title)}<p style="margin:2px 0 6px;font-size:13px;line-height:19px"><span class="gc-c${x.p}" style="color:${P_COLOUR[x.p]};font-weight:600">${esc(PRIORITY_WORDS[x.p])}</span></p>${p(esc(x.detail))}`)),
+  )}</td></tr></table>`;
+  const stops = `<table ${TABLE}><tr><td style="height:36px;line-height:36px;font-size:0">&nbsp;</td></tr><tr><td class="gc-rule" style="border-top:1px solid ${C.rule};padding:14px 0 0">${note(esc(REMINDER_STOPS), "margin:0")}${activityLine(r, false)}</td></tr></table>`;
+  return `<table ${TABLE}><tr><td style="padding:32px 0 0">${lead}</td></tr></table>${section(m.stepsTitle, numbered)}${section("What a report looks like", example)}${stops}`;
+}
+
+/** A reminder's footer: who it is for, how to stop it, how to reach a person. No schedule to choose yet. */
+function reminderFooter(r: Report): string {
+  const s = r.links.settings;
+  const stop = s ? qa(`${s}&every=off`, "Stop these emails") : qa(r.links.account, "Change how often");
+  const who = r.account.verified ? "" : " Not your account? Stop these emails and nothing else is sent.";
+  return `<table ${TABLE}><tr><td style="height:28px;line-height:28px;font-size:0">&nbsp;</td></tr><tr><td class="gc-i3" style="font-size:12px;line-height:19px;color:${C.ink3}">
+<p style="margin:0 0 8px">Sent to ${esc(r.account.email)} for your GenClass account.${who} Reply to this email to reach a person.</p>
+<p style="margin:0">${stop} &nbsp;·&nbsp; ${qa(`${r.links.origin}/privacy`, "Privacy")} &nbsp;·&nbsp; GenClass, Inc.</p>
+</td></tr></table>`;
+}
+
+function reminderText(r: Report, m: Reminder): string {
+  const out: string[] = [m.headline, "", m.text, ""];
+  if (m.button && !m.button.prompt) out.push(`${m.button.label}: ${m.button.href}`, "");
+  out.push(m.stepsTitle.toUpperCase(), ...m.steps.map((s, k) => `${k + 1}. ${s.title}. ${s.text}`), "");
+  for (const i of m.waiting) {
+    if (i.prompt) out.push(`Setup prompt for ${i.app}:`, ...i.prompt.match(/.{1,96}(\s|$)/g)!.map((l) => `  ${l.trim()}`));
+    if (i.link) out.push(`Check the connection: ${i.link.href}`);
+    out.push("");
+  }
+  out.push("WHAT A REPORT LOOKS LIKE", EXAMPLE_NOTE, ...EXAMPLE.map((x) => `- ${PRIORITY_WORDS[x.p]}: ${x.title}. ${x.detail}`), "", REMINDER_STOPS);
+  const act = activityLine(r, true);
+  if (act) out.push(act);
+  out.push("", "--", `Sent to ${r.account.email} for your GenClass account.`, r.links.settings ? `Stop these emails: ${r.links.settings}&every=off` : `Change how often: ${r.links.account}`, "Reply to this email to reach a person at GenClass.");
+  return out.join("\n");
+}
+
 /** The dark colours, for clients that read a <style> block: prefers-color-scheme, and Outlook.com's dark mode. */
 const darkRules = (pre: string, bgPre: string): string =>
   [
@@ -542,8 +679,10 @@ ${darkRules("[data-ogsc] ", "[data-ogsb] ")}
 /** The HTML body. Pure. */
 export function htmlOf(r: Report): string {
   const l = leadOf(r);
-  // the date (the subject says which report); the hour too when reports come hourly or this is an alert
-  const when = `${r.kind === "alert" ? "Alert · " : r.kind === "test" ? "Test · " : ""}${day(r.generated)}${r.kind === "alert" || r.every === "hourly" ? `, ${clock(r.generated)}` : ""}`;
+  const m = isReminder(r) ? reminderOf(r) : null;
+  // the date (the subject says which report); the hour too when reports come hourly or this is an alert. A reminder
+  // is not a dated report: only "Test" when it is one
+  const when = m ? (r.kind === "test" ? "Test" : "") : `${r.kind === "alert" ? "Alert · " : r.kind === "test" ? "Test · " : ""}${day(r.generated)}${r.kind === "alert" || r.every === "hourly" ? `, ${clock(r.generated)}` : ""}`;
   const head = `<table ${TABLE}><tr>
 <td style="vertical-align:middle;white-space:nowrap"><a class="gc-i1" href="${esc(r.links.origin)}" style="text-decoration:none;color:${C.ink};font-size:16px;line-height:24px;font-weight:700"><img src="https://genclass.dev/brand/mark-64.png?v=11" width="24" height="24" alt="" style="vertical-align:-6px;border:0;margin-right:8px">GenClass</a></td>
 <td class="gc-i3" style="vertical-align:middle;text-align:right;font-size:13px;line-height:19px;color:${C.ink3}">${esc(when)}</td></tr></table>`;
@@ -571,13 +710,13 @@ export function htmlOf(r: Report): string {
           quietLine(r),
         ].join("");
   // the inbox's preview line: the summary, not the header's words
-  const preview = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:${C.bg};opacity:0">${esc(l.text.slice(0, 180))}${"&#8204;&nbsp;".repeat(40)}</div>`;
+  const preview = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:${C.bg};opacity:0">${esc((m ?? l).text.slice(0, 180))}${"&#8204;&nbsp;".repeat(40)}</div>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${esc(subjectOf(r))}</title>${DARK}</head>
 <body class="gc-bg" style="margin:0;padding:0;background:${C.bg};font-family:${FONT}">${preview}
 <table ${TABLE} class="gc-bg" bgcolor="${C.bg}" style="background:${C.bg}"><tr><td align="center" style="padding:28px 20px 40px">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table ${TABLE} style="max-width:600px"><tr><td style="font-family:${FONT};text-align:left;word-break:break-word;overflow-wrap:anywhere">
-${head}<table ${TABLE}><tr><td style="padding:32px 0 0">${leadHtml(r, l)}</td></tr></table>${details}${footer(r)}
+${head}${m ? reminderHtml(r, m) + reminderFooter(r) : `<table ${TABLE}><tr><td style="padding:32px 0 0">${leadHtml(r, l)}</td></tr></table>${details}${footer(r)}`}
 </td></tr></table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -596,6 +735,7 @@ function textItem(i: Item): string[] {
 
 /** The plain-text body: the same lead first, then every section with its prompts in full. Pure. */
 export function textOf(r: Report): string {
+  if (isReminder(r)) return reminderText(r, reminderOf(r));
   const adj = ADJ[r.every] || "daily";
   const l = leadOf(r);
   const cl = r.kind === "alert" || !measured(r).length ? "" : countLine(counts(counted(r)));

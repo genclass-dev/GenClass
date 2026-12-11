@@ -1649,14 +1649,20 @@ text), `src/report-sweep.ts` is the hourly run, `src/report-routes.ts` the pages
   1st) or `off`; daily, weekly and monthly go at 13:00 UTC. The cron `7 * * * *` runs `reportSweep`: an account with
   no `report_next` gets its next slot and nothing is sent that run; a due one is claimed (report_next moved on in one
   statement) and sent. An hourly report is sent only when something critical or important is listed, or the last
-  hour had a problem. A report with nothing measured in it (no app has sent data yet and every item is a setup step:
-  "add your first app", "finish setting up") is a setup reminder, and reminders taper off: the first always goes,
+  hour had a problem. A report with nothing measured in it (no app has sent data yet and every item is a setup step,
+  "add your first app" or "no page has reported yet", or a new browser sign-in) is a setup reminder, and reminders
+  taper off: the first always goes,
   then at most two more, at least 60 hours apart, within eight days of the account's last setup step (the account or
   its newest app was made); on the daily schedule that is the 1st, 4th and 7th day. After that nothing is sent until
   an app sends data or another app is added (`setupOnly`, `setupReminderDue`); the slot keeps moving, so the report
   starts by itself. Before 2026-12-11 the reminder went every day for as long as the account existed, and the same
   email every day to someone who has not set up is what inboxes learn to file as spam. Alerts, "Send me one now" and
-  the preview are not reminders and are not held. Period: hourly and daily the last 24 hours, weekly 7 days, monthly
+  the preview are not reminders and are not held; neither is an important account event before any data (a terminal
+  signed in, a passkey added, the password changed), which is a report and goes on its day. A reminder has its own
+  layout (`src/report-email.ts`, "the setup reminder"): its subject is the step ("Add your first app to GenClass",
+  "Connect Shop to GenClass"), then one button, the steps, three findings in the rules' own words in a panel
+  labelled as an example and not the reader's data, a line that says it is sent at most three times, and a footer
+  with "Stop these emails". No date, no schedule to choose, no security section: a new browser sign-in is one line. Period: hourly and daily the last 24 hours, weekly 7 days, monthly
   30, cut to what the app's plan shows.
 - **What is in it, in order.** The model's summary (src/suggest.ts modelText; an hourly report asks at most
   every 6 hours), critical and important items with a prompt for a coding agent each (not for an app on a plan
