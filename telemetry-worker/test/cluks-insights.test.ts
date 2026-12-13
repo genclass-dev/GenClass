@@ -1,7 +1,7 @@
 // Cluks's suggestions from recordings (src/cluks-insights.ts) and the side panel that shows them (src/cluks-ui.ts).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Window } from "happy-dom";
-import { insightDigest, insightsAllowed, insightSweep, parseInsights, type InsightRow } from "../src/cluks-insights.js";
+import { insightDigest, insightSweep, MIN_VISITS, parseInsights, type InsightRow } from "../src/cluks-insights.js";
 import { CLUKS_JS, cluksHtml } from "../src/cluks-ui.js";
 import { dashboardPage } from "../src/pages.js";
 import { call, createApp, setup, signedIn } from "./account-helpers.js";
@@ -13,6 +13,7 @@ const row = (rec: string, pages: ReturnType<typeof page>[], clicks: Record<strin
 });
 const click = (p: number, l: string, extra: Record<string, unknown> = {}) => ({ t: 1000, p, x: 1, y: 1, w: 1400, k: "k", g: "button", l, ...extra });
 
+const many = (n: number, prefix = "m"): InsightRow[] => Array.from({ length: n }, (_, i) => row(`${prefix}${i}`, [page("/products/:id", 0, 0), page("/cart", 1, 10000)], [click(0, "Add to cart")]));
 const ROWS: InsightRow[] = [
   row("r1", [page("/products/:id", 0, 0), page("/cart", 1, 10000), page("/checkout", 2, 20000)], [click(0, "Add to cart"), click(1, "Estimated shipping", { g: "dt", d: 1 })], [{ t: 12000, k: "type", s: "Typed in “A1A 1A1”" }]),
   row("r2", [page("/products/:id", 0, 0), page("/cart", 1, 10000)], [click(0, "Add to cart"), click(1, "Estimated shipping", { g: "dt", d: 1 }), click(1, "Estimate it now", { r: 1 })], [], [{ t: 15000, p: 1, r: "/cart", k: "rage", s: "Estimate it now", n: 1 }]),
@@ -47,18 +48,13 @@ describe("Cluks suggestions: the digest of recordings", () => {
     expect(parseInsights("not json", new Set())).toBeNull();
   });
 
-  it("is only for the owner's account while it is new", () => {
-    expect(insightsAllowed("Mehar@daybot.ca")).toBe(true);
-    expect(insightsAllowed("dev@example.com")).toBe(false);
-    expect(insightsAllowed(null)).toBe(false);
-  });
 });
 
 describe("Cluks suggestions: the route", () => {
   afterEach(() => vi.unstubAllGlobals());
   const answer = { headline: "Visitors cannot see shipping before checkout", intro: "I went through 4 visits.", suggestions: [{ title: "Show shipping on the product page", page: "/cart", now: "They open Estimate shipping and type a postal code.", fix: "Show the shipping price under Add to cart.", evidence: "2 of 3 carts clicked Estimated shipping.", impact: "high", recordings: ["r1", "nope"] }] };
 
-  it("runs for the owner, keeps the answer, and says nothing to anyone else", async () => {
+  it("runs for anyone who may read the app, keeps the answer, and says nothing to anyone else", async () => {
     const models: string[] = [];
     vi.stubGlobal("fetch", async (u: string, init?: RequestInit) => {
       models.push(u);
@@ -70,27 +66,36 @@ describe("Cluks suggestions: the route", () => {
     const other = await signedIn(w.env, "ada@example.com");
     const app = await createApp(w.env, me.cookie, "Polar Parts");
     const theirs = await createApp(w.env, other.cookie, "Shop");
-    for (const r of ROWS.slice(0, 4)) {
+    for (const r of [...ROWS.slice(0, 4), ...many(MIN_VISITS)]) {
       await w.env.DB!.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at, device, dur_ms, pages, clicks) VALUES (?, ?, '2026-12', ?, ?, 'desktop', ?, ?, ?)").bind(app.token, r.rec, r.started, new Date().toISOString(), r.dur_ms, r.pages, r.clicks).run();
       await w.env.DB!.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?)").bind(app.token, r.rec, new Date().toISOString(), new Date().toISOString(), r.story).run();
     }
     const path = `/api/account/projects/${app.id}/cluks/insights`;
     expect((await call(w.env, "GET", path)).status).toBe(401);
-    expect((await call(w.env, "GET", `/api/account/projects/${theirs.id}/cluks/insights`, { cookie: other.cookie })).status).toBe(404);
+    expect((await call(w.env, "GET", path, { cookie: other.cookie })).status).toBe(404); // not their app
     const r = (await (await call(w.env, "GET", path, { cookie: me.cookie })).json()) as any;
     expect(r.ok).toBe(true);
-    expect(r.visits).toBe(4);
+    expect(r.visits).toBe(4 + MIN_VISITS);
     expect(r.suggestions[0].recordings).toEqual(["r1"]);
     expect(models).toHaveLength(1);
     const again = (await (await call(w.env, "GET", `${path}?refresh=1`, { cookie: me.cookie })).json()) as any;
-    expect(again.kept).toBe(true); // a second run within 10 minutes gives the kept one
+    expect(again.kept).toBe(true); // a second run within the hour gives the kept one
     expect(models).toHaveLength(1);
+    // the other account owns its app too: with 3 recordings Cluks asks no model and keeps nothing
+    for (const r of ROWS.slice(0, 3)) {
+      await w.env.DB!.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at, device, dur_ms, pages, clicks) VALUES (?, ?, '2026-12', ?, ?, 'desktop', ?, ?, ?)").bind(theirs.token, r.rec, r.started, new Date().toISOString(), r.dur_ms, r.pages, r.clicks).run();
+      await w.env.DB!.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?)").bind(theirs.token, r.rec, new Date().toISOString(), new Date().toISOString(), r.story).run();
+    }
+    const few = (await (await call(w.env, "GET", `/api/account/projects/${theirs.id}/cluks/insights`, { cookie: other.cookie })).json()) as any;
+    expect(few).toMatchObject({ ok: true, few: true, visits: 3, suggestions: [] });
+    expect(models).toHaveLength(1);
+    expect((await w.env.DB!.prepare("SELECT count(*) AS n FROM cluks_insights").first<{ n: number }>())!.n).toBe(1);
   });
 });
 
 describe("Cluks suggestions: made ahead by the cron", () => {
   afterEach(() => vi.unstubAllGlobals());
-  it("runs once for the owner's projects with recordings, then waits a day; other accounts never", async () => {
+  it("runs once for each app with enough recordings, then waits a day; apps with few recordings never", async () => {
     let runs = 0;
     const f = async () => { runs++; return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ headline: "h", intro: "i", suggestions: [] }) }] }] })); };
     const w = setup({ OPENAI_API_KEY: "sk-test-not-a-real-key" } as never);
@@ -99,8 +104,7 @@ describe("Cluks suggestions: made ahead by the cron", () => {
     const mine = await createApp(w.env, me.cookie, "Polar Parts");
     await createApp(w.env, me.cookie, "Empty");
     const theirs = await createApp(w.env, other.cookie, "Shop");
-    for (const t of [mine.token, theirs.token]) {
-      const r = ROWS[0]!;
+    for (const [t, rows] of [[mine.token, many(MIN_VISITS, "a")], [theirs.token, many(MIN_VISITS - 1, "b")]] as const) for (const r of rows) {
       await w.env.DB!.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at, device, dur_ms, pages, clicks) VALUES (?, ?, '2026-12', ?, ?, 'desktop', ?, ?, ?)").bind(t, r.rec, r.started, new Date().toISOString(), r.dur_ms, r.pages, r.clicks).run();
       await w.env.DB!.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?)").bind(t, r.rec, new Date().toISOString(), new Date().toISOString(), r.story).run();
     }
@@ -114,28 +118,47 @@ describe("Cluks suggestions: made ahead by the cron", () => {
 });
 
 describe("Cluks side panel", () => {
-  it("opens when the dashboard switches to Live Watch from another view", async () => {
+  const mount = (answer: Record<string, unknown>) => {
     const win = new Window({ url: "https://genclass.dev/account/apps/0123456789abcdef#overview" });
     const doc = win.document;
     doc.body.setAttribute("data-ck-ins", "/x/insights");
     doc.body.innerHTML = `<div class="sb-shell"></div>${cluksHtml(() => "")}`;
-    const fetch = async () => ({ ok: true, json: async () => ({ ok: true, visits: 0 }) });
+    const urls: string[] = [];
+    const fetch = async (u: string) => { urls.push(u); return { ok: true, json: async () => answer }; };
     const el = (t: string, c?: string, x?: string) => { const e = doc.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
     new Function("window", "document", "location", "sessionStorage", "fetch", "el", CLUKS_JS)(win, doc, win.location, win.sessionStorage, fetch, el);
+    return { win, doc, urls };
+  };
+
+  it("opens when the dashboard switches to Live Watch and Cluks found something", async () => {
+    const { win, doc, urls } = mount({ ok: true, visits: 40, suggestions: [{ title: "T", page: "/", now: "n", fix: "f", evidence: "e", impact: "high", recordings: [] }] });
+    expect(doc.body.classList.contains("ck-side")).toBe(true);
     expect(doc.body.classList.contains("ck-on")).toBe(false);
+    expect(urls).toEqual([]); // nothing asked on the overview
     doc.dispatchEvent(new win.CustomEvent("gc:view", { detail: "live" }) as never);
     await new Promise((r) => setTimeout(r, 20));
     expect(doc.body.classList.contains("ck-on")).toBe(true);
-    expect(doc.getElementById("ck-log")!.textContent).toContain("No recordings yet");
     await win.happyDOM.close();
   });
 
-  it("is on the owner's dashboard only", () => {
+  it("stays shut when there is nothing to show, and says why inside", async () => {
+    for (const answer of [{ ok: true, visits: 0, suggestions: [] }, { ok: true, few: true, visits: 4, suggestions: [] }]) {
+      const { win, doc } = mount(answer);
+      doc.dispatchEvent(new win.CustomEvent("gc:view", { detail: "recordings" }) as never);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(doc.body.classList.contains("ck-on")).toBe(false);
+      (doc.getElementById("ck-b") as unknown as HTMLElement).click();
+      expect(doc.getElementById("ck-log")!.textContent).toMatch(answer.few ? /has 4 so far/ : /No recordings yet/);
+      await win.happyDOM.close();
+    }
+  });
+
+  it("is on every app's dashboard", () => {
     const p = { name: "Polar Parts", token: "gc_x", created: "2026-10-01T00:00:00.000Z", lastEvent: null };
     const mine = dashboardPage("N", p, { account: { apps: [{ id: "0123456789abcdef", name: "Polar Parts" }], current: "0123456789abcdef", email: "mehar@daybot.ca" }, id: "0123456789abcdef" } as never);
     const theirs = dashboardPage("N", p, { account: { apps: [{ id: "0123456789abcdef", name: "Shop" }], current: "0123456789abcdef", email: "dev@example.com" }, id: "0123456789abcdef" } as never);
     expect(mine).toContain('data-ck-ins="/api/account/projects/0123456789abcdef/cluks/insights"');
-    expect(theirs).not.toContain("data-ck-ins=\"");
+    expect(theirs).toContain('data-ck-ins="/api/account/projects/0123456789abcdef/cluks/insights"');
   });
 
   it("opens by itself on Recordings and shows what Cluks found, with links to the recordings", async () => {
