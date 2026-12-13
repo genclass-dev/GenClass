@@ -7,9 +7,9 @@
 // the element, and recording ids from the digest (any other id is dropped).
 // Invariants: the digest is a pure function of its rows (same rows, same digest); stories carry no typed text
 // (the recorder masks it), so neither does the digest; the result is kept per project (table cluks_insights, migration
-// 0034) and a new run happens at most once per 10 minutes and by itself only once a day; only the accounts in
-// INSIGHT_ACCOUNTS (the owner's) see it while it is new. Never throws into the caller.
-import { authenticate, fail, type C } from "./auth.js";
+// 0034); a new run happens at most once an hour on request and by itself once a day; an app with fewer than
+// MIN_VISITS recordings asks no model. Anyone who may read the app sees it. Never throws into the caller.
+import { authenticate, fail, readableProject, type C } from "./auth.js";
 import { PROJECT_ID_RE, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
 import { modelResponse } from "./suggest.js";
@@ -21,11 +21,12 @@ export const INSIGHT_RECORDINGS = 400;
 export const INSIGHT_DAYS = 30;
 const SAMPLES = 12;
 const SAMPLE_CHARS = 1800;
-const DEFAULT_ACCOUNTS = "mehar@daybot.ca";
 const STALE_MS = 24 * 3.6e6;
 /** Bumped when the agent changes: kept suggestions from an older agent are made again. */
 export const INSIGHT_VERSION = 2;
-const MIN_GAP_MS = 10 * 60e3;
+const MIN_GAP_MS = 60 * 60e3;
+/** Below this many recordings there is no pattern to find: no model is asked. */
+export const MIN_VISITS = 10;
 
 export interface InsightRow {
   rec: string;
@@ -38,11 +39,6 @@ export interface InsightRow {
   story: string;
 }
 
-/** Who sees the suggestions and the side panel while they are new (the owner's account); widen this list to launch. */
-export const INSIGHT_ACCOUNTS = [DEFAULT_ACCOUNTS];
-export function insightsAllowed(email: string | null | undefined): boolean {
-  return !!email && INSIGHT_ACCOUNTS.includes(email.toLowerCase());
-}
 
 const median = (xs: number[]): number => {
   if (!xs.length) return 0;
@@ -263,9 +259,9 @@ Rules:
 - Plain, short sentences. No em dashes, no hype, no emojis. Order suggestions by impact.`;
 
 /** One run: the digest and the samples to the model, its answer checked. Null when the model is unavailable. */
-export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, rows: InsightRow[]): Promise<(Insights & { v?: number; visits: number; from: string | null; to: string | null }) | null> {
+export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, rows: InsightRow[]): Promise<(Insights & { v?: number; few?: boolean; visits: number; from: string | null; to: string | null }) | null> {
   const { digest, samples, recs } = insightDigest(rows);
-  if (!digest.visits) return { headline: "", intro: "", suggestions: [], v: INSIGHT_VERSION, visits: 0, from: null, to: null };
+  if (Number(digest.visits) < MIN_VISITS) return { headline: "", intro: "", suggestions: [], v: INSIGHT_VERSION, few: true, visits: Number(digest.visits), from: null, to: null };
   const msg = await modelResponse(
     env,
     f,
@@ -318,7 +314,7 @@ async function recentRows(db: D1Like, token: string, now: Date): Promise<Insight
 
 /**
  * GET /api/account/projects/<id>/cluks/insights: the kept suggestions, or a new run when there are none or they are a
- * day old; `?refresh=1` runs again (at most once per 10 minutes). The project's owner, in INSIGHT_ACCOUNTS.
+ * day old; `?refresh=1` runs again (at most once an hour). Anyone who may read the app (its owner, its team).
  */
 export async function routeInsights(c: C | null, request: Request, path: string, f: Fetch): Promise<Response | null> {
   const m = /^\/api\/account\/projects\/([^/]+)\/cluks\/insights$/.exec(path);
@@ -326,10 +322,8 @@ export async function routeInsights(c: C | null, request: Request, path: string,
   if (request.method !== "GET") return fail(405, "method not allowed");
   const a = await authenticate(c);
   if (!a) return fail(401, "not signed in");
-  if (!PROJECT_ID_RE.test(m[1]!)) return fail(404, "not found");
-  const p = await c.db.prepare("SELECT id, token, account_id FROM projects WHERE id = ?").bind(m[1]!).first<{ id: string; token: string; account_id: string | null }>();
-  if (!p || p.account_id !== a.account.id) return fail(404, "not found");
-  if (!insightsAllowed(a.account.email)) return fail(404, "not found");
+  const p = await readableProject(c, a.account.id, m[1]!);
+  if (!p || !p.token) return fail(404, "not found");
   let kept: { made: string; result: string } | null = null;
   try {
     kept = await c.db.prepare("SELECT made, result FROM cluks_insights WHERE token = ?").bind(p.token).first<{ made: string; result: string }>();
@@ -353,6 +347,7 @@ export async function routeInsights(c: C | null, request: Request, path: string,
     return fail(500, "could not read the recordings");
   }
   const result = await runInsights(c.env as { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f, rows);
+  if (result?.few) return json(200, { ok: true, made: c.now.toISOString(), kept: false, ...result }); // nothing to keep
   if (!result) {
     if (kept) return json(200, { ok: true, made: kept.made, kept: true, stale: true, ...(JSON.parse(kept.result) as object) });
     return json(200, { ok: false, error: "Cluks could not finish this time. Try again in a minute." });
@@ -371,15 +366,15 @@ async function keep(db: D1Like, token: string, made: string, result: { visits: n
 }
 
 /**
- * Made ahead (the 20-minute cron), so the side panel opens with the suggestions ready: the projects of
- * INSIGHT_ACCOUNTS that have recordings and no suggestions from the last day, two per sweep.
+ * Made ahead (the 20-minute cron), so the side panel opens with the suggestions ready: apps with MIN_VISITS
+ * recordings or more in INSIGHT_DAYS and no suggestions from the last day (or from an older agent), two per sweep.
  */
 export async function insightSweep(env: { DB?: D1Like; OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, now: Date): Promise<number> {
   const db = env.DB;
   if (!db || !env.OPENAI_API_KEY) return 0;
   const owed = await db
-    .prepare(`SELECT p.token AS token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE lower(a.email) IN (${INSIGHT_ACCOUNTS.map(() => "?").join(", ")}) AND EXISTS (SELECT 1 FROM watch_stories s WHERE s.token = p.token) AND NOT EXISTS (SELECT 1 FROM cluks_insights i WHERE i.token = p.token AND i.made > ? AND instr(i.result, ?) > 0) LIMIT 2`)
-    .bind(...INSIGHT_ACCOUNTS, new Date(now.getTime() - STALE_MS).toISOString(), `"v":${INSIGHT_VERSION},`)
+    .prepare(`SELECT p.token AS token FROM projects p WHERE p.account_id IS NOT NULL AND (SELECT count(*) FROM watch_stories s WHERE s.token = p.token AND s.last_at >= ?) >= ? AND NOT EXISTS (SELECT 1 FROM cluks_insights i WHERE i.token = p.token AND i.made > ? AND instr(i.result, ?) > 0) LIMIT 2`)
+    .bind(new Date(now.getTime() - INSIGHT_DAYS * 864e5).toISOString(), MIN_VISITS, new Date(now.getTime() - STALE_MS).toISOString(), `"v":${INSIGHT_VERSION},`)
     .all<{ token: string }>();
   let made = 0;
   for (const { token } of owed.results ?? []) {

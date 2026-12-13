@@ -1,6 +1,8 @@
 // Cluks's button and panel on every signed-in page of the Studio frame (src/studio.ts puts them in when the page has
 // an organization and a person): "Ask Cluks", fixed at the bottom right in the dashboard's own button style, opens a
-// panel where a person asks about GenClass or their account (POST /api/cluks, src/cluks.ts).
+// full-height side panel where a person asks about GenClass or their account (POST /api/cluks, src/cluks.ts). On an
+// app's dashboard the panel also shows what Cluks found in the app's recordings (src/cluks-insights.ts), and opens by
+// itself once per page on Recordings, Live Watch or the Heatmap when it found something.
 //
 // Invariants:
 // - Text from the server and the model is inserted with textContent only; the panel builds every element itself.
@@ -65,7 +67,7 @@ export const CLUKS_CSS = `
   .ck{right:16px;left:16px;bottom:16px;width:auto;max-width:none;height:calc(100dvh - 88px)}
   .ck-f textarea{font-size:16px}
 }
-/* the side panel (accounts with suggestions from recordings): full height on the right, the page moves over */
+/* the side panel: full height on the right, the page moves over (narrow windows: over the page) */
 body.ck-side .ck{top:0;right:0;bottom:0;left:auto;height:100vh;height:100dvh;width:420px;max-width:100vw;border-width:0 0 0 1px;box-shadow:none;z-index:70}
 body.ck-side.ck-on .sb-shell{margin-right:420px}
 @media (max-width:1100px){body.ck-side.ck-on .sb-shell{margin-right:0}body.ck-side .ck{box-shadow:var(--shadow-l)}}
@@ -244,15 +246,16 @@ export const CLUKS_JS = `
   // suggestions from recordings: the side panel opens by itself the first time the person opens Recordings, Live Watch
   // or the Heatmap, and Cluks says what it found in the project's recordings (src/cluks-insights.ts)
   var insUrl = document.body.getAttribute("data-ck-ins");
+  document.body.classList.add("ck-side");
   if (insUrl) {
-    document.body.classList.add("ck-side");
-    var asked = false, opened = false;
+    var asked = false, opened = false, view = location.hash.slice(1), WATCH = /^(recordings|live|heat)$/;
     var setIns = function(node){ ins = node; draw(); log.scrollTop = 0; };
     var note = function(t){ var d = el("div", "ck-ins"); d.appendChild(el("p", "ck-ins-k", "Cluks")); d.appendChild(el("p", "ck-m wait", t)); return d; };
     var render = function(j){
       if (!j || !j.ok) { setIns(note((j && j.error) || "Cluks could not read your recordings this time.")); return; }
       var list = j.suggestions || [], d = el("div", "ck-ins");
       if (!j.visits) { setIns(note("No recordings yet. Once visitors come, Cluks goes through them and tells you what to fix.")); return; }
+      if (j.few) { setIns(note("Cluks looks for patterns once an app has 10 recordings from the last 30 days. This one has " + j.visits + " so far.")); return; }
       d.appendChild(el("p", "ck-ins-k", list.length ? "Cluks found " + list.length + " suggestion" + (list.length === 1 ? "" : "s") : "Cluks found nothing to change"));
       if (j.headline) d.appendChild(el("p", "ck-ins-h", j.headline));
       if (j.intro) d.appendChild(el("p", "ck-ins-i", j.intro));
@@ -274,6 +277,8 @@ export const CLUKS_JS = `
       var again = el("button", "btn sm text", "Run again"); again.type = "button";
       again.addEventListener("click", function(){ load(true); }); f.appendChild(again); d.appendChild(f);
       setIns(d);
+      // it opens by itself once per page, only with something to show, and only while the person is on those views
+      if (list.length && !opened && WATCH.test(view)) { opened = true; show(true); }
     };
     var load = function(refresh){
       asked = true;
@@ -283,10 +288,7 @@ export const CLUKS_JS = `
     };
     // the dashboard says which view it shows (gc:view, src/pages.ts); the address's hash covers the first load
     var onView = function(v){
-      try {
-        if (opened || !/^(recordings|live|heat)$/.test(v)) return;
-        opened = true; show(true); if (!asked) load(false);
-      } catch (e) {}
+      try { view = String(v || ""); if (WATCH.test(view) && !asked) load(false); } catch (e) {}
     };
     document.addEventListener("gc:view", function(e){ onView(e && e.detail); });
     window.addEventListener("hashchange", function(){ onView(location.hash.slice(1)); }); onView(location.hash.slice(1));
