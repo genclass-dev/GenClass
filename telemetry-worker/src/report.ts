@@ -19,6 +19,11 @@
 // - A report goes to the account's own email and nobody else; the account changes how often, or stops it, from the
 //   email's links (signed with a key derived from INTEGRATIONS_KEY) or from /account/report. 'off' stops alerts too.
 //   At most REPORT_DAILY_CAP emails an account a day, everything included; an alert is sent once a day per app and rule.
+// - A scheduled report with nothing measured in it (no app has sent data yet, and every item is a setup step) is a
+//   setup reminder, and reminders taper off: at most three in the eight days after the account's last setup step
+//   (the account or its newest app was made), at least 60 hours apart, then none until an app sends data or another
+//   setup step is taken (setupOnly, setupReminderDue). The same email every day to someone who has not set up is what
+//   inboxes learn to file as spam, and that costs the accounts with real reports their inbox too (2026-12-11).
 // - The sweep never throws into the cron: each account's report runs in its own try/catch. Without the EMAIL binding
 //   or the database nothing is sent (a self-hosted collector).
 
@@ -56,6 +61,10 @@ export const MODEL_EVERY_MS = 6 * 3_600_000;
 export const REPORT_MODEL_TIMEOUT_MS = 45_000;
 /** "Went silent" needs page loads in at least this many of the 18 hours before the 6 quiet ones. */
 export const SILENT_STEADY_HOURS = 12;
+/** Setup reminders stop this long after the account's last setup step (the account or its newest app was made). */
+export const SETUP_REMINDER_WINDOW_MS = 8 * 86_400_000;
+/** Two setup reminders are at least this far apart: a daily schedule sends on the 1st, 4th and 7th day. */
+export const SETUP_REMINDER_GAP_MS = 60 * 3_600_000;
 /** The apps of one account a report covers (the oldest first, as the account page lists them). */
 export const MAX_APPS = 10;
 export const FROM = { email: "report@genclass.dev", name: "GenClass" };
@@ -754,8 +763,10 @@ export interface AccountRow {
   report_alerts: number;
   report_model: string | null;
   report_sent?: string | null;
+  /** When the account was made (setup reminders count from it, or from its newest app). */
+  created?: string | null;
 }
-export const ACCOUNT_REPORT_COLUMNS = "id, email, email_verified, report_every, report_next, report_alerts, report_model, report_sent";
+export const ACCOUNT_REPORT_COLUMNS = "id, email, email_verified, report_every, report_next, report_alerts, report_model, report_sent, created";
 
 /** A Free app's half of the visitors: the numbers, when there are any, and none of the lists. */
 function freeVisitors(s: Stats): Visitors | null {
@@ -970,6 +981,32 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
 /** Whether an hourly report has anything to say: a critical or important item, or anything in the last hour. */
 export function hourlyWorthSending(r: Report): boolean {
   return r.items.some((i) => i.p <= 1 && i.section !== "setup") || r.apps.some((x) => !!x.lastHour && x.lastHour.problems + x.lastHour.checks > 0);
+}
+
+/** The apps a report has measured numbers for: they sent data at some time, and are not shown as the recorded demo. */
+export const measuredApps = (r: Report): AppReport[] => r.apps.filter((x) => !!x.lastEvent && !x.demo);
+
+/**
+ * Whether a report has nothing measured to say: no app has sent data, and every item is a setup step ("add your first
+ * app", "no page has reported yet", "connect GitHub"). Such a report is a setup reminder. A sign-in or another account
+ * event listed in it makes it a report again. Pure.
+ */
+export function setupOnly(r: Report): boolean {
+  return !measuredApps(r).length && r.items.every((i) => i.section === "setup");
+}
+
+/**
+ * Whether a scheduled setup reminder goes out now. The first one always does (no email yet, or none since the last
+ * setup step); after it, only within SETUP_REMINDER_WINDOW_MS of that step and SETUP_REMINDER_GAP_MS after the last
+ * email. An account whose step cannot be dated gets the first one only. Pure.
+ */
+export function setupReminderDue(r: Report, a: Pick<AccountRow, "created" | "report_sent">, now: Date): boolean {
+  const steps = [a.created, ...r.apps.map((x) => x.created)].map((x) => Date.parse(x ?? "")).filter((x) => Number.isFinite(x));
+  const step = steps.length ? Math.max(...steps) : NaN;
+  const sent = Date.parse(a.report_sent ?? "");
+  if (!Number.isFinite(sent) || (Number.isFinite(step) && sent < step)) return true;
+  if (!Number.isFinite(step) || now.getTime() - step >= SETUP_REMINDER_WINDOW_MS) return false;
+  return now.getTime() - sent >= SETUP_REMINDER_GAP_MS;
 }
 
 // --------------------------------------------------------------------------------------------- sending

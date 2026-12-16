@@ -9,6 +9,9 @@ import { authenticate, fail, readJson, type C } from "./auth.js";
 import { browserWrite } from "./billing.js";
 import { PROJECT_ID_RE, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
+import { publicHost, scanRepo, scanSite, toComponents, type Found } from "./cyber-detect.js";
+import { installationClient, repoPath, type Fetch as GhFetch } from "./github/api.js";
+import { githubApp } from "./github/config.js";
 
 export const KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 export const OSV_BATCH = "https://api.osv.dev/v1/querybatch";
@@ -26,6 +29,8 @@ export interface Component {
   eco: string | null;
   name: string;
   version: string;
+  /** Found on a public site without an exact version check: only exploits added in the last 180 days are shown. */
+  recentOnly?: boolean;
 }
 
 export interface Finding {
@@ -158,8 +163,10 @@ export function matchesKev(c: Component, k: KevEntry): boolean {
   const vendor = tokens(k.vendorProject);
   const product = tokens(k.product);
   const rest = new Set([...all].filter((w) => !vendor.has(w)));
-  const vendorOk = [...vendor].some((w) => all.has(w));
-  return vendorOk && product.size > 0 && (subset(product, rest) || subset(rest, product));
+  const vendorOk = [...vendor].some((w) => all.has(w)) || subset(product, all);
+  if (!vendorOk || product.size === 0) return false;
+  if (rest.size === 0) return subset(product, all) && subset(all, new Set([...vendor, ...product]));
+  return subset(product, rest) || subset(rest, product);
 }
 
 export interface OsvVuln {
@@ -219,6 +226,7 @@ export function analyze(components: Component[], osv: Map<number, OsvVuln[]>, ke
     for (const k of kev) {
       if (!matchesKev(c, k)) continue;
       const added = k.dateAdded ? Date.parse(`${k.dateAdded}T00:00:00Z`) : nowMs;
+      if (c.recentOnly && nowMs - added > 180 * 864e5) continue;
       const hours = Math.max(0, (nowMs - added) / 3.6e6);
       const ransomware = k.knownRansomwareCampaignUse === "Known";
       // a product line without a version cannot be matched to a fixed release: recent entries rank higher, old ones are kept to check
@@ -298,35 +306,103 @@ export async function check(f: Fetch, components: Component[], now: Date): Promi
 // ------------------------------------------------------------------------------------------------------- routes
 
 const STACK_CAP = 256 * 1024;
-const PUBLIC_CAP = 60;
+const PUBLIC_CAP = 80;
+const FRESH_MS = 6 * 3.6e6;
+const KEEP_FINDINGS = 300;
 
-async function savedStack(db: D1Like, projectId: string): Promise<string | null> {
+interface Row {
+  stack: string;
+  report: string | null;
+  report_at: string | null;
+}
+
+async function savedRow(db: D1Like, projectId: string): Promise<Row | null> {
   try {
-    const row = await db.prepare("SELECT stack FROM cyber_stacks WHERE project_id = ?").bind(projectId).first<{ stack: string }>();
-    return row?.stack ?? null;
+    return await db.prepare("SELECT stack, report, report_at FROM cyber_stacks WHERE project_id = ?").bind(projectId).first<Row>();
   } catch {
-    return null; // before migration 0032: nothing saved yet
+    try {
+      const r = await db.prepare("SELECT stack FROM cyber_stacks WHERE project_id = ?").bind(projectId).first<{ stack: string }>();
+      return r ? { stack: r.stack, report: null, report_at: null } : null; // before migration 0033
+    } catch {
+      return null; // before migration 0032
+    }
   }
 }
 
+/** The host most of the project's visits come from, when it is a public name. */
+async function siteOf(db: D1Like, token: string): Promise<string | null> {
+  try {
+    const rows = await db.prepare("SELECT key, SUM(count) AS c FROM daily WHERE token = ? AND metric = 'host' AND key != '' GROUP BY key ORDER BY c DESC LIMIT 8").bind(token).all<{ key: string }>();
+    for (const r of rows.results ?? []) {
+      const h = publicHost(r.key);
+      if (h) return h;
+    }
+  } catch {
+    // no counters yet
+  }
+  return null;
+}
+
+/** The repository linked to the project through the GitHub App, read with that installation's token. */
+async function repoFound(c: C, projectId: string, f: Fetch): Promise<{ repo: string | null; found: Found[] }> {
+  try {
+    const cfg = githubApp(c.env);
+    const row = await c.db.prepare("SELECT repo_id, installation_id, full_name FROM github_repos WHERE project_id = ? ORDER BY linked DESC LIMIT 1").bind(projectId).first<{ repo_id: number; installation_id: number; full_name: string }>();
+    const path = row ? repoPath(row.full_name) : null;
+    if (!row || !path) return { repo: null, found: [] };
+    if (!cfg) return { repo: row.full_name, found: [] };
+    const gh = installationClient(cfg, f as GhFetch, () => c.now, row.installation_id, row.repo_id, 8);
+    return { repo: row.full_name, found: await scanRepo(gh, path, row.full_name) };
+  } catch {
+    return { repo: null, found: [] };
+  }
+}
+
+/** Everything Cyber Safe finds for a project, checked: the linked repository, the public site, and what the owner added. */
+async function projectReport(c: C, p: { id: string; token: string }, manual: string, f: Fetch) {
+  const [repo, site] = await Promise.all([repoFound(c, p.id, f), siteOf(c.db, p.token)]);
+  const siteFound = site ? await scanSite(f as GhFetch, site) : [];
+  const found = [...repo.found, ...siteFound];
+  const comps = [...toComponents(found), ...parseStack(manual)];
+  const report = await check(f, dedupe(comps), c.now);
+  return { auto: { repo: repo.repo, site }, found: found.slice(0, 2000), ...report, findings: report.findings.slice(0, KEEP_FINDINGS) };
+}
+
+function dedupe(comps: Component[]): Component[] {
+  const seen = new Set<string>();
+  return comps.filter((x) => {
+    const k = `${x.eco}|${x.name.toLowerCase()}|${x.version}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).slice(0, MAX_COMPONENTS);
+}
+
 /**
- * /api/account/projects/<id>/cyber: GET checks the saved stack, PUT {stack} saves and checks it (the browser with
- * its origin check, or the `genclass` command's token). /api/cyber/check: POST {stack}, no account, nothing stored,
- * at most 60 components (the public page at /cyber-safe).
+ * /api/account/projects/<id>/cyber: GET gives the last check (at most 6 hours old) or runs a new one, `?refresh=1`
+ * always runs one; PUT {stack} saves what the owner added and checks again. The browser with its origin check, or the
+ * `genclass` command's token. /api/cyber/check: POST {site} or {stack}, no account, nothing stored (/cyber-safe).
  */
 export async function routeCyber(c: C | null, request: Request, path: string, f: Fetch): Promise<Response | null> {
   if (path === "/api/cyber/check") {
     if (request.method !== "POST") return json(405, { ok: false, error: "method not allowed" });
-    let body: { stack?: unknown };
+    let body: { stack?: unknown; site?: unknown };
     try {
-      body = (await request.json()) as { stack?: unknown };
+      body = (await request.json()) as { stack?: unknown; site?: unknown };
     } catch {
-      return json(400, { ok: false, error: "send JSON: {\"stack\": \"...\"}" });
+      return json(400, { ok: false, error: "send JSON: {\"site\": \"example.com\"} or {\"stack\": \"...\"}" });
     }
-    const text = String(body.stack ?? "").slice(0, STACK_CAP);
-    const comps = parseStack(text).slice(0, PUBLIC_CAP);
-    if (!comps.length) return json(400, { ok: false, error: "nothing to check: paste a package.json, a lockfile, an SBOM or one product per line" });
-    return json(200, { ok: true, ...(await check(f, comps, new Date())) });
+    const now = new Date();
+    if (typeof body.site === "string" && body.site.trim()) {
+      const host = publicHost(body.site);
+      if (!host) return json(400, { ok: false, error: "enter a public website address, like shop.example.com" });
+      const found = await scanSite(f as GhFetch, host);
+      const report = await check(f, dedupe(toComponents(found)).slice(0, PUBLIC_CAP), now);
+      return json(200, { ok: true, auto: { repo: null, site: host }, found, ...report });
+    }
+    const comps = parseStack(String(body.stack ?? "").slice(0, STACK_CAP)).slice(0, PUBLIC_CAP);
+    if (!comps.length) return json(400, { ok: false, error: "enter a website address, or paste a package.json, a lockfile or an SBOM" });
+    return json(200, { ok: true, ...(await check(f, comps, now)) });
   }
   const m = /^\/api\/account\/projects\/([^/]+)\/cyber$/.exec(path);
   if (!m || !c) return null;
@@ -334,12 +410,19 @@ export async function routeCyber(c: C | null, request: Request, path: string, f:
   const a = await authenticate(c);
   if (!a) return fail(401, "not signed in");
   if (!PROJECT_ID_RE.test(id)) return fail(404, "not found");
-  const p = await c.db.prepare("SELECT id, account_id FROM projects WHERE id = ?").bind(id).first<{ id: string; account_id: string | null }>();
+  const p = await c.db.prepare("SELECT id, token, account_id FROM projects WHERE id = ?").bind(id).first<{ id: string; token: string; account_id: string | null }>();
   if (!p || p.account_id !== a.account.id) return fail(404, "not found");
-  let stack: string | null;
+  const row = await savedRow(c.db, id);
+  let manual = row?.stack ?? "";
   if (request.method === "GET" || request.method === "HEAD") {
-    stack = await savedStack(c.db, id);
-    if (!stack) return json(200, { ok: true, stack: "", components: 0, findings: [], bands: {}, sources: null });
+    const fresh = row?.report && row.report_at && c.now.getTime() - Date.parse(row.report_at) < FRESH_MS && c.url.searchParams.get("refresh") !== "1";
+    if (fresh) {
+      try {
+        return json(200, { ok: true, stack: manual, cached: true, ...(JSON.parse(row!.report!) as object) });
+      } catch {
+        // a damaged copy: check again
+      }
+    }
   } else if (request.method === "PUT" || request.method === "POST") {
     if (a.via === "cookie") {
       const w = await browserWrite(c, "Cyber Safe can be changed");
@@ -347,13 +430,18 @@ export async function routeCyber(c: C | null, request: Request, path: string, f:
     }
     const body = await readJson(c, STACK_CAP + 1024);
     if (body instanceof Response) return body;
-    stack = String(body.stack ?? "").slice(0, STACK_CAP);
-    try {
-      await c.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated) VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET stack = excluded.stack, updated = excluded.updated").bind(id, stack, c.now.toISOString()).run();
-    } catch {
-      // before migration 0032 the stack is checked but not kept
-    }
+    manual = String(body.stack ?? "").slice(0, STACK_CAP);
   } else return fail(405, "method not allowed");
-  const comps = parseStack(stack);
-  return json(200, { ok: true, stack, ...(await check(f, comps, c.now)) });
+  const report = await projectReport(c, p, manual, f);
+  const at = c.now.toISOString();
+  try {
+    await c.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated, report, report_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET stack = excluded.stack, updated = excluded.updated, report = excluded.report, report_at = excluded.report_at").bind(id, manual, at, JSON.stringify(report), at).run();
+  } catch {
+    try {
+      await c.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated) VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET stack = excluded.stack, updated = excluded.updated").bind(id, manual, at).run();
+    } catch {
+      // before migration 0032: checked, not kept
+    }
+  }
+  return json(200, { ok: true, stack: manual, cached: false, ...report });
 }

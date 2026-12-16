@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-12-08._
+_Last updated: 2026-12-16._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -59,7 +59,9 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   numbers in the page's text are sent as dots; the developer can hide more. Crawlers and automated browsers are not
   recorded, and neither is any visit from the EU, the EEA, the UK, Switzerland or Quebec (we refuse those, from where
   the request comes from). Kept 30 days, shown only to that website's owner and their team, who can delete any recording at once
-  (deleting the app deletes all of them), never used to train or evaluate a model. Every opt-out below turns it off.
+  (deleting the app deletes all of them), never used to train or evaluate a model. To suggest fixes to that owner, Cluks
+  passes a text summary of the recordings to a language model (see [Cluks](#cluks-the-dashboards-helper)). Every
+  opt-out below turns it off.
 - **How visitors use the site, only if the website's developer turned on interaction analytics** (`analytics: true`
   with a token; from runtime 0.3.0-beta.1, off by default in the runtime; the `genclass` command's setup, from
   genclass 0.3.14, turns them on for an app it sets up unless the developer passes `--no-analytics`, and says so
@@ -389,8 +391,8 @@ OpenAI processes the digest under its API terms. Nothing from a digest is used t
 
 ## Cluks, the dashboard's helper
 
-Cluks is the helper in your signed-in dashboard on genclass.dev ("Ask Cluks", at the bottom right). Nothing is sent
-for it until you ask it something. **When you ask**, your question, the earlier messages of the same conversation (at
+Cluks is the helper in your signed-in dashboard on genclass.dev ("Ask Cluks", at the bottom right, opens it as a
+panel on the right). Nothing is sent for it until you ask it something, except the suggestions from recordings below. **When you ask**, your question, the earlier messages of the same conversation (at
 most 10), the page you are on, and a summary of your own account go to genclass.dev, which adds the parts of
 GenClass's documentation that match your question and passes all of it to a language model (OpenAI's API), then shows
 you its answer.
@@ -409,6 +411,16 @@ visitor typed. A page whose address holds a code (a move or invite link) is sent
 account to take an app, change how often reports come, open a page). Each one is shown to you first, and nothing
 happens until you click Approve; then your browser does it through the same route as the dashboard's own button, with
 your session.
+
+**Suggestions from recordings.** For an app with at least 10 recordings from the last 30 days (Live Watch), Cluks
+says what gets in its visitors' way. Once a day, and when someone who may read the app asks it to run again,
+genclass.dev adds up the app's last 400 recordings from those 30 days and writes a dozen of them out step by step,
+then passes that text to a language model (OpenAI's API). It holds page addresses with their ids replaced, the
+visible text of what was clicked (at most 60 characters, with e-mail addresses and long numbers as dots), when text
+was typed but never what (it is dots in every recording), devices, screen sizes, countries, how long each page was
+open, how fast it showed, and the errors and problems GenClass saw. Never a visitor's IP address or city, your email,
+your account id or an app's key. We keep the model's suggestions with the app, for its owner and team, until they
+are made again or the app is deleted; we do not store or log what was sent.
 
 **What we keep:** we do not store or log your questions, the summary or the answers. We keep one number, how many
 questions your account asked on a day, for 3 days, to hold a daily limit. The conversation stays in your browser tab

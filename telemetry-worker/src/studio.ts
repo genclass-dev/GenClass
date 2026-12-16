@@ -695,6 +695,8 @@ document.addEventListener("keydown", function(e){
     if (rail) rail.classList.remove("tour");
     document.removeEventListener("keydown", key, true); window.removeEventListener("resize", place);
     var d = D(); if (d && d.tourEnd) try { d.tourEnd(); } catch (e) {}
+    // the side panel the tour closed (suggestions from recordings) comes back
+    try { if (window.gcCluks && window.gcCluks.resume) window.gcCluks.resume(); } catch (e) {}
     try { window.scrollTo(0, 0); } catch (e) {}
     if (back && back.focus) try { back.focus({ preventScroll: true }); } catch (e) {}
   }
@@ -845,6 +847,8 @@ export interface StudioOptions {
   title: string;
   /** An account page: the referrer policy `same-origin` (pages.ts securityHeaders), which the meta tag repeats. */
   account?: boolean;
+  /** Cluks as a side panel with suggestions from recordings: the project's insights address (src/cluks-insights.ts). */
+  cluksInsights?: string;
   /** The organization crumb (the account, its plan) or null on a private link. */
   org: { name: string; plan: string | null; href: string } | null;
   /** The account's projects (apps), for the project switcher and the command menu. */
@@ -1096,7 +1100,7 @@ ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
 <link rel="stylesheet" href="${STUDIO_FONTS}">
 <style nonce="${nonce}">${STUDIO_CSS}${o.css ?? ""}${cluks ? CLUKS_CSS : ""}</style>
 </head>
-<body class="sb"${o.tour ? ` data-tour-auto="${esc(o.tour)}"` : ""}>
+<body class="sb"${o.tour ? ` data-tour-auto="${esc(o.tour)}"` : ""}${cluks && o.cluksInsights ? ` data-ck-ins="${esc(o.cluksInsights)}"` : ""}>
 <a class="skip" href="#mc">Skip to content</a>
 <div class="sb-shell">
 <div class="sb-rail">${side}</div>

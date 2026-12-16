@@ -3411,6 +3411,7 @@ ${opts.extra?.html ?? ""}
     body,
     script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS : DASH_JS) + WATCH_JS + HEAT_JS,
     tour: "dashboard",
+    ...(acct?.current ? { cluksInsights: `/api/account/projects/${acct.current}/cluks/insights` } : {}),
     link: acct ? null : (opts.link ?? null),
   });
 }

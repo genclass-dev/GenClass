@@ -23,7 +23,7 @@
 // - An app on Free is counted, not listed: its problems' count shows with Pro's box, never its pages or prompts.
 
 import { esc } from "./escape.js";
-import { DESIGN_CHECKS, EVERY_WORDS, PRIORITY_WORDS, showcasePrompt, type AppReport, type Every, type Item, type Priority, type Report } from "./report.js";
+import { DESIGN_CHECKS, EVERY_WORDS, measuredApps, PRIORITY_WORDS, showcasePrompt, type AppReport, type Every, type Item, type Priority, type Report } from "./report.js";
 
 /** Light colours (inline) and their dark twins (the <style> block): the dashboard's light theme and genclass.dev. */
 // genclass.dev's palette (the 2026-11-24 redesign: warm paper, soft ink, sage green; "dev mode" at night), with the
@@ -62,7 +62,7 @@ const counts = (items: Item[]): Record<Priority, number> => {
 /** What the headline and the counts count: every item but setup steps below critical. */
 const counted = (r: Report): Item[] => r.items.filter((i) => i.section !== "setup" || i.p === 0);
 const problemItems = (r: Report) => r.items.filter((i) => i.section === "problems");
-const measured = (r: Report): AppReport[] => r.apps.filter((x) => !!x.lastEvent && !x.demo);
+const measured = measuredApps;
 /** Whether GenClass knows anything about the account's sites: a measured app, or a genclass suggest answer. */
 const knowsSites = (r: Report): boolean => measured(r).length > 0 || r.suggestions.length + r.suggestionsHidden + r.designs.length + r.designsHidden > 0;
 /** "Glyco site" or "3 apps": what the report is about, by name when there is one. */
