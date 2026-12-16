@@ -17,7 +17,7 @@
 // A CLI session is refused on every route here (rule 12: a terminal does what its approval page lists). The token is
 // an HMAC of the account id (src/report.ts accountToken): it changes nothing but this account's report settings.
 
-import { accountContext, fail, page, readJson, redirect, webSession, type C } from "./auth.js";
+import { accountContext, entryRedirect, fail, page, readJson, redirect, webSession, type C } from "./auth.js";
 import { ACCOUNT_CSS, CLIENT_JS, orgRail } from "./account-pages.js";
 import { browserRead, browserWrite } from "./billing.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -207,7 +207,7 @@ export async function routeReport(request: Request, url: URL, path: string, env:
     case "/account/report": {
       if (!get) return method();
       const a = await webSession(c);
-      if (!a) return redirect("/login?next=%2Faccount%2Freport");
+      if (!a) return entryRedirect(c, "/login?next=%2Faccount%2Freport");
       const row = await accountRow(c, a.account.id);
       const projects = ((await c.db.prepare("SELECT id, name FROM projects WHERE account_id = ? AND id IS NOT NULL ORDER BY created").bind(a.account.id).all<{ id: string; name: string }>()).results ?? []);
       const label = a.account.email ?? (a.account.github_login ? `@${a.account.github_login}` : "Your account");
@@ -216,7 +216,7 @@ export async function routeReport(request: Request, url: URL, path: string, env:
     case "/account/report/preview": {
       if (!get) return method();
       const a = await webSession(c);
-      if (!a) return redirect("/login?next=%2Faccount%2Freport%2Fpreview");
+      if (!a) return entryRedirect(c, "/login?next=%2Faccount%2Freport%2Fpreview");
       const row = await accountRow(c, a.account.id);
       if (!row || !row.email) return fail(404, "this account has no email to send reports to");
       const built = await buildReport(env, row, { kind: "test", now: c.now, model: false, fetch: (u, i) => fetch(u, i) });

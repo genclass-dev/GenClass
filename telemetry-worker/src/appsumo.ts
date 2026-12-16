@@ -16,7 +16,7 @@
 //   still running stays (accessOf picks the better of a subscription and the grant).
 // - Browser only, like billing and teams: the CLI's bearer token is refused. AUTH_LIMIT's budget per account.
 
-import { accountContext, fail, page, readJson, redirect, webSession, type C } from "./auth.js";
+import { accountContext, entryRedirect, fail, page, readJson, webSession, type C } from "./auth.js";
 import { appsumoPage } from "./account-pages.js";
 import { browserWrite, overBudget, tooMany } from "./billing.js";
 import type { D1Like } from "./dashboard.js";
@@ -127,7 +127,7 @@ export async function routeAppsumo(request: Request, url: URL, path: string, env
     if (m !== "GET" && m !== "HEAD") return method();
     const code = normaliseCode(url.searchParams.get("code")) ?? "";
     const a = await webSession(c);
-    if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/appsumo${code ? `?code=${code}` : ""}`)}`);
+    if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/appsumo${code ? `?code=${code}` : ""}`)}`);
     const codes = await codesOf(c.db, a.account.id);
     return page(200, (n) => appsumoPage(n, { me: label(a.account), code, codes, plan: codes ? planById(PLAN_ID).name : null, ready: !!env.APPSUMO_CODE_SECRET, max: MAX_CODES }));
   }

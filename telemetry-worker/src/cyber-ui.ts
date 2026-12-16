@@ -2,6 +2,7 @@
 // public site) and the public page /cyber-safe (type a website, press Check; nothing stored). One script serves both:
 // the section's data-cyber attribute names the endpoint. Text from the network is set with textContent only.
 import { esc } from "./escape.js";
+import { SOURCE_JS } from "./source.js";
 
 export const CYBER_CSS = `
 .cy-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 14px}.cy-verdict{font-size:22px;font-weight:700}
@@ -82,5 +83,5 @@ ${CYBER_CSS}</style></head><body><main>
 <details class="cy-more"><summary class="quiet">Or paste a package.json, a lockfile or an SBOM</summary><textarea id="cy-stack" spellcheck="false" aria-label="Your stack"></textarea></details>
 <section id="cyber" data-cyber="/api/cyber/check" data-public>${CORE}</section>
 <p class="quiet foot">Sources: <a href="https://osv.dev">OSV</a> and <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">CISA's list of exploited flaws</a>. On <a href="https://genclass.dev">GenClass</a>, Cyber Safe also reads your code's lockfiles and checks again by itself.</p>
-</main><script nonce="${nonce}">${CYBER_JS}</script></body></html>`;
+</main><script nonce="${nonce}">${SOURCE_JS}${CYBER_JS}</script></body></html>`;
 }
