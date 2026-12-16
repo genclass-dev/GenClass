@@ -268,10 +268,19 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
         mode: form!.get("mode"),
         customer: form!.get("customer"),
         metadata: formObject(form!, "metadata"),
-        url: `https://checkout.stripe.com/c/pay/${id}`,
+        // as Stripe answers: an embedded session has a client secret and its return_url, and no page of its own
+        ui_mode: form!.get("ui_mode") ?? "hosted",
+        ...(form!.get("ui_mode") === "embedded"
+          ? { url: null, return_url: form!.get("return_url"), client_secret: `${id}_secret_test${String(cs).padStart(6, "0")}` }
+          : { url: `https://checkout.stripe.com/c/pay/${id}` }),
       };
       sessions.set(id, s);
       return ok(s);
+    }
+    const one = /^\/v1\/checkout\/sessions\/(cs_[^/]+)$/.exec(p);
+    if (method === "GET" && one) {
+      const s = sessions.get(decodeURIComponent(one[1]!));
+      return s ? ok(s) : ok({ error: { code: "resource_missing", message: "No such checkout.session" } }, 404);
     }
     if (method === "GET" && p === "/v1/checkout/sessions") {
       const q = url.searchParams;

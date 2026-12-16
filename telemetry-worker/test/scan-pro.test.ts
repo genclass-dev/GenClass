@@ -87,10 +87,10 @@ describe("back to the report after Pro's checkout (?next=)", () => {
     const page = await call(t.env, "GET", start, { cookie: me.cookie, origin: null });
     expect(page.status).toBe(302);
     expect(page.headers.get("location")).toBe(NEXT);
-    // a bad next is dropped: the plan page itself, which names no other site
+    // a bad next is dropped: the checkout on genclass.dev (?start=1 goes there), which names no other site
     const bad = await call(t.env, "GET", "/account/billing?plan=pro&start=1&next=%2F%2Fevil.example", { cookie: me.cookie, origin: null });
-    expect(bad.status).toBe(200);
-    expect(await bad.text()).not.toContain("evil.example");
+    expect(bad.status).toBe(302);
+    expect(bad.headers.get("location")).toBe("/account/billing/start?plan=solo-dev");
     // the checkout of Solo Dev, bought from Free: Stripe comes back to the plan page with next; a cancel goes to the report
     const s = fakeStripe();
     const r = await call(t.env, "POST", "/api/billing/checkout", { body: { plan: "team", next: NEXT }, cookie: me.cookie, fetch: s.fetch });

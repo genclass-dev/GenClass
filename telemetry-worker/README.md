@@ -695,7 +695,7 @@ one app, its problems for 7 days, up to 5,000 a month, without how to fix them (
 2026-11-29 and 30; the totals only before), the open-source runtime and model, the coding-agent loop, self-hosting,
 the GitHub App on public repositories, the page check, 50 live fixes a month (100 before version 9). A new account's
 first screen (`/account` with no app, on Free, where Pro is sold) was Pro's trial: "Start your 7-day free trial"
-large (the account's Checkout, `/account/billing?plan=team&start=1`) and a tiny "Skip" on to its first app (the
+large (the account's Checkout, `/account/billing?plan=team&start=1`, now `/account/billing/start?plan=solo-dev`) and a tiny "Skip" on to its first app (the
 owner: "our entire goal is for them to put their credit cards in"). On an app's plan page Free was the same tiny
 "Skip", and the reason popup still came before it. Both show the plan on offer small and short (the owner: "a tad bit
 zoomed in and there's too much written"): the name, the price, the first 5 lines of the plan (`plans.ts` pitchLines,
@@ -921,10 +921,26 @@ A CLI token is refused on all of them. Asking and answering take `AUTH_LIMIT`'s 
 This is how Individual was sold (2026-10-19 to 2026-10-22) and how the worker sells any plan `billing/plans.json`
 prices above 0 (Solo Dev and Startup in version 10).
 
-A flat monthly price paid up front on Stripe-hosted Checkout, for the account's own GenClass customer, with flexible
+A flat monthly price paid up front on Stripe Checkout, for the account's own GenClass customer, with flexible
 billing mode (`subscription_data[billing_mode][type]=flexible`) and a payment method always collected. Stripe's
 implementation planner recommended this set-up for the account; the reasons and the documentation behind each point
 are in "Stripe documentation notes" below.
+
+**Embedded Checkout (2026-12-16, the owner: people left at Stripe's full page).** With the Worker secret
+`STRIPE_PUBLISHABLE_KEY` set (`npx wrangler secret put STRIPE_PUBLISHABLE_KEY`: the `pk_live_` key for an `sk_live_`
+secret key, `pk_test_` for a test key; any other is ignored), Checkout is Stripe's Embedded Checkout on genclass.dev's
+own page, `/account/billing/start?plan=<plan>` (a heading such as "Start your 7-day free trial", the days from
+`billing/plans.json`, the price after it in one line, and Stripe's form). The session is the same one as before, with
+`ui_mode=embedded` (the name under the pinned API version, `2025-06-30.basil`; Stripe.js is loaded from
+`js.stripe.com/basil/stripe.js` to match) and a `return_url` to `/account/billing/return?session_id={CHECKOUT_SESSION_ID}`
+in place of `success_url` and `cancel_url`. The return page reads the session (GenClass's own, this account's): a trial
+just started shows a short page with one way on; a session still open (a payment that did not go through) opens the
+same checkout again; anything else goes where Stripe's page went back to (the plan page, which waits for the webhook).
+Only that page carries Stripe's Content-Security-Policy sources (Stripe's list for Embedded Checkout, Stripe.js and
+Link) and `Cross-Origin-Opener-Policy: same-origin-allow-popups`; every other page keeps the strict one. Without the
+key, or for a plan sold through Managed Payments, the same page sends the buyer on to Stripe's own page, as before.
+Every link that started a checkout (`/account/billing?plan=<plan>&start=1`, the genclass command's `checkout_url`,
+Get started, the plan pages' buttons) now opens this page.
 
 **Standard Checkout, GenClass the seller.** Managed Payments takes only fully automated digital products, and
 Individual is a person training a model for the buyer, so no plan uses it (`managed_payments` false; `MANAGED_PAYMENTS`
