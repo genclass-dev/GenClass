@@ -14,7 +14,7 @@
 // the browser's. Making an invite and joining take AUTH_LIMIT's budget per account. The invite page says whose team
 // the link opens only to a signed-in visitor, and nothing about a code that is unknown, used or expired beyond that.
 
-import { accountContext, fail, page, readJson, redirect, webSession, type C } from "./auth.js";
+import { accountContext, entryRedirect, fail, page, readJson, webSession, type C } from "./auth.js";
 import { joinPage } from "./account-pages.js";
 import { browserRead, browserWrite, overBudget, tooMany } from "./billing.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -46,7 +46,7 @@ export async function routeTeam(request: Request, url: URL, path: string, env: E
     const code = join[1]!;
     if (!INVITE_CODE_RE.test(code)) return page(404, (n) => joinPage(n, { state: "gone" }));
     const a = await webSession(c);
-    if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/join/${code}`)}`);
+    if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/join/${code}`)}`);
     const owner = await inviteOwner(c.db, code, c.now);
     if (!owner) return page(404, (n) => joinPage(n, { state: "gone" }));
     if (owner.accountId === a.account.id) return page(200, (n) => joinPage(n, { state: "own" }));

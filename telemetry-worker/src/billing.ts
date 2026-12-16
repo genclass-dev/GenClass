@@ -43,7 +43,7 @@
 // server (checkout, portal, Send test, new export keys) take AUTH_LIMIT's budget per account, and the export
 // EXPORT_LIMIT's.
 
-import { accountContext, accountProjects, authenticate, csrfFail, fail, originOk, ownedProject, page, readJson, redirect, safeNext, webSession, type Auth, type C } from "./auth.js";
+import { accountContext, accountProjects, authenticate, csrfFail, entryRedirect, fail, originOk, ownedProject, page, readJson, redirect, safeNext, webSession, type Auth, type C } from "./auth.js";
 import { billingPage, chargeText, checkoutCsp, checkoutDonePage, checkoutPage, projectPlanPage, type BillingUsage } from "./billing-pages.js";
 import { securityHeaders } from "./pages.js";
 import { suggestionLimits, usedToday } from "./suggest.js";
@@ -251,7 +251,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       return get ? checkoutReturn(c, f, url) : method();
     case "/account/trial":
       // genclass.dev's pricing page linked here until 2026-10-19 (bookmarks, caches): the account page
-      return get ? redirect((await webSession(c)) ? "/account" : `/signup?next=${encodeURIComponent("/account")}`) : method();
+      return get ? ((await webSession(c)) ? redirect("/account") : entryRedirect(c, `/signup?next=${encodeURIComponent("/account")}`)) : method();
     case "/api/billing": {
       if (!get) return method();
       const a = await browserRead(c);
@@ -287,7 +287,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
         const fromCli = url.searchParams.get("from") === "cli";
         const isNew = url.searchParams.get("new") === "1";
         const a = await webSession(c);
-        if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing?project=${encodeURIComponent(pid)}${start ? "&start=1" : ""}${fromCli ? "&from=cli" : ""}${isNew ? "&new=1" : ""}`)}`);
+        if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/billing?project=${encodeURIComponent(pid)}${start ? "&start=1" : ""}${fromCli ? "&from=cli" : ""}${isNew ? "&new=1" : ""}`)}`);
         const p = await ownedProject(c, a.account.id, pid);
         if (!p || !p.id) return redirect("/account/billing#projects");
         const access = await projectAccess(c.db, p, env, c.now);
@@ -331,7 +331,8 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       const seatsAsked = picked?.per_seat === true ? seatsToBuy(picked, Number(url.searchParams.get("seats"))) : null;
       const yearlyAsked = !!picked && intervalOf(picked, url.searchParams.get("interval")) === "yearly";
       const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${yearlyAsked ? "&interval=yearly" : ""}${offer ? `&offer=${encodeURIComponent(offerCode!)}` : ""}`;
-      if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${asked}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
+      // ... and so does where the visitor came from (the site's plan buttons carry ?src= and ?from=; src/source.ts)
+      if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${asked}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
       // already on Pro (its own, a grant, a team's seat): no second checkout, straight back to the report
       if (next && (await proVia(c, a.account)) !== null) return redirect(next);
       // a plan sold per project, picked on the pricing page or started from an older genclass command: the plan page
@@ -417,7 +418,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
  */
 async function checkoutStart(c: C, url: URL): Promise<Response> {
   const a = await webSession(c);
-  if (!a) return redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+  if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
   const plan = pickedPlan(url.searchParams.get("plan"));
   // nothing to buy here: no plan named, nothing on sale to this account, or an AppSumo lifetime plan (never billed)
   if (!plan || !canBuy(c.env, a.account)) return redirect("/account/billing");
@@ -479,7 +480,7 @@ async function checkoutStart(c: C, url: URL): Promise<Response> {
  */
 async function checkoutReturn(c: C, f: Fetch, url: URL): Promise<Response> {
   const a = await webSession(c);
-  if (!a) return redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+  if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
   const pid = url.searchParams.get("project");
   const project = pid ? await ownedProject(c, a.account.id, pid) : null;
   let s: { status: string; metadata: Record<string, string> } | null;

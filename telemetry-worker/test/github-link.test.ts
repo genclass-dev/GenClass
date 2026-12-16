@@ -348,12 +348,15 @@ describe("github app: Connect GitHub", () => {
 
 });
 
-/** "Continue with GitHub" in a browser that is not signed in (or that holds `cookie`): the start, then GitHub's answer through the callback. */
-async function continueWithGithub(env: Parameters<typeof call>[0], gh: ReturnType<typeof fakeGithub>, o: { cookie?: string; code?: string } = {}) {
-  const start = await call(env, "GET", "/github/connect", { origin: null });
+/**
+ * "Continue with GitHub" in a browser that is not signed in (or that holds `cookie`): the start, then GitHub's answer
+ * through the callback. `query`: what the start's address carries; `headers`: sent with both requests.
+ */
+async function continueWithGithub(env: Parameters<typeof call>[0], gh: ReturnType<typeof fakeGithub>, o: { cookie?: string; code?: string; query?: string; headers?: Record<string, string> } = {}) {
+  const start = await call(env, "GET", `/github/connect${o.query ? `?${o.query}` : ""}`, { origin: null, headers: o.headers });
   const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
   const oauth = cookieOf(start, "gc_oauth_ghapp")!;
-  const back = await call(env, "GET", `/github/callback?code=${o.code ?? "good-code"}&state=${encodeURIComponent(state)}`, { cookie: o.cookie ? `${o.cookie}; ${oauth}` : oauth, origin: null, fetch: gh.fetch });
+  const back = await call(env, "GET", `/github/callback?code=${o.code ?? "good-code"}&state=${encodeURIComponent(state)}`, { cookie: o.cookie ? `${o.cookie}; ${oauth}` : oauth, origin: null, fetch: gh.fetch, headers: o.headers });
   return { start, state, oauth, back, session: cookieOf(back, "__Host-gc_session") };
 }
 
@@ -402,6 +405,50 @@ describe("github app: Continue with GitHub, from a browser that is not signed in
     ]);
     // the five lines are for the visit right after connecting
     expect(await (await call(env, "GET", "/account/github", { cookie: session!, origin: null })).text()).not.toContain("does, in short");
+  });
+
+  it("the account it makes keeps where the person came from (src/source.ts): the start's ?src= and ?from=, nothing for an account that exists or under Sec-GPC: 1", async () => {
+    const { env, sql } = githubSetup();
+    const CAME = "src=Launch-HN&from=news.ycombinator.com";
+    const source = () => sql.rows("SELECT github_login, source, source_host FROM accounts ORDER BY created, rowid");
+    // the start keeps them in its own single-use row, and none of it goes to GitHub
+    const start = await call(env, "GET", `/github/connect?${CAME}`, { origin: null });
+    expect(start.headers.get("location")).not.toMatch(/launch-hn|ycombinator/);
+    expect(sql.rows("SELECT data FROM challenges WHERE kind = 'oauth:ghapp'")).toEqual([{ data: '{"signin":true,"src":"launch-hn","from":"news.ycombinator.com"}' }]);
+    const gh = fakeGithub();
+    person(gh);
+    const made = await continueWithGithub(env, gh, { query: CAME });
+    expect(made.back.headers.get("location")).toBe("/account/github?connected=1");
+    expect(source()).toEqual([{ github_login: "ada", source: "launch-hn", source_host: "news.ycombinator.com" }]);
+    // the same person again from another link: signed in to that account, which keeps what it had
+    const again = await continueWithGithub(env, gh, { query: "src=second&from=second.example" });
+    expect(again.back.headers.get("location")).toBe("/account/github?connected=1");
+    expect(source()).toEqual([{ github_login: "ada", source: "launch-hn", source_host: "news.ycombinator.com" }]);
+    // another person: invalid values are dropped, each on its own; then one with Global Privacy Control; then one with nothing
+    for (const [id, login, o] of [
+      [78, "bob", { query: `src=${encodeURIComponent("bad tag")}&from=lobste.rs` }],
+      [79, "cy", { query: CAME, headers: { "sec-gpc": "1" } }],
+      [80, "di", {}],
+    ] as [number, string, { query?: string; headers?: Record<string, string> }][]) {
+      const other = fakeGithub();
+      person(other);
+      other.user.id = id;
+      other.user.login = login;
+      expect((await continueWithGithub(env, other, o)).back.status, login).toBe(302);
+    }
+    expect(source().slice(1)).toEqual([
+      { github_login: "bob", source: null, source_host: "lobste.rs" },
+      { github_login: "cy", source: null, source_host: null },
+      { github_login: "di", source: null, source_host: null },
+    ]);
+    // a start with nothing, or under Global Privacy Control, stores the row it always stored
+    await call(env, "GET", "/github/connect", { origin: null });
+    await call(env, "GET", `/github/connect?${CAME}`, { origin: null, headers: { "sec-gpc": "1" } });
+    expect(sql.rows("SELECT data FROM challenges WHERE kind = 'oauth:ghapp'").slice(-2)).toEqual([{ data: '{"signin":true}' }, { data: '{"signin":true}' }]);
+    // a session's Connect GitHub keeps none: its account exists
+    const me = await signedIn(env, "eve@example.com");
+    await call(env, "GET", `/github/connect?${CAME}`, { cookie: me.cookie, origin: null });
+    expect(String(sql.rows("SELECT data FROM challenges WHERE kind = 'oauth:ghapp' AND account_id = ?", me.account.id)[0]!.data)).not.toMatch(/launch-hn|ycombinator/);
   });
 
   it("an installation on the person's own GitHub account is theirs to manage from that click", async () => {
