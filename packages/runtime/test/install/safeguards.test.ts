@@ -47,6 +47,8 @@ describe("safeguards: a site on this machine or its network (isPrivateHost)", ()
   it("localhost, loopback, *.localhost, *.test, private ranges and single labels; a public name never", () => {
     for (const h of ["localhost", "http://localhost:5173/", "127.0.0.1", "http://[::1]:8080/", "app.localhost", "shop.test", "10.0.0.2", "192.168.1.4", "172.20.0.1", "intranet", "dev.local", "[fd00::1]"]) expect(isPrivateHost(h), h).toBe(true);
     for (const h of ["example.com", "https://shop.example/", "172.32.0.1", "8.8.8.8", "test.com", "localhost.example.com"]) expect(isPrivateHost(h), h).toBe(false);
+    // nothing readable is no host at all: never taken for this machine (which would lift the gap and the strain stop)
+    for (const h of ["", "   ", null, undefined, "http://"]) expect(isPrivateHost(h), String(h)).toBe(false);
   });
 });
 

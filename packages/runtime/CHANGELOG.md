@@ -15,14 +15,20 @@
   and genclass.dev's Cyber Safe use too (`bin/lib/safeguards.mjs`), and
   [docs/runtime/SCANNING.md](../../docs/runtime/SCANNING.md) says what each GenClass tool sends to a site, its limits,
   what an active assessment needs, and what the operator and GenClass are each responsible for.
-- **`scan`: no redirect hop to a government site is ever asked, and your own dev server is measured as it is.** Before
-  the browser starts, a local scan of a site this computer does not run follows the address's redirects itself (GET,
-  one hop at a time, at most 5, within the scan's gap) and checks each hop before asking it, since Chromium follows
-  redirects without showing them; a move of the whole page to a government site by the page's own script is aborted
-  and counted as "skipped: government site". A site on this machine or its network (`localhost`, `*.localhost`,
-  `*.test`, the private ranges) gets no gap and no strain stop, so a dev server's 503 while it compiles is measured;
-  `--max-loads` still holds. The strain watch times an answer to its headers and takes its baseline from the page's
-  first answer that is not a redirect. `--delay` now counts the walk's requests too.
+- **`scan` follows a page's redirects itself before loading it, and your own dev server is measured as it is.**
+  Before the browser loads the page, a local scan of a site this computer does not run follows the address's
+  redirects itself (GET, one hop at a time, at most 20 like Chromium, with the browser's own user agent and the
+  cookies the site set on the way, within the scan's gap) and checks each hop before asking it, since Chromium follows
+  redirects without showing them. A redirect to a government site is never asked from there, and an address whose
+  redirects do not end on a page (more than 20, or a redirect to something that is not a web address) is not loaded.
+  When the walk cannot see where the browser ends (its request failed, or the site answers the browser differently), a
+  page that ends on a government site is dropped after its load, with nothing of it reported. A navigation of the
+  page, or of a popup it opens, to a government site is aborted and counted as "skipped: government site". A
+  redirect that carries `Retry-After` is followed as a browser follows it; a 429 or 503 stops the scan. A site on this
+  machine or its network (`localhost`, `*.localhost`, `*.test`, the private ranges) gets no walk, no gap and no strain
+  stop, so a dev server's 503 while it compiles is measured; `--max-loads` still holds. The strain watch times an
+  answer to its headers and takes its baseline from the page's first answer that is not a redirect, and a load whose
+  first byte time is unknown sets none. `--delay` now counts the walk's requests too.
 - **The government rule, the same in genclass.dev's scanner.** The short labels count only where governments use
   them: `go` before jp, kr, th, id, ke, tz, ug, cr and ci; `gv` before at and ao; `gc` before ca (so `shop.go.co`,
   `go.io` and `gc.ai` pass). Added: anything under `fed.us`, `gov.scot`, `gov.wales`, `gov.yt.ca` and `gouv.yt.ca`, and

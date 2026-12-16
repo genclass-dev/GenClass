@@ -22,9 +22,9 @@ export function pinned(version: string): string {
   return `${PACKAGE}@${version}`;
 }
 
-/** `@genclass/runtime@<RUNTIME_VERSION>`: what the server runs and prints. */
-export function pinnedRuntime(): string {
-  return `@genclass/runtime@${RUNTIME_VERSION}`;
+/** `@genclass/runtime@<RUNTIME_VERSION>`: what the server runs and prints (another exact version when given: tests). */
+export function pinnedRuntime(version: string = RUNTIME_VERSION): string {
+  return `@genclass/runtime@${version}`;
 }
 
 /** The stdio server entry most clients take (`mcpServers.genclass`). */

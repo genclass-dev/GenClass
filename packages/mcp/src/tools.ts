@@ -186,7 +186,7 @@ export const TOOLS: ToolDef[] = [
         hosted: { type: "boolean", description: "Run on the genclass.dev page check instead of this machine (public pages only; adds accessibility, speed and security). It sends the URL there, so ask the user first." },
         maxLoads: { type: "integer", minimum: 1, maximum: 20, description: "Local scan: page loads it may start (default 4). Passed as --max-loads; needs a runtime with the scan limit flags (newer than 0.3.0)." },
         concurrency: { type: "integer", minimum: 1, maximum: 4, description: "Local scan: page loads at once (default 1). Passed as --concurrency; needs a runtime with the scan limit flags (newer than 0.3.0)." },
-        delay: { type: "number", minimum: 0, maximum: 60, description: "Local scan: least seconds between two page loads on one host (default 1). Passed as --delay; needs a runtime with the scan limit flags (newer than 0.3.0)." },
+        delay: { type: "number", minimum: 0, maximum: 60, description: "Local scan: least seconds between two requests to one host, page loads and the redirect walk's GETs (default 1). Passed as --delay; needs a runtime with the scan limit flags (newer than 0.3.0)." },
       },
       required: ["url"],
       additionalProperties: false,

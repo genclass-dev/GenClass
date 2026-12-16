@@ -18,11 +18,14 @@
 // createRequire and imported only when found; it is never a dependency of this package (AGENTS.md rule 7).
 //
 // Limits on a site this computer does not run (docs/runtime/SCANNING.md; safeguards.mjs): a government site is never
-// scanned, local or hosted. Before the browser starts, the address's redirects are followed here (walkRedirects: GET,
-// at most 5 hops, each checked against the government rule before it is asked), because Chromium follows redirects
-// itself and Playwright never shows those hops to a route; a walk that ends on a government site scans nothing. In the
-// browser, a main-frame navigation to a government site (the page's own script moving it on) is aborted, and a page
-// that still ends on one is dropped. The local scan starts at most SCAN_LIMITS.maxLoads page loads,
+// scanned, local or hosted. Before the browser loads the page, the address's redirects are followed here
+// (walkRedirects: GET with the browser's own user agent and the cookies set on earlier hops, at most WALK_HOPS hops as
+// Chromium, each checked against the government rule before it is asked), because Chromium follows redirects itself
+// and Playwright never shows those hops to a route. A walk that ends on a government site scans nothing, and so does
+// one that cannot end on a page (too many redirects, a Location that is not an address, another scheme). What the walk
+// cannot see (its request failed, or the site redirects the browser elsewhere) is the browser's: a page that ends on a
+// government site is dropped after its load. In the browser, a navigation of the page or of a popup to a government
+// site (the page's own script moving it on) is aborted. The local scan starts at most SCAN_LIMITS.maxLoads page loads,
 // SCAN_LIMITS.concurrency at once, at least SCAN_LIMITS.delayS apart on one host (flags change each; the walk's
 // requests share the gap), and stops when the site shows strain (HTTP 429 or 503, Retry-After, two timeouts in a row,
 // a first byte much slower than the first load's), keeping what it measured and saying so. A site on this machine or
@@ -356,10 +359,11 @@ const phoneUa = (major) => `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit
 /**
  * The user agent of each size: Chromium's own on the desktop and a Pixel's on the phone, each followed by UA_TOKEN
  * unless `plain`. Chromium's own is read from a blank page (no request); undefined (Playwright's default) without it.
+ * The redirect walk sends the first size's, so the site answers it as it answers the browser.
  */
 async function userAgents(browser, plain) {
   const major = String(browser.version()).split(".")[0];
-  if (plain) return { desktop: undefined, phone: phoneUa(major) };
+  const tag = (ua) => (plain ? ua : `${ua} ${UA_TOKEN}`);
   let base = null;
   const ctx = await browser.newContext().catch(() => null);
   if (ctx) {
@@ -372,24 +376,35 @@ async function userAgents(browser, plain) {
       await ctx.close().catch(() => undefined);
     }
   }
-  return { desktop: base ? `${base} ${UA_TOKEN}` : undefined, phone: `${phoneUa(major)} ${UA_TOKEN}` };
+  return { desktop: base ? tag(base) : undefined, phone: tag(phoneUa(major)) };
 }
 
 /**
- * The route that aborts a main-frame navigation to a government site (a typed address is refused before this; this is
- * the page's own script moving it on, or a link it follows). Only requests to a government host reach the handler;
- * anything else of theirs (an embedded script or image) is the page's own and goes on. `skipped()` counts the aborts.
+ * The route that aborts a top-level navigation to a government site: the page's own (a typed address is refused before
+ * this; this is the page's script moving it on, or a link it follows) or a popup's. Only requests to a government host
+ * reach the handler; anything else of theirs that the page embeds (an iframe, a script, an image) is the page's own and
+ * goes on. A navigation whose frame does not exist yet (a popup's first one: Playwright's request.frame() throws) is
+ * taken as top-level, and so is a request that cannot be read. `skipped()` counts the aborts.
  */
 export function governmentRoute(skipped) {
   return {
     match: (u) => isGovernmentHost(u.hostname),
     handler: async (route) => {
-      let nav = false;
+      let nav = true;
       try {
         const req = route.request();
-        nav = req.isNavigationRequest() && !req.frame().parentFrame();
+        nav = req.isNavigationRequest();
+        if (nav) {
+          let parent = null;
+          try {
+            parent = req.frame().parentFrame();
+          } catch {
+            parent = null;
+          }
+          nav = !parent;
+        }
       } catch {
-        nav = false;
+        nav = true;
       }
       try {
         if (nav) {
@@ -434,11 +449,12 @@ async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCS
     res.finalUrl = page.url();
     if (response) {
       res.retryAfter = response.headers()["retry-after"] ?? null;
+      // the time to the first byte, or none (the strain watch then has no time to compare): the whole load is not one
       try {
         const t = response.request().timing();
-        res.firstByteMs = t && t.responseStart > 0 ? t.responseStart : Date.now() - started;
+        res.firstByteMs = t && t.responseStart > 0 ? t.responseStart : null;
       } catch {
-        res.firstByteMs = Date.now() - started;
+        res.firstByteMs = null;
       }
     }
     // a page that ended on a government site is dropped unread; a site that is busy or asked to wait is not measured
@@ -552,16 +568,8 @@ async function scanLocal(pw, url, o, notes) {
   const t = { now: () => Date.now(), wait: sleep };
   const pace = scanPacer(url, lim, t);
   const sizes = o.phone ? [VIEWS.phone] : [VIEWS.desktop, VIEWS.phone];
-  // before the browser: where the address's redirects end, asked here hop by hop (never a government hop)
-  if (!privateHost(url)) {
-    const walk = await walkRedirects(url, { pace, ua: o.plainUa ? `genclass-runtime/${VERSION}` : UA_TOKEN });
-    if (walk.gov) return { gov: true, views: [] };
-    if (walk.busy) {
-      notes.push(`${STOP_MESSAGE} The page was not loaded.`);
-      const why = `${STOP_MESSAGE} (HTTP ${walk.status}${walk.retryAfter ? `, Retry-After ${String(walk.retryAfter).slice(0, 40)}` : ""})`;
-      return { browser: "Chromium (not started)", gov: false, views: sizes.map((v) => notLoaded(v, why)) };
-    }
-  }
+  const local = privateHost(url);
+  // the browser starts first (that asks nothing of the site), so the redirect walk can send its user agent
   let browser;
   try {
     browser = await chromium.launch({ headless: true });
@@ -571,10 +579,26 @@ async function scanLocal(pw, url, o, notes) {
     throw e;
   }
   try {
+    const ua = await userAgents(browser, o.plainUa);
+    // before any page load: where the address's redirects end, asked here hop by hop (never a government hop)
+    if (!local) {
+      const walk = await walkRedirects(url, { pace, ua: ua[sizes[0].id] ?? (o.plainUa ? `genclass-runtime/${VERSION}` : UA_TOKEN) });
+      if (walk.gov) return { gov: true, views: [] };
+      if (walk.busy) {
+        notes.push(`${STOP_MESSAGE} The page was not loaded.`);
+        const why = `${STOP_MESSAGE} (HTTP ${walk.status}${walk.retryAfter ? `, Retry-After ${String(walk.retryAfter).slice(0, 40)}` : ""})`;
+        return { browser: `Chromium ${browser.version()}`, gov: false, views: sizes.map((v) => notLoaded(v, why)) };
+      }
+      // a chain the walk could not follow to a page could take the browser where nothing was checked: nothing loads
+      // (a failed request is different: the browser tries, and the check after its load is the backstop)
+      if (walk.error && !walk.failed) {
+        const why = `not loaded: its redirects could not be followed to a page (${walk.error})`;
+        notes.push(`The page was not loaded: GenClass follows a page's redirects before loading it, and these did not end on a page (${walk.error}).`);
+        return { browser: `Chromium ${browser.version()}`, gov: false, views: sizes.map((v) => notLoaded(v, why)) };
+      }
+    }
     const script = initScript(distDir);
     const timeoutMs = (o.timeout ?? 30) * 1000;
-    const ua = await userAgents(browser, o.plainUa);
-    const local = privateHost(url);
     const got = await loadViews(url, sizes, (view, bypassCSP) => scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP, ua[view.id], local), lim, notes, t, pace);
     return { browser: `Chromium ${browser.version()}`, ...got };
   } finally {
@@ -585,8 +609,69 @@ async function scanLocal(pw, url, o, notes) {
 /** A size that was not loaded, and why. */
 const notLoaded = (view, why) => ({ id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: why, findings: [] });
 
-/** The redirect walk's own requests, at most: the address and 5 hops. They share the scan's gap; --max-loads counts page loads only. */
-const WALK_REQUESTS = 6;
+/** The redirects the walk follows at most: Chromium's own limit, so the walk sees every hop the browser would follow. */
+export const WALK_HOPS = 20;
+/** The redirect walk's own requests, at most: the address and WALK_HOPS hops. They share the scan's gap; --max-loads counts page loads only. */
+const WALK_REQUESTS = WALK_HOPS + 1;
+
+/**
+ * The cookies a site sets during the redirect walk, sent back on its later hops as a browser would, so a site that
+ * redirects until it sees its cookie ends the walk where it ends the browser. Name and value only: host-only unless a
+ * Domain the host is in is named; Secure ones over https only; an expired one is dropped. Path and SameSite are not
+ * read. Nothing is kept after the walk.
+ */
+function cookieJar() {
+  const jar = new Map();
+  return {
+    /** @param {URL} u @param {Headers} headers */
+    take(u, headers) {
+      const host = u.hostname.toLowerCase();
+      const one = headers.get("set-cookie");
+      const lines = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : one ? [one] : [];
+      for (const line of lines.slice(0, 50)) {
+        const [pair, ...attrs] = String(line).split(";");
+        const eq = pair.indexOf("=");
+        if (eq <= 0) continue;
+        const name = pair.slice(0, eq).trim();
+        const value = pair.slice(eq + 1).trim();
+        let domain = host;
+        let hostOnly = true;
+        let secure = false;
+        let gone = false;
+        let refused = false;
+        for (const a of attrs) {
+          const at = a.indexOf("=");
+          const key = (at < 0 ? a : a.slice(0, at)).trim().toLowerCase();
+          const val = at < 0 ? "" : a.slice(at + 1).trim();
+          if (key === "domain" && val) {
+            const d = val.replace(/^\./, "").toLowerCase();
+            // a browser refuses a cookie for a domain the host is not in
+            if (d.includes(".") && (host === d || host.endsWith(`.${d}`))) {
+              domain = d;
+              hostOnly = false;
+            } else refused = true;
+          } else if (key === "secure") secure = true;
+          else if (key === "max-age" && Number(val) <= 0) gone = true;
+          else if (key === "expires" && Date.parse(val) <= Date.now()) gone = true;
+        }
+        if (refused) continue;
+        const k = `${domain}\u0000${hostOnly}\u0000${name}`;
+        if (gone) jar.delete(k);
+        else if (jar.size < 200 || jar.has(k)) jar.set(k, { domain, hostOnly, name, value, secure });
+      }
+    },
+    /** @param {URL} u */
+    header(u) {
+      const host = u.hostname.toLowerCase();
+      const out = [];
+      for (const c of jar.values()) {
+        if (c.secure && u.protocol !== "https:") continue;
+        if (host === c.domain || (!c.hostOnly && host.endsWith(`.${c.domain}`))) out.push(`${c.name}=${c.value}`);
+      }
+      return out.join("; ");
+    },
+  };
+}
 
 /**
  * One scan's pacer: the redirect walk and the page loads share its gap on a host (none on this machine or its
@@ -598,18 +683,22 @@ export function scanPacer(url, lim, t = { now: () => Date.now(), wait: sleep }) 
 
 /**
  * Where an address's redirects end, asked from Node before a browser loads it: GET with `redirect: "manual"`, at most
- * `maxHops` hops, each through `pace` (the scan's budget and gap) and checked against the government rule before it
- * is asked, so a redirect to a government site is never requested. The body of an answer is not read.
- * Returns `{ finalUrl, gov, busy, status, retryAfter, error }`: `gov` when a hop is a government site's; `busy` when
- * the last answer was 429 or 503 or carried Retry-After; `error` when the walk could not finish (the browser then
- * tries, and the check after its load is the backstop).
+ * `maxHops` hops (WALK_HOPS, Chromium's limit), each through `pace` (the scan's budget and gap) and checked against the
+ * government rule before it is asked, so a redirect to a government site is never requested. It sends `ua` (the
+ * browser's own user agent) and the cookies the site set on earlier hops. The body of an answer is not read.
+ * Returns `{ finalUrl, gov, busy, status, retryAfter, error, failed }`: `gov` when a hop is a government site's; `busy`
+ * when an answer was 429 or 503, or a page (not a redirect) carried Retry-After; `error` when the walk could not end
+ * on a page: `failed` when that is because a request failed (a timeout, a refused connection: the browser then tries,
+ * and the check after its load is the backstop), else the chain itself cannot end on a page (too many redirects, a
+ * Location that is not an address, another scheme) and nothing should load it.
  * @param {string} url
  * @param {{ pace: { take(): boolean, turn(host: string): Promise<void> }, fetchFn?: typeof fetch, maxHops?: number, timeoutMs?: number, ua?: string }} o
  */
 export async function walkRedirects(url, o) {
   const fetchFn = o.fetchFn ?? globalThis.fetch;
-  const maxHops = o.maxHops ?? 5;
-  const end = (finalUrl, more) => ({ finalUrl, gov: false, busy: false, status: null, retryAfter: null, error: null, ...more });
+  const maxHops = o.maxHops ?? WALK_HOPS;
+  const jar = cookieJar();
+  const end = (finalUrl, more) => ({ finalUrl, gov: false, busy: false, status: null, retryAfter: null, error: null, failed: false, ...more });
   let at = url;
   for (let hop = 0; ; hop++) {
     let u;
@@ -623,11 +712,12 @@ export async function walkRedirects(url, o) {
     if (hop > maxHops) return end(at, { error: "too many redirects" });
     if (!o.pace.take()) return end(at, { error: "budget" });
     await o.pace.turn(u.hostname);
+    const cookie = jar.header(u);
     let r;
     try {
-      r = await fetchFn(at, { method: "GET", redirect: "manual", headers: { "user-agent": o.ua ?? UA_TOKEN, accept: "text/html,*/*;q=0.8" }, signal: AbortSignal.timeout(o.timeoutMs ?? 15_000) });
+      r = await fetchFn(at, { method: "GET", redirect: "manual", headers: { "user-agent": o.ua ?? UA_TOKEN, accept: "text/html,*/*;q=0.8", ...(cookie ? { cookie } : {}) }, signal: AbortSignal.timeout(o.timeoutMs ?? 15_000) });
     } catch (e) {
-      return end(at, { error: String(e?.cause?.code || e?.name || "request failed") });
+      return end(at, { error: String(e?.cause?.code || e?.name || "request failed"), failed: true });
     }
     try {
       await r.body?.cancel();
@@ -636,8 +726,15 @@ export async function walkRedirects(url, o) {
     }
     const status = r.status;
     const retryAfter = r.headers.get("retry-after");
-    if (status === 429 || status === 503 || retryAfter) return end(at, { busy: true, status, retryAfter });
-    const location = status >= 300 && status < 400 ? r.headers.get("location") : null;
+    const redirect = status >= 300 && status < 400;
+    // 429 and 503 ask to wait; Retry-After on a redirect only says when to follow it, and a browser follows at once
+    if (status === 429 || status === 503 || (retryAfter && !redirect)) return end(at, { busy: true, status, retryAfter });
+    try {
+      jar.take(u, r.headers);
+    } catch {
+      /* a cookie that cannot be read is not sent */
+    }
+    const location = redirect ? r.headers.get("location") : null;
     if (!location) return end(at, { status });
     try {
       at = new URL(location, at).href;

@@ -17,7 +17,7 @@ genclass.dev may not keep them. Everything else here is in this repository's cod
 | tool | runs on | what it requests from the site | user agent |
 |---|---|---|---|
 | Cyber Safe ([genclass.dev/cyber-safe](https://genclass.dev/cyber-safe) and a project's Cyber Safe section) | genclass.dev | GET of the home page (at most 1.5 MB, 8 s) and of up to 6 of the site's own scripts (at most 2 MB, 6 s each); redirects followed one hop at a time, at most 5. For a project, also the lockfiles of the GitHub repository linked through the GitHub App. The advisory feeds (OSV, CISA) are asked about the packages found, never about the site. | `GenClass Cyber Safe (+https://genclass.dev/cyber-safe)` |
-| `scan` on your computer (the default of `npx @genclass/runtime scan`, `--local` in `genclass scan`, `genclass_scan` without `hosted`) | your computer | first, for a site this computer does not run, a GET of the address and of each redirect it gives, one hop at a time, at most 5 (the body is not read), so no hop to a government site is ever asked; then headless Chromium loads the page like a browser, at desktop and phone sizes; the page's own requests are a browser's. It presses Tab and scrolls. It never clicks, types or submits. | Chromium's, followed by `GenClassScan/1.0 (+https://genclass.dev/scan)` (`--plain-ua` leaves that out); the redirect walk's GET sends `GenClassScan/1.0 (+https://genclass.dev/scan)` alone, or `genclass-runtime/<version>` with `--plain-ua` |
+| `scan` on your computer (the default of `npx @genclass/runtime scan`, `--local` in `genclass scan`, `genclass_scan` without `hosted`) | your computer | first, for a site this computer does not run, a GET of the address and of each redirect it gives, one hop at a time, at most 20 like Chromium, with the cookies the site set on earlier hops (the body is not read); a hop to a government site is never asked, and an address whose redirects do not end on a page (more than 20, or a redirect to something that is not a web address) is not loaded. Then headless Chromium loads the page like a browser, at desktop and phone sizes; the page's own requests are a browser's. It presses Tab and scrolls. It never clicks, types or submits. | Chromium's, followed by `GenClassScan/1.0 (+https://genclass.dev/scan)` (`--plain-ua` leaves that out); the redirect walk sends the same user agent as the first size the browser loads |
 | `scan --hosted` (the default of `genclass scan`, `genclass_scan` with `hosted: true`) | genclass.dev's page check | the address goes to genclass.dev, and its browser loads the page there | the page check's, with `GenClassScan` in it |
 | `genclass suggest`, when it knows the app's address | your computer | GET of the home page, the `https://` and `http://` roots, the `www.` or bare twin, `/robots.txt`, the sitemap, `/llms.txt`, a path that should not exist (`/genclass-check-404-b7f3k9q2x`) and `/favicon.ico` when the page names no icon; DNS lookups of the domain's MX and TXT records and of `_dmarc`'s TXT | `genclass-cli (+https://genclass.dev)` |
 | `genclass site` (the site check) | genclass.dev's scanner | an active check (section 5): it opens the site's pages, checks their links, clicks buttons, tabs and menus, and can sign in with a test account | the scanner's, with `GenClassScan` in it |
@@ -32,7 +32,7 @@ then block the local scan too; on your own site, `--plain-ua` leaves the token o
 | tool | requests a run | at once | gap on one host | change it with |
 |---|---|---|---|---|
 | Cyber Safe | 16, redirect hops included; 6 scripts | 3 script reads | 200 ms | Worker vars `CYBER_MAX_REQUESTS`, `CYBER_MAX_SCRIPTS`, `CYBER_CONCURRENCY`, `CYBER_GAP_MS` (`telemetry-worker/wrangler.toml`) |
-| `scan` on your computer | 4 page loads (two sizes, each once more when the page's Content-Security-Policy refused the checks), plus at most 6 GETs of the redirect walk | 1 | 1 s, the walk's GETs included | `--max-loads` (1 to 20), `--concurrency` (1 to 4), `--delay` (seconds, 0 to 60); `genclass_scan`'s `maxLoads`, `concurrency`, `delay` |
+| `scan` on your computer | 4 page loads (two sizes, each once more when the page's Content-Security-Policy refused the checks), plus at most 21 GETs of the redirect walk (one for an address that does not redirect) | 1 | 1 s, the walk's GETs included | `--max-loads` (1 to 20), `--concurrency` (1 to 4), `--delay` (seconds, 0 to 60); `genclass_scan`'s `maxLoads`, `concurrency`, `delay` |
 | `genclass suggest` | 30 (a healthy site takes 10 to 16) | 4 | 100 ms | `--max-requests` (1 to 200), `--concurrency` (1 to 16), `--gap-ms` (0 to 60000); `collectSiteFacts`' `limits` option in `packages/cli/src/suggest/site.mjs` |
 | the visual bench | one load per site and configuration | the runner's | none | `bench/visual/run.mjs` |
 
@@ -42,8 +42,9 @@ check of it is answered "This site was checked many times in the last minute". A
 (that limit, the site's strain, or the request budget) is shown with its note but never saved over the project's last
 full report: the saved report and its time stay, and the next check tries again.
 
-Cyber Safe, `scan` and `genclass suggest` stop early when the site shows strain: an HTTP 429 or 503, a `Retry-After` header, two timeouts in a row,
-or an answer more than 3 times slower than the first one and over 5 seconds. Answers are timed to their headers (a
+Cyber Safe, `scan` and `genclass suggest` stop early when the site shows strain: an HTTP 429 or 503, a `Retry-After`
+header (`scan`'s redirect walk follows a redirect that carries one, as a browser does), two timeouts in a row, or an
+answer more than 3 times slower than the first one and over 5 seconds. Answers are timed to their headers (a
 large page on a slow link is not strain), and "the first one" is the home page's own answer: a redirect (3xx) before
 it, a script or a robots.txt never sets it. The tool then asks nothing more, keeps what it already read, and says:
 "Stopped early: the site started to slow down or asked us to wait." `genclass suggest` reads the home page and its
@@ -68,10 +69,27 @@ hosted), `genclass_scan` (the MCP server checks the address itself before it run
 `packages/mcp/src/government.ts`), `genclass suggest`, `genclass fix <address>`, `genclass site` and Cyber Safe, each
 with "GenClass does not check government websites." (`genclass fix` and `genclass site` exit with code 2 and ask
 genclass.dev nothing). A page whose redirects end on one is dropped, with whatever was read: `scan`, Cyber Safe and
-`genclass suggest` follow redirects one hop at a time and check each hop before asking it, and the local scan's browser
-also aborts a move of the whole page to a government site (a page's own script sending it there). Any other request a
-tool would make to one (a sitemap on another host, a script, a redirect of a script, a link) is not sent, and is
-counted as "skipped: government site". The visual bench lists none, and skips and counts any that is added.
+`genclass suggest` follow redirects one hop at a time and check each hop before asking it. Any other request a tool
+would make to one (a sitemap on another host, a script, a redirect of a script, a link) is not sent, and is counted as
+"skipped: government site". The visual bench lists none, and skips and counts any that is added.
+
+What the local `scan` cannot fully control is its browser, which loads the page as any visitor's would:
+
+- Before the page loads, the scan follows its redirects itself, with the browser's user agent and the cookies the site
+  set on the way, and checks each hop. Chromium then follows the same redirects on its own, and Playwright does not
+  show those hops to the scan. When the scan could not see where they end (its request failed, the site answers the
+  browser differently, or the page's own script sends it on to an address that redirects), a government page can load
+  in the browser; it is then dropped, with everything read on the page, and nothing of it is reported.
+- In the browser, a navigation of the page, or of a popup it opens, to a government address is aborted and counted.
+- An iframe, a script or an image from a government host that the page itself embeds loads as it does for every
+  visitor: it is the page's own request, not one the scan makes.
+- `genclass_scan` runs a local scan of a site this computer does not run only with a runtime that has these
+  safeguards (newer than 0.3.0, the project's own or the one the MCP server pins); with an older one it scans only the
+  project's own dev server, and a public page only with `hosted: true`.
+
+One request goes to a government host and is not a check of a site: Cyber Safe reads CISA's list of known exploited
+vulnerabilities (`www.cisa.gov`, the KEV feed), a data file kept in Cloudflare's cache for 3 hours, to say which of
+the packages it found are exploited. It never asks CISA about the site being checked.
 
 A host is a government's when it is, or ends with a dot and:
 
@@ -90,9 +108,9 @@ A host is a government's when it is, or ends with a dot and:
   citywindsor.ca and longueuil.quebec among them), Canadian police services, europa.eu, nhs.uk, bund.de and a few
   more. Add one there, one per line.
 
-The same rule, word for word, is in genclass.dev's scanner (genclass-site, `scan-worker/src/government.ts`), and both
-repositories test it with the same table of refused and passed hosts. An ordinary `.ca`, `.com` or `.org` name is
-never refused because of a word in it: `shopify.ca`, `cbc.ca`, `rbc.com`, `example.ca`, `gov-tech.com`,
+The same rule, with the same answers, is in genclass.dev's scanner (genclass-site, `scan-worker/src/government.ts`),
+and both repositories test it with the same table of refused and passed hosts. An ordinary `.ca`, `.com` or `.org`
+name is never refused because of a word in it: `shopify.ca`, `cbc.ca`, `rbc.com`, `example.ca`, `gov-tech.com`,
 `government.ca`, `gc.ca.example.com` and `ontario.ca.com` are checked like any site.
 
 ## 4. Requests that change something on a site

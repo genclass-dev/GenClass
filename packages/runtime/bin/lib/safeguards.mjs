@@ -4,8 +4,8 @@
 //
 // Used by `scan` (scan.mjs), the genclass command's site facts (packages/cli/src/suggest/site.mjs), Cyber Safe in
 // the collector (telemetry-worker/src/cyber-detect.ts) and the visual bench's public sites (bench/visual/corpus.mjs),
-// so they agree on what they refuse. The MCP server carries a generated copy of the government rule
-// (packages/mcp/src/government.ts, written by `npm run sync -w @genclass/mcp`).
+// so they agree on what they refuse. The MCP server carries a generated copy of the government rule and of
+// isPrivateHost (packages/mcp/src/government.ts, written by `npm run sync -w @genclass/mcp`).
 //
 // The government rule has a twin in the private genclass-site repository: scan-worker/src/government.ts
 // (governmentHost), used by the hosted page check and the site check. Keep the two in step: the same rule, the same
@@ -23,7 +23,7 @@ export const STOP_MESSAGE = "Stopped early: the site started to slow down or ask
 /** How a skipped request to a government host is counted. */
 export const SKIPPED_GOV = "skipped: government site";
 
-// government:start (the rule, copied as it is into packages/mcp/src/government.ts by `npm run sync -w @genclass/mcp`)
+// government:start (copied as it is into packages/mcp/src/government.ts by `npm run sync -w @genclass/mcp`)
 
 /** The refusal, in the words every tool prints. */
 export const GOV_MESSAGE = "GenClass does not check government websites.";
@@ -159,23 +159,25 @@ export function isGovernmentHost(input) {
   return GOV_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
 }
 
-// government:end
-
 /**
  * A loopback, private or link-local address, or a name only this network knows (localhost, *.localhost, *.local,
  * *.internal, *.test, a single label): a site on this machine or its network, which the person runs. The scan never
  * sends one to the hosted check, and a tool applies no strain stop and no gap to one (its request budget stays).
- * Takes a host or a whole address.
+ * Takes a host or a whole address; "" (nothing readable) is not one.
  * @param {unknown} input
  * @returns {boolean}
  */
 export function isPrivateHost(input) {
   const h = normaliseHost(input);
+  // nothing readable is no host at all, not this machine
+  if (!h) return false;
   if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".test") || (!h.includes(".") && !h.includes(":"))) return true;
   if (/^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) return true;
   if (h.includes(":") && (h === "::1" || h === "::" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:"))) return true;
   return false;
 }
+
+// government:end
 
 /** When a site shows strain: a response more than `slowFactor` times the first one and over `slowMs`, or `timeouts` in a row. */
 export const STRAIN = { slowFactor: 3, slowMs: 5000, timeouts: 2 };

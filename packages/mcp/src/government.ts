@@ -1,7 +1,9 @@
 // GenClass does not check government websites: the rule genclass_scan refuses one by (src/scan.ts runScan), before
-// anything runs. Generated: a copy of packages/runtime/bin/lib/safeguards.mjs (between its government:start and
-// government:end markers) written by `npm run sync -w @genclass/mcp` (test/manifests.test.ts). Do not edit it here;
-// change the rule there and sync. test/government.test.ts runs the runtime's refused/passed table against this copy.
+// anything runs, and the test of a site on this machine or its network (isPrivateHost), which says when a runtime
+// without the scan's safeguards may still run. Generated: a copy of packages/runtime/bin/lib/safeguards.mjs (between
+// its government:start and government:end markers) written by `npm run sync -w @genclass/mcp`
+// (test/manifests.test.ts). Do not edit it here; change the rule there and sync. test/government.test.ts runs the
+// runtime's refused/passed table against this copy.
 
 /** The refusal, in the words every tool prints. */
 export const GOV_MESSAGE = "GenClass does not check government websites.";
@@ -135,4 +137,22 @@ export function isGovernmentHost(input: unknown): boolean {
   if (last === "us" && (second === "fed" || (n >= 3 && US_STATES.has(second)))) return true;
   if (second === "gov" && (last === "scot" || last === "wales")) return true;
   return GOV_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+}
+
+/**
+ * A loopback, private or link-local address, or a name only this network knows (localhost, *.localhost, *.local,
+ * *.internal, *.test, a single label): a site on this machine or its network, which the person runs. The scan never
+ * sends one to the hosted check, and a tool applies no strain stop and no gap to one (its request budget stays).
+ * Takes a host or a whole address; "" (nothing readable) is not one.
+ * @param {unknown} input
+ * @returns {boolean}
+ */
+export function isPrivateHost(input: unknown): boolean {
+  const h = normaliseHost(input);
+  // nothing readable is no host at all, not this machine
+  if (!h) return false;
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".test") || (!h.includes(".") && !h.includes(":"))) return true;
+  if (/^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) return true;
+  if (h.includes(":") && (h === "::1" || h === "::" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:"))) return true;
+  return false;
 }

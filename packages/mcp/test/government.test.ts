@@ -6,9 +6,9 @@
 
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM module without types
-import { isGovernmentHost as runtimeRule } from "../../runtime/bin/lib/safeguards.mjs";
+import { isGovernmentHost as runtimeRule, isPrivateHost as runtimePrivate } from "../../runtime/bin/lib/safeguards.mjs";
 import { PASSED, REFUSED } from "../../runtime/test/install/government-table.js";
-import { GOV_MESSAGE, GOV_DOMAINS, isGovernmentHost } from "../src/government.js";
+import { GOV_MESSAGE, GOV_DOMAINS, isGovernmentHost, isPrivateHost } from "../src/government.js";
 import { runScan, scanCommand, type Runner } from "../src/scan.js";
 import { TOOLS } from "../src/tools.js";
 
@@ -20,6 +20,13 @@ describe("genclass_scan: the government rule's copy (src/government.ts)", () => 
     const hosts = [...REFUSED, ...PASSED, ...GOV_DOMAINS, ...GOV_DOMAINS.map((d) => `www.${d}`), "https://www.canada.ca/en.html", "http://localhost:5173/", "https://shop.example.com/cart"];
     for (const h of hosts) expect(isGovernmentHost(h), h).toBe(runtimeRule(h));
     expect(GOV_MESSAGE).toBe("GenClass does not check government websites.");
+  });
+
+  it("carries the runtime's isPrivateHost too (which says when a runtime without the scan's safeguards may run)", () => {
+    const hosts = ["localhost", "http://localhost:5173/", "127.0.0.1", "http://[::1]:8080/", "app.localhost", "shop.test", "10.0.0.2", "192.168.1.4", "172.20.0.1", "100.64.0.1", "intranet", "dev.local", "[fd00::1]", "example.com", "https://shop.example/", "172.32.0.1", "8.8.8.8", "", "not a host"];
+    for (const h of hosts) expect(isPrivateHost(h), h).toBe(runtimePrivate(h));
+    expect(isPrivateHost("http://localhost:5173/")).toBe(true);
+    expect(isPrivateHost("https://example.com/")).toBe(false);
   });
 });
 
@@ -37,8 +44,8 @@ describe("genclass_scan: a government URL is refused before anything runs", () =
       }
     }
     expect(calls).toBe(0);
-    // an ordinary .ca site runs
-    await runScan({ url: "https://shopify.ca/" }, "/tmp", run);
+    // an ordinary .ca site runs (with a runtime that has the scan's safeguards: src/scan.ts)
+    await runScan({ url: "https://shopify.ca/" }, "/tmp", run, "0.3.1");
     expect(calls).toBe(1);
   });
 
@@ -60,8 +67,8 @@ describe("genclass_scan: maxLoads, concurrency and delay (the runtime's scan lim
     expect(scanCommand("/tmp", "https://shop.example/", {}).args).not.toEqual(expect.arrayContaining(["--max-loads"]));
     const seen: string[][] = [];
     const run: Runner = async (_c, args) => (seen.push(args), { code: 2, stdout: "", stderr: "x" });
-    await runScan({ url: "https://shop.example/" }, "/tmp", run);
-    await runScan({ url: "https://shop.example/", maxLoads: 2, concurrency: 2, delay: 0.5 }, "/tmp", run);
+    await runScan({ url: "https://shop.example/" }, "/tmp", run, "0.3.1");
+    await runScan({ url: "https://shop.example/", maxLoads: 2, concurrency: 2, delay: 0.5 }, "/tmp", run, "0.3.1");
     expect(seen[0]!.some((a) => /^--(max-loads|concurrency|delay)$/.test(a))).toBe(false);
     const tail = seen[1]!.slice(seen[1]!.indexOf("--local"));
     expect(tail).toEqual(["--local", "--max-loads", "2", "--concurrency", "2", "--delay", "0.5"]);
@@ -71,7 +78,7 @@ describe("genclass_scan: maxLoads, concurrency and delay (the runtime's scan lim
     let calls = 0;
     const run: Runner = async () => (calls++, { code: 0, stdout: "", stderr: "" });
     for (const bad of [{ maxLoads: 0 }, { maxLoads: 2.5 }, { concurrency: 9 }, { delay: -1 }, { delay: "1" }]) {
-      const r = await runScan({ url: "https://shop.example/", ...bad }, "/tmp", run);
+      const r = await runScan({ url: "https://shop.example/", ...bad }, "/tmp", run, "0.3.1");
       expect(r.isError, JSON.stringify(bad)).toBe(true);
       expect(r.text).toMatch(/must be a (whole )?number from/);
     }

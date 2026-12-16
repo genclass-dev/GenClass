@@ -10,7 +10,7 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 import { RUNTIME_VERSION } from "../src/clients.js";
 import { McpServer } from "../src/mcp.js";
-import { localScanBin, runScan, scanCommand, scanText, type Runner, type ScanReport } from "../src/scan.js";
+import { binHasSafeguards, localScanBin, runScan, runtimeHasSafeguards, SAFEGUARDS_AFTER, scanCommand, scanText, type Runner, type ScanReport } from "../src/scan.js";
 import { TOOLS, callTool } from "../src/tools.js";
 
 const roots: string[] = [];
@@ -42,6 +42,17 @@ const REPORT: ScanReport = {
   notes: [],
 };
 
+/** A project folder whose @genclass/runtime has `scan` and, unless `safeguards` is false, the scan's safeguards. */
+const project = (safeguards = true) => {
+  const d = dir();
+  const bin = join(d, "node_modules", "@genclass", "runtime", "bin");
+  mkdirSync(join(bin, "lib"), { recursive: true });
+  writeFileSync(join(bin, "genclass-runtime.mjs"), "");
+  writeFileSync(join(bin, "lib", "scan.mjs"), "");
+  if (safeguards) writeFileSync(join(bin, "lib", "safeguards.mjs"), "");
+  return d;
+};
+
 const fake = (r: { code: number | null; stdout?: string; stderr?: string }, calls: { cmd: string; args: string[]; cwd: string }[] = []): Runner =>
   async (cmd, args, o) => {
     calls.push({ cmd, args, cwd: o.cwd });
@@ -64,6 +75,7 @@ describe("genclass_scan: the command (AGENT.md §4.2)", () => {
     expect(RUNTIME_VERSION).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
     expect(c1.args).toEqual(["-y", `@genclass/runtime@${RUNTIME_VERSION}`, "scan", "https://example.com/", "--json", "--phone", "--hosted"]);
     expect(c1.via).toBe(`npx @genclass/runtime@${RUNTIME_VERSION}`);
+    expect(c1.safeguards).toBe(runtimeHasSafeguards(RUNTIME_VERSION));
     // without hosted: --local, so the server never sends a URL off the machine on its own
     expect(scanCommand(d, "https://example.com/", {}).args.at(-1)).toBe("--local");
     expect(c1.cmd).toMatch(/^npx/);
@@ -73,12 +85,51 @@ describe("genclass_scan: the command (AGENT.md §4.2)", () => {
     writeFileSync(join(pkg, "genclass-runtime.mjs"), "");
     expect(localScanBin(d)).toBeNull();
     writeFileSync(join(pkg, "lib", "scan.mjs"), "");
+    writeFileSync(join(pkg, "lib", "safeguards.mjs"), "");
     mkdirSync(join(d, "src", "app"), { recursive: true });
     expect(localScanBin(join(d, "src", "app"))).toBe(join(pkg, "genclass-runtime.mjs"));
     const c2 = scanCommand(join(d, "src", "app"), "https://example.com/", {});
     expect(c2.cmd).toBe(process.execPath);
     expect(c2.args).toEqual([join(pkg, "genclass-runtime.mjs"), "scan", "https://example.com/", "--json", "--local"]);
     expect(c2.via).toContain("project's @genclass/runtime");
+    expect(c2.safeguards).toBe(true);
+  });
+
+  it("a runtime with the scan's safeguards first: the project's, then the pinned one; without them, the project's (it is on disk)", () => {
+    expect(SAFEGUARDS_AFTER).toBe("0.3.0");
+    expect(["0.3.0", "0.3.0-beta.11", "0.2.4", "0.3", "x"].map(runtimeHasSafeguards)).toEqual([false, false, false, false, false]);
+    expect(["0.3.1", "0.3.1-beta.0", "0.4.0", "1.0.0"].map(runtimeHasSafeguards)).toEqual([true, true, true, true]);
+    const old = project(false);
+    const bin = localScanBin(old)!;
+    expect(binHasSafeguards(bin)).toBe(false);
+    // the project's 0.3.0 and a pinned 0.3.0: the project's, which has no safeguards
+    expect(scanCommand(old, "http://localhost:5173/", {}, "0.3.0")).toMatchObject({ cmd: process.execPath, safeguards: false });
+    // a pinned runtime with them wins over the project's older one
+    expect(scanCommand(old, "https://example.com/", {}, "0.3.1")).toMatchObject({ args: expect.arrayContaining(["@genclass/runtime@0.3.1"]), safeguards: true });
+    // the project's runtime with them wins over everything
+    expect(scanCommand(project(), "https://example.com/", {}, "0.3.0")).toMatchObject({ cmd: process.execPath, safeguards: true });
+  });
+
+  it("a runtime without the safeguards never scans a site this machine does not run: the dev server and hosted: true still run", async () => {
+    for (const cwd of [dir(), project(false)]) {
+      const calls: { cmd: string; args: string[]; cwd: string }[] = [];
+      const run = fake({ code: 1, stdout: JSON.stringify(REPORT) }, calls);
+      const pub = await runScan({ url: "https://example.com/" }, cwd, run, "0.3.0");
+      expect(pub.isError).toBe(true);
+      expect(pub.text).toContain("GenClass scans a site this machine does not run only with @genclass/runtime newer than 0.3.0");
+      expect(pub.text).toContain("hosted: true");
+      expect(calls).toHaveLength(0);
+      // limits need the flags only such a runtime has
+      const lim = await runScan({ url: "http://localhost:5173/", maxLoads: 2 }, cwd, run, "0.3.0");
+      expect(lim).toMatchObject({ isError: true, text: expect.stringContaining("maxLoads, concurrency and delay need @genclass/runtime newer than 0.3.0") });
+      expect(calls).toHaveLength(0);
+      for (const ok of [{ url: "http://localhost:5173/" }, { url: "http://192.168.1.4:3000/" }, { url: "https://example.com/", hosted: true }]) expect((await runScan(ok, cwd, run, "0.3.0")).isError, ok.url).toBeUndefined();
+      expect(calls).toHaveLength(3);
+    }
+    // with a runtime that has them, a public page runs locally
+    const calls: { cmd: string; args: string[]; cwd: string }[] = [];
+    expect((await runScan({ url: "https://example.com/" }, dir(), fake({ code: 1, stdout: JSON.stringify(REPORT) }, calls), "0.3.1")).isError).toBeUndefined();
+    expect(calls[0]!.args).toEqual(["-y", "@genclass/runtime@0.3.1", "scan", "https://example.com/", "--json", "--local"]);
   });
 
   it("renders the report: score, problems worst first with element, selector and fix, page text cleaned and labelled", async () => {
@@ -122,13 +173,13 @@ describe("genclass_scan: the command (AGENT.md §4.2)", () => {
     const e = await runScan({ url: "http://localhost:1/" }, dir(), fake({ code: 2, stderr: "genclass-runtime scan: localhost:1 is a local address" }));
     expect(e.isError).toBe(true);
     expect(e.text).toContain("localhost:1 is a local address");
-    const p = await runScan({ url: "https://example.com/" }, dir(), fake({ code: 2, stderr: "▲ Playwright is not installed here. npm i -D playwright && npx playwright install chromium\ngenclass-runtime scan: --local: not scanned" }));
+    const p = await runScan({ url: "https://example.com/" }, project(), fake({ code: 2, stderr: "▲ Playwright is not installed here. npm i -D playwright && npx playwright install chromium\ngenclass-runtime scan: --local: not scanned" }));
     expect(p.text).toContain("npx playwright install chromium");
     expect(p.text).toContain("call genclass_scan again with hosted: true");
     // both ways forward wait for the user: one downloads a browser, the other sends the URL off the machine
     expect(p.text).toContain("Ask the user which they want and wait for a yes");
     expect(p.text.indexOf("Ask the user")).toBeLessThan(p.text.indexOf("call genclass_scan again"));
-    const g =await runScan({ url: "https://example.com/" }, dir(), fake({ code: 1, stdout: "npm warn something" }));
+    const g = await runScan({ url: "https://example.com/" }, project(), fake({ code: 1, stdout: "npm warn something" }));
     expect(g.isError).toBe(true);
   });
 

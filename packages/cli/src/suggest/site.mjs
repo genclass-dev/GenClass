@@ -701,12 +701,13 @@ async function measure(facts, u, o) {
   facts.www.other = twinHost;
 
   const home = follow((address) => get(address, true), u.href);
-  // the home page and its redirects first: what else is asked starts once they are done
-  await home;
+  // the home page and its redirects first: what else is asked starts once they are done, and not at all when they
+  // ended on a government site (set here, before any other request is made)
+  const first = await home;
+  govHome = (!first.ok || !first.res) && first.error === SKIPPED_GOV;
 
   const homeTask = home.then(async (r) => {
     if (!r.ok || !r.res) {
-      govHome = r.error === SKIPPED_GOV;
       facts.error = r.error || "request failed";
       return;
     }
