@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM module without types
-import { formatReport, HOSTED, hostedReport, hostedTarget, localReport, mergeFindings, normaliseUrl, privateHost, runtimeDist, SITE, visualScore } from "../../bin/lib/scan.mjs";
+import { formatReport, HOSTED, hostedReport, hostedTarget, loadViews, localReport, mergeFindings, normaliseUrl, parseArgs, privateHost, runtimeDist, SCAN_LIMITS, SITE, UA_TOKEN, USAGE, visualScore } from "../../bin/lib/scan.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = resolve(HERE, "..", "..", "bin", "genclass-runtime.mjs");
@@ -225,6 +225,88 @@ describe("scan: report pieces (bin/lib/scan.mjs)", () => {
   });
 });
 
+describe("scan: limits on a site this computer does not run (loadViews, flags; SCANNING.md)", () => {
+  const D = { id: "desktop", width: 1280, height: 800 };
+  const P = { id: "phone", width: 390, height: 844 };
+  const ok = (v: { id: string }, extra: Record<string, unknown> = {}) => ({ id: v.id, width: 1, height: 1, status: 200, ok: true, ms: 10, passes: 1, elements: 1, unsupported: [], error: null, findings: [], firstByteMs: 100, retryAfter: null, timedOut: false, finalUrl: "https://shop.example/", ...extra });
+  const clock = () => {
+    let t = 0;
+    const waits: number[] = [];
+    return { waits, t: { now: () => t, wait: async (ms: number) => void (waits.push(ms), (t += ms)) } };
+  };
+
+  it("defaults keep today's scan: both sizes, one at a time, nothing to wait for on a healthy site", async () => {
+    expect(SCAN_LIMITS).toEqual({ maxLoads: 4, concurrency: 1, delayS: 1 });
+    const c = clock();
+    const loads: string[] = [];
+    const notes: string[] = [];
+    const r = await loadViews("https://shop.example/", [D, P], async (v: { id: string }) => (loads.push(v.id), ok(v)), SCAN_LIMITS, notes, c.t);
+    expect(loads).toEqual(["desktop", "phone"]);
+    expect(r.gov).toBe(false);
+    expect(r.views.map((v: { ok: boolean }) => v.ok)).toEqual([true, true]);
+    expect(notes).toEqual([]);
+    // the fake clock does not move while a page loads, so the second start waits the whole gap (1 s)
+    expect(c.waits).toEqual([1000]);
+  });
+
+  it("a site that answers 503 stops the scan: the other size is not loaded, and the note says so in plain words", async () => {
+    const loads: string[] = [];
+    const notes: string[] = [];
+    const r = await loadViews("https://shop.example/", [D, P], async (v: { id: string }) => (loads.push(v.id), ok(v, { ok: false, status: 503, error: "busy" })), SCAN_LIMITS, notes, clock().t);
+    expect(loads).toEqual(["desktop"]);
+    expect(r.views[1]).toMatchObject({ id: "phone", ok: false, error: "Stopped early: the site started to slow down or asked us to wait." });
+    expect(notes.join(" ")).toContain("Stopped early: the site started to slow down or asked us to wait.");
+  });
+
+  it("a much slower first byte keeps what was measured and loads nothing more; two timeouts in a row stop it too", async () => {
+    const notes: string[] = [];
+    const slow = await loadViews("https://shop.example/", [D, P, { id: "third", width: 1, height: 1 }], async (v: { id: string }) => ok(v, { firstByteMs: v.id === "desktop" ? 200 : 9000 }), SCAN_LIMITS, notes, clock().t);
+    expect(slow.views.map((v: { ok: boolean }) => v.ok)).toEqual([true, true, false]);
+    expect(notes.join(" ")).toContain("Stopped early");
+    const loads: string[] = [];
+    const late = await loadViews("https://shop.example/", [D, P, { id: "third", width: 1, height: 1 }], async (v: { id: string }) => (loads.push(v.id), ok(v, { ok: false, status: null, error: "page.goto: Timeout 30000ms exceeded.", timedOut: true })), SCAN_LIMITS, [], clock().t);
+    expect(loads).toEqual(["desktop", "phone"]);
+  });
+
+  it("a page that lands on a government site drops every result", async () => {
+    const r = await loadViews("https://shop.example/", [D, P], async (v: { id: string }) => ok(v, { finalUrl: "https://www.canada.ca/en.html" }), SCAN_LIMITS, [], clock().t);
+    expect(r).toEqual({ gov: true, views: [] });
+  });
+
+  it("--max-loads caps the loads (the CSP retry counts), --concurrency runs sizes at once, --delay sets the gap", async () => {
+    const loads: string[] = [];
+    const notes: string[] = [];
+    const csp = async (v: { id: string }, bypass: boolean) => (loads.push(`${v.id}${bypass ? "+csp" : ""}`), bypass ? ok(v) : ok(v, { ok: false, error: "the visual checks did not run on this page" }));
+    const r = await loadViews("https://shop.example/", [D, P], csp, { maxLoads: 3, concurrency: 1, delayS: 0 }, notes, clock().t);
+    expect(loads).toEqual(["desktop", "desktop+csp", "phone"]);
+    expect(r.views.map((v: { ok: boolean }) => v.ok)).toEqual([true, false]);
+    expect(notes.join(" ")).toContain("limit of 3 page loads (--max-loads)");
+    expect(notes.join(" ")).toContain("desktop: the page's Content-Security-Policy refused the checks");
+    // two at once: both start before either ends
+    let active = 0;
+    let most = 0;
+    await loadViews("https://shop.example/", [D, P], async (v: { id: string }) => {
+      most = Math.max(most, ++active);
+      await new Promise((done) => setTimeout(done, 5));
+      active--;
+      return ok(v);
+    }, { maxLoads: 4, concurrency: 2, delayS: 0 }, [], clock().t);
+    expect(most).toBe(2);
+    const c = clock();
+    await loadViews("https://shop.example/", [D, P], async (v: { id: string }) => ok(v), { maxLoads: 4, concurrency: 1, delayS: 2.5 }, [], c.t);
+    expect(c.waits).toEqual([2500]);
+  });
+
+  it("parses the limit flags and --plain-ua, refuses values out of range, and the usage names them", () => {
+    const o = parseArgs(["https://shop.example", "--max-loads", "2", "--concurrency=2", "--delay", "0.5", "--plain-ua"]);
+    expect(o).toMatchObject({ url: "https://shop.example", plainUa: true, limits: { maxLoads: 2, concurrency: 2, delayS: 0.5 } });
+    expect(parseArgs(["https://shop.example"])).toMatchObject({ plainUa: false, limits: SCAN_LIMITS });
+    for (const bad of [["--max-loads", "0"], ["--max-loads", "2.5"], ["--concurrency", "9"], ["--delay", "-1"], ["--delay", "x"]]) expect(() => parseArgs(["https://shop.example", ...bad]), bad.join(" ")).toThrow(/must be/);
+    for (const flag of ["--max-loads <n>", "--concurrency <n>", "--delay <s>", "--plain-ua", "GenClass does not check government websites."]) expect(USAGE).toContain(flag);
+    expect(UA_TOKEN).toBe("GenClassScan/1.0 (+https://genclass.dev/scan)");
+  });
+});
+
 describe("scan: where the script-tag build comes from (runtimeDist)", () => {
   it("this package's own build, else the one installed in the project or a folder above it, else none", () => {
     const root = mkdtempSync(join(tmpdir(), "gc-dist-"));
@@ -302,6 +384,17 @@ describe("scan: the CLI with a mock hosted page check", () => {
     expect(l.stderr).toContain("npx playwright install chromium");
     expect(seen).toHaveLength(0);
     expect((await cli(env(), "scan", "https://example.com/", "--local", "--hosted")).code).toBe(2);
+  });
+
+  it("a government site is refused before anything is loaded or sent, local or hosted", async () => {
+    seen.length = 0;
+    for (const args of [["https://www.canada.ca/en.html"], ["foo.gov", "--hosted"], ["https://x.gouv.qc.ca/", "--local", "--json"]]) {
+      const r = await cli(env(), "scan", ...args);
+      expect(r.code, args.join(" ")).toBe(2);
+      expect(r.stderr).toContain("GenClass does not check government websites.");
+      expect(r.stdout).toBe("");
+    }
+    expect(seen).toHaveLength(0);
   });
 
   it("without Playwright, a public page falls back to the hosted check: the stream's report, exit 1 when it found something", async () => {

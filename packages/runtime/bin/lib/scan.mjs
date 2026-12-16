@@ -17,6 +17,13 @@
 // remotely; the report says so. A loopback or private address is never sent there. Playwright is detected with
 // createRequire and imported only when found; it is never a dependency of this package (AGENTS.md rule 7).
 //
+// Limits on a site this computer does not run (docs/runtime/SCANNING.md; safeguards.mjs): a government site is never
+// scanned, local or hosted, and a page that lands on one after its redirects is dropped. The local scan starts at
+// most SCAN_LIMITS.maxLoads page loads, SCAN_LIMITS.concurrency at once, at least SCAN_LIMITS.delayS apart on one
+// host (flags change each), and stops when the site shows strain (HTTP 429 or 503, Retry-After, two timeouts in a row,
+// a first byte much slower than the first load's), keeping what it measured and saying so. It never clicks, types or
+// submits. Its browser says it is GenClassScan in its user agent, as the hosted check's does, unless --plain-ua.
+//
 // Exit code: 0 nothing found, 1 the checks found something, 2 an error (nothing was measured).
 
 import { existsSync, readFileSync } from "node:fs";
@@ -24,8 +31,19 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readCredentials } from "./account.mjs";
+import { GOV_MESSAGE, isGovernmentHost, limiter, pacer, STOP_MESSAGE, strainWatch } from "./safeguards.mjs";
 import { c, err, out, sym } from "./ui.mjs";
 import { CMD, HOST_CLI } from "./version.mjs";
+
+/**
+ * The local scan's limits (each has a flag): the page loads it starts (desktop and phone, and each once more with the
+ * page's Content-Security-Policy off when that refused the checks), how many run at once, and the least time in
+ * seconds between two starts on one host. The page's own requests (its scripts, images and API calls) are a
+ * browser's and are not counted.
+ */
+export const SCAN_LIMITS = { maxLoads: 4, concurrency: 1, delayS: 1 };
+/** Added to the browser's user agent, as the hosted page check does, so a site can tell the scan from a person. */
+export const UA_TOKEN = "GenClassScan/1.0 (+https://genclass.dev/scan)";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG_DIR = resolve(HERE, "..", "..");
@@ -69,6 +87,8 @@ export const USAGE = `Usage:
   ${NAME} scan <url> [--json] [--phone] [--timeout <s>] [--hosted | --local]
   ${NAME} audit <url> ...   (the same command)
 
+Check your own site or one you have permission to check. GenClass does not check government websites.
+
 Audits one page with GenClass's 23 measured visual checks (unreadable text, broken images, fonts and
 stylesheets, sideways scrolling, layers that swallow clicks, covered dialogs, template leaks, ...) and prints
 a score and each problem with the element, its selector and a suggested CSS fix, worst first.
@@ -94,12 +114,24 @@ addresses are never sent there.`
   --hosted       run on the genclass.dev page check instead of locally
   --local        never use the hosted check: without Playwright's Chromium, stop (exit 2)
 
+Limits of a local scan (a site that slows down or answers 429 or 503 stops it early):
+  --max-loads <n>    page loads it may start (default ${SCAN_LIMITS.maxLoads}: two sizes, each once more if the CSP refused the checks)
+  --concurrency <n>  page loads at once (default ${SCAN_LIMITS.concurrency}, at most 4)
+  --delay <s>        least time between two page loads on one host (default ${SCAN_LIMITS.delayS})
+  --plain-ua         leave GenClassScan out of the browser's user agent (for your own site)
+
 Exit code: 0 nothing found, 1 problems found, 2 error.`;
 
 class UsageError extends Error {}
 
-function parseArgs(argv) {
-  const o = { json: false, phone: false, hosted: false, local: false, help: false, timeout: null, url: null, cwd: process.cwd() };
+/** The scan's flags and its one URL (throws UsageError); the genclass command checks a scan's words with it too. */
+export function parseArgs(argv) {
+  const o = { json: false, phone: false, hosted: false, local: false, help: false, timeout: null, url: null, cwd: process.cwd(), plainUa: false, limits: { ...SCAN_LIMITS } };
+  const number = (key, v, min, max, whole) => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < min || n > max || (whole && !Number.isInteger(n))) throw new UsageError(`${key} must be ${whole ? "a whole number" : "a number"} from ${min} to ${max}`);
+    return n;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const eq = a.indexOf("=");
@@ -118,7 +150,11 @@ function parseArgs(argv) {
       const n = Number(value());
       if (!Number.isFinite(n) || n <= 0 || n > 600) throw new UsageError("--timeout must be a number of seconds between 1 and 600");
       o.timeout = n;
-    } else if (key === "--cwd") o.cwd = resolve(value());
+    } else if (key === "--max-loads") o.limits.maxLoads = number(key, value(), 1, 20, true);
+    else if (key === "--concurrency") o.limits.concurrency = number(key, value(), 1, 4, true);
+    else if (key === "--delay") o.limits.delayS = number(key, value(), 0, 60, false);
+    else if (a === "--plain-ua") o.plainUa = true;
+    else if (key === "--cwd") o.cwd = resolve(value());
     else if (a.startsWith("-")) throw new UsageError(`unknown option ${a}`);
     else if (o.url === null) o.url = a;
     else throw new UsageError(`one URL at a time (got ${o.url} and ${a})`);
@@ -308,9 +344,33 @@ async function interact(page, view) {
   await sleep(4000);
 }
 
-async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP) {
+/** The phone size's user agent (a Pixel on Chrome `major`). */
+const phoneUa = (major) => `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`;
+
+/**
+ * The user agent of each size: Chromium's own on the desktop and a Pixel's on the phone, each followed by UA_TOKEN
+ * unless `plain`. Chromium's own is read from a blank page (no request); undefined (Playwright's default) without it.
+ */
+async function userAgents(browser, plain) {
+  const major = String(browser.version()).split(".")[0];
+  if (plain) return { desktop: undefined, phone: phoneUa(major) };
+  let base = null;
+  const ctx = await browser.newContext().catch(() => null);
+  if (ctx) {
+    try {
+      const page = await ctx.newPage();
+      base = String(await page.evaluate("navigator.userAgent"));
+    } catch {
+      base = null;
+    } finally {
+      await ctx.close().catch(() => undefined);
+    }
+  }
+  return { desktop: base ? `${base} ${UA_TOKEN}` : undefined, phone: `${phoneUa(major)} ${UA_TOKEN}` };
+}
+
+async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP, ua) {
   const started = Date.now();
-  const ua = view.isMobile ? `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version().split(".")[0]}.0.0.0 Mobile Safari/537.36` : undefined;
   const context = await browser.newContext({
     viewport: { width: view.width, height: view.height },
     deviceScaleFactor: view.deviceScaleFactor,
@@ -319,7 +379,8 @@ async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCS
     ...(ua ? { userAgent: ua } : {}),
     bypassCSP,
   });
-  const res = { id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: null, findings: [] };
+  // status, firstByteMs, retryAfter, timedOut and finalUrl are what loadViews reads for its limits
+  const res = { id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: null, findings: [], firstByteMs: null, retryAfter: null, timedOut: false, finalUrl: null };
   try {
     await context.route(`**${RUNTIME_PATH}**`, async (route) => {
       try {
@@ -334,14 +395,40 @@ async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCS
     const page = await context.newPage();
     const response = await page.goto(url, { waitUntil: "load", timeout: timeoutMs });
     res.status = response ? response.status() : null;
+    res.finalUrl = page.url();
+    if (response) {
+      res.retryAfter = response.headers()["retry-after"] ?? null;
+      try {
+        const t = response.request().timing();
+        res.firstByteMs = t && t.responseStart > 0 ? t.responseStart : Date.now() - started;
+      } catch {
+        res.firstByteMs = Date.now() - started;
+      }
+    }
+    // a page that ended on a government site is dropped unread; a site that is busy or asked to wait is not measured
+    if (isGovernmentHost(res.finalUrl)) {
+      res.error = GOV_MESSAGE;
+      return res;
+    }
+    if (res.status === 429 || res.status === 503 || res.retryAfter) {
+      res.error = `${STOP_MESSAGE} (HTTP ${res.status}${res.retryAfter ? `, Retry-After ${String(res.retryAfter).slice(0, 40)}` : ""})`;
+      return res;
+    }
     await page.waitForLoadState("networkidle", { timeout: Math.min(5000, timeoutMs) }).catch(() => undefined);
     const first = await evaluateWithin(page, firstPassInPage, Math.max(15000, timeoutMs));
     if (!first.error) await interact(page, view);
+    // the page's own script may have moved it on since the load
+    if (isGovernmentHost(page.url())) {
+      res.finalUrl = page.url();
+      res.error = GOV_MESSAGE;
+      return res;
+    }
     const r = first.error ? first : await evaluateWithin(page, collectInPage, 5000);
     Object.assign(res, { passes: r.passes ?? 0, elements: r.elements ?? 0, unsupported: r.unsupported ?? [], findings: r.findings ?? [], error: r.error ?? null });
     res.ok = !res.error;
   } catch (e) {
     res.error = String(e?.message || e).split("\n")[0];
+    res.timedOut = e?.name === "TimeoutError" || /Timeout \d+ms exceeded/.test(res.error);
   } finally {
     res.ms = Date.now() - started;
     await context.close().catch(() => undefined);
@@ -428,23 +515,61 @@ async function scanLocal(pw, url, o, notes) {
   try {
     const script = initScript(distDir);
     const timeoutMs = (o.timeout ?? 30) * 1000;
-    const views = [];
-    for (const view of o.phone ? [VIEWS.phone] : [VIEWS.desktop, VIEWS.phone]) {
-      let r = await scanView(browser, distDir, script, url, view, timeoutMs, false);
-      // a strict Content-Security-Policy can refuse the checks' chunk: measure again with the page's CSP off
-      if (!r.ok && r.status !== null && /did not run|did not start/.test(r.error || "")) {
-        const again = await scanView(browser, distDir, script, url, view, timeoutMs, true);
-        if (again.ok) {
-          r = again;
-          notes.push(`${view.id}: the page's Content-Security-Policy refused the checks, so this size was measured with it off (csp-blocked cannot be measured there)`);
-        }
-      }
-      views.push(r);
-    }
-    return { browser: `Chromium ${browser.version()}`, views };
+    const ua = await userAgents(browser, o.plainUa);
+    const sizes = o.phone ? [VIEWS.phone] : [VIEWS.desktop, VIEWS.phone];
+    const got = await loadViews(url, sizes, (view, bypassCSP) => scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP, ua[view.id]), o.limits ?? SCAN_LIMITS, notes);
+    return { browser: `Chromium ${browser.version()}`, ...got };
   } finally {
     await browser.close().catch(() => undefined);
   }
+}
+
+/**
+ * The page loads of a local scan within its limits: `load(view, bypassCSP)` loads one size (scanView). At most
+ * `lim.maxLoads` loads, `lim.concurrency` at once, `lim.delayS` apart; a size the page's CSP refused the checks on is
+ * loaded once more with the CSP off. After strain (safeguards.mjs strainWatch) or a spent budget nothing more starts,
+ * and the sizes not loaded say why; a load that ended on a government site drops every result (`{ gov: true }`).
+ * `t` passes the clock and the timer in (tests). Returns `{ views, gov }` and adds its notes to `notes`.
+ */
+export async function loadViews(url, sizes, load, lim, notes, t = { now: () => Date.now(), wait: sleep }) {
+  const host = new URL(url).hostname;
+  const pace = pacer({ budget: lim.maxLoads, gapMs: lim.delayS * 1000, now: t.now, wait: t.wait });
+  const strain = strainWatch();
+  let gov = false;
+  let spent = false;
+  const once = async (view, bypassCSP) => {
+    if (gov || strain.stopped) return null;
+    if (!pace.take()) {
+      spent = true;
+      return null;
+    }
+    await pace.turn(host);
+    if (gov || strain.stopped) return null;
+    const r = await load(view, bypassCSP);
+    if (r.error === GOV_MESSAGE || (r.finalUrl && isGovernmentHost(r.finalUrl))) gov = true;
+    strain.record({ status: r.status, retryAfter: r.retryAfter, ms: r.firstByteMs, timedOut: r.timedOut });
+    return r;
+  };
+  const csp = new Set();
+  const slot = limiter(lim.concurrency);
+  const views = await Promise.all(sizes.map((view) => slot(async () => {
+    let r = await once(view, false);
+    // a strict Content-Security-Policy can refuse the checks' chunk: measure again with the page's CSP off
+    if (r && !r.ok && r.status !== null && /did not run|did not start/.test(r.error || "")) {
+      const again = await once(view, true);
+      if (again?.ok) {
+        r = again;
+        csp.add(view.id);
+      }
+    }
+    const why = strain.stopped ? STOP_MESSAGE : `not loaded: the scan may start ${lim.maxLoads} page load${lim.maxLoads === 1 ? "" : "s"} (--max-loads)`;
+    return r ?? { id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: why, findings: [] };
+  })));
+  if (gov) return { gov: true, views: [] };
+  for (const v of sizes) if (csp.has(v.id)) notes.push(`${v.id}: the page's Content-Security-Policy refused the checks, so this size was measured with it off (csp-blocked cannot be measured there)`);
+  if (strain.stopped) notes.push(`${STOP_MESSAGE} What was measured before that is reported.`);
+  else if (spent) notes.push(`The scan reached its limit of ${lim.maxLoads} page load${lim.maxLoads === 1 ? "" : "s"} (--max-loads).`);
+  return { gov: false, views };
 }
 
 /** The local report from the views' raw results. */
@@ -748,6 +873,11 @@ export async function run(cmd, argv) {
     }
     throw e;
   }
+  // before anything is loaded here or sent to the hosted check
+  if (isGovernmentHost(url)) {
+    err(`${NAME} ${cmd}: ${GOV_MESSAGE} (${new URL(url).hostname})`);
+    return 2;
+  }
   const say = (s) => err(c.gray(s));
   const notes = [];
   let rep = null;
@@ -762,6 +892,9 @@ export async function run(cmd, argv) {
         if (r.missing) {
           missing = r.reason;
           if (r.install) install = r.install;
+        } else if (r.gov) {
+          err(`${NAME} ${cmd}: ${url} led to a government site, so nothing it showed is reported. ${GOV_MESSAGE}`);
+          return 2;
         } else rep = localReport(url, r.views, r.browser, notes);
       }
       if (missing) {

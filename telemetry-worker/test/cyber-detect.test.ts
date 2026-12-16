@@ -1,7 +1,7 @@
 // Cyber Safe's automatic stack (src/cyber-detect.ts): lockfiles, site fingerprints, the public-host guard.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyze, matchesKev } from "../src/cyber.js";
-import { fromHeadersAndHtml, fromScriptText, fromUrls, parseLockfile, publicHost, scanRepo, scanSite, toComponents } from "../src/cyber-detect.js";
+import { CYBER_LIMITS, cyberLimits, fromHeadersAndHtml, fromScriptText, fromUrls, parseLockfile, publicHost, scanRepo, scanSite, siteScan, toComponents } from "../src/cyber-detect.js";
 import { call, setup } from "./account-helpers.js";
 
 const v = (xs: { name: string; version: string; eco: string | null }[]) => xs.map((x) => `${x.eco}:${x.name}@${x.version}`);
@@ -95,5 +95,142 @@ describe("Cyber Safe: the public check by website address", () => {
     expect(r.auto.site).toBe("shop.example.co");
     expect(r.findings[0].fixed).toBe("3.5.0");
     expect((await call(w.env, "POST", "/api/cyber/check", { body: { site: "localhost" } })).status).toBe(400);
+  });
+});
+
+describe("Cyber Safe: limits on a site it reads (src/cyber-detect.ts, docs/runtime/SCANNING.md)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const noWait = { wait: async () => undefined };
+  const page = (scripts: number) => `<html>${Array.from({ length: scripts }, (_, i) => `<script src="/app-${i}.js"></script>`).join("")}</html>`;
+
+  it("reads its limits from the Worker's vars, within bounds; unset, the defaults", () => {
+    expect(CYBER_LIMITS).toEqual({ maxRequests: 16, concurrency: 3, gapMs: 200, scripts: 6 });
+    expect(cyberLimits({})).toEqual(CYBER_LIMITS);
+    expect(cyberLimits({ CYBER_MAX_REQUESTS: "8", CYBER_CONCURRENCY: "1", CYBER_GAP_MS: "0", CYBER_MAX_SCRIPTS: "2" })).toEqual({ maxRequests: 8, concurrency: 1, gapMs: 0, scripts: 2 });
+    expect(cyberLimits({ CYBER_MAX_REQUESTS: "9999", CYBER_CONCURRENCY: "x", CYBER_GAP_MS: "-5" })).toMatchObject({ maxRequests: 60, concurrency: 3, gapMs: 0 });
+  });
+
+  it("follows redirects hop by hop with GET only, and never asks a government host", async () => {
+    const asked: { url: string; method: string; redirect?: string }[] = [];
+    const f = async (u: string, i?: RequestInit): Promise<Response> => {
+      asked.push({ url: u, method: i?.method ?? "GET", redirect: i?.redirect });
+      if (u === "https://shop.example.co/") return new Response(null, { status: 301, headers: { location: "https://www.shop.example.co/" } });
+      if (u === "https://www.shop.example.co/") return new Response('<script src="https://code.jquery.com/jquery-3.4.1.min.js"></script>');
+      if (u === "https://moved.example.co/") return new Response(null, { status: 302, headers: { location: "https://www.canada.ca/en.html" } });
+      return new Response("", { status: 404 });
+    };
+    expect(v(await scanSite(f, "shop.example.co", noWait))).toEqual(["npm:jquery@3.4.1"]);
+    expect(asked.every((a) => a.method === "GET" && a.redirect === "manual")).toBe(true);
+    const gov = await siteScan(f, "moved.example.co", noWait);
+    expect(gov).toMatchObject({ found: [], government: true, note: "GenClass does not check government websites." });
+    expect(asked.some((a) => a.url.includes("canada.ca"))).toBe(false);
+    asked.length = 0;
+    expect((await siteScan(f, "cyber.gc.ca", noWait)).government).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
+  it("reads scripts a few at a time, a gap apart, within the budget", async () => {
+    let active = 0;
+    let most = 0;
+    const waits: number[] = [];
+    const f = async (u: string): Promise<Response> => {
+      if (u === "https://shop.example.co/") return new Response(page(6));
+      most = Math.max(most, ++active);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      return new Response("/*! jQuery v3.5.1 */");
+    };
+    const r = await siteScan(f, "shop.example.co", { wait: async (ms) => void waits.push(ms), now: () => 0 });
+    expect(most).toBe(3);
+    expect(r.requests).toBe(7);
+    expect(r.note).toBeNull();
+    expect(v(r.found)).toEqual(["npm:jquery@3.5.1"]);
+    // the clock does not move here, so each start waits one gap more than the one before
+    expect(waits).toEqual([200, 400, 600, 800, 1000, 1200]);
+    const few = await siteScan(f, "shop.example.co", { limits: { ...CYBER_LIMITS, maxRequests: 3 }, ...noWait });
+    expect(few.requests).toBe(3);
+    expect(few.note).toBe("Read less than usual: Cyber Safe sends at most 3 requests to a site in one check.");
+  });
+
+  it("stops when the site shows strain (429, Retry-After, timeouts), keeps what it read and says so", async () => {
+    const asked: string[] = [];
+    const busy = async (u: string): Promise<Response> => {
+      asked.push(u);
+      if (u === "https://shop.example.co/") return new Response('<meta name="generator" content="WordPress 6.4.2">' + page(6));
+      return new Response("slow down", { status: 429, headers: { "retry-after": "30" } });
+    };
+    const r = await siteScan(busy, "shop.example.co", { limits: { ...CYBER_LIMITS, concurrency: 1 }, ...noWait });
+    expect(asked).toHaveLength(2);
+    expect(v(r.found)).toEqual(["null:WordPress@6.4.2"]);
+    expect(r.note).toBe("Stopped early: the site started to slow down or asked us to wait.");
+    asked.length = 0;
+    const hung = async (u: string): Promise<Response> => {
+      asked.push(u);
+      if (u === "https://shop.example.co/") return new Response(page(6));
+      throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    };
+    const t = await siteScan(hung, "shop.example.co", { limits: { ...CYBER_LIMITS, concurrency: 1 }, ...noWait });
+    expect(asked).toHaveLength(3);
+    expect(t.note).toContain("Stopped early");
+  });
+});
+
+describe("Cyber Safe: the public check's limits (POST /api/cyber/check)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const feeds = (u: string): Response | null => {
+    if (u.includes("cisa.gov")) return new Response(JSON.stringify({ vulnerabilities: [] }));
+    if (u.endsWith("/querybatch")) return new Response(JSON.stringify({ results: [] }));
+    return null;
+  };
+
+  it("refuses a government site, typed or reached by a redirect, and never asks it", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (u: string) => {
+      asked.push(u);
+      if (u === "https://moved.example.co/") return new Response(null, { status: 301, headers: { location: "https://www.ontario.ca/" } });
+      return feeds(u) ?? new Response("", { status: 404 });
+    });
+    const w = setup();
+    for (const site of ["canada.ca", "https://www.ontario.ca/page", "foo.gov", "moved.example.co"]) {
+      const r = await call(w.env, "POST", "/api/cyber/check", { body: { site } });
+      expect(r.status, site).toBe(400);
+      expect(((await r.json()) as any).error).toBe("GenClass does not check government websites.");
+    }
+    expect(asked).toEqual(["https://moved.example.co/"]);
+    // an ordinary .ca site is checked
+    expect((await call(w.env, "POST", "/api/cyber/check", { body: { site: "shopify.ca" } })).status).toBe(200);
+  });
+
+  it("reads one site at most CYBER_LIMIT's times a minute across all users; another site is not held back", async () => {
+    vi.stubGlobal("fetch", async (u: string) => feeds(u) ?? new Response("<html></html>"));
+    const keys: string[] = [];
+    const counts = new Map<string, number>();
+    const CYBER_LIMIT = { limit: async ({ key }: { key: string }) => {
+      keys.push(key);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return { success: counts.get(key)! <= 2 };
+    } };
+    const w = setup({ CYBER_LIMIT });
+    const statuses = [];
+    for (let i = 0; i < 3; i++) statuses.push((await call(w.env, "POST", "/api/cyber/check", { body: { site: "shop.example.co" } })).status);
+    expect(statuses).toEqual([200, 200, 429]);
+    const busy = await call(w.env, "POST", "/api/cyber/check", { body: { site: "shop.example.co" } });
+    expect(busy.headers.get("retry-after")).toBe("60");
+    expect(((await busy.json()) as any).error).toContain("checked many times in the last minute");
+    expect((await call(w.env, "POST", "/api/cyber/check", { body: { site: "other.example.co" } })).status).toBe(200);
+    // the key is a hash, never the host itself
+    expect(keys.every((k) => /^[0-9a-f]{32}$/.test(k))).toBe(true);
+  });
+
+  it("says when it stopped early because the site slowed down", async () => {
+    vi.stubGlobal("fetch", async (u: string) => {
+      if (u === "https://shop.example.co/") return new Response('<script src="/app.js"></script><script src="https://code.jquery.com/jquery-3.4.1.min.js"></script>');
+      return feeds(u) ?? new Response("", { status: 503 });
+    });
+    const w = setup();
+    const r = (await (await call(w.env, "POST", "/api/cyber/check", { body: { site: "shop.example.co" } })).json()) as any;
+    expect(r.ok).toBe(true);
+    expect(r.note).toBe("Stopped early: the site started to slow down or asked us to wait.");
+    expect(v(r.found)).toEqual(["npm:jquery@3.4.1"]);
   });
 });

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`genclass_scan` is for your own site or one you have permission to check.** The server's instructions and the
+  tool's description no longer suggest auditing "a site you do not own", and say that GenClass does not check
+  government websites. A runtime with this release's `scan` refuses one and keeps limits on a site you do not run
+  (runtime CHANGELOG; docs/runtime/SCANNING.md); the server runs the project's own runtime, else the version it pins.
 - **An icon in the MCP Registry entry, a shorter npm description, an author.** `server.json` lists
   `https://genclass.dev/brand/mark-512.png` (PNG, 512x512) under `icons`, which the registry takes at the next
   release. The npm description starts with "GenClass MCP server:", and `package.json` names the author,

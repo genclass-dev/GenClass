@@ -1206,7 +1206,9 @@ receives every report.
   runs the full runtime on any URL in headless Chromium at desktop and phone sizes (observe, telemetry off, no model,
   `visual: { on: true }`), with `rt.checkNow()`, four Tab presses and a scroll to the end, and prints `rt.checks()`
   merged across the sizes with a score; without Playwright it uses the genclass.dev page check (never for a local
-  address). `@genclass/mcp`'s `genclass_scan` tool runs it with `--local` unless asked for `hosted`.
+  address). `@genclass/mcp`'s `genclass_scan` tool runs it with `--local` unless asked for `hosted`. It never scans a
+  government website and keeps limits on a site this computer does not run (`--max-loads`, `--concurrency`,
+  `--delay`, a stop on strain, `GenClassScan` in its user agent unless `--plain-ua`): [SCANNING.md](SCANNING.md).
 
 ### 9.4 Summary, sinks, audit
 

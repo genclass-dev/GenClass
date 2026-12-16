@@ -230,7 +230,9 @@ export async function suggest(o = {}, deps = {}) {
   if (url) {
     const sp = quiet ? null : spinner(`Reading ${url}`);
     site = await collectSiteFacts(url, { fetchFn: deps.fetchFn, dns: deps.dns });
-    if (sp) site.reachable ? sp.stop("ok", `Read ${url} ${c.gray(`(${Math.round((site.elapsedMs ?? 0) / 100) / 10} s)`)}`) : sp.stop("warn", `Could not read ${url}: ${clean(site.error ?? "no answer", 120)}. Checking the repository only.`);
+    if (sp) site.reachable ? sp.stop("ok", `Read ${url} ${c.gray(`(${Math.round((site.elapsedMs ?? 0) / 100) / 10} s)`)}`) : sp.stop("warn", `Could not read ${url}: ${clean(site.error ?? "no answer", 120).replace(/\.$/, "")}. Checking the repository only.`);
+    // the site slowed down or asked to wait (docs/runtime/SCANNING.md): what was read before that is checked
+    if (!quiet && site.reachable && site.stopped) warn(clean(site.stopped, 160));
   }
 
   // ---- the checks

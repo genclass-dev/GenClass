@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **`scan` never checks a government website, and keeps limits on a site you do not run.** A government address
+  (`.gov`, `.gc.ca`, `gov.uk`, a Canadian provincial or US locality namespace, or a name on the list in
+  `bin/lib/safeguards.mjs` such as canada.ca or toronto.ca) is refused before anything is loaded or sent to the hosted
+  check: "GenClass does not check government websites." A page whose redirects end on one is dropped. Ordinary `.ca`
+  and `.com` sites are checked as before. A local scan starts at most 4 page loads (`--max-loads`), one at a time
+  (`--concurrency`, at most 4), at least 1 second apart on one host (`--delay`), and stops early when the site answers
+  429 or 503, sends `Retry-After`, times out twice in a row or answers much slower than at first: it reports what it
+  measured, with the note "Stopped early: the site started to slow down or asked us to wait." The defaults scan a
+  healthy site as before. Its browser adds `GenClassScan/1.0 (+https://genclass.dev/scan)` to its user agent, as the
+  hosted check does; `--plain-ua` leaves it out for your own site. The rules are in one module the `genclass` command
+  and genclass.dev's Cyber Safe use too (`bin/lib/safeguards.mjs`), and
+  [docs/runtime/SCANNING.md](../../docs/runtime/SCANNING.md) says what each GenClass tool sends to a site, its limits,
+  what an active assessment needs, and what the operator and GenClass are each responsible for.
 - **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
   says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
   says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.

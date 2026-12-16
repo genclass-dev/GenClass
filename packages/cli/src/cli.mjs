@@ -476,21 +476,11 @@ async function argsRight(cmd, args) {
       return true;
     }
     if (cmd === "connect") return (await import("../../runtime/bin/lib/login.mjs")).argsError("connect", args) === null;
-    // scan and audit: their flags, and one address that is a URL
-    const { normaliseUrl } = await import("../../runtime/bin/lib/scan.mjs");
-    const urls = [];
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
-      if (["--json", "--phone", "--hosted", "--local"].includes(a) || /^--(timeout|cwd)=./.test(a)) continue;
-      if (a === "--timeout" || a === "--cwd") {
-        if (args[++i] === undefined) return false;
-        continue;
-      }
-      if (a.startsWith("-")) return false;
-      urls.push(a);
-    }
-    if (urls.length !== 1) return false;
-    normaliseUrl(urls[0]);
+    // scan and audit: their flags (the scan's own parser, so a new flag is known here too), and one address that is a URL
+    const { normaliseUrl, parseArgs: parseScan } = await import("../../runtime/bin/lib/scan.mjs");
+    const so = parseScan(args);
+    if (so.url === null) return false;
+    normaliseUrl(so.url);
     return true;
   } catch {
     return false;

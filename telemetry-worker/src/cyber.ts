@@ -2,14 +2,20 @@
 // turn it into a working exploit in hours; Cyber Safe starts that clock for every package and product the project
 // runs. Sources are public: OSV (open-source advisories, exact version matching) and CISA's Known Exploited
 // Vulnerabilities catalog (exploitation confirmed). The stack is what the developer gives us (package.json,
-// package-lock.json, a CycloneDX SBOM or one product per line); nothing is read from their site or their visitors.
+// package-lock.json, a CycloneDX SBOM or one product per line) and what src/cyber-detect.ts finds in their linked
+// repository's lockfiles and on their public site's home page and scripts; nothing is read from their visitors.
 // Invariants: a pure core (parseStack, analyze) with fetch injected; never throws into the caller (feeds that fail
 // give fewer findings and a `sources` note, never an error); no promise is kept between requests.
+// A site is read within src/cyber-detect.ts's limits (docs/runtime/SCANNING.md): never a government site (the public
+// check answers 400 with GOV_MESSAGE), each check's own request budget, pace and strain stop (the reply's `note` says
+// so), and at most CYBER_LIMIT's reads of one site a minute across all users (keyed by a hash of the host; a missing
+// or failing binding lets the read through, as the other limiters do).
 import { authenticate, fail, readJson, type C } from "./auth.js";
 import { browserWrite } from "./billing.js";
-import { PROJECT_ID_RE, type D1Like } from "./dashboard.js";
+import { PROJECT_ID_RE, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
-import { publicHost, scanRepo, scanSite, toComponents, type Found } from "./cyber-detect.js";
+import { cyberLimits, publicHost, scanRepo, siteScan, toComponents, type CyberLimitVars, type Found, type SiteScan } from "./cyber-detect.js";
+import { GOV_MESSAGE, isGovernmentHost } from "../../packages/runtime/bin/lib/safeguards.mjs";
 import { installationClient, repoPath, type Fetch as GhFetch } from "./github/api.js";
 import { githubApp } from "./github/config.js";
 
@@ -329,13 +335,13 @@ async function savedRow(db: D1Like, projectId: string): Promise<Row | null> {
   }
 }
 
-/** The host most of the project's visits come from, when it is a public name. */
+/** The host most of the project's visits come from, when it is a public name and not a government's. */
 async function siteOf(db: D1Like, token: string): Promise<string | null> {
   try {
     const rows = await db.prepare("SELECT key, SUM(count) AS c FROM daily WHERE token = ? AND metric = 'host' AND key != '' GROUP BY key ORDER BY c DESC LIMIT 8").bind(token).all<{ key: string }>();
     for (const r of rows.results ?? []) {
       const h = publicHost(r.key);
-      if (h) return h;
+      if (h && !isGovernmentHost(h)) return h;
     }
   } catch {
     // no counters yet
@@ -358,14 +364,46 @@ async function repoFound(c: C, projectId: string, f: Fetch): Promise<{ repo: str
   }
 }
 
+/** What the routes need beyond the request: the Worker's vars and binding, and the pause between requests (tests). */
+export interface CyberEnv extends CyberLimitVars {
+  /** Workers Rate Limiting binding: reads of one site a minute, across all users (wrangler.toml CYBER_LIMIT). */
+  CYBER_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
+}
+export interface CyberDeps {
+  env?: CyberEnv;
+  wait?: (ms: number) => Promise<unknown>;
+}
+
+const BUSY_SITE = "This site was checked many times in the last minute. Try again in a minute.";
+
+/** Whether one more read of `host` fits CYBER_LIMIT. A missing or failing binding lets it through (best effort). */
+async function siteAllowed(env: CyberEnv | undefined, host: string): Promise<boolean> {
+  const lim = env?.CYBER_LIMIT;
+  if (!lim) return true;
+  try {
+    return (await lim.limit({ key: (await sha256Hex(`cyber:site:${host}`)).slice(0, 32) })).success;
+  } catch {
+    return true;
+  }
+}
+
+/** Reads a site within its limits, or says why it was not read (another user's reads of it, or a government site). */
+async function readSite(f: Fetch, host: string, d: CyberDeps): Promise<SiteScan & { busy?: boolean }> {
+  if (isGovernmentHost(host)) return { found: [], government: true, note: GOV_MESSAGE, requests: 0 };
+  if (!(await siteAllowed(d.env, host))) return { found: [], government: false, note: BUSY_SITE, requests: 0, busy: true };
+  return siteScan(f as GhFetch, host, { limits: cyberLimits(d.env), wait: d.wait });
+}
+
 /** Everything Cyber Safe finds for a project, checked: the linked repository, the public site, and what the owner added. */
-async function projectReport(c: C, p: { id: string; token: string }, manual: string, f: Fetch) {
-  const [repo, site] = await Promise.all([repoFound(c, p.id, f), siteOf(c.db, p.token)]);
-  const siteFound = site ? await scanSite(f as GhFetch, site) : [];
-  const found = [...repo.found, ...siteFound];
+async function projectReport(c: C, p: { id: string; token: string }, manual: string, f: Fetch, d: CyberDeps) {
+  const [repo, host] = await Promise.all([repoFound(c, p.id, f), siteOf(c.db, p.token)]);
+  const read = host ? await readSite(f, host, d) : null;
+  // a site whose home page ends on a government site is not named as the project's
+  const site = read?.government ? null : host;
+  const found = [...repo.found, ...(read?.found ?? [])];
   const comps = [...toComponents(found), ...parseStack(manual)];
   const report = await check(f, dedupe(comps), c.now);
-  return { auto: { repo: repo.repo, site }, found: found.slice(0, 2000), ...report, findings: report.findings.slice(0, KEEP_FINDINGS) };
+  return { auto: { repo: repo.repo, site }, found: found.slice(0, 2000), ...report, findings: report.findings.slice(0, KEEP_FINDINGS), ...(read?.note ? { note: read.note } : {}) };
 }
 
 function dedupe(comps: Component[]): Component[] {
@@ -383,7 +421,7 @@ function dedupe(comps: Component[]): Component[] {
  * always runs one; PUT {stack} saves what the owner added and checks again. The browser with its origin check, or the
  * `genclass` command's token. /api/cyber/check: POST {site} or {stack}, no account, nothing stored (/cyber-safe).
  */
-export async function routeCyber(c: C | null, request: Request, path: string, f: Fetch): Promise<Response | null> {
+export async function routeCyber(c: C | null, request: Request, path: string, f: Fetch, d: CyberDeps = {}): Promise<Response | null> {
   if (path === "/api/cyber/check") {
     if (request.method !== "POST") return json(405, { ok: false, error: "method not allowed" });
     let body: { stack?: unknown; site?: unknown };
@@ -396,9 +434,11 @@ export async function routeCyber(c: C | null, request: Request, path: string, f:
     if (typeof body.site === "string" && body.site.trim()) {
       const host = publicHost(body.site);
       if (!host) return json(400, { ok: false, error: "enter a public website address, like shop.example.com" });
-      const found = await scanSite(f as GhFetch, host);
-      const report = await check(f, dedupe(toComponents(found)).slice(0, PUBLIC_CAP), now);
-      return json(200, { ok: true, auto: { repo: null, site: host }, found, ...report });
+      const read = await readSite(f, host, d);
+      if (read.government) return json(400, { ok: false, error: GOV_MESSAGE });
+      if (read.busy) return json(429, { ok: false, error: BUSY_SITE }, { "retry-after": "60" });
+      const report = await check(f, dedupe(toComponents(read.found)).slice(0, PUBLIC_CAP), now);
+      return json(200, { ok: true, auto: { repo: null, site: host }, found: read.found, ...report, ...(read.note ? { note: read.note } : {}) });
     }
     const comps = parseStack(String(body.stack ?? "").slice(0, STACK_CAP)).slice(0, PUBLIC_CAP);
     if (!comps.length) return json(400, { ok: false, error: "enter a website address, or paste a package.json, a lockfile or an SBOM" });
@@ -432,7 +472,7 @@ export async function routeCyber(c: C | null, request: Request, path: string, f:
     if (body instanceof Response) return body;
     manual = String(body.stack ?? "").slice(0, STACK_CAP);
   } else return fail(405, "method not allowed");
-  const report = await projectReport(c, p, manual, f);
+  const report = await projectReport(c, p, manual, f, d);
   const at = c.now.toISOString();
   try {
     await c.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated, report, report_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET stack = excluded.stack, updated = excluded.updated, report = excluded.report, report_at = excluded.report_at").bind(id, manual, at, JSON.stringify(report), at).run();

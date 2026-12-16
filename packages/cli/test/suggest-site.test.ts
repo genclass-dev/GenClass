@@ -1,6 +1,6 @@
 // Facts measured from a live site (src/suggest/site.mjs), against a stand-in site and stand-in DNS: no network.
 import { describe, expect, it } from "vitest";
-import { AI_CRAWLERS, collectSiteFacts, emptySiteFacts, isPublicHost, parseHtml, parseRobots, robotsBlocks } from "../src/suggest/site.mjs";
+import { AI_CRAWLERS, collectSiteFacts, emptySiteFacts, isPublicHost, parseHtml, parseRobots, robotsBlocks, SITE_LIMITS } from "../src/suggest/site.mjs";
 
 type Page = { status?: number; headers?: Record<string, string>; body?: string };
 
@@ -232,6 +232,73 @@ describe("genclass suggest: addresses, failures and limits (src/suggest/site.mjs
     // mail records are looked up on the domain without www; an MX of "." takes no mail
     expect(f.dns).toEqual({ mx: false, spf: false, dmarc: false });
     expect(emptySiteFacts("https://x.example/a#b")).toMatchObject({ url: "https://x.example/a", origin: "https://x.example", host: "x.example", reachable: false, home: null });
+  });
+});
+
+describe("genclass suggest: limits on the site it reads (src/suggest/site.mjs header, docs/runtime/SCANNING.md)", () => {
+  const noWait = async () => undefined;
+  const HOME = "<!doctype html><html><head><title>Shop</title><link rel=icon href=/i.png></head><body><h1>Shop</h1></body></html>";
+
+  it("defaults: a healthy site is read whole, every request a gap apart on its host, well inside the budget", async () => {
+    expect(SITE_LIMITS).toEqual({ maxRequests: 30, concurrency: 4, gapMs: 100 });
+    const w = fakeWeb({ "https://shop.example/": { body: HOME }, "http://shop.example/": redirect("https://shop.example/"), "https://shop.example/robots.txt": text("User-agent: *\nAllow: /\n") });
+    const waits: number[] = [];
+    const f = await collectSiteFacts("https://shop.example", { fetchFn: w.fetchFn, dns: dnsOf(), wait: async (ms: number) => void waits.push(ms) });
+    expect(f).toMatchObject({ reachable: true, stopped: null, skipped: { government: 0 } });
+    expect(f.requests).toBe(w.calls.length);
+    expect(f.requests).toBeLessThan(SITE_LIMITS.maxRequests);
+    expect(waits.length).toBeGreaterThan(0);
+    expect(Math.min(...waits)).toBeGreaterThan(0);
+  });
+
+  it("never reads a government site: refused before any request, and a home page that ends on one is dropped whole", async () => {
+    const w = fakeWeb({ "https://moved.example/": redirect("https://www.canada.ca/en.html"), "https://moved.example/robots.txt": text("User-agent: *\nAllow: /\n") });
+    for (const bad of ["canada.ca", "https://www.ontario.ca/", "foo.gov", "y.gov.bc.ca"]) {
+      const f = await collectSiteFacts(bad, { fetchFn: w.fetchFn, dns: dnsOf(), wait: noWait });
+      expect(f, bad).toMatchObject({ reachable: false, error: "GenClass does not check government websites.", home: null });
+    }
+    expect(w.calls).toEqual([]);
+    const moved = await collectSiteFacts("https://moved.example", { fetchFn: w.fetchFn, dns: dnsOf(), wait: noWait });
+    expect(moved).toMatchObject({ reachable: false, error: "GenClass does not check government websites.", home: null, robots: { status: null }, skipped: { government: 1 } });
+    expect(w.calls.some((c) => c.url.includes("canada.ca"))).toBe(false);
+  });
+
+  it("a sitemap on a government host is skipped and counted", async () => {
+    const w = fakeWeb({ "https://shop.example/": { body: HOME }, "https://shop.example/robots.txt": text("User-agent: *\nAllow: /\nSitemap: https://open.canada.ca/sitemap.xml\n") });
+    const f = await collectSiteFacts("https://shop.example", { fetchFn: w.fetchFn, dns: dnsOf(), wait: noWait });
+    expect(f).toMatchObject({ reachable: true, skipped: { government: 1 }, sitemap: { url: "https://open.canada.ca/sitemap.xml", status: null } });
+    expect(w.calls.some((c) => c.url.includes("canada.ca"))).toBe(false);
+  });
+
+  it("stops asking when the site answers 429 or 503, keeps what it read, and says so", async () => {
+    const w = fakeWeb({
+      "https://shop.example/": { body: HOME },
+      "https://shop.example/robots.txt": { status: 429, headers: { "retry-after": "60" }, body: "slow down" },
+      "https://shop.example/llms.txt": { status: 503, body: "busy" },
+    });
+    const f = await collectSiteFacts("https://shop.example", { fetchFn: w.fetchFn, dns: dnsOf(), wait: noWait, limits: { concurrency: 1 } });
+    expect(f.reachable).toBe(true);
+    expect(f.home?.title).toBe("Shop");
+    expect(f.stopped).toBe("Stopped early: the site started to slow down or asked us to wait.");
+    expect(f.requests).toBeLessThan(6);
+    expect(w.calls.length).toBe(f.requests);
+  });
+
+  it("asks at most `maxRequests` and at most `concurrency` at once", async () => {
+    let active = 0;
+    let most = 0;
+    const calls: string[] = [];
+    const fetchFn = (async (u: string) => {
+      calls.push(u);
+      most = Math.max(most, ++active);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      return new Response(u === "https://shop.example/" ? HOME : "", { status: u === "https://shop.example/" ? 200 : 404, headers: { "content-type": "text/html" } });
+    }) as unknown as typeof fetch;
+    const f = await collectSiteFacts("https://shop.example", { fetchFn, dns: dnsOf(), wait: noWait, limits: { maxRequests: 3, concurrency: 2 } });
+    expect(calls).toHaveLength(3);
+    expect(most).toBeLessThanOrEqual(2);
+    expect(f.stopped).toBe("Stopped at the limit of 3 requests to the site.");
   });
 });
 

@@ -162,6 +162,15 @@ export interface Env extends GithubEnv, SelfEnv {
   SUGGEST_MODEL?: string;
   /** Export pages per account per minute (src/billing.ts); without it the export is not rate-limited. */
   EXPORT_LIMIT?: RateLimiterLike;
+  /** Cyber Safe's reads of one website a minute, across all users (src/cyber.ts; the key is a hash of the host).
+   * Without it only each check's own limits apply. */
+  CYBER_LIMIT?: RateLimiterLike;
+  /** Cyber Safe's limits on one check of a site (vars, src/cyber-detect.ts CYBER_LIMITS; unset: the defaults there):
+   * requests to the site, script reads at once, milliseconds between two starts, scripts read. */
+  CYBER_MAX_REQUESTS?: string;
+  CYBER_CONCURRENCY?: string;
+  CYBER_GAP_MS?: string;
+  CYBER_MAX_SCRIPTS?: string;
   /** 32 bytes, base64: encrypts forwarding settings at rest (src/forward.ts). Without it they cannot be saved. */
   INTEGRATIONS_KEY?: string;
   /** Cloudflare Email Sending (`[[send_email]]` in wrangler.toml): GenClass reports and alerts (src/report.ts). Without
@@ -318,7 +327,7 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   if (path === "/api/cyber/check" || /^\/api\/account\/projects\/[^/]+\/cyber$/.test(path)) {
     const cc = path === "/api/cyber/check" ? null : accountContext(request, url, env, opts);
     // without a database the account routes below answer "accounts unavailable"
-    const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit)) : null;
+    const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit), { env, wait: opts.wait }) : null;
     if (cy) return cy;
   }
   // Cluks's suggestions from recordings (src/cluks-insights.ts), before the account routes

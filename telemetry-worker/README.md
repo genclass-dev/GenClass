@@ -118,6 +118,15 @@ Rate limits on project creation: the Workers Rate Limiting binding `CREATE_LIMIT
 a SHA-256 of `cf-connecting-ip`; the IP is never stored; the binding is per location and eventually consistent, so it
 is approximate) plus a global ceiling of 60 new projects per minute checked in D1.
 
+Limits on the sites Cyber Safe reads (`src/cyber-detect.ts`, `src/cyber.ts`; [docs/runtime/SCANNING.md](../docs/runtime/SCANNING.md)):
+`CYBER_LIMIT`, 10 reads of one site per 60 s across all users (keyed by a SHA-256 of the host; over it the public check
+answers 429 with `retry-after: 60` and a project's check skips the site with a `note`; a missing or failing binding lets
+the read through); and per check, the vars `CYBER_MAX_REQUESTS` (16, redirect hops included), `CYBER_MAX_SCRIPTS` (6),
+`CYBER_CONCURRENCY` (3) and `CYBER_GAP_MS` (200), unset meaning those defaults. A check stops asking when the site
+answers 429 or 503, sends `Retry-After`, times out twice in a row or answers much slower than at first, and says so in
+`note`. A government site, typed or reached by a redirect, is never asked: the public check answers 400 "GenClass does
+not check government websites."
+
 Page and stats responses send `cache-control: no-store`, `referrer-policy: no-referrer`, `x-robots-tag: noindex`,
 and the pages a strict CSP (`default-src 'none'`, scripts and styles only with the response's nonce,
 `connect-src 'self'`, `frame-ancestors 'none'`). All dynamic text is inserted with `textContent`.

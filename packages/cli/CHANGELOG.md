@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **`genclass suggest` never reads a government website, and keeps limits on the site it reads.** A government
+  address is refused before any request ("GenClass does not check government websites."); a home page whose
+  redirects end on one is dropped with every fact; any other request to one (a sitemap on another host) is skipped and
+  counted. The site's facts take at most 30 requests (a healthy site takes 10 to 16), 4 at once, 100 ms apart on one
+  host, and reading stops when the site answers 429 or 503, sends `Retry-After`, times out twice in a row or answers
+  much slower than at first; what was read is still checked and the command says it stopped early.
+- **`genclass scan` takes the runtime's new scan flags** (`--max-loads`, `--concurrency`, `--delay`, `--plain-ua`)
+  and refuses a government website (runtime CHANGELOG): the command now checks a scan's words with the scan's own
+  parser.
+
 ## 0.3.22
 
 - **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex

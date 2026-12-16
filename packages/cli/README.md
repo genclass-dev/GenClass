@@ -294,6 +294,10 @@ It measures your repository and your live site against a list of checks, in plai
 Each failed check comes with the evidence that was measured, what to do, and a prompt you can paste to your coding
 agent. genclass.dev orders the list for your app and words the reasons for it.
 
+Reading the site takes at most 30 GET requests, 4 at once and 100 ms apart, and stops early if the site slows down or
+answers 429 or 503. GenClass does not check government websites. What each GenClass tool sends to a site:
+[docs/runtime/SCANNING.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/SCANNING.md).
+
 **What leaves your machine.** Requests to your own site, and, to get the plan, the checks that failed with their
 evidence lines, plus your app's name, framework, address, payment provider and host. No source code, no file
 contents, no secrets. The command shows this before the first time it sends it for a project; `--no-model` sends
