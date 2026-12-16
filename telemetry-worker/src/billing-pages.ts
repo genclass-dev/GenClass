@@ -16,6 +16,7 @@ import { integrationRows, integrationsKey, KIND_NAMES, KINDS, maskConfig, openCo
 import { DASH_CSS, embed, esc, orgName } from "./pages.js";
 import { studioPage } from "./studio.js";
 import { suggestionLimits } from "./suggest.js";
+import { dayText } from "./trial-email.js";
 import {
   accountPlan,
   billingLive,
@@ -1221,6 +1222,8 @@ export interface CheckoutView {
   switching: boolean;
   /** chargeText: "$25 a month". */
   charge: string;
+  /** When the trial ends and the first charge is made (now plus trialDays), or null with no trial. */
+  chargeOn: Date | null;
   /** The publishable key the form mounts with, or null: the page opens Stripe's own page instead. */
   key: string | null;
   /** What the page sends POST /api/billing/checkout. */
@@ -1260,16 +1263,24 @@ function checkoutFrame(nonce: string, o: { title: string; account: CheckoutView[
  * after all (the Stripe customer had a subscription before), the heading says so.
  */
 export function checkoutPage(nonce: string, v: CheckoutView): string {
-  const plain = { h: `Start ${v.plan.name}`, p: `${v.charge[0]!.toUpperCase()}${v.charge.slice(1)}. Cancel anytime.` };
+  const charge = `${v.charge[0]!.toUpperCase()}${v.charge.slice(1)}`;
+  const plain = { h: `Start ${v.plan.name}`, p: `${charge}. Cancel anytime in your dashboard.` };
+  const trial = v.trialDays > 0 && !v.switching;
+  // the trial's terms next to the form: how long, the price after it, the day of the first charge (in the visitor's own
+  // time zone once the script runs; UTC before) and where to cancel
+  const until = v.chargeOn ? `<time datetime="${v.chargeOn.toISOString()}" data-day>${esc(dayText(v.chargeOn))}</time>` : "";
   const shown = v.switching
-    ? { h: `Switch to ${v.plan.name}`, p: `${v.charge[0]!.toUpperCase()}${v.charge.slice(1)}. The unused days of your current plan are refunded.` }
-    : v.trialDays > 0
-      ? { h: `Start your ${v.trialDays}-day free trial`, p: `${v.plan.name}, then ${v.charge}. Cancel anytime.` }
+    ? { h: `Switch to ${v.plan.name}`, p: `${charge}. The unused days of your current plan are refunded.` }
+    : trial
+      ? { h: `Start your ${v.trialDays}-day free trial`, p: `${v.plan.name} is free until ${v.chargeOn ? dayText(v.chargeOn) : "the trial ends"}. Then ${v.charge}, first charged that day. Cancel anytime in your dashboard.` }
       : plain;
+  const lead = trial && v.chargeOn
+    ? `${esc(v.plan.name)} is free until ${until}. Then ${esc(v.charge)}, first charged that day. Cancel anytime in your dashboard.`
+    : esc(shown.p);
   const body = `
 <div class="sb-page co" id="mc" tabindex="-1">
   <h1 id="coh">${esc(shown.h)}</h1>
-  <p class="lead" id="cop">${esc(shown.p)}</p>
+  <p class="lead" id="cop">${lead}</p>
   ${v.testMode ? '<p class="lead test">Stripe test mode: card 4242 4242 4242 4242, any future date, any CVC.</p>' : ""}
   <p id="cowait" role="status">${v.key ? "Loading the secure form..." : "Opening Stripe..."}</p>
   <div id="checkout"></div>
@@ -1282,6 +1293,7 @@ ${v.key ? `<script src="${STRIPE_JS}"></script>` : ""}
 (function(){
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
   var wait = document.getElementById("cowait"), err = document.getElementById("coerr");
+  try { document.querySelectorAll("time[data-day]").forEach(function(t){ t.textContent = new Date(t.dateTime).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }); }); } catch (e) {}
   function fail(e){ wait.hidden = true; err.textContent = gcWhy(e); }
   gcPost("/api/billing/checkout", cfg.body).then(function(j){
     // Stripe's own page (no publishable key here, or a plan sold there): go there

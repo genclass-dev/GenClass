@@ -229,7 +229,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       if (m !== "POST") return method();
       const raw = await readCapped(request, 512 * 1024);
       if (raw === null) return fail(413, "body too large");
-      return stripeWebhook({ env, db: c.db, fetch: f, now: c.now }, raw, request.headers.get("stripe-signature"));
+      return stripeWebhook({ env, db: c.db, fetch: f, now: c.now, origin: c.cfg.origin }, raw, request.headers.get("stripe-signature"));
     }
     case "/api/billing/checkout":
       return m === "POST" ? checkout(c, f) : method();
@@ -449,6 +449,8 @@ async function checkoutStart(c: C, url: URL): Promise<Response> {
     trialDays,
     switching,
     charge: chargeText(plan, { seats, yearly, country: countryOf(c.req) }),
+    // Stripe ends a trial of N days N days after the subscription starts, which is when this checkout completes
+    chargeOn: trialDays > 0 && !switching ? new Date(c.now.getTime() + trialDays * 86_400_000) : null,
     key: embedded ? publishableKey(c.env) : null,
     // what POST /api/billing/checkout is sent: the same fields the plan pages sent it
     body: {

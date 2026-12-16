@@ -88,6 +88,7 @@ import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
 import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
+import { amountText, FROM, trialEndingEmail } from "./trial-email.js";
 
 export const STRIPE_API = "https://api.stripe.com";
 /**
@@ -103,12 +104,13 @@ export const WEBHOOK_TOLERANCE_S = 300;
  * failed payment and a cancellation change a subscription, so each arrives as customer.subscription.created, .updated
  * or .deleted (Managed Payments subscriptions send the same events). invoice.paid is there because Stripe can make a
  * subscription active while its first payment is still processing (a bank debit): the plan is granted only once that
- * payment clears, which invoice.paid reports. charge.refunded and charge.dispute.created tell the owner about money
+ * payment clears, which invoice.paid reports. customer.subscription.trial_will_end (three days before a trial ends)
+ * sends the account the reminder of the day and the price (trialReminder). charge.refunded and charge.dispute.created tell the owner about money
  * going back. Invoices, charges and disputes carry the buyer's name, email or address: the worker reads only ids and
  * amounts from them (the invoice's subscription, the charge's customer), logs the event's type and id, and stores none
  * of it.
  */
-export const WEBHOOK_EVENTS = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid", "charge.refunded", "charge.dispute.created"];
+export const WEBHOOK_EVENTS = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "customer.subscription.trial_will_end", "invoice.paid", "charge.refunded", "charge.dispute.created"];
 /** metadata.genclass on every Stripe object GenClass creates (customers, Checkout Sessions, subscriptions, products, prices, portal configuration, webhook endpoint). */
 export const GENCLASS_MARK = "1";
 /** The description of every customer GenClass creates. */
@@ -901,6 +903,8 @@ export interface EventContext {
   db: D1Like;
   fetch: Fetch;
   now: Date;
+  /** genclass.dev's origin, for links in what the webhook sends (default https://genclass.dev). */
+  origin?: string;
 }
 
 /** The price id of an invoice line (API 2025-03-31 moved it under pricing.price_details). */
@@ -1024,6 +1028,8 @@ export async function handleEvent(x: EventContext, event: Obj): Promise<EventRes
     subId = idOf(obj.id);
     if (!subId) return ignored("no subscription", event, true);
   }
+  // three days before a trial ends: the reminder (the day, the price, where to cancel); it changes no plan
+  if (type === "customer.subscription.trial_will_end") return trialReminder(x, account, subId, event);
   // from here on the event is about a GenClass customer and maybe GenClass's subscription
   // the subscription as it is now, so the order events arrive in does not matter
   let sub = await fetchSubscription(x, subId);
@@ -1062,6 +1068,36 @@ export async function handleEvent(x: EventContext, event: Obj): Promise<EventRes
   if (result.status === "applied" && type === "invoice.paid" && retiredSubscription(sub)) await retiredNotice(x, account, sub);
   if (one?.extra.length && result.status === "applied") await settleOthers(x, account, one);
   return result;
+}
+
+/**
+ * customer.subscription.trial_will_end (three days before a trial ends): the account's email gets the day the trial
+ * ends, what is charged then (the subscription's own price and quantity) and the plan page where it is cancelled
+ * (src/trial-email.ts). Only for the account's own GenClass subscription, still in its trial and not set to end with
+ * it. A send that fails throws, so the webhook answers 500 and Stripe's retry sends it; once sent, the event is
+ * recorded and a redelivery sends nothing. Without the EMAIL binding (a self-hosted collector) nothing is sent.
+ */
+async function trialReminder(x: EventContext, account: BillingAccount, subId: string, event: Obj): Promise<EventResult> {
+  const sub = await fetchSubscription(x, subId);
+  if (!accountsSubscription(account, sub) || !isGenClassSubscription(sub)) return ignored("not the account's GenClass subscription", event, true);
+  if (sub.status !== "trialing" || typeof sub.trial_end !== "number" || sub.trial_end * 1000 <= x.now.getTime()) return ignored("not in a trial", event, true);
+  if (trialCancelled(sub)) return ignored("set to end with its trial", event, true);
+  if (!account.email) return ignored("the account has no email", event, true);
+  if (!x.env.EMAIL) return ignored("this server sends no email", event, true);
+  const plan = planById(subscriptionState(sub).priced ?? "free");
+  // what Stripe charges when the trial ends: each item's unit amount times its quantity, in the price's currency
+  const items: Obj[] = sub.items.data;
+  const p0 = items[0]?.price;
+  const cents = items.reduce((n, it) => n + (typeof it?.price?.unit_amount === "number" ? it.price.unit_amount * (Number(it.quantity) || 1) : NaN), 0);
+  const every = p0?.recurring?.interval === "year" ? "a year" : p0?.recurring?.interval === "month" ? "a month" : null;
+  const seats = items.length === 1 && Number(items[0]?.quantity) > 1 ? ` for ${Number(items[0].quantity)} seats` : "";
+  const charge = Number.isFinite(cents) && typeof p0?.currency === "string" && every ? `${amountText(cents, p0.currency)} ${every}${seats}` : null;
+  const project = projectOf(sub);
+  const url = `${x.origin ?? "https://genclass.dev"}/account/billing${project ? `?project=${encodeURIComponent(project)}` : ""}`;
+  const mail = trialEndingEmail({ plan: plan.name, ends: new Date(sub.trial_end * 1000), charge, discount: Array.isArray(sub.discounts) && sub.discounts.length > 0, url });
+  await x.env.EMAIL.send({ to: account.email, from: FROM, subject: mail.subject, html: mail.html, text: mail.text, replyTo: PLANS_FILE.contact, headers: { "X-GenClass-Billing": "trial-ending" } });
+  console.log(`stripe webhook: account ${account.id}: trial reminder sent for subscription ${subId}`);
+  return { status: "applied", ours: true, account: account.id };
 }
 
 /** A refunded or disputed charge of a GenClass customer: the owner is told, with ids and amounts only. */

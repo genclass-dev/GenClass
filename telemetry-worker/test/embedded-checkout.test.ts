@@ -145,12 +145,15 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain(`<h1 id="coh">Start your ${solo.trial_days}-day free trial</h1>`);
-    expect(html).toContain('<p class="lead" id="cop">Solo Dev, then $25 a month. Cancel anytime.</p>');
+    // the trial's terms next to the form: its length, the price after it, the day of the first charge (T0 plus 7 days),
+    // and where to cancel; the page script shows the day in the visitor's own time zone
+    expect(html).toContain('<p class="lead" id="cop">Solo Dev is free until <time datetime="2026-10-20T12:00:00.000Z" data-day>October 20, 2026</time>. Then $25 a month, first charged that day. Cancel anytime in your dashboard.</p>');
+    expect(html).toContain('document.querySelectorAll("time[data-day]")');
     expect(html).toContain('<p id="cowait" role="status">Loading the secure form...</p>');
     expect(html).toContain('<script src="https://js.stripe.com/basil/stripe.js"></script>');
     expect(html).toContain('<p class="back"><a href="/account/billing">Back</a></p>');
     expect(html).not.toContain("Stripe test mode");
-    expect(cfgOf(html)).toEqual({ key: PK, body: { plan: "team" }, alt: { h: "Start Solo Dev", p: "$25 a month. Cancel anytime." } });
+    expect(cfgOf(html)).toEqual({ key: PK, body: { plan: "team" }, alt: { h: "Start Solo Dev", p: "$25 a month. Cancel anytime in your dashboard." } });
     // the page's own scripts parse, and each carries the CSP nonce
     const inline = [...html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
     expect(inline.some((s) => s.includes("initEmbeddedCheckout"))).toBe(true);
@@ -197,7 +200,7 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
     const shop = await createApp(env, ada.cookie, "Shop");
     const html = await text(call(env, "GET", `/account/billing/start?plan=startup&seats=8&interval=yearly&project=${shop.id}`, { cookie: ada.cookie }));
     expect(html).toContain('<h1 id="coh">Start Startup</h1>');
-    expect(html).toMatch(/<p class="lead" id="cop">\$[\d,]+ a year for 8 seats\. Cancel anytime\.<\/p>/);
+    expect(html).toMatch(/<p class="lead" id="cop">\$[\d,]+ a year for 8 seats\. Cancel anytime in your dashboard\.<\/p>/);
     expect(cfgOf(html).body).toEqual({ plan: "business", seats: 8, interval: "yearly", project_id: shop.id });
     expect(html).toContain(`<a href="/account/billing?project=${shop.id}">Back</a>`);
     // too few seats: the plan's minimum
@@ -215,6 +218,7 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
     try {
       const o = await text(call(env, "GET", `/account/billing/start?plan=solo-dev&offer=${code}`, { cookie: ada.cookie }));
       expect(o).toContain('<h1 id="coh">Start your 14-day free trial</h1>');
+      expect(o).toContain("Solo Dev is free until <time datetime=\"2026-10-27T12:00:00.000Z\" data-day>October 27, 2026</time>.");
       expect(cfgOf(o).body).toEqual({ plan: "team", offer: code });
       const junk = await text(call(env, "GET", "/account/billing/start?plan=solo-dev&offer=nope", { cookie: ada.cookie }));
       expect(cfgOf(junk).body).toEqual({ plan: "team" });
