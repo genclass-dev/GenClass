@@ -2,8 +2,15 @@
 // government exclusion, the strain watch that stops a run early, and a small pacer for the tool's own requests (a
 // budget per run, a concurrency cap, a gap between two starts on one host).
 //
-// Used by `scan` (scan.mjs), the genclass command's site facts (packages/cli/src/suggest/site.mjs) and Cyber Safe in
-// the collector (telemetry-worker/src/cyber-detect.ts), so the three agree on what they refuse.
+// Used by `scan` (scan.mjs), the genclass command's site facts (packages/cli/src/suggest/site.mjs), Cyber Safe in
+// the collector (telemetry-worker/src/cyber-detect.ts) and the visual bench's public sites (bench/visual/corpus.mjs),
+// so they agree on what they refuse. The MCP server carries a generated copy of the government rule
+// (packages/mcp/src/government.ts, written by `npm run sync -w @genclass/mcp`).
+//
+// The government rule has a twin in the private genclass-site repository: scan-worker/src/government.ts
+// (governmentHost), used by the hosted page check and the site check. Keep the two in step: the same rule, the same
+// curated list, and the same refused/passed table in both tests (here test/install/government-table.ts, run by
+// test/install/safeguards.test.ts and packages/mcp/test/government.test.ts; there scan-worker/test/government.test.ts).
 //
 // Invariants:
 // - No Node APIs and no imports: the collector (a Cloudflare Worker) imports this file too.
@@ -11,26 +18,31 @@
 // - Nothing here sends a request or throws on bad input: an address that cannot be read is not a government one (the
 //   caller refuses it for its own reasons).
 
-/** The refusal, in the words every tool prints. */
-export const GOV_MESSAGE = "GenClass does not check government websites.";
 /** What a run that stopped on the site's strain says. */
 export const STOP_MESSAGE = "Stopped early: the site started to slow down or asked us to wait.";
 /** How a skipped request to a government host is counted. */
 export const SKIPPED_GOV = "skipped: government site";
 
+// government:start (the rule, copied as it is into packages/mcp/src/government.ts by `npm run sync -w @genclass/mcp`)
+
+/** The refusal, in the words every tool prints. */
+export const GOV_MESSAGE = "GenClass does not check government websites.";
+
 /** Top-level domains that only governments and treaty bodies use. */
 const GOV_TLDS = new Set(["gov", "mil", "int"]);
-/** A government label right before a two-letter country code: gov.uk, gouv.fr, gob.mx, govt.nz, go.jp, gv.at, gc.ca, mil.br. */
-const GOV_SECOND = new Set(["gov", "gouv", "gob", "govt", "gc", "gv", "go", "mil"]);
+/** A government label right before any two-letter country code: gov.uk, gouv.fr, gob.mx, govt.nz, mil.br. */
+const GOV_SECOND = new Set(["gov", "gouv", "gob", "govt", "mil"]);
 /**
- * Country codes sold as generic names (go.io, gc.ai): the short labels go, gc and gv before one of them are a
- * company's name, not a government namespace. gov., gouv., gob., govt. and mil. before them still count (gov.co is
- * Colombia's, mil.co its army's).
+ * The short labels count only before the country codes whose governments use them, so an ordinary name under an open
+ * country domain passes (shop.go.co, go.io, gc.ai, app.gv.me).
  */
-const SHORT_GOV = new Set(["go", "gc", "gv"]);
-const GENERIC_CC = new Set(["ai", "cc", "co", "fm", "gg", "io", "la", "ly", "me", "nu", "sh", "so", "to", "tv", "ws"]);
-/** Canada's provinces and territories: gov.<pp>.ca and gouv.<pp>.ca are their governments' namespaces. */
-const CA_PROVINCES = new Set(["ab", "bc", "mb", "nb", "nl", "ns", "nt", "nu", "on", "pe", "qc", "sk", "yk"]);
+const SHORT_GOV = {
+  go: new Set(["jp", "kr", "th", "id", "ke", "tz", "ug", "cr", "ci"]),
+  gv: new Set(["at", "ao"]),
+  gc: new Set(["ca"]),
+};
+/** Canada's provinces and territories: gov.<pp>.ca and gouv.<pp>.ca are their governments' namespaces (Yukon: yk and yt). */
+const CA_PROVINCES = new Set(["ab", "bc", "mb", "nb", "nl", "ns", "nt", "nu", "on", "pe", "qc", "sk", "yk", "yt"]);
 /** US states, DC and the territories: <label>.<st>.us is a locality namespace (state.tx.us, ci.seattle.wa.us). */
 const US_STATES = new Set(
   "al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy dc as gu mp pr vi".split(" "),
@@ -84,6 +96,14 @@ export const GOV_DOMAINS = [
   "kitchener.ca",
   "waterloo.ca",
   "regionofwaterloo.ca",
+  "london.ca",
+  "markham.ca",
+  "vaughan.ca",
+  "burnaby.ca",
+  "richmond.ca",
+  "oakville.ca",
+  "citywindsor.ca",
+  "longueuil.quebec",
   // Canadian police services
   "tps.ca",
   "opp.ca",
@@ -118,8 +138,9 @@ export function normaliseHost(input) {
 
 /**
  * Whether a host (or the host of an address) is a government's: a government top-level domain, a government label
- * before a country code, a Canadian provincial or a US locality namespace, or a name on GOV_DOMAINS. An ordinary .ca,
- * .com or .org name never is, whatever words it holds (gov-tech.com, government.ca).
+ * before a country code, a Canadian provincial or a US locality namespace (or fed.us), gov.scot or gov.wales, or a
+ * name on GOV_DOMAINS. An ordinary .ca, .com or .org name never is, whatever words it holds (gov-tech.com,
+ * government.ca).
  * @param {unknown} input  a host name or an address
  * @returns {boolean}
  */
@@ -131,10 +152,29 @@ export function isGovernmentHost(input) {
   const last = l[n - 1];
   const second = n >= 2 ? l[n - 2] : "";
   if (GOV_TLDS.has(last)) return true;
-  if (second && /^[a-z]{2}$/.test(last) && GOV_SECOND.has(second) && !(SHORT_GOV.has(second) && GENERIC_CC.has(last))) return true;
+  if (second && /^[a-z]{2}$/.test(last) && (GOV_SECOND.has(second) || (Object.hasOwn(SHORT_GOV, second) && SHORT_GOV[second].has(last)))) return true;
   if (n >= 3 && last === "ca" && CA_PROVINCES.has(second) && (l[n - 3] === "gov" || l[n - 3] === "gouv")) return true;
-  if (n >= 3 && last === "us" && US_STATES.has(second)) return true;
+  if (last === "us" && (second === "fed" || (n >= 3 && US_STATES.has(second)))) return true;
+  if (second === "gov" && (last === "scot" || last === "wales")) return true;
   return GOV_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+}
+
+// government:end
+
+/**
+ * A loopback, private or link-local address, or a name only this network knows (localhost, *.localhost, *.local,
+ * *.internal, *.test, a single label): a site on this machine or its network, which the person runs. The scan never
+ * sends one to the hosted check, and a tool applies no strain stop and no gap to one (its request budget stays).
+ * Takes a host or a whole address.
+ * @param {unknown} input
+ * @returns {boolean}
+ */
+export function isPrivateHost(input) {
+  const h = normaliseHost(input);
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".test") || (!h.includes(".") && !h.includes(":"))) return true;
+  if (/^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) return true;
+  if (h.includes(":") && (h === "::1" || h === "::" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:"))) return true;
+  return false;
 }
 
 /** When a site shows strain: a response more than `slowFactor` times the first one and over `slowMs`, or `timeouts` in a row. */
@@ -143,8 +183,10 @@ export const STRAIN = { slowFactor: 3, slowMs: 5000, timeouts: 2 };
 /**
  * Watches one site's answers to a run's own requests and says when to stop: an HTTP 429 or 503, a Retry-After header,
  * two timeouts in a row, or an answer much slower than the first one. Once stopped it stays stopped.
- * `record` takes `{ status, retryAfter, ms, timedOut }` and returns whether the run should stop; `reason` is
- * "busy" (429 or 503), "wait" (Retry-After), "timeouts" or "slow".
+ * `record` takes `{ status, retryAfter, ms, timedOut, doc }` and returns whether the run should stop; `ms` is the time
+ * to the answer's headers (never its body). The first one is the baseline: the first answer that is not a redirect
+ * (3xx) and not marked `doc: false` (a tool marks its side requests so, and the home page's answer sets it). `reason`
+ * is "busy" (429 or 503), "wait" (Retry-After), "timeouts" or "slow".
  * @param {{ slowFactor: number, slowMs: number, timeouts: number }} [o]
  */
 export function strainWatch(o = STRAIN) {
@@ -158,7 +200,7 @@ export function strainWatch(o = STRAIN) {
     get reason() {
       return reason;
     },
-    /** @param {{ status?: number | null, retryAfter?: string | null, ms?: number | null, timedOut?: boolean }} a */
+    /** @param {{ status?: number | null, retryAfter?: string | null, ms?: number | null, timedOut?: boolean, doc?: boolean }} a */
     record(a) {
       if (reason) return true;
       if (a && a.timedOut) {
@@ -171,8 +213,9 @@ export function strainWatch(o = STRAIN) {
       if (status === 429 || status === 503) reason = "busy";
       else if (a?.retryAfter) reason = "wait";
       else if (typeof a?.ms === "number" && Number.isFinite(a.ms) && a.ms >= 0) {
-        if (first === null) first = a.ms;
-        else if (a.ms > o.slowFactor * first && a.ms > o.slowMs) reason = "slow";
+        if (first !== null) {
+          if (a.ms > o.slowFactor * first && a.ms > o.slowMs) reason = "slow";
+        } else if (a.doc !== false && !(status >= 300 && status < 400)) first = a.ms;
       }
       return reason !== null;
     },

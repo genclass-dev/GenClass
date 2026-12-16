@@ -11,12 +11,30 @@
 // home page that ends on one is dropped); only GET; at most CYBER_LIMITS.maxRequests requests a check,
 // CYBER_LIMITS.concurrency at once, CYBER_LIMITS.gapMs between two starts; nothing more once the site shows strain
 // (HTTP 429 or 503, Retry-After, two timeouts in a row, an answer much slower than the first), keeping what was read
-// and saying so (`note`). Each limit is a Worker var (cyberLimits). How often one site is read across all users is
+// and saying so (`note`). Each limit is a Worker var (cyberLimits, defaults in CYBER_LIMITS below). A request the
+// check would make to a government host (a script, or a redirect hop of one) is never asked and is counted as
+// "skipped: government site" (`skipped.government`). The strain watch times each answer to its headers and takes its
+// baseline from the home page's answer (script reads never set it). How often one site is read across all users is
 // the CYBER_LIMIT binding's (src/cyber.ts).
 import type { Component } from "./cyber.js";
-import { boundedInt, GOV_MESSAGE, isGovernmentHost, limiter, pacer, STOP_MESSAGE, strainWatch } from "../../packages/runtime/bin/lib/safeguards.mjs";
+import { boundedInt, GOV_MESSAGE, isGovernmentHost, limiter, pacer, SKIPPED_GOV, STOP_MESSAGE, strainWatch } from "../../packages/runtime/bin/lib/safeguards.mjs";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Cyber Safe's own requests to one site; each is a Worker var of the same name in capitals (cyberLimits). */
+export const CYBER_LIMITS = {
+  /** CYBER_MAX_REQUESTS: requests a check sends to the site, redirect hops included (a healthy site takes 2 to 9). */
+  maxRequests: 16,
+  /** CYBER_CONCURRENCY: script reads at once. */
+  concurrency: 3,
+  /** CYBER_GAP_MS: the least time between two starts on the site. */
+  gapMs: 200,
+  /** CYBER_MAX_SCRIPTS: the site's own scripts read for version strings. */
+  scripts: 6,
+};
+export type CyberLimits = typeof CYBER_LIMITS;
+/** The Worker vars that change CYBER_LIMITS (wrangler.toml [vars]; strings). */
+export type CyberLimitVars = Partial<Record<"CYBER_MAX_REQUESTS" | "CYBER_CONCURRENCY" | "CYBER_GAP_MS" | "CYBER_MAX_SCRIPTS", string>>;
 
 /** One thing found, for the "what we checked" list. */
 export interface Found {
@@ -184,20 +202,6 @@ async function capped(r: Response, max: number): Promise<string> {
   return new TextDecoder().decode(all);
 }
 
-/** Cyber Safe's own requests to one site; each is a Worker var of the same name in capitals (cyberLimits). */
-export const CYBER_LIMITS = {
-  /** CYBER_MAX_REQUESTS: requests a check sends to the site, redirect hops included (a healthy site takes 2 to 9). */
-  maxRequests: 16,
-  /** CYBER_CONCURRENCY: script reads at once. */
-  concurrency: 3,
-  /** CYBER_GAP_MS: the least time between two starts on the site. */
-  gapMs: 200,
-  /** CYBER_MAX_SCRIPTS: the site's own scripts read for version strings. */
-  scripts: 6,
-};
-export type CyberLimits = typeof CYBER_LIMITS;
-/** The Worker vars that change CYBER_LIMITS (wrangler.toml [vars]; strings). */
-export type CyberLimitVars = Partial<Record<"CYBER_MAX_REQUESTS" | "CYBER_CONCURRENCY" | "CYBER_GAP_MS" | "CYBER_MAX_SCRIPTS", string>>;
 const MAX_HOPS = 5;
 const UA = "GenClass Cyber Safe (+https://genclass.dev/cyber-safe)";
 
@@ -220,7 +224,12 @@ export interface SiteScan {
   note: string | null;
   /** Requests sent to the site. */
   requests: number;
+  /** Requests not sent because their host (a script's, or a redirect hop's) is a government site's: SKIPPED_GOV. */
+  skipped: { government: number };
 }
+
+/** How SiteScan.skipped reads in a reply: "skipped: government site (2)", or null when nothing was skipped. */
+export const skippedWords = (s: { government: number } | undefined): string | null => (s && s.government > 0 ? `${SKIPPED_GOV} (${s.government})` : null);
 
 export interface SiteScanOptions {
   limits?: CyberLimits;
@@ -238,8 +247,12 @@ function reader(f: Fetch, o: SiteScanOptions) {
   const pace = pacer({ budget: lim.maxRequests, gapMs: lim.gapMs, now, wait: o.wait ?? ((ms: number) => new Promise((done) => setTimeout(done, ms))) });
   const strain = strainWatch();
   let spent = false;
-  /** One GET, never to a government host; a redirect is followed by hand so its next hop is checked before it is asked. */
-  const get = async (url: string, max: number, ms: number): Promise<Got> => {
+  const skipped = { government: 0 };
+  /**
+   * One GET, never to a government host (counted in `skipped`); a redirect is followed by hand so its next hop is
+   * checked before it is asked. `doc`: the home page's chain, whose answer is the strain watch's baseline.
+   */
+  const get = async (url: string, max: number, ms: number, doc = false): Promise<Got> => {
     let at = url;
     for (let hop = 0; hop <= MAX_HOPS; hop++) {
       let u: URL;
@@ -249,7 +262,10 @@ function reader(f: Fetch, o: SiteScanOptions) {
         return null;
       }
       if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-      if (isGovernmentHost(u.hostname)) return { refused: "government" };
+      if (isGovernmentHost(u.hostname)) {
+        skipped.government++;
+        return { refused: "government" };
+      }
       if (strain.stopped) return { refused: "stopped" };
       if (!pace.take()) {
         spent = true;
@@ -266,7 +282,8 @@ function reader(f: Fetch, o: SiteScanOptions) {
         strain.record({ timedOut: name === "TimeoutError" || name === "AbortError" });
         return null;
       }
-      strain.record({ status: r.status, retryAfter: r.headers.get("retry-after"), ms: now() - t0 });
+      // timed to the headers: the body is read below, after this
+      strain.record({ status: r.status, retryAfter: r.headers.get("retry-after"), ms: now() - t0, doc });
       const next = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
       if (next) {
         await r.body?.cancel().catch(() => undefined);
@@ -290,16 +307,16 @@ function reader(f: Fetch, o: SiteScanOptions) {
     return null;
   };
   const note = (): string | null => (strain.stopped ? STOP_MESSAGE : spent ? `Read less than usual: Cyber Safe sends at most ${lim.maxRequests} requests to a site in one check.` : null);
-  return { get, note, used: () => pace.used, lim };
+  return { get, note, used: () => pace.used, lim, skipped };
 }
 
 /** Reads a public site's home page and up to `scripts` of its own scripts, within the limits above. */
 export async function siteScan(f: Fetch, host: string, o: SiteScanOptions = {}): Promise<SiteScan> {
-  if (isGovernmentHost(host)) return { found: [], government: true, note: GOV_MESSAGE, requests: 0 };
+  if (isGovernmentHost(host)) return { found: [], government: true, note: GOV_MESSAGE, requests: 0, skipped: { government: 0 } };
   const rd = reader(f, o);
-  const home = await rd.get(`https://${host}/`, 1_500_000, 8000);
-  if (home && "refused" in home && home.refused === "government") return { found: [], government: true, note: GOV_MESSAGE, requests: rd.used() };
-  if (!home || "refused" in home) return { found: [], government: false, note: rd.note(), requests: rd.used() };
+  const home = await rd.get(`https://${host}/`, 1_500_000, 8000, true);
+  if (home && "refused" in home && home.refused === "government") return { found: [], government: true, note: GOV_MESSAGE, requests: rd.used(), skipped: rd.skipped };
+  if (!home || "refused" in home) return { found: [], government: false, note: rd.note(), requests: rd.used(), skipped: rd.skipped };
   const from = host;
   const base = new URL(home.url);
   const urls = [...home.text.matchAll(/<(?:script|link)\b[^>]*?(?:src|href)=["']([^"']+)["']/gi)].map((m) => {
@@ -316,7 +333,7 @@ export async function siteScan(f: Fetch, host: string, o: SiteScanOptions = {}):
   const slot = limiter(rd.lim.concurrency);
   const texts = await Promise.all(pick.map((u) => slot(() => rd.get(u, 2_000_000, 6000))));
   for (const t of texts) if (t && !("refused" in t)) for (const x of fromScriptText(t.text, from)) add(out, x.from, x.eco, x.name, x.version);
-  return { found: out, government: false, note: rd.note(), requests: rd.used() };
+  return { found: out, government: false, note: rd.note(), requests: rd.used(), skipped: rd.skipped };
 }
 
 /** What siteScan found on a site (its home page and up to six of its own scripts). */

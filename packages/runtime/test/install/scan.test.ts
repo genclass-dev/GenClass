@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM module without types
-import { formatReport, HOSTED, hostedReport, hostedTarget, loadViews, localReport, mergeFindings, normaliseUrl, parseArgs, privateHost, runtimeDist, SCAN_LIMITS, SITE, UA_TOKEN, USAGE, visualScore } from "../../bin/lib/scan.mjs";
+import { formatReport, governmentRoute, HOSTED, hostedReport, hostedTarget, loadViews, localReport, mergeFindings, normaliseUrl, parseArgs, privateHost, runtimeDist, SCAN_LIMITS, scanPacer, SITE, UA_TOKEN, USAGE, visualScore, walkRedirects } from "../../bin/lib/scan.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = resolve(HERE, "..", "..", "bin", "genclass-runtime.mjs");
@@ -297,6 +297,36 @@ describe("scan: limits on a site this computer does not run (loadViews, flags; S
     expect(c.waits).toEqual([2500]);
   });
 
+  it("a dev server on this machine is the person's own: a 503 while it compiles is still measured, with no gap and no stop", async () => {
+    const c = clock();
+    const loads: string[] = [];
+    const notes: string[] = [];
+    const r = await loadViews("http://localhost:5173/", [D, P], async (v: { id: string }) => (loads.push(v.id), ok(v, { status: 503, finalUrl: "http://localhost:5173/" })), SCAN_LIMITS, notes, c.t);
+    expect(loads).toEqual(["desktop", "phone"]);
+    expect(r.views.map((v: { ok: boolean; status: number }) => [v.ok, v.status])).toEqual([[true, 503], [true, 503]]);
+    expect(notes.join(" ")).not.toContain("Stopped early");
+    expect(c.waits).toEqual([]);
+    // the budget still holds
+    const few: string[] = [];
+    await loadViews("http://app.test/", [D, P], async (v: { id: string }) => (few.push(v.id), ok(v)), { maxLoads: 1, concurrency: 1, delayS: 1 }, [], clock().t);
+    expect(few).toEqual(["desktop"]);
+  });
+
+  it("the redirect walk shares the scan's gap but not --max-loads: a site that redirects still gets both sizes", async () => {
+    const c = clock();
+    const pace = scanPacer("https://shop.example/", SCAN_LIMITS, c.t);
+    const asked: string[] = [];
+    const fetchFn = async (u: string) => (asked.push(u), u === "https://shop.example/" ? new Response(null, { status: 301, headers: { location: "https://www.shop.example/" } }) : new Response("ok"));
+    const walk = await walkRedirects("https://shop.example/", { pace, fetchFn });
+    expect(walk).toMatchObject({ finalUrl: "https://www.shop.example/", gov: false, busy: false, status: 200, error: null });
+    const loads: string[] = [];
+    const r = await loadViews("https://shop.example/", [D, P], async (v: { id: string }) => (loads.push(v.id), ok(v)), SCAN_LIMITS, [], c.t, pace);
+    expect(loads).toEqual(["desktop", "phone"]);
+    expect(r.views.every((v: { ok: boolean }) => v.ok)).toBe(true);
+    // shop.example: the walk's first request, then a gap before each page load; www.shop.example is another host
+    expect(c.waits).toEqual([1000, 1000]);
+  });
+
   it("parses the limit flags and --plain-ua, refuses values out of range, and the usage names them", () => {
     const o = parseArgs(["https://shop.example", "--max-loads", "2", "--concurrency=2", "--delay", "0.5", "--plain-ua"]);
     expect(o).toMatchObject({ url: "https://shop.example", plainUa: true, limits: { maxLoads: 2, concurrency: 2, delayS: 0.5 } });
@@ -304,6 +334,59 @@ describe("scan: limits on a site this computer does not run (loadViews, flags; S
     for (const bad of [["--max-loads", "0"], ["--max-loads", "2.5"], ["--concurrency", "9"], ["--delay", "-1"], ["--delay", "x"]]) expect(() => parseArgs(["https://shop.example", ...bad]), bad.join(" ")).toThrow(/must be/);
     for (const flag of ["--max-loads <n>", "--concurrency <n>", "--delay <s>", "--plain-ua", "GenClass does not check government websites."]) expect(USAGE).toContain(flag);
     expect(UA_TOKEN).toBe("GenClassScan/1.0 (+https://genclass.dev/scan)");
+  });
+});
+
+describe("scan: a redirect to a government site is never requested (walkRedirects, governmentRoute)", () => {
+  const pace = () => scanPacer("https://moved.example/", { maxLoads: 4, concurrency: 1, delayS: 0 }, { now: () => 0, wait: async () => undefined });
+
+  it("follows redirects here, hop by hop, and stops before asking a government host", async () => {
+    const asked: { url: string; redirect?: string; ua?: string | null }[] = [];
+    const fetchFn = async (u: string, init: RequestInit = {}) => {
+      asked.push({ url: u, redirect: init.redirect, ua: new Headers(init.headers).get("user-agent") });
+      if (u === "https://moved.example/") return new Response(null, { status: 301, headers: { location: "/en/" } });
+      if (u === "https://moved.example/en/") return new Response(null, { status: 302, headers: { location: "https://www.canada.ca/en.html" } });
+      return new Response("should never be asked");
+    };
+    const walk = await walkRedirects("https://moved.example/", { pace: pace(), fetchFn });
+    expect(walk).toMatchObject({ gov: true, finalUrl: "https://www.canada.ca/en.html" });
+    expect(asked.map((a) => a.url)).toEqual(["https://moved.example/", "https://moved.example/en/"]);
+    expect(asked.every((a) => a.redirect === "manual" && a.ua === UA_TOKEN)).toBe(true);
+  });
+
+  it("a busy answer stops the walk; a loop ends after 5 hops; a failed request leaves the browser to try", async () => {
+    const busy = await walkRedirects("https://moved.example/", { pace: pace(), fetchFn: async () => new Response("busy", { status: 503, headers: { "retry-after": "60" } }) });
+    expect(busy).toMatchObject({ busy: true, status: 503, retryAfter: "60", gov: false });
+    let n = 0;
+    const loop = await walkRedirects("https://moved.example/", { pace: scanPacer("https://moved.example/", { maxLoads: 20, concurrency: 1, delayS: 0 }, { now: () => 0, wait: async () => undefined }), fetchFn: async () => (n++, new Response(null, { status: 302, headers: { location: `/x${n}` } })) });
+    expect(loop).toMatchObject({ error: "too many redirects", gov: false });
+    expect(n).toBe(6);
+    const failed = await walkRedirects("https://moved.example/", { pace: pace(), fetchFn: async () => Promise.reject(Object.assign(new Error("x"), { cause: { code: "ENOTFOUND" } })) });
+    expect(failed).toMatchObject({ gov: false, busy: false, error: "ENOTFOUND" });
+  });
+
+  it("in the browser, a main-frame navigation to a government host is aborted and counted; anything else of theirs goes on", async () => {
+    let skipped = 0;
+    const r = governmentRoute(() => skipped++);
+    expect(r.match(new URL("https://www.canada.ca/en.html"))).toBe(true);
+    expect(r.match(new URL("https://shop.example/"))).toBe(false);
+    const done: string[] = [];
+    const route = (nav: boolean, parent: unknown) => ({
+      request: () => ({ isNavigationRequest: () => nav, frame: () => ({ parentFrame: () => parent }) }),
+      abort: async (code: string) => void done.push(`abort ${code}`),
+      fallback: async () => void done.push("fallback"),
+    });
+    await r.handler(route(true, null));
+    await r.handler(route(true, {}));
+    await r.handler(route(false, null));
+    expect(done).toEqual(["abort blockedbyclient", "fallback", "fallback"]);
+    expect(skipped).toBe(1);
+  });
+
+  it("a load that counted an aborted navigation says so in the notes", async () => {
+    const notes: string[] = [];
+    await loadViews("https://shop.example/", [{ id: "desktop", width: 1, height: 1 }], async () => ({ id: "desktop", width: 1, height: 1, status: 200, ok: true, ms: 1, passes: 1, elements: 1, unsupported: [], error: null, findings: [], firstByteMs: 10, retryAfter: null, timedOut: false, finalUrl: "https://shop.example/", skippedGov: 1 }), { maxLoads: 4, concurrency: 1, delayS: 0 }, notes, { now: () => 0, wait: async () => undefined });
+    expect(notes.join(" ")).toContain("skipped: government site: 1");
   });
 });
 

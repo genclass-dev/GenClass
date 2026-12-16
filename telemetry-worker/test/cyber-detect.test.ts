@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyze, matchesKev } from "../src/cyber.js";
 import { CYBER_LIMITS, cyberLimits, fromHeadersAndHtml, fromScriptText, fromUrls, parseLockfile, publicHost, scanRepo, scanSite, siteScan, toComponents } from "../src/cyber-detect.js";
-import { call, setup } from "./account-helpers.js";
+import { cyberLimitKey } from "../src/cyber.js";
+import { advance, call, createApp, resetClock, setup, signedIn } from "./account-helpers.js";
 
 const v = (xs: { name: string; version: string; eco: string | null }[]) => xs.map((x) => `${x.eco}:${x.name}@${x.version}`);
 
@@ -232,5 +233,108 @@ describe("Cyber Safe: the public check's limits (POST /api/cyber/check)", () => 
     expect(r.ok).toBe(true);
     expect(r.note).toBe("Stopped early: the site started to slow down or asked us to wait.");
     expect(v(r.found)).toEqual(["npm:jquery@3.4.1"]);
+  });
+});
+
+describe("Cyber Safe: skipped government hops, the strain baseline, the per-site key and degraded reads (review 2026-12-16)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetClock();
+  });
+  const noWait = { wait: async () => undefined };
+  const feeds = (u: string): Response | null => {
+    if (u.includes("cisa.gov")) return new Response(JSON.stringify({ vulnerabilities: [] }));
+    if (u.endsWith("/querybatch")) return new Response(JSON.stringify({ results: [] }));
+    return null;
+  };
+
+  it("a script whose redirect lands on a government host is never asked, and is counted as skipped", async () => {
+    const asked: string[] = [];
+    const f = async (u: string): Promise<Response> => {
+      asked.push(u);
+      if (u === "https://shop.example.co/") return new Response('<script src="/app.js"></script><script src="/main.js"></script>');
+      if (u === "https://shop.example.co/app.js") return new Response(null, { status: 302, headers: { location: "https://www.canada.ca/wet.js" } });
+      return new Response("/*! jQuery v3.5.1 */");
+    };
+    const r = await siteScan(f, "shop.example.co", noWait);
+    expect(r).toMatchObject({ government: false, note: null, skipped: { government: 1 } });
+    expect(v(r.found)).toEqual(["npm:jquery@3.5.1"]);
+    expect(asked.some((u) => u.includes("canada.ca"))).toBe(false);
+    // the public check says so in plain words
+    vi.stubGlobal("fetch", async (u: string) => feeds(u) ?? (await f(u)));
+    const w = setup();
+    const j = (await (await call(w.env, "POST", "/api/cyber/check", { body: { site: "shop.example.co" } })).json()) as any;
+    expect(j.skipped).toBe("skipped: government site (1)");
+  });
+
+  it("the strain baseline is the home page's answer, never its redirect: a 10 ms 301 does not make a 5.5 s script 'slow'", async () => {
+    let t = 0;
+    const f = async (u: string): Promise<Response> => {
+      if (u === "https://shop.example.co/") return (t += 10), new Response(null, { status: 301, headers: { location: "https://www.shop.example.co/" } });
+      if (u === "https://www.shop.example.co/") return (t += 2000), new Response('<script src="/app.js"></script><script src="/vendor.js"></script>');
+      return (t += 5500), new Response("/*! jQuery v3.5.1 */");
+    };
+    const r = await siteScan(f, "shop.example.co", { ...noWait, now: () => t, limits: { ...CYBER_LIMITS, concurrency: 1 } });
+    expect(r.note).toBeNull();
+    expect(r.requests).toBe(4);
+  });
+
+  it("CYBER_LIMIT counts www. and the bare name as one site", async () => {
+    expect(await cyberLimitKey("www.shop.example.co")).toBe(await cyberLimitKey("shop.example.co"));
+    expect(await cyberLimitKey("WWW.Shop.Example.co")).toBe(await cyberLimitKey("shop.example.co"));
+    expect(await cyberLimitKey("app.shop.example.co")).not.toBe(await cyberLimitKey("shop.example.co"));
+    vi.stubGlobal("fetch", async (u: string) => feeds(u) ?? new Response("<html></html>"));
+    const counts = new Map<string, number>();
+    const CYBER_LIMIT = { limit: async ({ key }: { key: string }) => (counts.set(key, (counts.get(key) ?? 0) + 1), { success: counts.get(key)! <= 1 }) };
+    const w = setup({ CYBER_LIMIT });
+    expect((await call(w.env, "POST", "/api/cyber/check", { body: { site: "shop.example.co" } })).status).toBe(200);
+    expect((await call(w.env, "POST", "/api/cyber/check", { body: { site: "www.shop.example.co" } })).status).toBe(429);
+  });
+
+  it("a read cut short is answered but never saved over the project's report: the site items and the report's time stay", async () => {
+    let busy = false;
+    vi.stubGlobal("fetch", async (u: string) => {
+      const fed = feeds(u);
+      if (fed) return fed;
+      if (u === "https://shop.example.co/") return new Response('<script src="https://code.jquery.com/jquery-3.4.1.min.js"></script><script src="/app.js"></script>');
+      return busy ? new Response("busy", { status: 503 }) : new Response("/*! jQuery v3.5.1 */");
+    });
+    let allow = true;
+    const w = setup({ CYBER_LIMIT: { limit: async () => ({ success: allow }) } });
+    const a = await signedIn(w.env, "ada@example.com");
+    const app = await createApp(w.env, a.cookie, "Shop");
+    await w.env.DB!.prepare("INSERT INTO daily (token, day, metric, key, count) VALUES (?, '2026-10-13', 'host', 'shop.example.co', 9)").bind(app.token).run();
+    const path = `/api/account/projects/${app.id}/cyber`;
+    const first = (await (await call(w.env, "GET", path, { cookie: a.cookie })).json()) as any;
+    expect(first).toMatchObject({ ok: true, cached: false, auto: { site: "shop.example.co" } });
+    expect(first.note).toBeUndefined();
+    const saved = () => w.sql.rows("SELECT report, report_at, updated FROM cyber_stacks")[0] as { report: string; report_at: string; updated: string };
+    const before = saved();
+    expect(JSON.parse(before.report).found.length).toBeGreaterThan(0);
+    // seven hours later the site is busy: the read stops early, is shown, and the saved report is left alone
+    advance(7 * 3.6e6);
+    busy = true;
+    const second = (await (await call(w.env, "GET", path, { cookie: a.cookie })).json()) as any;
+    expect(second).toMatchObject({ ok: true, cached: false, note: "Stopped early: the site started to slow down or asked us to wait." });
+    expect(saved().report).toBe(before.report);
+    expect(saved().report_at).toBe(before.report_at);
+    // CYBER_LIMIT used up (anyone can spend it): the same, and nothing is served as fresh from it
+    busy = false;
+    allow = false;
+    const third = (await (await call(w.env, "GET", path, { cookie: a.cookie })).json()) as any;
+    expect(third.note).toContain("checked many times in the last minute");
+    expect(saved().report).toBe(before.report);
+    expect(saved().report_at).toBe(before.report_at);
+    // a new stack with a busy read: the stack is kept, the old report is not served as fresh for it, and the next full read saves
+    const put = (await (await call(w.env, "PUT", path, { cookie: a.cookie, body: { stack: "Fortinet FortiOS 7.4.6" } })).json()) as any;
+    expect(put.stack).toBe("Fortinet FortiOS 7.4.6");
+    expect(saved().report_at).toBe(before.report_at);
+    allow = true;
+    const fourth = (await (await call(w.env, "GET", path, { cookie: a.cookie })).json()) as any;
+    expect(fourth).toMatchObject({ cached: false, stack: "Fortinet FortiOS 7.4.6" });
+    expect(fourth.note).toBeUndefined();
+    expect(saved().report_at > before.report_at).toBe(true);
+    const fifth = (await (await call(w.env, "GET", path, { cookie: a.cookie })).json()) as any;
+    expect(fifth.cached).toBe(true);
   });
 });

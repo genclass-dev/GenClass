@@ -15,6 +15,25 @@
   and genclass.dev's Cyber Safe use too (`bin/lib/safeguards.mjs`), and
   [docs/runtime/SCANNING.md](../../docs/runtime/SCANNING.md) says what each GenClass tool sends to a site, its limits,
   what an active assessment needs, and what the operator and GenClass are each responsible for.
+- **`scan`: no redirect hop to a government site is ever asked, and your own dev server is measured as it is.** Before
+  the browser starts, a local scan of a site this computer does not run follows the address's redirects itself (GET,
+  one hop at a time, at most 5, within the scan's gap) and checks each hop before asking it, since Chromium follows
+  redirects without showing them; a move of the whole page to a government site by the page's own script is aborted
+  and counted as "skipped: government site". A site on this machine or its network (`localhost`, `*.localhost`,
+  `*.test`, the private ranges) gets no gap and no strain stop, so a dev server's 503 while it compiles is measured;
+  `--max-loads` still holds. The strain watch times an answer to its headers and takes its baseline from the page's
+  first answer that is not a redirect. `--delay` now counts the walk's requests too.
+- **The government rule, the same in genclass.dev's scanner.** The short labels count only where governments use
+  them: `go` before jp, kr, th, id, ke, tz, ug, cr and ci; `gv` before at and ao; `gc` before ca (so `shop.go.co`,
+  `go.io` and `gc.ai` pass). Added: anything under `fed.us`, `gov.scot`, `gov.wales`, `gov.yt.ca` and `gouv.yt.ca`, and
+  london.ca, markham.ca, vaughan.ca, burnaby.ca, richmond.ca, oakville.ca, citywindsor.ca and longueuil.quebec. Both
+  repositories test it with one table of refused and passed hosts (`test/install/government-table.ts`).
+- **The `GenClassScan/1.0` token stays in the local scan's user agent by default**, so a site's owner can tell a
+  GenClass scan from a visitor and block it. A firewall rule that blocks "scan" user agents can block it too; on your
+  own site, `--plain-ua` leaves the token out.
+- **The visual bench no longer loads government sites.** The five in `bench/visual/sites.json` are gone (35 public
+  sites from 2026-12-16), and `corpus.mjs` skips and counts any that is added back. Past numbers in RESULTS.md stay as
+  measured.
 - **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
   says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
   says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.

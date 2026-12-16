@@ -46,6 +46,7 @@ SRC.textContent=pub?'Try another address, or paste a package.json below.':'Link 
 else{V.textContent=now?now+' to fix now':n?'Nothing urgent':'All clear';V.className='cy-verdict '+(now?'cy-bad':'cy-ok');
 SRC.textContent='Checked '+d.components+(d.components===1?' thing':' things')+(src.length?' from '+src.join(' and '):'')+(n&&!now?' · '+n+' to plan for':'');}
 if(d.note)SRC.textContent=(SRC.textContent?SRC.textContent+' · ':'')+d.note;
+if(d.skipped)SRC.textContent=(SRC.textContent?SRC.textContent+' · ':'')+d.skipped;
 (d.findings||[]).slice(0,120).forEach(function(f){var it=el('div','cy-item');it.appendChild(el('span','cy-b '+(BC[f.band]||''),f.band));var m=el('div');
 m.appendChild(el('div','cy-act',action(f)));m.appendChild(el('div','cy-why',(f.cves[0]||f.id)+' · '+f.window));it.appendChild(m);
 var det=el('details');det.appendChild(el('summary',null,'How to fix'));var ol=el('ol');f.steps.forEach(function(x){ol.appendChild(el('li',null,x));});

@@ -11,6 +11,23 @@
 - **`genclass scan` takes the runtime's new scan flags** (`--max-loads`, `--concurrency`, `--delay`, `--plain-ua`)
   and refuses a government website (runtime CHANGELOG): the command now checks a scan's words with the scan's own
   parser.
+- **`genclass fix <address>` and `genclass site <address>` refuse a government website** before they ask genclass.dev
+  anything: "GenClass does not check government websites.", exit code 2 (with `--json`, `{ ok: false, error,
+  government: true }`).
+- **`genclass site --allow-writes=test-environment`.** The site check sends requests that change something only on a
+  run with this flag, and only on a site whose scope says `writes: test-environment`; any other value is refused (exit
+  2), and without it the request asks for no writes. When a site is not verified yet, the command also prints how to
+  write the scope: `hosts:`, `until:` and `writes:` lines in the verification file, or the `genclass-scan-scope` meta
+  tag (docs/runtime/SCANNING.md section 5).
+- **`genclass suggest --max-requests <n> --concurrency <n> --gap-ms <ms>`** change the limits on the site it reads
+  (defaults 30, 4 and 100; whole numbers, 1 to 200, 1 to 16 and 0 to 60000). They are refused on other commands.
+- **`genclass suggest --json` adds `site_stopped` and `site_error`**: why reading the site stopped early, and why it
+  could not be read, or `null`.
+- **`genclass suggest` reads the home page and its redirects first**, so a busy `robots.txt` can no longer stop the
+  run before the home page is read. A home page it could not ask now says why in plain words ("Stopped early: the site
+  started to slow down or asked us to wait." or "Stopped at the limit of N requests to the site."). Answers are timed
+  to their headers, from the home page's own answer, so a large page on a slow link is not taken for strain. A `*.test`
+  site is yours: no gap and no strain stop there, the request budget still holds.
 
 ## 0.3.22
 

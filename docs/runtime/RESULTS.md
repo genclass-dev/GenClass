@@ -799,7 +799,8 @@ real in `bench/visual/labels.json` and the demo is left alone. The same zero fal
 **Public sites.** 40 home pages (`bench/visual/sites.json`): documentation, news, government, SaaS, shops, code hosting,
 an encyclopedia, design sites. One load per site and configuration, no clicks, no forms. Dark loads count only where
 the site has a dark design. Each finding was looked at from its element crop in the CI artifact; sites are not named
-here.
+here. From 2026-12-16 the five government sites are excluded (GenClass does not check government websites) and the
+public set is 35; the runs below were measured on the 40 and stay as measured.
 
 | run | sites measured | loads counted | findings | per load | confirmed real | check errors | unconfirmed |
 |---|---|---|---|---|---|---|---|

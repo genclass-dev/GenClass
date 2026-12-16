@@ -1,6 +1,6 @@
 // Facts measured from a live site (src/suggest/site.mjs), against a stand-in site and stand-in DNS: no network.
-import { describe, expect, it } from "vitest";
-import { AI_CRAWLERS, collectSiteFacts, emptySiteFacts, isPublicHost, parseHtml, parseRobots, robotsBlocks, SITE_LIMITS } from "../src/suggest/site.mjs";
+import { describe, expect, it, vi } from "vitest";
+import { AI_CRAWLERS, collectSiteFacts, emptySiteFacts, isPublicHost, parseHtml, parseRobots, robotsBlocks, SITE_BOUNDS, SITE_LIMITS } from "../src/suggest/site.mjs";
 
 type Page = { status?: number; headers?: Record<string, string>; body?: string };
 
@@ -299,6 +299,70 @@ describe("genclass suggest: limits on the site it reads (src/suggest/site.mjs he
     expect(calls).toHaveLength(3);
     expect(most).toBeLessThanOrEqual(2);
     expect(f.stopped).toBe("Stopped at the limit of 3 requests to the site.");
+  });
+});
+
+describe("genclass suggest: the home page first, plain words, a site of your own, and time to headers (site.mjs header)", () => {
+  const noWait = async () => undefined;
+  const HOME = "<!doctype html><html><head><title>Shop</title><link rel=icon href=/i.png></head><body><h1>Shop</h1></body></html>";
+
+  it("a busy robots.txt cannot stop the run before the home page's redirects are read", async () => {
+    const order: string[] = [];
+    const w = fakeWeb({
+      "https://shop.example/": redirect("https://shop.example/en/"),
+      "https://shop.example/en/": redirect("https://www.shop.example/en/"),
+      "https://www.shop.example/en/": { body: HOME },
+      "https://shop.example/robots.txt": { status: 429, headers: { "retry-after": "60" }, body: "slow down" },
+    });
+    const fetchFn = (async (u: string, init?: RequestInit) => (order.push(u), w.fetchFn(u, init))) as unknown as typeof fetch;
+    const f = await collectSiteFacts("https://shop.example", { fetchFn, dns: dnsOf(), wait: noWait });
+    expect(order.slice(0, 3)).toEqual(["https://shop.example/", "https://shop.example/en/", "https://www.shop.example/en/"]);
+    expect(f).toMatchObject({ reachable: true, error: null, stopped: "Stopped early: the site started to slow down or asked us to wait." });
+    expect(f.home?.title).toBe("Shop");
+  });
+
+  it("a home page the run could not ask says why in plain words, never an internal word", async () => {
+    const stopped = await collectSiteFacts("https://shop.example", { fetchFn: fakeWeb({ "https://shop.example/": { status: 301, headers: { location: "/next", "retry-after": "30" } }, "https://shop.example/next": { body: HOME } }).fetchFn, dns: dnsOf(), wait: noWait });
+    expect(stopped).toMatchObject({ reachable: false, error: "Stopped early: the site started to slow down or asked us to wait." });
+    const spent = await collectSiteFacts("https://shop.example", { fetchFn: fakeWeb({ "https://shop.example/": redirect("/a"), "https://shop.example/a": redirect("/b"), "https://shop.example/b": { body: HOME } }).fetchFn, dns: dnsOf(), wait: noWait, limits: { maxRequests: 2 } });
+    expect(spent).toMatchObject({ reachable: false, error: "Stopped at the limit of 2 requests to the site.", stopped: "Stopped at the limit of 2 requests to the site." });
+    for (const f of [stopped, spent]) expect(f.error).not.toMatch(/^(stopped|budget)$/);
+  });
+
+  it("a *.test site is the person's own: a 503 there is measured, with no gap and no stop; the budget holds", async () => {
+    const waits: number[] = [];
+    const w = fakeWeb({ "https://shop.test/": { body: HOME }, "https://shop.test/robots.txt": { status: 503, body: "compiling" }, "https://shop.test/llms.txt": { status: 503, headers: { "retry-after": "5" }, body: "compiling" } });
+    const f = await collectSiteFacts("https://shop.test", { fetchFn: w.fetchFn, dns: dnsOf(), wait: async (ms: number) => void waits.push(ms) });
+    expect(f).toMatchObject({ reachable: true, stopped: null, robots: { status: 503 }, llms: { status: 503 } });
+    expect(waits).toEqual([]);
+    const few = await collectSiteFacts("https://shop.test", { fetchFn: fakeWeb({ "https://shop.test/": { body: HOME } }).fetchFn, dns: dnsOf(), wait: noWait, limits: { maxRequests: 2 } });
+    expect(few.requests).toBe(2);
+    expect(few.stopped).toBe("Stopped at the limit of 2 requests to the site.");
+  });
+
+  it("times an answer to its headers, from the home page's: a large page on a slow link is not strain", async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const slowBody = (ms: number, html: string) =>
+        new Response(new ReadableStream({ pull(c) { now += ms; c.enqueue(new TextEncoder().encode(html)); c.close(); } }), { status: 200, headers: { "content-type": "text/html" } });
+      const fetchFn = (async (u: string) => {
+        if (u === "https://shop.example/") { now += 20; return new Response(null, { status: 301, headers: { location: "https://www.shop.example/" } }); }
+        if (u === "https://www.shop.example/") { now += 1000; return slowBody(9000, HOME); }
+        if (u.endsWith("/robots.txt")) { now += 200; return slowBody(9000, "User-agent: *\nAllow: /\n"); }
+        now += 50;
+        return new Response("", { status: 404 });
+      }) as unknown as typeof fetch;
+      const f = await collectSiteFacts("https://shop.example", { fetchFn, dns: dnsOf(), wait: noWait });
+      expect(f).toMatchObject({ reachable: true, stopped: null });
+      expect(f.robots.allowsAll).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("the bounds the command line checks are the ones the limits are kept in", () => {
+    expect(SITE_BOUNDS).toEqual({ maxRequests: ["--max-requests", 1, 200], concurrency: ["--concurrency", 1, 16], gapMs: ["--gap-ms", 0, 60_000] });
   });
 });
 

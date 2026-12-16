@@ -56,9 +56,9 @@ const HELP = [
     ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini)"],
     ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
-    ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all)"],
+    ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all; the site read's limits: --max-requests, --concurrency, --gap-ms)"],
     ["npx genclass scan <url>", "check one page on genclass.dev's page check: its score and the three worst problems, no account needed (signed in: all of them; --local: on this machine)"],
-    ["npx genclass site <address>", "the site check: your site's pages from that address, their links, buttons and accessibility, signed in with a test account if you like (--user, --login-page, --out)"],
+    ["npx genclass site <address>", "the site check: your site's pages from that address, their links, buttons and accessibility, signed in with a test account if you like (--user, --login-page, --out; --allow-writes=test-environment for a copy you marked a test environment)"],
   ]],
   ["Connect", [
     ["npx genclass connections", "where alerts go (Slack, Sentry, PostHog, Datadog, a webhook), GitHub, agent (connections add | test | on | off | remove <kind>)"],
@@ -119,7 +119,9 @@ export function usage(cols = width()) {
 export const USAGE = usage(80);
 
 const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
-const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device" };
+const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites" };
+/** Flags only one command takes: given to another, they are an unknown option there. */
+const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"] };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -250,6 +252,12 @@ export async function run(argv, ctx = {}) {
     err(`genclass: ${error}\n\n${usage()}`);
     return 2;
   }
+  for (const [key, [only, flag]] of Object.entries(ONLY)) {
+    if (o[key] !== undefined && cmd !== only) {
+      err(`genclass: unknown option ${c.bold(flag)}${cmd ? ` for ${cmd}` : ""} (it is for npx genclass ${only})\n\n${usage()}`);
+      return 2;
+    }
+  }
   if (o.version || cmd === "version") {
     out(`genclass ${BUILD.version}`);
     out(`installs @genclass/runtime ${BUILD.runtimeVersion}, @genclass/mcp ${BUILD.mcpVersion}`);
@@ -284,9 +292,21 @@ export async function run(argv, ctx = {}) {
       err(`genclass suggest: unknown option ${unknown[0]}\n\n${usage()}`);
       return 2;
     }
+    // the site read's limits (suggest/site.mjs SITE_LIMITS): whole numbers within its bounds, else a usage error
+    const { SITE_BOUNDS } = await import("./suggest/site.mjs");
+    const limits = {};
+    for (const [key, [flag, min, max]] of Object.entries(SITE_BOUNDS)) {
+      if (o[key] === undefined) continue;
+      const n = Number(o[key]);
+      if (!Number.isInteger(n) || n < min || n > max) {
+        err(`genclass suggest: ${flag} must be a whole number from ${min} to ${max}`);
+        return 2;
+      }
+      limits[key] = n;
+    }
     const gate = await paid();
     if (gate !== 0) return gate;
-    return upsold(runSuggest({ ...o, url }));
+    return upsold(runSuggest({ ...o, url, ...(Object.keys(limits).length ? { limits } : {}) }));
   }
   if (cmd !== null && !COMMANDS.includes(cmd)) {
     const near = nearest(cmd);
@@ -325,6 +345,14 @@ export async function run(argv, ctx = {}) {
   if (cmd === "site" && (words.length !== 1 || !(await import("./fix-page.mjs")).isAddress(words[0]))) {
     err(`genclass site: give your site's address, once. Try ${c.cyan("npx genclass site shop.example.com")}`);
     return 2;
+  }
+  // a government site, or --allow-writes with another value: before anything is asked of genclass.dev
+  if (cmd === "site") {
+    const wrong = (await import("./site.mjs")).siteWordsError(words[0], o.allowWrites);
+    if (wrong) {
+      err(`genclass site: ${wrong}`);
+      return 2;
+    }
   }
   // one visit: its number in the list, its id (or the start of it), or "latest"
   if (cmd === "recording" && (words.length > 1 || (words[0] && !/^(\d{1,3}|[0-9a-f]{4,16}|latest|last)$/i.test(words[0])))) {

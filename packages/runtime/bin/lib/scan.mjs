@@ -18,11 +18,17 @@
 // createRequire and imported only when found; it is never a dependency of this package (AGENTS.md rule 7).
 //
 // Limits on a site this computer does not run (docs/runtime/SCANNING.md; safeguards.mjs): a government site is never
-// scanned, local or hosted, and a page that lands on one after its redirects is dropped. The local scan starts at
-// most SCAN_LIMITS.maxLoads page loads, SCAN_LIMITS.concurrency at once, at least SCAN_LIMITS.delayS apart on one
-// host (flags change each), and stops when the site shows strain (HTTP 429 or 503, Retry-After, two timeouts in a row,
-// a first byte much slower than the first load's), keeping what it measured and saying so. It never clicks, types or
-// submits. Its browser says it is GenClassScan in its user agent, as the hosted check's does, unless --plain-ua.
+// scanned, local or hosted. Before the browser starts, the address's redirects are followed here (walkRedirects: GET,
+// at most 5 hops, each checked against the government rule before it is asked), because Chromium follows redirects
+// itself and Playwright never shows those hops to a route; a walk that ends on a government site scans nothing. In the
+// browser, a main-frame navigation to a government site (the page's own script moving it on) is aborted, and a page
+// that still ends on one is dropped. The local scan starts at most SCAN_LIMITS.maxLoads page loads,
+// SCAN_LIMITS.concurrency at once, at least SCAN_LIMITS.delayS apart on one host (flags change each; the walk's
+// requests share the gap), and stops when the site shows strain (HTTP 429 or 503, Retry-After, two timeouts in a row,
+// a first byte much slower than the first load's), keeping what it measured and saying so. A site on this machine or
+// its network (safeguards.mjs isPrivateHost) is the person's own: no walk, no gap, no strain stop, the same budget. It
+// never clicks, types or submits. Its browser says it is GenClassScan in its user agent, as the hosted check's does,
+// unless --plain-ua.
 //
 // Exit code: 0 nothing found, 1 the checks found something, 2 an error (nothing was measured).
 
@@ -31,7 +37,7 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readCredentials } from "./account.mjs";
-import { GOV_MESSAGE, isGovernmentHost, limiter, pacer, STOP_MESSAGE, strainWatch } from "./safeguards.mjs";
+import { GOV_MESSAGE, isGovernmentHost, isPrivateHost, limiter, pacer, SKIPPED_GOV, STOP_MESSAGE, strainWatch } from "./safeguards.mjs";
 import { c, err, out, sym } from "./ui.mjs";
 import { CMD, HOST_CLI } from "./version.mjs";
 
@@ -117,7 +123,8 @@ addresses are never sent there.`
 Limits of a local scan (a site that slows down or answers 429 or 503 stops it early):
   --max-loads <n>    page loads it may start (default ${SCAN_LIMITS.maxLoads}: two sizes, each once more if the CSP refused the checks)
   --concurrency <n>  page loads at once (default ${SCAN_LIMITS.concurrency}, at most 4)
-  --delay <s>        least time between two page loads on one host (default ${SCAN_LIMITS.delayS})
+  --delay <s>        least seconds between two requests to one host, page loads and the redirect walk's
+                     GETs (default ${SCAN_LIMITS.delayS}; none for a site on this machine or its network)
   --plain-ua         leave GenClassScan out of the browser's user agent (for your own site)
 
 Exit code: 0 nothing found, 1 problems found, 2 error.`;
@@ -177,13 +184,12 @@ export function normaliseUrl(raw) {
   return u.href;
 }
 
-/** A loopback, private or link-local address (or a name only this network knows): never sent to the hosted check. */
+/**
+ * A loopback, private or link-local address (or a name only this network knows): never sent to the hosted check, and
+ * scanned with no redirect walk, gap or strain stop (safeguards.mjs isPrivateHost). Throws on a string that is not a URL.
+ */
 export function privateHost(href) {
-  const h = new URL(href).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".test") || !h.includes(".") && !h.includes(":")) return true;
-  if (/^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) return true;
-  if (h.includes(":") && (h === "::1" || h === "::" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:"))) return true;
-  return false;
+  return isPrivateHost(new URL(href).hostname);
 }
 
 // ------------------------------------------------------------------------------------------- Playwright
@@ -369,7 +375,35 @@ async function userAgents(browser, plain) {
   return { desktop: base ? `${base} ${UA_TOKEN}` : undefined, phone: `${phoneUa(major)} ${UA_TOKEN}` };
 }
 
-async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP, ua) {
+/**
+ * The route that aborts a main-frame navigation to a government site (a typed address is refused before this; this is
+ * the page's own script moving it on, or a link it follows). Only requests to a government host reach the handler;
+ * anything else of theirs (an embedded script or image) is the page's own and goes on. `skipped()` counts the aborts.
+ */
+export function governmentRoute(skipped) {
+  return {
+    match: (u) => isGovernmentHost(u.hostname),
+    handler: async (route) => {
+      let nav = false;
+      try {
+        const req = route.request();
+        nav = req.isNavigationRequest() && !req.frame().parentFrame();
+      } catch {
+        nav = false;
+      }
+      try {
+        if (nav) {
+          skipped();
+          await route.abort("blockedbyclient");
+        } else await route.fallback();
+      } catch {
+        /* the page closed */
+      }
+    },
+  };
+}
+
+async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP, ua, local = false) {
   const started = Date.now();
   const context = await browser.newContext({
     viewport: { width: view.width, height: view.height },
@@ -380,8 +414,10 @@ async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCS
     bypassCSP,
   });
   // status, firstByteMs, retryAfter, timedOut and finalUrl are what loadViews reads for its limits
-  const res = { id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: null, findings: [], firstByteMs: null, retryAfter: null, timedOut: false, finalUrl: null };
+  const res = { id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: null, findings: [], firstByteMs: null, retryAfter: null, timedOut: false, finalUrl: null, skippedGov: 0 };
   try {
+    const gov = governmentRoute(() => res.skippedGov++);
+    await context.route(gov.match, gov.handler);
     await context.route(`**${RUNTIME_PATH}**`, async (route) => {
       try {
         const file = runtimeFile(distDir, route.request().url());
@@ -410,7 +446,8 @@ async function scanView(browser, distDir, script, url, view, timeoutMs, bypassCS
       res.error = GOV_MESSAGE;
       return res;
     }
-    if (res.status === 429 || res.status === 503 || res.retryAfter) {
+    // the person's own dev server answering 503 while it compiles is still measured (safeguards.mjs isPrivateHost)
+    if (!local && (res.status === 429 || res.status === 503 || res.retryAfter)) {
       res.error = `${STOP_MESSAGE} (HTTP ${res.status}${res.retryAfter ? `, Retry-After ${String(res.retryAfter).slice(0, 40)}` : ""})`;
       return res;
     }
@@ -504,6 +541,27 @@ async function scanLocal(pw, url, o, notes) {
   const mod = await import(pathToFileURL(pw.path).href);
   const chromium = mod.chromium ?? mod.default?.chromium;
   if (!chromium) throw new Error(`${pw.name} has no chromium launcher`);
+  // nothing is asked of the site when this computer cannot load it anyway (the hosted check is then offered instead)
+  try {
+    const exe = chromium.executablePath();
+    if (exe && !existsSync(exe)) return { missing: true, reason: `${pw.name} is installed but its Chromium is not` };
+  } catch {
+    /* the launch below says */
+  }
+  const lim = o.limits ?? SCAN_LIMITS;
+  const t = { now: () => Date.now(), wait: sleep };
+  const pace = scanPacer(url, lim, t);
+  const sizes = o.phone ? [VIEWS.phone] : [VIEWS.desktop, VIEWS.phone];
+  // before the browser: where the address's redirects end, asked here hop by hop (never a government hop)
+  if (!privateHost(url)) {
+    const walk = await walkRedirects(url, { pace, ua: o.plainUa ? `genclass-runtime/${VERSION}` : UA_TOKEN });
+    if (walk.gov) return { gov: true, views: [] };
+    if (walk.busy) {
+      notes.push(`${STOP_MESSAGE} The page was not loaded.`);
+      const why = `${STOP_MESSAGE} (HTTP ${walk.status}${walk.retryAfter ? `, Retry-After ${String(walk.retryAfter).slice(0, 40)}` : ""})`;
+      return { browser: "Chromium (not started)", gov: false, views: sizes.map((v) => notLoaded(v, why)) };
+    }
+  }
   let browser;
   try {
     browser = await chromium.launch({ headless: true });
@@ -516,11 +574,76 @@ async function scanLocal(pw, url, o, notes) {
     const script = initScript(distDir);
     const timeoutMs = (o.timeout ?? 30) * 1000;
     const ua = await userAgents(browser, o.plainUa);
-    const sizes = o.phone ? [VIEWS.phone] : [VIEWS.desktop, VIEWS.phone];
-    const got = await loadViews(url, sizes, (view, bypassCSP) => scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP, ua[view.id]), o.limits ?? SCAN_LIMITS, notes);
+    const local = privateHost(url);
+    const got = await loadViews(url, sizes, (view, bypassCSP) => scanView(browser, distDir, script, url, view, timeoutMs, bypassCSP, ua[view.id], local), lim, notes, t, pace);
     return { browser: `Chromium ${browser.version()}`, ...got };
   } finally {
     await browser.close().catch(() => undefined);
+  }
+}
+
+/** A size that was not loaded, and why. */
+const notLoaded = (view, why) => ({ id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: why, findings: [] });
+
+/** The redirect walk's own requests, at most: the address and 5 hops. They share the scan's gap; --max-loads counts page loads only. */
+const WALK_REQUESTS = 6;
+
+/**
+ * One scan's pacer: the redirect walk and the page loads share its gap on a host (none on this machine or its
+ * network). Its budget is --max-loads plus the walk's own WALK_REQUESTS; loadViews keeps the page loads to --max-loads.
+ */
+export function scanPacer(url, lim, t = { now: () => Date.now(), wait: sleep }) {
+  return pacer({ budget: lim.maxLoads + WALK_REQUESTS, gapMs: privateHost(url) ? 0 : lim.delayS * 1000, now: t.now, wait: t.wait });
+}
+
+/**
+ * Where an address's redirects end, asked from Node before a browser loads it: GET with `redirect: "manual"`, at most
+ * `maxHops` hops, each through `pace` (the scan's budget and gap) and checked against the government rule before it
+ * is asked, so a redirect to a government site is never requested. The body of an answer is not read.
+ * Returns `{ finalUrl, gov, busy, status, retryAfter, error }`: `gov` when a hop is a government site's; `busy` when
+ * the last answer was 429 or 503 or carried Retry-After; `error` when the walk could not finish (the browser then
+ * tries, and the check after its load is the backstop).
+ * @param {string} url
+ * @param {{ pace: { take(): boolean, turn(host: string): Promise<void> }, fetchFn?: typeof fetch, maxHops?: number, timeoutMs?: number, ua?: string }} o
+ */
+export async function walkRedirects(url, o) {
+  const fetchFn = o.fetchFn ?? globalThis.fetch;
+  const maxHops = o.maxHops ?? 5;
+  const end = (finalUrl, more) => ({ finalUrl, gov: false, busy: false, status: null, retryAfter: null, error: null, ...more });
+  let at = url;
+  for (let hop = 0; ; hop++) {
+    let u;
+    try {
+      u = new URL(at);
+    } catch {
+      return end(at, { error: "not an address" });
+    }
+    if (isGovernmentHost(u.hostname)) return end(at, { gov: true });
+    if (u.protocol !== "http:" && u.protocol !== "https:") return end(at, { error: "not an http or https address" });
+    if (hop > maxHops) return end(at, { error: "too many redirects" });
+    if (!o.pace.take()) return end(at, { error: "budget" });
+    await o.pace.turn(u.hostname);
+    let r;
+    try {
+      r = await fetchFn(at, { method: "GET", redirect: "manual", headers: { "user-agent": o.ua ?? UA_TOKEN, accept: "text/html,*/*;q=0.8" }, signal: AbortSignal.timeout(o.timeoutMs ?? 15_000) });
+    } catch (e) {
+      return end(at, { error: String(e?.cause?.code || e?.name || "request failed") });
+    }
+    try {
+      await r.body?.cancel();
+    } catch {
+      /* nothing to cancel */
+    }
+    const status = r.status;
+    const retryAfter = r.headers.get("retry-after");
+    if (status === 429 || status === 503 || retryAfter) return end(at, { busy: true, status, retryAfter });
+    const location = status >= 300 && status < 400 ? r.headers.get("location") : null;
+    if (!location) return end(at, { status });
+    try {
+      at = new URL(location, at).href;
+    } catch {
+      return end(at, { status, error: "a redirect to something that is not an address" });
+    }
   }
 }
 
@@ -528,26 +651,32 @@ async function scanLocal(pw, url, o, notes) {
  * The page loads of a local scan within its limits: `load(view, bypassCSP)` loads one size (scanView). At most
  * `lim.maxLoads` loads, `lim.concurrency` at once, `lim.delayS` apart; a size the page's CSP refused the checks on is
  * loaded once more with the CSP off. After strain (safeguards.mjs strainWatch) or a spent budget nothing more starts,
- * and the sizes not loaded say why; a load that ended on a government site drops every result (`{ gov: true }`).
- * `t` passes the clock and the timer in (tests). Returns `{ views, gov }` and adds its notes to `notes`.
+ * and the sizes not loaded say why; a load that ended on a government site drops every result (`{ gov: true }`). A
+ * site on this machine or its network gets no gap and no strain stop (its budget stays). `t` passes the clock and the
+ * timer in (tests); `pace` is the scan's (scanPacer, shared with the redirect walk). Returns `{ views, gov }` and adds
+ * its notes to `notes`.
  */
-export async function loadViews(url, sizes, load, lim, notes, t = { now: () => Date.now(), wait: sleep }) {
+export async function loadViews(url, sizes, load, lim, notes, t = { now: () => Date.now(), wait: sleep }, pace = scanPacer(url, lim, t)) {
   const host = new URL(url).hostname;
-  const pace = pacer({ budget: lim.maxLoads, gapMs: lim.delayS * 1000, now: t.now, wait: t.wait });
+  const local = privateHost(url);
   const strain = strainWatch();
   let gov = false;
   let spent = false;
+  let loads = 0;
+  let skippedGov = 0;
   const once = async (view, bypassCSP) => {
     if (gov || strain.stopped) return null;
-    if (!pace.take()) {
+    if (loads >= lim.maxLoads || !pace.take()) {
       spent = true;
       return null;
     }
+    loads++;
     await pace.turn(host);
     if (gov || strain.stopped) return null;
     const r = await load(view, bypassCSP);
     if (r.error === GOV_MESSAGE || (r.finalUrl && isGovernmentHost(r.finalUrl))) gov = true;
-    strain.record({ status: r.status, retryAfter: r.retryAfter, ms: r.firstByteMs, timedOut: r.timedOut });
+    skippedGov += r.skippedGov || 0;
+    if (!local) strain.record({ status: r.status, retryAfter: r.retryAfter, ms: r.firstByteMs, timedOut: r.timedOut });
     return r;
   };
   const csp = new Set();
@@ -563,10 +692,11 @@ export async function loadViews(url, sizes, load, lim, notes, t = { now: () => D
       }
     }
     const why = strain.stopped ? STOP_MESSAGE : `not loaded: the scan may start ${lim.maxLoads} page load${lim.maxLoads === 1 ? "" : "s"} (--max-loads)`;
-    return r ?? { id: view.id, width: view.width, height: view.height, status: null, ok: false, ms: 0, passes: 0, elements: 0, unsupported: [], error: why, findings: [] };
+    return r ?? notLoaded(view, why);
   })));
   if (gov) return { gov: true, views: [] };
   for (const v of sizes) if (csp.has(v.id)) notes.push(`${v.id}: the page's Content-Security-Policy refused the checks, so this size was measured with it off (csp-blocked cannot be measured there)`);
+  if (skippedGov) notes.push(`The page tried to go to a government site, which was not loaded (${SKIPPED_GOV}: ${skippedGov}). GenClass does not check government websites.`);
   if (strain.stopped) notes.push(`${STOP_MESSAGE} What was measured before that is reported.`);
   else if (spent) notes.push(`The scan reached its limit of ${lim.maxLoads} page load${lim.maxLoads === 1 ? "" : "s"} (--max-loads).`);
   return { gov: false, views };
