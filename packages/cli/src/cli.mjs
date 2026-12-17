@@ -53,7 +53,7 @@ const HELP = [
     ["npx genclass export", "every stored event, as a file (--from, --to, --format csv, --out)"],
   ]],
   ["Act", [
-    ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini)"],
+    ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini | grok)"],
     ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
     ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all)"],

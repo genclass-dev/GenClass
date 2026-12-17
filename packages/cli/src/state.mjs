@@ -145,7 +145,7 @@ export function appsBelow(dir, max = 8) {
 
 /** The MCP configuration files that name GenClass's server, relative to `dir`. */
 export function agentConfigs(dir) {
-  return [".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".codex/config.toml", ".gemini/settings.json"].filter((f) => /@genclass\/mcp|genclass-mcp/.test(read(join(dir, f)) ?? ""));
+  return [".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".codex/config.toml", ".gemini/settings.json", ".grok/config.toml"].filter((f) => /@genclass\/mcp|genclass-mcp/.test(read(join(dir, f)) ?? ""));
 }
 
 /**

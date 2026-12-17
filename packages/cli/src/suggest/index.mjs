@@ -195,7 +195,7 @@ async function handToAgent(items, url, cwd, o, deps, plan) {
     ...(plan?.designs ?? []).map((d) => [`Copy the design prompt: ${clean(d.title, 40)}`, async () => ((await (deps.copy ?? copyText)(d.prompt)) ? good("Copied. Paste it into Claude in your repository.") : out(d.prompt))]),
   ];
   choices.forEach(([label], i) => out(`  ${c.gray(String(i + 1).padStart(2))}  ${label}`));
-  if (!agents.length) note("No coding agent's command found here (claude, codex, cursor-agent, gemini).");
+  if (!agents.length) note("No coding agent's command found here (claude, codex, cursor-agent, gemini, grok).");
   out();
   // Enter is the first choice (the 0.3.9 user stories: Enter did nothing, and said nothing); input that ended is not
   const a = await typed(`  ${PROMPT()} ${c.bold("Enter")} ${c.gray("for 1 · a number ·")} ${c.bold("q")} ${c.gray("stop")}  `);
@@ -342,7 +342,7 @@ export async function suggest(o = {}, deps = {}) {
     out(`    ${c.cyan("npx genclass suggest")}`);
     note(`With a coding agent: paste an "Ask your agent" block, or tell it to run ${c.cyan("npx genclass suggest --json")} and work through the list.`);
   }
-  // on a terminal: every item handed to a coding agent in one go (Claude Code, Codex, Cursor, Gemini CLI)
+  // on a terminal: every item handed to a coding agent in one go (Claude Code, Codex, Cursor, Gemini CLI, Grok Build)
   if ((items.some((i) => i.open) || plan?.designs?.length) && interactive() && !o.yes) await handToAgent(items.filter((i) => i.open), site?.reachable ? url : null, cwd, o, deps, plan);
   out();
   return url && site && !site.reachable && o.url ? 1 : 0;

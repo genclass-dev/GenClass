@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Grok Build is one of the agents the command starts** (`grok`, the terminal agent of the product that was Cursor):
+  `genclass fix`, `fix <address>` and `suggest` start it when its command is installed, and `--agent grok` picks it,
+  with the prompt as its one argument, as its docs show (docs.grok.com/build, read 2026-12-17; not run: there was no
+  `grok` on the development machine). It is looked for after the four agents there were, so a machine that had one of
+  them starts the same one. It gets no MCP server for the session, since its docs list no flag for one; it reads the
+  project's `.mcp.json` and `.cursor/mcp.json`, which the Coding agent step writes. `cursor-agent` stays: those docs
+  call it the legacy CLI and still name it. A project whose `.grok/config.toml` names GenClass's server (`grok mcp add
+  --scope project`) counts as connected in `status` and the Coding agent step.
+
 ## 0.3.22
 
 - **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex

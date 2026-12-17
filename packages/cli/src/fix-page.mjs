@@ -315,7 +315,7 @@ export async function handOff(prompt, count, o, deps, words) {
     return 0;
   }
   const agents = (deps.agents ?? findAgents)(o.agent ?? null);
-  if (!agents.length) note(o.agent ? `No ${clean(o.agent, 20)} command on this machine.` : "No coding agent's command found on this machine (claude, codex, cursor-agent, gemini).");
+  if (!agents.length) note(o.agent ? `No ${clean(o.agent, 20)} command on this machine.` : "No coding agent's command found on this machine (claude, codex, cursor-agent, gemini, grok).");
   out(`  ${c.bold(`A prompt for ${count === 1 ? "it" : `all ${count}`} is ready.`)}`);
   note(`It gives the agent what ${words.check} measured, where, and the suggested fix. GenClass changes no code: the agent does, with you watching. Run this in the app's folder.`);
   const agentLine = agents.length ? `${c.bold("Enter")} ${c.gray(`start ${agents[0].name} ·`)} ` : "";

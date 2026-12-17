@@ -170,6 +170,13 @@ describe("genclass: the state of a project (src/state.mjs header)", () => {
     expect(agentConfigs(dir)).toEqual([]);
     write(dir, { ".mcp.json": JSON.stringify({ mcpServers: { genclass: { command: "npx", args: ["-y", "@genclass/mcp@0.2.2"] } } }), ".cursor/mcp.json": '{"mcpServers":{"genclass":{"command":"npx","args":["-y","@genclass/mcp"]}}}' });
     expect(agentConfigs(dir)).toEqual([".mcp.json", ".cursor/mcp.json"]);
+    // Grok Build's project file, which `grok mcp add --scope project` writes (docs.grok.com/build/features/mcp-servers)
+    const grok = tempDir();
+    viteApp(grok);
+    write(grok, { ".grok/config.toml": '[mcp_servers.other]\ncommand = "x"\n' });
+    expect(agentConfigs(grok)).toEqual([]);
+    write(grok, { ".grok/config.toml": '[mcp_servers.genclass]\ncommand = "npx"\nargs = ["-y", "@genclass/mcp@0.2.4"]\n' });
+    expect(agentConfigs(grok)).toEqual([".grok/config.toml"]);
     saveNotes(dir, { site: "https://shop.example", suggest: { at: "2026-11-10T12:00:00.000Z", failed: 7, urgent: 2, passed: 19, top: ["https"] } });
     const s = await readState({ cwd: dir }, { runGit: noGit, now: Date.parse("2026-11-12T12:00:00Z") });
     expect(s.steps.find((x) => x.id === "agent")).toMatchObject({ state: "done", detail: ".mcp.json, .cursor/mcp.json" });

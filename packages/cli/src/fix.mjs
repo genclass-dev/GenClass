@@ -32,14 +32,22 @@ import { clean, good, note, PROMPT, typed, warn, width, wrap } from "./tui.mjs";
 /**
  * The coding agents this command can start, in the order they are looked for: [command, name, arguments for a prompt
  * and, when given, GenClass's MCP server for that session only]. Claude Code's --mcp-config takes several values, so
- * it comes after the prompt; Codex's -c values are TOML. Cursor's and Gemini CLI's commands have no such flag: they get
- * the prompt alone, which works without the server.
+ * it comes after the prompt; Codex's -c values are TOML. Cursor's, Gemini CLI's and Grok Build's commands have no such
+ * flag: they get the prompt alone, which works without the server.
+ *
+ * Grok Build is `grok`, the terminal agent of the product that was Cursor (docs.grok.com/build, read 2026-12-17). The
+ * opening prompt is its one positional argument (`grok -w --ref main "fix the flaky test"` on its Worktrees page; -p
+ * answers once and exits, so it is not used here). Its docs list no flag that adds an MCP server to one session; it
+ * reads the project's .mcp.json and .cursor/mcp.json itself, which is where `genclass setup` writes GenClass's server.
+ * It is looked for last: nothing here has run it yet, so it does not start ahead of a command that is known to work.
+ * `cursor-agent` is what those docs now call the legacy CLI; it stays while they name it.
  */
 export const AGENTS = [
   ["claude", "Claude Code", (p, m) => (m ? [p, "--mcp-config", JSON.stringify({ mcpServers: { genclass: m } })] : [p])],
   ["codex", "Codex", (p, m) => (m ? ["-c", `mcp_servers.genclass.command=${JSON.stringify(m.command)}`, "-c", `mcp_servers.genclass.args=${JSON.stringify(m.args)}`, p] : [p])],
   ["cursor-agent", "Cursor", (p) => [p]],
   ["gemini", "Gemini CLI", (p) => ["-i", p]],
+  ["grok", "Grok Build", (p) => [p]],
 ];
 
 /** The agents that take GenClass's MCP server for one session. */
@@ -238,7 +246,7 @@ export function fix(o = {}, deps = {}) {
       }
       const agents = agentsHere;
       if (!here) note(`This folder is not ${clean(target.name, 40)}'s. Run this in the app's folder and its coding agent can be started on the code from here.`);
-      else if (!agents.length) note(o.agent ? `No ${clean(o.agent, 20)} command on this machine.` : "No coding agent's command found on this machine (claude, codex, cursor-agent, gemini).");
+      else if (!agents.length) note(o.agent ? `No ${clean(o.agent, 20)} command on this machine.` : "No coding agent's command found on this machine (claude, codex, cursor-agent, gemini, grok).");
       const agentLine = agents.length ? `${c.bold("Enter")} ${c.gray(`start ${agents[0].name} ·`)} ` : "";
       out(`  ${c.bold(`A prompt for ${what} is ready.`)}`);
       note(`It tells the agent what was found, where, how it is usually fixed, and how to reproduce it and prove the fix. GenClass changes no code: the agent does, with you watching.`);
