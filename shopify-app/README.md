@@ -1,0 +1,66 @@
+# GenClass for Shopify
+
+A Shopify app that puts GenClass on a store in two clicks: install it, press **Turn on GenClass**, press Save in the
+theme editor. The store gets everything GenClass has, inside its Shopify admin: problems found and fixed while
+shoppers shop (heal mode by default), layout checks, recordings, Live Watch, the heatmap, visitor analytics and funnels,
+speed and errors, and a security check of the store's pages. No account, no key to paste, no code.
+
+## How it is built
+
+| part | where | what |
+|---|---|---|
+| The app | `telemetry-worker/src/shopify/` on the collector, at `genclass.dev/shopify` | Shopify sign-in (session tokens, token exchange for an expiring offline token), the store's GenClass app made on first open, the admin pages (App Bridge + Polaris web components), the API they call, webhooks, "Add to my GenClass account" |
+| The theme app embed | `extensions/genclass/` here | `blocks/genclass.liquid` puts the runtime in `<head>` from the app metafield `genclass.config`; `assets/genclass.js` starts recordings and analytics once the shopper allows analytics (Customer Privacy API) |
+| The runtime's files | `genclass.dev/shopify/cdn/npm/...` | a mirror of the pinned `@genclass/runtime`, `@genclass/runtime-model` and `onnxruntime-web` files, so the app declares one origin in `[network_access]` |
+| Its table | `telemetry-worker/migrations/0042_shopify.sql` | one row per store; the private dashboard link and the Shopify tokens are sealed with `INTEGRATIONS_KEY` |
+
+What a merchant sees:
+
+1. **Install.** Shopify installs the app (managed install, no scopes) and opens it. The first open makes the store's
+   GenClass app and writes the embed's configuration to the app metafield.
+2. **Home** shows three steps: the app is made (done), **Turn on GenClass** (opens the theme editor with the embed
+   switched on; App Bridge's `shopify.app.extensions()` shows when it is on), and **Open your store** (the first visit
+   turns the page live on its own). Then it shows the last 7 days: page loads, problems found, fixed while shopping,
+   layout issues, what GenClass saw, links into Live Watch, Recordings, Heatmap, Problems, Visitors and Speed, the
+   security check, and the optional "Add to my GenClass account".
+3. **Dashboard** is GenClass's own dashboard for the store, framed in the admin (only this store's admin may frame it).
+4. **Settings**: Fix live / Prevent / Watch only, layout checks, recordings and Live Watch, visitor analytics, hide all
+   text in recordings. Saving rewrites the metafield; the store has it on its next page load.
+
+## Setup (owner steps, in order)
+
+1. **Create the app** in the Shopify Partner Dashboard (or `npx @shopify/cli@latest app config link` from this folder,
+   which creates it and writes `client_id` into `shopify.app.toml`). Name GenClass, handle `genclass`.
+2. **Collector settings** (`telemetry-worker`):
+   - `SHOPIFY_API_KEY`: the app's client id, as a var in `wrangler.toml`.
+   - `SHOPIFY_API_SECRET`: `npx --yes wrangler@4 secret put SHOPIFY_API_SECRET` (the client secret).
+   - `INTEGRATIONS_KEY` is already set in production (forwarding uses it).
+   - Optional: `SHOPIFY_LISTING_URL` once the app is on the App Store (genclass.dev/shopify links to it).
+3. **Apply migration 0042**:
+   `CLOUDFLARE_ACCOUNT_ID=... npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`.
+4. **Deploy the collector** (it adds the `genclass.dev/shopify*` route).
+5. **Deploy the app and the embed**: `npm run deploy` here (`shopify app deploy`), which releases the configuration
+   and the theme app extension.
+6. **IP allowlist** (App Store requirement 3.1.3): in the Dev Dashboard, allow Cloudflare's network (ASN 13335) for the
+   Admin API, then check it with "Test against recent traffic" before enforcing.
+7. **Try it on a development store**: install from the Partner Dashboard, open the app, press Turn on GenClass, Save,
+   open the store.
+
+## Local checks
+
+- `cd telemetry-worker && npx vitest run test/shopify.test.ts test/shopify-embed.test.ts`: the routes with a fake
+  Shopify, and the embed's consent script.
+- `npx @shopify/cli@latest theme check --path extensions/genclass`: the embed's Liquid.
+- A real install needs the collector reachable from Shopify (a tunnel to `wrangler dev`, with `AUTH_ORIGIN` set to the
+  tunnel's address, which also points the runtime's mirror and endpoint there) and `application_url` changed to match
+  in a development copy of this file.
+
+## For the App Store listing
+
+- Charges: none in the app. Every feature is on GenClass's Free plan, and the app never links to a GenClass checkout
+  (the framed dashboard hides its plan links): an App Store app may charge only through Shopify (requirement 1.2). A
+  paid tier would need Shopify Billing.
+- Privacy: the "GenClass for Shopify" section of PRIVACY.md (genclass.dev/privacy needs the same section).
+- Compliance webhooks: `customers/data_request` and `customers/redact` have nothing to act on (nothing is kept per
+  shopper); `shop/redact` deletes the store's record and, unless a GenClass account holds the store's app, the app
+  and its data.

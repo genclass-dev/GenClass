@@ -76,6 +76,8 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/export.ts` | the batch index, export copies, JSONL/CSV export pages and their sweep |
 | `../scripts/stripe-setup.mjs` | for the owner: Stripe products, prices, webhook endpoint and Billing Portal from `plans.json` |
 | `src/github/*` | the GitHub App, genclass-dev[bot] ([The GitHub App](#the-github-app)): `config.ts` (its secrets; off without them), `jwt.ts` and `api.ts` (authentication and the REST client), `http.ts` (the webhooks, the pages, Connect GitHub, linking), `handlers.ts` (the events and the review of a pull request), `evidence.ts`, `zip.ts` (race files from an artifact; the linked app's findings), `settings.ts`, `yaml.ts` (`.github/genclass.yml`), `routes.ts` (changed files to page routes), `review.ts` (every sentence it writes), `commands.ts`, `entitlement.ts`, `store.ts`, `pages.ts` |
+| `src/shopify/*` | GenClass for Shopify ([GenClass for Shopify](#genclass-for-shopify)): `session.ts` (session tokens, token exchange and refresh, webhook signatures, sealing with `INTEGRATIONS_KEY`; off without `SHOPIFY_API_KEY` and `SHOPIFY_API_SECRET`), `admin.ts` (the Admin GraphQL calls), `store.ts` (the `shopify_shops` rows, the store's settings and the embed's configuration), `routes.ts` (the routes, the runtime mirror, the framed dashboard), `pages.ts` (the admin pages and the account-link page) |
+| `test/shopify.test.ts`, `test/shopify-embed.test.ts` | GenClass for Shopify through the real handler against a fake Shopify, and the theme embed's consent script |
 | `github-app.manifest.json`, `../scripts/github-app-setup.mjs` | the app's permissions, events and addresses as GitHub registers them, and the owner's one-time registration from that manifest |
 | `test/github.test.ts`, `test/github-link.test.ts`, `test/github-review.test.ts`, `test/github-zip.test.ts`, `test/github-yaml.test.ts`, `test/github-setup.test.ts` | the GitHub App: signed deliveries through the real handler against a fake GitHub (`test/github-helpers.ts`), the migrations as below |
 | `test/billing.test.ts`, `test/forward.test.ts`, `test/export.test.ts` | paid plans: Stripe mocked (`test/account-helpers.ts`), the rest as below |
@@ -1459,6 +1461,29 @@ time and cached in memory until 5 minutes before they expire.
 | `GITHUB_APP_WORKFLOW_LINK` | var | `on`: the check with no race files, and `/github/setup`, link to GitHub's new-file editor with `docs/github-app/workflows/genclass.yml` filled in. Anything else: off |
 | `GITHUB_APP_OWN_ACCOUNTS` | var | the operator's own GitHub accounts, separated by commas. Only chooses which daily count an install or uninstall adds to (`github_install_days.own`). Unset: none |
 | `GITHUB_API_URL`, `GITHUB_WEB_URL` | vars | a GitHub Enterprise Server (untested) |
+
+## GenClass for Shopify
+
+A store installs the Shopify app (`../shopify-app/`), presses Turn on GenClass and Save in its theme editor, and has
+every GenClass feature inside its admin. The app runs here, at `genclass.dev/shopify`; the store's GenClass app is an
+ordinary project with no account (the Free plan, which has everything) until the merchant adds it to one. What a
+merchant sees, the owner's setup steps and the listing notes: [`shopify-app/README.md`](../shopify-app/README.md). It is
+off (503), and nothing else on the worker changes, until `SHOPIFY_API_KEY` and `SHOPIFY_API_SECRET` are set; the
+runtime mirror answers either way. Migration 0042 adds `shopify_shops`: one row per store, the private dashboard link
+and Shopify's tokens sealed with `INTEGRATIONS_KEY` (AES-GCM, bound to the store and the field).
+
+### Routes
+
+| route | behaviour |
+|---|---|
+| `GET /shopify`, `/shopify/dashboard`, `/shopify/settings` | the embedded admin pages. Shopify's session token (`id_token`, HS256 under the client secret, `aud` the client id, `dest` a `*.myshopify.com` store, `iss` exactly `<dest>/admin`) names the store. The first open exchanges it for an expiring offline token, makes the store's app (named after the store), seals the link and writes the embed's configuration to the app metafield `genclass.config`. Without a token: a store's top-level open goes to its admin, an embedded one to `/shopify/bounce`, anything else gets the landing page. CSP `frame-ancestors https://<shop> https://admin.shopify.com` |
+| `GET /shopify/bounce` | App Bridge's page that fetches a fresh token and reloads the page it came from (`shopify-reload`) |
+| `GET /shopify/auth/callback` | 302 to the store's admin app (managed install needs no OAuth; the address is in the app's configuration) |
+| `GET /shopify/api/state`, `PUT /shopify/api/settings`, `POST /shopify/api/connect`, `POST /shopify/api/security` | `Authorization: Bearer <session token>` (401 with `X-Shopify-Retry-Invalid-Session-Request: 1` otherwise): the first and last visit; the store's settings (saved and written to the metafield at once); a 15-minute code for `/account/shopify/<code>`; the security check of the store's own domain (`routeCyber`) |
+| `GET /account/shopify/<code>`, `POST /api/account/shopify/<code>` | adds the store's app to the signed-in account (Origin check, the plan's app limit; refused with 409 rather than locked past it). The store keeps its key, data and private link |
+| `POST /shopify/webhooks` | Shopify only: `X-Shopify-Hmac-Sha256` over the exact body (401 otherwise, and for a body that is not a JSON object). `app/uninstalled` forgets the tokens and the link; `shop/redact` deletes the row and, when no account holds the app, the app and its data; `customers/data_request` and `customers/redact` have nothing to act on |
+| `GET /shopify/cdn/npm/<package>@<version>/<file>` | a cached mirror of jsDelivr for the pinned runtime, model and ONNX Runtime files only, so the app declares one origin in `[network_access]` |
+| `GET /dashboard/<secret>?embed=shopify` | the store's own dashboard, framable by that store's admin only (a store that uninstalled, or any other app's link, keeps `frame-ancestors 'none'`); links leaving it open a new tab, and GenClass's own plan links are hidden (an App Store app charges through Shopify only) |
 
 ## The genclass command
 

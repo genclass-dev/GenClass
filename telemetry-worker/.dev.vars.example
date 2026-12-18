@@ -25,3 +25,9 @@ DASHBOARD_ORIGIN=http://localhost:8787
 # Optional, with the app: the link that opens GitHub's new-file editor with the workflow file filled in, on the check
 # that has no race files to read and on /github/setup (docs/github-app/SETUP.md). Off unless it says "on".
 # GITHUB_APP_WORKFLOW_LINK=on
+# Optional: GenClass for Shopify (shopify-app/README.md "Local checks"): a development app of your own whose
+# application_url is a tunnel to this port; AUTH_ORIGIN must then be the tunnel's https address (the runtime's mirror
+# and endpoint follow it). INTEGRATIONS_KEY (32 bytes, base64) seals the store's tokens and dashboard link.
+# SHOPIFY_API_KEY=
+# SHOPIFY_API_SECRET=
+# INTEGRATIONS_KEY=
