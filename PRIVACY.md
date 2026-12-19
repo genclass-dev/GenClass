@@ -349,6 +349,19 @@ dashboard data is kept like any app's (sections above).
 **Adding the store to a GenClass account** is optional: "Add to my GenClass account" opens genclass.dev with a link
 that works once, for 15 minutes. The store's app then belongs to that account, as when you claim any private dashboard.
 
+**Cluks in the app** is the same helper as on genclass.dev (section [Cluks](#cluks-the-dashboards-helper)), for the
+store. When the store's staff ask it something, their question, the earlier messages of that conversation (at most 10),
+the app page they are on, whether the GenClass embed is on in the live theme, and a summary of the store go to
+genclass.dev, which adds the matching parts of GenClass's documentation and passes all of it to a language model
+(OpenAI's API). The summary is what the app already shows them: the store's name and addresses, the settings chosen in
+the app, the store's dashboard numbers for the last 7 and 30 days (page paths, kinds of problem, counts, and visits,
+sources, devices and clicked elements' names), and Cluks's suggestions from recordings. On the Live view, when a
+recording is playing, it also holds that visit written out step by step as for the suggestions (never what anyone
+typed). Never a Shopify token, the store's GenClass key or private link, or anything about a shopper's identity. Its
+suggestions from the store's recordings are made as for any app (same section). We do not store or log the questions,
+the summary or the answers; we keep one number, how many questions the store asked on a day, for 3 days, to hold a
+daily limit. What the staff mark as fixed in the Live view stays in their browser.
+
 **How long:** uninstalling deletes the access token at once and keeps the store's app, so reinstalling finds the same
 dashboard. Forty-eight hours later Shopify asks us to erase the store's data: we delete the store's record and, unless a
 GenClass account holds the store's app, the app and everything kept for it (its counts, recordings and exports).
@@ -431,8 +444,8 @@ you its answer.
 
 **The summary of your account** is what your dashboard already shows you: your plan and its status (a trial, a
 renewal date, a cancellation; never a card or any Stripe id, which GenClass does not have), your apps and the apps of
-a team you are in (names, app ids, when they were created and last sent a page, and their counts for the last 7
-days under each app's plan), the open app's dashboard numbers when you ask from it (page paths, kinds of problem,
+a team you are in (names, app ids, when they were created and last sent a page, their counts for the last 7
+days under each app's plan, and for an app that is a Shopify store its myshopify.com address and domain), the open app's dashboard numbers when you ask from it (page paths, kinds of problem,
 counts and, where its plan has visitor analytics, visits, sources, devices, countries and the names of clicked
 elements), your team (how many seats and people, the members' addresses masked like m***@example.com), how often
 your reports come, and open requests to move a project (the other side's address masked). It never holds an app's

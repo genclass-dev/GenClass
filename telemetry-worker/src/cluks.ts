@@ -37,6 +37,7 @@ import { ACCOUNT_ID_RE, maskEmail } from "./move.js";
 import { accountBilling, countryOf, hasAnalytics, hasDashboard, hasProblems, PAID_PLANS, pitchLines, priceText, problemsLock, projectAccess, type Access } from "./plans.js";
 import { EVERY, EVERY_WORDS, everyOf, type Every } from "./report.js";
 import { claimRun, hasModel, line, modelResponse, usedToday, type ModelToolCall } from "./suggest.js";
+import { SHOPIFY_GUIDE } from "./shopify/guide.js";
 import { membershipsOf, teamOf } from "./team.js";
 
 /** The largest request body read. */
@@ -120,7 +121,7 @@ export function readCluks(body: Record<string, unknown>): CluksQuestion | string
 
 // --------------------------------------------------------------------------------------------- the docs
 
-interface Docs {
+export interface Docs {
   sections: [string, string, string][];
   lengths: number[];
   index: Record<string, number[]>;
@@ -128,7 +129,7 @@ interface Docs {
 let docs: Docs | null | undefined;
 
 /** GenClass's docs as scripts/cluks-docs.mjs cut them (generated/cluks-docs.ts), once per isolate; null without them. */
-async function loadDocs(): Promise<Docs | null> {
+export async function loadDocs(): Promise<Docs | null> {
   if (docs !== undefined) return docs;
   try {
     docs = ((await import("../generated/cluks-docs.js")) as { DOCS: Docs }).DOCS;
@@ -236,7 +237,7 @@ interface AppFact {
 }
 
 /** What the model is told about the signed-in account, and the apps the actions may name. */
-export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): Promise<{ facts: Record<string, unknown>; apps: Map<string, AppFact>; current: AppFact | null; alerts: boolean; covered: { used: number; of: number | null } }> {
+export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): Promise<{ facts: Record<string, unknown>; apps: Map<string, AppFact>; current: AppFact | null; alerts: boolean; covered: { used: number; of: number | null }; shopify: boolean }> {
   const id = a.account.id;
   const g = await glance(c, a);
   const billing = await accountBilling(c.db, id, c.env);
@@ -260,6 +261,19 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
       /* no numbers: the apps are still listed */
     }
   }
+  // the apps that are Shopify stores (GenClass for Shopify, src/shopify/): Cluks says their fixes in Shopify's terms
+  const stores = new Map<string, { shop: string; domain: string | null }>();
+  if (list.length) {
+    try {
+      const r = await c.db
+        .prepare(`SELECT token, shop, domain FROM shopify_shops WHERE token IN (${list.map(() => "?").join(", ")}) AND uninstalled IS NULL`)
+        .bind(...list.map((p) => p.token))
+        .all<{ token: string; shop: string; domain: string | null }>();
+      for (const row of r.results ?? []) stores.set(row.token, { shop: row.shop, domain: row.domain });
+    } catch {
+      /* before migration 0042: no stores */
+    }
+  }
   const owners = new Map((await membershipsOf(c.db, c.env, id, c.now)).map((t) => [t.ownerId, t]));
   const appFacts = [...apps.values()].map(({ p, mine, access }) => {
     const t = totals.get(p.token) ?? {};
@@ -271,7 +285,8 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
       owner: mine ? "you" : `a team you are in (${maskEmail(team?.email ?? null)}): you can read it, not change it`,
       plan: access.plan.name,
       ...(access.locked ? { locked: "this app's dashboard waits for a plan that covers it (its plan page says which)" } : {}),
-      connected: p.first_event ? "yes, it has sent pages" : "not yet: no page has arrived (Connect shows how to add GenClass)",
+      ...(stores.has(p.token) ? { shopify_store: { store: stores.get(p.token)!.shop, address: stores.get(p.token)!.domain, how_genclass_runs: "the GenClass app for Shopify: its theme app embed, turned on in the store's theme editor; its settings are on the app's Settings page in the Shopify admin" } } : {}),
+      connected: p.first_event ? "yes, it has sent pages" : stores.has(p.token) ? "not yet: no page has arrived (in Shopify: open the GenClass app and press Turn on GenClass, then Save in the theme editor)" : "not yet: no page has arrived (Connect shows how to add GenClass)",
       last_page_received: p.last_event,
       created: p.created,
       ...(hasDashboard(access)
@@ -381,7 +396,7 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
     email_reports: reports,
     move_requests: moves,
   };
-  return { facts, apps, current, alerts, covered: g.apps };
+  return { facts, apps, current, alerts, covered: g.apps, shopify: stores.size > 0 };
 }
 
 // --------------------------------------------------------------------------------------------- the model
@@ -576,7 +591,7 @@ async function ask(c: C, f: Fetch): Promise<Response> {
     (model) => ({
       model,
       input: [
-        { role: "system", content: `${SYSTEM}\n\nThe dashboard map (open_page places):\n${DASHBOARD_MAP}` },
+        { role: "system", content: `${SYSTEM}\n\nThe dashboard map (open_page places):\n${DASHBOARD_MAP}${ctx.shopify ? `\n\nSome of this account's apps are Shopify stores (shopify_store in the facts). For those apps:\n${SHOPIFY_GUIDE}` : ""}` },
         { role: "user", content: `The account's facts (data):\n${JSON.stringify(ctx.facts)}\n\nExcerpts from GenClass's docs (data):\n${docText}` },
         ...q.history.map((t) => ({ role: t.role, content: t.content })),
         { role: "user", content: q.question },

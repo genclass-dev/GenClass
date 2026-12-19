@@ -10,6 +10,7 @@
 //   GET  /shopify, /shopify/dashboard, /shopify/settings   the embedded pages (a session token in the query)
 //   GET  /shopify/bounce                                    App Bridge's page that comes back with a session token
 //   GET  /shopify/api/state      PUT /shopify/api/settings  POST /shopify/api/connect   POST /shopify/api/security
+//   GET|POST /shopify/api/cluks  GET /shopify/api/cluks/insights (Cluks for the store, src/shopify/cluks.ts)
 //                                                           (Authorization: Bearer <session token>)
 //   POST /shopify/webhooks                                  app/uninstalled and the three compliance topics (HMAC)
 //   GET  /account/shopify/<code>  POST /api/account/shopify/<code>   on genclass.dev itself, with the account cookie
@@ -32,6 +33,7 @@ import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
+import { routeStoreCluks } from "./cluks.js";
 import { appPage, bouncePage, connectPage, errorPage, landingPage, type AppView } from "./pages.js";
 import { cleanShop, exchangeToken, refreshAccess, seal, shopifyApp, storeHandle, unseal, verifySessionToken, verifyWebhook, type AccessGrant, type Fetch, type ShopifyApp } from "./session.js";
 import {
@@ -303,9 +305,9 @@ export async function routeShopify(request: Request, url: URL, path: string, env
     return webhook(request, env, db, app, now);
   }
 
-  if (path === "/shopify" || path === "/shopify/dashboard" || path === "/shopify/settings") {
+  if (path === "/shopify" || path === "/shopify/dashboard" || path === "/shopify/settings" || path === "/shopify/live") {
     if (m !== "GET" && m !== "HEAD") return json(405, { ok: false, error: "method not allowed" });
-    const kind = path === "/shopify" ? "home" : path === "/shopify/dashboard" ? "dashboard" : "settings";
+    const kind = path === "/shopify" ? "home" : path === "/shopify/dashboard" ? "dashboard" : path === "/shopify/live" ? "live" : "settings";
     return embedded(kind, url, env, db, app, f, now);
   }
 
@@ -369,6 +371,9 @@ export async function routeShopify(request: Request, url: URL, path: string, env
       const r = await routeCyber(null, req, "/api/cyber/check", (u, i) => f(u, i as RequestInit));
       return r ?? json(502, { ok: false, error: "the check did not answer" });
     }
+    // Cluks for this store (src/shopify/cluks.ts): questions, and the suggestions from its recordings
+    const ck = await routeStoreCluks(request, url, path, env, db, s, f, now);
+    if (ck) return ck;
     return json(404, { ok: false, error: "not found" });
   }
 
@@ -550,6 +555,11 @@ const FRAMED_JS =
 /** What a store has no use for inside Shopify: the install commands (the theme embed is the install). */
 // Inside Shopify, paying goes through Shopify Billing only (App Store rule 1.2): no link to GenClass's own plans.
 const FRAMED_CSS = `#getc,.uh:has(+#getc),a[href*="/account/billing"]{display:none!important}`;
+/** The Live view's frame (focus=watch): only the watch views, filling the frame, without the dashboard's rail and bar. */
+const FOCUS_CSS =
+  `.sb-rail,.sb-top,.sb-pm,.skip,.sb-burger{display:none!important}.sb-shell,.sb-col,.sb-body{display:block!important;min-height:0!important}` +
+  `main.wrap{max-width:none!important;margin:0!important;padding:12px 14px 0!important}.phead,.tour-pop,.tour-spot{display:none!important}` +
+  `.lw-top{margin-top:0!important}.lw-void{height:calc(100vh - 72px)!important;min-height:320px!important}`;
 
 /**
  * /dashboard/<secret>?embed=shopify for the store that owns the app: framable by that store's admin (and GenClass's
@@ -580,7 +590,8 @@ export async function shopifyFrame(request: Request, env: Env, res: Response): P
     h.delete("x-frame-options");
     h.set("content-security-policy", csp.replace(/frame-ancestors 'none'/, `frame-ancestors 'self' https://${row.shop} https://admin.shopify.com`));
     const html = await res.text();
-    const add = `<style nonce="${nonce}">${FRAMED_CSS}</style><script nonce="${nonce}">${FRAMED_JS}</script>`;
+    const focus = url.searchParams.get("focus") === "watch" ? FOCUS_CSS : "";
+    const add = `<style nonce="${nonce}">${FRAMED_CSS}${focus}</style><script nonce="${nonce}">${FRAMED_JS}</script>`;
     const out = html.includes("</body>") ? html.replace("</body>", `${add}</body>`) : html + add;
     return new Response(out, { status: res.status, headers: h });
   } catch {

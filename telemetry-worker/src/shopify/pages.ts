@@ -12,13 +12,15 @@ import { ACCOUNT_CSS, CLIENT_JS } from "../account-pages.js";
 import { embed, esc } from "../escape.js";
 import { markSvg } from "../mark.js";
 import { LOGO, shell } from "../pages.js";
+import { STORE_CLUKS_CSS, STORE_CLUKS_JS, storeCluksHtml } from "./cluks-ui.js";
+import { LIVE_CSS, LIVE_JS, liveHtml } from "./live-ui.js";
 import type { Settings } from "./store.js";
 
 const APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js";
 const POLARIS = "https://cdn.shopify.com/shopifycloud/polaris-2.js";
 
 export interface AppView {
-  kind: "home" | "dashboard" | "settings";
+  kind: "home" | "dashboard" | "settings" | "live";
   apiKey: string;
   shop: string;
   name: string;
@@ -49,13 +51,22 @@ function head(nonce: string, apiKey: string, title: string, css: string): string
 <script nonce="${nonce}" src="${APP_BRIDGE}"></script>
 <script nonce="${nonce}" src="${POLARIS}"></script>
 <title>${esc(title)}</title>
-<style>${BASE_CSS}${css}</style>
+<style>${BASE_CSS}${css}${STORE_CLUKS_CSS}</style>
 </head>`;
+}
+
+/** Cluks's button and panel, the page's settings and its scripts: the end of every admin page. */
+function tail(nonce: string, v: AppView, js: string, panel = storeCluksHtml(markSvg(18))): string {
+  return `${panel}
+${cfgScript(v)}
+<script nonce="${nonce}">${API_JS}${STORE_CLUKS_JS}${js}</script>
+</body>
+</html>`;
 }
 
 /** Links inside the app keep the store's query (shop, host, embedded) so the server can ask App Bridge for a token. */
 function nav(q: string): string {
-  return `<s-app-nav><s-link href="/shopify${q}" rel="home">Home</s-link><s-link href="/shopify/dashboard${q}">Dashboard</s-link><s-link href="/shopify/settings${q}">Settings</s-link></s-app-nav>`;
+  return `<s-app-nav><s-link href="/shopify${q}" rel="home">Home</s-link><s-link href="/shopify/live${q}">Live view</s-link><s-link href="/shopify/dashboard${q}">Dashboard</s-link><s-link href="/shopify/settings${q}">Settings</s-link></s-app-nav>`;
 }
 
 const BASE_CSS = `
@@ -188,6 +199,8 @@ function cfgScript(v: AppView, extra: Record<string, unknown> = {}): string {
     accountUrl: v.accountUrl,
     idToken: v.idToken,
     settings: v.settings,
+    kind: v.kind,
+    query: v.query,
     ...extra,
   })}</script>`;
 }
@@ -201,6 +214,7 @@ const live = (last: string | null): boolean => !!last && Date.now() - Date.parse
 
 /** One of the three admin pages. */
 export function appPage(nonce: string, v: AppView): string {
+  if (v.kind === "live") return livePage(nonce, v);
   if (v.kind === "dashboard") return dashboardFrame(nonce, v);
   if (v.kind === "settings") return settingsPage(nonce, v);
   return homePage(nonce, v);
@@ -221,7 +235,8 @@ function homePage(nonce: string, v: AppView): string {
 <body>
 ${nav(q)}
 <s-page heading="GenClass">
-<s-button slot="primary-action" variant="primary" href="/shopify/dashboard${q}">Open dashboard</s-button>
+<s-button slot="primary-action" variant="primary" href="/shopify/live${q}">Live view</s-button>
+<s-button slot="secondary-actions" href="/shopify/dashboard${q}">Dashboard</s-button>
 <s-button slot="secondary-actions" href="/shopify/settings${q}">Settings</s-button>
 <div class="gc-wrap">
 
@@ -264,8 +279,13 @@ ${pill}
 <div class="gc-empty hidden" id="recent-empty">Nothing went wrong for your shoppers this week.</div>
 </s-section>
 
+<s-section heading="What Cluks found in your recordings" id="ins-s"${started ? "" : ' class="hidden"'}>
+<div id="ins"><p class="gc-sub">Going through your store's recordings...</p></div>
+<div class="gc-acts" style="margin-top:12px"><a class="gc-btn" href="/shopify/live${q}">Go through them in the Live view</a><button class="gc-btn sec" type="button" id="ask-first">Ask Cluks what to fix first</button></div>
+</s-section>
+
 <div class="gc-links">
-${view("live", "Live Watch", "See shoppers on your store right now.")}
+<a class="gc-link" href="/shopify/live${q}"><b>Live view</b><span>Your shoppers' screens right now, with Cluks beside them.</span></a>
 ${view("recordings", "Recordings", "Replay a shopper's visit, step by step.")}
 ${view("heat", "Heatmap", "Where shoppers click, and where they stop.")}
 ${view("found", "Problems", "Every problem, worst first.")}
@@ -288,10 +308,7 @@ ${view("health-s", "Speed and errors", "How fast your pages load, and what fails
 
 </div>
 </s-page>
-${cfgScript(v)}
-<script nonce="${nonce}">${API_JS}${HOME_JS}</script>
-</body>
-</html>`;
+${tail(nonce, v, HOME_JS)}`;
 }
 
 const HOME_JS = `
@@ -352,10 +369,21 @@ const HOME_JS = `
     var pts = vals.map(function(x, i){ return (i / (vals.length - 1) * 100).toFixed(1) + "," + (26 - x / max * 24).toFixed(1); }).join(" ");
     svg.innerHTML = '<polyline fill="none" stroke="#29845a" stroke-width="1.6" vector-effect="non-scaling-stroke" points="' + pts + '"/>';
   }
+  // Cluks's suggestions from the recordings (src/shopify/cluks-ui.ts ckInsights)
+  function showInsights(refresh){
+    $("ins-s").classList.remove("hidden");
+    if (!window.ckInsights) return;
+    var box = $("ins");
+    if (refresh) { box.textContent = ""; box.appendChild(gcEl("p", "gc-sub", "Cluks is going through your recordings again. This takes about a minute.")); }
+    window.ckInsights.load(!!refresh).then(function(j){ box.textContent = ""; box.appendChild(window.ckInsights.cards(j, function(){ showInsights(true); })); });
+  }
+  $("ask-first").addEventListener("click", function(){ if (window.gcCluks) gcCluks.ask("What should I fix first on my store?"); });
   function showHealth(){
     $("setup").classList.add("hidden");
     $("health").classList.remove("hidden");
     $("recent-s").classList.remove("hidden");
+    CFG.firstEvent = CFG.firstEvent || new Date().toISOString();
+    showInsights(false);
     var p = $("pill"); p.className = "gc-pill live"; p.lastChild.textContent = "Live";
     if (!secret) return;
     fetch("/api/projects/" + encodeURIComponent(secret) + "?range=7d", { headers: { accept: "application/json" }, cache: "no-store" })
@@ -450,10 +478,7 @@ ${opt("mask", "Hide all text in recordings", "Recordings show every text as dots
 </s-section>
 <div class="gc-bar"><span class="gc-sub hidden" id="saved">Saved. Your store has it on its next page load.</span><button class="gc-btn" type="button" id="save">Save</button></div>
 </s-page>
-${cfgScript(v)}
-<script nonce="${nonce}">${API_JS}${SETTINGS_JS}</script>
-</body>
-</html>`;
+${tail(nonce, v, SETTINGS_JS)}`;
 }
 
 const SETTINGS_JS = `
@@ -484,15 +509,30 @@ function dashboardFrame(nonce: string, v: AppView): string {
 <body>
 ${nav(q)}
 ${body}
-${cfgScript(v)}
-<script nonce="${nonce}">${API_JS}
-(function(){
+${tail(
+    nonce,
+    v,
+    `(function(){
   var f = document.getElementById("dash"); if (!f) return;
-  var view = new URLSearchParams(location.search).get("view");
-  if (view && /^[a-z-]{1,20}$/.test(view)) f.src = f.getAttribute("src") + "#" + view;
-})();</script>
-</body>
-</html>`;
+  var p = new URLSearchParams(location.search), view = p.get("view"), rec = p.get("rec"), src = f.getAttribute("src");
+  if (rec && /^[A-Za-z0-9_-]{1,64}$/.test(rec)) { src += "&rec=" + encodeURIComponent(rec); view = "recordings"; }
+  if (view && /^[a-z-]{1,20}$/.test(view)) src += "#" + view;
+  if (src !== f.getAttribute("src")) f.src = src;
+})();`,
+  )}`;
+}
+
+/**
+ * The Live view: the store's Live Watch screens with Cluks beside them as a layer (src/shopify/live-ui.ts). The frame is
+ * the store's own dashboard, focused on its watch views (focus=watch, src/shopify/routes.ts shopifyFrame).
+ */
+function livePage(nonce: string, v: AppView): string {
+  const q = appQuery(v);
+  const src = v.secret ? `/dashboard/${esc(v.secret)}?embed=shopify&amp;focus=watch#live` : null;
+  return `${head(nonce, v.apiKey, "Live view | GenClass", LIVE_CSS)}
+<body class="lv">
+${nav(q)}
+${tail(nonce, v, LIVE_JS, liveHtml(markSvg(18), src, esc(v.name)))}`;
 }
 
 /** The page App Bridge reloads from with a fresh session token (the `shopify-reload` query names where to). */

@@ -3,7 +3,8 @@
 A Shopify app that puts GenClass on a store in two clicks: install it, press **Turn on GenClass**, press Save in the
 theme editor. The store gets everything GenClass has, inside its Shopify admin: problems found and fixed while
 shoppers shop (heal mode by default), layout checks, recordings, Live Watch, the heatmap, visitor analytics and funnels,
-speed and errors, and a security check of the store's pages. No account, no key to paste, no code.
+speed and errors, a security check of the store's pages, and Cluks, who goes through the recordings and walks the owner through the fixes
+beside the live screens. No account, no key to paste, no code.
 
 ## How it is built
 
@@ -23,8 +24,14 @@ What a merchant sees:
    turns the page live on its own). Then it shows the last 7 days: page loads, problems found, fixed while shopping,
    layout issues, what GenClass saw, links into Live Watch, Recordings, Heatmap, Problems, Visitors and Speed, the
    security check, and the optional "Add to my GenClass account".
-3. **Dashboard** is GenClass's own dashboard for the store, framed in the admin (only this store's admin may frame it).
-4. **Settings**: Fix live / Prevent / Watch only, layout checks, recordings and Live Watch, visitor analytics, hide all
+3. **Live view** is the store's Live Watch screens with Cluks beside them as a layer. Cluks has already gone through the
+   store's recordings: it walks the owner through each fix (what shoppers do now, one or two visits that show it,
+   played right there at the moment it happens, the fix in Shopify's terms with a button to the theme editor at that
+   page, a prompt for their developer), and answers questions about any screen or the visit that is playing.
+4. **Dashboard** is GenClass's own dashboard for the store, framed in the admin (only this store's admin may frame it).
+   **Cluks** ("Ask Cluks", bottom right on every page) knows the store's numbers, settings and Shopify: it says every
+   fix the way the owner makes it in the Shopify admin and sets things up for them to approve.
+5. **Settings**: Fix live / Prevent / Watch only, layout checks, recordings and Live Watch, visitor analytics, hide all
    text in recordings. Saving rewrites the metafield; the store has it on its next page load.
 
 ## Setup (owner steps, in order)
