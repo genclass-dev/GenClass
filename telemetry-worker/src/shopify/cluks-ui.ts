@@ -33,6 +33,7 @@ export const STORE_CLUKS_CSS = `
 .ck-b[aria-expanded=true]{display:none}
 .ck{position:fixed;top:12px;right:12px;bottom:12px;z-index:41;width:400px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.2),0 0 0 1px rgba(0,0,0,.06);overflow:hidden}
 .ck[hidden],.ck [hidden]{display:none!important}
+@media (min-width:1100px){body.ck-on{padding-right:424px}body.ck-on .gc-frame,body.ck-on .gc-load{right:424px;width:auto}}
 .ck-h{display:flex;align-items:center;gap:10px;padding:12px 10px 12px 14px;border-bottom:1px solid var(--line)}
 .ck-av{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;background:#0c0e12;color:#fff;flex:none}
 .ck-t{flex:1;min-width:0}.ck-t h2{margin:0;font-size:14px;font-weight:650;line-height:20px}.ck-t p{margin:0;color:var(--sub);font-size:12px}
@@ -282,7 +283,7 @@ export const STORE_CLUKS_JS = `
 
   function show(on, quiet){
     if (dock) S.dock = !!on; else S.open = !!on; save(); box.hidden = !on; b.setAttribute("aria-expanded", on ? "true" : "false");
-    if (dock) document.body.classList.toggle("lv-shut", !on);
+    if (dock) document.body.classList.toggle("lv-shut", !on); else document.body.classList.toggle("ck-on", !!on);
     if (on) {
       draw();
       if (ready === null) gcApi("/shopify/api/cluks", "GET").then(function(j){ ready = !!j.ready; draw(); }, function(){});

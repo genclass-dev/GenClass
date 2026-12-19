@@ -119,6 +119,10 @@ const HOME_CSS = `
 .gc-tile .n{font-size:24px;line-height:32px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
 .gc-tile .n.ok{color:var(--ok)}
 .gc-tile svg{display:block;width:100%;height:28px;margin-top:6px}
+.gc-tile .n:empty::before,.gc-skel i{content:"";display:block;height:20px;width:56px;margin:6px 0;border-radius:6px;background:linear-gradient(90deg,#ececec 25%,#f6f6f6 50%,#ececec 75%);background-size:200% 100%;animation:gcsh 1.2s ease-in-out infinite}
+.gc-skel{display:flex;justify-content:space-between;gap:12px;padding:8px 0}.gc-skel i{height:12px;margin:4px 0}
+@keyframes gcsh{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media (prefers-reduced-motion:reduce){.gc-tile .n:empty::before,.gc-skel i{animation:none}}
 .gc-list{list-style:none;margin:0;padding:0}
 .gc-list li{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .gc-list li:first-child{border-top:0}
@@ -309,15 +313,15 @@ ${pill}
 <div id="health"${started ? "" : ' class="hidden"'}>
 <div class="gc-row" style="margin:0 0 8px"><p class="gc-h gc-grow">Last 7 days</p><span class="gc-sub" id="updated"></span></div>
 <div class="gc-tiles">
-<div class="gc-tile"><div class="l">Page loads</div><div class="n" id="t-loads">-</div><svg id="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"></svg></div>
-<div class="gc-tile"><div class="l">Problems found</div><div class="n" id="t-found">-</div></div>
-<div class="gc-tile"><div class="l">Fixed while shopping</div><div class="n ok" id="t-fixed">-</div></div>
-<div class="gc-tile"><div class="l">Layout issues</div><div class="n" id="t-checks">-</div></div>
+<div class="gc-tile"><div class="l">Page loads</div><div class="n" id="t-loads"></div><svg id="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+<div class="gc-tile"><div class="l">Problems found</div><div class="n" id="t-found"></div></div>
+<div class="gc-tile"><div class="l">Fixed while shopping</div><div class="n ok" id="t-fixed"></div></div>
+<div class="gc-tile"><div class="l">Layout issues</div><div class="n" id="t-checks"></div></div>
 </div>
 </div>
 
 <s-section heading="What GenClass saw" id="recent-s"${started ? "" : ' class="hidden"'}>
-<ul class="gc-list" id="recent"></ul>
+<ul class="gc-list wait" id="recent"><li class="gc-skel"><i style="width:46%"></i><i style="width:22%"></i></li><li class="gc-skel"><i style="width:58%"></i><i style="width:18%"></i></li></ul>
 <div class="gc-empty hidden" id="recent-empty">Nothing went wrong for your shoppers this week.</div>
 </s-section>
 
@@ -441,7 +445,7 @@ const HOME_JS = `
         spark(s.series || []);
         $("updated").textContent = s.lastEvent ? "Last visit " + gcAgo(s.lastEvent) : "";
         if (!live(s.lastEvent)) { var pp = $("pill"); pp.className = "gc-pill"; pp.lastChild.textContent = "Quiet"; }
-        var list = $("recent"); list.textContent = "";
+        var list = $("recent"); list.textContent = ""; list.classList.remove("wait"); list.classList.toggle("hidden", !(s.recent || []).length);
         (s.recent || []).slice(0, 6).forEach(function(r){
           var li = gcEl("li"), w = gcEl("div", "w");
           w.appendChild(gcEl("b", null, nice(r.diagnosis || r.trigger)));
@@ -452,7 +456,7 @@ const HOME_JS = `
           list.appendChild(li);
         });
         $("recent-empty").classList.toggle("hidden", !!(s.recent || []).length);
-      }).catch(function(){});
+      }).catch(function(){ var l = $("recent"); l.textContent = ""; l.classList.add("hidden"); ["t-loads", "t-found", "t-fixed", "t-checks"].forEach(function(id){ if (!$(id).textContent) $(id).textContent = "-"; }); });
   }
   function live(last){ return !!last && Date.now() - Date.parse(last) < 15 * 60000; }
   if (started) showHealth();
