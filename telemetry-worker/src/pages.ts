@@ -13,6 +13,8 @@ import { CYBER_CSS, CYBER_JS, cyberSection } from "./cyber-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
+import { connectWays, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import type { Install } from "./installs.js";
 import { markSvg } from "./mark.js";
 import { SOURCE_JS, sourceHref, type SignupSource } from "./source.js";
 import { COPY_JS, icon, ICON_LINKS, LOCK_JS, STUDIO_FONTS, studioPage, THEME_COLOR_METAS, THEME_HEAD_JS, THEME_JS, themeButton, type ProductMenu, type RailItem } from "./studio.js";
@@ -374,7 +376,9 @@ function cmdHtml(cmd: string): string {
 
 /** The shortest prompt that gets a coding agent to do the same; --yes because an agent has no Y/n to answer. */
 export function agentPrompt(token: string): string {
-  return `Add GenClass to this web app: run \`${setupCommand(token)} --yes\` in the app's folder (ask me which folder if this one has no web app). Then start the app, check that it still works, and tell me what changed. \`npx ${RUNTIME_PKG} remove\` undoes it.`;
+  // the last step is the one a Dec 10 visitor never got to: a page on localhost sends nothing, so the dashboard waits
+  // until the change is live; the agent asks before it pushes or deploys
+  return `Add GenClass to this web app: run \`${setupCommand(token)} --yes\` in the app's folder (ask me which if this one has no web app). Check that the app still works and tell me what changed. Visits from localhost are not counted, so help me publish it (ask before you push or deploy) and open the live site. \`npx ${RUNTIME_PKG} remove\` undoes it.`;
 }
 
 /**
@@ -2749,6 +2753,8 @@ const CONNECT_JS = `
       .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function(j){
         var p = (j.projects || []).filter(function(x){ return x.id === P.id; })[0];
+        // init reported the install (src/installs.ts): the card's wait line says so and asks for the live site
+        if (p && p.installed && window.gcWaitInstalled) window.gcWaitInstalled(p.installed);
         if (!done && show(p)) { done = true; clearInterval(timer); var rb = document.getElementById("refresh"); if (rb) rb.click(); }
       })
       .catch(function(){ /* keep waiting; the next tick tries again */ });
@@ -2800,6 +2806,8 @@ export interface DashboardOptions {
    * offers Protect; protected, the crumb shows a lock.
    */
   link?: { locked: boolean } | null;
+  /** Account mode, no data yet: what init reported of the app's install (src/installs.ts); the wait card says so. */
+  install?: Install | null;
 }
 
 const RANGE_LABELS: Record<string, string> = { "24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year" };
@@ -3104,6 +3112,14 @@ function mcpView(acct: boolean, privateLink: boolean, member = false): string {
 </div>`;
 }
 
+/** The dashboard's waiting state around the card: the links under it. */
+const ND_CSS = `
+.nd{display:grid;gap:12px}
+.nd>.wz+.wz{margin-top:0}
+.nd-also{color:var(--ink3);font-size:14px}
+.nd-also .lnk,.nd .fine .lnk{color:var(--ink2);text-decoration:underline;text-underline-offset:3px}
+`;
+
 export function dashboardPage(
   nonce: string,
   project: { name: string; token: string; created: string; lastEvent: string | null },
@@ -3129,10 +3145,26 @@ export function dashboardPage(
   const dsn = esc(`${opts.endpoint ? opts.endpoint.replace(/\/v1\/events$/, "") : "https://genclass.dev"}/1`.replace("://", `://${project.token}@`));
   const keep = opts.keepDays ?? 90;
   const where = acct && opts.id ? `this app's GenClass dashboard, under Visitors (${ORIGIN_OF(opts)}/account/apps/${opts.id}#visits)` : "this app's GenClass dashboard (the private link I opened it from), under Visitors";
-  // what a new app's dashboard says first: the same one command as /start/<secret> (a self-hosted collector has no CLI)
-  const firstStep = opts.endpoint
-    ? `<div><b>Add the key</b></div><button class="btn sm" type="button" data-open="m-connect" data-tab="fw">Connect</button>`
-    : `<div class="minw0"><b>Install</b><div class="cmdbox" data-genclass-block><code id="ncmd">${cmdHtml(setupCommand(project.token))}</code><button class="btn sm" type="button" data-copy="${esc(setupCommand(project.token))}" data-target="ncmd" aria-label="Copy the command">Copy</button></div></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="fw">Other ways</button>`;
+  // what a new app's dashboard says first: Get started's own card (src/connect-ways.ts: the coding agent's prompt, the
+  // command, the script tag, and the wait), so a person who left Get started finds the same prompt here; a
+  // self-hosted collector (no CLI, its own endpoint) keeps the steps that open the Connect dialog
+  const sentryLine = `<p class="fine">No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>`;
+  const nodata = opts.endpoint
+    ? `<section id="nodata" class="blk first hidden" data-v="overview problems pages activity visitors health loop">
+  <h2>Connect your app</h2>
+  <ol class="steps">
+    <li><span class="no">1</span><div><b>Add the key</b></div><button class="btn sm" type="button" data-open="m-connect" data-tab="fw">Connect</button></li>
+    <li><span class="no">2</span><div><b>Deploy and load a page</b><span>Local hosts do not send by default.</span></div><span class="bdg warning"><i></i>Waiting</span></li>
+    <li><span class="no">3</span><div><b>Connect your agent</b></div><a class="btn sm ghost" href="#mcp" data-goto="mcp">Set up MCP</a></li>
+    <li><span class="no">4</span><div><b>Turn on analytics</b></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="ana">Copy prompt</button></li>
+  </ol>
+  ${sentryLine}
+</section>`
+    : `<section id="nodata" class="nd first hidden" data-v="overview problems pages activity visitors health loop">
+${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null })}
+<p class="nd-also">More: <button class="lnk" type="button" data-open="m-connect" data-tab="fw">every framework and option</button><span aria-hidden="true"> · </span><a class="lnk" href="#mcp" data-goto="mcp">your coding agent's tools (MCP)</a><span aria-hidden="true"> · </span><button class="lnk" type="button" data-open="m-connect" data-tab="ana">visitor analytics</button></p>
+${sentryLine}
+</section>`;
   const connect = connectDialog({
     token: project.token,
     account: !!acct,
@@ -3257,16 +3289,7 @@ ${
   <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""}><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" type="button" aria-label="Copy this period as Markdown">Copy as Markdown</button></div>
 </header>
 ${connect}
-<section id="nodata" class="blk first hidden" data-v="overview problems pages activity visitors health loop">
-  <h2>Connect your app</h2>
-  <ol class="steps">
-    <li><span class="no">1</span>${firstStep}</li>
-    <li><span class="no">2</span><div><b>Deploy and load a page</b><span>Local hosts do not send by default.</span></div><span class="bdg warning"><i></i>Waiting</span></li>
-    <li><span class="no">3</span><div><b>Connect your agent</b></div><a class="btn sm ghost" href="#mcp" data-goto="mcp">Set up MCP</a></li>
-    <li><span class="no">4</span><div><b>Turn on analytics</b></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="ana">Copy prompt</button></li>
-  </ol>
-  <p class="fine">No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>
-</section>
+${nodata}
 <div id="content" class="hidden">
 <div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop"><div class="minw0"><b id="prolockt">Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
 <div class="ovtop" data-v="overview">
@@ -3407,9 +3430,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WATCH_CSS + HEAT_CSS + CYBER_CSS,
+    css: DASH_CSS + WAYS_CSS + ND_CSS + WATCH_CSS + HEAT_CSS + CYBER_CSS,
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS : DASH_JS) + WATCH_JS + HEAT_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS : DASH_JS) + WAYS_JS + WATCH_JS + HEAT_JS,
     tour: "dashboard",
     ...(acct?.current ? { cluksInsights: `/api/account/projects/${acct.current}/cluks/insights` } : {}),
     link: acct ? null : (opts.link ?? null),

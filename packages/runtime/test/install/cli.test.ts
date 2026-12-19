@@ -1188,7 +1188,10 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     roots.push(dirname(log));
     const r = cliEnv({ GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log }, dir, "init", "--yes", "--no-install");
     expect(r.code, r.out).toBe(0);
-    expect(calls(log)).toEqual([{ url: "https://genclass.dev/api/projects", method: "POST", body: JSON.stringify({ name: "shop-web" }) }]);
+    // the new app, then (once written) the report that GenClass is in it: its token, framework, version, nothing else
+    expect(calls(log)[0]).toEqual({ url: "https://genclass.dev/api/projects", method: "POST", body: JSON.stringify({ name: "shop-web" }) });
+    expect(calls(log).slice(1).map((c) => c.url)).toEqual(["https://genclass.dev/v1/installed"]);
+    expect(Object.keys(JSON.parse(calls(log)[1]!.body)).sort()).toEqual(["framework", "runtime", "token"]);
     const files = snapshot(dir);
     expect(files["src/genclass.config.ts"]).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}" };`);
     expect(files["src/main.ts"].split("\n")[0]).toBe(`import "./genclass.config"; // genclass:init`);
@@ -1205,7 +1208,7 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     const r2 = cliEnv({ GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log }, dir, "init", "--yes", "--no-install");
     expect(r2.code, r2.out).toBe(0);
     expect(r2.out).toContain("Nothing to do");
-    expect(calls(log)).toHaveLength(1);
+    expect(calls(log)).toHaveLength(2); // the first run's two, none more
     expect(snapshot(dir)).toEqual(files);
     // remove takes out what init wrote and keeps the link file (the only copy of the dashboard link)
     const r3 = cli(dir, "remove", "--yes");
@@ -1304,15 +1307,40 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     expect(snapshot(dir)["src/genclass.config.ts"]).toBeUndefined();
   });
 
-  it("--token uses that token without any network; --no-token and --no-telemetry write none", () => {
+  it("--token uses that token and makes no app; once written, init tells genclass.dev it is installed (not with --no-network); --no-token and --no-telemetry write none", () => {
     const log = logFile();
     roots.push(dirname(log));
     const env = { GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log };
     const a = viteApp();
     const mine = "gc_Mine0123456789abcdefgh";
-    expect(cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine).code).toBe(0);
+    const ra = cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine, "--mode", "heal");
+    expect(ra.code).toBe(0);
     expect(snapshot(a)["src/genclass.config.ts"]).toContain(`token: "${mine}"`);
     expect(snapshot(a)[".genclass.local"]).toBeUndefined();
+    // one request, after the changes were written: the token, the framework, this version and the mode, nothing else
+    const told = calls(log);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ url: "https://genclass.dev/v1/installed", method: "POST" });
+    const body = JSON.parse(told[0]!.body) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(["framework", "mode", "runtime", "token"]);
+    expect(body).toMatchObject({ token: mine, mode: "heal" });
+    expect(body.framework).toMatch(/^Vite/);
+    expect(ra.out).toContain("Your GenClass dashboard now shows this app as installed.");
+    expect(ra.out.replace(/\s+/g, " ")).toContain("Publish the change and open your live site: visits from localhost are not sent");
+    // run again: nothing to write, nothing sent
+    expect(cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine).out).toContain("Nothing to do");
+    expect(calls(log)).toHaveLength(1);
+    // --no-network: nothing is told
+    const n = viteApp();
+    expect(cliEnv(env, n, "init", "--yes", "--no-install", "--token", mine, "--no-network").code).toBe(0);
+    expect(calls(log)).toHaveLength(1);
+    // a report that fails changes nothing about the run
+    const f = viteApp();
+    const rf = cliEnv({ GENCLASS_TEST_FETCH: "fail" }, f, "init", "--yes", "--no-install", "--token", mine);
+    expect(rf.code).toBe(0);
+    expect(rf.out).not.toContain("now shows this app as installed");
+    expect(rf.out.replace(/\s+/g, " ")).toContain("Publish the change and open your live site");
+    writeFileSync(log, "");
     const b = viteApp();
     const rb = cliEnv(env, b, "init", "--yes", "--no-install", "--no-token");
     expect(rb.code).toBe(0);

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`init` tells genclass.dev the app is installed, and says to publish it.** A new user's recording (2026-12-10) showed
+  a developer add GenClass, open the app on localhost and wait 20 minutes on a dashboard that said only "Waiting":
+  pages on a local host send nothing, and nothing said so where they were looking. Now, once `init` has written its
+  changes into an app with a token, it sends `POST https://genclass.dev/v1/installed` with the token, the framework
+  it found, its version and the mode (nothing of the app's code, files or pages; TELEMETRY.md "App tokens and
+  dashboards", PRIVACY.md), and the app's Get started page and dashboard say "Installed. Now publish it". Its
+  "Next" steps end with "Publish the change and open your live site". `--no-network` (and `--dry-run`) sends no such
+  report, nor does a run with nothing to write; a failed request changes nothing about the run. `--token` no longer
+  says "(no network)" in `--help`: it still makes no new app.
 - **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
   says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
   says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.

@@ -192,7 +192,7 @@ describe("dashboard page: display fixes", () => {
     r = await render({ ...sampleStats("7d", NOW), lastEvent: null });
     expect(r.hidden("nodata")).toBe(false);
     // as the runtime behaves (src/telemetry/config.ts): a key does not make a local host send
-    expect(r.text("#nodata")).toContain("Local hosts do not send by default.");
+    expect(r.text("#nodata")).toContain("Visits on localhost are not sent.");
     expect(r.text("#nodata")).not.toContain("never send anything");
     await r.close();
     expect(setupOf()).not.toContain("never send anything");

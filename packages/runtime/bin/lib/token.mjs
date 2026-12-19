@@ -143,3 +143,35 @@ export async function createProject(name, fetchFn = globalThis.fetch) {
     if (timer) clearTimeout(timer);
   }
 }
+
+const INSTALLED_TIMEOUT_MS = 4000;
+
+/**
+ * POST /v1/installed (on genclass.dev, or GENCLASS_HOST), after init wrote its changes into an app with a token: the
+ * app's Get started page and dashboard then say "Installed. Now publish it" instead of waiting with no word of why (a
+ * page on localhost sends nothing). It sends the token (public: it is in the page), the framework init found, this
+ * CLI's version and the mode: nothing about the app's code, files or pages. Not with --dry-run or --no-network.
+ * Resolves { ok: true } or { ok: false, reason } (never rejects), within INSTALLED_TIMEOUT_MS. `fetchFn` defaults to
+ * the global fetch (tests replace it).
+ */
+export async function tellInstalled(token, info = {}, fetchFn = globalThis.fetch) {
+  if (!TOKEN_RE.test(String(token ?? ""))) return { ok: false, reason: "no app token" };
+  if (typeof fetchFn !== "function") return { ok: false, reason: "this Node.js has no fetch" };
+  const ctl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), INSTALLED_TIMEOUT_MS) : null;
+  try {
+    const body = JSON.stringify({
+      token,
+      ...(typeof info.framework === "string" && info.framework ? { framework: info.framework.slice(0, 40) } : {}),
+      ...(typeof info.runtime === "string" ? { runtime: info.runtime } : {}),
+      ...(typeof info.mode === "string" ? { mode: info.mode } : {}),
+    });
+    const res = await fetchFn(hostUrl("/v1/installed"), { method: "POST", headers: { "content-type": "application/json" }, body, ...(ctl ? { signal: ctl.signal } : {}) });
+    return res.ok ? { ok: true } : { ok: false, reason: `the server answered HTTP ${res.status}` };
+  } catch (e) {
+    const aborted = e?.name === "AbortError";
+    return { ok: false, reason: aborted ? `no answer within ${INSTALLED_TIMEOUT_MS / 1000} s` : `network error (${e?.cause?.code ?? e?.message ?? e})` };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
