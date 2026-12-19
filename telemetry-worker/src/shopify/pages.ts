@@ -570,7 +570,7 @@ const PLAN_CSS = `
 .gc-int label:has(input:checked){background:#fff;color:var(--ink);box-shadow:0 1px 0 rgba(26,26,26,.07),0 0 0 1px rgba(26,26,26,.06)}
 .gc-int label:has(input:focus-visible){outline:2px solid #005bd3;outline-offset:1px}
 .gc-int em{font-style:normal;font-size:12px;color:#0c5132;margin-left:4px}
-.gc-plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.gc-plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
 @media (max-width:760px){.gc-plans{grid-template-columns:1fr}}
 .gc-plan{display:flex;flex-direction:column;background:#fff;border-radius:12px;padding:16px;box-shadow:0 1px 0 rgba(26,26,26,.07),0 0 0 1px rgba(26,26,26,.06)}
 .gc-plan.cur{box-shadow:0 0 0 2px #303030}
