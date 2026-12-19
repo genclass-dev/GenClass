@@ -147,7 +147,7 @@ export async function createProject(name, fetchFn = globalThis.fetch) {
 const INSTALLED_TIMEOUT_MS = 4000;
 
 /**
- * POST /v1/installed (on genclass.dev, or GENCLASS_HOST), after init wrote its changes into an app with a token: the
+ * POST /api/v1/installed (on genclass.dev, or GENCLASS_HOST), after init wrote its changes into an app with a token: the
  * app's Get started page and dashboard then say "Installed. Now publish it" instead of waiting with no word of why (a
  * page on localhost sends nothing). It sends the token (public: it is in the page), the framework init found, this
  * CLI's version and the mode: nothing about the app's code, files or pages. Not with --dry-run or --no-network.
@@ -166,7 +166,7 @@ export async function tellInstalled(token, info = {}, fetchFn = globalThis.fetch
       ...(typeof info.runtime === "string" ? { runtime: info.runtime } : {}),
       ...(typeof info.mode === "string" ? { mode: info.mode } : {}),
     });
-    const res = await fetchFn(hostUrl("/v1/installed"), { method: "POST", headers: { "content-type": "application/json" }, body, ...(ctl ? { signal: ctl.signal } : {}) });
+    const res = await fetchFn(hostUrl("/api/v1/installed"), { method: "POST", headers: { "content-type": "application/json" }, body, ...(ctl ? { signal: ctl.signal } : {}) });
     return res.ok ? { ok: true } : { ok: false, reason: `the server answered HTTP ${res.status}` };
   } catch (e) {
     const aborted = e?.name === "AbortError";

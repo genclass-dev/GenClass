@@ -1190,7 +1190,7 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     expect(r.code, r.out).toBe(0);
     // the new app, then (once written) the report that GenClass is in it: its token, framework, version, nothing else
     expect(calls(log)[0]).toEqual({ url: "https://genclass.dev/api/projects", method: "POST", body: JSON.stringify({ name: "shop-web" }) });
-    expect(calls(log).slice(1).map((c) => c.url)).toEqual(["https://genclass.dev/v1/installed"]);
+    expect(calls(log).slice(1).map((c) => c.url)).toEqual(["https://genclass.dev/api/v1/installed"]);
     expect(Object.keys(JSON.parse(calls(log)[1]!.body)).sort()).toEqual(["framework", "runtime", "token"]);
     const files = snapshot(dir);
     expect(files["src/genclass.config.ts"]).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}" };`);
@@ -1320,7 +1320,7 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     // one request, after the changes were written: the token, the framework, this version and the mode, nothing else
     const told = calls(log);
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatchObject({ url: "https://genclass.dev/v1/installed", method: "POST" });
+    expect(told[0]).toMatchObject({ url: "https://genclass.dev/api/v1/installed", method: "POST" });
     const body = JSON.parse(told[0]!.body) as Record<string, unknown>;
     expect(Object.keys(body).sort()).toEqual(["framework", "mode", "runtime", "token"]);
     expect(body).toMatchObject({ token: mine, mode: "heal" });

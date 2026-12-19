@@ -222,7 +222,7 @@ describe("login: the device flow (RFC 8628 shapes, fake genclass.dev)", () => {
     const dir = viteApp();
     const r = run(["login", "--yes", "--no-install", "--cwd", dir], { env: { GENCLASS_TEST_DEVICE: "pending,ok" } });
     expect(r.code, r.out).toBe(0);
-    expect(routes(r.calls)).toEqual(["POST /api/device/code", "POST /api/device/token", "POST /api/device/token", "GET /api/me", "POST /api/account/projects", "POST /v1/installed"]);
+    expect(routes(r.calls)).toEqual(["POST /api/device/code", "POST /api/device/token", "POST /api/device/token", "GET /api/me", "POST /api/account/projects", "POST /api/v1/installed"]);
     const create = r.calls[4];
     expect(create.auth).toBe(`Bearer ${SESSION}`);
     expect(create.body).toEqual({ name: "shop-web" });
@@ -259,7 +259,7 @@ describe("connect: the app in this folder and an app of the account", () => {
     const r = run(["connect", "--yes", "--no-install", "--cwd", dir], { config, env });
     expect(r.code, r.out).toBe(0);
     // and, once written, the report that it is installed (src/installs.ts on genclass.dev)
-    expect(routes(r.calls)).toEqual(["GET /api/me", "POST /v1/installed"]);
+    expect(routes(r.calls)).toEqual(["GET /api/me", "POST /api/v1/installed"]);
     expect(r.calls[0].auth).toBe(`Bearer ${SESSION}`);
     expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${SHOP.token}" };`);
     expect(r.out).toContain(SHOP.dashboard_url);
@@ -294,7 +294,7 @@ describe("connect: the app in this folder and an app of the account", () => {
     // 3, yes: created now, with the session
     const yes = run(["connect", "--no-install", "--cwd", dir], { config, env, input: "3\ny\n" });
     expect(yes.code, yes.out).toBe(0);
-    expect(routes(yes.calls)).toEqual(["GET /api/me", "POST /api/account/projects", "POST /v1/installed"]);
+    expect(routes(yes.calls)).toEqual(["GET /api/me", "POST /api/account/projects", "POST /api/v1/installed"]);
     expect(yes.calls[1].body).toEqual({ name: "shop-web" });
     expect(configOf(dir)).toContain(`token: "${NEW_TOKEN}"`);
   });
@@ -376,7 +376,7 @@ describe("connect: the app in this folder and an app of the account", () => {
     const dir = viteApp({ ".gitignore": "node_modules\n" });
     const made = run(["init", "--yes", "--no-install", "--cwd", dir]); // not signed in: a private link, as before
     expect(made.code, made.out).toBe(0);
-    expect(routes(made.calls)).toEqual(["POST /api/projects", "POST /v1/installed"]);
+    expect(routes(made.calls)).toEqual(["POST /api/projects", "POST /api/v1/installed"]);
     const files = snapshot(dir);
     expect(files[".genclass.local"]).toContain(`GENCLASS_DASHBOARD=${ANON_LINK}`);
     const config = signedIn();
@@ -555,7 +555,7 @@ describe("init and a signed-in account", () => {
     const r = run(["init", "--no-install", "--cwd", dir], { config: signedIn(), input: "y\ny\n" });
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain("Signed in as dev@example.com: create this app in your GenClass account?");
-    expect(routes(r.calls)).toEqual(["POST /api/account/projects", "POST /v1/installed"]);
+    expect(routes(r.calls)).toEqual(["POST /api/account/projects", "POST /api/v1/installed"]);
     expect(r.calls[0].auth).toBe(`Bearer ${SESSION}`);
     expect(configOf(dir)).toContain(`token: "${NEW_TOKEN}"`);
     expect(existsSync(join(dir, ".genclass.local"))).toBe(false);
@@ -565,7 +565,7 @@ describe("init and a signed-in account", () => {
     const dir = viteApp();
     const r = run(["init", "--no-install", "--cwd", dir], { config: signedIn(), input: "n\ny\n" });
     expect(r.code, r.out).toBe(0);
-    expect(routes(r.calls)).toEqual(["POST /api/projects", "POST /v1/installed"]);
+    expect(routes(r.calls)).toEqual(["POST /api/projects", "POST /api/v1/installed"]);
     expect(r.calls[0].auth).toBeNull();
     expect(readFileSync(join(dir, ".genclass.local"), "utf8")).toContain(`GENCLASS_DASHBOARD=${ANON_LINK}`);
   });
@@ -586,20 +586,20 @@ describe("init and a signed-in account", () => {
     expect(r.out).toContain("Signed in as dev@example.com: create this app in your GenClass account?");
     expect(r.out).toMatch(/Findings\s+console-json \(--sink, written to src\/genclass\.config\.ts\)/);
     expect(r.out).toContain("They also reach console-json");
-    expect(routes(r.calls)).toEqual(["POST /api/account/projects", "POST /v1/installed"]);
+    expect(routes(r.calls)).toEqual(["POST /api/account/projects", "POST /api/v1/installed"]);
     expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}", sinks: ["console-json"] };`);
   });
 
   it("--yes uses the account; without saved credentials (or with ones for another host) init is unchanged", () => {
     const a = viteApp();
-    expect(routes(run(["init", "--yes", "--no-install", "--cwd", a], { config: signedIn() }).calls)).toEqual(["POST /api/account/projects", "POST /v1/installed"]);
+    expect(routes(run(["init", "--yes", "--no-install", "--cwd", a], { config: signedIn() }).calls)).toEqual(["POST /api/account/projects", "POST /api/v1/installed"]);
     const b = viteApp();
     const plain = run(["init", "--yes", "--no-install", "--cwd", b]);
-    expect(routes(plain.calls)).toEqual(["POST /api/projects", "POST /v1/installed"]);
+    expect(routes(plain.calls)).toEqual(["POST /api/projects", "POST /api/v1/installed"]);
     expect(plain.out).not.toContain("account");
     const c = viteApp();
     const other = run(["init", "--yes", "--no-install", "--cwd", c], { config: signedIn("http://localhost:8787") });
-    expect(routes(other.calls)).toEqual(["POST /api/projects", "POST /v1/installed"]);
+    expect(routes(other.calls)).toEqual(["POST /api/projects", "POST /api/v1/installed"]);
   });
 });
 

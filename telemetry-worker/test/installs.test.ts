@@ -1,4 +1,4 @@
-// What `npx @genclass/runtime init` reports (POST /v1/installed, src/installs.ts) and the card both waiting pages
+// What `npx @genclass/runtime init` reports (POST /api/v1/installed, src/installs.ts) and the card both waiting pages
 // show (src/connect-ways.ts): Get started's step 2 and an app's dashboard with no data yet. The Dec 10 recording that
 // led to it: a new user sat 18 minutes on Get started's spinner and 20 on the dashboard's Connect block, which led
 // with the bare command and never said that a page on localhost sends nothing.
@@ -13,9 +13,9 @@ import { d1 } from "./d1.js";
 import type { Env } from "../src/collector.js";
 
 const post = (env: Env, body: unknown, headers: Record<string, string> = { "content-type": "application/json" }) =>
-  call(env, "POST", "/v1/installed", { body: typeof body === "string" ? body : JSON.stringify(body), origin: null, headers });
+  call(env, "POST", "/api/v1/installed", { body: typeof body === "string" ? body : JSON.stringify(body), origin: null, headers });
 
-describe("POST /v1/installed: what init reports once GenClass is in an app", () => {
+describe("POST /api/v1/installed: what init reports once GenClass is in an app", () => {
   it("keeps one row per app under its own key: the framework, the runtime, the mode, the times and a count", async () => {
     resetClock();
     const { env, sql } = setup();
@@ -28,7 +28,7 @@ describe("POST /v1/installed: what init reports once GenClass is in an app", () 
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ token: app.token, framework: "Vite + React", runtime: "0.3.1", mode: null, n: 2, first_at: "2026-10-13T12:00:00.000Z", at: "2026-10-13T12:01:00.000Z" });
     // also under /api, as /v1/events is
-    expect((await call(env, "POST", "/api/v1/installed", { body: { token: app.token }, origin: null })).status).toBe(204);
+    expect((await call(env, "POST", "/v1/installed", { body: { token: app.token }, origin: null })).status).toBe(204); // the worker's own address
   });
 
   it("refuses what is not a report: no app with that key, not JSON, the wrong method or type, too long, too many", async () => {
@@ -39,7 +39,7 @@ describe("POST /v1/installed: what init reports once GenClass is in an app", () 
     expect((await post(env, "[]")).status).toBe(400);
     expect((await post(env, { token: "x", pad: "y".repeat(2000) })).status).toBe(413);
     expect((await post(env, { token: "x" }, { "content-type": "text/plain" })).status).toBe(415);
-    expect((await call(env, "GET", "/v1/installed", { origin: null })).status).toBe(405);
+    expect((await call(env, "GET", "/api/v1/installed", { origin: null })).status).toBe(405);
     const limited = { ...env, LIMIT: refusingLimiter };
     expect((await post(limited, { token: "x" })).status).toBe(429);
     expect(sql.rows("SELECT * FROM installs")).toHaveLength(0);

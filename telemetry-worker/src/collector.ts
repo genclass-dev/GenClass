@@ -8,7 +8,8 @@
 // - Nothing from the request is logged (wrangler.toml disables observability).
 //
 // Routes: POST /v1/events (application/json or text/plain, so navigator.sendBeacon needs no CORS preflight),
-// OPTIONS /v1/events (CORS preflight), GET /v1/health, POST /v1/installed (what `init` reports, src/installs.ts).
+// OPTIONS /v1/events (CORS preflight), GET /v1/health, POST /api/v1/installed (what `init` reports,
+// src/installs.ts; also /v1/installed).
 //
 // Errors from apps with no web page (src/sentry.ts): POST /api/<number>/envelope/ and /api/<number>/store/ take what a
 // Sentry SDK sends when its DSN names an app's project key (https://<key>@genclass.dev/1). Only its errors and

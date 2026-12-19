@@ -71,7 +71,7 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
                    (\`login\`), init first asks whether the new app goes into your GenClass account
                    instead (--yes or --in-account: it does)
                    Once its changes are written into an app with a token, init tells genclass.dev
-                   (POST /v1/installed: the token, the framework it found, this version and the mode;
+                   (POST /api/v1/installed: the token, the framework it found, this version and the mode;
                    nothing of your code), so the app's Get started page and dashboard say it is
                    installed and ask for the live site (pages on localhost send nothing)
   --no-token       no token, no network (no dashboard; you can add one later: ${START_URL})
