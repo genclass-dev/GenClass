@@ -1,6 +1,6 @@
 {
   "name": "@genclass/runtime",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "GenClass runtime: a browser library that reports the bugs that raise no error in web apps (double submits, stale responses, race conditions), with the evidence, using a small on-device model. Reports only by default; guard mode is opt-in. Live Watch (beta) is off by default.",
   "type": "module",
   "license": "Apache-2.0",

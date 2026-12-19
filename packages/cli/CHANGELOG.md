@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.23
+
+- **Installs `@genclass/runtime` 0.3.1 and `@genclass/mcp` 0.2.5.** Once GenClass is in an app, setting it up tells
+  genclass.dev (the app's key, the framework, the runtime version and the mode; nothing of the app's code), so the
+  app's Get started page and dashboard say "Installed. Now publish it" until the live site sends its first visit.
+
 ## 0.3.22
 
 - **`genclass wrapped`: your year in AI.** Finds the AI tools on this computer (23 of them, from Claude Code, Codex
