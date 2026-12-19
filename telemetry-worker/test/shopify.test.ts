@@ -106,17 +106,40 @@ describe("GenClass for Shopify (src/shopify): install and the admin pages", () =
     expect(w.sql.rows("SELECT * FROM projects")).toHaveLength(1);
   });
 
-  it("sends a request without a token through App Bridge's bounce, an outside open into the admin, and anyone else to the landing page", async () => {
+  it("opens a page without a token in one step: a page that asks App Bridge for one; App Bridge's own reload is sent on with it", async () => {
     const w = setup(APP);
     const sh = fakeShopify();
+    // inside the admin without a token (a title bar button, a reload of the frame): the token page, at once
     const b = await call(w.env, "GET", `/shopify/dashboard?embedded=1&shop=${SHOP}&host=abc&view=live`, { origin: null });
-    expect(b.status).toBe(302);
-    const loc = new URL(b.headers.get("location")!, ORIGIN);
-    expect(loc.pathname).toBe("/shopify/bounce");
-    expect(loc.searchParams.get("shopify-reload")).toBe(`/shopify/dashboard?embedded=1&shop=${SHOP}&host=abc&view=live`);
-    const bounce = await call(w.env, "GET", `${loc.pathname}${loc.search}`, { origin: null });
+    expect(b.status).toBe(200);
+    const page = await b.text();
+    expect(page).toContain(`<meta name="shopify-api-key" content="${KEY}">`);
+    expect(page.indexOf("app-bridge.js")).toBeLessThan(page.indexOf("shopify.idToken()"));
+    expect(page).toContain('u.searchParams.set("id_token", t)');
+    expect(page).toContain("w-grid");
+    expect(b.headers.get("content-security-policy")).toContain(`frame-ancestors https://${SHOP} https://admin.shopify.com`);
+    // the Live view's looks like the Live view
+    const live = await (await call(w.env, "GET", `/shopify/live?embedded=1&shop=${SHOP}`, { origin: null })).text();
+    expect(live).toContain("Opening your live screens");
+    // a frame that names no store (the admin's own reload) gets it too
+    const framed = await call(w.env, "GET", "/shopify/settings", { origin: null, headers: { "sec-fetch-dest": "iframe" } });
+    expect(framed.status).toBe(200);
+    expect(await framed.text()).toContain("shopify.idToken()");
+    // App Bridge's reload (?shopify-reload) fetches with the token in a header: the answer sends the frame on with it
+    const t = await tokenFor(SHOP);
+    const rel = await call(w.env, "GET", `/shopify/live?embedded=1&shop=${SHOP}&host=abc`, { origin: null, bearer: t, headers: { "x-shopify-bounce": "1" } });
+    expect(rel.status).toBe(200);
+    const meta = /content="0;url=([^"]+)"/.exec(await rel.text())![1]!.replace(/&#38;/g, "&");
+    const to = new URL(meta, ORIGIN);
+    expect(to.pathname).toBe("/shopify/live");
+    expect(to.searchParams.get("id_token")).toBe(t);
+    expect(to.searchParams.get("host")).toBe("abc");
+    // a forged one in that header is not
+    const bad = await call(w.env, "GET", `/shopify/live?embedded=1&shop=${SHOP}`, { origin: null, bearer: await tokenFor(SHOP, {}, "wrong"), headers: { "x-shopify-bounce": "1" } });
+    expect(await bad.text()).not.toContain("http-equiv");
+    // the old bounce page still loads App Bridge, for links made before
+    const bounce = await call(w.env, "GET", `/shopify/bounce?shop=${SHOP}&shopify-reload=%2Fshopify`, { origin: null });
     expect(await bounce.text()).toContain(`data-api-key="${KEY}"`);
-    expect(bounce.headers.get("content-security-policy")).toContain(`frame-ancestors https://${SHOP} https://admin.shopify.com`);
     const out = await call(w.env, "GET", `/shopify?shop=${SHOP}`, { origin: null });
     expect(out.status).toBe(302);
     expect(out.headers.get("location")).toBe("https://admin.shopify.com/store/acme-gear/apps/genclass");
@@ -125,7 +148,8 @@ describe("GenClass for Shopify (src/shopify): install and the admin pages", () =
     expect(await land.text()).toContain("GenClass for Shopify");
     // a forged token is not a store
     const forged = await open(w.env, sh, "/shopify", SHOP, await tokenFor(SHOP, {}, "wrong"));
-    expect(forged.status).toBe(302);
+    expect(forged.status).toBe(200);
+    expect(await forged.text()).toContain("shopify.idToken()");
     expect(sh.exchanges).toHaveLength(0);
   });
 
@@ -315,7 +339,7 @@ describe("GenClass for Shopify (src/shopify): the framed dashboard and the runti
     expect(plain.headers.get("x-frame-options")).toBe("DENY");
     expect(plain.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     const dash = await (await open(w.env, sh, "/shopify/dashboard")).text();
-    expect(dash).toContain(`src="/dashboard/${secret}?embed=shopify"`);
+    expect(dash).toContain(`data-src="/dashboard/${secret}?embed=shopify"`);
     // another app's private link is never framable
     const other = (await (await call(w.env, "POST", "/api/projects", { body: { name: "Other" } })).json()) as any;
     const o = await call(w.env, "GET", `${new URL(other.dashboardUrl).pathname}?embed=shopify`, { origin: null });

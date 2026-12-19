@@ -7,6 +7,7 @@ import { Window } from "happy-dom";
 import { CLUKS_PER_DAY } from "../src/cluks.js";
 import { insightsFor, MIN_VISITS, parseInsights, runInsights, withMoments, type InsightRow } from "../src/cluks-insights.js";
 import { LIVE_JS } from "../src/shopify/live-ui.js";
+import { API_JS, FRAME_JS } from "../src/shopify/pages.js";
 import { readStoreQuestion, STORE_OFF_TOPIC, storeActionsFrom } from "../src/shopify/cluks.js";
 import { SHOPIFY_GUIDE, SHOPIFY_INSIGHT_RULES } from "../src/shopify/guide.js";
 import { appPage } from "../src/shopify/pages.js";
@@ -352,7 +353,10 @@ describe("The Live view (src/shopify/live-ui.ts): the store's live screens with 
     const secret = /"secret":"([A-Za-z0-9]{32})"/.exec(home)![1]!;
     expect(home).toContain('<s-link href="/shopify/live?');
     const live = await (await open(w.env, sh, "/shopify/live")).text();
-    expect(live).toContain(`src="/dashboard/${secret}?embed=shopify&amp;focus=watch#live"`);
+    // the frame starts after the page has loaded (the admin shows the page at its load event), with a placeholder
+    expect(live).toContain(`data-src="/dashboard/${secret}?embed=shopify&amp;focus=watch#live"`);
+    expect(live).not.toContain(` src="/dashboard/`);
+    expect(live).toContain("Opening your live screens");
     expect(live).toContain('class="ck dock"');
     expect(live).toContain("window.gcLive");
     // the frame drops the dashboard's rail, bar, heading and tour only when focused
@@ -429,6 +433,43 @@ describe("The Live view (src/shopify/live-ui.ts): the store's live screens with 
     expect(doc.querySelector(".lv-steps .n")!.textContent).toBe("Fix 2 of 2");
     expect(doc.getElementById("lv-pc")!.textContent).toBe("1 of 2 fixed");
     expect(JSON.parse(win.localStorage.getItem(`gc-live:${SHOP}`)!)).toMatchObject({ done: { 0: 1 }, i: 1 });
+    win.happyDOM.close();
+  });
+});
+
+describe("Moving around the app (src/shopify/pages.ts): one step, and the dashboard frame after the page", () => {
+  it("opens a link inside the app with a fresh token, leaves other links alone, and takes the token out of the address", async () => {
+    const win = new Window({ url: `https://genclass.dev/shopify?shop=${SHOP}&host=aG9zdA&embedded=1&id_token=old.tok.en` });
+    const doc = win.document;
+    doc.body.innerHTML = `<script type="application/json" id="cfg">{"shop":"${SHOP}","idToken":"x"}</script><s-link id="a" href="/shopify/live?shop=${SHOP}&embedded=1">Live</s-link><a id="b" href="/dashboard/abc" target="_blank">out</a><a id="c" href="https://example.com/">x</a>`;
+    const went: string[] = [];
+    Object.defineProperty(win, "location", { value: { href: win.location.href, pathname: "/shopify", search: win.location.search, hash: "", assign: (u: string) => went.push(u) }, configurable: true });
+    const replaced: string[] = [];
+    (win as any).history.replaceState = (_s: unknown, _t: string, u: string) => replaced.push(u);
+    (win as any).shopify = { idToken: async () => "fresh.tok.en" };
+    new Function("window", "document", "location", "history", "shopify", API_JS)(win, doc, win.location, win.history, (win as any).shopify);
+    expect(replaced).toEqual([`/shopify?shop=${SHOP}&host=aG9zdA&embedded=1`]);
+    const click = (id: string) => { const e = new win.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }); doc.getElementById(id)!.dispatchEvent(e); return e.defaultPrevented; };
+    expect(click("a")).toBe(true);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(went).toEqual([`/shopify/live?shop=${SHOP}&embedded=1&id_token=fresh.tok.en`]);
+    expect(click("b")).toBe(false);
+    expect(click("c")).toBe(false);
+    win.happyDOM.close();
+  });
+
+  it("starts the framed dashboard once the page has loaded, and shows it when it is ready", () => {
+    const win = new Window({ url: "https://genclass.dev/shopify/live" });
+    const doc = win.document;
+    doc.body.innerHTML = '<iframe id="dash" data-src="/dashboard/s3cret?embed=shopify&focus=watch#live"></iframe>';
+    Object.defineProperty(doc, "readyState", { value: "interactive", configurable: true });
+    new Function("window", "document", "setTimeout", FRAME_JS)(win, doc, (fn: () => void) => fn());
+    const f = doc.getElementById("dash")!;
+    expect(f.getAttribute("src")).toBeNull();
+    win.dispatchEvent(new win.Event("load"));
+    expect(f.getAttribute("src")).toBe("/dashboard/s3cret?embed=shopify&focus=watch#live");
+    f.dispatchEvent(new win.Event("load"));
+    expect(f.classList.contains("in")).toBe(true);
     win.happyDOM.close();
   });
 });

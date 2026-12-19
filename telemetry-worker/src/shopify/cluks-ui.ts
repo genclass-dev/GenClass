@@ -78,11 +78,11 @@ export const STORE_CLUKS_JS = `
   if (!b || !box || !log || !form || !q) return;
   var send = document.getElementById("ck-send"), fresh = document.getElementById("ck-new"), KEY = "gc-cluks:" + CFG.shop;
   var KINDS = { change_settings: 1, open_dashboard: 1, open_shopify: 1, developer_prompt: 1, security_check: 1, add_to_account: 1 };
-  var S = { open: false, turns: [] }, ready = null, busy = false, ins = null, had = false;
+  var S = { open: false, dock: true, turns: [] }, ready = null, busy = false, ins = null, had = false;
   // docked: on the Live view the panel is a layer beside the screens, open unless the owner hid it (src/shopify/live-ui.ts)
   var dock = box.classList.contains("dock"), scroller = document.getElementById("ck-body") || log;
-  try { var saved = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (saved && Array.isArray(saved.turns)) { S = { open: !!saved.open, turns: saved.turns.slice(-30) }; had = true; } } catch (e) {}
-  function save(){ try { sessionStorage.setItem(KEY, JSON.stringify({ open: S.open, turns: S.turns.slice(-30) })); } catch (e) {} }
+  try { var saved = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (saved && Array.isArray(saved.turns)) { S = { open: !!saved.open, dock: saved.dock !== false, turns: saved.turns.slice(-30) }; had = true; } } catch (e) {}
+  function save(){ try { sessionStorage.setItem(KEY, JSON.stringify({ open: S.open, dock: S.dock, turns: S.turns.slice(-30) })); } catch (e) {} }
   var el = gcEl;
   function dashUrl(view, rec){
     if (!/^[a-z-]{1,20}$/.test(view || "")) return null;
@@ -281,7 +281,7 @@ export const STORE_CLUKS_JS = `
   window.ckInsights = { load: insights, cards: cards };
 
   function show(on, quiet){
-    S.open = !!on; save(); box.hidden = !on; b.setAttribute("aria-expanded", on ? "true" : "false");
+    if (dock) S.dock = !!on; else S.open = !!on; save(); box.hidden = !on; b.setAttribute("aria-expanded", on ? "true" : "false");
     if (dock) document.body.classList.toggle("lv-shut", !on);
     if (on) {
       draw();
@@ -297,6 +297,6 @@ export const STORE_CLUKS_JS = `
   form.addEventListener("submit", function(e){ e.preventDefault(); ask(q.value); });
   q.addEventListener("keydown", function(e){ if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(q.value); } });
   window.gcCluks = { open: function(){ show(true); }, ask: function(t){ show(true); ask(t); } };
-  if (dock) show(had ? S.open : true, true); else if (S.open) show(true, true);
+  if (dock) show(S.dock, true); else if (S.open) show(true, true);
 })();
 `;

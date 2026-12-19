@@ -26,6 +26,7 @@ import type { Env, HandleOptions } from "../collector.js";
 import { accountContext, authConfig, authenticate, fail, overAppLimit } from "../auth.js";
 import { createProject, forgetToken, newProjectId, PROJECT_COLUMNS, projectBySecret, randomBase62, sanitizeName, sha256Hex, type D1Like, type Project } from "../dashboard.js";
 import { forgetExports } from "../export.js";
+import { esc } from "../escape.js";
 import { securityHeaders } from "../pages.js";
 import { unlinkProject } from "../github/store.js";
 import { json, readCapped } from "../http.js";
@@ -34,7 +35,7 @@ import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
 import { routeStoreCluks } from "./cluks.js";
-import { appPage, bouncePage, connectPage, errorPage, landingPage, type AppView } from "./pages.js";
+import { appPage, bouncePage, connectPage, errorPage, landingPage, tokenPage, type AppView } from "./pages.js";
 import { cleanShop, exchangeToken, refreshAccess, seal, shopifyApp, storeHandle, unseal, verifySessionToken, verifyWebhook, type AccessGrant, type Fetch, type ShopifyApp } from "./session.js";
 import {
   clearConnect,
@@ -251,24 +252,32 @@ function viewOf(s: Store, env: Env, app: ShopifyApp, kind: AppView["kind"], idTo
 }
 
 /** GET /shopify, /shopify/dashboard, /shopify/settings. */
-async function embedded(kind: AppView["kind"], url: URL, env: Env, db: D1Like, app: ShopifyApp, f: Fetch, now: Date): Promise<Response> {
+async function embedded(kind: AppView["kind"], request: Request, url: URL, env: Env, db: D1Like, app: ShopifyApp, f: Fetch, now: Date): Promise<Response> {
   const nonce = nonceOf();
   const q = url.searchParams;
   const shopQ = cleanShop(q.get("shop"));
   const idToken = q.get("id_token");
   const session = idToken ? await verifySessionToken(idToken, app, now) : null;
   if (!session || !idToken) {
-    // opened outside the admin (an install link, a bookmark): into the admin, where Shopify signs the request
-    if (shopQ && q.get("embedded") !== "1") return new Response(null, { status: 302, headers: { location: adminAppUrl(shopQ, app), "cache-control": "no-store" } });
-    // in the admin without a token (a reload, a link inside the app): App Bridge comes back with one
-    if (shopQ) {
-      const back = new URLSearchParams(q);
-      back.delete("id_token");
-      const reload = `${url.pathname}?${back.toString()}`;
-      const b = new URLSearchParams(back);
-      b.set("shopify-reload", reload);
-      return new Response(null, { status: 302, headers: { location: `/shopify/bounce?${b.toString()}`, "cache-control": "no-store" } });
+    const framed = request.headers.get("sec-fetch-dest") === "iframe";
+    // App Bridge's own reload (a ?shopify-reload link) fetches the page with the token in a header and writes the
+    // answer into its page, whose script nonce is not this page's: so the answer only sends the frame on, token in
+    // the query, where the page loads as itself
+    const bearer = /^Bearer\s+([A-Za-z0-9_.-]{20,4096})$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
+    if (bearer && request.headers.get("x-shopify-bounce") === "1") {
+      const ok = await verifySessionToken(bearer, app, now);
+      if (ok) {
+        const to = new URLSearchParams(q);
+        to.delete("shopify-reload");
+        to.set("id_token", bearer);
+        return page(200, `<!doctype html><meta http-equiv="refresh" content="0;url=${esc(`${url.pathname}?${to.toString()}`)}">`, nonce, ok.shop);
+      }
     }
+    // opened outside the admin (an install link, a bookmark): into the admin, where Shopify signs the request
+    if (shopQ && q.get("embedded") !== "1" && !framed) return new Response(null, { status: 302, headers: { location: adminAppUrl(shopQ, app), "cache-control": "no-store" } });
+    // in the admin without a token (a title bar button, a reload of the frame): this page asks App Bridge for one and
+    // opens again with it, looking like the page it becomes
+    if (shopQ || framed) return page(200, tokenPage(nonce, app.key, kind), nonce, shopQ);
     const listing = (env.SHOPIFY_LISTING_URL ?? "").trim();
     return topPage(200, landingPage(nonce, { installUrl: /^https:\/\/apps\.shopify\.com\/[a-z0-9-]+$/.test(listing) ? listing : null, ready: true }), nonce);
   }
@@ -308,7 +317,7 @@ export async function routeShopify(request: Request, url: URL, path: string, env
   if (path === "/shopify" || path === "/shopify/dashboard" || path === "/shopify/settings" || path === "/shopify/live") {
     if (m !== "GET" && m !== "HEAD") return json(405, { ok: false, error: "method not allowed" });
     const kind = path === "/shopify" ? "home" : path === "/shopify/dashboard" ? "dashboard" : path === "/shopify/live" ? "live" : "settings";
-    return embedded(kind, url, env, db, app, f, now);
+    return embedded(kind, request, url, env, db, app, f, now);
   }
 
   // the redirect URL shopify.app.toml must name; managed install never sends anyone here, so it opens the app
