@@ -4,7 +4,7 @@
 
 # Set by `shopify app config link` (Partner Dashboard > Apps > GenClass > Client ID). Public; the collector's
 # SHOPIFY_API_KEY var must be the same value.
-client_id = "a14ec0234487cc2c08a62352eb78584d"
+client_id = "33fbfed0538e515ccf7751a37bacf3d2"
 name = "GenClass"
 handle = "genclass"
 application_url = "https://genclass.dev/shopify"
@@ -20,6 +20,11 @@ scopes = ""
 
 [auth]
 redirect_urls = ["https://genclass.dev/shopify/auth/callback"]
+
+# Shown to stores in Shopify: GenClass's own privacy policy and terms
+[legal_compliance]
+buyer_privacy_policy_url = "https://genclass.dev/privacy"
+buyer_terms_of_service_url = "https://genclass.dev/terms"
 
 [webhooks]
 api_version = "2026-10"
