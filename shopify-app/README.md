@@ -37,7 +37,9 @@ What a merchant sees:
 ## Setup (owner steps, in order)
 
 1. **Create the app** in the Shopify Partner Dashboard (or `npx @shopify/cli@latest app config link` from this folder,
-   which creates it and writes `client_id` into `shopify.app.toml`). Name GenClass, handle `genclass`.
+   which creates it and writes `client_id` into `shopify.app.toml`). Name GenClass, handle `genclass`. Upload
+   `app-icon.png` (the GenClass mark, 1200 px) under the app's Settings > App icon: the admin shows it in its sidebar
+   and the app's title bar.
 2. **Collector settings** (`telemetry-worker`):
    - `SHOPIFY_API_KEY`: the app's client id, as a var in `wrangler.toml`.
    - `SHOPIFY_API_SECRET`: `npx --yes wrangler@4 secret put SHOPIFY_API_SECRET` (the client secret).
