@@ -132,16 +132,21 @@ describe("collector", () => {
     const token = "gc_aaaaaaaaaaaaaaaaaaaaaa";
     const db = d1();
     db.db.prepare("INSERT INTO projects (token, secret_hash, name, created) VALUES (?, 'x', 'x', '2026-10-08')").run(token);
+    let land = () => {};
+    const landed = new Promise<void>((res) => (land = res));
     let ack = () => {};
     const acked = new Promise<void>((res) => (ack = res));
     const puts: string[] = [];
-    const env = { DB: db.api, BUCKET: { async put(key: string) { puts.push(key); await acked; } } };
+    const env = { DB: db.api, BUCKET: { async put(key: string) { puts.push(key); land(); await acked; } } };
     const waits: Promise<unknown>[] = [];
     // the reply is never read, as when the client is gone
     void handle(post(JSON.stringify(batch({ token }))), env, { ...opts, waitUntil: (p) => waits.push(p) });
     // held before anything is awaited, so no moment of ingest is left to the client's connection
     expect(waits).toHaveLength(1);
-    await new Promise((res) => setTimeout(res, 5));
+    // Wait for the write itself, not a fixed time: the gzip before it runs on Node's thread pool, which a busy runner can
+    // hold past any short sleep. Ingest that ends without writing fails the next line at once; a hang fails on the test
+    // timeout.
+    await Promise.race([landed, waits[0]!]);
     expect(puts).toHaveLength(1);
     expect(db.rows("SELECT sid_hash FROM sessions")).toHaveLength(0);
     ack();
