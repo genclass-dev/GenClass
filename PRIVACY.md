@@ -113,6 +113,12 @@ when data first and last arrived, a one-way hash of the dashboard link's secret,
 any. These records are kept until the owner
 asks us to delete them (contact below, with the token); the dashboard data itself is deleted after 90 days.
 
+Once `npx @genclass/runtime init` has written its changes into an app that has a token (runtime 0.3.1 and later), it
+tells us so, so that the app's Get started page and dashboard can say it is installed: it sends the token, the name of
+the framework it found (for example "Vite + React"), its own version and the mode, and nothing of the app's code,
+files or pages. We keep one record per app: those, and when the first and the newest of these reports arrived and how
+many there were. It is deleted with the app. `init --no-network` (and `--dry-run`) sends no such report.
+
 ## Errors from apps with no web page
 
 An app with no web page (a desktop app, a server, a script) cannot run the GenClass runtime. Its developer can

@@ -19,7 +19,7 @@ import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./pl
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
-import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tokenInFiles } from "./token.mjs";
+import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tellInstalled, tokenInFiles } from "./token.mjs";
 import { banner, c, confirm, err, interactive, more, out, printChange, row, sym } from "./ui.mjs";
 import { CMD, HOST_CLI, PKG, PKG_DIR, VERSION, compareVersions, distTags, installedVersion, versionInSpec, versionStatus } from "./version.mjs";
 
@@ -63,13 +63,17 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
          uninstalls the package if nothing else imports it.
 
   --mode <m>       observe (default: reports, never changes anything), guard or heal
-  --token <gc_...> use this app token (no network). By default, on a new setup and only once you
+  --token <gc_...> use this app token (no new app is made). By default, on a new setup and only once you
                    approve the changes (or pass --yes), init creates one at genclass.dev (sending
                    package.json's name), writes it into what it adds, and saves the token and your
                    private dashboard link in ${LOCAL_FILE} (the dashboard is free, and \`dashboard\`
                    prints the link again; what each plan shows: ${PRICING_URL}). Signed in
                    (\`login\`), init first asks whether the new app goes into your GenClass account
                    instead (--yes or --in-account: it does)
+                   Once its changes are written into an app with a token, init tells genclass.dev
+                   (POST /v1/installed: the token, the framework it found, this version and the mode;
+                   nothing of your code), so the app's Get started page and dashboard say it is
+                   installed and ask for the live site (pages on localhost send nothing)
   --no-token       no token, no network (no dashboard; you can add one later: ${START_URL})
   --no-telemetry   turn off GenClass's anonymous diagnostics (on by default; see TELEMETRY.md and
                    PRIVACY.md). Written as an option file (genclass.config.ts/js, imported right before
@@ -106,8 +110,8 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
                    import { connectAgent } from "@genclass/runtime/agent" and a call to it under
                    import.meta.env.DEV (Next.js and webpack: process.env.NODE_ENV === "development"), so a
                    production build drops them. On an app that already has GenClass, only those lines
-  --no-network     do not ask npm for newer releases (--dry-run, --no-token and --no-telemetry do not
-                   ask either)
+  --no-network     do not ask npm for newer releases and do not tell genclass.dev the app is installed
+                   (--dry-run, --no-token and --no-telemetry do neither)
   --keep-package   remove: leave ${PKG} installed
   --cwd <dir>      the project directory (default: the current directory)
   --from <spec>    install ${PKG} from this spec (a version, tag or tarball path)
@@ -1039,6 +1043,22 @@ async function offerAccount(o, tk) {
  * name } to create one once the changes are approved; banner: false when the caller printed its own). Returns the
  * exit code.
  */
+/**
+ * After a run that wrote GenClass into an app with a token: tell genclass.dev (token.mjs tellInstalled), so the app's
+ * Get started page and dashboard stop waiting with no word of why. Not with --dry-run or --no-network, and not on a run
+ * with nothing to write. Whether it was told (a failure says nothing: the dashboard still fills once the live site
+ * sends).
+ */
+async function reportInstalled(o, tk, project) {
+  if (!tk?.token || !TOKEN_RE.test(tk.token) || o.dryRun || o.noNetwork) return false;
+  const r = await tellInstalled(tk.token, { framework: project.label || project.framework || undefined, runtime: VERSION, ...(o.mode ? { mode: o.mode } : {}) });
+  return r.ok;
+}
+
+/** The line after a report that reached genclass.dev, and the step a person with a token takes next. */
+const INSTALLED_LINE = "Your GenClass dashboard now shows this app as installed.";
+const PUBLISH_STEP = "Publish the change and open your live site: visits from localhost are not sent, so your dashboard fills from the live site.";
+
 export async function init(o, ctx = {}) {
   actor = ctx.cmd ?? "init";
   const cwd = projectDir(o);
@@ -1275,6 +1295,8 @@ export async function init(o, ctx = {}) {
   }
 
   out();
+  // GenClass is in the app now: its Get started page and dashboard say so (before any line below, which may end the run)
+  const told = await reportInstalled(o, tk, project);
   // --brief, with the app in the person's account (no private link to show once): three lines, and the walk goes on
   if (brief && (tk.created?.account || tk.app)) {
     out(`  ${c.green(sym.ok)} ${c.bold("GenClass is in your app.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
@@ -1288,6 +1310,7 @@ export async function init(o, ctx = {}) {
     return 0;
   }
   out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is set up.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
+  if (told) out(`  ${c.green(sym.ok)} ${INSTALLED_LINE}`);
   out();
   dashboardNotice(tk, cwd, true, false, saved);
   out(`  ${c.bold("Next")}`);
@@ -1298,6 +1321,7 @@ export async function init(o, ctx = {}) {
   out(`    ${sym.dot} Findings also appear in the browser console as ${c.cyan("[GenClass] ...")} lines.`);
   if (cfg.sinks?.length) out(`    ${sym.dot} They also reach ${c.cyan(cfg.sinks.join(", "))}: ${cfg.sinks.map((s) => SINK_WHAT[sinkBase(s)] ?? s).join("; ")}.`);
   if (analyticsOn) out(`    ${sym.dot} Visitors are counted on your dashboard once the site is deployed (never from localhost).`);
+  if (tk.token) out(`    ${sym.dot} ${PUBLISH_STEP}`);
   out();
   printMoneyAdvice(money, cfgAt);
   printLittleToWatch(quiet);

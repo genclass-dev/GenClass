@@ -553,6 +553,14 @@ or at https://genclass.dev/start.
   no automatic expiry; the aggregated dashboard data does (90 days). To delete a project and its dashboard data,
   write to the contact in [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) with the
   token.
+- Since `0.3.1`, once `init` has written its changes into an app with a token (any token: `--token`, one it created,
+  one already in `.genclass.local`), it sends one more request, `POST https://genclass.dev/v1/installed` with
+  `{ "token", "framework", "runtime", "mode" }`: the token, the framework it found (its label, at most 40
+  characters), this CLI's version and the `--mode` given, if any. Nothing of the app's code, files or pages. The app's
+  Get started page and dashboard then say "Installed. Now publish it" instead of waiting with no word of why: a page
+  on a local host sends nothing (above). The collector keeps one record per app (those fields, the first and newest
+  report's times and a count), deleted with the app. Not sent with `--dry-run`, `--no-network`, or on a run that had
+  nothing to write; a failed request changes nothing about the run.
 - An app can also belong to an optional **genclass.dev account** (a passkey, Google, an email and password, or GitHub
   sign-in), which opens its
   dashboard at `https://genclass.dev/account/apps/<id>` for the signed-in owner; an existing dashboard link can be

@@ -95,6 +95,7 @@ import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
 import { cancelForDeletion } from "./stripe.js";
+import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
 import { bodySource, cleanSource, fromCli, gpc, NO_SOURCE, querySource, recordSource, withSource, type SignupSource } from "./source.js";
 import {
   b64url,
@@ -1848,6 +1849,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
   // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
+  // and what init reported of its install (migration 0043, src/installs.ts)
+  await forgetInstall(c.db, p.token);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
@@ -2336,8 +2339,10 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       const a = await webSession(c);
       if (!a) return entryRedirect(c, "/login?next=%2Faccount%2Fget-started");
       // the glance's own reads give the header's apps too (src/auth.ts glanceRead): no second read of the account
-      const { glance: g, apps } = await glanceRead(c, a);
-      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null }));
+      // and what init reported of the apps' installs (src/installs.ts), read alongside: it needs nothing read first
+      const [{ glance: g, apps }, inst] = await Promise.all([glanceRead(c, a), installsOfAccount(c.db, a.account.id)]);
+      const install = g.first ? (inst.get(g.first.token) ?? null) : null;
+      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null, install }));
     }
     case "/account/new": {
       // Studio's "Create a new project" (the form posts to /api/account/projects, as the CLI does)
@@ -2444,7 +2449,10 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (get) {
         const a = await authenticate(c);
         if (!a) return signedOut();
-        return json(200, { projects: (await accountProjects(c, a.account.id)).map((p) => projectJson(c, p)) });
+        // with what init reported of each install (src/installs.ts): the pages waiting for a first visit read it
+        const list = await accountProjects(c, a.account.id);
+        const inst = await installsOf(c.db, list.filter((p) => !p.first_event).map((p) => p.token));
+        return json(200, { projects: list.map((p) => { const i = inst.get(p.token); return i ? { ...projectJson(c, p), installed: i } : projectJson(c, p); }) });
       }
       return post ? createAccountProject(c) : method();
     }
@@ -2522,7 +2530,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     const p = await readableProject(c, a.account.id, app[1]!);
     if (!p) return page(404, (n) => appNotFoundPage(n));
     const mine = p.account_id === a.account.id;
-    const apps = (await accountProjects(c, a.account.id)).map((x) => ({ id: x.id!, name: x.name }));
+    // with what init reported of an app that waits for its first visit (src/installs.ts), read alongside
+    const [list, install] = await Promise.all([accountProjects(c, a.account.id), p.first_event ? null : installOf(c.db, p.token)]);
+    const apps = list.map((x) => ({ id: x.id!, name: x.name }));
     const access = await projectAccess(c.db, p, env, c.now);
     // plans per project: the account's own app on Free, where the paid plan is sold, opens its plan page until one is
     // chosen there, Team or Free with what stops the person from paying (the owner's call, 2026-11-12)
@@ -2541,6 +2551,7 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       runtimeReady: runtimeHasTokens(env),
       endpoint: ownEndpoint(env),
       origin: c.cfg.origin,
+      install,
     };
     const project = { name: p.name, token: p.token, created: p.created, lastEvent: p.last_event };
     // locked (a plan file without the dashboard): the app's key and Connect panel, and the plans; no stats

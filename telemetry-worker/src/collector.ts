@@ -8,7 +8,7 @@
 // - Nothing from the request is logged (wrangler.toml disables observability).
 //
 // Routes: POST /v1/events (application/json or text/plain, so navigator.sendBeacon needs no CORS preflight),
-// OPTIONS /v1/events (CORS preflight), GET /v1/health.
+// OPTIONS /v1/events (CORS preflight), GET /v1/health, POST /v1/installed (what `init` reports, src/installs.ts).
 //
 // Errors from apps with no web page (src/sentry.ts): POST /api/<number>/envelope/ and /api/<number>/store/ take what a
 // Sentry SDK sends when its DSN names an app's project key (https://<key>@genclass.dev/1). Only its errors and
@@ -32,6 +32,7 @@
 // the app's secrets are set (src/github/config.ts).
 
 import { routeSales } from "./sales.js";
+import { routeInstalled } from "./installs.js";
 import { framePage, routeWatch, watchApi, type RoomNamespace } from "./watch.js";
 import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
 import { accountContext, authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
@@ -287,6 +288,9 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
     opts.waitUntil?.(res.catch(() => undefined));
     return res;
   }
+  // what `npx @genclass/runtime init` reports once GenClass is in an app (src/installs.ts): /v1/installed
+  const installed = await routeInstalled(request, path, env, opts);
+  if (installed) return installed;
   // what a Sentry SDK sends, for an app with no web page (src/sentry.ts): /api/<number>/envelope and /store
   const sentry = SENTRY_PATH.exec(path);
   if (sentry) {

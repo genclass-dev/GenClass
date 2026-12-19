@@ -32,8 +32,11 @@ npx @genclass/runtime init   # finds your framework, shows the diff, then adds o
 ```
 
 Once you approve the diff, `init` also creates your app's free dashboard at genclass.dev and sends it your
-`package.json` `name`; `--no-token`, `--token`, `--no-telemetry` and `--dry-run` create no dashboard and never contact
-genclass.dev ([Your dashboard](#your-dashboard)).
+`package.json` `name`; `--no-token`, `--no-telemetry` and `--dry-run` create no dashboard and never contact
+genclass.dev, and `--token` uses the app you name ([Your dashboard](#your-dashboard)). Once its changes are written
+into an app with a token, `init` tells genclass.dev it is installed (the token, the framework it found, its version
+and the mode; `--no-network` sends nothing), so that app's dashboard asks for the live site: pages on localhost send
+nothing.
 
 Or by hand:
 
@@ -726,6 +729,8 @@ neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
    pull requests. The token (`gc_...`) is public and belongs in the code.
 5. Check: the console shows `[GenClass] Model ready (...). Mode: heal.`; undo with
    `npx @genclass/runtime remove`.
+6. Help the user publish the change (ask before you push or deploy) and open the live site once: pages on localhost
+   send nothing, so the app's dashboard stays empty until the site is live.
 
 To change GenClass itself, read [AGENTS.md](https://github.com/genclass-dev/GenClass/blob/main/AGENTS.md).
 
