@@ -12,7 +12,7 @@
 //   GET  /shopify/bounce                                    App Bridge's page that comes back with a session token
 //   GET  /shopify/api/state      PUT /shopify/api/settings  POST /shopify/api/connect   POST /shopify/api/security
 //   GET|POST /shopify/api/cluks  GET /shopify/api/cluks/insights (Cluks for the store, src/shopify/cluks.ts)
-//   GET|POST /shopify/api/plan   the store's plan, charged through Shopify Billing (src/shopify/billing.ts)
+//   GET|POST /shopify/api/plan   the store's plan, charged through Shopify Billing (src/shopify/billing.ts); 404 unless SHOPIFY_PLANS = "on"
 //                                                           (Authorization: Bearer <session token>)
 //   POST /shopify/webhooks       app/uninstalled, app_subscriptions/update and the three compliance topics (HMAC)
 //   GET  /account/shopify/<code>  POST /api/account/shopify/<code>   on genclass.dev itself, with the account cookie
@@ -37,7 +37,7 @@ import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
-import { billingJson, cancelPlan, clearPlan, devStore, FREE_BILLING, planList, startPlan, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
+import { billingJson, cancelPlan, clearPlan, devStore, FREE_BILLING, planList, plansOn, startPlan, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
 import { routeStoreCluks } from "./cluks.js";
 import { appPage, bouncePage, connectPage, errorPage, landingPage, tokenPage, type AppView } from "./pages.js";
 import { cleanShop, exchangeToken, refreshAccess, seal, shopifyApp, storeHandle, unseal, verifySessionToken, verifyWebhook, type AccessGrant, type Fetch, type ShopifyApp } from "./session.js";
@@ -249,6 +249,7 @@ function viewOf(s: Store, env: Env, app: ShopifyApp, kind: AppView["kind"], idTo
     settings: s.settings,
     activateUrl: activateUrl(s.row.shop, app),
     accountUrl: s.project?.account_id && s.project.id ? `${origin}/account/apps/${s.project.id}` : null,
+    plans: plansOn(env),
     origin,
     idToken,
     query,
@@ -334,13 +335,14 @@ async function embedded(kind: AppView["kind"], request: Request, url: URL, env: 
   await pushConfig(env, db, s, now).catch(() => false);
   const v = viewOf(s, env, app, kind, idToken, keptQuery(q, session.shop));
   // the Plan page shows what Shopify says now (back from approving a charge, or after a change in Shopify)
-  if (kind === "plan") {
+  // without plans on sale (SHOPIFY_PLANS) /shopify/plan is Home: the app is free and shows no price
+  if (kind === "plan" && v.plans) {
     const b: StoreBilling | null = s.gql && s.project ? await syncStorePlan(db, s.gql, s.project.token, now).catch(() => null) : null;
     v.billing = b ?? FREE_BILLING;
     v.billingKnown = !!b;
     v.returned = q.has("charge_id");
     v.trialLeft = s.gql ? await trialLeft(s.gql, STORE_PLANS[1]!, now).catch(() => 0) : 0;
-  } else if (kind === "home") v.storePlan = await storedPlan(db, s.row.token).catch(() => undefined);
+  } else if (kind === "home" && v.plans) v.storePlan = await storedPlan(db, s.row.token).catch(() => undefined);
   return page(200, appPage(nonce, v), nonce, session.shop);
 }
 
@@ -429,6 +431,7 @@ export async function routeShopify(request: Request, url: URL, path: string, env
       return json(200, { ok: true, connected: false, url: `${origin}/account/shopify/${code}` });
     }
     if (path === "/shopify/api/plan") {
+      if (!plansOn(env)) return json(404, { ok: false, error: "GenClass for Shopify is free: there is no plan to choose" });
       if (m === "GET") {
         const b = s.gql && s.project ? await syncStorePlan(db, s.gql, s.project.token, now) : null;
         return json(200, { ok: true, ...billingJson(b ?? FREE_BILLING), synced: !!b, plans: planList() });
@@ -644,7 +647,8 @@ const FRAMED_JS =
  * dashboard's own Sign in (the app's Home adds the store to an account).
  */
 // Inside Shopify, paying goes through Shopify Billing only (App Store rule 1.2): no link to GenClass's own plans.
-const FRAMED_CSS = `#getc,.uh:has(+#getc),a[href*="/account/billing"],.sb-in{display:none!important}`;
+// The plan-limit banner's sentence names a GenClass plan's price (pages.ts limitLock): only its heading shows.
+const FRAMED_CSS = `#getc,.uh:has(+#getc),a[href*="/account/billing"],#prolockmsg,.sb-in{display:none!important}`;
 /** The Live view's frame (focus=watch): only the watch views, filling the frame, without the dashboard's rail and bar. */
 const FOCUS_CSS =
   `.sb-rail,.sb-top,.sb-pm,.skip,.sb-burger{display:none!important}.sb-shell,.sb-col,.sb-body{display:block!important;min-height:0!important}` +

@@ -46,6 +46,8 @@ export const STORE_PLANS: readonly StorePlan[] = [
   { id: "scale", name: "Scale", plan: planOf("business"), monthly: 7900, yearly: 79000, trialDays: 7, cluksPerDay: 250 },
 ];
 export const STORE_FREE = STORE_PLANS[0]!;
+/** Whether the app sells its plans (SHOPIFY_PLANS = "on"); off, it is free and shows no price. */
+export const plansOn = (env: { SHOPIFY_PLANS?: string }): boolean => env.SHOPIFY_PLANS === "on";
 
 export const storePlanById = (id: unknown): StorePlan | null => STORE_PLANS.find((p) => p.id === id) ?? null;
 /** The store plan that gives a GenClass plan's limits: Free's for Free, Scale's for Startup and Enterprise. */

@@ -9,7 +9,8 @@ import { linkRanges, planLines, STORE_PLANS, storePlanFor, testShop } from "../s
 import { call, ORIGIN, now, resetClock, setup, signedIn } from "./account-helpers.js";
 import { activeSub, APP, api, fakeShopify, open, SECRET, SHOP, tokenFor, type FakeShopify } from "./shopify-helpers.js";
 
-const setup2 = (over: Record<string, unknown> = {}) => setup({ ...APP, ...over } as never);
+// these tests sell the plans (SHOPIFY_PLANS = "on"); the app's default, free with no price, is tested at the end
+const setup2 = (over: Record<string, unknown> = {}) => setup({ ...APP, SHOPIFY_PLANS: "on", ...over } as never);
 
 async function store(over: Record<string, unknown> = {}) {
   const w = setup2(over);
@@ -205,5 +206,33 @@ describe("GenClass for Shopify (src/shopify/billing.ts): Shopify's webhooks", ()
     expect(planRow(w, token).plan).toBe("team");
     await hook(w.env, sh, "app_subscriptions/update", { app_subscription: { admin_graphql_api_id: "gid://shopify/AppSubscription/9", status: "FROZEN" } });
     expect(planRow(w, token).plan).toBeNull();
+  });
+});
+
+describe("GenClass for Shopify (src/shopify/billing.ts): free, with no price (SHOPIFY_PLANS unset)", () => {
+  beforeEach(() => resetClock());
+
+  it("has no Plan page, plan card or price, and no plan to choose", async () => {
+    const { w, sh } = await store({ SHOPIFY_PLANS: undefined });
+    const home = await (await open(w.env, sh)).text();
+    expect(home).not.toContain("/shopify/plan");
+    expect(home).not.toContain("Your plan");
+    expect(home).not.toContain("See plans");
+    const r = await open(w.env, sh, "/shopify/plan");
+    expect(r.status).toBe(200);
+    const html = await r.text();
+    expect(html).not.toContain("Your store is on");
+    expect(html).not.toMatch(/\$\d/);
+    for (const n of ["Grow", "Scale"]) expect(html).not.toContain(n);
+    expect((await api(w.env, sh, "GET", "/shopify/api/plan")).status).toBe(404);
+    expect((await api(w.env, sh, "POST", "/shopify/api/plan", { plan: "grow" })).status).toBe(404);
+    expect(sh.billing.created).toEqual([]);
+  });
+
+  it("keeps a plan Shopify already bills: its webhook still gives the store the plan", async () => {
+    const { w, sh, token } = await store({ SHOPIFY_PLANS: undefined });
+    sh.billing.active = [activeSub("GenClass Grow", { id: "gid://shopify/AppSubscription/9" })];
+    await hook(w.env, sh, "app_subscriptions/update", { app_subscription: { admin_graphql_api_id: "gid://shopify/AppSubscription/9", status: "ACTIVE" } });
+    expect(planRow(w, token).plan).toBe("team");
   });
 });

@@ -40,6 +40,8 @@ export interface AppView {
   idToken: string;
   /** The admin's own query to keep on links inside the app (shop, host, embedded, locale), without the token. */
   query: string;
+  /** Paid plans are on sale (SHOPIFY_PLANS = "on"): the Plan page, its link and Home's plan card. Off: the app is free, no price anywhere. */
+  plans: boolean;
   /** Home: the store's plan as its app's row has it. */
   storePlan?: StorePlan;
   /** Plan: what Shopify says the store has now (Free when it did not answer: billingKnown false). */
@@ -76,8 +78,8 @@ ${cfgScript(v)}
 }
 
 /** Links inside the app keep the store's query (shop, host, embedded) so the server can ask App Bridge for a token. */
-function nav(q: string): string {
-  return `<s-app-nav><s-link href="/shopify${q}" rel="home">Home</s-link><s-link href="/shopify/live${q}">Live view</s-link><s-link href="/shopify/dashboard${q}">Dashboard</s-link><s-link href="/shopify/settings${q}">Settings</s-link><s-link href="/shopify/plan${q}">Plan</s-link></s-app-nav>`;
+function nav(q: string, plans: boolean): string {
+  return `<s-app-nav><s-link href="/shopify${q}" rel="home">Home</s-link><s-link href="/shopify/live${q}">Live view</s-link><s-link href="/shopify/dashboard${q}">Dashboard</s-link><s-link href="/shopify/settings${q}">Settings</s-link>${plans ? `<s-link href="/shopify/plan${q}">Plan</s-link>` : ""}</s-app-nav>`;
 }
 
 const BASE_CSS = `
@@ -275,7 +277,7 @@ export function appPage(nonce: string, v: AppView): string {
   if (v.kind === "live") return livePage(nonce, v);
   if (v.kind === "dashboard") return dashboardFrame(nonce, v);
   if (v.kind === "settings") return settingsPage(nonce, v);
-  if (v.kind === "plan") return planPage(nonce, v);
+  if (v.kind === "plan" && v.plans) return planPage(nonce, v);
   return homePage(nonce, v);
 }
 
@@ -292,7 +294,7 @@ function homePage(nonce: string, v: AppView): string {
   const view = (id: string, title: string, desc: string) => `<a class="gc-link" href="/shopify/dashboard${q}&amp;view=${id}"><b>${title}</b><span>${desc}</span></a>`;
   return `${head(nonce, v.apiKey, "GenClass", HOME_CSS)}
 <body>
-${nav(q)}
+${nav(q, v.plans)}
 <s-page heading="GenClass">
 <s-button slot="primary-action" variant="primary" href="/shopify/live${q}">Live view</s-button>
 <s-button slot="secondary-actions" href="/shopify/dashboard${q}">Dashboard</s-button>
@@ -357,10 +359,14 @@ ${view("health-s", "Speed and errors", "How fast your pages load, and what fails
 <ul class="gc-list hidden" id="sec-list" style="margin-top:8px"></ul>
 </s-section>
 
-<s-section heading="Your plan">
+${
+    v.plans
+      ? `<s-section heading="Your plan">
 <div class="gc-row"><span class="gc-sub gc-grow"><b class="gc-ink">${esc(v.storePlan?.name ?? "Free")}</b>: ${esc(planLines(v.storePlan ?? STORE_PLANS[0]!).join(", "))}.</span><a class="gc-btn sec" href="/shopify/plan${q}">${v.storePlan && v.storePlan.id !== "free" ? "Change plan" : "See plans"}</a></div>
 </s-section>
-
+`
+      : ""
+  }
 <s-section heading="Your GenClass account">
 <div class="gc-row"><span class="gc-sub gc-grow" id="acct-t">${
     v.accountUrl
@@ -518,7 +524,7 @@ function settingsPage(nonce: string, v: AppView): string {
     `<div class="gc-opt"><div class="w"><b id="l-${id}">${title}</b><span>${desc}</span></div><span class="gc-sw"><input type="checkbox" id="${id}" aria-labelledby="l-${id}"${s[id] ? " checked" : ""}><i></i></span></div>`;
   return `${head(nonce, v.apiKey, "Settings | GenClass", SETTINGS_CSS)}
 <body>
-${nav(q)}
+${nav(q, v.plans)}
 <s-page heading="Settings">
 <s-section heading="What GenClass does">
 <div class="gc-modes" role="radiogroup" aria-label="What GenClass does">
@@ -632,7 +638,7 @@ function planPage(nonce: string, v: AppView): string {
   const cfg = { plan: cur.id, name: cur.name, interval: b?.interval ?? null, trial, returned: !!v.returned };
   return `${head(nonce, v.apiKey, "Plan | GenClass", PLAN_CSS)}
 <body>
-${nav(q)}
+${nav(q, v.plans)}
 <s-page heading="Plan">
 ${v.billingKnown === false ? `<s-banner tone="warning" heading="Shopify did not answer just now">A plan you just chose may not show yet. Reload the page in a moment.</s-banner>` : ""}
 ${now}
@@ -696,7 +702,7 @@ function dashboardFrame(nonce: string, v: AppView): string {
       }</s-section></div>`;
   return `${head(nonce, v.apiKey, "Dashboard | GenClass", DASH_CSS)}
 <body>
-${nav(q)}
+${nav(q, v.plans)}
 ${body}
 ${tail(
     nonce,
@@ -720,7 +726,7 @@ function livePage(nonce: string, v: AppView): string {
   const src = v.secret ? `/dashboard/${esc(v.secret)}?embed=shopify&amp;focus=watch#live` : null;
   return `${head(nonce, v.apiKey, "Live view | GenClass", LIVE_CSS)}
 <body class="lv">
-${nav(q)}
+${nav(q, v.plans)}
 ${tail(nonce, v, LIVE_JS, liveHtml(markSvg(18), src, esc(v.name)))}`;
 }
 
