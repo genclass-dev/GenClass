@@ -61,8 +61,11 @@ Every plan has the Live view, Cluks, heatmaps, layout checks, live fixes and the
   (a collector setting: myshopify.com hosts, comma separated, or `*`).
 - **Only an app in a Shopify Partner organization can charge.** An app made in a Dev Dashboard organization that
   belongs to a store gets "this application is currently owned by a Shop. It must be migrated to the Shopify partners
-  area before it can create charges with the API" (seen 2026-12-19); the Plan page shows Shopify's words. Make the app
-  in a Partner organization (partners.shopify.com) with public distribution, then link this folder to it.
+  area before it can create charges with the API" (seen 2026-12-19); the Plan page shows Shopify's words. Shopify has
+  no way to move such an app, so since 2026-12-19 GenClass is a new app in GenClass, Inc.'s Partner organization
+  (Dev Dashboard organization 256165580); the first app, in the test store's own organization, is no longer used.
+  Selling also needs the organization's one-time US$19 App Store registration (Organization settings > App Store
+  registration), a verified identity and public distribution on the app.
 
 ## Setup (owner steps, in order)
 
