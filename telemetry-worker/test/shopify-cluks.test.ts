@@ -8,7 +8,7 @@ import { CLUKS_PER_DAY } from "../src/cluks.js";
 import { insightsFor, MIN_VISITS, parseInsights, runInsights, withMoments, type InsightRow } from "../src/cluks-insights.js";
 import { LIVE_JS } from "../src/shopify/live-ui.js";
 import { API_JS, FRAME_JS } from "../src/shopify/pages.js";
-import { readStoreQuestion, STORE_OFF_TOPIC, storeActionsFrom } from "../src/shopify/cluks.js";
+import { readStoreQuestion, STORE_OFF_TOPIC, STORE_TOOLS, storeActionsFrom, whyReply } from "../src/shopify/cluks.js";
 import { SHOPIFY_GUIDE, SHOPIFY_INSIGHT_RULES } from "../src/shopify/guide.js";
 import { appPage } from "../src/shopify/pages.js";
 import { RESPONSES_URL } from "../src/suggest.js";
@@ -471,5 +471,19 @@ describe("Moving around the app (src/shopify/pages.ts): one step, and the dashbo
     f.dispatchEvent(new win.Event("load"));
     expect(f.classList.contains("in")).toBe(true);
     win.happyDOM.close();
+  });
+});
+
+describe("Cluks always says why (src/shopify/cluks.ts)", () => {
+  it("asks every card for its reason, and answers with the reasons when the model wrote no text", () => {
+    for (const t of STORE_TOOLS) {
+      const p = t.parameters as { properties: Record<string, unknown>; required: string[] };
+      if (t.name === "not_about_the_store") expect(p.properties.why).toBeUndefined();
+      else expect(p.required).toContain("why");
+    }
+    const r = whyReply([{ name: "open_shopify", arguments: JSON.stringify({ place: "preferences", why: "Your store's password page is on, so the one visit so far saw only /password and nobody can buy." }) }], 1);
+    expect(r).toBe("Your store's password page is on, so the one visit so far saw only /password and nobody can buy. Nothing happens until you approve it.");
+    expect(whyReply([{ name: "security_check", arguments: "not json" }], 1)).toBe("Here it is. Nothing happens until you approve it.");
+    expect(SHOPIFY_GUIDE).toContain("Online Store > Preferences > Password protection");
   });
 });

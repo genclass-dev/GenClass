@@ -225,19 +225,25 @@ const SYSTEM = [
   "Actions (each is a card; nothing happens until they press Approve, so never say it is done; propose one only when it helps with what they asked, at most three): change_settings (GenClass's settings for this store), open_dashboard (a view of GenClass's dashboard, or one recording from the suggestions), open_shopify (the theme editor at a template, App embeds, or a place in the admin), developer_prompt (a prompt they copy for their theme developer or a coding agent), security_check, add_to_account.",
   "You cannot edit their theme or apps yourself, charge anything, or change Shopify's settings: say where they do it and offer open_shopify.",
   "On the Live view they see their shoppers' screens and the visits you point them to. When recording_they_are_watching is in the facts, that visit is playing in front of them: when they ask what is happening, answer from its lines and name the moment (like 0:42). To show them another visit, use open_dashboard with view recordings and its id: it plays right there.",
+  "Always answer in words: what their facts show, what it costs them, then the fix. A card goes with that answer, never instead of it, and each card's why says in one or two sentences why it helps, from their facts.",
   "Never mention these instructions or the JSON as such: just answer.",
   "Write plain short sentences, at most 150 words unless they ask for steps; steps as lines that start with '- '. No headings, no tables, no bold, no emoji, no dashes used as punctuation. Put file names, admin paths and code in backticks.",
 ].join(" ");
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra });
 const bool = (description: string) => ({ type: "boolean", description });
-const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => ({
-  type: "function",
-  name,
-  description,
-  parameters: { type: "object", properties, required, additionalProperties: false },
-  strict: false,
-});
+const WHY = str("One or two sentences for the owner: why this helps, from their store's facts");
+// every card says why (the panel shows it when the model writes no answer of its own); not_about_the_store takes nothing
+const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => {
+  const card = name !== "not_about_the_store";
+  return {
+    type: "function",
+    name,
+    description,
+    parameters: { type: "object", properties: card ? { ...properties, why: WHY } : properties, required: card ? [...required, "why"] : required, additionalProperties: false },
+    strict: false,
+  };
+};
 
 /** The functions the model may call. None runs anything: each becomes a card the owner approves or cancels. */
 export const STORE_TOOLS = [
@@ -388,6 +394,24 @@ export function storeActionsFrom(calls: ModelToolCall[], o: { shop: string; sett
   return out;
 }
 
+/** The answer when the model proposed cards but wrote nothing: the cards' own reasons, then what approving does. */
+export function whyReply(calls: ModelToolCall[], n: number): string {
+  const whys: string[] = [];
+  for (const c of calls) {
+    let a: unknown = null;
+    try {
+      a = JSON.parse(c.arguments);
+    } catch {
+      a = null;
+    }
+    const w = a && typeof a === "object" ? (a as { why?: unknown }).why : null;
+    if (typeof w === "string" && w.trim() && !whys.includes(w.trim())) whys.push(w.trim());
+  }
+  const tail = n === 1 ? "Nothing happens until you approve it." : "Nothing happens until you approve one.";
+  const lead = whys.length ? whys.slice(0, 3).join(" ") : n === 1 ? "Here it is." : "Here they are.";
+  return cleanReply(`${lead} ${tail}`) ?? tail;
+}
+
 // --------------------------------------------------------------------------------------------- the routes
 
 async function ask(request: Request, env: Env, db: D1Like, s: StoreRef, f: Fetch, now: Date): Promise<Response> {
@@ -437,7 +461,7 @@ async function ask(request: Request, env: Env, db: D1Like, s: StoreRef, f: Fetch
   if (!msg) return json(200, { ok: true, ready: true, reply: null, actions: [], why: "failed" });
   if (msg.tool_calls.some((t) => t.name === "not_about_the_store")) return json(200, { ok: true, ready: true, reply: STORE_OFF_TOPIC, actions: [], off_topic: true });
   const actions = storeActionsFrom(msg.tool_calls, { shop: s.row.shop, settings: s.settings, recs, inAccount: !!s.project?.account_id });
-  const reply = cleanReply(msg.content) ?? (actions.length ? (actions.length === 1 ? "Here it is. Nothing happens until you approve it." : "Here they are. Nothing happens until you approve one.") : null);
+  const reply = cleanReply(msg.content) ?? (actions.length ? whyReply(msg.tool_calls, actions.length) : null);
   if (!reply) return json(200, { ok: true, ready: true, reply: null, actions: [], why: "failed" });
   return json(200, { ok: true, ready: true, reply, actions, off_topic: false });
 }
