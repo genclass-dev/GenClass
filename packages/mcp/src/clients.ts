@@ -46,14 +46,25 @@ function b64(s: string): string {
   return btoa(s);
 }
 
-/** Cursor's install deeplink (cursor.com/docs/mcp/install-links): `config` is the base64 of the server entry, without its name. */
+/**
+ * Cursor's install deeplink: `config` is the base64 of the server entry, without its name. Cursor is now Grok Build's
+ * desktop app, and its docs (docs.grok.com/build/agents-window/mcp/install-links, read 2026-12-17) keep this link as
+ * it was: the app still claims the `cursor://` scheme and the `anysphere.cursor-deeplink` handler, and a `grok://`
+ * link opens nothing.
+ */
 export function cursorLink(version: string): string {
   return `cursor://anysphere.cursor-deeplink/mcp/install?name=${NAME}&config=${encodeURIComponent(b64(JSON.stringify(serverConfig(version))))}`;
 }
 
-/** The https form of Cursor's link (cursor.com/docs/reference/deeplinks: base URL https://cursor.com/link/), for web pages. */
+/**
+ * The https form of Cursor's link, for web pages: cursor.com's own install page, which shows the entry and opens the
+ * `cursor://` link. Until 2026-12-17 this was `https://cursor.com/link/mcp/install`, the deeplink with the base URL
+ * its docs give for web links (docs.grok.com/build/agents-window/reference/deeplinks, for prompts, commands and
+ * rules); loaded in a browser that day, that address answered "Unsupported Cursor link", while this one showed "MCP
+ * server installation should be starting in Cursor" with the decoded entry. The docs name neither for a server.
+ */
 export function cursorWebLink(version: string): string {
-  return `https://cursor.com/link/mcp/install?name=${NAME}&config=${encodeURIComponent(b64(JSON.stringify(serverConfig(version))))}`;
+  return `https://cursor.com/install-mcp?name=${NAME}&config=${encodeURIComponent(b64(JSON.stringify(serverConfig(version))))}`;
 }
 
 /** VS Code's install URL (code.visualstudio.com, MCP configuration): `vscode:mcp/install?` and the URL-encoded entry with its name. */
@@ -113,13 +124,29 @@ export const CLIENTS: ClientInstall[] = [
   },
   {
     id: "cursor",
-    label: "Cursor",
+    // the product's name in its docs since it became Grok Build; the link, the button and the files keep Cursor's
+    label: "Cursor (Grok Build desktop app)",
     match: /cursor/i,
     block: (v) =>
       [
         `[![Add genclass MCP server to Cursor](https://cursor.com/deeplink/mcp-install-dark.png)](${cursorWebLink(v)}) or \`${cursorLink(v)}\``,
         "Or `.cursor/mcp.json` in the project (`~/.cursor/mcp.json` for all projects):",
         fence("json", mcpServers(v)),
+      ].join("\n\n"),
+  },
+  {
+    // Grok Build's terminal agent, the `grok` command (docs.grok.com/build/features/mcp-servers, read 2026-12-17)
+    id: "grok",
+    label: "Grok Build CLI",
+    // the name `grok` sends at initialize is not in its docs: any name with "grok" in it (Cursor's are matched first)
+    match: /grok/i,
+    block: (v) =>
+      [
+        "The terminal agent, `grok` (`--scope project` writes `.grok/config.toml` in the project, for everyone on it):",
+        fence("bash", `grok mcp add ${NAME} -- npx -y ${pinned(v)}\ngrok mcp doctor ${NAME}   # checks that it starts and connects`),
+        "Or `~/.grok/config.toml` (`.grok/config.toml` in the project). The first start downloads the package; if that takes longer than the default 30 seconds, add `startup_timeout_sec`:",
+        fence("toml", `[mcp_servers.${NAME}]\ncommand = "npx"\nargs = ["-y", "${pinned(v)}"]`),
+        "`grok` also reads the project's `.mcp.json` and `.cursor/mcp.json`, so a project already set up for Claude Code or Cursor needs nothing more. If a project's server does not show up, `grok inspect` lists the servers it loaded and where each came from; its docs say that trusting the folder (`/hooks-trust`, or `grok --trust`) covers a project's servers too. Grok Build's desktop app takes the Cursor block.",
       ].join("\n\n"),
   },
   {

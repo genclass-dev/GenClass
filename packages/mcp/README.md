@@ -63,9 +63,9 @@ Settings, Developer, Edit Config (`~/Library/Application Support/Claude/claude_d
 }
 ```
 
-### Cursor
+### Cursor (Grok Build desktop app)
 
-[![Add genclass MCP server to Cursor](https://cursor.com/deeplink/mcp-install-dark.png)](https://cursor.com/link/mcp/install?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjQiXX0%3D) or `cursor://anysphere.cursor-deeplink/mcp/install?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjQiXX0%3D`
+[![Add genclass MCP server to Cursor](https://cursor.com/deeplink/mcp-install-dark.png)](https://cursor.com/install-mcp?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjQiXX0%3D) or `cursor://anysphere.cursor-deeplink/mcp/install?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjQiXX0%3D`
 
 Or `.cursor/mcp.json` in the project (`~/.cursor/mcp.json` for all projects):
 
@@ -82,6 +82,25 @@ Or `.cursor/mcp.json` in the project (`~/.cursor/mcp.json` for all projects):
   }
 }
 ```
+
+### Grok Build CLI
+
+The terminal agent, `grok` (`--scope project` writes `.grok/config.toml` in the project, for everyone on it):
+
+```bash
+grok mcp add genclass -- npx -y @genclass/mcp@0.2.4
+grok mcp doctor genclass   # checks that it starts and connects
+```
+
+Or `~/.grok/config.toml` (`.grok/config.toml` in the project). The first start downloads the package; if that takes longer than the default 30 seconds, add `startup_timeout_sec`:
+
+```toml
+[mcp_servers.genclass]
+command = "npx"
+args = ["-y", "@genclass/mcp@0.2.4"]
+```
+
+`grok` also reads the project's `.mcp.json` and `.cursor/mcp.json`, so a project already set up for Claude Code or Cursor needs nothing more. If a project's server does not show up, `grok inspect` lists the servers it loaded and where each came from; its docs say that trusting the folder (`/hooks-trust`, or `grok --trust`) covers a project's servers too. Grok Build's desktop app takes the Cursor block.
 
 ### VS Code
 

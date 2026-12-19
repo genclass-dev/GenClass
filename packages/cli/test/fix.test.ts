@@ -3,7 +3,7 @@
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { saveCredentials } from "../../runtime/bin/lib/account.mjs";
-import { AGENTS, copyText, findAgents, fix, onPath, pickProblem, sessionMcp, startAgent } from "../src/fix.mjs";
+import { AGENTS, copyText, findAgents, fix, onPath, pickProblem, SESSION_MCP, sessionMcp, startAgent } from "../src/fix.mjs";
 import { problemList } from "../src/kinds.mjs";
 import { run as runInit } from "../../runtime/bin/lib/init.mjs";
 import { ACCOUNT, fakeServer, HOST, isolate, overview, printed, project, SESSION, tempDir, TOKEN, viteApp, write } from "./helpers.js";
@@ -69,7 +69,21 @@ describe("genclass fix: which problem, which agent (src/fix.mjs)", () => {
     expect(findAgents("Codex", find).map((a) => a.cmd)).toEqual(["codex"]);
     expect(findAgents("claude", find)).toEqual([]);
     // the prompt is one argument, never a shell line
-    expect(AGENTS.map(([cmd, , args]) => [cmd, args("P")])).toEqual([["claude", ["P"]], ["codex", ["P"]], ["cursor-agent", ["P"]], ["gemini", ["-i", "P"]]]);
+    expect(AGENTS.map(([cmd, , args]) => [cmd, args("P")])).toEqual([["claude", ["P"]], ["codex", ["P"]], ["cursor-agent", ["P"]], ["gemini", ["-i", "P"]], ["grok", ["P"]]]);
+  });
+
+  it("Grok Build is `grok` with the prompt as its one argument, picked by command or name and looked for last (docs.grok.com/build, 2026-12-17)", () => {
+    const all = (cmd: string) => `/bin/${cmd}`;
+    // every agent a machine had before still starts first: grok is new here and has not been run by this command
+    expect(findAgents(null, all).map((a) => a.cmd)).toEqual(["claude", "codex", "cursor-agent", "gemini", "grok"]);
+    for (const word of ["grok", "Grok", "Grok Build", "grok build"]) expect(findAgents(word, all).map((a) => [a.cmd, a.name]), word).toEqual([["grok", "Grok Build"]]);
+    expect(findAgents(null, (cmd: string) => (cmd === "grok" ? "/bin/grok" : null)).map((a) => a.name)).toEqual(["Grok Build"]);
+    // interactive, never -p (which answers once and exits), and no session MCP flag: its docs list none
+    const grok = AGENTS.find(([cmd]) => cmd === "grok")!;
+    expect(grok[2]("P", { command: "npx", args: ["-y", "@genclass/mcp@1.2.3"] })).toEqual(["P"]);
+    expect(SESSION_MCP.has("grok")).toBe(false);
+    // the legacy command stays while Grok Build's docs still name it
+    expect(findAgents("cursor-agent", all).map((a) => a.name)).toEqual(["Cursor"]);
   });
 
   it("Claude Code and Codex start with GenClass's MCP server for that session, when the folder has none (2026-11-25)", async () => {
@@ -82,6 +96,7 @@ describe("genclass fix: which problem, which agent (src/fix.mjs)", () => {
     // the others have no such flag: the prompt alone
     expect(byCmd["cursor-agent"]).toEqual(["P"]);
     expect(byCmd.gemini).toEqual(["-i", "P"]);
+    expect(byCmd.grok).toEqual(["P"]);
     // this build's pinned server; none when the folder already has it (the person's own entry wins)
     expect(sessionMcp("/x", () => ({ files: [] }))).toEqual({ command: "npx", args: ["-y", expect.stringMatching(/^@genclass\/mcp@\d+\.\d+\.\d+/)] });
     expect(sessionMcp("/x", () => ({ files: [".mcp.json"] }))).toBeNull();
@@ -99,6 +114,7 @@ describe("genclass fix: which problem, which agent (src/fix.mjs)", () => {
     expect(seen.find(([c]) => c.startsWith("codex"))![1]).toContain("-c");
     expect(seen.find(([c]) => c.startsWith("gemini"))![1]).toEqual(["-i", "P"]);
     expect(seen.find(([c]) => c.startsWith("cursor-agent"))![1]).toEqual(["P"]);
+    expect(seen.find(([c]) => c.startsWith("grok"))![1]).toEqual(["P"]);
   });
 
   it("copyText tries the platform's clipboard commands in turn and says whether one took it", async () => {
