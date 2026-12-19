@@ -59,6 +59,10 @@ Every plan has the Live view, Cluks, heatmaps, layout checks, live fixes and the
 - **Trial**: 7 days, once per store; days used on an earlier subscription count.
 - **Test charges** (no money moves): on development stores, and on the stores `SHOPIFY_TEST_SHOPS` names
   (a collector setting: myshopify.com hosts, comma separated, or `*`).
+- **Only an app in a Shopify Partner organization can charge.** An app made in a Dev Dashboard organization that
+  belongs to a store gets "this application is currently owned by a Shop. It must be migrated to the Shopify partners
+  area before it can create charges with the API" (seen 2026-12-19); the Plan page shows Shopify's words. Make the app
+  in a Partner organization (partners.shopify.com) with public distribution, then link this folder to it.
 
 ## Setup (owner steps, in order)
 
