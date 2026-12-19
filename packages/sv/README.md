@@ -28,7 +28,7 @@ Svelte + Vite project it stops with "Requires SvelteKit".
 
 | file | change |
 |---|---|
-| `package.json` | adds `@genclass/runtime` `^0.3.0-beta.1` to `dependencies` (the release the GenClass README documents; the range takes later 0.3.0 betas and 0.3.x) |
+| `package.json` | adds `@genclass/runtime` `^0.3.0` to `dependencies` (what `npm install @genclass/runtime` writes today; the range takes 0.3.x) |
 | `src/hooks.client.ts` (or `.js`) | `import "@genclass/runtime/auto";` as the first line. Creates the file if the app has none; an existing file keeps all its code |
 | `src/app.html` | with telemetry off (the default): `<meta name="genclass" content="telemetry=off" />` in `<head>` |
 

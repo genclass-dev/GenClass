@@ -1,7 +1,10 @@
 # Listing GenClass in the Vue and Angular communities
 
 Research and draft entries, written 2026-10-24. Nothing is submitted from this repository. Two channels per framework
-were checked: the framework's own site, and the community "awesome" list.
+were checked: the framework's own site, and the community "awesome" list. State on 2026-12-08: the runtime is
+`@genclass/runtime` 0.3.0, the stable release and npm's `latest` (`npx @genclass/runtime init`, or `npx genclass` for
+the whole setup); `@genclass/nuxt` 0.1.0 is not on npm yet; the repository is https://github.com/genclass-dev/GenClass.
+The lists' own rules below were read on 2026-10-24 and not read again.
 
 ## Vue: awesome-vue
 
@@ -31,13 +34,16 @@ monitoring of component renders and reactive dependency tracking"). The alternat
 
 - The checklist asks for a demo or screenshots and a CONTRIBUTING section in the project's README. The repository has
   `CONTRIBUTING.md` at its root and the runtime's README shows console output; the maintainers may read "README" as
-  the repository's. Add a screenshot of the overlay to the root README, and a "Contributing" line pointing at
-  `CONTRIBUTING.md`, before opening the PR.
+  the repository's. On 2026-12-08 the root README has no screenshot and names `CONTRIBUTING.md` only in its table of
+  folders. Add a screenshot (a finding in the console or on the dashboard; the overlay is opt-in since 2026-11-16 and
+  is not what a new install shows), and a "Contributing" line pointing at `CONTRIBUTING.md`, before opening the PR.
 - "Not a commercial product": the library is Apache-2.0 and works without an account; genclass.dev sells dashboards on
   top of it. The entry links the library, not the site, and the description says what the library does. Be ready for
   the question.
 - GenClass is not Vue-specific. The honest hook is the Vue path: `templates/vue-vite` and the `@genclass/nuxt`
-  module. Automatic state discovery does not cover Vue refs or Pinia, so the description must not imply it does.
+  module. The draft entry says "or the Nuxt module", so open the PR after `@genclass/nuxt` is on npm
+  (`release-nuxt.yml`), or take those words out. Automatic state discovery does not cover Vue refs or Pinia, so the
+  description must not imply it does.
 
 **Draft entry** (Dev Tools > Inspect, appended at the end of the list):
 
@@ -98,8 +104,9 @@ discovered automatically; the description must not imply they are.
 
 ## Checklist for either PR
 
-1. The package versions the templates name are on npm (the runtime is; `@genclass/nuxt` and `@genclass/astro` are not
-   yet).
-2. The linked README has a screenshot or a short demo recording of the overlay (awesome-vue asks for one).
+1. The package versions the templates name are on npm. On 2026-12-08 the runtime is (0.3.0, `latest`; the templates
+   ask for `^0.3.0`); `@genclass/nuxt` and `@genclass/astro` 0.1.0 are not yet (`release-nuxt.yml`,
+   `release-astro.yml`), so `templates/nuxt` and `templates/astro` cannot be installed from npm.
+2. The linked README has a screenshot or a short demo recording (awesome-vue asks for one).
 3. One PR per list, one entry per PR, appended at the end of its category, with the list's exact line format.
 4. Reply to review questions with numbers from `docs/runtime/RESULTS.md` and `compat/RESULTS.md`, not adjectives.

@@ -10,7 +10,10 @@ submitted.
   version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.4 are there; both checked 2026-12-05 with
   `npm view @genclass/mcp version` and `https://registry.modelcontextprotocol.io/v0/servers?search=genclass`). The
   page side, `@genclass/runtime` 0.3.0 with the agent link (`@genclass/runtime/agent`), is on npm as `latest`. New
-  versions go out only through `.github/workflows/release-mcp.yml` (AGENTS.md rule 9).
+  versions go out only through `.github/workflows/release-mcp.yml` (AGENTS.md rule 9). The npm side was checked
+  again on 2026-12-08 (`npm view <package> dist-tags`): `@genclass/mcp` `latest` is 0.2.4, `@genclass/runtime`
+  `latest` and `beta` are both 0.3.0, `@genclass/playwright` `latest` is 0.1.0; nothing in this file needed a new
+  version, install line or repository address.
 - **Measured on one page.** In headless Chromium (`packages/mcp/test/e2e/race.e2e.mjs`, docs/runtime/AGENT.md
   section 7): a search page whose results are written by each response, on an in-order backend that answers in
   40 ms. `genclass_explore` (2 baselines, 6 reordered runs, `slow_ms: 600`) found the race in **5 of 6** reordered
