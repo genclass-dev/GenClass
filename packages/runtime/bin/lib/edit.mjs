@@ -1,6 +1,13 @@
 // Text edits for `genclass-runtime init|remove`. Everything init adds carries a marker:
 //   - single lines:  `import genclass from "@genclass/runtime/auto"; // genclass:init`
 //   - blocks (files init creates): from a line containing `genclass:init start` to one containing `genclass:init end`
+//   - the coding-agent link (development builds only), in two forms. `init --agent-link` (agent-link.mjs) writes its
+//     imports and its call as marked lines right after the /auto import or a hand-written GenClass.init() (unmarked
+//     inside a block init created). The one packages/cli/src/agentlink.mjs plans is a file of its own,
+//     genclass.agent.(ts|js), that starts with init's created-file header (deleted as genclass.config is), and one
+//     marked line importing it right after the marked /auto import or after the block of a file init created; in
+//     Astro one marked `<script>` line after init's. Earlier alpha forms (a block in the entry, or its imports and its
+//     call in two blocks) are taken out wherever they stand
 //   - three inline forms, used only when the place to insert shares its line with other code (a one-line <head> or
 //     <body>): `<GenClassInit />{/* genclass:inline */}`, `<script>... // genclass:inline</script>` (Astro) and
 //     `<script ...></script><!-- genclass:inline -->` (HTML)
@@ -135,12 +142,23 @@ const AGENT_IMPORT = String.raw`import\{connectAgent\}from"@genclass/runtime/age
 const AGENT_ARG = String.raw`(?:GenClass\.runtime|[A-Za-z_$][\w$]*)`;
 const AGENT_LINE = String.raw`if\(${COND}\)connectAgent\(${AGENT_ARG}\);?`;
 const AGENT_BLOCK = String.raw`if\(${COND}\)\{connectAgent\(${AGENT_ARG}\);?\}`;
+// the coding-agent link (packages/cli/src/agentlink.mjs): the same two imports and the call, or (Next.js, where init
+// bound `genclass`) the dynamic import that mirrors the devtools line, with the runtime as GenClass.init() in the
+// link's own file (`genclass` in the entry, as the earlier alpha wrote it); each also with braces
+const AGENT_IMPORTS = AGENT_RT + AGENT_IMPORT;
+const AGENT_CALL = String.raw`connectAgent\(GenClass\.init\(\)\)`;
+const AGENT_DYNAMIC = String.raw`import\("@genclass/runtime/agent"\)\.then\(\(\{connectAgent\}\)=>connectAgent\((?:genclass|GenClass\.init\(\))\)\)`;
+// the entry's line importing the link's file (genclass.agent.ts, imported without its extension, or genclass.agent.js)
+const IMPORT_AGENT = String.raw`import"(?:\.{1,2}/)+(?:[\w.-]+/)*genclass\.agent(?:\.[cm]?[jt]s)?";?`;
+// the link's call as a statement (also with braces), as it stands in a block, or inside Nuxt's plugin function
+const AGENT_STMT = String.raw`if\(${COND}\)${AGENT_CALL};?|if\(${COND}\)\{${AGENT_CALL};?\}`;
 /** Statements init writes on one marked line (normalised, see norm()). */
 const LINE_RE = new RegExp(
   "^(?:" +
     [
       IMPORT_AUTO,
       IMPORT_CONFIG,
+      IMPORT_AGENT,
       META_CONFIG,
       DEV_LINE,
       DEV_BLOCK,
@@ -153,6 +171,8 @@ const LINE_RE = new RegExp(
       String.raw`<GenClassInit/>`,
       String.raw`<script[^<>]*></script>`,
       String.raw`<script>${IMPORT_AUTO}(?:${DEV_LINE})?</script>`,
+      // Astro: the coding-agent link's own <script> line after init's
+      String.raw`<script>${AGENT_IMPORTS}if\(${COND}\)${AGENT_CALL};?</script>`,
     ].join("|") +
     ")$",
 );
@@ -172,8 +192,14 @@ const BLOCK_RE = new RegExp(
       AGENT_BLOCK,
       String.raw`importtype\{AppProps\}from"next/app";?`,
       String.raw`exportfunctionGenClassInit\(\)\{returnnull;?\}`,
-      String.raw`exportdefaultdefineNuxtPlugin\(\(\)=>\{(?:${DEV_LINE}|${DEV_BLOCK})?\}\);?`,
+      // Nuxt's plugin: empty, or the devtools line; the link's call may stand in it too (lines added by hand)
+      String.raw`exportdefaultdefineNuxtPlugin\(\(\)=>\{(?:${DEV_LINE}|${DEV_BLOCK}|${AGENT_STMT})*\}\);?`,
       String.raw`exportdefaultfunctionApp\(\{Component,pageProps\}(?::AppProps)?\)\{return\(?<Component\{\.\.\.pageProps\}/>\)?;?\}`,
+      // the coding-agent link packages/cli/src/agentlink.mjs writes (development builds only): its own file's block, or
+      // (the earlier alpha) a block after GenClass's import; its two imports are AGENT_RT and AGENT_IMPORT, above
+      AGENT_STMT,
+      String.raw`if\(${COND}\)${AGENT_DYNAMIC};?`,
+      String.raw`if\(${COND}\)\{${AGENT_DYNAMIC};?\}`,
     ].join("|") +
     ")*$",
 );
@@ -344,6 +370,21 @@ function stripInline(text) {
 
 /** The text without what init added (see planRemoval; unrecognised marked lines are kept). */
 export const removeMarked = (text) => planRemoval(text).text;
+
+// The first line of every file init creates (plan.mjs createFile, the Svelte add-on) and of the coding-agent link's
+// file (packages/cli/src/agentlink.mjs AGENT_FILE_START): its own block's start marker.
+const CREATED_HEADER = new RegExp(String.raw`^\s*//\s*${MARK} start: GenClass Runtime\b`);
+
+/**
+ * Whether remove deletes the file rather than writes `after` (planRemoval's text) back: init created it, so it starts
+ * with init's own header block, and nothing is left once init's lines are out. A file of the person's own, empty
+ * too, that init or the coding-agent link only added lines or blocks to is written back as it was.
+ */
+export function createdByInit(before, after) {
+  if (String(after ?? "").trim() !== "") return false;
+  const first = partsOf(String(before ?? "").replace(/^\uFEFF/, "")).find((l) => l.trim() !== "") ?? "";
+  return CREATED_HEADER.test(first);
+}
 
 // ------------------------------------------------------------------------------------------ mode switch
 

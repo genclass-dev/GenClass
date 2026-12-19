@@ -1,7 +1,9 @@
 // Live Watch and recordings: the first-load stub (docs/runtime/LIVE-WATCH.md section 2). It answers runtime.watch and,
 // once the app turned it on (InitOptions.watch or runtime.watch.start()) while telemetry runs with the app's token or
-// a custom endpoint, imports the chunk (src/watch/index.ts) that records the screen. Off means nothing: no listener,
-// no import, no request. Everything else lives in the chunk, so this file stays small (test/bundle.test.ts).
+// a custom endpoint (and, under InitOptions.consent, the visitor granted analytics, as for interaction analytics),
+// imports the chunk (src/watch/index.ts) that records the screen. Off means nothing: no listener, no import, no
+// request. Everything else lives in the chunk (and a consent withdrawal in src/consent.ts), so this file stays small
+// (test/bundle.test.ts).
 
 import type { RuntimeImpl } from "../runtime.js";
 import type { WatchStatus } from "../types.js";
@@ -30,7 +32,8 @@ export function startWatch(rt: RuntimeImpl, on: unknown): WatchStatus {
     start(): boolean {
       const t = rt.telemetry as TelemetryClient | undefined;
       if (!s.enabled) {
-        s.reason = !t?.enabled ? "telemetry-off" : t.token || t.endpoint != DEFAULT_TELEMETRY_ENDPOINT ? undefined : "no-token";
+        // consent (InitOptions.consent): the visitor's `analytics` choice (diagnostics waiting: "telemetry-off")
+        s.reason = !rt.cs.analytics ? "consent" : !t?.enabled ? "telemetry-off" : t.token || t.endpoint != DEFAULT_TELEMETRY_ENDPOINT ? undefined : "no-token";
         if (!s.reason) {
           s.enabled = true;
           const n = ++gen;

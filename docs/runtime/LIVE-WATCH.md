@@ -73,6 +73,14 @@ the collector sees where each request comes from (the runtime cannot tell a prov
 first, leave it off and call `runtime.watch.start()` once the visitor agrees; `runtime.watch.stop()` stops and forgets
 the tab's recording.
 
+With the runtime's consent gate (`consent: "pending"`, the alpha line; CONTRACT section 17, TELEMETRY.md "Consent";
+merged 2026-12-05, which part covers it is the owner's to confirm) Live Watch goes with analytics: the stub refuses to
+start (`runtime.watch.reason` `"consent"`) until the visitor grants `analytics`, and telemetry, which it needs, waits
+for `diagnostics`. The consent chunk (`src/consent.ts`) starts a recording the app turned on at the grant, and on a
+withdrawal of either part calls `stop()`, which forgets the tab's entry. The recorder reads and writes that entry
+through the runtime's own storage, so it waits for `storage` consent too: until then each page load is a recording of
+its own, and a denial removes the entry (one an earlier page load left too).
+
 ## 3. The format (`genclass-watch/1`)
 
 A chunk is a JSON array of events, gzip-compressed by the browser (`CompressionStream`). Each event is an array whose

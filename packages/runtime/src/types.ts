@@ -971,6 +971,7 @@ export interface InitOptions {
    * `init --analytics` writes it; the `genclass` command's setup does unless it is run with `--no-analytics`.
    * Since 0.3.0-beta.1 (0.2.x ignores it). When the
    * analytics code does not load, `runtime.analytics.reason` is "error" (the script tag also warns on the console).
+   * Under `consent` they also wait for the visitor's `analytics` (and `diagnostics`) consent.
    */
   analytics?: boolean;
   /**
@@ -990,9 +991,35 @@ export interface InitOptions {
    * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording.
    * genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them).
    * Anywhere else the app asks first, leave it off and call `runtime.watch.start()` once the visitor agrees. Also `data-watch="on"`, `<meta name="genclass" content="watch=on">`,
-   * `window.GENCLASS_CONFIG.watch`. Since 0.3.0-beta.8.
+   * `window.GENCLASS_CONFIG.watch`. Since 0.3.0-beta.8. Under `consent` it goes with analytics: it records once the
+   * visitor grants `analytics` and `diagnostics`, keeps its `sessionStorage` entry only with `storage` granted too, and
+   * a withdrawal stops it and removes the entry.
    */
   watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
+  /**
+   * A consent gate, for sites that ask visitors first (the EU, EEA and UK: ePrivacy Article 5(3) covers reading
+   * device facts and sending them, and storing on the device; TELEMETRY.md "Consent"). **Unset (the default): no
+   * gate**, everything works as without this option. `"pending"`: GenClass starts and observes on the page, locally
+   * only, until the app calls `runtime.consent(...)` (or `GenClass.consent(...)`) with the visitor's choice: no
+   * diagnostics request, no analytics, no Live Watch recording (`watch` goes with analytics and diagnostics), no read
+   * or write of GenClass's own `localStorage` / `sessionStorage` entries
+   * and no model download (so no request to cdn.jsdelivr.net, no worker, no Cache Storage). Each part then starts
+   * when it is granted, from that point (diagnostics never include what happened before), and stays off while it is
+   * pending or denied. `"denied"`: every part denied (a later grant still starts it). `"granted"`: every part
+   * granted. An object grants (true) or denies (false) single parts; the parts it leaves out are pending: `{ model: true }` for a
+   * model served from your own site (model.baseUrl), the rest waiting. With the option, every part starts pending
+   * and the option's own grants apply a moment after start (the code that applies a choice is a lazy chunk), so even
+   * `"granted"` starts diagnostics then rather than at once. Every opt-out still wins over a grant (Global Privacy
+   * Control, `telemetry: false`, `?genclass=no-telemetry` in the URL the page started on, local hosts), and a part the
+   * app did not turn on (`analytics`, `watch`, `learn.persist`) is not turned on by its consent. Read once at start (a later
+   * `GenClass.init()` on a running runtime ignores it, with one console warning); also
+   * `window.GENCLASS_CONFIG.consent`, `<meta name="genclass" content="consent=pending">` and `data-consent="pending"`
+   * on the script tag (those two take "pending" and "denied" only, and fail closed: any value but "denied", a bare
+   * key, "granted" or a typo included, is "pending"). Not gated: the observers (in memory), the measured visual checks and the devtools
+   * overlay (local, nothing sent or stored), your own `sinks`, and the coding-agent link (development only).
+   * Unreleased (the alpha line after 0.3.0).
+   */
+  consent?: "pending" | "granted" | "denied" | ConsentChoices;
   /**
    * Automatic state discovery: find the app's state without registering stores. **Default: on in the zero-code
    * entries** (`@genclass/runtime/auto*`, the script tag); off with `GenClass.init()` / `createRuntime()` unless set
@@ -1036,6 +1063,35 @@ export interface InitOptions {
    */
   scope?: "app" | "functions";
 }
+
+/**
+ * The visitor's choice per part of GenClass (InitOptions.consent, Runtime.consent): true granted, false denied, left
+ * out unchanged (pending at start). Map them from your consent banner's categories (TELEMETRY.md "Consent").
+ */
+export interface ConsentChoices {
+  /** Anonymous diagnostics (InitOptions.telemetry) to genclass.dev, or to your own `telemetry.endpoint`. */
+  diagnostics?: boolean;
+  /**
+   * Interaction analytics (InitOptions.analytics) with their one `localStorage` entry, the visit id. They are sent as
+   * diagnostics, so they need `diagnostics` too.
+   */
+  analytics?: boolean;
+  /**
+   * GenClass's own `localStorage` and `sessionStorage` entries: learned state (`learn.persist`,
+   * `learn.expectations`; "genclass:learn" and its session ordinal), the act/observe bucket (`sample`) and the
+   * breaker's trip ("genclass:bucket", "genclass:breaker"). Not given: GenClass keeps them in memory for the page.
+   */
+  storage?: boolean;
+  /**
+   * Downloading and running the on-device model (InitOptions.model): its files and ONNX Runtime's wasm come from
+   * cdn.jsdelivr.net unless `model.baseUrl` / `ortWasmPaths` name your own site, and are kept in Cache Storage
+   * ("genclass-runtime-v1", or `model.cacheName`). Not given: no worker, no download, observe without a diagnosis.
+   */
+  model?: boolean;
+}
+
+/** Runtime.consent(): each part's state now. Without InitOptions.consent every part starts "granted". */
+export type ConsentState = { readonly [K in keyof ConsentChoices]-?: "granted" | "denied" | "pending" };
 
 /**
  * InitOptions.learn: what GenClass learns about the page (transition profiles per operation, flow expectations per
@@ -1384,7 +1440,10 @@ export interface TelemetryTransport {
 /** runtime.telemetry: whether this page sends diagnostics, and why not. */
 export interface TelemetryStatus {
   readonly enabled: boolean;
-  /** Off: "option", "headless", "url", "localStorage", "gpc", "sampled-out", "no-crypto", "no-transport", "kill-switch". */
+  /**
+   * Off: "option", "headless", "url", "localStorage", "gpc", "sampled-out", "no-crypto", "no-transport",
+   * "kill-switch", "local", "disabled", "consent" (InitOptions.consent: `diagnostics` pending or denied).
+   */
   readonly reason?: string;
   readonly endpoint?: string;
   /** Random per page load (not persisted). */
@@ -1404,12 +1463,13 @@ export interface AnalyticsStatus {
   /**
    * Off: "option" (not turned on), "telemetry-off" (telemetry is off: an opt-out, Global Privacy Control, a local
    * host), "no-token" (no app token and the default endpoint), "stopped" (`stop()`), "error" (the analytics code did
-   * not load).
+   * not load), "consent" (InitOptions.consent: `analytics` or `diagnostics` pending or denied).
    */
   readonly reason?: string;
   /**
    * Start recording now (after the visitor consented, or to turn analytics on without the init option). Returns
-   * whether they are on; does nothing while telemetry is off or without a token.
+   * whether they are on; does nothing while telemetry is off, without a token, or under InitOptions.consent before
+   * the visitor granted `analytics` and `diagnostics` (with `analytics: true` set, that grant starts them itself).
    */
   start(): boolean;
   /**
@@ -1427,12 +1487,16 @@ export interface WatchStatus {
    * or 3 sends failed in a row), "plan" (the app's plan records no more this month, or the collector has no Live
    * Watch), "unavailable" (the collector did not answer), "sampled-out" (`sample`), "too-big" (a page over 25,000
    * nodes), "limit" (an hour or 8 MB in one recording), "automation" (a crawler or an automated browser),
-   * "unsupported", "no-crypto".
+   * "unsupported", "no-crypto", "consent" (InitOptions.consent: the visitor has not granted analytics, or withdrew
+   * analytics or diagnostics; a grant starts it again).
    */
   readonly reason?: string;
   /** The tab's recording id while one runs (the dashboard's Recordings list shows it). */
   readonly recording: string | null;
-  /** Start recording (after the visitor consented). Returns whether it is on; nothing while telemetry is off. */
+  /**
+   * Start recording (after the visitor consented). Returns whether it is on; nothing while telemetry is off, nor under
+   * InitOptions.consent before the visitor grants analytics.
+   */
   start(): boolean;
   /** Stop recording and remove the tab's recording entry (the visitor withdrew consent). `start()` turns it on again. */
   stop(): void;
@@ -1740,7 +1804,10 @@ export interface RuntimeEvents {
 }
 
 export interface Runtime {
-  /** Resolves when the model is loaded (immediately when there is no model). Accessing it starts a lazy load. */
+  /**
+   * Resolves when the model is loaded (immediately when there is no model, or while the built-in model's consent is
+   * pending or denied; at the withdrawal when one was awaited during a download). Accessing it starts a lazy load.
+   */
   readonly ready: Promise<void>;
   readonly status: ModelStatus;
   readonly mode: Mode;
@@ -1812,6 +1879,27 @@ export interface Runtime {
   readonly analytics?: AnalyticsStatus;
   /** Live Watch and recordings for this page (InitOptions.watch, beta): whether it is recorded, and the consent switch. */
   readonly watch?: WatchStatus;
+  /**
+   * The visitor's consent (InitOptions.consent; TELEMETRY.md "Consent"), from your consent banner: `true` (or
+   * "granted") grants every part, `false` (or "denied") denies every part, an object sets the parts it names and leaves
+   * the rest as they are; no argument only reads. Resolves with each part's state once applied (the consent code is a
+   * small lazy chunk; null if it could not load, and then nothing changed). A grant starts that part from now:
+   * diagnostics (a new `runtime.telemetry` whose summaries count the runtime from the grant; every opt-out still wins,
+   * a `?genclass=no-telemetry` the page started with too), analytics the app turned on (`analytics: true` or an earlier
+   * `runtime.analytics.start()`) and Live Watch it turned on (`watch`, once analytics and diagnostics are both
+   * granted), storage (learned state from earlier visits is read and kept from now on; the
+   * session's act/observe bucket and breaker trip are read, or this page's stored), the model (loaded as
+   * `model.preload` and `model.loadIf` say: now for "eager", once the page has loaded and the browser is idle for
+   * "idle", at the first salient situation for "lazy"). A denial withdraws that part now: diagnostics and analytics
+   * stop and what they had queued is dropped, a Live Watch recording stops (analytics or diagnostics withdrawn),
+   * GenClass's own storage entries are removed (the analytics visit entry and Live Watch's tab entry too), the model
+   * is no longer consulted, a download in progress stops and its Cache Storage copy is deleted (a
+   * model already loaded stays in memory, unused, until the page closes). Without the
+   * `consent` option every part starts granted, and a denial withdraws what runs the same way (diagnostics already
+   * sent before it stay sent: that is what the option is for). Explicit `ask()` / `decide()` calls still use a model
+   * already in memory. Never rejects.
+   */
+  consent(choices?: boolean | ConsentChoices | InitOptions["consent"]): Promise<ConsentState | null>;
   /**
    * The last `n` measured visual check findings (InitOptions.visual), oldest first; at most 200 are kept. An empty
    * list until the checks have run (or when they are off).

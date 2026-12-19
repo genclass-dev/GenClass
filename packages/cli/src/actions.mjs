@@ -1,5 +1,7 @@
 // What each step of `genclass setup` does when it is its turn: sign in, add the runtime, watch for the first page,
-// add the workflow file and check the GitHub App, connect a coding agent. Each returns "done", "skipped" or "failed".
+// add the workflow file and check the GitHub App, connect a coding agent (its MCP server, the skill, and the dev page's
+// link to it: agentlink.mjs, or for a setup by hand the runtime CLI's `init --agent-link`). Each returns "done",
+// "skipped" or "failed".
 //
 // Invariants:
 // - Nothing is written before the person has seen what will be written and said yes (or passed --yes). The runtime is
@@ -26,9 +28,10 @@ import { run as runLogin } from "../../runtime/bin/lib/login.mjs";
 import { c, interactive, out, printChange, stopOnEnter, sym } from "../../runtime/bin/lib/ui.mjs";
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
-import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
-import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLOW_PATH } from "./state.mjs";
-import { agree, bad, clean, good, note, planCard, spinner, warn } from "./tui.mjs";
+import { planAgentLink as planRuntimeLink } from "../../runtime/bin/lib/agent-link.mjs";
+import { devCommand, installedRuntime, planAgentLink } from "./agentlink.mjs";
+import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, runtimeLinkPlan, WORKFLOW_PATH } from "./state.mjs";
+import { agree, bad, clean, good, note, planCard, spinner, warn, width, wrap } from "./tui.mjs";
 import { planViteSettings } from "./vite.mjs";
 
 /** Resolves after `ms`, or at once when `signal` aborts. */
@@ -468,6 +471,7 @@ export async function watchFirstPage(state, o = {}) {
     const ok = await agree("Is your site deployed with GenClass in it? I will watch for its first page for two minutes", false);
     if (!ok) {
       note("No problem. Deploy as you normally do, open the live site once, and run genclass again: this step turns green by itself.");
+      nowNote(state);
       return "skipped";
     }
   } else return "skipped";
@@ -486,7 +490,14 @@ export async function watchFirstPage(state, o = {}) {
   }
   await stop.done();
   sp.stop("warn", "Nothing arrived yet. GenClass sends nothing from localhost or a private address; run npx genclass again after the live site was opened.");
+  nowNote(state);
   return "skipped";
+}
+
+/** The dashboard step's line on what can be seen before any deploy (state.mjs, its `now`), when there is one. */
+function nowNote(state) {
+  const now = state.steps?.find((s) => s.id === "dashboard")?.now;
+  if (now) note(now);
 }
 
 // ------------------------------------------------------------------------------------------------ 4. pull requests
@@ -681,89 +692,201 @@ export function writeSkill(dir) {
   }
 }
 
+/** The dev-only coding-agent link for the folder (agentlink.mjs planAgentLink), or null when it cannot be read. */
+export function agentLinkPlan(cwd) {
+  return linkPlans(cwd).link;
+}
+
 /**
- * The coding agent step: GenClass's MCP server in the project's agent configuration and the skill next to it (shown
- * first; skipped when a configuration already names it), then the dev-only lines that connect the running app to that
- * server (the runtime CLI's `init --agent-link`, which shows them and asks like init's other edits; --yes applies).
- * Ends with what is left: the agent has to load its MCP servers again.
+ * The folder's plans for the dev-only coding-agent link: agentlink.mjs's (`link`, null when the folder cannot be
+ * read) and, for a setup by hand that agentlink.mjs leaves to the person, the runtime CLI's own `init --agent-link`
+ * lines (`byInit`, state.mjs runtimeLinkPlan; null otherwise).
  */
-export async function connectAgent(state, o = {}) {
-  if (!agentConfigs(state.cwd).length) {
-    const wrote = await writeAgentConfig(state, o);
-    if (wrote !== "done") return wrote;
+function linkPlans(cwd) {
+  let st;
+  try {
+    st = inspectProject({ cwd });
+  } catch {
+    return { link: null, byInit: null };
   }
-  const link = await linkApp(state, o);
+  let link = null;
+  try {
+    link = planAgentLink(st);
+  } catch {
+    link = null;
+  }
+  return { link, byInit: runtimeLinkPlan(st, link) };
+}
+
+/** Numbered lines, each wrapped under its own text (not under its number). */
+function numbered(items) {
+  items.forEach((text, i) => {
+    const [first = "", ...rest] = wrap(text, width() - 2 - 7);
+    out(`    ${c.gray(`${i + 1}.`)} ${first}`);
+    for (const l of rest) out(`       ${l}`);
+  });
+}
+
+/**
+ * What is left once the agent is configured, and how to see GenClass work now. `outcome`: "linked" (the dev page is
+ * linked, now or before), "manual" (the link is not planned here: agentlink.mjs's `link` says why, which lines to
+ * add by hand and, when the installed runtime has no agent entry or none is installed, the upgrade to run first),
+ * "fresh" (no GenClass in the app yet, or no app: nothing to link) or "declined" (the link was not written). One line
+ * says what is left: the agent loads its MCP servers again (the owner, 2026-11-25). Then, for an app whose dev build
+ * runs GenClass now (linked, or a link to add by hand with the runtime installed: an older one without the agent
+ * entry, 0.2.x, prints its [GenClass] lines too, and the page is listed once the upgrade and the lines are in), how to
+ * see it work before any deploy: the dev server, the [GenClass] lines in the browser console, the question for the
+ * agent. Not while no runtime is installed: the dev build has nothing to show until the upgrade installs it.
+ */
+export function afterAgent(state, link, outcome = link?.state === "linked" ? "linked" : link?.state === "manual" ? "manual" : "fresh") {
+  let project = null;
+  try {
+    project = detectProject(state.cwd);
+  } catch {
+    project = null;
+  }
+  const lines = outcome === "manual" ? (link?.lines ?? []) : [];
+  const upgrade = outcome === "manual" ? (link?.upgrade ?? null) : null;
+  if (outcome === "manual" && link?.why) {
+    out();
+    warn(`Your dev page is not linked to the agent yet: ${link.why}.`);
+    if (lines.length) {
+      note(`Add these lines to ${link.where} (development builds only):`);
+      for (const l of lines) out(`    ${c.cyan(l)}`);
+    }
+  }
   const reload = "reload your coding agent's MCP servers (Claude Code: /mcp) or start a new session in this folder";
+  const byHand = [...(upgrade ? [`run ${upgrade}`] : []), ...(lines.length ? ["add the lines above to your app"] : [])];
+  out();
   note(
-    link === "linked"
+    outcome === "linked"
       ? `Left to do: ${reload}, and open your app's dev server. npx genclass fix needs neither reload: it starts Claude Code and Codex with GenClass attached.`
-      : link === "manual"
-        ? `Left to do: add the lines above to your app, then ${reload}.`
-        : link === "fresh"
+      : outcome === "manual"
+        ? `Left to do: ${byHand.length ? `${byHand.join(", ")}, then ` : ""}${reload}.`
+        : outcome === "fresh"
           ? `Left to do: ${reload}. Once GenClass is in your app (npx genclass setup), this step also connects your running app.`
           : `Left to do: the lines that connect your running app (npx genclass setup offers them again), then ${reload}.`,
   );
-  return "done";
+  // with no runtime installed the dev build has nothing to show yet (the upgrade installs it first); one without the
+  // agent entry (0.2.x) runs there already, and its page is listed once the upgrade and the lines are in
+  if (outcome !== "linked" && !(outcome === "manual" && (!upgrade || installedRuntime(state.cwd)))) return;
+  const dev = devCommand(project);
+  out();
+  out(`  ${c.bold("See it work now")} ${c.gray("(before any deploy)")}`);
+  numbered([
+    `Start your dev server${dev ? ` (${c.cyan(dev)})` : ""} and open the page on localhost.`,
+    "GenClass prints [GenClass] lines in the browser console: what it watches, and anything it flags.",
+    outcome === "manual" && lines.length
+      ? `Once your coding agent has GenClass's tools, ask it "is GenClass connected?": it lists your page once ${upgrade ? `${upgrade} has run and ` : ""}those lines are in.`
+      : outcome === "manual"
+        ? "Without the link, your coding agent's GenClass tools still audit any page you name (genclass_scan)."
+        : `Once your coding agent has GenClass's tools, ask it "is GenClass connected?", or to explore a flow (search, save, checkout) for races.`,
+  ]);
 }
 
 /**
- * The agent link in the app's entry (runtime bin/lib/agent-link.mjs): "linked" (now or before), "fresh" (no GenClass
- * in the app yet: nothing to link), "manual" (no known place: the lines were printed) or "declined".
+ * The Coding agent step (state.mjs, step "agent"): GenClass's MCP server in the project's agent configuration and the
+ * skill next to it (unless a configuration names GenClass's server already), then the dev-only link that connects the
+ * running app to that server, where it can be planned (the owner, 2026-11-25: "the mcp setup leaves the app
+ * unwired"). A setup init wrote gets a file of its own, imported right after GenClass's import (agentlink.mjs), in the
+ * same preview as the MCP server and the skill: everything is shown first and asked once (Enter is the yes; --yes
+ * writes without asking; in the walk an edit to the app's own source is still asked for after its diff). A setup by
+ * hand, which agentlink.mjs leaves to the person, gets the runtime CLI's `init --agent-link` lines in its entry
+ * instead (state.mjs runtimeLinkPlan), which init shows and asks for like its other edits (--yes applies). Without a
+ * terminal and without --yes nothing is written. "done" once the MCP server is configured and the link is in, or
+ * cannot be planned here (then the lines to add are printed instead); it ends with what is left (afterAgent).
+ */
+export async function connectAgent(state, o = {}) {
+  const cwd = state.cwd;
+  const root = state.git?.root;
+  const configured = [...new Set([...agentConfigs(cwd), ...(root && root !== cwd ? agentConfigs(root) : [])])];
+  const plan = configured.length ? null : planAgentConfig(cwd);
+  const { link, byInit } = linkPlans(cwd);
+  const linkChanges = link?.state === "planned" ? link.changes : [];
+  // the skill goes with the MCP server (a rerun replaces it while it has its marker), or alone when it is missing
+  const skill = !!plan?.change || (configured.length > 0 && !existsSync(join(cwd, SKILL_PATH)));
+  if (plan && !plan.change) {
+    warn(`${plan.reason}, so it was left alone. Add this to its "mcpServers" by hand:`);
+    out(`    ${c.cyan(`"genclass": ${JSON.stringify(mcpServer())}`)}`);
+  }
+  const names = [...(plan?.change ? [plan.file] : []), ...(skill ? ["the skill"] : []), ...(linkChanges.length ? ["the dev-only link"] : [])];
+  const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0]);
+  if (!names.length && !byInit) {
+    if (plan && !plan.change) return "skipped";
+    afterAgent(state, link);
+    return "done";
+  }
+  let failed = false;
+  if (names.length) {
+    const what = list(names);
+    // what is written is shown first, in one preview, as the runtime step's change is (with --yes too, so a coding
+    // agent that ran it sees what changed); one question for all of it
+    out();
+    if (plan?.change) printChange(plan.change);
+    for (const ch of linkChanges) printChange({ ...ch, file: ch.rel });
+    if (skill) note(`And ${SKILL_PATH}: how the agent uses GenClass's tools (a file you changed is left alone).`);
+    if (linkChanges.length) note("The link runs in development builds only, on pages served from this machine: a production build leaves it out, and npx genclass remove takes it out.");
+    out();
+    // in the walk (o.confirmed) the step's Enter was the yes for the MCP server and the skill, as its sentence says (the
+    // 0.3.9 rule); an edit to the app's own source (the link's import line) is asked for after its diff, as the runtime
+    // step's init and doctor --fix ask (pre-release check, 2026-11-14)
+    if (!o.yes && (!o.confirmed || linkChanges.length > 0)) {
+      if (!interactive()) {
+        note(`Not a terminal: run ${c.cyan("npx genclass setup --yes")} to write ${list([...names, ...(byInit ? ["the dev-only lines"] : [])])}.`);
+        return "skipped";
+      }
+      if (!(await agree(`Write ${what}?`))) return "skipped";
+    }
+    if (plan?.change) {
+      try {
+        mkdirSync(dirname(plan.path), { recursive: true });
+        writeFileSync(plan.path, plan.change.after);
+      } catch (e) {
+        bad(`Could not write ${plan.file}: ${e?.message ?? e}`);
+        return "failed";
+      }
+      good(`${plan.change.kind === "create" ? "Wrote" : "Updated"} ${c.bold(plan.file)} ${c.gray("(GenClass's MCP server)")}`);
+    }
+    // the skill is the procedure the agent follows with those tools; a file the person made their own is left alone
+    if (skill && writeSkill(cwd) === "written") good(`Wrote ${c.bold(SKILL_PATH)} ${c.gray("(how the agent uses them)")}`);
+    // in their order, the link's file before the line that imports it: a write that fails stops the rest, so the entry
+    // never imports a file that is not there
+    for (const ch of linkChanges) {
+      try {
+        writeFileSync(ch.file, ch.after);
+        if (ch.kind === "create") good(`Wrote ${c.bold(ch.rel)} ${c.gray("(the coding-agent link, development builds only)")}`);
+        else good(`Linked ${c.bold(ch.rel)} to your coding agent ${c.gray("(one import line after GenClass's)")}`);
+      } catch (e) {
+        failed = true;
+        bad(`Could not write ${ch.rel}: ${e?.message ?? e}`);
+        break;
+      }
+    }
+  } else if (!o.yes && !o.confirmed && !interactive()) {
+    note(`Not a terminal: run ${c.cyan("npx genclass setup --yes")} to write the dev-only lines.`);
+    return "skipped";
+  }
+  // a setup by hand: the runtime CLI's own init --agent-link shows its lines and asks for them (--yes applies)
+  const outcome = failed ? "declined" : byInit ? await linkApp(state, o) : linkChanges.length || link?.state === "linked" ? "linked" : link?.state === "manual" ? "manual" : "fresh";
+  afterAgent(state, link, outcome);
+  if (failed) return "failed";
+  if (plan && !plan.change) return "skipped";
+  // nothing written here and the lines declined: the step is where it was
+  return !names.length && outcome === "declined" ? "skipped" : "done";
+}
+
+/**
+ * The runtime CLI's own agent link for a setup by hand (runtime bin/lib/agent-link.mjs; state.mjs runtimeLinkPlan):
+ * `init --agent-link`, which shows the lines and asks like init's other edits (--yes applies). "linked" once they are
+ * in, else "declined".
  */
 async function linkApp(state, o) {
-  let st;
-  try {
-    st = inspectProject({ cwd: state.cwd });
-  } catch {
-    return "fresh";
-  }
-  if (st.fresh || st.project.refused || !st.project.framework) return "fresh";
-  const plan = planAgentLink(st.project, st.cwd, st.files);
-  if (plan.done) return "linked";
   out();
-  const code = await runInit("init", ["--cwd", st.cwd, "--agent-link", "--brief", ...(o.yes ? ["--yes"] : [])]);
-  if (!plan.changes.length) return "manual";
+  const code = await runInit("init", ["--cwd", state.cwd, "--agent-link", "--brief", ...(o.yes ? ["--yes"] : [])]);
   try {
     const now = inspectProject({ cwd: state.cwd });
-    return planAgentLink(now.project, now.cwd, now.files).done ? "linked" : "declined";
+    return planRuntimeLink(now.project, now.cwd, now.files).done ? "linked" : "declined";
   } catch {
     return code === 0 ? "linked" : "declined";
   }
-}
-
-/** Adds the MCP server to the project's agent configuration after showing the change, and the skill next to it. */
-async function writeAgentConfig(state, o = {}) {
-  const plan = planAgentConfig(state.cwd);
-  if (!plan.change) {
-    warn(`${plan.reason}, so it was left alone. Add this to its "mcpServers" by hand:`);
-    out(`    ${c.cyan(`"genclass": ${JSON.stringify(mcpServer())}`)}`);
-    return "skipped";
-  }
-  // what is written is shown first; it is asked for on its own, and in the walk the step's Enter was the yes (its
-  // sentence says what it adds, as the workflow step's does); --yes writes it
-  if (!o.yes) {
-    out();
-    printChange(plan.change);
-    note(`And ${SKILL_PATH}: how the agent uses GenClass's tools (a file you changed is left alone).`);
-    out();
-  }
-  if (!o.yes && !o.confirmed) {
-    if (!interactive()) {
-      note(`Not a terminal: run ${c.cyan("npx genclass setup --yes")} to write it.`);
-      return "skipped";
-    }
-    if (!(await agree(`Write ${plan.file} and the skill?`))) return "skipped";
-  }
-  try {
-    mkdirSync(dirname(plan.path), { recursive: true });
-    writeFileSync(plan.path, plan.change.after);
-  } catch (e) {
-    bad(`Could not write ${plan.file}: ${e?.message ?? e}`);
-    return "failed";
-  }
-  good(`${plan.change.kind === "create" ? "Wrote" : "Updated"} ${c.bold(plan.file)} ${c.gray("(GenClass's MCP server)")}`);
-  // the skill is the procedure the agent follows with those tools; a file the person made their own is left alone
-  const skill = writeSkill(state.cwd);
-  if (skill === "written") good(`Wrote ${c.bold(SKILL_PATH)} ${c.gray("(how the agent uses them)")}`);
-  return "done";
 }
