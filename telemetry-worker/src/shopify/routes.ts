@@ -561,9 +561,12 @@ const FRAMED_JS =
   `document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a||a.target)return;` +
   `var h=a.getAttribute("href")||"";if(h.charAt(0)==="#")return;try{var u=new URL(a.href,location.href);` +
   `if(u.origin===location.origin&&u.pathname===location.pathname)return}catch(x){return}a.target="_blank";a.rel="noopener"},true);`;
-/** What a store has no use for inside Shopify: the install commands (the theme embed is the install). */
+/**
+ * What a store has no use for inside Shopify: the install commands (the theme embed is the install), and the
+ * dashboard's own Sign in (the app's Home adds the store to an account).
+ */
 // Inside Shopify, paying goes through Shopify Billing only (App Store rule 1.2): no link to GenClass's own plans.
-const FRAMED_CSS = `#getc,.uh:has(+#getc),a[href*="/account/billing"]{display:none!important}`;
+const FRAMED_CSS = `#getc,.uh:has(+#getc),a[href*="/account/billing"],.sb-in{display:none!important}`;
 /** The Live view's frame (focus=watch): only the watch views, filling the frame, without the dashboard's rail and bar. */
 const FOCUS_CSS =
   `.sb-rail,.sb-top,.sb-pm,.skip,.sb-burger{display:none!important}.sb-shell,.sb-col,.sb-body{display:block!important;min-height:0!important}` +
@@ -598,7 +601,8 @@ export async function shopifyFrame(request: Request, env: Env, res: Response): P
     const h = new Headers(res.headers);
     h.delete("x-frame-options");
     h.set("content-security-policy", csp.replace(/frame-ancestors 'none'/, `frame-ancestors 'self' https://${row.shop} https://admin.shopify.com`));
-    const html = await res.text();
+    // the app's Home is the store's welcome: the dashboard's tour waits for Help instead of opening over it
+    const html = (await res.text()).replace(/ data-tour-auto="[^"]*"/, "");
     const focus = url.searchParams.get("focus") === "watch" ? FOCUS_CSS : "";
     const add = `<style nonce="${nonce}">${FRAMED_CSS}${focus}</style><script nonce="${nonce}">${FRAMED_JS}</script>`;
     const out = html.includes("</body>") ? html.replace("</body>", `${add}</body>`) : html + add;
