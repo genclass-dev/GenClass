@@ -20,7 +20,7 @@ const ICON = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"
 /** The stage and the layer (Cluks docked), as HTML. `src`: the framed dashboard's address, or null when it moved. */
 export function liveHtml(mark: string, src: string | null, name: string): string {
   const stage = src
-    ? `<iframe class="lv-frame" id="dash" title="Live Watch for ${name}" src="${src}" allow="clipboard-write"></iframe>`
+    ? `<div class="lv-load" aria-hidden="true"><span class="lv-ring"></span>Opening your live screens</div><iframe class="lv-frame" id="dash" title="Live Watch for ${name}" data-src="${src}" allow="clipboard-write"></iframe>`
     : `<div class="lv-gone"><p><b>This dashboard moved</b></p><p>This store's GenClass app now opens from your GenClass account.</p></div>`;
   return `<div class="lv-stage" id="lv-stage">${stage}</div>
 <button class="ck-b lv-pill" type="button" id="ck-b" aria-expanded="true" aria-controls="ck">${ICON}<span>Cluks</span><span class="lv-pc" id="lv-pc"></span></button>
@@ -37,7 +37,11 @@ export const LIVE_CSS = `
 html,body{height:100%;overflow:hidden}
 body{background:#0b0d11}
 .lv-stage{position:fixed;top:0;left:0;bottom:0;right:424px;transition:right .25s ease}
-.lv-frame{width:100%;height:100%;border:0;display:block;background:#0b0d11}
+.lv-frame{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;opacity:0;transition:opacity .2s ease}
+.lv-frame.in{opacity:1}
+.lv-load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;color:#616161;font-weight:550}
+.lv-ring{width:16px;height:16px;border-radius:50%;border:2px solid #d4d4d4;border-top-color:#303030;animation:lvr .8s linear infinite}
+@keyframes lvr{to{transform:rotate(360deg)}}
 .lv-gone{color:#e9ebf1;max-width:420px;margin:80px auto;padding:0 16px}.lv-gone p{margin:0 0 6px}
 body.lv-shut .lv-stage{right:0}
 .ck.dock{top:12px;right:12px;bottom:12px;width:400px;z-index:30}
@@ -86,7 +90,7 @@ body.lv-shut .lv-pill{display:inline-flex}
 @keyframes lvs{to{transform:rotate(360deg)}}
 .lv-hint{margin:0;color:var(--sub);font-size:12px}
 @media (max-width:900px){.lv-stage{right:0}.ck.dock{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:62vh}}
-@media (prefers-reduced-motion:reduce){.lv-stage{transition:none}.lv-spin{animation:none}}
+@media (prefers-reduced-motion:reduce){.lv-stage{transition:none}.lv-spin,.lv-ring{animation:none}.lv-frame{transition:none}}
 `;
 
 /** The layer's workflow and the frame's control. */
@@ -94,7 +98,7 @@ export const LIVE_JS = `
 (function(){
   var flow = document.getElementById("lv-flow"), now = document.getElementById("lv-now"), sub = document.getElementById("lv-sub"), pc = document.getElementById("lv-pc"), f = document.getElementById("dash");
   if (!flow) return;
-  var el = gcEl, base = f ? f.getAttribute("src").split("#")[0] : "", KEY = "gc-live:" + CFG.shop;
+  var el = gcEl, base = f ? (f.getAttribute("data-src") || f.getAttribute("src") || "").split("#")[0] : "", KEY = "gc-live:" + CFG.shop;
   var data = null, st = { made: "", i: 0, done: {}, skip: {} }, playing = null, view = "live", busy = false;
   function load(made){ try { var s = JSON.parse(localStorage.getItem(KEY) || "null"); if (s && s.made === made) st = { made: made, i: Number(s.i) || 0, done: s.done || {}, skip: s.skip || {} }; else st = { made: made, i: 0, done: {}, skip: {} }; } catch (e) { st = { made: made, i: 0, done: {}, skip: {} }; } }
   function save(){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
@@ -229,7 +233,8 @@ export const LIVE_JS = `
   var asked = new URLSearchParams(location.search), want = asked.get("rec");
   if (want && /^[0-9a-f]{16}$/.test(want) && f) {
     var at = Math.max(0, Number(asked.get("at")) || 0), go = function(){ try { if (win().__gcWatch) { play(want, at, asked.has("fix") ? "a visit of fix " + (Number(asked.get("fix")) + 1) : "a visit"); return true; } } catch (e) {} return false; };
-    f.addEventListener("load", function(){ var tries = 0, t = setInterval(function(){ if (go() || ++tries > 40) clearInterval(t); }, 250); });
+    var started = false;
+    f.addEventListener("load", function(){ if (started || !f.getAttribute("src")) return; started = true; var tries = 0, t = setInterval(function(){ if (go() || ++tries > 40) clearInterval(t); }, 250); });
   }
 
   window.gcLive = {

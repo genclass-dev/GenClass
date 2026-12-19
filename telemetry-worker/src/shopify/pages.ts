@@ -59,7 +59,7 @@ function head(nonce: string, apiKey: string, title: string, css: string): string
 function tail(nonce: string, v: AppView, js: string, panel = storeCluksHtml(markSvg(18))): string {
   return `${panel}
 ${cfgScript(v)}
-<script nonce="${nonce}">${API_JS}${STORE_CLUKS_JS}${js}</script>
+<script nonce="${nonce}">${API_JS}${STORE_CLUKS_JS}${js}${FRAME_JS}</script>
 </body>
 </html>`;
 }
@@ -165,13 +165,42 @@ const SETTINGS_CSS = `
 
 const DASH_CSS = `
 html,body{height:100%;overflow:hidden;background:#fff}
-.gc-frame{position:fixed;inset:0;width:100%;height:100%;border:0}
+.gc-frame{position:fixed;inset:0;width:100%;height:100%;border:0;opacity:0;transition:opacity .2s ease}
+.gc-frame.in{opacity:1}
+.gc-load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--sub);font-weight:550}
+.gc-spin{width:16px;height:16px;border-radius:50%;border:2px solid #d4d4d4;border-top-color:#303030;animation:gcs .8s linear infinite}
+@keyframes gcs{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.gc-spin{animation:none}.gc-frame{transition:none}}
 .gc-gone{max-width:560px;margin:48px auto;padding:0 16px}
 `;
 
-/** The script every admin page shares: the session token on API calls, and toasts. */
-const API_JS = `
+/**
+ * The script every admin page shares: the session token on API calls, toasts, and links inside the app. A link to
+ * another page of the app opens with a fresh session token from App Bridge, so the page loads in one step (without
+ * one the server answers with tokenPage, a second step). The token is taken out of the address once the page has it.
+ */
+export const API_JS = `
 var CFG = JSON.parse(document.getElementById("cfg").textContent);
+(function(){
+  try { var u = new URL(location.href); if (u.searchParams.has("id_token")) { u.searchParams.delete("id_token"); history.replaceState(history.state, "", u.pathname + u.search + u.hash); } } catch (e) {}
+  var APP = /^\\/shopify(\\/(live|dashboard|settings))?(\\?|#|$)/;
+  function go(href){
+    var t = (window.shopify && shopify.idToken) ? shopify.idToken() : Promise.reject(new Error("no App Bridge"));
+    Promise.resolve(t).then(function(tok){ var u = new URL(href, location.href); u.searchParams.set("id_token", tok); location.assign(u.pathname + u.search + u.hash); }, function(){ location.assign(href); });
+  }
+  window.gcGo = go;
+  document.addEventListener("click", function(e){
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var path = e.composedPath ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) {
+      var n = path[i], tag = n && n.tagName ? n.tagName.toLowerCase() : "";
+      if (tag !== "a" && tag !== "s-link" && tag !== "s-button" && tag !== "s-clickable") continue;
+      var href = n.getAttribute("href"), tg = n.getAttribute("target");
+      if (!href || (tg && tg !== "_self") || !APP.test(href)) return;
+      e.preventDefault(); e.stopImmediatePropagation(); go(href); return;
+    }
+  }, true);
+})();
 function gcApi(path, method, body){
   var tok = (window.shopify && shopify.idToken) ? shopify.idToken() : Promise.resolve(CFG.idToken);
   return Promise.resolve(tok).then(function(t){
@@ -185,6 +214,19 @@ function gcAgo(iso){
   if (s < 129600) return Math.round(s / 3600) + " h ago"; return Math.round(s / 86400) + " days ago";
 }
 function gcEl(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+`;
+
+/**
+ * The framed dashboard (#dash, data-src) starts loading once this page has: the admin keeps an app's page hidden until
+ * its load event, which would otherwise wait for the whole dashboard inside it. The frame fades in when it is ready.
+ */
+export const FRAME_JS = `
+(function(){
+  var f = document.getElementById("dash"); if (!f) return;
+  f.addEventListener("load", function(){ if (f.getAttribute("src")) f.classList.add("in"); });
+  function go(){ if (!f.getAttribute("src") && f.getAttribute("data-src")) f.setAttribute("src", f.getAttribute("data-src")); }
+  if (document.readyState === "complete") setTimeout(go, 0); else window.addEventListener("load", function(){ setTimeout(go, 0); }, { once: true });
+})();
 `;
 
 function cfgScript(v: AppView, extra: Record<string, unknown> = {}): string {
@@ -501,7 +543,7 @@ const SETTINGS_JS = `
 function dashboardFrame(nonce: string, v: AppView): string {
   const q = appQuery(v);
   const body = v.secret
-    ? `<iframe class="gc-frame" id="dash" title="GenClass dashboard for ${esc(v.name)}" src="/dashboard/${esc(v.secret)}?embed=shopify" allow="clipboard-write"></iframe>`
+    ? `<div class="gc-load" aria-hidden="true"><span class="gc-spin"></span>Opening your dashboard</div><iframe class="gc-frame" id="dash" title="GenClass dashboard for ${esc(v.name)}" data-src="/dashboard/${esc(v.secret)}?embed=shopify" allow="clipboard-write"></iframe>`
     : `<div class="gc-gone"><s-section heading="This dashboard moved"><s-paragraph>This store's GenClass app now opens from your GenClass account, because its private link was replaced there.</s-paragraph>${
         v.accountUrl ? `<s-button variant="primary" href="${esc(v.accountUrl)}" target="_blank">Open in GenClass</s-button>` : ""
       }</s-section></div>`;
@@ -514,10 +556,10 @@ ${tail(
     v,
     `(function(){
   var f = document.getElementById("dash"); if (!f) return;
-  var p = new URLSearchParams(location.search), view = p.get("view"), rec = p.get("rec"), src = f.getAttribute("src");
+  var p = new URLSearchParams(location.search), view = p.get("view"), rec = p.get("rec"), src = f.getAttribute("data-src");
   if (rec && /^[A-Za-z0-9_-]{1,64}$/.test(rec)) { src += "&rec=" + encodeURIComponent(rec); view = "recordings"; }
   if (view && /^[a-z-]{1,20}$/.test(view)) src += "#" + view;
-  if (src !== f.getAttribute("src")) f.src = src;
+  f.setAttribute("data-src", src);
 })();`,
   )}`;
 }
@@ -533,6 +575,45 @@ function livePage(nonce: string, v: AppView): string {
 <body class="lv">
 ${nav(q)}
 ${tail(nonce, v, LIVE_JS, liveHtml(markSvg(18), src, esc(v.name)))}`;
+}
+
+const WAIT_CSS = `
+body{margin:0;background:#f1f1f1;font-family:-apple-system,BlinkMacSystemFont,"San Francisco","Segoe UI",Roboto,"Helvetica Neue",sans-serif;color:#616161;font-size:13px}
+.w-page{max-width:998px;margin:0 auto;padding:20px 16px}
+.w-card{background:#fff;border-radius:12px;box-shadow:0 1px 0 rgba(26,26,26,.07),0 0 0 1px rgba(26,26,26,.04);padding:16px;margin-bottom:16px}
+.w-bar{height:12px;border-radius:6px;background:linear-gradient(90deg,#ececec 25%,#f6f6f6 50%,#ececec 75%);background-size:200% 100%;animation:wsh 1.2s ease-in-out infinite;margin:6px 0}
+.w-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}.w-grid .w-card{margin:0;height:64px}
+.w-live{position:fixed;inset:0;display:flex}.w-stage{flex:1;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:550}
+.w-dock{width:400px;margin:12px;background:#fff;border-radius:12px;box-shadow:0 0 0 1px rgba(26,26,26,.06),0 8px 24px rgba(26,26,26,.08);padding:16px}
+.w-spin{width:16px;height:16px;border-radius:50%;border:2px solid #d4d4d4;border-top-color:#303030;animation:ws .8s linear infinite}
+@keyframes wsh{0%{background-position:100% 0}100%{background-position:-100% 0}}@keyframes ws{to{transform:rotate(360deg)}}
+@media (max-width:900px){.w-dock{display:none}.w-grid{grid-template-columns:repeat(2,1fr)}}
+@media (prefers-reduced-motion:reduce){.w-bar,.w-spin{animation:none}}
+`;
+
+/**
+ * A page of the app opened inside the admin without a session token (a title bar button, a reload of the frame): App
+ * Bridge gives this frame a token and the page opens again with it. It looks like the page it becomes, so the admin
+ * never shows an empty frame; if App Bridge cannot give a token it says to reload.
+ */
+export function tokenPage(nonce: string, apiKey: string, kind: AppView["kind"]): string {
+  const bars = (n: number, w: number[]) => Array.from({ length: n }, (_, i) => `<div class="w-bar" style="width:${w[i % w.length]}%"></div>`).join("");
+  const body =
+    kind === "live"
+      ? `<div class="w-live"><div class="w-stage"><span class="w-spin"></span><span id="w-msg">Opening your live screens</span></div><div class="w-dock">${bars(6, [40, 90, 75, 60, 85, 50])}</div></div>`
+      : `<div class="w-page"><div class="w-card">${bars(2, [30, 70])}</div><div class="w-grid"><div class="w-card"></div><div class="w-card"></div><div class="w-card"></div><div class="w-card"></div></div><div class="w-card">${bars(4, [55, 90, 80, 40])}</div><p id="w-msg" hidden></p></div>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="shopify-api-key" content="${esc(apiKey)}">
+<script nonce="${nonce}" src="${APP_BRIDGE}"></script><title>GenClass</title><style>${WAIT_CSS}</style></head><body>${body}
+<script nonce="${nonce}">(function(){
+  var tries = 0;
+  function fail(){ var m = document.getElementById("w-msg"); if (m) { m.hidden = false; m.textContent = "GenClass could not open here. Reload the page."; } }
+  function go(t){ if (!t) return fail(); var u = new URL(location.href); u.searchParams.delete("shopify-reload"); u.searchParams.set("id_token", t); location.replace(u.pathname + u.search + u.hash); }
+  (function ask(){
+    if (window.shopify && shopify.idToken) { Promise.resolve(shopify.idToken()).then(go, fail); return; }
+    if (++tries > 40) return fail();
+    setTimeout(ask, 50);
+  })();
+})();</script></body></html>`;
 }
 
 /** The page App Bridge reloads from with a fresh session token (the `shopify-reload` query names where to). */
