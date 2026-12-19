@@ -132,8 +132,27 @@ describe("Cluks for Shopify stores (src/shopify/cluks.ts): the route", () => {
     expect(all).not.toMatch(/shpat_|shprt_/);
     expect(all).not.toContain("SECRET PAGE TEXT");
     expect(body.tools.map((t: any) => t.name)).toContain("open_shopify");
+    // the app is free (SHOPIFY_PLANS unset): its plan and limits, but no other plan, price or trial
+    expect(facts.genclass_plan).toMatchObject({ plan: "Free" });
+    expect(facts.genclass_plan.plans).toBeUndefined();
+    expect(facts.genclass_plan.how_to_change).toBeUndefined();
+    expect(system).toContain("GenClass for Shopify is free. Never name a price");
+    expect(system).not.toContain("the Plan page");
+    expect(system).not.toContain("%PLAN%");
     // another store's token cannot ask about this one
     expect((await ask(s.env, m.f, { question: "hi" }, "other.myshopify.com")).status).toBe(401);
+  });
+
+  it("with the plans on sale (SHOPIFY_PLANS on) knows them, their prices and the Plan page", async () => {
+    const s = await store({ ...MODEL, SHOPIFY_PLANS: "on" });
+    const m = model(s.sh, { content: "Grow keeps more recordings." });
+    await ask(s.env, m.f, { question: "Which plan should I pick?", page: { kind: "home" }, embed: false });
+    const body = m.sent[0];
+    const facts = JSON.parse((body.input[1].content as string).split("\n")[1]!);
+    expect(facts.genclass_plan.plans.join(" ")).toContain("Grow, $25 a month");
+    expect(facts.genclass_plan.how_to_change).toContain("the Plan page");
+    expect(body.input[0].content).toContain("say it changes on the Plan page");
+    expect(body.input[0].content).not.toContain("GenClass for Shopify is free");
   });
 
   it("a question about something else gets the fixed answer and no actions", async () => {

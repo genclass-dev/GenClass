@@ -35,6 +35,12 @@ export interface ShopifyEnv {
    * hosts, comma separated, or "*" for every store. Development stores always get test charges.
    */
   SHOPIFY_TEST_SHOPS?: string;
+  /**
+   * "on" sells the store plans (src/shopify/billing.ts) in the app: its Plan page, Home's plan card and Cluks's prices.
+   * Unset (the default since 2026-12-19): GenClass for Shopify is free and shows no price; a store already on a plan
+   * keeps it as Shopify bills it.
+   */
+  SHOPIFY_PLANS?: string;
 }
 
 export interface ShopifyApp {
