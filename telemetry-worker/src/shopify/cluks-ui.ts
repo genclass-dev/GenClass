@@ -187,7 +187,7 @@ export const STORE_CLUKS_JS = `
     }).then(function(j){
       busy = false;
       if (j.ready === false) { ready = false; S.turns.pop(); save(); draw(); return; }
-      if (!j.reply) { S.turns.push({ r: "cluks", err: true, t: j.why === "limit" ? "Your store has asked Cluks a lot today. Ask again tomorrow." : "Cluks could not answer that. Try again in a moment." }); save(); draw(); return; }
+      if (!j.reply) { S.turns.push({ r: "cluks", err: true, t: j.why === "limit" ? "Your store has used today's answers from Cluks. Ask again tomorrow, or get more a day on the Plan page." : "Cluks could not answer that. Try again in a moment." }); save(); draw(); return; }
       S.turns.push({ r: "cluks", t: j.reply, actions: (j.actions || []).filter(function(a){ return KINDS[a.kind]; }).slice(0, 3) }); save(); draw();
     }, function(e){
       busy = false;

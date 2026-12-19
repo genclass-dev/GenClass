@@ -4,23 +4,25 @@
 // - In the Shopify admin (appPage, bouncePage, errorPage): App Bridge first in <head> (Shopify's requirement), then
 //   Polaris web components, so the app looks like the admin around it. Home is the setup (three steps, the second the
 //   only click a merchant makes) and then the store's health at a glance; Dashboard frames GenClass's own dashboard;
-//   Settings is what the storefront runs. Their scripts call /shopify/api/* with a fresh session token, and read the
+//   Settings is what the storefront runs; Plan is the store's plan, charged through Shopify (src/shopify/billing.ts). Their scripts call /shopify/api/* with a fresh session token, and read the
 //   store's own private-link endpoints (/api/projects/<secret>...) as the framed dashboard does.
 // - On genclass.dev itself (landingPage, connectPage): the account pages' look (account-pages.ts ACCOUNT_CSS).
-// Plain words, no gradients, no em dashes. Nothing here sells a plan: an App Store app charges only through Shopify.
+// Plain words, no gradients, no em dashes. Plans are sold only on the Plan page and only through Shopify Billing (an
+// App Store app charges only through Shopify): nothing here links to GenClass's own plans.
 import { ACCOUNT_CSS, CLIENT_JS } from "../account-pages.js";
 import { embed, esc } from "../escape.js";
 import { markSvg } from "../mark.js";
 import { LOGO, shell } from "../pages.js";
 import { STORE_CLUKS_CSS, STORE_CLUKS_JS, storeCluksHtml } from "./cluks-ui.js";
 import { LIVE_CSS, LIVE_JS, liveHtml } from "./live-ui.js";
+import { planLines, priceWords, STORE_PLANS, type StoreBilling, type StorePlan } from "./billing.js";
 import type { Settings } from "./store.js";
 
 const APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js";
 const POLARIS = "https://cdn.shopify.com/shopifycloud/polaris-2.js";
 
 export interface AppView {
-  kind: "home" | "dashboard" | "settings" | "live";
+  kind: "home" | "dashboard" | "settings" | "live" | "plan";
   apiKey: string;
   shop: string;
   name: string;
@@ -38,6 +40,15 @@ export interface AppView {
   idToken: string;
   /** The admin's own query to keep on links inside the app (shop, host, embedded, locale), without the token. */
   query: string;
+  /** Home: the store's plan as its app's row has it. */
+  storePlan?: StorePlan;
+  /** Plan: what Shopify says the store has now (Free when it did not answer: billingKnown false). */
+  billing?: StoreBilling;
+  billingKnown?: boolean;
+  /** Plan: the trial days a new plan would start with. */
+  trialLeft?: number;
+  /** Plan: back from Shopify's page for approving a charge (charge_id in the query). */
+  returned?: boolean;
 }
 
 /** The admin page's head: App Bridge before any other script, then Polaris. */
@@ -66,7 +77,7 @@ ${cfgScript(v)}
 
 /** Links inside the app keep the store's query (shop, host, embedded) so the server can ask App Bridge for a token. */
 function nav(q: string): string {
-  return `<s-app-nav><s-link href="/shopify${q}" rel="home">Home</s-link><s-link href="/shopify/live${q}">Live view</s-link><s-link href="/shopify/dashboard${q}">Dashboard</s-link><s-link href="/shopify/settings${q}">Settings</s-link></s-app-nav>`;
+  return `<s-app-nav><s-link href="/shopify${q}" rel="home">Home</s-link><s-link href="/shopify/live${q}">Live view</s-link><s-link href="/shopify/dashboard${q}">Dashboard</s-link><s-link href="/shopify/settings${q}">Settings</s-link><s-link href="/shopify/plan${q}">Plan</s-link></s-app-nav>`;
 }
 
 const BASE_CSS = `
@@ -74,6 +85,7 @@ const BASE_CSS = `
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"San Francisco","Segoe UI",Roboto,"Helvetica Neue",sans-serif;color:var(--ink);font-size:13px;line-height:20px;background:#f1f1f1}
 .gc-mark{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:10px;background:#0c0e12;color:#fff;flex:none}
 .gc-sub{color:var(--sub)}
+.gc-ink{color:var(--ink);font-weight:600}
 .gc-row{display:flex;align-items:center;gap:12px}
 .gc-grow{flex:1;min-width:0}
 .gc-h{font-size:16px;font-weight:650;line-height:24px;margin:0}
@@ -187,7 +199,7 @@ export const API_JS = `
 var CFG = JSON.parse(document.getElementById("cfg").textContent);
 (function(){
   try { var u = new URL(location.href); if (u.searchParams.has("id_token")) { u.searchParams.delete("id_token"); history.replaceState(history.state, "", u.pathname + u.search + u.hash); } } catch (e) {}
-  var APP = /^\\/shopify(\\/(live|dashboard|settings))?(\\?|#|$)/;
+  var APP = /^\\/shopify(\\/(live|dashboard|settings|plan))?(\\?|#|$)/;
   function go(href){
     var t = (window.shopify && shopify.idToken) ? shopify.idToken() : Promise.reject(new Error("no App Bridge"));
     Promise.resolve(t).then(function(tok){ var u = new URL(href, location.href); u.searchParams.set("id_token", tok); location.assign(u.pathname + u.search + u.hash); }, function(){ location.assign(href); });
@@ -263,6 +275,7 @@ export function appPage(nonce: string, v: AppView): string {
   if (v.kind === "live") return livePage(nonce, v);
   if (v.kind === "dashboard") return dashboardFrame(nonce, v);
   if (v.kind === "settings") return settingsPage(nonce, v);
+  if (v.kind === "plan") return planPage(nonce, v);
   return homePage(nonce, v);
 }
 
@@ -342,6 +355,10 @@ ${view("health-s", "Speed and errors", "How fast your pages load, and what fails
 <s-section heading="Store security">
 <div class="gc-row"><span class="gc-sub gc-grow" id="sec-t">Checks what your store's pages show about the software they run against known, exploited security holes.</span><button class="gc-btn sec" type="button" id="sec">Check now</button></div>
 <ul class="gc-list hidden" id="sec-list" style="margin-top:8px"></ul>
+</s-section>
+
+<s-section heading="Your plan">
+<div class="gc-row"><span class="gc-sub gc-grow"><b class="gc-ink">${esc(v.storePlan?.name ?? "Free")}</b>: ${esc(planLines(v.storePlan ?? STORE_PLANS[0]!).join(", "))}.</span><a class="gc-btn sec" href="/shopify/plan${q}">${v.storePlan && v.storePlan.id !== "free" ? "Change plan" : "See plans"}</a></div>
 </s-section>
 
 <s-section heading="Your GenClass account">
@@ -541,6 +558,132 @@ const SETTINGS_JS = `
       else gcToast("Saved here, but Shopify did not take it yet. Reload and try again.", true);
     }, function(e){ b.disabled = false; b.textContent = "Save"; gcToast(e.message, true); });
   });
+})();`;
+
+const PLAN_CSS = `
+.gc-now{display:flex;align-items:flex-start;gap:12px}
+.gc-now .gc-grow b{font-size:14px}
+.gc-chip{display:inline-block;border-radius:8px;padding:1px 8px;font-size:12px;font-weight:550;background:var(--warnbg);color:var(--warn);margin-left:6px;vertical-align:1px}
+.gc-int{display:inline-flex;background:#e3e3e3;border-radius:10px;padding:3px;gap:2px;margin:4px 0 12px}
+.gc-int label{position:relative;padding:5px 12px;border-radius:8px;font-weight:550;cursor:pointer;color:var(--sub)}
+.gc-int input{position:absolute;opacity:0;pointer-events:none}
+.gc-int label:has(input:checked){background:#fff;color:var(--ink);box-shadow:0 1px 0 rgba(26,26,26,.07),0 0 0 1px rgba(26,26,26,.06)}
+.gc-int label:has(input:focus-visible){outline:2px solid #005bd3;outline-offset:1px}
+.gc-int em{font-style:normal;font-size:12px;color:#0c5132;margin-left:4px}
+.gc-plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:760px){.gc-plans{grid-template-columns:1fr}}
+.gc-plan{display:flex;flex-direction:column;background:#fff;border-radius:12px;padding:16px;box-shadow:0 1px 0 rgba(26,26,26,.07),0 0 0 1px rgba(26,26,26,.06)}
+.gc-plan.cur{box-shadow:0 0 0 2px #303030}
+.gc-plan-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px}
+.gc-plan-h b{font-size:16px;font-weight:650}
+.gc-plan-h span{font-size:12px;font-weight:550;color:#0c5132;background:var(--okbg);border-radius:8px;padding:1px 8px}
+.gc-plan:not(.cur) .gc-plan-h span{display:none}
+.gc-price{margin:10px 0 0;color:var(--sub)}
+.gc-price .amt{font-size:28px;line-height:36px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;margin-right:4px}
+.gc-trial{color:var(--sub);min-height:20px}
+.gc-feat{list-style:none;margin:12px 0 16px;padding:12px 0 0;border-top:1px solid var(--line);flex:1}
+.gc-feat li{display:flex;gap:8px;padding:3px 0}
+.gc-feat svg{flex:none;color:var(--ok);margin-top:3px}
+.gc-plan .gc-btn{width:100%;padding:8px 12px}
+.gc-plan.cur .gc-btn[disabled]{background:#fff;color:var(--sub);box-shadow:inset 0 0 0 1px var(--line);opacity:1}
+.gc-foot{margin-top:4px}
+`;
+
+/** "December 26", for dates on the Plan page (UTC). */
+const day = (iso: string | null | undefined): string | null => {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) : null;
+};
+
+/** The Plan page: the store's plan, and the plans it can change to, charged through Shopify (src/shopify/billing.ts). */
+function planPage(nonce: string, v: AppView): string {
+  const q = appQuery(v);
+  const b = v.billing;
+  const cur = b?.plan ?? STORE_PLANS[0]!;
+  const interval = b?.interval ?? "monthly";
+  const trial = Math.max(0, v.trialLeft ?? 0);
+  const paid = cur.id !== "free";
+  const lines: string[] = [];
+  if (paid && b?.trialEnds) lines.push(`Free trial until ${day(b.trialEnds)}. Nothing is billed before then, and nothing at all if you switch to Free first.`);
+  else if (paid && b?.renews) lines.push(`Shopify bills it next on ${day(b.renews)}, on your Shopify invoice.`);
+  else if (!paid) lines.push(trial > 0 ? `Paid plans start with a ${trial}-day free trial.` : "Choose a paid plan for more recordings, a longer history and more answers from Cluks.");
+  const now = `<s-section>
+<div class="gc-now"><span class="gc-mark">${markSvg(24)}</span><div class="gc-grow"><b>Your store is on ${esc(cur.name)}${paid ? `, ${esc(priceWords(cur, interval))}` : ""}</b>${
+    b?.test ? `<span class="gc-chip">Test charge: nothing is billed</span>` : ""
+  }<br><span class="gc-sub">${esc(planLines(cur).join(", "))}.${lines.length ? ` ${esc(lines.join(" "))}` : ""}</span></div></div>
+</s-section>`;
+  const tick = `<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.2 13.6 4.6 10l-1.2 1.2 4.8 4.8 9-9-1.2-1.2z"/></svg>`;
+  const split = (w: string): [string, string] => {
+    const i = w.indexOf(" ");
+    return w === "Free" ? ["$0", "a month"] : [w.slice(0, i), w.slice(i + 1)];
+  };
+  const card = (p: StorePlan): string => {
+    const [ma, mp] = split(priceWords(p, "monthly"));
+    const [ya, yp] = p.yearly ? split(priceWords(p, "yearly")) : [ma, mp];
+    const show = interval === "yearly" && p.yearly ? [ya, yp] : [ma, mp];
+    return `<div class="gc-plan${p.id === cur.id ? " cur" : ""}" data-plan="${p.id}" data-name="${esc(p.name)}">
+<div class="gc-plan-h"><b>${esc(p.name)}</b><span>Your plan</span></div>
+<div class="gc-price"><span class="amt" data-m="${esc(ma)}" data-y="${esc(ya)}">${esc(show[0]!)}</span><span data-m="${esc(mp)}" data-y="${esc(yp)}">${esc(show[1]!)}</span></div>
+<div class="gc-trial">${p.trialDays && trial > 0 && !paid ? `${trial}-day free trial` : p.id === "free" ? "Free for good" : ""}</div>
+<ul class="gc-feat">${planLines(p).map((l) => `<li>${tick}<span>${esc(l)}</span></li>`).join("")}</ul>
+<button class="gc-btn${p.id === "free" ? " sec" : ""}" type="button">${p.id === cur.id ? "Your plan" : "Choose"}</button>
+</div>`;
+  };
+  const cfg = { plan: cur.id, name: cur.name, interval: b?.interval ?? null, trial, returned: !!v.returned };
+  return `${head(nonce, v.apiKey, "Plan | GenClass", PLAN_CSS)}
+<body>
+${nav(q)}
+<s-page heading="Plan">
+${v.billingKnown === false ? `<s-banner tone="warning" heading="Shopify did not answer just now">A plan you just chose may not show yet. Reload the page in a moment.</s-banner>` : ""}
+${now}
+<div class="gc-int" role="radiogroup" aria-label="How often Shopify bills">
+<label><input type="radio" name="interval" value="monthly"${interval === "monthly" ? " checked" : ""}>Monthly</label>
+<label><input type="radio" name="interval" value="yearly"${interval === "yearly" ? " checked" : ""}>Yearly<em>2 months free</em></label>
+</div>
+<div class="gc-plans">
+${STORE_PLANS.map(card).join("\n")}
+</div>
+<s-section>
+<s-paragraph>Every plan has the Live view, Cluks, recordings, heatmaps, layout checks, live fixes and the security check. Shopify bills paid plans on your Shopify invoice, in your store's currency. Change or cancel here at any time; removing GenClass from your store ends the plan.</s-paragraph>
+</s-section>
+</s-page>
+<script type="application/json" id="plancfg">${embed(cfg)}</script>
+${tail(nonce, v, PLAN_JS)}`;
+}
+
+const PLAN_JS = `
+(function(){
+  var P = JSON.parse(document.getElementById("plancfg").textContent);
+  var iv = P.interval || "monthly", busy = false, wrap = document.querySelector(".gc-plans");
+  try { var u = new URL(location.href); if (u.searchParams.has("charge_id")) { u.searchParams.delete("charge_id"); history.replaceState(history.state, "", u.pathname + u.search + u.hash); } } catch (e) {}
+  function draw(){
+    var nodes = document.querySelectorAll(".gc-price [data-m]");
+    for (var i = 0; i < nodes.length; i++) nodes[i].textContent = nodes[i].getAttribute(iv === "yearly" ? "data-y" : "data-m");
+    var cards = document.querySelectorAll(".gc-plan");
+    for (var j = 0; j < cards.length; j++) {
+      var c = cards[j], id = c.getAttribute("data-plan"), name = c.getAttribute("data-name"), b = c.querySelector("button"), cur = id === P.plan, label, off = false;
+      if (cur && (id === "free" || iv === P.interval)) { label = "Your plan"; off = true; }
+      else if (cur) label = iv === "yearly" ? "Switch to yearly" : "Switch to monthly";
+      else if (id === "free") label = "Switch to Free";
+      else if (P.plan === "free") label = P.trial > 0 ? "Start " + P.trial + "-day free trial" : "Choose " + name;
+      else label = "Switch to " + name;
+      b.textContent = label; b.disabled = off || busy;
+    }
+  }
+  var radios = document.querySelectorAll("input[name=interval]");
+  for (var k = 0; k < radios.length; k++) radios[k].addEventListener("change", function(e){ iv = e.target.value; draw(); });
+  wrap.addEventListener("click", function(e){
+    var b = e.target && e.target.closest ? e.target.closest("button") : null; if (!b || b.disabled || busy) return;
+    var id = b.closest(".gc-plan").getAttribute("data-plan");
+    busy = true; draw(); b.textContent = id === "free" ? "Switching..." : "Opening Shopify...";
+    gcApi("/shopify/api/plan", "POST", { plan: id, interval: iv }).then(function(j){
+      if (j.url) { window.open(j.url, "_top"); return; }
+      gcToast(j.plan === "free" ? "Your store is on Free now" : "Your store is on " + j.name);
+      gcGo("/shopify/plan" + CFG.query);
+    }, function(err){ busy = false; draw(); gcToast(err.message, true); });
+  });
+  if (P.returned) gcToast(P.plan !== "free" ? P.name + " is on. Thank you." : "No charge was approved, so your store is on Free.", P.plan === "free");
+  draw();
 })();`;
 
 /** The DASH page: GenClass's own dashboard, framed full size; `view` picks its section. */

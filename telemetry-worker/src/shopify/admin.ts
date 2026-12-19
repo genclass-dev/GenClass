@@ -19,11 +19,12 @@ export const EMBED_BLOCK = "genclass";
 export const META_NAMESPACE = "genclass";
 export const META_KEY = "config";
 
-export type Gql = <T>(query: string, variables?: Record<string, unknown>) => Promise<T | null>;
+/** A GraphQL call: `errors`, when given, collects what went wrong (Shopify's messages, or the HTTP status). */
+export type Gql = <T>(query: string, variables?: Record<string, unknown>, errors?: string[]) => Promise<T | null>;
 
 /** A GraphQL caller for one store: the response's `data`, or null on any error (HTTP, GraphQL errors, timeout). */
 export function adminGql(shop: string, access: string, f: Fetch): Gql {
-  return async <T>(query: string, variables: Record<string, unknown> = {}): Promise<T | null> => {
+  return async <T>(query: string, variables: Record<string, unknown> = {}, errors?: string[]): Promise<T | null> => {
     try {
       const r = await f(`https://${shop}/admin/api/${ADMIN_API_VERSION}/graphql.json`, {
         method: "POST",
@@ -31,11 +32,19 @@ export function adminGql(shop: string, access: string, f: Fetch): Gql {
         body: JSON.stringify({ query, variables }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      if (!r.ok) return null;
+      if (!r.ok) {
+        errors?.push(`HTTP ${r.status}`);
+        return null;
+      }
       const j = (await r.json()) as { data?: T; errors?: unknown };
-      if (j.errors || !j.data) return null;
+      if (j.errors || !j.data) {
+        const list = Array.isArray(j.errors) ? j.errors : [j.errors];
+        for (const e of list) errors?.push(String((e as { message?: unknown } | null)?.message ?? "GraphQL error").slice(0, 300));
+        return null;
+      }
       return j.data;
     } catch {
+      errors?.push("no answer");
       return null;
     }
   };
