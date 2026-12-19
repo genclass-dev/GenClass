@@ -119,7 +119,7 @@ describe("a locked private link: sign in, add the app to the account, see the pl
     // nor the sidebar's plan card, which the account's glance fills in
     expect(app.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/g, "")).not.toMatch(/trial/i);
     const g = (await (await call(env, "GET", "/api/account/glance", { cookie })).json()) as any;
-    expect([g.trial, g.action, g.sold.days]).toEqual([false, { label: "Upgrade to Pro", href: "/account/billing?plan=pro&start=1", primary: true }, 0]);
+    expect([g.trial, g.action, g.sold.days]).toEqual([false, { label: "Upgrade to Pro", href: "/account/billing/start?plan=pro", primary: true }, 0]);
     const locked = await call(env, "GET", `/api/account/projects/${id}/stats`, { cookie });
     expect(locked.status).toBe(402);
     expect(await locked.json()).toEqual({ ok: false, error: "this app's plan has no dashboard; see the plans at https://genclass.dev/account/billing", locked: true, upgrade_url: "https://genclass.dev/account/billing" });

@@ -145,6 +145,10 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
    * stores the one for its key's mode. Without it the portal answers 503. */
   STRIPE_PORTAL_CONFIGURATION?: string;
   STRIPE_PORTAL_CONFIGURATION_TEST?: string;
+  /** The publishable key (pk_live_ or pk_test_, the same mode as STRIPE_SECRET_KEY; public, a var or a secret): with
+   * it, Checkout is embedded in genclass.dev (/account/billing/start, Stripe's Embedded Checkout); without it, or in
+   * the other mode, Checkout stays on Stripe's own page (src/stripe.ts publishableKey). */
+  STRIPE_PUBLISHABLE_KEY?: string;
   /** Worker var (wrangler.toml, "off" until verified): "on" makes the Checkout of a plan marked managed_payments in
    * billing/plans.json (none today) use Stripe Managed Payments (Stripe, through Link, is the merchant of record).
    * Unset or "off" sells every plan on standard Checkout (src/stripe.ts managedPayments). */

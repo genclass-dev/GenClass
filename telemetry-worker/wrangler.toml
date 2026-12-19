@@ -88,7 +88,9 @@ GITHUB_APP_OWN_ACCOUNTS = "genclass-dev,Karanvir1729,MeharPro"
 # Paid plans (README "Paid plans"), Worker secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
 # STRIPE_WEBHOOK_SECRET_TEST, STRIPE_PORTAL_CONFIGURATION and STRIPE_PORTAL_CONFIGURATION_TEST (GenClass's Billing
 # Portal configuration id; scripts/stripe-setup.mjs stores the ones for its key's mode), STRIPE_TEST_ACCOUNTS (who
-# can buy while the key is a test key), INTEGRATIONS_KEY (32 random bytes, base64) and, optionally, NOTIFY_WEBHOOK.
+# can buy while the key is a test key), STRIPE_PUBLISHABLE_KEY (pk_live_ for an sk_live_ key, pk_test_ for a test key;
+# public: with it Checkout is embedded in genclass.dev, without it Stripe's own page), INTEGRATIONS_KEY (32 random
+# bytes, base64) and, optionally, NOTIFY_WEBHOOK.
 # Without a live STRIPE_SECRET_KEY nothing is on sale to the public; the Free plan (the dashboard included) applies
 # anyway. GenClass has no trial.
 # The key is for GenClass's own Stripe account ("GenClass, Inc." since 2026-11-28); the worker and the setup script still touch only
