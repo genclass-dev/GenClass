@@ -68,6 +68,7 @@ import { routeUnsubscribe } from "./unsubscribe.js";
 import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
+import { linkRanges } from "./shopify/billing.js";
 import { routeShopify, shopifyFrame } from "./shopify/routes.js";
 import type { ShopifyEnv } from "./shopify/session.js";
 import { routeCli } from "./cli.js";
@@ -701,8 +702,9 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     if (!(await linkUnlocked(request, env, env.DB, p.token, now))) return lockedJson();
     const access = await projectAccess(env.DB, p, env, now);
     if (!hasDashboard(access)) return json(402, { ok: false, error: lockedError(env), locked: true });
-    // a private link shows the ranges of the app's plan (Free's for an app without an account), never past 30 days
-    const range = pickRange(url.searchParams.get("range"), viewRanges(access.plan).filter((x) => RANGES.includes(x)));
+    // a private link shows the ranges of the app's plan (Free's for an app without an account), never past 30 days,
+    // unless the app pays for itself with no account (a store's Shopify plan, src/shopify/billing.ts linkRanges)
+    const range = pickRange(url.searchParams.get("range"), linkRanges(access, !p.account_id));
     const s = await stats(env.DB, p, range, now);
     const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: upgradeUrl(env) });
     // a private link's app has no account, so Free's rules: its lists, up to the plan's problems a month (src/usage.ts
@@ -771,8 +773,9 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     const access = await projectAccess(env.DB, p, env, now);
     if (!hasDashboard(access)) return lockedLink(request, url, env, opts, p);
     const link = { locked: !!lk };
-    // the range buttons are the ones the stats answer (the app's plan, never past 30 days on a private link)
-    const ranges = viewRanges(access.plan).filter((x) => RANGES.includes(x));
+    // the range buttons are the ones the stats answer (the app's plan, never past 30 days on a private link but for
+    // a store's Shopify plan)
+    const ranges = linkRanges(access, !p.account_id);
     return html(200, dashboardPage(nonce, { name: p.name, token: p.token, created: p.created, lastEvent: p.last_event }, { runtimeReady, endpoint: ownEndpoint(env), link, ranges }), nonce);
   }
 

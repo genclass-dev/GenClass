@@ -721,10 +721,18 @@ export async function accountProjectsAccess(db: D1Like, accountId: string, env: 
   return cov.rows.filter((row) => row.id).map((row) => ({ row, access: accessIn(cov, row) }));
 }
 
-/** The access behind an app: its account's plan when the plan covers it (coverage), Free's for an app with no account. */
+/**
+ * The access behind an app: its account's plan when the plan covers it (coverage); for an app with no account, the
+ * plan it pays for itself (only a store's Shopify plan does, src/shopify/billing.ts), else Free's.
+ */
 export async function projectAccess(db: D1Like, project: { account_id?: string | null; token?: string; id?: string | null }, env: Env, now: Date): Promise<Access> {
   if (planGatesOpen(env)) return OPEN_ACCESS;
-  if (!project.account_id) return NO_ACCESS;
+  // an app without an account: Free, or the plan it pays for itself (a store's Shopify plan, src/shopify/billing.ts)
+  if (!project.account_id) {
+    if (!project.token) return NO_ACCESS;
+    const row = await db.prepare(`SELECT ${PROJECT_PLAN_COLUMNS} FROM projects WHERE token = ?`).bind(project.token).first<ProjectPlanRow>();
+    return row?.plan && row.stripe_mode === "shopify" ? projectOwnAccess({ ...row, comp_until: null }, stripeMode(env), now) : NO_ACCESS;
+  }
   return accessIn(await coverage(db, project.account_id, stripeMode(env), now), project);
 }
 

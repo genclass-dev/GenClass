@@ -30,6 +30,11 @@ export interface ShopifyEnv {
   SHOPIFY_APP_HANDLE?: string;
   /** The app's Shopify App Store page, once it is listed (genclass.dev/shopify links to it); unset: no install link. */
   SHOPIFY_LISTING_URL?: string;
+  /**
+   * Stores whose plan charges are Shopify test charges, no money moving (src/shopify/billing.ts): their myshopify.com
+   * hosts, comma separated, or "*" for every store. Development stores always get test charges.
+   */
+  SHOPIFY_TEST_SHOPS?: string;
 }
 
 export interface ShopifyApp {

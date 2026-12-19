@@ -7,12 +7,14 @@
 // the theme embed reads -> "Turn on" opens the theme editor with the embed switched on -> the first visit arrives.
 //
 // Routes (all under genclass.dev/shopify*, plus two account routes for "Add to my GenClass account"):
-//   GET  /shopify, /shopify/dashboard, /shopify/settings   the embedded pages (a session token in the query)
+//   GET  /shopify, /shopify/live, /shopify/dashboard, /shopify/settings, /shopify/plan
+//                                                           the embedded pages (a session token in the query)
 //   GET  /shopify/bounce                                    App Bridge's page that comes back with a session token
 //   GET  /shopify/api/state      PUT /shopify/api/settings  POST /shopify/api/connect   POST /shopify/api/security
 //   GET|POST /shopify/api/cluks  GET /shopify/api/cluks/insights (Cluks for the store, src/shopify/cluks.ts)
+//   GET|POST /shopify/api/plan   the store's plan, charged through Shopify Billing (src/shopify/billing.ts)
 //                                                           (Authorization: Bearer <session token>)
-//   POST /shopify/webhooks                                  app/uninstalled and the three compliance topics (HMAC)
+//   POST /shopify/webhooks       app/uninstalled, app_subscriptions/update and the three compliance topics (HMAC)
 //   GET  /account/shopify/<code>  POST /api/account/shopify/<code>   on genclass.dev itself, with the account cookie
 //
 // Invariants:
@@ -29,11 +31,13 @@ import { forgetExports } from "../export.js";
 import { esc } from "../escape.js";
 import { securityHeaders } from "../pages.js";
 import { unlinkProject } from "../github/store.js";
+import { overBudget } from "../billing.js";
 import { json, readCapped } from "../http.js";
 import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
+import { billingJson, cancelPlan, clearPlan, devStore, FREE_BILLING, planList, startPlan, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
 import { routeStoreCluks } from "./cluks.js";
 import { appPage, bouncePage, connectPage, errorPage, landingPage, tokenPage, type AppView } from "./pages.js";
 import { cleanShop, exchangeToken, refreshAccess, seal, shopifyApp, storeHandle, unseal, verifySessionToken, verifyWebhook, type AccessGrant, type Fetch, type ShopifyApp } from "./session.js";
@@ -251,7 +255,50 @@ function viewOf(s: Store, env: Env, app: ShopifyApp, kind: AppView["kind"], idTo
   };
 }
 
-/** GET /shopify, /shopify/dashboard, /shopify/settings. */
+/** The app's pages inside the admin and what each one is. */
+const PAGES: Record<string, AppView["kind"] | undefined> = {
+  "/shopify": "home",
+  "/shopify/live": "live",
+  "/shopify/dashboard": "dashboard",
+  "/shopify/settings": "settings",
+  "/shopify/plan": "plan",
+};
+
+/**
+ * POST /shopify/api/plan {plan, interval}: Free ends the store's subscription now; a paid plan asks Shopify for one
+ * and answers with the page the owner approves it on (the page opens it in the whole window). Choosing what the store
+ * already has changes nothing.
+ */
+async function choosePlan(request: Request, env: Env, db: D1Like, app: ShopifyApp, s: Store, now: Date): Promise<Response> {
+  const raw = await readCapped(request, 1024);
+  let body: Record<string, unknown> | null = null;
+  try {
+    const v: unknown = raw ? JSON.parse(new TextDecoder().decode(raw)) : null;
+    body = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    body = null;
+  }
+  const plan = storePlanById(body?.plan);
+  if (!plan) return json(400, { ok: false, error: "choose free, grow or scale" });
+  const interval: Interval = body?.interval === "yearly" && plan.yearly ? "yearly" : "monthly";
+  if (!s.gql || !s.project) return json(503, { ok: false, error: "Shopify did not let GenClass in just now. Reload the page." });
+  if (await overBudget(env.AUTH_LIMIT, "shopify-plan", s.row.shop)) return json(429, { ok: false, error: "too many tries in a minute; try again in a moment" }, { "retry-after": "60" });
+  const cur = await syncStorePlan(db, s.gql, s.project.token, now);
+  if (!cur) return json(502, { ok: false, error: "Shopify did not answer. Try again in a moment." });
+  if (cur.plan.id === plan.id && (plan.id === "free" || cur.interval === interval)) return json(200, { ok: true, url: null, ...billingJson(cur) });
+  if (plan.id === "free") {
+    const err = cur.id ? await cancelPlan(s.gql, cur.id) : null;
+    if (err) return json(502, { ok: false, error: err });
+    const after = (await syncStorePlan(db, s.gql, s.project.token, now)) ?? FREE_BILLING;
+    return json(200, { ok: true, url: null, ...billingJson(after) });
+  }
+  const test = testShop(env.SHOPIFY_TEST_SHOPS, s.row.shop) || (await devStore(s.gql));
+  const r = await startPlan(s.gql, { plan, interval, returnUrl: `${adminAppUrl(s.row.shop, app)}/shopify/plan`, test, trialDays: await trialLeft(s.gql, plan, now) });
+  if ("error" in r) return json(502, { ok: false, error: r.error });
+  return json(200, { ok: true, url: r.url, test });
+}
+
+/** GET /shopify and the app's other pages (PAGES). */
 async function embedded(kind: AppView["kind"], request: Request, url: URL, env: Env, db: D1Like, app: ShopifyApp, f: Fetch, now: Date): Promise<Response> {
   const nonce = nonceOf();
   const q = url.searchParams;
@@ -285,7 +332,16 @@ async function embedded(kind: AppView["kind"], request: Request, url: URL, env: 
   if (typeof s === "string") return page(500, errorPage(nonce, app.key, s), nonce, session.shop);
   // the embed's configuration, before the merchant turns the embed on (a new store, or a new runtime pin)
   await pushConfig(env, db, s, now).catch(() => false);
-  return page(200, appPage(nonce, viewOf(s, env, app, kind, idToken, keptQuery(q, session.shop))), nonce, session.shop);
+  const v = viewOf(s, env, app, kind, idToken, keptQuery(q, session.shop));
+  // the Plan page shows what Shopify says now (back from approving a charge, or after a change in Shopify)
+  if (kind === "plan") {
+    const b: StoreBilling | null = s.gql && s.project ? await syncStorePlan(db, s.gql, s.project.token, now).catch(() => null) : null;
+    v.billing = b ?? FREE_BILLING;
+    v.billingKnown = !!b;
+    v.returned = q.has("charge_id");
+    v.trialLeft = s.gql ? await trialLeft(s.gql, STORE_PLANS[1]!, now).catch(() => 0) : 0;
+  } else if (kind === "home") v.storePlan = await storedPlan(db, s.row.token).catch(() => undefined);
+  return page(200, appPage(nonce, v), nonce, session.shop);
 }
 
 /** Every route of the Shopify app, or null when `path` is not one of them. */
@@ -311,12 +367,12 @@ export async function routeShopify(request: Request, url: URL, path: string, env
 
   if (path === "/shopify/webhooks") {
     if (m !== "POST") return json(405, { ok: false, error: "method not allowed" });
-    return webhook(request, env, db, app, now);
+    return webhook(request, env, db, app, f, now);
   }
 
-  if (path === "/shopify" || path === "/shopify/dashboard" || path === "/shopify/settings" || path === "/shopify/live") {
+  const kind = PAGES[path];
+  if (kind) {
     if (m !== "GET" && m !== "HEAD") return json(405, { ok: false, error: "method not allowed" });
-    const kind = path === "/shopify" ? "home" : path === "/shopify/dashboard" ? "dashboard" : path === "/shopify/live" ? "live" : "settings";
     return embedded(kind, request, url, env, db, app, f, now);
   }
 
@@ -371,6 +427,14 @@ export async function routeShopify(request: Request, url: URL, path: string, env
       const code = randomBase62(24);
       await setConnectCode(db, s.row.shop, await sha256Hex(code), new Date(now.getTime() + CONNECT_MS).toISOString(), now);
       return json(200, { ok: true, connected: false, url: `${origin}/account/shopify/${code}` });
+    }
+    if (path === "/shopify/api/plan") {
+      if (m === "GET") {
+        const b = s.gql && s.project ? await syncStorePlan(db, s.gql, s.project.token, now) : null;
+        return json(200, { ok: true, ...billingJson(b ?? FREE_BILLING), synced: !!b, plans: planList() });
+      }
+      if (m !== "POST") return json(405, { ok: false, error: "method not allowed" });
+      return choosePlan(request, env, db, app, s, now);
     }
     if (path === "/shopify/api/security") {
       if (m !== "POST") return json(405, { ok: false, error: "method not allowed" });
@@ -444,7 +508,7 @@ async function shopifyCdn(request: Request, path: string, f: Fetch): Promise<Res
 
 // --------------------------------------------------------------------------------------------- webhooks
 
-async function webhook(request: Request, env: Env, db: D1Like, app: ShopifyApp, now: Date): Promise<Response> {
+async function webhook(request: Request, env: Env, db: D1Like, app: ShopifyApp, f: Fetch, now: Date): Promise<Response> {
   const raw = await readCapped(request, WEBHOOK_MAX);
   if (raw === null) return json(413, { ok: false, error: "body too large" });
   if (!(await verifyWebhook(raw, request.headers.get("x-shopify-hmac-sha256"), app))) return json(401, { ok: false, error: "bad signature" });
@@ -461,6 +525,20 @@ async function webhook(request: Request, env: Env, db: D1Like, app: ShopifyApp, 
   if (!shop) return json(200, { ok: true });
   if (topic === "app/uninstalled") {
     await markUninstalled(db, shop, now);
+    // Shopify cancels the store's subscription when the app goes: its app is on Free again
+    const row = await getShop(db, shop);
+    if (row) await clearPlan(db, row.token);
+  } else if (topic === "app_subscriptions/update") {
+    // the store's plan changed in Shopify (approved, cancelled, declined, frozen): ask Shopify what it is now
+    const row = await getShop(db, shop);
+    const access = row && !row.uninstalled ? await accessFor(env, db, app, row, f, now).catch(() => null) : null;
+    if (row && access) await syncStorePlan(db, adminGql(shop, access, f), row.token, now).catch(() => null);
+    else if (row) {
+      // no way into the store's Admin API: an end of the subscription the store's app has is enough to go by
+      const sub = (body.app_subscription ?? {}) as { status?: unknown; admin_graphql_api_id?: unknown };
+      const st = String(sub.status ?? "").toUpperCase();
+      if (typeof sub.admin_graphql_api_id === "string" && ["CANCELLED", "DECLINED", "EXPIRED", "FROZEN"].includes(st)) await clearPlan(db, row.token, sub.admin_graphql_api_id);
+    }
   } else if (topic === "shop/redact") {
     await redactShop(env, db, shop);
   }

@@ -28,6 +28,11 @@ api_version = "2026-10"
   topics = ["app/uninstalled"]
   uri = "https://genclass.dev/shopify/webhooks"
 
+  # The store's plan changed in Shopify (approved, cancelled, declined, frozen): telemetry-worker/src/shopify/billing.ts
+  [[webhooks.subscriptions]]
+  topics = ["app_subscriptions/update"]
+  uri = "https://genclass.dev/shopify/webhooks"
+
   # Mandatory for every App Store app (telemetry-worker/src/shopify/routes.ts webhook says what each one does)
   [[webhooks.subscriptions]]
   compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
