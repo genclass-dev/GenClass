@@ -4,7 +4,7 @@
 
 # Set by `shopify app config link` (Partner Dashboard > Apps > GenClass > Client ID). Public; the collector's
 # SHOPIFY_API_KEY var must be the same value.
-client_id = "REPLACE_WITH_CLIENT_ID"
+client_id = "a14ec0234487cc2c08a62352eb78584d"
 name = "GenClass"
 handle = "genclass"
 application_url = "https://genclass.dev/shopify"
