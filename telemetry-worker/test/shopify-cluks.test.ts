@@ -487,3 +487,11 @@ describe("Cluks always says why (src/shopify/cluks.ts)", () => {
     expect(SHOPIFY_GUIDE).toContain("Online Store > Preferences > Password protection");
   });
 });
+
+describe("Cluks beside the dashboard (src/shopify/cluks-ui.ts)", () => {
+  it("gives the framed dashboard the width left beside Cluks (an iframe set to width auto falls back to 300 px)", async () => {
+    const { STORE_CLUKS_CSS } = await import("../src/shopify/cluks-ui.js");
+    expect(STORE_CLUKS_CSS).toContain("body.ck-on .gc-frame{width:calc(100% - 424px)}");
+    expect(STORE_CLUKS_CSS).not.toMatch(/\.gc-frame[^{]*\{[^}]*width:auto/);
+  });
+});
