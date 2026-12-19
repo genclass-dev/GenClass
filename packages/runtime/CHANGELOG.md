@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (2026-12-19)
 
 - **`init` tells genclass.dev the app is installed, and says to publish it.** A new user's recording (2026-12-10) showed
   a developer add GenClass, open the app on localhost and wait 20 minutes on a dashboard that said only "Waiting":
   pages on a local host send nothing, and nothing said so where they were looking. Now, once `init` has written its
-  changes into an app with a token, it sends `POST https://genclass.dev/v1/installed` with the token, the framework
+  changes into an app with a token, it sends `POST https://genclass.dev/api/v1/installed` with the token, the framework
   it found, its version and the mode (nothing of the app's code, files or pages; TELEMETRY.md "App tokens and
   dashboards", PRIVACY.md), and the app's Get started page and dashboard say "Installed. Now publish it". Its
   "Next" steps end with "Publish the change and open your live site". `--no-network` (and `--dry-run`) sends no such

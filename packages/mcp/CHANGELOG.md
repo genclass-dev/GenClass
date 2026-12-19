@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.5 (2026-12-19)
+
+- **Runs and prints `@genclass/runtime` 0.3.1**, whose `init` tells genclass.dev once GenClass is in an app, so the
+  app's dashboard says "Installed. Now publish it" instead of waiting with no word of why (pages on localhost send
+  nothing). `--no-network` sends nothing.
 
 - **An icon in the MCP Registry entry, a shorter npm description, an author.** `server.json` lists
   `https://genclass.dev/brand/mark-512.png` (PNG, 512x512) under `icons`, which the registry takes at the next

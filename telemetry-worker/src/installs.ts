@@ -1,4 +1,5 @@
-// What `npx @genclass/runtime init` reports once it has put GenClass in an app: POST /v1/installed (and /api/v1/installed)
+// What `npx @genclass/runtime init` reports once it has put GenClass in an app: POST /api/v1/installed (genclass.dev
+// sends only /api/* and a few pages to this worker; /v1/installed answers too, on the worker's own address)
 // with { token, framework?, runtime?, mode? }. The pages that wait for an app's first visit (Get started, the app's
 // dashboard) read it, so a developer who added GenClass and opened the app on localhost (which sends nothing) is told
 // "installed, now publish it" instead of a spinner that never moves (a Dec 10 recording: 20 minutes on that spinner).
