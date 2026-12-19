@@ -1690,7 +1690,7 @@ const tooManyApps = (): Response => fail(409, `an account can hold at most ${MAX
  * an app past the ones Free covers is created all the same and waits for a plan (src/plans.ts projectAccess), so
  * adding a project and choosing its plan is one flow.
  */
-async function overAppLimit(c: C, accountId: string): Promise<Response | null> {
+export async function overAppLimit(c: C, accountId: string): Promise<Response | null> {
   const n = await appCount(c, accountId);
   if (n >= MAX_APPS_PER_ACCOUNT) return tooManyApps();
   return null;

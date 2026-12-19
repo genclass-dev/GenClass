@@ -1,0 +1,42 @@
+# GenClass for Shopify: the app's configuration (Shopify CLI: `npm run deploy` from this folder).
+# The app itself runs on GenClass's collector (telemetry-worker/src/shopify/*) at genclass.dev/shopify; this folder
+# holds only what Shopify hosts: this file and the theme app embed (extensions/genclass). README.md has the setup.
+
+# Set by `shopify app config link` (Partner Dashboard > Apps > GenClass > Client ID). Public; the collector's
+# SHOPIFY_API_KEY var must be the same value.
+client_id = "REPLACE_WITH_CLIENT_ID"
+name = "GenClass"
+handle = "genclass"
+application_url = "https://genclass.dev/shopify"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = false
+
+# No access scope: the app writes only its own app metafield (the embed's configuration), reads the store's name and
+# domain, and checks the embed with App Bridge's shopify.app.extensions(). None of those needs one.
+[access_scopes]
+scopes = ""
+
+[auth]
+redirect_urls = ["https://genclass.dev/shopify/auth/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/uninstalled"]
+  uri = "https://genclass.dev/shopify/webhooks"
+
+  # Mandatory for every App Store app (telemetry-worker/src/shopify/routes.ts webhook says what each one does)
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+  uri = "https://genclass.dev/shopify/webhooks"
+
+# Every server the storefront code contacts (required since 2026-12-08): the runtime, its wasm and model come from
+# GenClass's own mirror at genclass.dev/shopify/cdn, and the runtime reports to genclass.dev/api/v1/events.
+[network_access]
+allowed_sources = ["https://genclass.dev"]
+
+[pos]
+embedded = false

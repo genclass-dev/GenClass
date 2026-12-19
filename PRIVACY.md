@@ -1,10 +1,11 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-12-16._
+_Last updated: 2026-12-18._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
-GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below).
+GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below), and GenClass
+for Shopify, for the stores that install it ("GenClass for Shopify" below).
 
 ## Who we are
 
@@ -322,6 +323,50 @@ nothing about you.
 not use what it reads to train a model, and does not contact you. The only messages it writes are its check and its
 comments on your own pull requests.
 
+## GenClass for Shopify
+
+GenClass for Shopify is an app a Shopify store installs from its Shopify admin. It puts the GenClass runtime on the
+store's pages through a theme app embed the store turns on, and shows the store's GenClass dashboard inside the admin.
+It needs no GenClass account and asks Shopify for no access scope.
+
+**What we get from Shopify:** the store's myshopify.com address, its name and its primary domain, and an access token
+for the store's Admin API. With that token we only read the store's name and domain and write one setting of our own
+(an app metafield: the store's GenClass key and what the runtime should do). We cannot read the store's products,
+orders or customers. The token is encrypted at rest, expires within an hour (we renew it while the app is installed)
+and is deleted the moment the store uninstalls the app.
+
+**What the runtime sends from the store's pages** is what it sends from any site (sections above), to the store's own
+dashboard. Recordings and visitor analytics start only after a shopper allows analytics where the store's cookie
+banner asks (Shopify's Customer Privacy API), and stop if they withdraw it. Recordings never include typed text, card
+or password fields, e-mail addresses or long numbers, and we record no visits from the EU, the EEA, the UK,
+Switzerland or Quebec. Nothing runs on Shopify's checkout. We keep nothing tied to a Shopify customer: a recording
+has no customer id or name.
+
+**What we store:** for each store, its myshopify.com address, name and primary domain, the settings chosen in the app,
+the encrypted access token, and the store's GenClass app with its private dashboard link (encrypted). The store's
+dashboard data is kept like any app's (sections above).
+
+**Adding the store to a GenClass account** is optional: "Add to my GenClass account" opens genclass.dev with a link
+that works once, for 15 minutes. The store's app then belongs to that account, as when you claim any private dashboard.
+
+**Cluks in the app** is the same helper as on genclass.dev (section [Cluks](#cluks-the-dashboards-helper)), for the
+store. When the store's staff ask it something, their question, the earlier messages of that conversation (at most 10),
+the app page they are on, whether the GenClass embed is on in the live theme, and a summary of the store go to
+genclass.dev, which adds the matching parts of GenClass's documentation and passes all of it to a language model
+(OpenAI's API). The summary is what the app already shows them: the store's name and addresses, the settings chosen in
+the app, the store's dashboard numbers for the last 7 and 30 days (page paths, kinds of problem, counts, and visits,
+sources, devices and clicked elements' names), and Cluks's suggestions from recordings. On the Live view, when a
+recording is playing, it also holds that visit written out step by step as for the suggestions (never what anyone
+typed). Never a Shopify token, the store's GenClass key or private link, or anything about a shopper's identity. Its
+suggestions from the store's recordings are made as for any app (same section). We do not store or log the questions,
+the summary or the answers; we keep one number, how many questions the store asked on a day, for 3 days, to hold a
+daily limit. What the staff mark as fixed in the Live view stays in their browser.
+
+**How long:** uninstalling deletes the access token at once and keeps the store's app, so reinstalling finds the same
+dashboard. Forty-eight hours later Shopify asks us to erase the store's data: we delete the store's record and, unless a
+GenClass account holds the store's app, the app and everything kept for it (its counts, recordings and exports).
+Requests to send or delete a shopper's data have nothing to act on, because we keep nothing tied to a shopper.
+
 ## The genclass command and suggestions
 
 `genclass` is a command a developer runs in their own project (`npx genclass`). It signs them in to their GenClass
@@ -399,8 +444,8 @@ you its answer.
 
 **The summary of your account** is what your dashboard already shows you: your plan and its status (a trial, a
 renewal date, a cancellation; never a card or any Stripe id, which GenClass does not have), your apps and the apps of
-a team you are in (names, app ids, when they were created and last sent a page, and their counts for the last 7
-days under each app's plan), the open app's dashboard numbers when you ask from it (page paths, kinds of problem,
+a team you are in (names, app ids, when they were created and last sent a page, their counts for the last 7
+days under each app's plan, and for an app that is a Shopify store its myshopify.com address and domain), the open app's dashboard numbers when you ask from it (page paths, kinds of problem,
 counts and, where its plan has visitor analytics, visits, sources, devices, countries and the names of clicked
 elements), your team (how many seats and people, the members' addresses masked like m***@example.com), how often
 your reports come, and open requests to move a project (the other side's address masked). It never holds an app's

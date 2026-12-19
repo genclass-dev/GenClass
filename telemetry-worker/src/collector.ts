@@ -68,6 +68,8 @@ import { routeUnsubscribe } from "./unsubscribe.js";
 import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
+import { routeShopify, shopifyFrame } from "./shopify/routes.js";
+import type { ShopifyEnv } from "./shopify/session.js";
 import { routeCli } from "./cli.js";
 import { routeCluks } from "./cluks.js";
 import { json, readCapped } from "./http.js";
@@ -99,7 +101,7 @@ export interface RateLimiterLike {
   limit(o: { key: string }): Promise<{ success: boolean }>;
 }
 
-export interface Env extends GithubEnv, SelfEnv {
+export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   BUCKET: BucketLike;
   /** D1 `genclass-dashboard` (projects and aggregates). Without it the worker is the plain R2 collector. */
   DB?: D1Like;
@@ -261,9 +263,12 @@ export interface HandleOptions {
   passthrough?: (request: Request) => Promise<Response>;
 }
 
-/** Every request. Its own dashboard and account pages go out with GenClass on them (src/self.ts); nothing else is changed. */
+/**
+ * Every request. Its own dashboard and account pages go out with GenClass on them (src/self.ts), and a store's own
+ * dashboard may be framed by that store's Shopify admin (src/shopify/routes.ts shopifyFrame); nothing else is changed.
+ */
 export async function handle(request: Request, env: Env, opts: HandleOptions = {}): Promise<Response> {
-  return selfPage(request, env, await serve(request, env, opts));
+  return shopifyFrame(request, env, await selfPage(request, env, await serve(request, env, opts)));
 }
 
 async function serve(request: Request, env: Env, opts: HandleOptions): Promise<Response> {
@@ -297,6 +302,10 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // the GitHub App's routes first: /account/github and /api/account/github sit under the account routes' prefixes
   const github = await routeGithub(request, url, path, env, opts);
   if (github) return github;
+  // GenClass for Shopify (src/shopify/*): /shopify*, and /account/shopify/<code> + /api/account/shopify/<code>, before
+  // the account routes take those prefixes
+  const shopify = await routeShopify(request, url, path, env, opts);
+  if (shopify) return shopify;
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
   const cli = await routeCli(request, url, path, env, opts);
   if (cli) return cli;

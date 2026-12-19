@@ -1,0 +1,354 @@
+// GenClass for Shopify (src/shopify/*) through the collector's own request handler: session tokens, the first open
+// (token exchange, the store's app, the metafield), the pages, the API, webhooks, adding the store to an account, the
+// framed dashboard and the runtime mirror. Shopify is a fake: token exchange and GraphQL answer from here.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
+import { handle } from "../src/collector.js";
+import { signSessionToken, verifySessionToken, cleanShop } from "../src/shopify/session.js";
+import { readSettings, runtimeConfig } from "../src/shopify/store.js";
+import { SELF_RUNTIME_SRI } from "../src/self.js";
+import { call, ORIGIN, sendBatch, setup, signedIn, now, resetClock, advance, detection, type Fetch } from "./account-helpers.js";
+import { APP, KEY, SECRET, SHOP, api, claims, fakeShopify, open, tokenFor, type FakeShopify } from "./shopify-helpers.js";
+
+function signed(body: unknown, secret = SECRET) {
+  const raw = JSON.stringify(body);
+  return { raw, hmac: createHmac("sha256", secret).update(raw).digest("base64") };
+}
+
+async function webhook(env: any, topic: string, body: unknown, o: { secret?: string; shop?: string } = {}) {
+  const w = signed(body, o.secret);
+  return handle(
+    new Request(`${ORIGIN}/shopify/webhooks`, { method: "POST", body: w.raw, headers: { "content-type": "application/json", "x-shopify-hmac-sha256": w.hmac, "x-shopify-topic": topic, "x-shopify-shop-domain": o.shop ?? SHOP } }),
+    env,
+    { now },
+  );
+}
+
+describe("GenClass for Shopify (src/shopify): session tokens", () => {
+  beforeEach(() => resetClock());
+  const app = { key: KEY, secret: SECRET, handle: "genclass" };
+
+  it("accepts Shopify's token and takes the store from dest", async () => {
+    expect(await verifySessionToken(await tokenFor(), app, now())).toEqual({ shop: SHOP, user: "42" });
+  });
+
+  it("refuses another secret, another app, an old token, a foreign issuer and a store that is not *.myshopify.com", async () => {
+    expect(await verifySessionToken(await tokenFor(SHOP, {}, "other"), app, now())).toBeNull();
+    expect(await verifySessionToken(await tokenFor(SHOP, { aud: "someone-else" }), app, now())).toBeNull();
+    expect(await verifySessionToken(await tokenFor(SHOP, { exp: Math.floor(now().getTime() / 1000) - 30 }), app, now())).toBeNull();
+    expect(await verifySessionToken(await tokenFor(SHOP, { iss: "https://evil.myshopify.com/admin" }), app, now())).toBeNull();
+    expect(await verifySessionToken(await signSessionToken({ ...claims(), dest: "https://evil.example", iss: "https://evil.example/admin" }, SECRET), app, now())).toBeNull();
+    expect(await verifySessionToken("not.a.jwt", app, now())).toBeNull();
+    expect(cleanShop("ACME.myshopify.com")).toBe("acme.myshopify.com");
+    expect(cleanShop("acme.myshopify.com.evil.com")).toBeNull();
+  });
+});
+
+describe("GenClass for Shopify (src/shopify): install and the admin pages", () => {
+  beforeEach(() => resetClock());
+
+  it("says it is not set up without the app's credentials", async () => {
+    const w = setup();
+    expect((await call(w.env, "GET", "/shopify")).status).toBe(503);
+    expect((await call(w.env, "POST", "/shopify/webhooks", { body: {} })).status).toBe(503);
+  });
+
+  it("makes the store's GenClass app on the first open: token exchange, the app, the metafield, framed by this store only", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    const r = await open(w.env, sh);
+    expect(r.status).toBe(200);
+    // the token exchange asked for an expiring offline token
+    expect(sh.exchanges).toHaveLength(1);
+    expect(Object.fromEntries(sh.exchanges[0]!)).toMatchObject({
+      client_id: KEY,
+      client_secret: SECRET,
+      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+      subject_token_type: "urn:ietf:params:oauth:token-type:id_token",
+      requested_token_type: "urn:shopify:params:oauth:token-type:offline-access-token",
+      expiring: "1",
+    });
+    const csp = r.headers.get("content-security-policy")!;
+    expect(csp).toContain(`frame-ancestors https://${SHOP} https://admin.shopify.com`);
+    expect(r.headers.get("x-frame-options")).toBeNull();
+    const html = await r.text();
+    // App Bridge is the first script
+    expect(html.indexOf("app-bridge.js")).toBeLessThan(html.indexOf("<script", html.indexOf("app-bridge.js") + 1));
+    expect(html.indexOf("<script")).toBe(html.indexOf('<script nonce="') );
+    expect(html).toContain(`<meta name="shopify-api-key" content="${KEY}">`);
+    expect(html).toContain("Acme Gear");
+    // the store's app: an ordinary app with no account, its link sealed
+    const rows = w.sql.rows("SELECT * FROM shopify_shops");
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    expect(row.shop).toBe(SHOP);
+    expect(String(row.link)).toMatch(/^v1\./);
+    expect(String(row.access)).toMatch(/^v1\./);
+    expect(String(row.access)).not.toContain("shpat_");
+    expect(row.domain).toBe("acmegear.com");
+    const p = w.sql.rows("SELECT * FROM projects WHERE token = ?", row.token)[0]!;
+    expect(p.name).toBe("Acme Gear");
+    expect(p.account_id).toBeNull();
+    // the metafield the embed reads: the key, the runtime from GenClass's own mirror with its SRI hash
+    expect(sh.metafields).toHaveLength(1);
+    const m = sh.metafields[0]!;
+    expect(m).toMatchObject({ token: row.token, mode: "heal", visual: "fix", watch: "on", analytics: "on", mask: "off", sri: SELF_RUNTIME_SRI });
+    expect(String(m.src)).toMatch(/^https:\/\/genclass\.dev\/shopify\/cdn\/npm\/@genclass\/runtime@[^/]+\/dist\/genclass\.global\.min\.js$/);
+    expect(String(m.ort)).toMatch(/^https:\/\/genclass\.dev\/shopify\/cdn\/npm\/onnxruntime-web@/);
+    expect(String(m.model)).toMatch(/^https:\/\/genclass\.dev\/shopify\/cdn\/npm\/@genclass\/runtime-model@/);
+    expect(m.endpoint).toBeUndefined();
+
+    // a second open is the same app: no new exchange, no new metafield write
+    const again = await open(w.env, sh, "/shopify/settings");
+    expect(again.status).toBe(200);
+    expect(sh.exchanges).toHaveLength(1);
+    expect(sh.metafields).toHaveLength(1);
+    expect(w.sql.rows("SELECT * FROM projects")).toHaveLength(1);
+  });
+
+  it("sends a request without a token through App Bridge's bounce, an outside open into the admin, and anyone else to the landing page", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    const b = await call(w.env, "GET", `/shopify/dashboard?embedded=1&shop=${SHOP}&host=abc&view=live`, { origin: null });
+    expect(b.status).toBe(302);
+    const loc = new URL(b.headers.get("location")!, ORIGIN);
+    expect(loc.pathname).toBe("/shopify/bounce");
+    expect(loc.searchParams.get("shopify-reload")).toBe(`/shopify/dashboard?embedded=1&shop=${SHOP}&host=abc&view=live`);
+    const bounce = await call(w.env, "GET", `${loc.pathname}${loc.search}`, { origin: null });
+    expect(await bounce.text()).toContain(`data-api-key="${KEY}"`);
+    expect(bounce.headers.get("content-security-policy")).toContain(`frame-ancestors https://${SHOP} https://admin.shopify.com`);
+    const out = await call(w.env, "GET", `/shopify?shop=${SHOP}`, { origin: null });
+    expect(out.status).toBe(302);
+    expect(out.headers.get("location")).toBe("https://admin.shopify.com/store/acme-gear/apps/genclass");
+    const land = await call(w.env, "GET", "/shopify", { origin: null });
+    expect(land.status).toBe(200);
+    expect(await land.text()).toContain("GenClass for Shopify");
+    // a forged token is not a store
+    const forged = await open(w.env, sh, "/shopify", SHOP, await tokenFor(SHOP, {}, "wrong"));
+    expect(forged.status).toBe(302);
+    expect(sh.exchanges).toHaveLength(0);
+  });
+
+  it("says so in the admin when Shopify refuses the token exchange", async () => {
+    const w = setup(APP);
+    const r = await open(w.env, fakeShopify({ deny: true }));
+    expect(r.status).toBe(500);
+    expect(await r.text()).toContain("Shopify did not let GenClass into this store");
+    expect(w.sql.rows("SELECT * FROM shopify_shops")).toHaveLength(0);
+  });
+
+  it("refreshes an expired offline token with its refresh token", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify({ expiresIn: 3600 });
+    await open(w.env, sh);
+    advance(2 * 3600_000);
+    const r = await api(w.env, sh, "PUT", "/shopify/api/settings", { mode: "observe" });
+    expect(r.status).toBe(200);
+    expect(sh.exchanges.map((p) => p.get("grant_type"))).toEqual(["urn:ietf:params:oauth:grant-type:token-exchange", "refresh_token"]);
+    expect(sh.exchanges[1]!.get("refresh_token")).toBe("shprt_1");
+  });
+});
+
+describe("GenClass for Shopify (src/shopify): the API", () => {
+  beforeEach(() => resetClock());
+
+  it("needs a session token, then reports the first visit", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    expect((await call(w.env, "GET", "/shopify/api/state", { origin: null })).status).toBe(401);
+    expect((await api(w.env, sh, "GET", "/shopify/api/state")).status).toBe(401); // not opened yet
+    await open(w.env, sh);
+    let s = (await (await api(w.env, sh, "GET", "/shopify/api/state")).json()) as any;
+    expect(s).toMatchObject({ ok: true, firstEvent: null, name: "Acme Gear", domain: "acmegear.com", account: null, linked: true });
+    const token = String(w.sql.rows("SELECT token FROM shopify_shops")[0]!.token);
+    await sendBatch(w.env, token, detection("duplicate", "/cart"));
+    s = (await (await api(w.env, sh, "GET", "/shopify/api/state")).json()) as any;
+    expect(s.firstEvent).toBeTruthy();
+    // another store's token reads nothing of this one
+    expect((await api(w.env, sh, "GET", "/shopify/api/state", undefined, "other.myshopify.com")).status).toBe(401);
+  });
+
+  it("saves the settings and rewrites the metafield", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    await open(w.env, sh);
+    const r = await api(w.env, sh, "PUT", "/shopify/api/settings", { mode: "observe", watch: false, mask: true, junk: 1 });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).pushed).toBe(true);
+    expect(sh.metafields.at(-1)).toMatchObject({ mode: "observe", visual: "on", watch: "off", analytics: "on", mask: "on" });
+    expect(readSettings(w.sql.rows("SELECT settings FROM shopify_shops")[0]!.settings)).toEqual({ mode: "observe", visual: true, watch: false, analytics: true, mask: true });
+    expect((await api(w.env, sh, "PUT", "/shopify/api/settings", "nope")).status).toBe(400);
+  });
+
+  it("reads settings defensively and writes the runtime's attributes", () => {
+    expect(readSettings("{bad")).toEqual({ mode: "heal", visual: true, watch: true, analytics: true, mask: false });
+    expect(readSettings({ mode: "chaos", visual: "yes" })).toEqual({ mode: "heal", visual: true, watch: true, analytics: true, mask: false });
+    const c = runtimeConfig("gc_x", { mode: "guard", visual: false, watch: true, analytics: false, mask: false }, "http://127.0.0.1:8787");
+    expect(c).toMatchObject({ mode: "guard", visual: "off", analytics: "off", endpoint: "http://127.0.0.1:8787/api/v1/events" });
+  });
+});
+
+describe("GenClass for Shopify (src/shopify): webhooks", () => {
+  beforeEach(() => resetClock());
+
+  it("refuses a bad signature and anything that is not a JSON object", async () => {
+    const w = setup(APP);
+    expect((await webhook(w.env, "app/uninstalled", { shop_domain: SHOP }, { secret: "wrong" })).status).toBe(401);
+    const raw = "[1]";
+    const hmac = createHmac("sha256", SECRET).update(raw).digest("base64");
+    const r = await handle(new Request(`${ORIGIN}/shopify/webhooks`, { method: "POST", body: raw, headers: { "x-shopify-hmac-sha256": hmac, "x-shopify-topic": "app/uninstalled" } }), w.env, { now });
+    expect(r.status).toBe(401);
+  });
+
+  it("drops the tokens on uninstall, keeps the app for a reinstall, and deletes it all on shop/redact", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    await open(w.env, sh);
+    const token = String(w.sql.rows("SELECT token FROM shopify_shops")[0]!.token);
+    await sendBatch(w.env, token, detection());
+    expect((await webhook(w.env, "app/uninstalled", { id: 1, myshopify_domain: SHOP })).status).toBe(200);
+    let row = w.sql.rows("SELECT * FROM shopify_shops")[0]!;
+    expect(row.access).toBeNull();
+    expect(row.refresh).toBeNull();
+    expect(row.uninstalled).toBeTruthy();
+    // a reinstall is the same app
+    await open(w.env, sh);
+    row = w.sql.rows("SELECT * FROM shopify_shops")[0]!;
+    expect(row.token).toBe(token);
+    expect(row.uninstalled).toBeNull();
+    expect(sh.exchanges).toHaveLength(2);
+    // the compliance topics answer 200; customers/* have nothing to delete
+    expect((await webhook(w.env, "customers/data_request", { shop_domain: SHOP, customer: { id: 1 } })).status).toBe(200);
+    expect((await webhook(w.env, "customers/redact", { shop_domain: SHOP, customer: { id: 1 } })).status).toBe(200);
+    expect(w.sql.rows("SELECT * FROM projects WHERE token = ?", token)).toHaveLength(1);
+    expect((await webhook(w.env, "shop/redact", { shop_domain: SHOP })).status).toBe(200);
+    expect(w.sql.rows("SELECT * FROM shopify_shops")).toHaveLength(0);
+    expect(w.sql.rows("SELECT * FROM projects WHERE token = ?", token)).toHaveLength(0);
+    expect(w.sql.rows("SELECT * FROM daily WHERE token = ?", token)).toHaveLength(0);
+  });
+
+  it("keeps an app that a GenClass account holds on shop/redact", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    await open(w.env, sh);
+    const a = await signedIn(w.env);
+    const token = String(w.sql.rows("SELECT token FROM shopify_shops")[0]!.token);
+    w.sql.db.prepare("UPDATE projects SET account_id = ?, id = COALESCE(id, 'aaaaaaaaaaaaaaaa') WHERE token = ?").run(a.account.id, token);
+    await webhook(w.env, "shop/redact", { shop_domain: SHOP });
+    expect(w.sql.rows("SELECT * FROM shopify_shops")).toHaveLength(0);
+    expect(w.sql.rows("SELECT * FROM projects WHERE token = ?", token)).toHaveLength(1);
+  });
+});
+
+describe("GenClass for Shopify (src/shopify): Add to my GenClass account", () => {
+  beforeEach(() => resetClock());
+
+  it("makes a one-time link that adds the store's app to the signed-in account", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    await open(w.env, sh);
+    const j = (await (await api(w.env, sh, "POST", "/shopify/api/connect")).json()) as any;
+    expect(j.connected).toBe(false);
+    const path = new URL(j.url).pathname;
+    expect(path).toMatch(/^\/account\/shopify\/[A-Za-z0-9]{24}$/);
+    // signed out: sign in or sign up, and come back here
+    const out = await call(w.env, "GET", path, { origin: null });
+    expect(out.status).toBe(200);
+    const outHtml = await out.text();
+    expect(outHtml).toContain(`/signup?next=${encodeURIComponent(path)}`);
+    expect(outHtml).toContain("Acme Gear");
+    const a = await signedIn(w.env);
+    const ready = await call(w.env, "GET", path, { cookie: a.cookie, origin: null });
+    expect(await ready.text()).toContain("Add Acme Gear to your account?");
+    // a cross-site post is refused
+    expect((await call(w.env, "POST", `/api${path}`, { cookie: a.cookie, origin: "https://evil.example", body: {} })).status).toBe(403);
+    const add = await call(w.env, "POST", `/api${path}`, { cookie: a.cookie, body: {} });
+    expect(add.status).toBe(200);
+    const id = ((await add.json()) as any).id;
+    const p = w.sql.rows("SELECT * FROM projects WHERE id = ?", id)[0]!;
+    expect(p.account_id).toBe(a.account.id);
+    // the link worked once; the store's page now points at the account
+    expect((await call(w.env, "POST", `/api${path}`, { cookie: a.cookie, body: {} })).status).toBe(404);
+    const s = (await (await api(w.env, sh, "GET", "/shopify/api/state")).json()) as any;
+    expect(s.account).toBe(`${ORIGIN}/account/apps/${id}`);
+    expect(s.linked).toBe(true); // the dashboard inside Shopify keeps working
+    const again = (await (await api(w.env, sh, "POST", "/shopify/api/connect")).json()) as any;
+    expect(again).toMatchObject({ connected: true, url: `${ORIGIN}/account/apps/${id}` });
+  });
+
+  it("expires the link after 15 minutes", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    await open(w.env, sh);
+    const j = (await (await api(w.env, sh, "POST", "/shopify/api/connect")).json()) as any;
+    advance(16 * 60_000);
+    const r = await call(w.env, "GET", new URL(j.url).pathname, { origin: null });
+    expect(r.status).toBe(404);
+    expect(await r.text()).toContain("This link has expired.");
+  });
+});
+
+describe("GenClass for Shopify (src/shopify): the framed dashboard and the runtime mirror", () => {
+  beforeEach(() => resetClock());
+  afterEach(() => resetClock());
+
+  async function storeWithSecret() {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    const page = await (await open(w.env, sh)).text();
+    const secret = /"secret":"([A-Za-z0-9]{32})"/.exec(page)![1]!;
+    return { w, sh, secret };
+  }
+
+  it("lets this store's admin frame its own dashboard, and nothing else changes", async () => {
+    const { w, sh, secret } = await storeWithSecret();
+    const framed = await call(w.env, "GET", `/dashboard/${secret}?embed=shopify`, { origin: null });
+    expect(framed.status).toBe(200);
+    expect(framed.headers.get("x-frame-options")).toBeNull();
+    expect(framed.headers.get("content-security-policy")).toContain(`frame-ancestors 'self' https://${SHOP} https://admin.shopify.com`);
+    const html = await framed.text();
+    expect(html).toContain('a.target="_blank"');
+    // paying inside Shopify goes through Shopify Billing: GenClass's own plan links are hidden in the frame
+    expect(html).toContain('a[href*="/account/billing"]{display:none!important}');
+    // the same link without embed=shopify, and the dashboard page in Shopify
+    const plain = await call(w.env, "GET", `/dashboard/${secret}`, { origin: null });
+    expect(plain.headers.get("x-frame-options")).toBe("DENY");
+    expect(plain.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const dash = await (await open(w.env, sh, "/shopify/dashboard")).text();
+    expect(dash).toContain(`src="/dashboard/${secret}?embed=shopify"`);
+    // another app's private link is never framable
+    const other = (await (await call(w.env, "POST", "/api/projects", { body: { name: "Other" } })).json()) as any;
+    const o = await call(w.env, "GET", `${new URL(other.dashboardUrl).pathname}?embed=shopify`, { origin: null });
+    expect(o.headers.get("x-frame-options")).toBe("DENY");
+    // the empty document recordings are rebuilt in may sit under the admin
+    const frame = await call(w.env, "GET", "/dashboard-frame", { origin: null });
+    expect(frame.headers.get("content-security-policy")).toMatch(/frame-ancestors 'self' https:\/\/admin\.shopify\.com https:\/\/\*\.myshopify\.com$/);
+  });
+
+  it("mirrors only the pinned runtime, model and onnxruntime-web files, with open CORS", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    const m = runtimeConfig("gc_x", readSettings({}), ORIGIN);
+    const src = new URL(String(m.src)).pathname;
+    const ok = await call(w.env, "GET", src, { fetch: sh.fetch, origin: null });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("access-control-allow-origin")).toBe("*");
+    expect(ok.headers.get("cache-control")).toContain("immutable");
+    expect(await ok.text()).toBe("console.log('genclass')");
+    expect(sh.cdn).toEqual([src.replace("/shopify/cdn", "")]);
+    const wasm = await call(w.env, "GET", `${new URL(String(m.ort)).pathname}ort-wasm-simd-threaded.wasm`, { fetch: sh.fetch, origin: null });
+    expect(wasm.status).toBe(200);
+    for (const bad of [
+      "/shopify/cdn/npm/@genclass/runtime@0.0.1/dist/genclass.global.min.js",
+      "/shopify/cdn/npm/left-pad@1.0.0/index.js",
+      `${src.replace("genclass.global.min.js", "")}../../package.json`,
+      "/shopify/cdn/npm/onnxruntime-web@1.30.0/dist/",
+    ]) {
+      expect((await call(w.env, "GET", bad, { fetch: sh.fetch, origin: null })).status).toBe(404);
+    }
+    expect(sh.cdn).toHaveLength(2);
+    // it works on a collector without the Shopify app set up too
+    const bare = setup();
+    expect((await call(bare.env, "GET", src, { fetch: sh.fetch, origin: null })).status).toBe(200);
+  });
+});

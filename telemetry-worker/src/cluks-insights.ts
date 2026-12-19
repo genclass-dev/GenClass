@@ -9,10 +9,15 @@
 // (the recorder masks it), so neither does the digest; the result is kept per project (table cluks_insights, migration
 // 0034); a new run happens at most once an hour on request and by itself once a day; an app with fewer than
 // MIN_VISITS recordings asks no model. Anyone who may read the app sees it. Never throws into the caller.
+// A Shopify store's app (a row in shopify_shops, src/shopify/) gets the same agent with Shopify's rules added
+// (src/shopify/guide.ts): its fixes name the theme editor, the theme's files and the apps, and its checkout is Shopify's.
+// The store's own admin reads them through /shopify/api/cluks/insights (src/shopify/cluks.ts), the account through the
+// route below; both are insightsFor.
 import { authenticate, fail, readableProject, type C } from "./auth.js";
 import { PROJECT_ID_RE, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
 import { modelResponse } from "./suggest.js";
+import { SHOPIFY_INSIGHT_RULES } from "./shopify/guide.js";
 import { storyText, type Story } from "./watch-story.js";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -205,6 +210,13 @@ export interface Suggestion {
   evidence: string;
   impact: "high" | "medium" | "low";
   recordings: string[];
+  /** At most two visits that show it, each with the moment to open it at (ms from the visit's start) and what happens there. */
+  examples?: Example[];
+}
+export interface Example {
+  rec: string;
+  at: number;
+  what: string;
 }
 export interface Insights {
   headline: string;
@@ -224,7 +236,7 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["title", "page", "now", "fix", "evidence", "impact", "recordings"],
+        required: ["title", "page", "now", "fix", "evidence", "impact", "recordings", "examples"],
         properties: {
           title: { type: "string" },
           page: { type: "string" },
@@ -233,6 +245,15 @@ const SCHEMA = {
           evidence: { type: "string" },
           impact: { type: "string", enum: ["high", "medium", "low"] },
           recordings: { type: "array", items: { type: "string" } },
+          examples: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["recording", "second", "what"],
+              properties: { recording: { type: "string" }, second: { type: "number" }, what: { type: "string" } },
+            },
+          },
         },
       },
     },
@@ -254,12 +275,13 @@ Rules:
 - Typed text is hidden in recordings: never guess what anyone typed.
 - Some visits are quick bounces or bots: do not build a suggestion on visits with no clicks.
 - "recordings": up to 3 recording ids copied from the digest or stories that show the problem best.
+- "examples": the one or two visits the owner should watch to see it with their own eyes, best first: "recording" (an id from the digest or stories), "second" (the second of that visit where it happens, from the story's clock; 0 when you only know the visit from the digest), and "what" (one short line, at most 90 characters, of what the visitor does at that moment, as you saw it, e.g. "Taps Add to cart 3 times; the cart still says 1").
 - "impact": high when it touches the buying or sign-up steps, or 5% of visits or more; low when it rests on fewer than 3 visits.
 - "headline": one sentence with the single most important thing. "intro": one or two sentences, first person, saying how many visits you went through and the dates, and what stood out.
 - Plain, short sentences. No em dashes, no hype, no emojis. Order suggestions by impact.`;
 
-/** One run: the digest and the samples to the model, its answer checked. Null when the model is unavailable. */
-export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, rows: InsightRow[]): Promise<(Insights & { v?: number; few?: boolean; visits: number; from: string | null; to: string | null }) | null> {
+/** One run: the digest and the samples to the model, its answer checked. Null when the model is unavailable. `shopify`: the site is a Shopify store. */
+export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, rows: InsightRow[], o: { shopify?: boolean } = {}): Promise<(Insights & { v?: number; few?: boolean; visits: number; from: string | null; to: string | null }) | null> {
   const { digest, samples, recs } = insightDigest(rows);
   if (Number(digest.visits) < MIN_VISITS) return { headline: "", intro: "", suggestions: [], v: INSIGHT_VERSION, few: true, visits: Number(digest.visits), from: null, to: null };
   const msg = await modelResponse(
@@ -269,7 +291,7 @@ export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?
     (model) => ({
       model,
       input: [
-        { role: "system", content: SYSTEM },
+        { role: "system", content: o.shopify ? `${SYSTEM}\n\nThis site is a Shopify store:\n${SHOPIFY_INSIGHT_RULES}` : SYSTEM },
         { role: "user", content: `The digest (data):\n${JSON.stringify(digest)}\n\nFull visit stories (data):\n\n${samples.map((x) => x.text).join("\n\n---\n\n")}` },
       ],
       text: { format: { type: "json_schema", name: "cluks_insights", strict: true, schema: SCHEMA } },
@@ -279,6 +301,7 @@ export async function runInsights(env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?
     150_000,
   );
   const got = parseInsights(msg?.content ?? null, recs);
+  if (got) withMoments(got.suggestions, rows);
   return got ? { ...got, v: INSIGHT_VERSION, visits: Number(digest.visits), from: digest.from as string | null, to: digest.to as string | null } : null;
 }
 
@@ -297,8 +320,56 @@ export function parseInsights(text: string | null, recs: Set<string>): Insights 
     title: str(s.title, 140), page: str(s.page, 120), now: str(s.now, 700), fix: str(s.fix, 700), evidence: str(s.evidence, 400),
     impact: (["high", "medium", "low"].includes(String(s.impact)) ? s.impact : "medium") as Suggestion["impact"],
     recordings: (Array.isArray(s.recordings) ? s.recordings : []).map(String).filter((r) => recs.has(r)).slice(0, 3),
+    examples: examplesOf(s.examples, recs, str),
   })).filter((s) => s.title && s.fix);
+  for (const x of suggestions) if (!x.examples.length) x.examples = x.recordings.slice(0, 2).map((rec) => ({ rec, at: 0, what: "" }));
   return { headline: str(j.headline, 240), intro: str(j.intro, 500), suggestions };
+}
+
+/** The model's examples, checked: known recordings only, each once, at most two. Pure. */
+function examplesOf(v: unknown, recs: Set<string>, str: (v: unknown, max: number) => string): Example[] {
+  const out: Example[] = [];
+  for (const raw of Array.isArray(v) ? v : []) {
+    const e = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const rec = String(e.recording ?? "");
+    if (!recs.has(rec) || out.some((x) => x.rec === rec)) continue;
+    const sec = Number(e.second);
+    out.push({ rec, at: Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : 0, what: str(e.what, 120) });
+    if (out.length === 2) break;
+  }
+  return out;
+}
+
+const routeOf = (r: string): string => r.trim().toLowerCase().replace(/\/+$/, "") || "/";
+
+/**
+ * Each example's moment, from its story when the model gave none or one past the visit's end: the first problem on the
+ * suggestion's page (a rage click, an error, a finding), else its first click with no response, else the moment the
+ * visitor opened that page. Changes `list` in place.
+ */
+export function withMoments(list: Suggestion[], rows: InsightRow[]): void {
+  const stories = new Map<string, Story>();
+  for (const r of rows) {
+    try {
+      const st = JSON.parse(r.story) as Story;
+      if (st && Array.isArray(st.pages)) stories.set(r.rec, st);
+    } catch {
+      /* a damaged story */
+    }
+  }
+  for (const x of list) {
+    for (const e of x.examples ?? []) {
+      const st = stories.get(e.rec);
+      if (!st) continue;
+      if (e.at > 0 && e.at <= (st.ms || Infinity)) continue;
+      const want = routeOf(x.page);
+      const pages = st.pages.filter((p) => routeOf(p.route) === want);
+      const on = new Set(pages.map((p) => p.i));
+      const problem = (st.problems ?? []).find((p) => on.has(p.p));
+      const dead = (st.clicks ?? []).find((c) => on.has(c.p) && (c.d || c.r));
+      e.at = Math.max(0, problem?.t ?? dead?.t ?? pages[0]?.t ?? 0);
+    }
+  }
 }
 
 // ------------------------------------------------------------------------------------------------------- route
@@ -312,9 +383,60 @@ async function recentRows(db: D1Like, token: string, now: Date): Promise<Insight
   return r.results ?? [];
 }
 
+/** Whether a project is a Shopify store's app (src/shopify/): its suggestions get Shopify's rules. False before migration 0042. */
+export async function isShopifyStore(db: D1Like, token: string): Promise<boolean> {
+  try {
+    return !!(await db.prepare("SELECT 1 AS x FROM shopify_shops WHERE token = ?").bind(token).first<{ x: number }>());
+  } catch {
+    return false;
+  }
+}
+
 /**
- * GET /api/account/projects/<id>/cluks/insights: the kept suggestions, or a new run when there are none or they are a
- * day old; `?refresh=1` runs again (at most once an hour). Anyone who may read the app (its owner, its team).
+ * The project's suggestions as its readers get them: the kept ones, or a new run when there are none or they are a
+ * day old; `refresh` runs again (at most once an hour). A JSON body for the route that asked.
+ */
+export async function insightsFor(db: D1Like, env: { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, now: Date, token: string, refresh: boolean): Promise<Record<string, unknown>> {
+  let kept: { made: string; result: string } | null = null;
+  try {
+    kept = await db.prepare("SELECT made, result FROM cluks_insights WHERE token = ?").bind(token).first<{ made: string; result: string }>();
+  } catch {
+    kept = null; // before migration 0034
+  }
+  const age = kept ? now.getTime() - Date.parse(kept.made) : Infinity;
+  const current = !!kept && kept.result.includes(`"v":${INSIGHT_VERSION},`);
+  if (kept && (age < MIN_GAP_MS || (!refresh && current && age < STALE_MS))) {
+    try {
+      return { ok: true, made: kept.made, kept: true, ...(JSON.parse(kept.result) as object) };
+    } catch {
+      // a damaged copy: run again
+    }
+  }
+  let rows: InsightRow[] = [];
+  try {
+    rows = await recentRows(db, token, now);
+  } catch {
+    return { ok: false, error: "could not read the recordings" };
+  }
+  const result = await runInsights(env, f, rows, { shopify: await isShopifyStore(db, token) });
+  if (result?.few) return { ok: true, made: now.toISOString(), kept: false, ...result }; // nothing to keep
+  if (!result) {
+    if (kept) {
+      try {
+        return { ok: true, made: kept.made, kept: true, stale: true, ...(JSON.parse(kept.result) as object) };
+      } catch {
+        /* a damaged copy */
+      }
+    }
+    return { ok: false, error: "Cluks could not finish this time. Try again in a minute." };
+  }
+  const made = now.toISOString();
+  await keep(db, token, made, result);
+  return { ok: true, made, kept: false, ...result };
+}
+
+/**
+ * GET /api/account/projects/<id>/cluks/insights: insightsFor, for anyone who may read the app (its owner, its team).
  */
 export async function routeInsights(c: C | null, request: Request, path: string, f: Fetch): Promise<Response | null> {
   const m = /^\/api\/account\/projects\/([^/]+)\/cluks\/insights$/.exec(path);
@@ -324,37 +446,9 @@ export async function routeInsights(c: C | null, request: Request, path: string,
   if (!a) return fail(401, "not signed in");
   const p = await readableProject(c, a.account.id, m[1]!);
   if (!p || !p.token) return fail(404, "not found");
-  let kept: { made: string; result: string } | null = null;
-  try {
-    kept = await c.db.prepare("SELECT made, result FROM cluks_insights WHERE token = ?").bind(p.token).first<{ made: string; result: string }>();
-  } catch {
-    kept = null; // before migration 0034
-  }
-  const age = kept ? c.now.getTime() - Date.parse(kept.made) : Infinity;
-  const refresh = c.url.searchParams.get("refresh") === "1";
-  const current = !!kept && kept.result.includes(`"v":${INSIGHT_VERSION},`);
-  if (kept && (age < MIN_GAP_MS || (!refresh && current && age < STALE_MS))) {
-    try {
-      return json(200, { ok: true, made: kept.made, kept: true, ...(JSON.parse(kept.result) as object) });
-    } catch {
-      // a damaged copy: run again
-    }
-  }
-  let rows: InsightRow[] = [];
-  try {
-    rows = await recentRows(c.db, p.token, c.now);
-  } catch {
-    return fail(500, "could not read the recordings");
-  }
-  const result = await runInsights(c.env as { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f, rows);
-  if (result?.few) return json(200, { ok: true, made: c.now.toISOString(), kept: false, ...result }); // nothing to keep
-  if (!result) {
-    if (kept) return json(200, { ok: true, made: kept.made, kept: true, stale: true, ...(JSON.parse(kept.result) as object) });
-    return json(200, { ok: false, error: "Cluks could not finish this time. Try again in a minute." });
-  }
-  const made = c.now.toISOString();
-  await keep(c.db, p.token, made, result);
-  return json(200, { ok: true, made, kept: false, ...result });
+  const body = await insightsFor(c.db, c.env as { OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f, c.now, p.token, c.url.searchParams.get("refresh") === "1");
+  if (body.ok === false && body.error === "could not read the recordings") return fail(500, "could not read the recordings");
+  return json(200, body);
 }
 
 async function keep(db: D1Like, token: string, made: string, result: { visits: number }): Promise<void> {
@@ -366,19 +460,25 @@ async function keep(db: D1Like, token: string, made: string, result: { visits: n
 }
 
 /**
- * Made ahead (the 20-minute cron), so the side panel opens with the suggestions ready: apps with MIN_VISITS
- * recordings or more in INSIGHT_DAYS and no suggestions from the last day (or from an older agent), two per sweep.
+ * Made ahead (the 20-minute cron), so the side panel opens with the suggestions ready: apps in an account, and Shopify
+ * stores' apps (which have none), with MIN_VISITS recordings or more in INSIGHT_DAYS and no suggestions from the last
+ * day (or from an older agent), two per sweep.
  */
 export async function insightSweep(env: { DB?: D1Like; OPENAI_API_KEY?: string; SUGGEST_MODEL?: string }, f: Fetch, now: Date): Promise<number> {
   const db = env.DB;
   if (!db || !env.OPENAI_API_KEY) return 0;
-  const owed = await db
-    .prepare(`SELECT p.token AS token FROM projects p WHERE p.account_id IS NOT NULL AND (SELECT count(*) FROM watch_stories s WHERE s.token = p.token AND s.last_at >= ?) >= ? AND NOT EXISTS (SELECT 1 FROM cluks_insights i WHERE i.token = p.token AND i.made > ? AND instr(i.result, ?) > 0) LIMIT 2`)
-    .bind(new Date(now.getTime() - INSIGHT_DAYS * 864e5).toISOString(), MIN_VISITS, new Date(now.getTime() - STALE_MS).toISOString(), `"v":${INSIGHT_VERSION},`)
-    .all<{ token: string }>();
+  const owedSql = (who: string) =>
+    `SELECT p.token AS token FROM projects p WHERE ${who} AND (SELECT count(*) FROM watch_stories s WHERE s.token = p.token AND s.last_at >= ?) >= ? AND NOT EXISTS (SELECT 1 FROM cluks_insights i WHERE i.token = p.token AND i.made > ? AND instr(i.result, ?) > 0) LIMIT 2`;
+  const binds = [new Date(now.getTime() - INSIGHT_DAYS * 864e5).toISOString(), MIN_VISITS, new Date(now.getTime() - STALE_MS).toISOString(), `"v":${INSIGHT_VERSION},`];
+  let owed: { results?: { token: string }[] };
+  try {
+    owed = await db.prepare(owedSql("(p.account_id IS NOT NULL OR EXISTS (SELECT 1 FROM shopify_shops sh WHERE sh.token = p.token AND sh.uninstalled IS NULL))")).bind(...binds).all<{ token: string }>();
+  } catch {
+    owed = await db.prepare(owedSql("p.account_id IS NOT NULL")).bind(...binds).all<{ token: string }>(); // before migration 0042
+  }
   let made = 0;
   for (const { token } of owed.results ?? []) {
-    const result = await runInsights(env, f, await recentRows(db, token, now));
+    const result = await runInsights(env, f, await recentRows(db, token, now), { shopify: await isShopifyStore(db, token) });
     if (result) {
       await keep(db, token, now.toISOString(), result);
       made++;

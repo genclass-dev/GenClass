@@ -26,6 +26,9 @@ routes = [
   { pattern = "genclass.dev/github*", zone_name = "genclass.dev" },
   # The unsubscribe page for email a person at GenClass writes by hand (src/unsubscribe.ts).
   { pattern = "genclass.dev/unsubscribe*", zone_name = "genclass.dev" },
+  # GenClass for Shopify (src/shopify/*, shopify-app/README.md): the embedded app, its API and webhooks, and the
+  # runtime's files for storefronts. "Add to my GenClass account" is under /account and /api above.
+  { pattern = "genclass.dev/shopify*", zone_name = "genclass.dev" },
 ]
 
 # Account settings. Production uses the defaults in src/auth.ts (AUTH_ORIGIN https://genclass.dev, AUTH_RP_ID
@@ -46,6 +49,10 @@ command = "node scripts/cluks-docs.mjs"
 # (with RUNTIME_PKG).
 [vars]
 RUNTIME_ON_NPM = "0.3.0"
+# GenClass for Shopify (src/shopify/*, shopify-app/README.md "Setup"): the app's client id from the Partner Dashboard
+# (public; the same value as client_id in shopify-app/shopify.app.toml). The client secret is a Worker secret,
+# SHOPIFY_API_SECRET. Until both are set, genclass.dev/shopify says it is not set up and nothing else changes.
+# SHOPIFY_API_KEY = ""
 # Where a one-line notice goes when someone unsubscribes on genclass.dev/unsubscribe (src/unsubscribe.ts): the inbox
 # of whoever writes that email, so they see it before they write again. Unset: the row is saved and no notice is sent.
 UNSUBSCRIBE_NOTIFY = "sarah@genclass.dev"
