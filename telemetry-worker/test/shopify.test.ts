@@ -333,9 +333,12 @@ describe("GenClass for Shopify (src/shopify): the framed dashboard and the runti
     const html = await framed.text();
     expect(html).toContain('a.target="_blank"');
     // paying inside Shopify goes through Shopify Billing: GenClass's own plan links are hidden in the frame
-    expect(html).toContain('a[href*="/account/billing"]{display:none!important}');
+    expect(html).toContain('a[href*="/account/billing"],.sb-in{display:none!important}');
+    // the app's Home welcomes the store: the dashboard's own tour does not open by itself in the frame
+    expect(html).not.toContain("data-tour-auto=");
     // the same link without embed=shopify, and the dashboard page in Shopify
     const plain = await call(w.env, "GET", `/dashboard/${secret}`, { origin: null });
+    expect(await plain.clone().text()).toContain("data-tour-auto=");
     expect(plain.headers.get("x-frame-options")).toBe("DENY");
     expect(plain.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     const dash = await (await open(w.env, sh, "/shopify/dashboard")).text();
