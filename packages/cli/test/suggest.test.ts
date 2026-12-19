@@ -1,10 +1,11 @@
 // `genclass suggest` as a whole (src/suggest/index.mjs, digest.mjs): a project folder, a stand-in site and the real
 // collector in process. What is printed, what is sent, what a plan shows, and what is never sent.
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../../../telemetry-worker/src/collector.js";
 import { cliToken, now, resetClock, setPlan, setup, signedIn } from "../../../telemetry-worker/test/account-helpers.js";
 import { saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { forgetPro, requirePro } from "../src/paywall.mjs";
+import { run } from "../src/cli.mjs";
 import { readState } from "../src/state.mjs";
 import { readNotes } from "../src/store.mjs";
 import { CHECKS, runChecks } from "../src/suggest/checks.mjs";
@@ -292,6 +293,44 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(out3).toMatch(/\d+ of \d+ checks pass/);
     // not an address at all
     expect(await suggest({ cwd: dir, url: "not an address", noModel: true }, deps(w3))).toBe(2);
+  });
+
+  it("--json says when the site read stopped early, and why a site could not be read (site_stopped, site_error)", async () => {
+    const { env } = setup();
+    const w = world(env);
+    // robots.txt answers 503: the read stops there, what was read is kept, and the JSON says so
+    const busy = (async (input: string | URL, init?: RequestInit) => (String(input).endsWith("/robots.txt") ? new Response("busy", { status: 503 }) : w.fetchFn(input as string, init))) as unknown as typeof fetch;
+    const j = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://shop.example", noModel: true, json: true }, { fetchFn: busy, dns: noDns, runGit: () => null, wait: async () => undefined })));
+    expect(j).toMatchObject({ site: "https://shop.example", site_stopped: "Stopped early: the site started to slow down or asked us to wait.", site_error: null });
+    // a limit given on the command line reaches the read
+    const few = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://shop.example", noModel: true, json: true, limits: { maxRequests: 3 } }, { ...deps(w), wait: async () => undefined })));
+    expect(few.site_stopped).toBe("Stopped at the limit of 3 requests to the site.");
+    // a dead site: not read, and why
+    const dead = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://gone.example", noModel: true, json: true }, deps(w))));
+    expect(dead).toMatchObject({ site: null, site_stopped: null, site_error: "ENOTFOUND" });
+    // a government site: refused before any request
+    const before = w.calls.length;
+    const gov = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://www.canada.ca", noModel: true, json: true }, deps(w))));
+    expect(gov).toMatchObject({ site: null, site_error: "GenClass does not check government websites." });
+    expect(w.calls.length).toBe(before);
+  });
+
+  it("the limit flags: whole numbers within their bounds, for suggest only, checked before anything is asked", async () => {
+    let said = "";
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(((c: unknown) => ((said += String(c)), true)) as never);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      for (const bad of [["--max-requests", "0"], ["--max-requests", "2.5"], ["--concurrency", "17"], ["--gap-ms", "-1"], ["--gap-ms", "x"]]) expect(await run(["suggest", "https://shop.example", ...bad]), bad.join(" ")).toBe(2);
+      expect(await run(["problems", "--max-requests", "3"])).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(said).toContain("--max-requests must be a whole number from 1 to 200");
+    expect(said).toContain("--concurrency must be a whole number from 1 to 16");
+    expect(said).toContain("--gap-ms must be a whole number from 0 to 60000");
+    expect(said).toContain("it is for npx genclass suggest");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 
   it("every check in the catalog has plain words and the same ids the server accepts", () => {

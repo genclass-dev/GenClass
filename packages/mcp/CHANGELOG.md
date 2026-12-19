@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **`genclass_scan` is for your own site or one you have permission to check.** The server's instructions and the
+  tool's description no longer suggest auditing "a site you do not own", and say that GenClass does not check
+  government websites. A runtime with this release's `scan` refuses one and keeps limits on a site you do not run
+  (runtime CHANGELOG; docs/runtime/SCANNING.md); the server runs the project's own runtime, else the version it pins.
+- **`genclass_scan` refuses a government address itself, before it runs anything**, whichever runtime would run: the
+  answer is "GenClass does not check government websites." The rule is the runtime's, copied into
+  `src/government.ts` by `npm run sync -w @genclass/mcp`, and the runtime's table of refused and passed hosts runs
+  against the copy (`test/government.test.ts`).
+- **`genclass_scan` scans a site this computer does not run only with a runtime that has the scan's safeguards.**
+  Those are in `@genclass/runtime` from the first release after 0.3.0: the redirect walk that never asks a government
+  hop, the browser's abort of a move to one, the drop of a page that ends on one, the request limits and the stop on
+  strain. The server picks a runtime that has them first (the project's own, then the one it pins); with an older one
+  it scans only the project's own dev server (localhost and the private addresses), and a public page only with
+  `hosted: true`, where genclass.dev's page check keeps its own rules. Otherwise it says why and runs nothing.
+- **`genclass_scan` takes `maxLoads` (1 to 20), `concurrency` (1 to 4) and `delay` (seconds, 0 to 60)**, passed to the
+  runtime's `scan` as `--max-loads`, `--concurrency` and `--delay` only when given. They need a runtime with those
+  flags (newer than 0.3.0); with an older one the server says so and runs nothing.
 - **An icon in the MCP Registry entry, a shorter npm description, an author.** `server.json` lists
   `https://genclass.dev/brand/mark-512.png` (PNG, 512x512) under `icons`, which the registry takes at the next
   release. The npm description starts with "GenClass MCP server:", and `package.json` names the author,
