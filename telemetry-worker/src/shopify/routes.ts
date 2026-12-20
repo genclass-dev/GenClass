@@ -13,6 +13,7 @@
 //   GET  /shopify/api/state      PUT /shopify/api/settings  POST /shopify/api/connect   POST /shopify/api/security
 //   GET|POST /shopify/api/cluks  GET /shopify/api/cluks/insights (Cluks for the store, src/shopify/cluks.ts)
 //   GET|POST /shopify/api/plan   the store's plan, charged through Shopify Billing (src/shopify/billing.ts); 404 unless SHOPIFY_PLANS = "on"
+//   POST /shopify/api/offer      accept the store's own offer (Shopify's approval page) or cancel its Custom plan
 //                                                           (Authorization: Bearer <session token>)
 //   POST /shopify/webhooks       app/uninstalled, app_subscriptions/update and the three compliance topics (HMAC)
 //   GET  /account/shopify/<code>  POST /api/account/shopify/<code>   on genclass.dev itself, with the account cookie
@@ -37,7 +38,7 @@ import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
-import { billingJson, cancelPlan, clearPlan, devStore, FREE_BILLING, planList, plansOn, startPlan, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
+import { billingJson, cancelPlan, clearPlan, customPlan, devStore, FREE_BILLING, planList, plansOn, readOffer, startPlan, storeDeal, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
 import { routeStoreCluks } from "./cluks.js";
 import { appPage, bouncePage, connectPage, errorPage, landingPage, tokenPage, type AppView } from "./pages.js";
 import { cleanShop, exchangeToken, refreshAccess, seal, shopifyApp, storeHandle, unseal, verifySessionToken, verifyWebhook, type AccessGrant, type Fetch, type ShopifyApp } from "./session.js";
@@ -266,6 +267,41 @@ const PAGES: Record<string, AppView["kind"] | undefined> = {
 };
 
 /**
+ * POST /shopify/api/offer {action}: "accept" asks Shopify for the store's Custom plan at the price GenClass offered it
+ * (shopify_shops.offer_cents, billing.ts readOffer) and answers with Shopify's approval page; "cancel" ends the Custom
+ * plan now (Free again). Works whether or not plans are on sale (SHOPIFY_PLANS): the offer is this store's alone.
+ */
+async function offerAction(request: Request, env: Env, db: D1Like, app: ShopifyApp, s: Store, now: Date): Promise<Response> {
+  const raw = await readCapped(request, 1024);
+  let action: unknown = null;
+  try {
+    const v: unknown = raw ? JSON.parse(new TextDecoder().decode(raw)) : null;
+    action = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>).action : null;
+  } catch {
+    action = null;
+  }
+  if (action !== "accept" && action !== "cancel") return json(400, { ok: false, error: "accept or cancel" });
+  if (!s.gql || !s.project) return json(503, { ok: false, error: "Shopify did not let GenClass in just now. Reload the page." });
+  if (await overBudget(env.AUTH_LIMIT, "shopify-plan", s.row.shop)) return json(429, { ok: false, error: "too many tries in a minute; try again in a moment" }, { "retry-after": "60" });
+  const cur = await syncStorePlan(db, s.gql, s.project.token, now);
+  if (!cur) return json(502, { ok: false, error: "Shopify did not answer. Try again in a moment." });
+  if (action === "cancel") {
+    if (cur.plan.id !== "custom" || !cur.id) return json(200, { ok: true, url: null, ...billingJson(cur) });
+    const err = await cancelPlan(s.gql, cur.id);
+    if (err) return json(502, { ok: false, error: err });
+    const after = (await syncStorePlan(db, s.gql, s.project.token, now)) ?? FREE_BILLING;
+    return json(200, { ok: true, url: null, ...billingJson(after) });
+  }
+  const offer = await readOffer(db, s.row.shop);
+  if (!offer) return json(404, { ok: false, error: "There is no offer for this store." });
+  if (cur.plan.id === "custom") return json(200, { ok: true, url: null, ...billingJson(cur) });
+  const test = testShop(env.SHOPIFY_TEST_SHOPS, s.row.shop) || (await devStore(s.gql));
+  const r = await startPlan(s.gql, { plan: customPlan(offer.cents, offer.days), interval: "monthly", returnUrl: `${adminAppUrl(s.row.shop, app)}/shopify`, test, trialDays: offer.days });
+  if ("error" in r) return json(502, { ok: false, error: r.error });
+  return json(200, { ok: true, url: r.url, test });
+}
+
+/**
  * POST /shopify/api/plan {plan, interval}: Free ends the store's subscription now; a paid plan asks Shopify for one
  * and answers with the page the owner approves it on (the page opens it in the whole window). Choosing what the store
  * already has changes nothing.
@@ -342,7 +378,13 @@ async function embedded(kind: AppView["kind"], request: Request, url: URL, env: 
     v.billingKnown = !!b;
     v.returned = q.has("charge_id");
     v.trialLeft = s.gql ? await trialLeft(s.gql, STORE_PLANS[1]!, now).catch(() => 0) : 0;
-  } else if (kind === "home" && v.plans) v.storePlan = await storedPlan(db, s.row.token).catch(() => undefined);
+  } else if (kind === "home") {
+    // back from Shopify's approval page for the store's own offer: what Shopify says now
+    if (q.has("charge_id") && s.gql && s.project) await syncStorePlan(db, s.gql, s.project.token, now).catch(() => null);
+    v.returned = q.has("charge_id");
+    v.deal = await storeDeal(db, s.row.shop, s.row.token, now).catch(() => undefined);
+    if (v.plans) v.storePlan = await storedPlan(db, s.row.token).catch(() => undefined);
+  }
   return page(200, appPage(nonce, v), nonce, session.shop);
 }
 
@@ -429,6 +471,10 @@ export async function routeShopify(request: Request, url: URL, path: string, env
       const code = randomBase62(24);
       await setConnectCode(db, s.row.shop, await sha256Hex(code), new Date(now.getTime() + CONNECT_MS).toISOString(), now);
       return json(200, { ok: true, connected: false, url: `${origin}/account/shopify/${code}` });
+    }
+    if (path === "/shopify/api/offer") {
+      if (m !== "POST") return json(405, { ok: false, error: "method not allowed" });
+      return offerAction(request, env, db, app, s, now);
     }
     if (path === "/shopify/api/plan") {
       if (!plansOn(env)) return json(404, { ok: false, error: "GenClass for Shopify is free: there is no plan to choose" });

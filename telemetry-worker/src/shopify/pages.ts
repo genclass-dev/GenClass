@@ -15,7 +15,7 @@ import { markSvg } from "../mark.js";
 import { LOGO, shell } from "../pages.js";
 import { STORE_CLUKS_CSS, STORE_CLUKS_JS, storeCluksHtml } from "./cluks-ui.js";
 import { LIVE_CSS, LIVE_JS, liveHtml } from "./live-ui.js";
-import { planLines, priceWords, STORE_PLANS, type StoreBilling, type StorePlan } from "./billing.js";
+import { CUSTOM, dayWords, offerWords, planLines, priceWords, STORE_PLANS, type StoreBilling, type StoreDeal, type StorePlan } from "./billing.js";
 import type { Settings } from "./store.js";
 
 const APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js";
@@ -44,6 +44,8 @@ export interface AppView {
   plans: boolean;
   /** Home: the store's plan as its app's row has it. */
   storePlan?: StorePlan;
+  /** Home: the store's pilot, offer or Custom plan (billing.ts storeDeal), whether or not plans are on sale. */
+  deal?: StoreDeal;
   /** Plan: what Shopify says the store has now (Free when it did not answer: billingKnown false). */
   billing?: StoreBilling;
   billingKnown?: boolean;
@@ -359,8 +361,8 @@ ${view("health-s", "Speed and errors", "How fast your pages load, and what fails
 <ul class="gc-list hidden" id="sec-list" style="margin-top:8px"></ul>
 </s-section>
 
-${
-    v.plans
+${dealCard(v)}${
+    v.plans && !hasDeal(v.deal)
       ? `<s-section heading="Your plan">
 <div class="gc-row"><span class="gc-sub gc-grow"><b class="gc-ink">${esc(v.storePlan?.name ?? "Free")}</b>: ${esc(planLines(v.storePlan ?? STORE_PLANS[0]!).join(", "))}.</span><a class="gc-btn sec" href="/shopify/plan${q}">${v.storePlan && v.storePlan.id !== "free" ? "Change plan" : "See plans"}</a></div>
 </s-section>
@@ -377,7 +379,37 @@ ${
 
 </div>
 </s-page>
-${tail(nonce, v, HOME_JS)}`;
+${tail(nonce, v, HOME_JS + DEAL_JS)}`;
+}
+
+const hasDeal = (d: StoreDeal | undefined): d is StoreDeal => !!d && (!!d.pilotUntil || !!d.offer || !!d.custom);
+
+/**
+ * Home's "Your plan" for a store GenClass made a deal with (billing.ts storeDeal): its pilot, its own offer with
+ * Accept (Shopify's approval page), or its Custom plan with Cancel. Shown only to that store; no other price.
+ */
+function dealCard(v: AppView): string {
+  const d = v.deal;
+  if (!hasDeal(d)) return "";
+  const gives = esc(planLines(CUSTOM).map((l, i) => (i ? l.charAt(0).toLowerCase() + l.slice(1) : l)).join(", "));
+  const rows: string[] = [];
+  if (d.custom) {
+    const price = d.offer ? `${esc(offerWords({ cents: d.offer.cents, days: 0 }))}, billed` : "Billed";
+    const when = d.custom.renews ? ` Next bill ${esc(dayWords(d.custom.renews))}.` : "";
+    rows.push(`<div class="gc-row"><span class="gc-sub gc-grow"><b class="gc-ink">Custom</b>: ${gives}. ${price} by Shopify on your Shopify invoice${d.custom.trialing ? ", after your free days" : ""}.${when}</span><button class="gc-btn sec" type="button" id="offer-cancel">Cancel plan</button></div>`);
+  } else {
+    if (d.pilotUntil) rows.push(`<div class="gc-row"><span class="gc-sub gc-grow"><b class="gc-ink">Pilot</b>: ${gives}, free until ${esc(dayWords(d.pilotUntil))}.</span></div>`);
+    if (d.offer)
+      rows.push(
+        `<div class="gc-row"><span class="gc-sub gc-grow"><b class="gc-ink">${d.pilotUntil ? "After the pilot" : "Your offer"}</b>: ${gives}, for ${esc(offerWords(d.offer))}. Shopify bills it on your Shopify invoice. Cancel any time here.</span><button class="gc-btn" type="button" id="offer-accept">Accept</button></div>`,
+      );
+  }
+  return `<s-section heading="Your plan">
+<div id="deal" data-on="${d.custom ? "1" : ""}" data-returned="${v.returned ? "1" : ""}">
+${rows.join("\n")}
+</div>
+</s-section>
+`;
 }
 
 const HOME_JS = `
@@ -656,6 +688,26 @@ ${STORE_PLANS.map(card).join("\n")}
 <script type="application/json" id="plancfg">${embed(cfg)}</script>
 ${tail(nonce, v, PLAN_JS)}`;
 }
+
+/** Home's deal: Accept opens Shopify's approval page, Cancel plan ends the Custom plan at once. */
+const DEAL_JS = `
+(function(){
+  var box = document.getElementById("deal"); if (!box) return;
+  try { var u = new URL(location.href); if (u.searchParams.has("charge_id")) { u.searchParams.delete("charge_id"); history.replaceState(history.state, "", u.pathname + u.search + u.hash); } } catch (e) {}
+  function act(b, action, busy, done){
+    b.addEventListener("click", function(){
+      var label = b.textContent; b.disabled = true; b.textContent = busy;
+      gcApi("/shopify/api/offer", "POST", { action: action }).then(function(j){
+        if (j.url) { window.open(j.url, "_top"); return; }
+        gcToast(done); gcGo("/shopify" + CFG.query);
+      }, function(err){ b.disabled = false; b.textContent = label; gcToast(err.message, true); });
+    });
+  }
+  var a = document.getElementById("offer-accept"), c = document.getElementById("offer-cancel");
+  if (a) act(a, "accept", "Opening Shopify...", "Your plan is on");
+  if (c) act(c, "cancel", "Cancelling...", "Your plan is cancelled. GenClass stays on Free.");
+  if (box.getAttribute("data-returned") === "1") gcToast(box.getAttribute("data-on") === "1" ? "Your plan is on. Thank you." : "No charge was approved.", box.getAttribute("data-on") !== "1");
+})();`;
 
 const PLAN_JS = `
 (function(){

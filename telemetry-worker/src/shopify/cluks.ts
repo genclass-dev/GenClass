@@ -27,7 +27,7 @@ import { stats, type D1Like, type Project } from "../dashboard.js";
 import { json, readCapped } from "../http.js";
 import { hasAnalytics, hasDashboard, hasProblems, projectAccess, recordingsLimit } from "../plans.js";
 import { usedThisMonth } from "../watch.js";
-import { planLines, plansOn, priceWords, STORE_PLANS, storePlanFor } from "./billing.js";
+import { dayWords, offerWords, planLines, plansOn, priceWords, STORE_PLANS, storeDeal, storePlanFor } from "./billing.js";
 import { claimRun, hasModel, line, modelResponse, usedToday, type ModelToolCall } from "../suggest.js";
 import { SHOPIFY_GUIDE } from "./guide.js";
 import { storeHandle, type Fetch } from "./session.js";
@@ -188,9 +188,17 @@ export async function storeFacts(db: D1Like, env: Env, now: Date, s: StoreRef, q
       // the store's plan and what is left of it this month, so Cluks can say what a plan changes (Plan page)
       const sp = storePlanFor(access.plan);
       const limit = recordingsLimit(access.plan);
+      // this store's own deal with GenClass (a pilot, its offer, its Custom plan): theirs alone, so Cluks may say it
+      const deal = !p.account_id ? await storeDeal(db, s.row.shop, p.token, now).catch(() => null) : null;
+      const pilot = deal?.pilotUntil && access.source === "comp" ? deal.pilotUntil : null;
       facts.genclass_plan = {
-        plan: sp.name,
+        plan: pilot ? "Pilot" : sp.name,
         gives: planLines(sp),
+        ...(pilot ? { pilot: `everything in GenClass, free until ${dayWords(pilot)}, agreed with the GenClass team` } : {}),
+        ...(deal?.offer && !deal.custom
+          ? { offer: `this store's own offer from the GenClass team: everything in GenClass for ${offerWords(deal.offer)}, billed by Shopify; they accept it with Accept under Your plan on the app's Home` }
+          : {}),
+        ...(deal?.custom ? { billing: "billed by Shopify on the store's Shopify invoice; Cancel plan under Your plan on the app's Home ends it" } : {}),
         recordings_this_month: await usedThisMonth(db, p.token, now).catch(() => null),
         recordings_limit: limit,
         // the other plans and their prices only while the app sells them
@@ -240,7 +248,7 @@ export async function storeFacts(db: D1Like, env: Env, now: Date, s: StoreRef, q
 const PLAN_RULE = "%PLAN%";
 const PLANS_SOLD = "Their GenClass plan is in genclass_plan. Bring up another plan only when they ask about plans or prices, or when their recordings this month are near or at the limit (recording stops there until the month ends); then name the plan that fits and say it changes on the Plan page in the app's menu. Never push a plan otherwise.";
 const PLANS_FREE =
-  "GenClass for Shopify is free. Never name a price, a paid plan or a trial, not even one in the docs excerpts. When they ask what it costs, say it is free; when they ask for more than genclass_plan gives, say the GenClass team sets that up with them at mehar@genclass.dev.";
+  "GenClass for Shopify is free, unless genclass_plan shows this store's own pilot, offer or Custom plan: you may describe those, and only those. Never name any other price, paid plan or trial, not even one in the docs excerpts. When they ask what it costs and genclass_plan shows none of those, say it is free; when they ask for more than genclass_plan gives, say the GenClass team sets that up with them at mehar@genclass.dev.";
 const SYSTEM_LINES = [
   "You are Cluks, the helper inside the GenClass app in a Shopify store's admin. GenClass watches the store's storefront for what goes wrong for real shoppers (an add to cart that fails or fires twice, a cart or price that shows stale, script errors, slow pages, layout that breaks on a phone), records visits (Live Watch, recordings, the heatmap, funnels), and in Fix live mode steps in while shoppers shop. You help the store's owner: what GenClass found on their store and how to fix it in Shopify, what their numbers mean, what shoppers struggle with, setting GenClass up, and GenClass's settings.",
   "Be the sharpest Shopify and conversion expert they have talked to. Start from their own numbers, pages and recordings; say what it costs them (how many shoppers, where in the path to buying); then exactly what to change and where in Shopify, easiest first. One clear recommendation beats a list of maybes. When the data does not show something, say so in one sentence and say what would show it (a dashboard view, a recording, more traffic).",

@@ -587,6 +587,16 @@ export function accountWide(row: AccessRow | null | undefined, mode: StripeMode 
 }
 
 /**
+ * What an app with no account has of its own: a store's Shopify plan (stripe_mode 'shopify', src/shopify/billing.ts)
+ * and, for a Shopify store's app only, GenClass's grant (comp_until, comp_plan: a pilot set by hand on
+ * genclass.dev/admin). Any other app with no account has neither: Free.
+ */
+export function storeOwnRow(row: ProjectPlanRow, store: boolean): ProjectPlanRow {
+  const shopify = row.stripe_mode === "shopify";
+  return { ...row, plan: shopify ? row.plan : null, stripe_mode: shopify ? row.stripe_mode : null, comp_until: store ? row.comp_until : null, comp_plan: store ? row.comp_plan : null };
+}
+
+/**
  * A project's own access: its paid plan (as the current Stripe key sees it) or its grant (accessOf), else Free. A
  * subscription bought per project (version 4) included the whole team: no seat limit (seatsOf).
  */
@@ -727,11 +737,15 @@ export async function accountProjectsAccess(db: D1Like, accountId: string, env: 
  */
 export async function projectAccess(db: D1Like, project: { account_id?: string | null; token?: string; id?: string | null }, env: Env, now: Date): Promise<Access> {
   if (planGatesOpen(env)) return OPEN_ACCESS;
-  // an app without an account: Free, or the plan it pays for itself (a store's Shopify plan, src/shopify/billing.ts)
+  // an app without an account: Free, or what a store's app has of its own (storeOwnRow)
   if (!project.account_id) {
     if (!project.token) return NO_ACCESS;
-    const row = await db.prepare(`SELECT ${PROJECT_PLAN_COLUMNS} FROM projects WHERE token = ?`).bind(project.token).first<ProjectPlanRow>();
-    return row?.plan && row.stripe_mode === "shopify" ? projectOwnAccess({ ...row, comp_until: null }, stripeMode(env), now) : NO_ACCESS;
+    const row = await db
+      .prepare(`SELECT ${PROJECT_PLAN_COLUMNS}, (SELECT COUNT(*) FROM shopify_shops s WHERE s.token = projects.token) AS shop FROM projects WHERE token = ?`)
+      .bind(project.token)
+      .first<ProjectPlanRow & { shop: number }>();
+    const own = row ? storeOwnRow(row, !!row.shop) : null;
+    return own && (own.plan || own.comp_until) ? projectOwnAccess(own, stripeMode(env), now) : NO_ACCESS;
   }
   return accessIn(await coverage(db, project.account_id, stripeMode(env), now), project);
 }
