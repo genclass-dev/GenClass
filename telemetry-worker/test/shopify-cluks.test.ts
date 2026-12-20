@@ -11,6 +11,7 @@ import { API_JS, FRAME_JS } from "../src/shopify/pages.js";
 import { readStoreQuestion, STORE_OFF_TOPIC, STORE_TOOLS, storeActionsFrom, whyReply } from "../src/shopify/cluks.js";
 import { SHOPIFY_GUIDE, SHOPIFY_INSIGHT_RULES } from "../src/shopify/guide.js";
 import { appPage } from "../src/shopify/pages.js";
+import { forgetOwner } from "../src/paid.js";
 import { RESPONSES_URL } from "../src/suggest.js";
 import { call, detection, now, resetClock, sendBatch, setup, signedIn, type Fetch } from "./account-helpers.js";
 import { APP, SHOP, api, fakeShopify, open, type FakeShopify } from "./shopify-helpers.js";
@@ -136,7 +137,7 @@ describe("Cluks for Shopify stores (src/shopify/cluks.ts): the route", () => {
     expect(facts.genclass_plan).toMatchObject({ plan: "Free" });
     expect(facts.genclass_plan.plans).toBeUndefined();
     expect(facts.genclass_plan.how_to_change).toBeUndefined();
-    expect(system).toContain("GenClass for Shopify is free. Never name a price");
+    expect(system).toContain("GenClass for Shopify is free, unless genclass_plan shows this store");
     expect(system).not.toContain("the Plan page");
     expect(system).not.toContain("%PLAN%");
     // another store's token cannot ask about this one
@@ -153,6 +154,23 @@ describe("Cluks for Shopify stores (src/shopify/cluks.ts): the route", () => {
     expect(facts.genclass_plan.how_to_change).toContain("the Plan page");
     expect(body.input[0].content).toContain("say it changes on the Plan page");
     expect(body.input[0].content).not.toContain("GenClass for Shopify is free");
+  });
+
+  it("knows this store's own pilot and offer, and may name only those", async () => {
+    const s = await store();
+    const until = new Date(now().getTime() + 30 * 86_400_000).toISOString();
+    s.sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'enterprise' WHERE token = ?").run(until, s.token);
+    s.sql.db.prepare("UPDATE shopify_shops SET offer_cents = 100000, offer_days = 0 WHERE token = ?").run(s.token);
+    forgetOwner(s.token);
+    const m = model(s.sh, { content: "Your pilot runs until then." });
+    await ask(s.env, m.f, { question: "What happens after my pilot?", page: { kind: "home" }, embed: false });
+    const body = m.sent[0];
+    const facts = JSON.parse((body.input[1].content as string).split("\n")[1]!);
+    expect(facts.genclass_plan.plan).toBe("Pilot");
+    expect(facts.genclass_plan.pilot).toMatch(/^everything in GenClass, free until /);
+    expect(facts.genclass_plan.offer).toContain("$1,000 a month");
+    expect(facts.genclass_plan.plans).toBeUndefined();
+    expect(body.input[0].content).toContain("unless genclass_plan shows this store's own pilot, offer or Custom plan");
   });
 
   it("a question about something else gets the fixed answer and no actions", async () => {

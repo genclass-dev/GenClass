@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import { handle } from "../src/collector.js";
 import { ownerOf, forgetOwner } from "../src/paid.js";
 import { projectAccess } from "../src/plans.js";
-import { linkRanges, planLines, STORE_PLANS, storePlanFor, testShop } from "../src/shopify/billing.js";
+import { CUSTOM, linkRanges, planLines, STORE_PLANS, storePlanFor, testShop } from "../src/shopify/billing.js";
 import { call, ORIGIN, now, resetClock, setup, signedIn } from "./account-helpers.js";
 import { activeSub, APP, api, fakeShopify, open, SECRET, SHOP, tokenFor, type FakeShopify } from "./shopify-helpers.js";
 
@@ -216,7 +216,7 @@ describe("GenClass for Shopify (src/shopify/billing.ts): free, with no price (SH
     const { w, sh } = await store({ SHOPIFY_PLANS: undefined });
     const home = await (await open(w.env, sh)).text();
     expect(home).not.toContain("/shopify/plan");
-    expect(home).not.toContain("Your plan");
+    expect(home).not.toContain(`heading="Your plan"`);
     expect(home).not.toContain("See plans");
     const r = await open(w.env, sh, "/shopify/plan");
     expect(r.status).toBe(200);
@@ -234,5 +234,88 @@ describe("GenClass for Shopify (src/shopify/billing.ts): free, with no price (SH
     sh.billing.active = [activeSub("GenClass Grow", { id: "gid://shopify/AppSubscription/9" })];
     await hook(w.env, sh, "app_subscriptions/update", { app_subscription: { admin_graphql_api_id: "gid://shopify/AppSubscription/9", status: "ACTIVE" } });
     expect(planRow(w, token).plan).toBe("team");
+  });
+});
+
+describe("GenClass for Shopify (src/shopify/billing.ts): a pilot and the store's own offer", () => {
+  beforeEach(() => resetClock());
+  const later = (days: number) => new Date(now().getTime() + days * 86_400_000).toISOString();
+  const free = (w: any, token: string) => projectAccess(w.env.DB, { token }, w.env, now());
+
+  it("a pilot (GenClass's grant on the store's app) gives everything until its date, with no charge", async () => {
+    const { w, sh, token } = await store({ SHOPIFY_PLANS: undefined });
+    w.sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'enterprise' WHERE token = ?").run(later(30), token);
+    forgetOwner(token);
+    const a = await free(w, token);
+    expect(a).toMatchObject({ source: "comp" });
+    expect(a.plan.id).toBe("enterprise");
+    expect((await ownerOf(w.env.DB, token, now().getTime()))!.plan.id).toBe("enterprise");
+    expect(linkRanges(a, true)).toContain("1y");
+    const home = await (await open(w.env, sh)).text();
+    expect(home).toContain(`heading="Your plan"`);
+    expect(home).toContain("<b class=\"gc-ink\">Pilot</b>: Unlimited recordings a month, a year of history, 250 Cluks answers a day, free until");
+    expect(home).not.toContain('id="offer-accept"');
+    expect(sh.billing.created).toEqual([]);
+    // over: Free again
+    w.sql.db.prepare("UPDATE projects SET comp_until = ? WHERE token = ?").run(new Date(now().getTime() - 1000).toISOString(), token);
+    forgetOwner(token);
+    expect((await free(w, token)).plan.id).toBe("free");
+  });
+
+  it("never gives a grant to an app with no account that is not a store's", async () => {
+    const { w, token } = await store({ SHOPIFY_PLANS: undefined });
+    w.sql.db.prepare("DELETE FROM shopify_shops WHERE token = ?").run(token);
+    w.sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'enterprise' WHERE token = ?").run(later(30), token);
+    forgetOwner(token);
+    expect((await free(w, token)).plan.id).toBe("free");
+    expect((await ownerOf(w.env.DB, token, now().getTime()))!.plan.id).toBe("free");
+  });
+
+  it("shows the store its own offer, charges it through Shopify on Accept, and Cancel plan ends it", async () => {
+    const { w, sh, token } = await store({ SHOPIFY_PLANS: undefined });
+    // no offer yet: nothing to accept
+    expect((await api(w.env, sh, "POST", "/shopify/api/offer", { action: "accept" })).status).toBe(404);
+    w.sql.db.prepare("UPDATE shopify_shops SET offer_cents = 100000, offer_days = 30, offer_at = ? WHERE token = ?").run(now().toISOString(), token);
+    const home = await (await open(w.env, sh)).text();
+    expect(home).toContain("<b class=\"gc-ink\">Your offer</b>: Unlimited recordings a month, a year of history, 250 Cluks answers a day, for $1,000 a month, the first 30 days free.");
+    expect(home).toContain('id="offer-accept"');
+    expect(home).not.toContain("Grow");
+    const r = (await (await api(w.env, sh, "POST", "/shopify/api/offer", { action: "accept" })).json()) as any;
+    expect(r.url).toMatch(/^https:\/\/admin\.shopify\.com\//);
+    expect(sh.billing.created[0]).toMatchObject({
+      name: "GenClass Custom",
+      trialDays: 30,
+      returnUrl: "https://admin.shopify.com/store/acme-gear/apps/genclass/shopify",
+      lineItems: [{ plan: { appRecurringPricingDetails: { price: { amount: "1000.00", currencyCode: "USD" }, interval: "EVERY_30_DAYS" } } }],
+    });
+    // approved in Shopify: back on Home, the store has the Custom plan (Enterprise's limits)
+    sh.billing.active = [activeSub("GenClass Custom", { id: "gid://shopify/AppSubscription/55", trialDays: 30, currentPeriodEnd: later(30) })];
+    const back = await (await call(w.env, "GET", `/shopify?embedded=1&shop=${SHOP}&charge_id=55&id_token=${encodeURIComponent(await tokenFor())}`, { fetch: sh.fetch, origin: null })).text();
+    expect(planRow(w, token)).toMatchObject({ plan: "enterprise", subscription_id: "gid://shopify/AppSubscription/55", stripe_mode: "shopify" });
+    expect(back).toContain("<b class=\"gc-ink\">Custom</b>");
+    expect(back).toContain("$1,000 a month, billed by Shopify on your Shopify invoice, after your free days.");
+    expect(back).toContain('id="offer-cancel"');
+    expect(back).toContain('data-returned="1"');
+    expect(storePlanFor(planRow(w, token).plan === "enterprise" ? CUSTOM.plan : STORE_PLANS[0]!.plan).id).toBe("custom");
+    // accepting again changes nothing
+    expect(((await (await api(w.env, sh, "POST", "/shopify/api/offer", { action: "accept" })).json()) as any).url).toBeNull();
+    expect(sh.billing.created).toHaveLength(1);
+    // Cancel plan: Shopify cancels it, the store is on Free again, the offer stays to accept later
+    sh.billing.active = [activeSub("GenClass Custom", { id: "gid://shopify/AppSubscription/55" })];
+    const c = await api(w.env, sh, "POST", "/shopify/api/offer", { action: "cancel" });
+    expect(c.status).toBe(200);
+    expect(sh.billing.cancelled).toEqual(["gid://shopify/AppSubscription/55"]);
+    expect(planRow(w, token).plan).toBeNull();
+    expect(await (await open(w.env, sh)).text()).toContain('id="offer-accept"');
+    expect((await api(w.env, sh, "POST", "/shopify/api/offer", { action: "gold" })).status).toBe(400);
+  });
+
+  it("after a pilot, the offer reads as what comes next", async () => {
+    const { w, sh, token } = await store({ SHOPIFY_PLANS: undefined });
+    w.sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'enterprise' WHERE token = ?").run(later(30), token);
+    w.sql.db.prepare("UPDATE shopify_shops SET offer_cents = 150000, offer_days = 0 WHERE token = ?").run(token);
+    const home = await (await open(w.env, sh)).text();
+    expect(home).toContain("<b class=\"gc-ink\">Pilot</b>");
+    expect(home).toContain("<b class=\"gc-ink\">After the pilot</b>: Unlimited recordings a month, a year of history, 250 Cluks answers a day, for $1,500 a month.");
   });
 });

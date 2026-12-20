@@ -19,7 +19,7 @@ import { FREE, PLANS, RANGE_DAYS, recordingsLimit, viewRanges, type Access, type
 import { forgetOwner } from "../paid.js";
 import type { Gql } from "./admin.js";
 
-export type StorePlanId = "free" | "grow" | "scale";
+export type StorePlanId = "free" | "grow" | "scale" | "custom";
 export type Interval = "monthly" | "yearly";
 
 export interface StorePlan {
@@ -46,35 +46,47 @@ export const STORE_PLANS: readonly StorePlan[] = [
   { id: "scale", name: "Scale", plan: planOf("business"), monthly: 7900, yearly: 79000, trialDays: 7, cluksPerDay: 250 },
 ];
 export const STORE_FREE = STORE_PLANS[0]!;
+/**
+ * A store's own plan at the price GenClass agreed with it (shopify_shops.offer_cents, set on genclass.dev/admin,
+ * migration 0044): everything GenClass has (the Enterprise plan's limits), never listed with the plans above. The
+ * store sees the offer only in its own app and accepts it on Shopify's approval page; Shopify bills it every 30 days.
+ */
+export const CUSTOM: StorePlan = { id: "custom", name: "Custom", plan: planOf("enterprise"), monthly: 0, yearly: null, trialDays: 0, cluksPerDay: 250 };
+/** The Custom plan at one store's price, with its free days. */
+export const customPlan = (cents: number, days: number): StorePlan => ({ ...CUSTOM, monthly: cents, trialDays: days });
+/** Plans ranked for "the best of what is active": Custom above the sold plans. */
+const storeRank = (p: StorePlan): number => (p.id === "custom" ? STORE_PLANS.length : STORE_PLANS.indexOf(p));
 /** Whether the app sells its plans (SHOPIFY_PLANS = "on"); off, it is free and shows no price. */
 export const plansOn = (env: { SHOPIFY_PLANS?: string }): boolean => env.SHOPIFY_PLANS === "on";
 
 export const storePlanById = (id: unknown): StorePlan | null => STORE_PLANS.find((p) => p.id === id) ?? null;
-/** The store plan that gives a GenClass plan's limits: Free's for Free, Scale's for Startup and Enterprise. */
+/** The store plan that gives a GenClass plan's limits: Free's for Free, Scale's for Startup, Custom's for Enterprise. */
 export function storePlanFor(plan: Plan): StorePlan {
   const exact = STORE_PLANS.find((p) => p.plan.id === plan.id);
   if (exact) return exact;
+  if (plan.id === CUSTOM.plan.id) return CUSTOM;
   return PLANS.indexOf(plan) > PLANS.indexOf(STORE_PLANS[2]!.plan) ? STORE_PLANS[2]! : STORE_FREE;
 }
 /** The subscription's name in Shopify (the merchant's invoice line). */
 export const chargeName = (p: StorePlan): string => `GenClass ${p.name}`;
-const byChargeName = (name: unknown): StorePlan | null => STORE_PLANS.find((p) => p.id !== "free" && typeof name === "string" && chargeName(p) === name.trim()) ?? null;
+const byChargeName = (name: unknown): StorePlan | null =>
+  typeof name !== "string" ? null : name.trim() === chargeName(CUSTOM) ? CUSTOM : (STORE_PLANS.find((p) => p.id !== "free" && chargeName(p) === name.trim()) ?? null);
 
 /**
  * The ranges the store's dashboard shows through its private link: 30 days at most (every private link's rule,
- * dashboard.ts RANGES), unless the app pays for itself with no account behind it, which only a store's Shopify plan
- * does: then its plan's own ranges.
+ * dashboard.ts RANGES), unless the app has a plan of its own with no account behind it, which only a store has (its
+ * Shopify plan, or GenClass's grant for a pilot, plans.ts projectAccess): then its plan's own ranges.
  */
 export function linkRanges(a: Access, accountless: boolean): Range[] {
   const own = viewRanges(a.plan);
-  return a.source === "paid" && accountless ? own : own.filter((x) => RANGES.includes(x));
+  return (a.source === "paid" || a.source === "comp") && accountless ? own : own.filter((x) => RANGES.includes(x));
 }
 
 /** The longest history the store's dashboard shows on this plan, in days (linkRanges for a store that pays for it). */
 export const historyDays = (p: StorePlan): number => Math.max(...linkRanges({ plan: p.plan, source: p.id === "free" ? null : "paid", seats: null }, true).map((r) => RANGE_DAYS[r]));
 
 const count = (n: number): string => n.toLocaleString("en-US");
-const dollars = (cents: number): string => `$${cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)}`;
+const dollars = (cents: number): string => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 /** What a plan gives, in the words the Plan page and Cluks use. */
 export function planLines(p: StorePlan): string[] {
@@ -144,7 +156,7 @@ export async function syncStorePlan(db: D1Like, gql: Gql, token: string, now: Da
   let b: StoreBilling | null = null;
   for (const s of subs) {
     const x = billingOf(s, now);
-    if (x && (!b || STORE_PLANS.indexOf(x.plan) > STORE_PLANS.indexOf(b.plan))) b = x;
+    if (x && (!b || storeRank(x.plan) > storeRank(b.plan))) b = x;
   }
   if (b) await writePlan(db, token, b);
   else await clearPlan(db, token);
@@ -177,6 +189,45 @@ export async function storedPlan(db: D1Like, token: string): Promise<StorePlan> 
   const r = await db.prepare("SELECT plan, stripe_mode FROM projects WHERE token = ?").bind(token).first<{ plan: string | null; stripe_mode: string | null }>();
   return r?.stripe_mode === "shopify" && r.plan ? storePlanFor(planOf(r.plan)) : STORE_FREE;
 }
+
+/** A store's offer (migration 0044): its price every 30 days and its free days; null for none, or before 0044. */
+export async function readOffer(db: D1Like, shop: string): Promise<{ cents: number; days: number } | null> {
+  const r = await db
+    .prepare("SELECT offer_cents, offer_days FROM shopify_shops WHERE shop = ?")
+    .bind(shop)
+    .first<{ offer_cents: number | null; offer_days: number | null }>()
+    .catch(() => null);
+  const cents = Number(r?.offer_cents);
+  return Number.isInteger(cents) && cents >= 100 ? { cents, days: Math.max(0, Math.min(90, Math.trunc(Number(r?.offer_days) || 0))) } : null;
+}
+
+/** What a store has besides Free, for its Home and Cluks: a pilot, its offer, its Custom plan. */
+export interface StoreDeal {
+  /** GenClass's pilot (projects.comp_until, set on genclass.dev/admin): everything, free until then (ISO); null for none. */
+  pilotUntil: string | null;
+  /** The store's own offer, not yet accepted. */
+  offer: { cents: number; days: number } | null;
+  /** The store's Custom plan as Shopify last said it: trialing, and when Shopify bills next. */
+  custom: { trialing: boolean; renews: string | null } | null;
+}
+
+/** The store's deal from its rows alone (no call to Shopify). A store in a GenClass account has its account's plan instead. */
+export async function storeDeal(db: D1Like, shop: string, token: string, now: Date): Promise<StoreDeal> {
+  const p = await db
+    .prepare("SELECT plan, stripe_mode, subscription_status, current_period_end, comp_until FROM projects WHERE token = ? AND account_id IS NULL")
+    .bind(token)
+    .first<{ plan: string | null; stripe_mode: string | null; subscription_status: string | null; current_period_end: string | null; comp_until: string | null }>()
+    .catch(() => null);
+  const pilot = p?.comp_until && Date.parse(p.comp_until) > now.getTime() ? new Date(Date.parse(p.comp_until)).toISOString() : null;
+  const custom = p?.stripe_mode === "shopify" && p.plan === CUSTOM.plan.id ? { trialing: p.subscription_status === "trialing", renews: p.current_period_end ?? null } : null;
+  return { pilotUntil: p ? pilot : null, offer: p ? await readOffer(db, shop) : null, custom };
+}
+
+/** "January 19, 2027". */
+export const dayWords = (iso: string): string => new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** An offer in words: "$1000 a month, the first 30 days free". */
+export const offerWords = (o: { cents: number; days: number }): string => `${dollars(o.cents)} a month${o.days ? `, the first ${o.days} days free` : ""}`;
 
 /** Whether charges to this store are test charges: SHOPIFY_TEST_SHOPS names it ("*" names every store). */
 export function testShop(list: string | undefined, shop: string): boolean {
