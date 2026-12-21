@@ -14,6 +14,7 @@ import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
 import { connectWays, shopifySteps, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import { siteCheckCard, SITE_CHECK_CSS, SITE_CHECK_JS } from "./site-check.js";
 import type { Install } from "./installs.js";
 import { markSvg } from "./mark.js";
 import { SOURCE_JS, sourceHref, type SignupSource } from "./source.js";
@@ -2809,6 +2810,8 @@ export interface DashboardOptions {
   link?: { locked: boolean } | null;
   /** Account mode, no data yet: what init reported of the app's install (src/installs.ts); the wait card says so. */
   install?: Install | null;
+  /** The app's website (src/site-check.ts): its site check shows above the ways to add GenClass while no data came. */
+  site?: string | null;
 }
 
 const RANGE_LABELS: Record<string, string> = { "24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year" };
@@ -3170,7 +3173,7 @@ export function dashboardPage(
   ${sentryLine}
 </section>`
     : `<section id="nodata" class="nd first hidden" data-v="overview problems pages activity visitors health loop">
-${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null })}
+${acct && opts.site ? siteCheckCard(opts.site) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null })}
 <p class="nd-also">More: <button class="lnk" type="button" data-open="m-connect" data-tab="fw">every framework and option</button><span aria-hidden="true"> · </span><a class="lnk" href="#mcp" data-goto="mcp">your coding agent's tools (MCP)</a><span aria-hidden="true"> · </span><button class="lnk" type="button" data-open="m-connect" data-tab="ana">visitor analytics</button></p>
 ${sentryLine}
 </section>`;
@@ -3439,9 +3442,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WAYS_CSS + ND_CSS + WATCH_CSS + HEAT_CSS + CYBER_CSS,
+    css: DASH_CSS + WAYS_CSS + ND_CSS + WATCH_CSS + HEAT_CSS + CYBER_CSS + (acct && opts.site ? SITE_CHECK_CSS : ""),
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS : DASH_JS) + WAYS_JS + WATCH_JS + HEAT_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS + (opts.site ? SITE_CHECK_JS : "") : DASH_JS) + WAYS_JS + WATCH_JS + HEAT_JS,
     tour: "dashboard",
     ...(acct?.current ? { cluksInsights: `/api/account/projects/${acct.current}/cluks/insights` } : {}),
     link: acct ? null : (opts.link ?? null),

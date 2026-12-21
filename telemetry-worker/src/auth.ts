@@ -42,6 +42,7 @@
 //   existing account. A signed-out visitor is sent to /login or /signup only through entryRedirect, which keeps them.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
+import { publicHost } from "./cyber-detect.js";
 import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -2352,12 +2353,15 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       const suggested = (url.searchParams.get("name") ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80);
       // ?via=shopify (genclass.dev/shopify): the new app opens on its card's Shopify way (src/connect-ways.ts)
       const shopify = url.searchParams.get("via") === "shopify";
+      // ?site= (genclass.dev's "Get Started": the address typed there): the app is named after it and its first page
+      // runs the page check on it (src/site-check.ts); someone signed out is most likely new, so they sign up first
+      const site = publicHost(url.searchParams.get("site") ?? "");
       if (!a) {
-        const q = [suggested ? `name=${encodeURIComponent(suggested)}` : "", shopify ? "via=shopify" : ""].filter(Boolean).join("&");
-        return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/new${q ? `?${q}` : ""}`)}`);
+        const q = [suggested ? `name=${encodeURIComponent(suggested)}` : "", shopify ? "via=shopify" : "", site ? `site=${encodeURIComponent(site)}` : ""].filter(Boolean).join("&");
+        return entryRedirect(c, `/${site ? "signup" : "login"}?next=${encodeURIComponent(`/account/new${q ? `?${q}` : ""}`)}`);
       }
       const view = await accountView(c, a);
-      return page(200, (n) => newProjectPage(n, { account: view.account, projects: view.projects.map((p) => ({ id: p.id, name: p.name })), plan: view.plan, suggested, shopify }));
+      return page(200, (n) => newProjectPage(n, { account: view.account, projects: view.projects.map((p) => ({ id: p.id, name: p.name })), plan: view.plan, suggested: suggested || (site ?? ""), shopify, site }));
     }
     case "/login/device": {
       if (!get) return method();
@@ -2557,6 +2561,8 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       endpoint: ownEndpoint(env),
       origin: c.cfg.origin,
       install,
+      // the site check (src/site-check.ts): an app named after its website, or one just made from an address (?check=)
+      site: publicHost(p.name) ?? publicHost(url.searchParams.get("check") ?? ""),
     };
     const project = { name: p.name, token: p.token, created: p.created, lastEvent: p.last_event };
     // locked (a plan file without the dashboard): the app's key and Connect panel, and the plans; no stats
