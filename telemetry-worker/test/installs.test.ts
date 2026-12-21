@@ -125,7 +125,7 @@ describe("the waiting pages say what init reported", () => {
     doc.body.innerHTML = connectWays({ token: "gc_TestToken0123456789abc", name: "Shop", appId: "0123456789abcdef", install: null });
     new Function("window", "document", WAYS_JS)(win, doc);
     const ways = [...doc.querySelectorAll<HTMLElement>(".wz-way")];
-    expect(ways.map((b) => b.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(ways.map((b) => b.getAttribute("aria-selected"))).toEqual(["true", "false", "false", "false"]);
     ways[2]!.click();
     expect(doc.getElementById("wz-p-tag")!.hidden).toBe(false);
     expect(doc.getElementById("wz-p-agent")!.hidden).toBe(true);

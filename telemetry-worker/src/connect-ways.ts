@@ -1,5 +1,5 @@
-// "Add GenClass to <app>": the three ways to connect an app (a prompt for the coding agent, the setup command, the
-// script tag), each with its Copy, and under them the wait for the first visit. Get started's step 2 and the app's own
+// "Add GenClass to <app>": the four ways to connect an app (a prompt for the coding agent, the setup command, the
+// script tag, a Shopify store's two theme lines), each with its Copy, and under them the wait for the first visit. Get started's step 2 and the app's own
 // dashboard (while it has no data) show this same card, so a person who leaves Get started finds the same prompt on
 // the dashboard (a Dec 10 recording: the dashboard led with the bare command, and the visitor gave up there).
 //
@@ -8,10 +8,49 @@
 // - The wait line says what init reported (src/installs.ts): "Installed. Now publish it" once the install command ran,
 //   because a page on localhost sends nothing and the card would otherwise wait with no word of why.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
+// - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
+//   theme: requests.ignore for Shopify's own background calls (metrics, logs, analytics beacons, which are slow by
+//   design and are not the store's), then the script tag with what the Shopify app turns on (shopify-app's
+//   DEFAULT_SETTINGS: heal, visual fixes, recordings, analytics). ?via=shopify opens the card on it.
 
 import { installedText, INSTALLED_TITLE, waitLine, type Install } from "./installs.js";
 import { esc } from "./escape.js";
 import { agentPrompt, CDN_SCRIPT, RUNTIME_PKG, setupCommand } from "./pages.js";
+
+/** Shopify's own background calls, which GenClass leaves alone on a store (they are slow by design, not the store's). */
+export const SHOPIFY_IGNORE = ["https://*.shopifysvc.com/*", "/.well-known/shopify/", "/api/collect"];
+
+/** The two lines a Shopify store pastes into layout/theme.liquid, above </head>. */
+export function shopifyLines(token: string): string {
+  return `<script>window.GENCLASS_CONFIG=Object.assign(window.GENCLASS_CONFIG||{},{requests:{ignore:${JSON.stringify(SHOPIFY_IGNORE)}}});</script>
+<script src="${CDN_SCRIPT}" data-token="${token}" data-mode="heal" data-visual="fix" data-watch="on" data-analytics="on" defer></script>`;
+}
+
+/**
+ * Shopify's code editor on layout/theme.liquid of the live theme, in the store the person last used (checked
+ * 2026-12-21: admin.shopify.com/themes/current goes on to /store/<handle>/themes/<live theme id>).
+ */
+export const SHOPIFY_EDITOR = "https://admin.shopify.com/themes/current?key=layout/theme.liquid";
+
+/** The way there by hand, for a person the link does not take to the right store. */
+export const SHOPIFY_BY_HAND = "Online Store, Themes, then &hellip; and Edit code on your current theme, then layout/theme.liquid";
+
+/**
+ * The Shopify way's three steps (copy, open theme.liquid, paste and save), the same in the app's card and in its
+ * Connect window. `id` names the code block the Copy button copies (one per page).
+ */
+export function shopifySteps(token: string, id: string): string {
+  const shop = shopifyLines(token);
+  return `<ol class="wz-shop">
+<li><span class="wz-st">Copy the lines.</span>
+<pre class="wz-code" id="${id}" tabindex="0">${esc(shop)}</pre>
+<button class="wz-go" type="button" data-copy="${esc(shop)}" data-target="${id}" aria-label="Copy the lines for your Shopify theme">Copy lines</button></li>
+<li><span class="wz-st">Open your theme file.</span>
+<a class="wz-go" href="${SHOPIFY_EDITOR}" target="_blank" rel="noopener">Open theme.liquid in Shopify</a></li>
+<li><span class="wz-st">Paste and save.</span>Press Cmd+F (Ctrl+F on Windows), find <code>&lt;/head&gt;</code>, paste the lines just above it and press <b>Save</b>. Then open your store once.</li>
+</ol>
+<p class="wz-fine">Wrong store? In your Shopify admin: ${SHOPIFY_BY_HAND}. Shopify's checkout pages are not covered. To turn GenClass off, delete the lines and save.</p>`;
+}
 
 /** What the card needs to know of the app. */
 export interface WaysView {
@@ -40,7 +79,7 @@ export function connectWays(v: WaysView): string {
   return `<section class="wz" aria-labelledby="wz-h">
 <h2 id="wz-h">Add GenClass to ${esc(v.name)}</h2>
 <p class="wz-sub">Pick the way that suits you. It takes about a minute.</p>
-<div class="wz-ways" role="tablist" aria-label="How to add GenClass">${tab("agent", "My coding agent", "Claude Code, Cursor, Codex", true)}${tab("cli", "A terminal", "One command in your app's folder", false)}${tab("tag", "A script tag", "Plain HTML, WordPress, Webflow", false)}</div>
+<div class="wz-ways" role="tablist" aria-label="How to add GenClass">${tab("agent", "My coding agent", "Claude Code, Cursor, Codex", true)}${tab("cli", "A terminal", "One command in your app's folder", false)}${tab("tag", "A script tag", "Plain HTML, WordPress, Webflow", false)}${tab("shop", "A Shopify store", "Two lines in your theme", false)}</div>
 <div data-genclass-block>
 <div class="wz-panel" role="tabpanel" id="wz-p-agent" aria-labelledby="wz-t-agent">
 <p>Open your coding agent in your app's folder and paste this. It adds GenClass, checks that your app still works and helps you publish it.</p>
@@ -55,6 +94,9 @@ ${line("wz-cmd", command, `the command that connects ${v.name}`)}
 <div class="wz-panel" role="tabpanel" id="wz-p-tag" aria-labelledby="wz-t-tag" hidden>
 <p>Paste this into your site's <code>&lt;head&gt;</code>, on every page, then publish it.</p>
 ${line("wz-tag", tag, `the script tag for ${v.name}`)}
+</div>
+<div class="wz-panel" role="tabpanel" id="wz-p-shop" aria-labelledby="wz-t-shop" hidden>
+${shopifySteps(v.token, "wz-shop")}
 </div>
 </div>
 </section>
@@ -71,7 +113,7 @@ export const WAYS_CSS = `
 .wz-go:hover{filter:brightness(1.1);color:var(--on-green)}
 .wz-go:disabled{opacity:.6;cursor:progress}
 .wz-go:focus-visible,.wz-way:focus-visible,.wz-copy:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.wz-ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:22px}
+.wz-ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:22px}
 .wz-way{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:14px 16px;border:1px solid var(--rule2);background:var(--s75);color:var(--ink2);font:14px/1.4 var(--sans);cursor:pointer}
 .wz-way b{color:var(--ink);font-size:15.5px;font-weight:600}
 .wz-way span{font-size:13px;color:var(--ink3)}
@@ -86,6 +128,17 @@ export const WAYS_CSS = `
 .wz-copy{flex:none;min-width:84px;padding:0 16px;border:0;border-left:1px solid var(--rule2);background:var(--accent);color:var(--on-green);font:700 14px var(--sans);cursor:pointer}
 .wz-copy:hover{filter:brightness(1.1)}
 .wz-fine{color:var(--ink3);font-size:13.5px}
+.wz-shop{margin:0;padding:0;list-style:none;counter-reset:wz}
+.wz-shop>li{counter-increment:wz;position:relative;padding-left:36px;color:var(--ink2);font-size:15px;line-height:1.55;max-width:72ch}
+.wz-shop>li+li{margin-top:18px}
+.wz-shop>li::before{content:counter(wz);position:absolute;left:0;top:0;width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--accent);color:var(--accent);font:700 13px/1 var(--sans)}
+.wz-shop .wz-st{display:block;color:var(--ink);font-weight:600;margin-bottom:8px}
+.wz-shop b{color:var(--ink);font-weight:600}
+.wz-shop>li>.wz-code{max-height:132px}
+.wz-shop>li>.wz-code+.wz-go{margin-top:10px}
+.wz-shop+.wz-fine{margin-top:18px}
+.tabp .wz-shop{margin-top:4px}
+.wz-shop code{font:13px var(--mono);color:var(--ink)}
 .wz-fine code,.wz-panel>p code{font:13px var(--mono);color:var(--ink)}
 .wz-wait{display:flex;gap:16px;align-items:flex-start;padding:22px 28px}
 .wz-wait h2{font-size:17px}
@@ -99,8 +152,9 @@ export const WAYS_CSS = `
 `;
 
 /**
- * The card in the browser: the tabs switch the way shown (arrow keys too); gcWaitInstalled(install) rewrites the wait
- * line once the page's poll sees what init reported (the same words as waitLine).
+ * The card in the browser: the tabs switch the way shown (arrow keys too), ?via=shopify opens it on the Shopify way;
+ * gcWaitInstalled(install) rewrites the wait line once the page's poll sees what init reported (the same words as
+ * waitLine).
  */
 export const WAYS_JS = `
 (function(){
@@ -116,6 +170,8 @@ export const WAYS_JS = `
       e.preventDefault(); pick(tabs[(i + k + tabs.length) % tabs.length], true);
     });
   });
+  var shop = document.getElementById("wz-t-shop");
+  if (shop && /[?&]via=shopify(&|$)/.test(window.location.search)) pick(shop, false);
   var T = ${JSON.stringify(INSTALLED_TITLE)}, PRE = ${JSON.stringify(installedText.pre)}, POST = ${JSON.stringify(installedText.post)};
   window.gcWaitInstalled = function(i){
     var w = document.getElementById("wz-wait"); if (!w || !i || !i.at) return;

@@ -239,7 +239,8 @@ describe("GenClass on its own pages: the tag and the policy (selfTag, selfPolicy
     // not an address: the runtime's own default, nothing added
     const odd = on({ SELF_ENDPOINT: "javascript:alert(1)" });
     const ro = await call(odd.env, "GET", "/dashboard/sample", { origin: null });
-    expect(await ro.text()).not.toContain("GENCLASS_CONFIG=");
+    // (the Connect window's Shopify lines show a GENCLASS_CONFIG line as text, never as a script of the page)
+    expect(await ro.text()).not.toMatch(/<script[^>]*>window\.GENCLASS_CONFIG=/);
   });
 
   it("selfPage keeps the status, every header and each cookie, and hands back anything it does not know untouched", async () => {

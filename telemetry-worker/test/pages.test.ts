@@ -1240,7 +1240,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(dlg.classList.contains("open")).toBe(false);
     (r.doc.getElementById("hconnect") as unknown as HTMLElement).click();
     expect(dlg.classList.contains("open")).toBe(true);
-    expect([...dlg.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(["Framework", "API Keys", "MCP", "Analytics"]);
+    expect([...dlg.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(["Framework", "Shopify", "API Keys", "MCP", "Analytics"]);
     expect(r.doc.getElementById("tp-fw")!.classList.contains("on")).toBe(true);
     (r.doc.getElementById("tab-mcp") as unknown as HTMLElement).click();
     expect(r.doc.getElementById("tp-mcp")!.classList.contains("on")).toBe(true);

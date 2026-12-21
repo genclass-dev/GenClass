@@ -68,7 +68,10 @@ describe("private mode: a self-hosted collector's snippets name its own endpoint
     expect(own).not.toContain(`npx ${RUNTIME_PKG} login`);
     const plain = panel(dashboardPage("n", project, { account, id: "0123456789abcdef" }));
     expect(plain).toContain(`npx ${RUNTIME_PKG} login`);
-    expect(plain).not.toContain("GENCLASS_CONFIG");
+    // no endpoint config (the Shopify tab's lines set only requests.ignore, src/connect-ways.ts shopifyLines)
+    expect(plain).not.toMatch(/GENCLASS_CONFIG\s*=\s*\{/);
+    expect(plain).not.toContain(esc("telemetry: { endpoint"));
+    expect(own).not.toContain('id="tab-shop"');
     // a private link's page embeds the endpoint for its setup snippets
     expect(dashboardPage("n", project, { endpoint: EP })).toContain(`"endpoint":"${EP}"`);
     expect(dashboardPage("n", project)).not.toContain('"endpoint"');
