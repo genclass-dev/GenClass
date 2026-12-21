@@ -1564,6 +1564,8 @@ export interface NewProjectView {
   /** The name filled in (?name=: the site checked, from the page check's "Fix it with GenClass" or genclass.dev's
    *  "Get started free" after a check); empty for none, and then the page fills in the site this browser checked last. */
   suggested?: string;
+  /** ?via=shopify (genclass.dev/shopify's "Set it up on your store"): the new app opens its Connect window on Shopify. */
+  shopify?: boolean;
 }
 
 /**
@@ -1575,9 +1577,9 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 <form class="pnl newp" id="new-app" novalidate>
-  <div class="pnl-h"><h1>Create a new app</h1></div>
+  <div class="pnl-h"><h1>${v.shopify ? "Add your Shopify store" : "Create a new app"}</h1></div>
   <div class="frow"><label for="org">Organization</label><div><select id="org" disabled><option>${esc(org)}</option></select></div></div>
-  <div class="frow"><label for="appname">App name</label><div><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Acme checkout" required autofocus${v.suggested ? ` value="${esc(v.suggested)}"` : ""}><p class="hint" id="namehint"${v.suggested ? "" : " hidden"}>From the site you checked. You can change it.</p></div></div>
+  <div class="frow"><label for="appname">${v.shopify ? "Store name" : "App name"}</label><div><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="${v.shopify ? "e.g. My Store" : "e.g. Acme checkout"}" required autofocus${v.suggested ? ` value="${esc(v.suggested)}"` : ""}><p class="hint" id="namehint"${v.suggested ? "" : " hidden"}>From the site you checked. You can change it.</p></div></div>
   <div class="pnl-f"><p class="err" id="newerr" role="alert"></p><div class="row"><a class="btn ghost" href="/account">Cancel</a><button class="btn" type="submit" id="newgo"><span>Create app</span></button></div></div>
 </form>
 <p class="intro newp"><a href="/account#claim">Import an existing dashboard</a></p>
@@ -1589,7 +1591,7 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
     ev.preventDefault(); err.textContent = "";
     if (!name.value.trim()) { err.textContent = "Give the app a name."; name.focus(); return; }
     gcBusy(b, true, "Creating...");
-    gcPost("/api/account/projects", { name: name.value }).then(function(j){ location.href = "/account/apps/" + encodeURIComponent(j.project.id) + "#connect"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    gcPost("/api/account/projects", { name: name.value }).then(function(j){ location.href = "/account/apps/" + encodeURIComponent(j.project.id) + ${v.shopify ? '"#shopify"' : '"#connect"'}; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
 })();`;
   return studioPage(nonce, {

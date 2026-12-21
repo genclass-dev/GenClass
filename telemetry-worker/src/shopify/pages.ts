@@ -840,19 +840,27 @@ export function errorPage(nonce: string, apiKey: string, message: string): strin
 
 // --------------------------------------------------------------------------------------------- on genclass.dev
 
-/** genclass.dev/shopify opened on its own (not from a Shopify admin). */
+/** Where a store owner lands after signing up from genclass.dev/shopify: a new app, on its card's Shopify way. */
+const SHOP_START = encodeURIComponent("/account/new?via=shopify");
+
+/**
+ * genclass.dev/shopify opened on its own (not from a Shopify admin). Until the app is listed (no SHOPIFY_LISTING_URL),
+ * it starts the theme way: an account, a new app, the two lines.
+ */
 export function landingPage(nonce: string, v: { installUrl: string | null; ready: boolean }): string {
   const inner = `
 <div class="eb">GenClass for Shopify</div>
 <h1>Find what breaks for your shoppers. Fix it while they shop.</h1>
-<p class="lead">Failed add to carts, stale prices, double orders and pages that break on a phone, found and fixed live, with recordings, a heatmap and Live Watch. Two clicks to set up, nothing to code.</p>
+<p class="lead">Failed add to carts, stale prices, double orders and pages that break on a phone, found and fixed live, with recordings, a heatmap and Live Watch. ${v.installUrl ? "Two clicks to set up, nothing to code." : "Set up in about two minutes."}</p>
 ${
   !v.ready
     ? `<p class="opt">GenClass for Shopify is not set up on this server.</p>`
     : v.installUrl
       ? `<div class="ways"><a class="btn prov green" href="${esc(v.installUrl)}"><span>Add to Shopify</span></a></div>
 <p class="opt">Already installed? Open GenClass from Apps in your Shopify admin.</p>`
-      : `<p class="opt">Already installed? Open GenClass from Apps in your Shopify admin.</p>`
+      : // not listed yet: an account and the theme's two lines (src/connect-ways.ts, the card's Shopify way)
+        `<div class="ways"><a class="btn prov green" href="/signup?next=${SHOP_START}"><span>Set it up on your store</span></a><a class="btn prov ghost" href="/login?next=${SHOP_START}"><span>Sign in</span></a></div>
+<p class="opt">Make an account, then paste two lines into your theme.</p>`
 }`;
   return shell(nonce, "GenClass for Shopify", `<style nonce="${nonce}">${ACCOUNT_CSS}</style><div class="auth">${LOGO}${inner}</div>`, "", { bare: true, mesh: true, account: true });
 }

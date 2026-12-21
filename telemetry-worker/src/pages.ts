@@ -13,7 +13,7 @@ import { CYBER_CSS, CYBER_JS, cyberSection } from "./cyber-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
-import { connectWays, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import { connectWays, shopifySteps, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
 import type { Install } from "./installs.js";
 import { markSvg } from "./mark.js";
 import { SOURCE_JS, sourceHref, type SignupSource } from "./source.js";
@@ -2633,7 +2633,8 @@ const DASH_JS = `
     function inRail(a){ return !!(a.closest && a.closest(".snav")); }
     function hrefOf(a){ return (a.getAttribute("href") || "").slice(1); }
     function show(id, jump){
-      if (id === "connect" || id === "setup") { if (!current) show("top", false); return typeof gcModal === "function" && gcModal("m-connect", id === "setup" ? "fw" : null); }
+      // #shopify (a store's app made from genclass.dev/shopify): the Connect window on its Shopify tab
+      if (id === "connect" || id === "setup" || id === "shopify") { if (!current) show("top", false); return typeof gcModal === "function" && gcModal("m-connect", id === "setup" ? "fw" : id === "shopify" ? "shop" : null); }
       var v = VIEW[id];
       if (!v || !parts.some(function(s){ return has(s, v); })) return false;
       current = v;
@@ -2953,7 +2954,8 @@ interface ConnectOptions {
 /**
  * The Connect section (Studio's Connect dialog): a status line, then tabs. Framework: a prompt for a coding agent and
  * the ways in (the CLI: login in an account, init with the key on a private link; or the key pasted into code, a script
- * tag or a meta tag). API Keys: the project key. MCP: the agent's MCP server (rendered by the page script). Analytics:
+ * tag or a meta tag). Shopify: the theme's two lines (src/connect-ways.ts shopifyLines), not for a self-hosted
+ * collector. API Keys: the project key. MCP: the agent's MCP server (rendered by the page script). Analytics:
  * the analytics prompt. Every snippet is server-rendered, in both modes.
  */
 function connectSection(c: ConnectOptions): string {
@@ -3016,12 +3018,19 @@ function connectSection(c: ConnectOptions): string {
   return `<section class="connect" id="connect" aria-labelledby="connect-h">
   ${notYet}
   <p class="cstat" id="cstatus" aria-live="polite"><i></i><span id="cstatust">Waiting for the first event</span></p>
-  <div class="sb-tabs" role="tablist" aria-label="Ways to connect">${tab("fw", "Framework", true)}${tab("keys", "API Keys", false)}${c.mcp === false ? "" : tab("mcp", "MCP", false)}${c.analytics ? tab("ana", "Analytics", false) : ""}</div>
+  <div class="sb-tabs" role="tablist" aria-label="Ways to connect">${tab("fw", "Framework", true)}${endpoint ? "" : tab("shop", "Shopify", false)}${tab("keys", "API Keys", false)}${c.mcp === false ? "" : tab("mcp", "MCP", false)}${c.analytics ? tab("ana", "Analytics", false) : ""}</div>
   <div class="tabp on" role="tabpanel" id="tp-fw" aria-labelledby="tab-fw">
   ${ask}
   ${ways}
   <p class="fine">Local hosts do not send by default.<span id="cpoll"> Checking every 5 seconds.</span></p>
   </div>
+  ${
+    endpoint
+      ? ""
+      : `<div class="tabp" role="tabpanel" id="tp-shop" aria-labelledby="tab-shop">
+  <div data-genclass-block>${shopifySteps(token, "cshop")}</div>
+  </div>`
+  }
   <div class="tabp" role="tabpanel" id="tp-keys" aria-labelledby="tab-keys">
   <div class="keyrow">
     <div class="k">Project API key</div>

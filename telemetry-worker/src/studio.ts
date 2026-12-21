@@ -597,7 +597,7 @@ function gcUnmodal(){
   var open = [].slice.call(document.querySelectorAll(".sb-modal.open")); if (!open.length) return false;
   open.forEach(function(m){ m.classList.remove("open"); });
   // a dialog opened from the address (#connect) closes back to the page under it
-  if (location.hash === "#connect") try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  if (location.hash === "#connect" || location.hash === "#shopify") try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   if (gcLastFocus && gcLastFocus.focus) try { gcLastFocus.focus(); } catch (e) {}
   return true;
 }

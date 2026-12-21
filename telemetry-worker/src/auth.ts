@@ -2350,9 +2350,14 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       const a = await webSession(c);
       // ?name= fills in the project's name (the page check's "Fix it with GenClass" names the site it checked)
       const suggested = (url.searchParams.get("name") ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80);
-      if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/new${suggested ? `?name=${encodeURIComponent(suggested)}` : ""}`)}`);
+      // ?via=shopify (genclass.dev/shopify): the new app opens on its card's Shopify way (src/connect-ways.ts)
+      const shopify = url.searchParams.get("via") === "shopify";
+      if (!a) {
+        const q = [suggested ? `name=${encodeURIComponent(suggested)}` : "", shopify ? "via=shopify" : ""].filter(Boolean).join("&");
+        return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/new${q ? `?${q}` : ""}`)}`);
+      }
       const view = await accountView(c, a);
-      return page(200, (n) => newProjectPage(n, { account: view.account, projects: view.projects.map((p) => ({ id: p.id, name: p.name })), plan: view.plan, suggested }));
+      return page(200, (n) => newProjectPage(n, { account: view.account, projects: view.projects.map((p) => ({ id: p.id, name: p.name })), plan: view.plan, suggested, shopify }));
     }
     case "/login/device": {
       if (!get) return method();
