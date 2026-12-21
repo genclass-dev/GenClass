@@ -33,23 +33,54 @@ export function shopifyLines(token: string): string {
 export const SHOPIFY_EDITOR = "https://admin.shopify.com/themes/current?key=layout/theme.liquid";
 
 /** The way there by hand, for a person the link does not take to the right store. */
-export const SHOPIFY_BY_HAND = "Online Store, Themes, then &hellip; and Edit code on your current theme, then layout/theme.liquid";
+export const SHOPIFY_BY_HAND = "Online Store &rsaquo; Themes &rsaquo; &hellip; &rsaquo; Edit code, then layout/theme.liquid";
 
 /**
- * The Shopify way's three steps (copy, open theme.liquid, paste and save), the same in the app's card and in its
- * Connect window. `id` names the code block the Copy button copies (one per page).
+ * One of the two lines as it shows in the card: escaped, the tags and attribute names quieter, the app's key in the
+ * accent colour, each attribute kept on one line. Only the look changes; the Copy button copies shopifyLines() itself.
+ */
+function tint(line: string): string {
+  let h = esc(line);
+  if (h.startsWith("&lt;script&gt;")) h = h.replace(/&#34;(.*?)&#34;/g, '<span class="s">&#34;$1&#34;</span>');
+  else
+    h = h
+      .replace(/([a-z-]+)=&#34;(.*?)&#34;/g, (_m, n: string, v: string) => `<span class="a"><span class="k">${n}</span>=<span class="${n === "data-token" ? "tok" : "s"}">&#34;${v}&#34;</span></span>`)
+      .replace(/ defer&gt;/, ' <span class="k">defer</span><span class="t">&gt;</span>');
+  return h.replace(/&lt;\/?script(&gt;)?/g, (m) => `<span class="t">${m}</span>`);
+}
+
+const ICON = {
+  copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 3.5v-1h-8v8h1"/></svg>',
+  out: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4"/></svg>',
+  done: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>',
+};
+
+/**
+ * The Shopify way's three steps (copy the lines, open theme.liquid, paste above </head> and save), the same in the
+ * app's card and in its Connect window: a numbered rail whose steps tick as their button is pressed (WAYS_JS), the
+ * two lines in full with line numbers, and a small picture of where they go. `id` names the code block the Copy
+ * button selects when the clipboard is refused (one per page).
  */
 export function shopifySteps(token: string, id: string): string {
   const shop = shopifyLines(token);
-  return `<ol class="wz-shop">
-<li><span class="wz-st">Copy the lines.</span>
-<pre class="wz-code" id="${id}" tabindex="0">${esc(shop)}</pre>
-<button class="wz-go" type="button" data-copy="${esc(shop)}" data-target="${id}" aria-label="Copy the lines for your Shopify theme">Copy lines</button></li>
-<li><span class="wz-st">Open your theme file.</span>
-<a class="wz-go" href="${SHOPIFY_EDITOR}" target="_blank" rel="noopener">Open theme.liquid in Shopify</a></li>
-<li><span class="wz-st">Paste and save.</span>Press Cmd+F (Ctrl+F on Windows), find <code>&lt;/head&gt;</code>, paste the lines just above it and press <b>Save</b>. Then open your store once.</li>
+  const num = (n: number) => `<span class="shp-n"><b>${n}</b>${ICON.done}</span>`;
+  return `<div class="shp"><ol class="shp-steps">
+<li class="shp-step">${num(1)}<div class="shp-b">
+<div class="shp-h"><h3>Copy your two lines</h3><span>Your key is already in them.</span></div>
+<div class="shp-code"><div class="shp-bar"><span>theme.liquid</span><button class="shp-btn" type="button" data-copy="${esc(shop)}" data-target="${id}" data-shp-done aria-label="Copy the lines for your Shopify theme">${ICON.copy}<span data-say>Copy lines</span></button></div>
+<pre id="${id}" tabindex="0">${shop.split("\n").map((l) => `<span>${tint(l)}</span>`).join("")}</pre></div>
+</div></li>
+<li class="shp-step">${num(2)}<div class="shp-b shp-row">
+<div class="shp-h"><h3>Open your theme file</h3><span>Your live theme's code, in the store you last used.</span></div>
+<a class="shp-btn go" href="${SHOPIFY_EDITOR}" target="_blank" rel="noopener" data-shp-done>Open theme.liquid in Shopify${ICON.out}</a>
+</div></li>
+<li class="shp-step">${num(3)}<div class="shp-b">
+<div class="shp-h"><h3>Paste above <code>&lt;/head&gt;</code> and save</h3></div>
+<p>Press <kbd>&#8984;</kbd><kbd>F</kbd> (<kbd>Ctrl</kbd><kbd>F</kbd> on Windows), find <code>&lt;/head&gt;</code>, paste the lines just above it and press <b>Save</b>. Then open your store once.</p>
+<div class="shp-mock" aria-hidden="true"><div><i></i><span>&hellip;</span></div><div class="add"><i>+</i><span>your two GenClass lines</span><em>paste here</em></div><div class="end"><i></i><span>&lt;/head&gt;</span></div><div><i></i><span>&lt;body&gt;</span></div></div>
+</div></li>
 </ol>
-<p class="wz-fine">Wrong store? In your Shopify admin: ${SHOPIFY_BY_HAND}. Shopify's checkout pages are not covered. To turn GenClass off, delete the lines and save.</p>`;
+<p class="shp-fine">Wrong store? In your Shopify admin: ${SHOPIFY_BY_HAND}. Shopify's checkout pages are not covered. To turn GenClass off, delete the lines and save.</p></div>`;
 }
 
 /** What the card needs to know of the app. */
@@ -128,17 +159,57 @@ export const WAYS_CSS = `
 .wz-copy{flex:none;min-width:84px;padding:0 16px;border:0;border-left:1px solid var(--rule2);background:var(--accent);color:var(--on-green);font:700 14px var(--sans);cursor:pointer}
 .wz-copy:hover{filter:brightness(1.1)}
 .wz-fine{color:var(--ink3);font-size:13.5px}
-.wz-shop{margin:0;padding:0;list-style:none;counter-reset:wz}
-.wz-shop>li{counter-increment:wz;position:relative;padding-left:36px;color:var(--ink2);font-size:15px;line-height:1.55;max-width:72ch}
-.wz-shop>li+li{margin-top:18px}
-.wz-shop>li::before{content:counter(wz);position:absolute;left:0;top:0;width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--accent);color:var(--accent);font:700 13px/1 var(--sans)}
-.wz-shop .wz-st{display:block;color:var(--ink);font-weight:600;margin-bottom:8px}
-.wz-shop b{color:var(--ink);font-weight:600}
-.wz-shop>li>.wz-code{max-height:132px}
-.wz-shop>li>.wz-code+.wz-go{margin-top:10px}
-.wz-shop+.wz-fine{margin-top:18px}
-.tabp .wz-shop{margin-top:4px}
-.wz-shop code{font:13px var(--mono);color:var(--ink)}
+.shp{--n:26px;color:var(--ink2);font-size:14.5px;line-height:1.55}
+.tabp .shp{margin-top:6px}
+.shp-steps{list-style:none;margin:0;padding:0}
+.shp-step{position:relative;display:grid;grid-template-columns:var(--n) minmax(0,1fr);column-gap:16px;padding-bottom:26px}
+.shp-step:last-child{padding-bottom:0}
+.shp-step::before{content:"";position:absolute;left:calc(var(--n) / 2);top:calc(var(--n) + 6px);bottom:6px;width:1px;background:var(--rule2)}
+.shp-step:last-child::before{display:none}
+.shp-n{width:var(--n);height:var(--n);display:grid;place-items:center;border:1px solid var(--rule3);background:var(--panel);color:var(--ink);font:600 12px/1 var(--mono);transition:background-color .2s ease,border-color .2s ease}
+.shp-n svg{display:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.shp-step.done .shp-n{background:var(--accent);border-color:var(--accent);color:var(--on-green)}
+.shp-step.done .shp-n b{display:none}
+.shp-step.done .shp-n svg{display:block}
+.shp-b{min-width:0}
+.shp-h{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;row-gap:2px;min-height:var(--n);padding-top:2px}
+.shp-h h3{font-size:15px;line-height:1.4;font-weight:600;color:var(--ink)}
+.shp-h>span{font-size:13px;color:var(--ink3)}
+.shp-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
+.shp-b>p{margin-top:4px;max-width:64ch}
+.shp b{color:var(--ink);font-weight:600}
+.shp code{font:12.5px var(--mono);color:var(--ink)}
+.shp h3 code{font-size:13.5px}
+.shp kbd{display:inline-block;min-width:20px;margin:0 2px;padding:2px 5px;border:1px solid var(--rule3);border-bottom-width:2px;background:var(--ctl);color:var(--ink);font:500 11.5px/1.25 var(--mono);text-align:center;vertical-align:1px}
+.shp kbd+kbd{margin-left:0}
+.shp-btn{display:inline-flex;align-items:center;gap:7px;flex:none;height:30px;padding:0 11px;border:1px solid var(--rule3);background:var(--ctl);color:var(--ink);font:500 12.5px/1 var(--sans);cursor:pointer;white-space:nowrap;text-decoration:none;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.shp-btn:hover{background:var(--s200);color:var(--ink)}
+.shp-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.shp-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.shp-btn.go{height:34px;padding:0 14px;border-color:var(--accent-f);background:var(--accent-f);color:var(--on-green);font-weight:600;font-size:13px}
+.shp-btn.go:hover{filter:brightness(1.12);background:var(--accent-f);color:var(--on-green)}
+.shp-btn.copied{border-color:var(--accent);color:var(--accent)}
+.shp-code{margin-top:10px;border:1px solid var(--rule2);background:var(--code)}
+.shp-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 5px 5px 12px;border-bottom:1px solid var(--rule2);font:12px/1 var(--mono);color:var(--ink3)}
+.shp-code pre{margin:0;padding:12px 16px 13px 0;font:12.5px/1.7 var(--mono);color:var(--codeink);white-space:normal;counter-reset:ln}
+.shp-code pre>span{display:block;position:relative;padding-left:40px;white-space:pre-wrap;overflow-wrap:break-word;counter-increment:ln}
+.shp-code .a{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.shp-code pre>span+span{margin-top:8px}
+.shp-code pre>span::before{content:counter(ln);position:absolute;left:0;width:26px;text-align:right;color:var(--ink3);opacity:.65}
+.shp-code .t{color:var(--ink3)}
+.shp-code .k{color:var(--ink2)}
+.shp-code .s{color:var(--codeink)}
+.shp-code .tok{color:var(--accent);font-weight:600}
+.shp-mock{margin-top:12px;max-width:440px;border:1px solid var(--rule2);background:var(--code);font:12.5px/1 var(--mono);color:var(--ink3);padding:4px 0}
+.shp-mock>div{display:flex;align-items:center;height:26px;padding-right:12px}
+.shp-mock i{flex:none;width:40px;padding-right:14px;text-align:right;font-style:normal}
+.shp-mock span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shp-mock .add{background:var(--accent-t);color:var(--accent);box-shadow:inset 2px 0 0 var(--accent);font-weight:600}
+.shp-mock em{flex:none;font:500 11px/1 var(--sans);font-style:normal;letter-spacing:.02em;color:var(--accent)}
+.shp-mock .end{color:var(--codeink)}
+.shp-fine{margin-top:22px;padding-top:14px;border-top:1px solid var(--rule);font-size:12.5px;line-height:1.6;color:var(--ink3)}
+@media (prefers-reduced-motion:reduce){.shp-n,.shp-btn{transition:none}}
+@media (max-width:640px){.shp{--n:24px}.shp-step{column-gap:12px}.shp-code pre{font-size:11.5px}.shp-code pre>span{padding-left:32px}.shp-code pre>span::before{width:20px}}
 .wz-fine code,.wz-panel>p code{font:13px var(--mono);color:var(--ink)}
 .wz-wait{display:flex;gap:16px;align-items:flex-start;padding:22px 28px}
 .wz-wait h2{font-size:17px}
@@ -169,6 +240,11 @@ export const WAYS_JS = `
       var k = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!k) return;
       e.preventDefault(); pick(tabs[(i + k + tabs.length) % tabs.length], true);
     });
+  });
+  // the Shopify way's steps tick as their button is pressed (Copy lines, Open theme.liquid)
+  document.addEventListener("click", function(e){
+    var b = e.target && e.target.closest ? e.target.closest("[data-shp-done]") : null; if (!b) return;
+    var li = b.closest(".shp-step"); if (li) li.classList.add("done");
   });
   var shop = document.getElementById("wz-t-shop");
   if (shop && /[?&]via=shopify(&|$)/.test(window.location.search)) pick(shop, false);

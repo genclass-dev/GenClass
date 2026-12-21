@@ -541,9 +541,11 @@ function gcLegacyCopy(text){
   }
 }
 function gcCopy(b, text, node){
-  var label = b.getAttribute("data-label") || b.textContent;
+  // a button with an icon keeps it: only its [data-say] part says "Copied"
+  var out = (b.querySelector && b.querySelector("[data-say]")) || b;
+  var label = b.getAttribute("data-label") || out.textContent;
   b.setAttribute("data-label", label);
-  function say(t){ b.textContent = t; clearTimeout(b.gcT); b.gcT = setTimeout(function(){ b.textContent = label; }, 2000); }
+  function say(t){ out.textContent = t; b.classList.toggle("copied", t === "Copied"); clearTimeout(b.gcT); b.gcT = setTimeout(function(){ out.textContent = label; b.classList.remove("copied"); }, 2000); }
   function fallback(){
     if (node && node.tagName === "TEXTAREA") { node.hidden = false; node.focus(); node.select(); say("Selected, now copy"); return; }
     say(node && gcSelect(node) ? "Selected, now copy" : "Could not copy");
