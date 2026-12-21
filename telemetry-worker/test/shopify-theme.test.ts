@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import { connectWays, SHOPIFY_IGNORE, shopifyLines, WAYS_JS } from "../src/connect-ways.js";
+import { COPY_JS } from "../src/studio.js";
 import { safeNext } from "../src/auth.js";
 import { compileMatchers } from "../../packages/runtime/src/util/match.js";
 import { call, ORIGIN, resetClock, setup, signedIn } from "./account-helpers.js";
@@ -66,17 +67,55 @@ describe("Shopify stores by hand: the app's card and Connect window", () => {
     const html = connectWays({ token: TOKEN, name: "Acme Gear", appId: "0123456789abcdef", install: null });
     expect(html).toContain('id="wz-t-shop" aria-controls="wz-p-shop" aria-selected="false" tabindex="-1"><b>A Shopify store</b><span>Two lines in your theme</span>');
     const panel = html.slice(html.indexOf('id="wz-p-shop"'));
-    expect(panel).toContain('<li><span class="wz-st">Copy the lines.</span>');
+    expect(panel).toContain("<h3>Copy your two lines</h3><span>Your key is already in them.</span>");
     expect(panel).toContain(`data-token=&#34;${TOKEN}&#34;`);
-    expect(panel).toContain('aria-label="Copy the lines for your Shopify theme">Copy lines</button>');
+    expect(panel).toContain('data-target="wz-shop" data-shp-done aria-label="Copy the lines for your Shopify theme">');
+    expect(panel).toContain("<span data-say>Copy lines</span></button>");
     expect(panel).toContain(
-      '<li><span class="wz-st">Open your theme file.</span>\n<a class="wz-go" href="https://admin.shopify.com/themes/current?key=layout/theme.liquid" target="_blank" rel="noopener">Open theme.liquid in Shopify</a></li>',
+      '<a class="shp-btn go" href="https://admin.shopify.com/themes/current?key=layout/theme.liquid" target="_blank" rel="noopener" data-shp-done>Open theme.liquid in Shopify',
     );
     expect(panel).toContain("find <code>&lt;/head&gt;</code>, paste the lines just above it and press <b>Save</b>. Then open your store once.");
-    expect(panel).toContain("Wrong store? In your Shopify admin: Online Store, Themes, then &hellip; and Edit code on your current theme, then layout/theme.liquid.");
+    expect(panel).toContain("Wrong store? In your Shopify admin: Online Store &rsaquo; Themes &rsaquo; &hellip; &rsaquo; Edit code, then layout/theme.liquid.");
     expect(panel).toContain("To turn GenClass off, delete the lines and save.");
+    // the key stands out in the lines shown
+    expect(panel).toContain(`<span class="a"><span class="k">data-token</span>=<span class="tok">&#34;${TOKEN}&#34;</span></span>`);
     // inside the block genclass.dev keeps out of its own recordings (test/self.test.ts)
     expect(html.indexOf("data-genclass-block")).toBeLessThan(html.indexOf('id="wz-p-shop"'));
+  });
+
+  it("shows the two lines in full, exactly what Copy lines copies, and nothing caps their height", async () => {
+    const win = new Window({ url: `${ORIGIN}/account/apps/0123456789abcdef` });
+    const doc = win.document;
+    doc.body.innerHTML = connectWays({ token: TOKEN, name: "Acme Gear", appId: "0123456789abcdef", install: null });
+    const pre = doc.getElementById("wz-shop")!;
+    expect([...pre.children].map((l) => l.textContent)).toEqual(shopifyLines(TOKEN).split("\n"));
+    expect(doc.querySelector('#wz-p-shop [data-copy]')!.getAttribute("data-copy")).toBe(shopifyLines(TOKEN));
+    await win.happyDOM.close();
+    const { WAYS_CSS } = await import("../src/connect-ways.js");
+    const rule = /\.shp-code pre\{[^}]*\}/.exec(WAYS_CSS)![0];
+    expect(rule).not.toMatch(/max-height|overflow:(auto|scroll|hidden)/);
+  });
+
+  it("ticks a step when its button is pressed, and Copied keeps the copy icon", async () => {
+    const win = new Window({ url: `${ORIGIN}/account/apps/0123456789abcdef?via=shopify` });
+    const doc = win.document;
+    doc.body.innerHTML = connectWays({ token: TOKEN, name: "Acme Gear", appId: "0123456789abcdef", install: null });
+    new Function("window", "document", WAYS_JS)(win, doc);
+    new Function("window", "document", "navigator", COPY_JS + "; window.gcCopy = gcCopy;")(win, doc, { clipboard: { writeText: () => Promise.resolve() } });
+    doc.addEventListener("click", (e) => e.preventDefault(), true);
+    const steps = [...doc.querySelectorAll(".shp-step")];
+    expect(steps.map((s) => s.classList.contains("done"))).toEqual([false, false, false]);
+    const copy = doc.querySelector<HTMLElement>("#wz-p-shop [data-copy]")!;
+    copy.click();
+    (doc.querySelector('#wz-p-shop a.shp-btn') as HTMLElement).click();
+    expect(steps.map((s) => s.classList.contains("done"))).toEqual([true, true, false]);
+    // the label alone changes: the icon stays
+    (win as any).gcCopy(copy, "x", null);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(copy.querySelector("[data-say]")!.textContent).toBe("Copied");
+    expect(copy.querySelector("svg")).not.toBeNull();
+    expect(copy.classList.contains("copied")).toBe(true);
+    await win.happyDOM.close();
   });
 
   it("opens on the Shopify way with ?via=shopify, and on the coding agent otherwise", async () => {
@@ -105,9 +144,9 @@ describe("Shopify stores by hand: the app's card and Connect window", () => {
     const panel = html.slice(html.indexOf('id="tp-shop"'), html.indexOf('id="tp-keys"'));
     // the card's three steps, with the app's own key
     expect(panel).toContain(`data-token=&#34;${made.project.token}&#34;`);
-    expect(panel).toContain('data-target="cshop" aria-label="Copy the lines for your Shopify theme">Copy lines</button>');
-    expect(panel).toContain('href="https://admin.shopify.com/themes/current?key=layout/theme.liquid" target="_blank" rel="noopener">Open theme.liquid in Shopify</a>');
-    expect(panel).toContain("<div data-genclass-block><ol class=\"wz-shop\">");
+    expect(panel).toContain('data-target="cshop" data-shp-done aria-label="Copy the lines for your Shopify theme">');
+    expect(panel).toContain('href="https://admin.shopify.com/themes/current?key=layout/theme.liquid" target="_blank" rel="noopener" data-shp-done>Open theme.liquid in Shopify');
+    expect(panel).toContain('<div data-genclass-block><div class="shp"><ol class="shp-steps">');
     // #shopify opens it (the New app form's way for a store)
     expect(html).toContain('id === "shopify" ? "shop"');
   });
