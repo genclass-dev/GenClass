@@ -65,7 +65,7 @@ import { routeAppsumo } from "./appsumo.js";
 import { routeReport } from "./report-routes.js";
 import { routeCyber } from "./cyber.js";
 import { routeInsights } from "./cluks-insights.js";
-import { cyberPublicPage } from "./cyber-ui.js";
+import { CYBER_SAFE_ORIGIN, cyberPublicPage } from "./cyber-ui.js";
 import { routeUnsubscribe } from "./unsubscribe.js";
 import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
@@ -744,11 +744,14 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     );
   }
 
-  // Cyber Safe's public checker (src/cyber-ui.ts): no account, nothing stored
+  // Cyber Safe's public checker (src/cyber-ui.ts): no account, nothing stored. Meant to be found (genclass.dev's sitemap
+  // lists it), so it is `index, follow` at the address its canonical link names; through any other host (the worker's
+  // workers.dev name) it says noindex, so a search engine never holds two copies of it, as /github does
   if (path === "/cyber-safe") {
     if (m !== "GET" && m !== "HEAD") return null;
     const nonce = randomBase62(22);
-    return html(200, cyberPublicPage(nonce), nonce);
+    const listed = url.origin === CYBER_SAFE_ORIGIN;
+    return new Response(cyberPublicPage(nonce), { status: 200, headers: securityHeaders(nonce, { "x-robots-tag": listed ? "index, follow" : "noindex, nofollow" }) });
   }
 
   // the open-source parts with no account and no token (pages.ts openSourcePage): static, nothing stored
