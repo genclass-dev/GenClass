@@ -63,12 +63,15 @@ if(again)again.addEventListener('click',function(){go('GET',api+'?refresh=1');})
 var started=false;function start(){if(started)return;started=true;go('GET',api);}
 if(location.hash==='#cyber')start();window.addEventListener('hashchange',function(){if(location.hash==='#cyber')start();});})();`;
 
+/** The one address /cyber-safe is listed at: its canonical link, and the only host that serves it `index, follow`. */
+export const CYBER_SAFE_ORIGIN = "https://genclass.dev";
+
 /** The public page at /cyber-safe: type a website, press Check. */
 export function cyberPublicPage(nonce: string): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cyber Safe: is your website safe from known attacks? | GenClass</title>
 <meta name="description" content="Free check: type your website and see which of its software has a known security flaw, which ones attackers are using right now, and what to fix first.">
-<link rel="canonical" href="https://genclass.dev/cyber-safe">
+<link rel="canonical" href="${CYBER_SAFE_ORIGIN}/cyber-safe">
 <style nonce="${nonce}">:root{color-scheme:light dark;--line:#e3e3e3;--ok:#1a7f37}body{font:16px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#fafaf8;color:#111}
 main{max-width:860px;margin:0 auto;padding:48px 20px}h1{font-size:34px;line-height:1.15;margin:0 0 10px}.lead{color:#444;margin:0 0 26px;max-width:640px}a{color:#1a4fb5}
 form{display:flex;gap:10px;flex-wrap:wrap}input,textarea{font:inherit;padding:12px 14px;border:1px solid #bbb;background:#fff;color:#111;box-sizing:border-box}input{flex:1 1 320px;font-size:18px}
