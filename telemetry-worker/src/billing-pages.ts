@@ -1029,6 +1029,7 @@ export function billingPage(nonce: string, v: BillingView): string {
     : `<section class="blk" id="plans">
   <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly${PAID_PLANS.some(hasYearly) ? ` (${PAID_PLANS.filter(hasYearly).map((p) => esc(p.name)).join(" and ")} also yearly)` : ""}</span>` : ""}</div>
   ${plansTable(v, plan)}
+  <p class="vb-foot vb-cmp" data-vibe><button type="button" data-mode-set="dev">Compare every feature</button></p>
   <p class="err" id="planerr" role="alert"></p>
   ${switchNote}${managed}
   <p class="intro">${esc(PLANS_FILE.footer).replace(esc(CONTACT), `<a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>`).replace("Contact sales", '<a href="https://genclass.dev/enterprise#contact">Contact sales</a>')}</p>
@@ -1330,11 +1331,11 @@ ${rows}
   }
 
   const html = `<style nonce="${nonce}">${EXTRA_CSS}</style>
-<section class="blk paid" id="forwarding" data-v="forwarding">
+<section class="blk paid" id="forwarding" data-v="forwarding" data-both>
   <div class="blk-h"><h2>Forwarding</h2><span class="aside">${fw ? "New detections" : esc(plansWith("forwarding"))}</span></div>
   ${forwarding}
 </section>
-<section class="blk paid" id="export" data-v="export">
+<section class="blk paid" id="export" data-v="export" data-both>
   <div class="blk-h"><h2>Export</h2><span class="aside">${ex ? "File or API" : esc(plansWith("export"))}</span></div>
   ${exportHtml}
 </section>

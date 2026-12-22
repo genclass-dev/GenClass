@@ -116,7 +116,7 @@ table.hm-pt td.hm-pr{font:12.5px var(--mono);color:var(--ink2);max-width:220px;o
 
 /** The view's markup (the client fills it). */
 export function heatSections(): string {
-  return `<section class="lw-view" id="heat" data-v="heat" aria-label="Heatmap">
+  return `<section class="lw-view" id="heat" data-v="heat" data-both aria-label="Heatmap">
   <div id="hm-body"><p class="quiet">Loading the heatmap…</p></div>
 </section>`;
 }

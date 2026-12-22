@@ -184,12 +184,12 @@ describe("Shopify stores by hand: genclass.dev/shopify and /account/new?via=shop
     expect(both.headers.get("location")).toBe("/login?next=%2Faccount%2Fnew%3Fname%3Dacme.ca%26via%3Dshopify");
     const { cookie } = await signedIn(env, "ada@example.com");
     const html = await (await call(env, "GET", "/account/new?via=shopify", { cookie })).text();
-    expect(html).toContain("<h1>Add your Shopify store</h1>");
+    expect(html).toContain("<h1 data-dev>Add your Shopify store</h1>");
     expect(html).toContain('placeholder="e.g. My Store"');
     expect(html).toContain('<label for="appname">Store name</label>');
     expect(html).toContain('location.href = "/account/apps/" + encodeURIComponent(j.project.id) + "#shopify";');
     const plain = await (await call(env, "GET", "/account/new", { cookie })).text();
-    expect(plain).toContain("<h1>Create a new app</h1>");
+    expect(plain).toContain("<h1 data-dev>Create a new app</h1>");
     expect(plain).toContain('<label for="appname">App name</label>');
     expect(plain).toContain('+ "#connect";');
   });

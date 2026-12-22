@@ -419,7 +419,7 @@ describe("accounts: a visitor already signed in sees the account, not Get starte
     // the hash is what keeps it there: the page's script sends only a bare /account on to Get started
     const html = await (await call(env, "GET", "/account", { cookie })).text();
     expect(html).toContain('if (cfg.start && !location.hash) { location.replace("/account/get-started"); return; }');
-    expect(html).toContain('<div id="projects" data-v="projects">');
+    expect(html).toContain('<div id="projects" data-v="projects" data-both>');
     // a ?next still wins, and a sign-in that just finished still lands on /account (tested with each provider)
     expect((await call(env, "GET", "/login?next=%2Faccount%2Fbilling", { cookie })).headers.get("location")).toBe("/account/billing");
   });
@@ -2138,7 +2138,7 @@ describe("accounts: the agent link (POST /api/account/projects/<id>/link) and St
     expect(r.status).toBe(200);
     const html = await r.text();
     expect(html).toContain("<title>New app | GenClass</title>");
-    expect(html).toContain("<h1>Create a new app</h1>");
+    expect(html).toContain("<h1 data-dev>Create a new app</h1>");
     expect(html).toContain('<form class="pnl newp" id="new-app" novalidate>');
     expect(html).toContain("<option>ada&#39;s Org</option>");
     expect(html).toContain('<label for="appname">App name</label>');
@@ -2159,12 +2159,12 @@ describe("accounts: the agent link (POST /api/account/projects/<id>/link) and St
     expect(projects).not.toContain('class="sb-add"');
     expect(projects).not.toContain('<span class="sb-gl">Apps</span>');
     expect(projects).toContain('<li class="pcard" data-name="shop">');
-    expect(projects).toContain("<h1>Apps</h1>");
+    expect(projects).toContain("<h1 data-dev>Apps</h1>");
     expect(projects).toContain('placeholder="Search your apps" aria-label="Search your apps"');
     expect(projects).toContain('<p class="quiet hidden" id="pnone">No app matches your search.</p>');
     expect(projects).not.toContain("<h1>Projects</h1>");
     expect(projects).not.toMatch(/<span>New project<\/span>|Search for a project|No project matches/);
-    expect(projects).toContain("<h1>Account settings</h1>");
+    expect(projects).toContain("<h1 data-dev>Account settings</h1>");
   });
 
   it("/account/new?name=: the page check's site fills in the project name, through sign-in; markup in it stays text", async () => {

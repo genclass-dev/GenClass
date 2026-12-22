@@ -862,7 +862,7 @@ ${
         `<div class="ways"><a class="btn prov green" href="/signup?next=${SHOP_START}"><span>Set it up on your store</span></a><a class="btn prov ghost" href="/login?next=${SHOP_START}"><span>Sign in</span></a></div>
 <p class="opt">Make an account, then paste two lines into your theme.</p>`
 }`;
-  return shell(nonce, "GenClass for Shopify", `<style nonce="${nonce}">${ACCOUNT_CSS}</style><div class="auth">${LOGO}${inner}</div>`, "", { bare: true, mesh: true, account: true });
+  return shell(nonce, "GenClass for Shopify", `<style nonce="${nonce}">${ACCOUNT_CSS}</style><div class="auth">${LOGO}${inner}</div>`, "", { bare: true, mode: false, mesh: true, account: true });
 }
 
 export interface ConnectView {
@@ -904,5 +904,5 @@ export function connectPage(nonce: string, v: ConnectView): string {
   });
 })();`
       : "";
-  return shell(nonce, "GenClass for Shopify", `<style nonce="${nonce}">${ACCOUNT_CSS}</style><div class="auth">${LOGO}${inner}</div>`, CLIENT_JS + script, { bare: true, mesh: true, account: true });
+  return shell(nonce, "GenClass for Shopify", `<style nonce="${nonce}">${ACCOUNT_CSS}</style><div class="auth">${LOGO}${inner}</div>`, CLIENT_JS + script, { bare: true, mode: false, mesh: true, account: true });
 }

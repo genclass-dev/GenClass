@@ -372,7 +372,7 @@ describe("GenClass on its own pages: what a recording of them never holds (data-
     expect(dash).toContain('<div class="ck-log" id="ck-log" aria-live="polite" data-genclass-mask></div>');
     expect(dash).toContain("<span>Project key <code data-genclass-mask>");
     const home = await (await call(w.env, "GET", "/account", { cookie: s.cookie, origin: null })).text();
-    expect(home).toContain(`<p class="pk" data-genclass-mask>${app.token}</p>`);
+    expect(home).toContain(`<p class="pk" data-genclass-mask data-dev>${app.token}</p>`);
     const started = await (await call(w.env, "GET", "/account/get-started", { cookie: s.cookie, origin: null })).text();
     expect(started).toContain('<div id="ob-got" data-genclass-block hidden>'); // npx genclass onboard <code>: signs a terminal in
   });

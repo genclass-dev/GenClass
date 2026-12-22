@@ -296,7 +296,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
   it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card and Documentation (no app list)", async () => {
     const { doc, words, links, close } = parse(accountPage("n", view));
     const side = doc.querySelector(".sb-shell > .sb-rail > .sb-side")!;
-    expect([...side.children].map((c) => c.className)).toEqual(["sb-brand", "dd sb-org sb-ws", "sb-scroll", "sb-foot"]);
+    expect([...side.children].map((c) => c.className)).toEqual(["sb-brand", "mode-t", "dd sb-org sb-ws", "sb-scroll", "sb-foot"]);
     expect(side.querySelector(".sb-brand")!.getAttribute("href")).toBe("/account");
     expect(words(side.querySelector(".sb-brand"))).toBe("GenClass");
     // the workspace switcher moved from the header to the sidebar; its menu says apps
@@ -495,8 +495,8 @@ function glanceOf(over: Partial<Glance> = {}): Glance {
 /** The pages in the Supabase Studio frame (src/studio.ts); the rest keep genclass.dev's own look. */
 const STUDIO = ["/dashboard", "/account/apps (locked)", "/account/apps", "/account", "/account/new", "/account/get-started"];
 
-/** CSS without its :root[data-theme="light"] blocks (the light theme's values, set only by the page's data-theme). */
-const withoutLight = (css: string) => css.replace(/:root\[data-theme="light"\]\{[^}]*\}/g, "");
+/** CSS without its :root[data-theme="light"] blocks and Vibe Coder's (the light theme's values and that mode's white, set only by the page's data-theme and data-mode). */
+const withoutLight = (css: string) => css.replace(/:root(?:\[data-theme="light"\]|\[data-mode="vibe"\]\[data-theme\])\{[^}]*\}/g, "");
 /** The tokens of every :root[data-theme="light"] block in some CSS, as name to value. */
 function lightTokens(css: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -514,10 +514,10 @@ const tokenOf = (html: string) => (name: string) => {
 /** A token's value in the light palette (the block after :root[data-theme="light"]). */
 const lightTokenOf = (html: string) => tokenOf(html.slice(html.indexOf(':root[data-theme="light"]{')));
 
-describe("pages: two themes, dark by default and light by choice or by the system (owner, 2026-11-05)", () => {
+describe("pages: two themes, dark by default and light by choice (owner, 2026-11-05 and 2026-12-22)", () => {
   it("every page picks its theme before paint, carries both palettes, and has a theme button", () => {
     for (const [name, html] of everyPage()) {
-      // the head's first script sets data-theme (the saved choice, else the system's) before any CSS applies
+      // the head's first script sets data-theme (the saved choice, else dark) before any CSS applies
       expect(html, name).toContain(THEME_HEAD_JS);
       expect(html.indexOf(THEME_HEAD_JS), name).toBeLessThan(html.indexOf("<style"));
       // dark first (the default), then the light palette under data-theme
@@ -529,7 +529,7 @@ describe("pages: two themes, dark by default and light by choice or by the syste
       expect(html, name).not.toContain("lockup-");
       // one palette and one set of fonts for the frame and the site's pages (2026-11-24): genclass.dev's Geist, Geist
       // Mono and Newsreader; Satoshi, JetBrains Mono, Inter and Source Code Pro are gone
-      expect(html, name).toContain('<meta name="theme-color" content="#0C0E12" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#FAF8F4" media="(prefers-color-scheme: light)">');
+      expect(html, name).toContain('<meta name="theme-color" content="#0C0E12" data-dark="#0C0E12" data-light="#FAF8F4">');
       expect(html, name).toContain("--paper:#0C0E12;--panel:#14171D;--ink:#E9EBF1;");
       expect(html, name).toContain("--paper:#FAF8F4;--panel:#FFFFFF;--ink:#15171F;");
       expect(html, name).toContain(`<link rel="stylesheet" href="${STUDIO_FONTS}">`);
