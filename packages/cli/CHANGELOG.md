@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`genclass fix` starts with what stops visitors.** Problems are listed as on the dashboard: what stops visitors, then
+  what slows them, then what only looks wrong, and the prompt for all of them says to do the cosmetic ones last. It was
+  the most frequent first, which put a layout shift seen on every page load above an order sent twice.
+
 ## 0.3.25
 
 - **The logo is at the top of the command's home too.** 0.3.24 put it on the welcome card, which only a first setup

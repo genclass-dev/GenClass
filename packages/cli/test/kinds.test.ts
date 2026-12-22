@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ACTION_NAMES, CHECK_DO, checkFixed, checkOf, CHECKS, didAct, fixAllPrompt, fixPrompt, markdown, problemList, safeRoute, TYPES, typeOf } from "../src/kinds.mjs";
+import { ACTION_NAMES, CHECK_DO, checkFixed, checkOf, CHECKS, didAct, fixAllPrompt, fixPrompt, impactOf, markdown, problemList, safeRoute, TYPES, typeOf } from "../src/kinds.mjs";
+import { impactOf as dashboardImpactOf } from "../../../telemetry-worker/src/impact.js";
 import { appOf, STATS } from "./stats.js";
 
 // the page's script is a string in a template literal: \\u201c there is “ in the browser
@@ -40,7 +41,8 @@ describe("genclass fix: the kinds and their texts (src/kinds.mjs) are the dashbo
       "Fix a problem GenClass measured in production in this web app (",
       "2. Fix it at the cause (the usual fix is a starting point, not a patch). Keep the change small.",
       "4. Tell me what you changed, and what genclass_scan listed before and after if you ran it.",
-      "1. For each problem, the most frequent first: find the code behind it on the pages named (the requests, handlers, state updates or CSS that match), and read it before changing anything.",
+      "1. Take them in this order: what stops visitors comes first",
+      ". For each one, find the code behind it on the pages named (the requests, handlers, state updates or CSS that match), and read it before changing anything.",
       "4. Sum up in one line per problem: what it was, the fix, the test, and the proof if you ran it.",
       "If the GenClass MCP tools (genclass_*) are not available to you, skip the steps that name them and say so at the end: do not install or configure anything for them now",
     ]) {
@@ -66,9 +68,9 @@ describe("genclass fix: the kinds and their texts (src/kinds.mjs) are the dashbo
     expect(`${one}${all}`).not.toContain("gc_AbCdEf");
   });
 
-  it("problemList: the model's kinds and the measured checks, the most frequent first, without `expected`", () => {
+  it("problemList: the model's kinds and the measured checks, what stops visitors first, without `expected`", () => {
     const list = problemList(STATS.breakdowns);
-    expect(list.map((x) => [x.key, x.count, x.check])).toEqual([["duplicate", 14, false], ["stale", 11, false], ["text-invisible", 6, true], ["failing", 3, false], ["image-broken", 3, true], ["odd_plugin_kind", 2, false]]);
+    expect(list.map((x) => [x.key, x.count, x.check])).toEqual([["duplicate", 14, false], ["stale", 11, false], ["failing", 3, false], ["text-invisible", 6, true], ["image-broken", 3, true], ["odd_plugin_kind", 2, false]]);
     expect(list[1]!.where).toEqual([{ route: "/search", count: 9 }, { route: "/checkout", count: 2 }]);
     expect(problemList({})).toEqual([]);
     // a kind this file does not know keeps its own name, made readable, and nothing is said about it
@@ -78,6 +80,17 @@ describe("genclass fix: the kinds and their texts (src/kinds.mjs) are the dashbo
     expect(didAct({ tier: "acted", executed: true, ran: "discard" })).toBe(true);
     expect(didAct({ tier: "acted", executed: true, ran: "deliver" })).toBe(false);
     expect(didAct({ tier: "detect", executed: false, ran: null })).toBe(false);
+  });
+
+  it("each kind is in the dashboard's group (telemetry-worker/src/impact.ts), and cosmetic ones come last in the prompt, whatever they count", () => {
+    for (const k of [...Object.keys(TYPES), ...Object.keys(CHECKS), "odd_plugin_kind"]) expect([k, impactOf(k)]).toEqual([k, dashboardImpactOf(k)]);
+    const list = problemList({ detect_diagnosis: [{ key: "slow", count: 90 }, { key: "duplicate", count: 4 }], check_kind: [{ key: "layout-shift", count: 812 }] });
+    expect(list.map((x) => x.key)).toEqual(["duplicate", "slow", "layout-shift"]);
+    const all = fixAllPrompt("shop", "7d", list);
+    expect(all).toContain("what stops visitors comes first, the cosmetic ones come last. For each one");
+    expect(all.indexOf("Cosmetic (how the page looks, not what it does), to do last:")).toBeGreaterThan(all.indexOf("Slow operations"));
+    expect(all.indexOf("Layout shifts")).toBeGreaterThan(all.indexOf("to do last:"));
+    expect(PAGE).toContain("Cosmetic (how the page looks, not what it does), to do last:");
   });
 
   it("the Markdown report has the dashboard's sections and numbers", async () => {
