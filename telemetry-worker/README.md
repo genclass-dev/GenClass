@@ -1590,7 +1590,10 @@ what they always did; the order, the grouping and the evidence changed.
   answers real, cosmetic or unclear for each, in the same model call and the same row of `cluks_insights` (no
   migration). "Real" without a recording it was shown becomes "unclear", a sentence with a number the evidence lacks
   is dropped, and nothing says "Checked by Cluks" without a verdict. One older than 7 days is not shown.
-- **Where:** Needs attention, Problems and the fix-all prompt (`src/pages.ts`), and the email report. The private link
+- **The status and the hourly email:** cosmetic checks alone make an app Minor issues, never Needs attention, however
+  often they are seen, and an hour in which only they were seen sends no hourly report.
+- **Where:** Needs attention (first on the overview, under the status), Problems and the fix-all prompt
+  (`src/pages.ts`), and the email report. The private link
   and the Shopify dashboard have the order and no evidence. `/account/apps/<id>?rec=<id>&at=<ms>#recordings` opens a
   recording at a moment.
 

@@ -67,6 +67,14 @@ describe("report: the useful problems first", () => {
     expect(words(renderReport(report({})).html)).toContain("Nothing broke.");
   });
 
+  it("an hour with cosmetic checks alone sends no email; one check that is not cosmetic does", () => {
+    const hour = { app: { lastHour: { loads: 20, problems: 0, checks: 7 } } };
+    const shift = { kind: "layout-shift", name: "Layout shifts", count: 40 };
+    expect(hourlyWorthSending(report({ checks: [["layout-shift", "/", 40]], app: { ...hour.app, checks: [shift] } }))).toBe(false);
+    expect(hourlyWorthSending(report({ checks: [["layout-shift", "/", 40]], app: { ...hour.app, checks: [shift, { kind: "image-broken", name: "Broken images", count: 1 }] } }))).toBe(true);
+    expect(hourlyWorthSending(report({ app: { lastHour: { loads: 20, problems: 1, checks: 0 } } }))).toBe(true);
+  });
+
   it("what only recordings show never sends an hourly email by itself: it would repeat for a day", () => {
     expect(hourlyWorthSending(report({ seen: [rec({ checked: CHECKED })] }))).toBe(false);
     expect(hourlyWorthSending(report({ kinds: [["slow", "/a", 5]], seen: [rec({ kind: "slow", what: "", title: "", page: "/a", impact: "slows", checked: CHECKED })] }))).toBe(false);

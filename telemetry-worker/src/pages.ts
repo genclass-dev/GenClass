@@ -858,9 +858,9 @@ export function notFoundPage(nonce: string): string {
 // The per-app dashboard, in the Supabase Studio frame (src/studio.ts): a project's views in the rail (Project
 // overview, Problems, Pages, Actions, Activity, Visitors, Health, MCP, Loop, Integrations, Project Settings), the
 // Visitors and Settings product menus, and the Connect dialog. Project overview follows Studio's project home: the
-// name, its status, four stats, the problems chart on the right; then usage cards (page loads, problems,
-// interventions, visits, one bar per hour or day), Get connected, and the problems that need attention, each with a
-// Copy prompt button for a coding agent. Every view can be copied as Markdown for an agent.
+// name and its status; then the problems that need attention, each with a Copy prompt button for a coding agent (first
+// since 2026-12-22: they were under the charts, a screen down); four stats, the problems chart on the right; usage
+// cards (page loads, problems, interventions, visits, one bar per hour or day) and Get connected. Every view can be copied as Markdown for an agent.
 // The copy is labels, not sentences (owner, 2026-11-05): no captions or numbering under charts and tables (their
 // titles and hover tooltips say it), no explanations of what a button does, no disclosure text (the privacy policy
 // and the header's Help menu hold it). The copied prompts and the Markdown keep their detail: an agent reads them.
@@ -926,8 +926,9 @@ table.dt td .bdg{margin-left:8px;vertical-align:middle}
 .seg button:hover{color:var(--ink)}
 .seg button[aria-pressed=true]{background:var(--s300);color:var(--ink)}
 @media (pointer:coarse){.seg button{height:40px}}
-/* Project overview: Studio's top section (name, stats; the chart on the right), usage cards, Get connected, issues */
-.ovtop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start}
+/* Project overview: Studio's top section (name, stats; the chart on the right), usage cards, Get connected; what needs attention comes before them */
+.ovtop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start;margin-top:40px}
+#content>.uh:has(#advn){margin-top:28px}
 .statrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin-top:0;border:1px solid var(--rule);border-radius:6px;background:var(--panel);overflow:hidden}
 .statrow>div{padding:16px 18px;min-width:0;border-bottom:1px solid var(--rule)}
 .statrow>div:nth-child(odd){border-right:1px solid var(--rule)}
@@ -965,7 +966,7 @@ table.dt td .bdg{margin-left:8px;vertical-align:middle}
 .adv article p{font-size:13px;color:var(--ink3);line-height:1.5}
 .adv article p.mono{overflow-wrap:anywhere}
 .adv article .acts{display:flex;gap:8px;margin-top:auto;padding-top:4px}
-.adv .none{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:8px;padding:48px 16px;border:1px solid var(--rule);border-radius:6px;color:var(--ink3);font-size:13px}
+.adv .none{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:8px;padding:28px 16px;border:1px solid var(--rule);border-radius:6px;color:var(--ink3);font-size:13px}
 @media (max-width:1100px){.usage{grid-template-columns:repeat(2,minmax(0,1fr))}.adv{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:900px){.ovtop{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:620px){.usage,.adv,.getc{grid-template-columns:minmax(0,1fr)}.getc>*+*{border-left:0;border-top:1px solid var(--rule)}.statrow{grid-template-columns:minmax(0,1fr)}.statrow>div{border-right:0!important;border-bottom:1px solid var(--rule)!important}.statrow>div:last-child{border-bottom:0!important}}
@@ -1277,12 +1278,13 @@ const DASH_JS = `
   }
   // the app's status, in degrees (the owner, 2026-11-30: "there's degrees to these words"): how often a visit met a
   // problem GenClass did not fix live, per page load. The model's problems set it; errors make it at least Needs
-  // attention; the measured checks (layout and the like, found again on every load) make it Minor issues or Needs
-  // attention, never more. Without page loads to compare, the count alone: 10, 100, 1,000.
+  // attention; the measured checks (found again on every load) make it Minor issues or Needs attention, never more, and
+  // the cosmetic ones (src/impact.ts) Minor issues at most, however often they are seen: an app whose visitors get
+  // everything done does not need attention (2026-12-22). Without page loads to compare, the count alone: 10, 100, 1,000.
   //   Healthy          nothing in the period
   //   Minor issues     every problem fixed live; or problems not fixed live on under 1 in 200 page loads; or measured
-  //                    checks on under 1 in 10
-  //   Needs attention  problems on 1 in 200 to 1 in 50; errors; measured checks on 1 in 10 or more
+  //                    checks on under 1 in 10; or cosmetic checks only
+  //   Needs attention  problems on 1 in 200 to 1 in 50; errors; checks that are not cosmetic on 1 in 10 or more
   //   Serious          problems on 1 in 50 to 1 in 10
   //   Critical         problems on 1 in 10 page loads or more
   function verdict(S){
@@ -1291,7 +1293,8 @@ const DASH_JS = `
     // a check fix still in place counts as fixed live, like the model's
     var bugs = Math.max(0, (T0.detections || 0) - (T0.interventions || 0)), chk = Math.max(0, (T0.checks || 0) - checkFixed(S));
     function pctOf(x){ var p = 100 * x / loads; return p < 1 ? "under 1%" : Math.round(p) + "%"; }
-    function on(x){ return loads ? ", on " + pctOf(x) + " of page loads" : ""; }
+    // a page load can meet several, so a count above the loads is no share of them
+    function on(x){ return loads && x <= loads ? ", on " + pctOf(x) + " of page loads" : ""; }
     var v, sub;
     if (!problemsOf(S) && !errs) v = ["ok", "Healthy", "No problems " + range];
     else if (bugs) {
@@ -1300,8 +1303,11 @@ const DASH_JS = `
       v = rate >= 0.1 ? ["bad", "Critical", sub] : rate >= 0.02 ? ["bad", "Serious", sub] : rate >= 0.005 || errs ? ["warn", "Needs attention", sub] : ["minor", "Minor issues", sub];
     } else if (errs) v = ["warn", "Needs attention", plural(errs, "error", "errors") + " " + range];
     else if (chk) {
-      sub = plural(chk, "measured check", "measured checks") + " not fixed live" + on(chk);
-      v = (loads ? chk / loads >= 0.1 : chk >= 100) ? ["warn", "Needs attention", sub] : ["minor", "Minor issues", sub];
+      var kinds = map(S.breakdowns.check_kind), felt = 0;
+      Object.keys(kinds).forEach(function(k){ if (impactOf(k) !== "cosmetic") felt += kinds[k]; });
+      felt = Math.min(felt, chk);
+      sub = felt ? plural(chk, "measured check", "measured checks") + " not fixed live" + on(chk) : plural(chk, "cosmetic issue", "cosmetic issues") + on(chk);
+      v = (loads ? felt / loads >= 0.1 : felt >= 100) ? ["warn", "Needs attention", sub] : ["minor", "Minor issues", sub];
     } else v = ["minor", "Minor issues", "All fixed live, not yet in the code"];
     host.classList.remove("ok", "minor", "warn", "bad"); host.classList.add(v[0]);
     document.getElementById("verdictt").textContent = v[1];
@@ -3446,6 +3452,8 @@ ${connect}
 ${nodata}
 <div id="content" class="hidden">
 <div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop"><div class="minw0"><b id="prolockt">Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
+<div class="uh" data-v="overview"><h2 id="advn">Needs attention</h2><div class="acts"><button class="btn sm hidden" type="button" id="fixall2" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button><a class="btn sm ghost" href="#found" data-goto="found">All problems</a></div></div>
+<div class="adv" id="advisor" data-v="overview" data-tour="20|Fix what matters first|The worst problems come first, each with a prompt to paste into your coding agent." data-tour-view="advisor"></div>
 <div class="ovtop" data-v="overview">
   <div class="minw0">
     <div class="statrow" id="tiles"></div>
@@ -3471,8 +3479,6 @@ ${nodata}
   <a href="#mcp" data-goto="mcp">${icon("bot", 18)}<div><b>Connect your agent</b></div></a>
   <button type="button" data-open="m-connect" data-tab="ana">${icon("pointer", 18)}<div><b>Turn on analytics</b></div></button>
 </div>
-<div class="uh" data-v="overview"><h2 id="advn">Needs attention</h2><div class="acts"><button class="btn sm hidden" type="button" id="fixall2" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button><a class="btn sm ghost" href="#found" data-goto="found">All problems</a></div></div>
-<div class="adv" id="advisor" data-v="overview" data-tour="20|Fix what matters first|The worst problems come first, each with a prompt to paste into your coding agent." data-tour-view="advisor"></div>
 <section class="blk hidden" id="rp-overview" data-v="overview"></section>
 <section class="blk" id="found" data-v="problems">
   <div class="blk-h"><h2>Problems found</h2><button class="btn sm hidden" type="button" id="fixall" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button></div>

@@ -104,6 +104,24 @@ describe("dashboard: what stops visitors comes first", () => {
     await none.close();
   });
 
+  it("the status: cosmetic checks are Minor issues however often they are seen; a check visitors feel still needs attention", async () => {
+    const quiet = (checks: [string, number][]) => {
+      const st = stats([], checks);
+      st.totals = { ...st.totals, interventions: 0, errors: 0 };
+      st.breakdowns = { ...st.breakdowns, check_fix: [], error_type: [] };
+      return st;
+    };
+    let r = await open(quiet([["layout-shift", 812]]), null, {});
+    expect([r.text("#verdictt"), r.text("#verdicts")]).toEqual(["Minor issues", "812 cosmetic issues, on 81% of page loads"]);
+    await r.close();
+    r = await open(quiet([["layout-shift", 812], ["image-broken", 20]]), null, {});
+    expect(r.text("#verdictt")).toBe("Minor issues");
+    await r.close();
+    r = await open(quiet([["layout-shift", 812], ["image-broken", 150]]), null, {});
+    expect([r.text("#verdictt"), r.text("#verdicts")]).toEqual(["Needs attention", "962 measured checks not fixed live, on 96% of page loads"]);
+    await r.close();
+  });
+
   it("Fix all goes in the same order and says the cosmetic ones come last", async () => {
     const r = await open(stats(KINDS_1, CHECKS_1), answer([rec({ checked: CHECKED })]));
     const p = r.doc.getElementById("fixall")!.getAttribute("data-copy")!;

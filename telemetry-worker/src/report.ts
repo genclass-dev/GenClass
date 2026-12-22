@@ -1096,9 +1096,14 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
 /**
  * Whether an hourly report has anything to say: a critical or important item, or anything in the last hour. What only
  * recordings show is in the report, and never the reason for one: it would send the same email every hour for a day.
+ * Nor are cosmetic checks (src/impact.ts): an hour in which pages only looked wrong waits for the next report. The hour
+ * has one count for all checks, so an app counts when any check of its period is not cosmetic.
  */
 export function hourlyWorthSending(r: Report): boolean {
-  return r.items.some((i) => i.p <= 1 && i.section !== "setup" && !i.recorded) || r.apps.some((x) => !!x.lastHour && x.lastHour.problems + x.lastHour.checks > 0);
+  return r.items.some((i) => i.p <= 1 && i.section !== "setup" && !i.recorded) || r.apps.some((x) => {
+    const felt = !x.checks.length || x.checks.some((c) => impactOf(c.kind) !== "cosmetic");
+    return !!x.lastHour && x.lastHour.problems + (felt ? x.lastHour.checks : 0) > 0;
+  });
 }
 
 /** The apps a report has measured numbers for: they sent data at some time, and are not shown as the recorded demo. */
