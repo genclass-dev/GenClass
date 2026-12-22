@@ -15,10 +15,11 @@
 // - A command that fails does not end the home: its message is printed and the prompt comes back.
 
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
+import { canDraw } from "./art.mjs";
 import { BUILD } from "./assets.mjs";
 import { installedVersion, installGlobally, latestOnNpm, newer, readPrefs, savePrefs, shortNameWorks, useShortName, viaNpx } from "./name.mjs";
 import { planName } from "./state.mjs";
-import { clean, header, inHome, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
+import { clean, header, inHome, masthead, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
 
 /** The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. */
 export const COMMANDS = [
@@ -225,11 +226,13 @@ export async function installShortName(deps = {}) {
 }
 
 /**
- * Where the command stands in this folder, above its prompt when `genclass` opens straight on it: the app, the account
- * and its plan, and what setup has left (or that setup has not run here). Nothing is asked or done.
+ * Where the command stands in this folder, above its prompt when `genclass` opens straight on it: the mark with the
+ * app, the account and its plan beside it, and what setup has left (or that setup has not run here). Nothing is asked or done.
  */
 export function opening(state) {
-  header({ app: state.app?.name, framework: state.app?.framework, account: state.account?.label, plan: planName(state), host: state.host });
+  const h = { app: state.app?.name, framework: state.app?.framework, account: state.account?.label, plan: planName(state), host: state.host };
+  if (canDraw()) masthead({ ...h, cwd: state.cwd, version: BUILD.version });
+  else header(h);
   const cli = state.account?.cli;
   const trial = cli && !cli.paid ? `${cli.trialDays ? `your ${cli.trialDays}-day free trial of ` : ""}${clean(cli.plan, 20)}` : null;
   // what setup has left; without Pro, the parts before Pro's step (Pro and what comes with it are said on their own)

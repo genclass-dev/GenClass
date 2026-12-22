@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { canDraw, MARK, markRows } from "../src/art.mjs";
 import { nearest } from "../src/cli.mjs";
-import { card, firstName, folderName, nextBlock } from "../src/tui.mjs";
+import { card, firstName, folderName, masthead, nextBlock } from "../src/tui.mjs";
 import { isolate, printed } from "./helpers.js";
 
 isolate();
@@ -103,6 +103,35 @@ describe("genclass: the welcome card (src/art.mjs header, src/tui.mjs card)", ()
     expect(odd).not.toMatch(/\u0007|\u001b/);
     // a test host is said under the card
     expect(plain(await printed(() => card({ account: null, host: "http://localhost:8797", version: "1" })))).toContain("talking to http://localhost:8797");
+  });
+
+  it("the home opens on the mark too, with the app, the account, its plan and the folder beside it, inside any window", async () => {
+    const cols = process.stdout.columns;
+    try {
+      for (const width of [58, 72, 120]) {
+        process.stdout.columns = width;
+        for (const h of [
+          { app: "shop", framework: "Vite + React", account: "ada@example.com", plan: "Solo Dev", cwd: "/home/ada/shop", version: "9.9.9" },
+          { app: "a-very-long-application-name-that-goes-on-and-on", framework: "Next.js 16 (App Router)", account: `${"long".repeat(12)}@example.com`, plan: "Solo Dev", cwd: `/x/${"deep/".repeat(30)}app`, version: "9.9.9" },
+          { account: null, version: "9.9.9" },
+        ]) {
+          const lines = plain(await printed(() => masthead(h))).split("\n");
+          for (const l of lines) expect([...l].length, l).toBeLessThanOrEqual(Math.max(60, Math.min(96, width)) - 2);
+          // every line of the mark, whole and in order, with the words to its right
+          expect(lines.slice(1, 11).map((l) => l.slice(2, 22).trimEnd())).toEqual(markRows().map((l) => l.trimEnd()));
+          expect(lines.join("\n")).toContain("GenClass v9.9.9");
+        }
+      }
+      process.stdout.columns = 58;
+      const said = plain(await printed(() => masthead({ app: "shop", framework: "Vite + React", account: "ada@example.com", plan: "Solo Dev", cwd: "/home/ada/shop", version: "1" })));
+      for (const words of ["shop • Vite + React", "ada@example.com • Solo Dev plan", "/home/ada/shop"]) expect(said).toContain(words);
+      expect(plain(await printed(() => masthead({ account: null, version: "1" })))).toContain("not signed in");
+      expect(plain(await printed(() => masthead({ account: null, host: "http://localhost:8797", version: "1" })))).toContain("talking to http://localhost:8797");
+      // a server's or a project's text cannot draw on it
+      expect(plain(await printed(() => masthead({ app: "shop\u001b[2J\u0007", account: "x@example.com", version: "1" })))).not.toMatch(/\u0007|\u001b/);
+    } finally {
+      process.stdout.columns = cols;
+    }
   });
 
   it("names: a GitHub name, capitalised; nothing for an email address (walk58@... is not a name) or no name at all", () => {
