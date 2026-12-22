@@ -205,7 +205,7 @@ export async function keepCommand(cwd, deps = {}) {
   const sp = spinner("Adding the genclass command to this project");
   const r = await changePackages(command, cwd, deps.install);
   const pkg = readPackage(cwd);
-  // what counts is that it is there: pnpm 11 and later adds the package and still ends with an error while another
+  // what counts is that it is there: pnpm (seen with 12) adds the package and still ends with an error while another
   // package's install script waits for approval
   if (!pkg || rangeIn(pkg.json) === null || (!r.ok && installedFor(cwd) === null)) {
     // a package manager that stopped half way leaves package.json as it found it; if one did not, put it back
