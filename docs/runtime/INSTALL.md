@@ -238,6 +238,14 @@ A meta tag only takes same-origin URLs for `model`, `ort` and a `webhook:` sink,
 cross-origin URL in the script tag's attributes or `window.GENCLASS_CONFIG` instead. The source of this list is
 [`src/cdn/config.ts`](../../packages/runtime/src/cdn/config.ts).
 
+## pnpm
+
+pnpm 11 and later run no package's install script until you say yes or no, and until then every `pnpm install` ends with
+an error (`ERR_PNPM_IGNORED_BUILDS`), in a fresh clone and in a deploy too. GenClass brings one such package:
+`protobufjs`, through `onnxruntime-web`. Its script only prints a version warning and GenClass does not need it, so say
+no: run `pnpm approve-builds`, leave `protobufjs` off, press Enter, and commit `pnpm-workspace.yaml`. Without a terminal,
+`pnpm approve-builds '!protobufjs'` does the same. `init` says so when it applies and never answers for you.
+
 ## ESM only, and Jest
 
 The package ships ES modules (no `require`). Jest users need a `transformIgnorePatterns` entry that lets
