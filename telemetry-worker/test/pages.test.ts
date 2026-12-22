@@ -1425,7 +1425,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(p).toContain("then wait for the loads yourself: check every 10 seconds (sleep 10 in a shell in between)");
     expect(p).toContain("genclass_replay of the recorded order after the fix: it must say not reproduced.");
     // the fix comes from the code first; without the MCP tools the agent skips the proof and installs nothing (2026-11-25)
-    expect(p).toContain("1. For each problem, the most frequent first: find the code behind it");
+    expect(p).toContain("1. Take them in this order: what stops visitors comes first. For each one, find the code behind it");
     expect(p).toContain("do not install or configure anything for them now");
     // each problem's own prompt waits the same way
     expect(r.doc.querySelector("#issues [data-copy]")!.getAttribute("data-copy")).toContain("then wait for the loads yourself");
@@ -1556,7 +1556,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(r.hidden("prolock")).toBe(false);
     expect(r.text("#prolockt")).toBe("Free shows the problems. Solo Dev shows how to fix them");
     expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
-    expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|Needs attention|The problems to look at first, most often first.");
+    expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|Needs attention|The problems to look at first: what stops visitors comes before what only looks wrong.");
     // Copy as Markdown: the problems, their meaning and pages, no Fix: line
     (r.doc.getElementById("mdcopy") as unknown as HTMLElement).click();
     await new Promise((x) => setTimeout(x, 5));

@@ -485,6 +485,7 @@ describe("Recordings: a link to one recording (?rec=<id>#recordings)", () => {
     expect(await opened("")).toBe(false);
     expect(await opened("?rec=fedcba9876543210")).toBe(false);
     expect(await opened("?rec=../../x")).toBe(false);
+    expect(await opened(`?rec=${rec}&at=1200`)).toBe(true);
   });
 });
 

@@ -731,6 +731,11 @@ describe("accounts: apps owned by an account", () => {
     expect((await call(env, "GET", `/api/account/projects/${project.id}/stats`, { cookie: b.cookie })).status).toBe(404);
     expect((await call(env, "GET", "/account/apps/nothex", { cookie: a.cookie })).status).toBe(404);
     expect((await call(env, "GET", `/account/apps/${project.id}`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(`/account/apps/${project.id}`)}`);
+    // a link to a moment of a recording keeps it through the sign-in; anything else in the address is dropped
+    const moment = `/account/apps/${project.id}?rec=0123456789abcdef&at=42000`;
+    expect((await call(env, "GET", `${moment}&x=1`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(moment)}`);
+    expect(safeNext(moment)).toBe(moment);
+    expect((await call(env, "GET", `/account/apps/${project.id}?rec=../x&at=1`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(`/account/apps/${project.id}`)}`);
     const aSession = sql.rows("SELECT s.id FROM auth_sessions s JOIN accounts a ON a.id = s.account_id WHERE a.email = 'ada@example.com' AND s.revoked IS NULL")[0]!.id as string;
     expect((await call(env, "DELETE", `/api/account/sessions/${aSession}`, { cookie: b.cookie })).status).toBe(404);
     expect((await me(env, { cookie: a.cookie })).status).toBe(200);
