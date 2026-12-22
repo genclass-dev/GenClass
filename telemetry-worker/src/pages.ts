@@ -1714,7 +1714,7 @@ const DASH_JS = `
     document.getElementById("issuesempty").classList.toggle("hidden", list.length > 0);
     if (list.length && cosm.length === list.length) host.appendChild(el("p", "allcosm", ALLCOSM));
     useful(list).forEach(function(x){ host.appendChild(card(S, x)); });
-    if (REC && REC.more && recorded(S).length) host.appendChild(el("p", "allcosm", plural(REC.more, "more error", "more errors") + " in recordings, each in fewer visits."));
+    if (REC && REC.more && recorded(S).length) host.appendChild(el("p", "allcosm", plural(REC.more, "more error", "more errors") + " in recordings, not listed here."));
     if (!cosm.length) return;
     var d = fold("issues", cosm), g = el("div", "finds");
     cosm.forEach(function(x){ g.appendChild(card(S, x)); }); d.appendChild(g); host.appendChild(d);
