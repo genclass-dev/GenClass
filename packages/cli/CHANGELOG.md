@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.24
+
+- **The welcome card shows GenClass's logo, the wireframe G.** It replaces the green and red arrows. It is drawn in the
+  terminal's own text colour, so it reads on a dark and on a light window.
+
 ## 0.3.23
 
 - **Installs `@genclass/runtime` 0.3.1 and `@genclass/mcp` 0.2.5.** Once GenClass is in an app, setting it up tells

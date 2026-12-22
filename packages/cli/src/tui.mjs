@@ -203,8 +203,7 @@ export function firstName(label) {
 export function card(h = {}) {
   const inner = width() - 6;
   const B = unicode ? { tl: "╭", tr: "╮", bl: "╰", br: "╯", h: "─", v: "│" } : { tl: "+", tr: "+", bl: "+", br: "+", h: "-", v: "|" };
-  // the name as the logo writes it: the first half plain, the second in the logo's green
-  const title = ` ${c.bold("Gen")}${c.bold(brand("Class"))} `;
+  const title = ` ${c.bold("GenClass")} `;
   const version = h.version ? ` ${c.gray(`v${clean(h.version, 20)}`)} ` : "";
   const row = (text = "") => out(`  ${brand(B.v)}${centre(text, inner)}${brand(B.v)}`);
   const fit = (text) => clean(text, inner - 4);
