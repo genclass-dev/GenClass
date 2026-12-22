@@ -16,14 +16,16 @@
 //   setup step on several apps is one row. Only without a signed link (no INTEGRATIONS_KEY, or past the 60 links a
 //   report signs) is a prompt printed, and then only a short one; the plain-text body always has them all.
 // - The details and their order: Free's half, what needs fixing (critical, then important), setup when an app is not
-//   connected, the apps' numbers, code changes, visitors, security, setup otherwise, worth a look, suggestions, website
+//   connected, the apps' numbers, code changes, visitors, security, setup otherwise, worth a look, the cosmetic issues
+//   as one line with their names and counts (never counted in the subject, the headline or a section), suggestions, website
 //   design, then one quiet line for the sections with nothing new, and how to change or stop these emails. Every
 //   section is about the account's own sites: while GenClass has measured none of them and has no genclass suggest
 //   answer, the lead names the apps that send nothing yet and the details hold no generic ideas.
 // - An app on Free is counted, not listed: its problems' count shows with Pro's box, never its pages or prompts.
 
 import { esc } from "./escape.js";
-import { DESIGN_CHECKS, EVERY_WORDS, measuredApps, PRIORITY_WORDS, showcasePrompt, type AppReport, type Every, type Item, type Priority, type Report } from "./report.js";
+import { byImpact, impactOf } from "./impact.js";
+import { DESIGN_CHECKS, EVERY_WORDS, isCosmetic, measuredApps, PRIORITY_WORDS, showcasePrompt, type AppReport, type Every, type Item, type Priority, type Report } from "./report.js";
 
 /** Light colours (inline) and their dark twins (the <style> block): the dashboard's light theme and genclass.dev. */
 // genclass.dev's palette (the 2026-11-24 redesign: warm paper, soft ink, sage green; "dev mode" at night), with the
@@ -59,9 +61,23 @@ const counts = (items: Item[]): Record<Priority, number> => {
   for (const i of items) c[i.p]++;
   return c;
 };
-/** What the headline and the counts count: every item but setup steps below critical. */
-const counted = (r: Report): Item[] => r.items.filter((i) => i.section !== "setup" || i.p === 0);
-const problemItems = (r: Report) => r.items.filter((i) => i.section === "problems");
+/** What the headline and the counts count: every item but setup steps below critical and the cosmetic ones. */
+const counted = (r: Report): Item[] => r.items.filter((i) => (i.section !== "setup" || i.p === 0) && !isCosmetic(i));
+const problemItems = (r: Report) => r.items.filter((i) => i.section === "problems" && !isCosmetic(i));
+/** The cosmetic issues by name, added up over the apps, the most frequent first. */
+function cosmeticOf(r: Report): { name: string; count: number }[] {
+  const by = new Map<string, number>();
+  for (const i of r.items.filter(isCosmetic)) by.set(i.name ?? i.title, (by.get(i.name ?? i.title) ?? 0) + (i.count ?? 0));
+  return [...by].map(([name, count]) => ({ name, count })).sort((x, y) => y.count - x.count);
+}
+/** "3 cosmetic issues: Layout shifts (812), Stretched images (40), Fonts that failed (3)". "" without any. */
+function cosmeticLine(r: Report): string {
+  const list = cosmeticOf(r);
+  return list.length ? `${plural(list.length, "cosmetic issue", "cosmetic issues")}: ${list.map((x) => `${x.name} (${fmt(x.count)})`).join(", ")}` : "";
+}
+const COSMETIC_NOTE = "They change how pages look, not what visitors can do.";
+/** Nothing needs attention and something cosmetic was found. */
+const onlyCosmetic = (r: Report): boolean => !counted(r).some((i) => i.section === "problems") && !hiddenProblems(r) && cosmeticOf(r).length > 0;
 const measured = measuredApps;
 /** Whether GenClass knows anything about the account's sites: a measured app, or a genclass suggest answer. */
 const knowsSites = (r: Report): boolean => measured(r).length > 0 || r.suggestions.length + r.suggestionsHidden + r.designs.length + r.designsHidden > 0;
@@ -84,7 +100,7 @@ export function subjectOf(r: Report): string {
   const lead = `${test}GenClass ${adj} report, ${name}`;
   if (c[0] || (c[1] && measured(r).length)) return `${lead}: ${[c[0] ? `${c[0]} critical` : "", c[1] ? `${c[1]} important` : ""].filter(Boolean).join(", ")}`.slice(0, 200);
   if (!measured(r).length) return `${lead}: finish setting up`;
-  return `${lead}: all clear`;
+  return `${lead}: ${onlyCosmetic(r) ? "only cosmetic issues" : "all clear"}`;
 }
 
 const hiddenProblems = (r: Report): number => r.problemsHidden.reduce((n, x) => n + x.counts[0] + x.counts[1] + x.counts[2], 0);
@@ -117,7 +133,7 @@ function headlineOf(r: Report): string {
   if (!r.apps.length) return "Add your first app to GenClass";
   if (!measured(r).length) return notSending(r);
   if (c[1]) return `${plural(c[1], "important thing", "important things")} to look at`;
-  return `All clear on ${appsName(r)}`;
+  return `${onlyCosmetic(r) ? "Only cosmetic issues" : "All clear"} on ${appsName(r)}`;
 }
 
 /** A setup step, or the check that GenClass still reaches the live site ("silent"): its prompt is a setup prompt. */
@@ -148,15 +164,20 @@ function numbersText(r: Report): string {
   const d = before ? Math.round(((loads - before) / before) * 100) : 0;
   const vs = !before ? "" : d > 0 ? `, ${d}% more than the ${span(period)} before` : d < 0 ? `, ${-d}% fewer than the ${span(period)} before` : `, as many as the ${span(period)} before`;
   const who = m.length === 1 ? m[0]!.name : `Your ${m.length} apps`;
-  const found = problems && checks ? `GenClass found ${plural(problems, "problem", "problems")}, and its measured checks fired ${plural(checks, "time", "times")}.` : problems ? `GenClass found ${plural(problems, "problem", "problems")}.` : checks ? `GenClass's measured checks fired ${plural(checks, "time", "times")}.` : "Nothing broke.";
-  return `${who} had ${plural(loads, "page load", "page loads")} in ${period}${vs}. ${found}`;
+  // JavaScript errors and dead clicks: in no total, so said on their own
+  const inRecordings = r.items.filter((i) => i.rule.startsWith("recorded:") && i.recorded && !isCosmetic(i)).length;
+  // how many of the checks only say how a page looks
+  const cosm = m.reduce((s, x) => s + x.checks.filter((c) => impactOf(c.kind) === "cosmetic").reduce((k, c) => k + c.count, 0), 0);
+  const ofThem = !cosm ? "" : cosm >= checks ? (checks === 1 ? ", a cosmetic one" : ", all of them cosmetic") : `, ${fmt(cosm)} of them cosmetic`;
+  const found = problems && checks ? `GenClass found ${plural(problems, "problem", "problems")}, and its measured checks fired ${plural(checks, "time", "times")}${ofThem}.` : problems ? `GenClass found ${plural(problems, "problem", "problems")}.` : checks ? `GenClass's measured checks fired ${plural(checks, "time", "times")}${ofThem}.` : inRecordings ? "" : "Nothing broke.";
+  return `${who} had ${plural(loads, "page load", "page loads")} in ${period}${vs}. ${[found, inRecordings ? `Recordings show ${found ? plural(inRecordings, "more problem", "more problems") : plural(inRecordings, "problem", "problems")}.` : ""].filter(Boolean).join(" ")}`;
 }
 
 /** What to do first, in a sentence. */
 function firstText(r: Report, i: Item | undefined): string {
   if (i) return `First: ${i.title}${r.apps.length > 1 && i.appId && !i.title.includes(i.app) ? ` (${i.app})` : ""}.`;
   const p2 = problemItems(r).filter((x) => x.p === 2).length;
-  return p2 ? `Nothing critical or important. ${plural(p2, "problem is", "problems are")} worth a look below.` : "";
+  return p2 ? `Nothing critical or important. ${plural(p2, "problem is", "problems are")} worth a look below.` : onlyCosmetic(r) ? `Everything found is cosmetic. ${COSMETIC_NOTE}` : "";
 }
 
 interface Lead {
@@ -284,12 +305,12 @@ function groupRow(r: Report, g: Item[]): string {
   return barred(first.p, `${title(first.title)}${meta(r, first.p, plural(g.length, "app", "apps"))}${p(esc(`On ${andList(g.map((i) => i.app))}. ${first.detail}`))}<p class="gc-i2" style="margin:10px 0 0;font-size:14px;line-height:21px;color:${C.ink2}">${esc(what)}${GAP}${per}</p>${missing}`);
 }
 
-/** Items in order, the same rule and title on several apps folded into one group. */
+/** Items in order, the same rule and title on several apps folded into one group; never one with its own app's evidence. */
 function grouped(items: Item[]): Item[][] {
   const out: Item[][] = [];
   const at = new Map<string, Item[]>();
   for (const i of items) {
-    const k = `${i.section}\t${i.rule}\t${i.title}\t${i.p}`;
+    const k = `${i.section}\t${i.rule}\t${i.title}\t${i.p}\t${i.seen ? i.appId : ""}`;
     const g = i.appId ? at.get(k) : undefined;
     if (g) g.push(i);
     else {
@@ -382,7 +403,8 @@ function appsSection(r: Report): string {
 
 function kindsLine(x: AppReport): string {
   if (x.demo || !(x.problems ?? x.pro)) return "";
-  const parts = [...x.kinds, ...x.checks].map((k) => `${esc(k.name)} <span class="gc-i3" style="color:${C.ink3}">${fmt(k.count)}</span>`);
+  // the cosmetic checks have their own line
+  const parts = byImpact([...x.kinds, ...x.checks], (k) => k.kind, (k) => k.count).filter((k) => impactOf(k.kind) !== "cosmetic").map((k) => `${esc(k.name)} <span class="gc-i3" style="color:${C.ink3}">${fmt(k.count)}</span>`);
   return parts.length ? `${strong(x.name)}${GAP}${parts.join(" &nbsp;·&nbsp; ")}` : "";
 }
 
@@ -432,7 +454,9 @@ function setupSection(r: Report): string {
 
 function laterSection(r: Report): string {
   const p2 = problemItems(r).filter((i) => i.p === 2);
-  return p2.length ? section("Worth a look", itemRows(r, p2, false), plural(p2.length, "item", "items")) : "";
+  const cosm = cosmeticLine(r) ? p(`${esc(cosmeticLine(r))}.`, `margin-top:${p2.length ? 18 : 10}px`) : "";
+  if (p2.length) return section("Worth a look", itemRows(r, p2, false) + cosm, plural(p2.length, "item", "items"));
+  return cosm ? section("Cosmetic", cosm + note(COSMETIC_NOTE, "margin-top:4px")) : "";
 }
 
 function suggestionsSection(r: Report): string {
@@ -445,10 +469,12 @@ const h3 = (t: string): string => `<p class="gc-i1" style="margin:20px 0 0;font-
 
 function designSection(r: Report): string {
   const out: string[] = [];
-  const design = r.apps.flatMap((x) => (x.pro ? x.checks.filter((c) => DESIGN_CHECKS.has(c.kind)).map((c) => ({ x, c })) : []));
+  const all = r.apps.flatMap((x) => (x.pro ? x.checks.filter((c) => DESIGN_CHECKS.has(c.kind)).map((c) => ({ x, c })) : []));
+  // the cosmetic ones are named once, in their own line
+  const design = all.filter(({ c }) => impactOf(c.kind) !== "cosmetic");
   if (design.length) {
     out.push(p(`Measured on your visitors' screens: ${design.map(({ x, c }) => `${esc(c.name)} ${fmt(c.count)}${r.apps.length > 1 ? ` (${esc(x.name)})` : ""}`).join(" · ")}.${design.some(({ c }) => c.kind === "text-invisible") ? " Invisible text means a contrast under 1.5:1; aim for 4.5:1 for body text." : ""}`, "margin-top:8px"));
-  } else if (r.apps.some((x) => x.pro && !x.demo && x.totals.loads > 0)) {
+  } else if (!all.length && r.apps.some((x) => x.pro && !x.demo && x.totals.loads > 0)) {
     out.push(p("No contrast, layout or font problems measured on your visitors' screens.", "margin-top:8px"));
   }
   if (r.designs.length) {
@@ -638,6 +664,7 @@ export function textOf(r: Report): string {
   if (r.kind !== "alert") {
     const p2 = problemItems(r).filter((i) => i.p === 2);
     if (p2.length) out.push("WORTH A LOOK", "", ...p2.flatMap(textItem));
+    if (cosmeticLine(r)) out.push("COSMETIC", `${cosmeticLine(r)}. ${COSMETIC_NOTE}`, "");
     if (r.suggestions.length) out.push("SUGGESTIONS", ...r.suggestions.flatMap((s) => [`- ${s.title}${s.why ? `: ${s.why}` : ""}`, ...(s.prompt ? [`  Prompt: ${s.prompt}`] : [])]), "");
     if (knowsSites(r)) {
       out.push("WEBSITE DESIGN");

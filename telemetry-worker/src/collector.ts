@@ -336,8 +336,8 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
     const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit)) : null;
     if (cy) return cy;
   }
-  // Cluks's suggestions from recordings (src/cluks-insights.ts), before the account routes
-  if (/^\/api\/account\/projects\/[^/]+\/cluks\/insights$/.test(path)) {
+  // Cluks's suggestions from recordings and the problems they show (src/cluks-insights.ts), before the account routes
+  if (/^\/api\/account\/projects\/[^/]+\/cluks\/(insights|problems)$/.test(path)) {
     const ic = accountContext(request, url, env, opts);
     const ins = ic ? await routeInsights(ic, request, path, (u, i) => fetch(u, i)) : null;
     if (ins) return ins;

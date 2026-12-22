@@ -180,7 +180,21 @@ function byKind(list) {
 }
 
 /**
- * Every kind of problem in the period, the model's and the measured checks', the most frequent first, each with the
+ * What a kind does to a visitor, the collector's own table (telemetry-worker/src/impact.ts; test/kinds.test.ts fails
+ * when one is not the other): it stops them, slows them, or only looks wrong. A kind in none of them is "slows".
+ */
+const IMPACTS = {
+  breaks: ["failing", "duplicate", "stale", "conflict", "inconsistent", "page-blank", "pointer-events-leak", "scroll-lock-stuck", "click-blocked", "request-stalled", "control-unreachable", "dialog-covered", "stylesheet-failed", "js-error"],
+  slows: ["slow", "transient", "overload", "unusual", "text-invisible", "text-template-leak", "image-broken", "media-failed", "icon-font-failed", "focus-obscured", "csp-blocked", "rage-click", "dead-click"],
+  cosmetic: ["layout-shift", "image-distorted", "image-css-broken", "font-failed", "css-var-undefined", "text-warped", "text-placeholder", "text-encoding", "viewport-meta-missing", "page-overflow-x", "ad-heavy"],
+};
+/** A kind's group: "breaks", "slows" or "cosmetic". */
+export const impactOf = (key) => Object.keys(IMPACTS).find((g) => IMPACTS[g].includes(key)) ?? "slows";
+const RANK = { breaks: 0, slows: 1, cosmetic: 2 };
+
+/**
+ * Every kind of problem in the period, the model's and the measured checks', in the dashboard's order (what stops
+ * visitors, what slows them, what only looks wrong; in each, the most frequent first), each with the
  * pages it was on: [{ key, count, check, where: [{ route, count }] }]. `breakdowns` is the server's own
  * (api.mjs fetchApp `more.breakdowns`); "expected" is not a problem and is left out.
  */
@@ -190,7 +204,7 @@ export function problemList(breakdowns) {
   const checks = byKind(b.check_issue);
   const out = (b.detect_diagnosis ?? []).filter((x) => x.key !== "expected" && x.count > 0 && KEY_RE.test(x.key)).map((x) => ({ key: x.key, count: x.count, check: false, where: model[x.key] ?? [] }));
   for (const x of b.check_kind ?? []) if (x.count > 0 && KEY_RE.test(x.key)) out.push({ key: x.key, count: x.count, check: true, where: checks[x.key] ?? [] });
-  return out.sort((a, z) => z.count - a.count);
+  return out.sort((a, z) => RANK[impactOf(a.key)] - RANK[impactOf(z.key)] || z.count - a.count);
 }
 
 /** An app's name as it may stand in a prompt or a table: its owner's own words, on one line, without a backtick or a bar. */
@@ -250,13 +264,15 @@ export function fixAllPrompt(app, range, list) {
     "",
     `In production, ${lower(RANGE_IN[range] ?? RANGE_IN["7d"])}:`,
   ];
-  for (const x of list) {
+  const useful = list.filter((x) => impactOf(x.key) !== "cosmetic"), cosmetic = list.filter((x) => impactOf(x.key) === "cosmetic");
+  for (const [i, x] of [...useful, ...cosmetic].entries()) {
     const t = infoOf(x);
+    if (i === useful.length) out.push("", "Cosmetic (how the page looks, not what it does), to do last:");
     out.push(`- ${t.name}${x.check ? ` (measured check ${x.key})` : ""}, ${times(x.count)}${x.where.length ? `, on ${x.where.slice(0, 3).map((v) => v.route).join(", ")}` : ""}.${t.what ? ` ${t.what}` : ""}${t.fix ? ` Usual fix: ${t.fix}` : ""}`);
   }
   out.push(
     "",
-    "1. For each problem, the most frequent first: find the code behind it on the pages named (the requests, handlers, state updates or CSS that match), and read it before changing anything.",
+    `1. Take them in this order: what stops visitors comes first${cosmetic.length ? ", the cosmetic ones come last" : ""}. For each one, find the code behind it on the pages named (the requests, handlers, state updates or CSS that match), and read it before changing anything.`,
     `2. Fix the cause, small and idiomatic, and add a regression test for each one that fails before the fix and passes after it.${checks ? " A measured check is a measurement of the page, so its fix is in the component or the CSS." : ""}`,
     `3. With the GenClass MCP tools, prove each fix: genclass_status (the dev page must be connected; if it is not, tell me what to open), then genclass_findings and genclass_explain, and genclass_replay of the recorded order after the fix: it must say not reproduced.${checks ? " For a measured check, genclass_scan on its page before and after: it must no longer list it." : ""} genclass_findings also lists the checks from the dev page (unreadable text, a scroll lock left on, a page that stops taking clicks). ${WAIT}`,
     "4. Sum up in one line per problem: what it was, the fix, the test, and the proof if you ran it.",

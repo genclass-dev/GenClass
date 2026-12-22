@@ -46,7 +46,7 @@ describe("genclass fix: which problem, which agent (src/fix.mjs)", () => {
   it("pickProblem: a number from the list, a kind, its name, or all", () => {
     const list = problemList(STATS.breakdowns);
     expect(pickProblem(list, "1")).toMatchObject({ key: "duplicate" });
-    expect(pickProblem(list, "3")).toMatchObject({ key: "text-invisible", check: true });
+    expect(pickProblem(list, "4")).toMatchObject({ key: "text-invisible", check: true });
     expect(pickProblem(list, "stale")).toMatchObject({ key: "stale" });
     expect(pickProblem(list, "Double Submits")).toMatchObject({ key: "duplicate" });
     expect(pickProblem(list, "all")).toBe("all");
@@ -157,7 +157,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
       expect(flat).toContain("What GenClass found on the live site");
       // the dashboard's words under the name, so both screens name it the same way
       expect(flat).toMatch(/1 Double submits 14 times the same request went out twice, on \/checkout/);
-      expect(flat).toMatch(/3 Invisible text 6 times, visual check on \/pricing/);
+      expect(flat).toMatch(/4 Invisible text 6 times, visual check on \/pricing/);
       expect(flat).toContain("A prompt for stale responses is ready.");
       expect(flat).toContain("GenClass changes no code: the agent does, with you watching.");
       expect(flat).toContain("Enter start Claude Code");

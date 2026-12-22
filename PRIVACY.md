@@ -469,9 +469,11 @@ genclass.dev adds up the app's last 400 recordings from those 30 days and writes
 then passes that text to a language model (OpenAI's API). It holds page addresses with their ids replaced, the
 visible text of what was clicked (at most 60 characters, with e-mail addresses and long numbers as dots), when text
 was typed but never what (it is dots in every recording), devices, screen sizes, countries, how long each page was
-open, how fast it showed, and the errors and problems GenClass saw. Never a visitor's IP address or city, your email,
-your account id or an app's key. We keep the model's suggestions with the app, for its owner and team, until they
-are made again or the app is deleted; we do not store or log what was sent.
+open, how fast it showed, and the errors and problems GenClass saw. For at most 8 of those problems it also holds the
+measured numbers (how many visits met it, how many left or tried again) and what happened just before and after it in
+at most 2 recordings each, so Cluks can say which ones stop visitors. Never a visitor's IP address or city, your
+email, your account id or an app's key. We keep the model's suggestions, and what it said of each problem, with the
+app, for its owner and team, until they are made again or the app is deleted; we do not store or log what was sent.
 
 **What we keep:** we do not store or log your questions, the summary or the answers. We keep one number, how many
 questions your account asked on a day, for 3 days, to hold a daily limit. The conversation stays in your browser tab
@@ -488,12 +490,13 @@ reports page (genclass.dev/account/report), or from the links at the foot of eve
 and needs no sign-in; most mail apps also show it as Unsubscribe.
 
 A report holds what your apps' dashboards already show you under each app's plan (the counts, the problems by kind and
-page, the measured checks, visitor numbers when the plan has them), the GitHub App's reviews of your linked
+page, the measured checks, the errors your visitors' recordings show and what Cluks said of them, visitor numbers when
+the plan has them), the GitHub App's reviews of your linked
 repositories, new sign-ins, terminals and passkeys on your account, and your last `genclass suggest` answer. Nothing
 new is collected for it, and visitors' IP addresses never are: the section on unusual activity reads patterns in the
 counts, not addresses. For your apps, the numbers their dashboards show and the report's own list of
-problems (titles, counts and page names, never your email, your account id, an app's key or anything a visitor typed)
-are sent to OpenAI's API, with the same key as `genclass ask`, so a model can write the short summary at the top; it
+problems (titles, counts, page names, what recordings show of each and what Cluks said of it, never an error's own
+message, your email, your account id, an app's key or anything a visitor typed) are sent to OpenAI's API, with the same key as `genclass ask`, so a model can write the short summary at the top; it
 is not stored or logged. The report is sent only to your account's email, through Cloudflare Email Sending, from
 report@genclass.dev. We keep, per account, how often you chose and when the last report went out, how many emails it
 was sent on a day (for 3 days, to cap them), and when each alert last went out per app (7 days), so an alert is sent

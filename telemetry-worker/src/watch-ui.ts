@@ -2066,13 +2066,16 @@ function watchClient(): void {
   // another view asks for one visit at a moment (ms from its start): a problem on Overview, Health or the Heatmap
   async function playAt(rec: string, at: number): Promise<void> {
     const j = list && !list.sample && list.recordings ? list : await getJSON(API);
-    const r = j && (j.recordings || []).find((x: any) => x.rec === rec);
+    const find = (a: any): any => a && !a.sample && (a.recordings || []).find((x: any) => x.rec === rec);
+    // older than the list goes: asked for by name
+    const r = find(j) || find(await getJSON(API + "?rec=" + encodeURIComponent(rec)));
     if (r) await openPlayer(r, null, Number(at) || 0);
   }
   (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession, play: playAt };
-  // a link to one recording: <the app's dashboard>?rec=<id>#recordings opens it from its start
-  const linked = new URLSearchParams(location.search).get("rec");
-  if (linked && /^[0-9a-f]{16}$/.test(linked)) void playAt(linked, 0);
+  // a link to one recording: <the app's dashboard>?rec=<id>#recordings opens it from its start, &at=<ms> at a moment
+  const asked = new URLSearchParams(location.search);
+  const linked = asked.get("rec");
+  if (linked && /^[0-9a-f]{16}$/.test(linked)) void playAt(linked, /^\d{1,8}$/.test(asked.get("at") || "") ? Number(asked.get("at")) : 0);
 }
 
 /**

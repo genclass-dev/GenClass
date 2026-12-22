@@ -469,13 +469,18 @@ export interface RecordingRow {
 const COLS = "rec, started, last_at, device, w, h, country, city, entry, dur_ms, pages, clicks, flags, chunks, ended";
 
 /** What the Recordings and Live Watch tabs read first: the plan's answer, this month's count, the list, who is on now. */
-export async function watchList(db: D1Like, token: string, plan: Plan, now: Date, o: { upgradeUrl: string; bucket?: BucketLike }): Promise<Record<string, unknown>> {
+export async function watchList(db: D1Like, token: string, plan: Plan, now: Date, o: { upgradeUrl: string; bucket?: BucketLike; rec?: string | null }): Promise<Record<string, unknown>> {
   const limit = recordingsLimit(plan);
   const since = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
   const [used, rows] = await Promise.all([
     usedThisMonth(db, token, now),
     db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND last_at >= ? ORDER BY last_at DESC LIMIT 200`).bind(token, since).all<RecordingRow>(),
   ]);
+  // a link to one recording (?rec=) that is older than the list goes: its row comes last, so the player can open it
+  if (o.rec && REC_RE.test(o.rec) && !rows.results.some((r) => r.rec === o.rec)) {
+    const one = await db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND rec = ? AND last_at >= ?`).bind(token, o.rec, since).first<RecordingRow>();
+    if (one) rows.results.push(one);
+  }
   const live = hasLiveWatch({ plan });
   const active = new Date(now.getTime() - ACTIVE_MS).toISOString();
   const upsell = firstPlanWith("live_watch");
@@ -596,7 +601,7 @@ export async function watchApi(
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   }
   if (!get) return json(405, { ok: false, error: "method not allowed" });
-  if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl, bucket: env.BUCKET }));
+  if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl, bucket: env.BUCKET, rec: url.searchParams.get("rec") }));
   if (sub === "/heat" && url.searchParams.get("part") === "problems") return json(200, await problemsAnswer(db, env.BUCKET, token, plan, now, url.searchParams));
   if (sub === "/heat" && url.searchParams.get("part") === "read") return json(200, await readAnswer(db, env.BUCKET, token, now, url.searchParams));
   if (sub === "/heat") return json(200, await heatAnswer(db, env.BUCKET, token, plan, now, url.searchParams, { upgradeUrl }));

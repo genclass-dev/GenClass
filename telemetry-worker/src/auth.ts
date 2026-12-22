@@ -2534,7 +2534,12 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
   if (app) {
     if (!get) return method();
     const a = await webSession(c);
-    if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/apps/${PROJECT_ID_RE.test(app[1]!) ? app[1] : ""}`)}`);
+    if (!a) {
+      // a link to a moment of a recording (a report's "Watch it happen") still opens it after the sign-in
+      const rec = url.searchParams.get("rec") ?? "", at = url.searchParams.get("at") ?? "";
+      const moment = /^[0-9a-f]{16}$/.test(rec) ? `?rec=${rec}${/^\d{1,8}$/.test(at) ? `&at=${at}` : ""}` : "";
+      return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/apps/${PROJECT_ID_RE.test(app[1]!) ? `${app[1]}${moment}` : ""}`)}`);
+    }
     // the account's own app, or one of a team it is a member of: that one is shown with its owner's plan, read-only
     const p = await readableProject(c, a.account.id, app[1]!);
     if (!p) return page(404, (n) => appNotFoundPage(n));
