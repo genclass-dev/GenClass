@@ -1222,135 +1222,147 @@ export interface GetStartedView {
  * Get started's own look, in Liquid Glass (src/glass.ts; the owner, 2026-12-22: "so inconsistent with the whole
  * GenClass theme ... make it easier to see"): the home page's painting, and on it three panes: the steps, the one thing
  * to do now, and the rest of the setup. Before that it was a terminal drawn inside two boxes. Vibe Coder leaves the
- * third pane out. The marks are the genclass command's own (✔ done, → next, a ring while a step runs).
+ * third pane out. The same day he found it too big and the check ugly: the sizes are the dashboard's own, a connected
+ * app is one row, and the check is drawn (--tick), its character in the markup hidden.
  */
 export const GS_CSS = `
-.gs{max-width:948px;padding-top:56px;color:var(--gl-ink)}
-.gs h1{font-size:clamp(38px,5vw,62px);line-height:1.02;color:var(--gl-ink);text-shadow:0 2px 30px var(--gl-lo-s,transparent)}
-.gs-top p{color:var(--gl-ink);font-size:18px;line-height:1.45;margin-top:12px;max-width:44ch}
+.gs{max-width:800px;padding-top:44px;color:var(--gl-ink);--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.4 8.5l3 3 6.2-7'/%3E%3C/svg%3E");--cross:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2'/%3E%3C/svg%3E")}
+/* the check: a thin drawn line, never the font's own (a heavy one on most machines) */
+.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g){font-size:0;place-content:center}
+.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g)::before{content:"";width:16px;height:16px;background:currentColor;-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat}
+.gs .ob-row.blocked .ob-g::before{-webkit-mask-image:var(--cross);mask-image:var(--cross)}
+.gs h1{font-size:clamp(28px,3.2vw,38px);line-height:1.08;color:var(--gl-ink);text-shadow:0 2px 30px var(--gl-lo-s,transparent)}
+.gs-top p{color:var(--gl-ink);font-size:16px;line-height:1.45;margin-top:8px;max-width:44ch}
 /* the three steps: one long pane, the step you are on lifted out of it */
-.wz-rail{display:flex;list-style:none;margin:30px 0 18px;padding:7px;gap:4px}
-.wz-rail li{flex:1;display:flex;align-items:center;gap:12px;min-width:0;min-height:54px;padding:0 18px 0 11px;border-radius:999px;font-size:16px;font-weight:500;color:var(--gl-ink2)}
+.wz-rail{display:flex;list-style:none;margin:22px 0 12px;padding:5px;gap:4px}
+.wz-rail li{flex:1;display:flex;align-items:center;gap:9px;min-width:0;min-height:36px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;font-weight:500;color:var(--gl-ink2)}
 .wz-rail li>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wz-rail li.now{color:var(--gl-ink);font-weight:600;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line),0 8px 20px -12px rgba(0,0,0,.5)}
 .wz-rail li.done{color:var(--gl-ink)}
-.wz-n{flex:none;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font:600 15px/1 var(--sans)}
+.wz-n{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font:600 12px/1 var(--sans)}
 .wz-rail li.now .wz-n{background:var(--gl-btn);color:var(--gl-btn-t);box-shadow:none}
-.wz-rail li.done .wz-n{color:var(--gl-ok)}
+.wz-rail li.done .wz-n{color:var(--gl-ok);background:none;box-shadow:none}
 /* the card for the step you are on (src/connect-ways.ts has the same card on a dashboard, without glass) */
-.gs .wz{border:0;padding:40px 44px 44px;background:linear-gradient(140deg,var(--gl-t2),transparent 44%),var(--gl-t);text-align:left}
+.gs .wz{border:0;padding:26px 28px 28px;background:linear-gradient(140deg,var(--gl-t2),transparent 44%),var(--gl-t);text-align:left}
 .gs .wz+.wz{margin-top:14px}
-.gs .wz h2{font-size:clamp(27px,3.2vw,38px);line-height:1.12;letter-spacing:-.03em;font-weight:600;color:var(--gl-ink)}
-.gs .wz-sub,.gs .wz-panel>p{color:var(--gl-ink2);font-size:17px;line-height:1.5;margin-inline:0;max-width:54ch}
-.gs .wz-sub{margin-top:10px}
-.gs .wz-ways{gap:12px;margin-top:28px}
-.gs .wz-way{padding:18px 20px;border:0;border-radius:18px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font-size:15px;transition:background-color .15s}
-.gs .wz-way b{color:var(--gl-ink);font-size:17px}
-.gs .wz-way span{color:var(--gl-ink2);font-size:14.5px}
+.gs .wz h2{font-size:clamp(20px,2.2vw,24px);line-height:1.2;letter-spacing:-.022em;font-weight:600;color:var(--gl-ink)}
+.gs .wz-sub,.gs .wz-panel>p{color:var(--gl-ink2);font-size:15px;line-height:1.5;margin-inline:0;max-width:58ch}
+.gs .wz-sub{margin-top:6px}
+.gs .wz-ways{gap:10px;margin-top:20px}
+.gs .wz-way{padding:13px 16px;border:0;border-radius:14px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font-size:14px;transition:background-color .15s}
+.gs .wz-way b{color:var(--gl-ink);font-size:15px}
+.gs .wz-way span{color:var(--gl-ink2);font-size:13.5px}
 .gs .wz-way:hover{background:var(--gl-t2)}
-.gs .wz-way[aria-selected="true"]{background:var(--gl-t2);box-shadow:inset 0 0 0 2px var(--gl-ink)}
-.gs .wz-panel{margin-top:26px}
-.gs .wz-code,.gs .wz-line{border:0;border-radius:16px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line)}
-.gs .wz-code{padding:18px 20px}
-.gs .wz-line{align-items:center;padding:7px 7px 7px 6px}
-.gs .wz-line code{color:var(--gl-ink);font-size:15px}
-.gs .wz-copy{min-height:44px;padding:0 22px;border:0;border-radius:12px;background:var(--gl-btn);color:var(--gl-btn-t);font-weight:600;font-size:15px}
+.gs .wz-way[aria-selected="true"]{background:var(--gl-t2);box-shadow:inset 0 0 0 1.5px var(--gl-ink)}
+.gs .wz-panel{margin-top:18px}
+.gs .wz-code,.gs .wz-line{border:0;border-radius:12px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line)}
+.gs .wz-code{padding:14px 16px}
+.gs .wz-line{align-items:center;padding:5px 5px 5px 2px}
+.gs .wz-line code{color:var(--gl-ink);font-size:14px}
+.gs .wz-copy{min-height:36px;padding:0 16px;border:0;border-radius:9px;background:var(--gl-btn);color:var(--gl-btn-t);font-weight:600;font-size:14px}
 .gs :is(.wz-fine,.hint,.shp-fine,.shp,.shp-h>span){color:var(--gl-ink2)}
-.gs :is(.shp-code,.shp-mock){border:0;border-radius:14px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);overflow:hidden}
+.gs :is(.shp-code,.shp-mock){border:0;border-radius:12px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);overflow:hidden}
 .gs .shp-n{border-radius:50%}.gs .shp-btn{border-radius:999px}
-.wz-field{display:flex;gap:10px;margin-top:28px;max-width:640px}
-.gs .wz-field input{flex:1;min-width:0;min-height:60px;padding:0 22px;border:0;border-radius:999px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line);font:500 19px var(--sans)}
+.wz-field{display:flex;gap:8px;margin-top:20px;max-width:540px}
+.gs .wz-field input{flex:1;min-width:0;min-height:46px;padding:0 18px;border:0;border-radius:999px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line);font:500 16px var(--sans)}
 .wz-field input::placeholder{color:var(--gl-ink2);opacity:.85}
-.gs .wz-field input:focus{outline:3px solid var(--gl-ink);outline-offset:0}
-.wz-field .wz-go{min-height:60px}
-.gs .hint{margin-top:12px;font-size:15px}
-.wz-err{margin-top:12px;color:var(--warn);font-size:15px;font-weight:500}
+.gs .wz-field input:focus{outline:2px solid var(--gl-ink);outline-offset:0}
+.wz-field .wz-go{min-height:46px}
+.gs .hint{margin-top:10px;font-size:14px}
+.wz-err{margin-top:10px;color:var(--warn);font-size:14px;font-weight:500}
 .wz-err:empty{display:none}
-.wz-skip{margin-top:18px;font-size:15.5px}
+.wz-skip{margin-top:14px;font-size:14px}
 .wz-skip a,.gs-help a{color:var(--gl-ink);text-underline-offset:4px}
-.wz-done{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 24px;align-items:center}
+/* connected: one short row, the check, the words, the button */
+.wz-done{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 16px;align-items:center}
 .gs .wz-done h2{display:contents}
 .gs .wz-done h2>span:last-child{align-self:end}
-.wz-ok{grid-row:1/3;display:inline-grid;place-items:center;width:76px;height:76px;border-radius:50%;background:var(--gl-t2);box-shadow:inset 0 1.5px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line),0 12px 28px -14px rgba(0,0,0,.6);color:var(--gl-ok);font-size:32px}
-.gs .wz-done .wz-sub{margin:0;align-self:start}
-.gs .wz-done .gl-btn{grid-column:1/-1;justify-self:start;margin-top:26px}
-.gs .wz-wait{display:flex;gap:18px;align-items:center;padding:24px 30px}
-.gs .wz-wait h2{font-size:20px;letter-spacing:-.02em}
-.gs .wz-wait p{color:var(--gl-ink2);font-size:16px}
-.gs .wz-spin{margin:0;width:26px;height:26px;border-width:2.5px;border-color:var(--gl-ok);border-right-color:transparent}
+.wz-ok{grid-row:1/3;display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line);color:var(--gl-ok)}
+.gs .wz-ok::before{width:18px;height:18px}
+.gs .wz-done .wz-sub{grid-column:2;margin:0;align-self:start}
+.gs .wz-done .gl-btn{grid-column:3;grid-row:1/3}
+.gs .wz-done{padding-block:22px}
+.gs .wz-wait{display:flex;gap:14px;align-items:center;padding:16px 22px}
+.gs .wz-wait h2{font-size:16px;letter-spacing:-.012em}
+.gs .wz-wait p{color:var(--gl-ink2);font-size:14px}
+.gs .wz-spin{margin:0;width:20px;height:20px;border-width:2px;border-color:var(--gl-ok);border-right-color:transparent}
 /* the rest of the setup: one pane, a row a thing, with the command that does them all on top */
-.gs-more{margin-top:18px;padding:0}
-.gs-more>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:28px 84px 28px 44px;font-size:22px;font-weight:600;letter-spacing:-.025em;color:var(--gl-ink);border-radius:inherit}
+.gs-more{margin-top:12px;padding:0}
+.gs-more>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;padding:18px 60px 18px 28px;font-size:17px;font-weight:600;letter-spacing:-.025em;color:var(--gl-ink);border-radius:inherit}
 .gs-more>summary::-webkit-details-marker{display:none}
-.gs-more>summary span{font-size:16px;font-weight:400;letter-spacing:0;color:var(--gl-ink2)}
-.gs-more>summary::after{content:"";position:absolute;right:46px;top:36px;width:11px;height:11px;border:solid var(--gl-ink);border-width:0 2.4px 2.4px 0;transform:rotate(45deg);transition:transform .2s}
-.gs-more[open]>summary::after{transform:translateY(5px) rotate(225deg)}
+.gs-more>summary span{font-size:14px;font-weight:400;letter-spacing:0;color:var(--gl-ink2)}
+.gs-more>summary::after{content:"";position:absolute;right:30px;top:23px;width:8px;height:8px;border:solid var(--gl-ink);border-width:0 1.7px 1.7px 0;transform:rotate(45deg);transition:transform .2s}
+.gs-more[open]>summary::after{transform:translateY(4px) rotate(225deg)}
 .gs-more>summary:focus-visible{outline:3px solid var(--gl-ink);outline-offset:-6px}
 .gs-prog-row{display:none}
-.ob{padding:0 44px 30px}
+.ob{padding:0 28px 16px}
 .ob [hidden]{display:none!important}
-.ob-cmd{padding:22px 24px;border-radius:20px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line)}
-.ob-ask{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between}
-.ob-ask p{flex:1 1 320px;color:var(--gl-ink2);font-size:16px;line-height:1.5;max-width:46ch}
-.ob-ask p b{display:block;color:var(--gl-ink);font-weight:600;font-size:18px;letter-spacing:-.015em}
-.ob-go{min-height:50px;padding:0 24px;font-size:16px}
-.ob-line{display:flex;align-items:center;gap:12px;font:16px/1.4 var(--mono);min-width:0}
+.ob-cmd{padding:14px 14px 14px 18px;border-radius:14px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line)}
+.ob-ask{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
+.ob-ask p{flex:1 1 320px;color:var(--gl-ink2);font-size:14px;line-height:1.5}
+.ob-ask p b{display:block;color:var(--gl-ink);font-weight:600;font-size:15px;letter-spacing:-.01em}
+.ob-go{min-height:38px;padding:0 18px;font-size:14px}
+.ob-line{display:flex;align-items:center;gap:12px;font:14px/1.4 var(--mono);min-width:0}
 .ob-line .p{color:var(--gl-ok);flex:none}
 .ob-line code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--gl-ink);font:inherit}
-.ob-copy{flex:none;min-height:46px;padding:0 24px;border:0;border-radius:999px;background:var(--gl-btn);color:var(--gl-btn-t);font:600 15.5px var(--sans);cursor:pointer}
-.ob-fine{margin-top:12px;font-size:14.5px;line-height:1.5;color:var(--gl-ink2)}
+.ob-copy{flex:none;min-height:36px;padding:0 18px;border:0;border-radius:999px;background:var(--gl-btn);color:var(--gl-btn-t);font:600 14px var(--sans);cursor:pointer}
+.ob-fine{margin-top:10px;font-size:13.5px;line-height:1.5;color:var(--gl-ink2)}
 .ob-fine a{color:var(--gl-ink)}
-.ob-err{margin-top:12px;color:var(--warn);font-size:15px}
-.ob-live{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:15.5px;font-weight:500;color:var(--gl-ink)}
+.ob-err{margin-top:10px;color:var(--warn);font-size:14px}
+.ob-live{display:flex;align-items:center;gap:9px;margin-top:12px;font-size:14px;font-weight:500;color:var(--gl-ink)}
 .ob-live:has(#ob-live-t:empty){display:none}
 .ob-live i{display:none}
-.ob-live.on i{display:block;flex:none;width:16px;height:16px;border:2.2px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .8s linear infinite}
-.ob-rows{list-style:none;margin:10px 0 0;padding:0}
-.ob-row{display:grid;grid-template-columns:34px 150px minmax(0,1fr) auto;gap:16px;align-items:center;min-height:62px;padding:10px 0;border-bottom:1px solid var(--gl-line)}
+.ob-live.on i{display:block;flex:none;width:14px;height:14px;border:1.8px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .8s linear infinite}
+.ob-rows{list-style:none;margin:6px 0 0;padding:0}
+.ob-row{display:grid;grid-template-columns:20px 124px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:46px;padding:7px 0;border-bottom:1px solid var(--gl-line)}
 .ob-row:last-child{border-bottom:0}
-.ob-g{display:inline-grid;place-items:center;position:relative;width:32px;height:32px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);color:transparent;font-size:14px;font-weight:700}
-.ob-row.done .ob-g{color:var(--gl-ok)}
+.ob-g{display:inline-grid;place-items:center;position:relative;width:20px;height:20px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);color:transparent;font-size:12px;font-weight:600}
+.ob-row.done .ob-g{color:var(--gl-ok);background:none;box-shadow:none}
 .ob-row.blocked .ob-g{color:var(--warn)}
 .ob-row.next .ob-g{color:var(--gl-btn-t);background:var(--gl-btn);font-size:0}
-.ob-row.next .ob-g::before{content:"";width:7px;height:7px;margin-left:-3px;border:solid var(--gl-btn-t);border-width:2.2px 2.2px 0 0;transform:rotate(45deg)}
-.ob-row.running .ob-g::after{content:"";position:absolute;inset:7px;border:2.4px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .7s linear infinite}
+.ob-row.next .ob-g::before{content:"";width:5px;height:5px;margin-left:-2px;border:solid var(--gl-btn-t);border-width:1.6px 1.6px 0 0;transform:rotate(45deg)}
+.ob-row.running .ob-g::after{content:"";position:absolute;inset:4px;border:1.8px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .7s linear infinite}
 @keyframes ob-spin{to{transform:rotate(360deg)}}
-.ob-t{color:var(--gl-ink);font-size:17px;font-weight:600;letter-spacing:-.015em}
-.ob-d{color:var(--gl-ink2);font-size:15.5px;line-height:1.4}
+.ob-t{color:var(--gl-ink);font-size:15px;font-weight:600;letter-spacing:-.01em}
+.ob-d{color:var(--gl-ink2);font-size:14px;line-height:1.4}
 .ob-row:not([data-key="suggestions"]) .ob-d::first-letter{text-transform:uppercase}
 /* what the steps above already say, unless the command is running and ticking them off one by one */
 .ob:not(.run) .ob-row.done:is([data-key="account"],[data-key="runtime"],[data-key="dashboard"],[data-key="plan"]){display:none}
-.ob-a{display:inline-flex;align-items:center;min-height:40px;padding:0 20px;border-radius:999px;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line);color:var(--gl-ink);font:600 15px var(--sans);white-space:nowrap;text-decoration:none}
+.ob-a{display:inline-flex;align-items:center;min-height:30px;padding:0 14px;border-radius:999px;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line);color:var(--gl-ink);font:600 13.5px var(--sans);white-space:nowrap;text-decoration:none}
 .ob-a:hover{background:var(--gl-btn);color:var(--gl-btn-t)}
 .gs :is(.ob-copy,.ob-a,.wz-copy,.wz-way):focus-visible{outline:3px solid var(--gl-ink);outline-offset:2px}
-.ob-log{list-style:none;margin:14px 0 0;padding:16px 20px;border-radius:16px;background:var(--gl-in);font:14px/1.8 var(--mono);color:var(--gl-ink2)}
+.ob-log{list-style:none;margin:12px 0 0;padding:12px 16px;border-radius:12px;background:var(--gl-in);font:13px/1.8 var(--mono);color:var(--gl-ink2)}
 .ob-log:empty{display:none}
 .ob-log li.done{color:var(--gl-ok)}.ob-log li.failed{color:var(--warn)}
 /* Vibe Coder: the same panes, everything in the middle */
+:root[data-mode="vibe"] .sb-page.gs{max-width:800px;padding-top:clamp(28px,4vw,52px)}
+:root[data-mode="vibe"] .gs .wz-go{min-height:46px;padding:0 24px;font-size:16px}
 :root[data-mode="vibe"] .gs-top{text-align:center}
-:root[data-mode="vibe"] .gs-top p{margin-inline:auto;font-size:21px}
-:root[data-mode="vibe"] .gs h1{font-size:clamp(44px,6.4vw,84px)}
-:root[data-mode="vibe"] .gs .wz:not(.wz-wait){padding:clamp(36px,5vw,68px) clamp(22px,5vw,64px)}
-:root[data-mode="vibe"] .gs .wz h2{font-size:clamp(32px,4.4vw,56px)}
-:root[data-mode="vibe"] .gs .wz-wait h2{font-size:22px}
-:root[data-mode="vibe"] .gs :is(.wz-sub,.wz-panel>p){margin-inline:auto;font-size:19px}
-:root[data-mode="vibe"] .gs .wz-code{background:var(--gl-in);margin-top:26px}
+:root[data-mode="vibe"] .gs-top p{margin-inline:auto;font-size:18px}
+:root[data-mode="vibe"] .gs h1{font-size:clamp(36px,4.6vw,54px)}
+:root[data-mode="vibe"] .gs .wz:not(.wz-wait){padding:clamp(28px,3.4vw,42px) clamp(20px,4vw,44px)}
+:root[data-mode="vibe"] .gs .wz h2{font-size:clamp(26px,2.8vw,34px)}
+:root[data-mode="vibe"] .gs .wz-wait h2{font-size:17px}
+:root[data-mode="vibe"] .gs :is(.wz-sub,.wz-panel>p){margin-inline:auto;font-size:16px}
+:root[data-mode="vibe"] .gs .wz-code{background:var(--gl-in);margin-top:20px}
 :root[data-mode="vibe"] .gs .wz-field{margin-inline:auto}
 :root[data-mode="vibe"] .gs :is(.vb-ways){color:var(--gl-ink)}
 :root[data-mode="vibe"] .wz-done{grid-template-columns:minmax(0,1fr);justify-items:center}
-:root[data-mode="vibe"] .wz-ok{grid-row:auto;margin-bottom:12px}
-:root[data-mode="vibe"] .gs .wz-done .gl-btn{justify-self:center}
+:root[data-mode="vibe"] .wz-ok{grid-row:auto;margin-bottom:10px;width:46px;height:46px}
+:root[data-mode="vibe"] .gs .wz-ok::before{width:22px;height:22px}
+:root[data-mode="vibe"] .gs .wz-done .wz-sub{grid-column:1}
+:root[data-mode="vibe"] .gs .wz-done .gl-btn{grid-area:auto;margin-top:18px}
 :root[data-mode="vibe"] :is(.wz-skip,.gs-help){justify-content:center;text-align:center}
-.gs-help{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:28px;font-size:15.5px}
+.gs-help{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:20px;font-size:14px}
 @media (prefers-reduced-motion:reduce){.ob-live.on i,.ob-row.running .ob-g::after{animation:none}}
 @media (max-width:767px){
-  .gs{padding-top:32px}.wz-rail{padding:6px;margin:22px 0 14px}.gs .wz-rail{border-radius:22px}
-  .wz-rail li{flex-direction:column;justify-content:flex-start;gap:7px;padding:12px 6px 10px;border-radius:16px;font-size:13.5px;line-height:1.2;text-align:center}.wz-rail li>span:last-child{white-space:normal}
-  .gs .wz{padding:26px 22px 28px}.wz-field{flex-direction:column}.gs .wz-go,.ob-go{width:100%}
-  .wz-done{gap:6px 16px}.wz-ok{width:58px;height:58px;font-size:25px}
-  .gs-more>summary{padding:22px 60px 22px 22px;font-size:20px}.gs-more>summary::after{right:28px;top:28px}
-  .ob{padding:0 22px 20px}.ob-cmd{padding:18px}.ob-line{flex-wrap:wrap}.ob-line code{flex:1 0 80%}.ob-copy{width:100%}
-  .ob-row{grid-template-columns:34px minmax(0,1fr) auto;gap:2px 12px;padding:14px 0}.ob-d{grid-column:2/-1;grid-row:2}.ob-a{grid-column:3;grid-row:1}
+  .gs{padding-top:26px}.wz-rail{margin:18px 0 10px}.gs .wz-rail{border-radius:18px}
+  .wz-rail li{flex-direction:column;justify-content:flex-start;gap:5px;padding:8px 4px;border-radius:13px;font-size:13px;line-height:1.2;text-align:center}.wz-rail li>span:last-child{white-space:normal}
+  .gs .wz{padding:20px 18px 22px}.wz-field{flex-direction:column}.gs .wz-go,.ob-go{width:100%}
+  .wz-done{grid-template-columns:auto minmax(0,1fr);gap:2px 12px}.gs .wz-done .gl-btn{grid-column:1/-1;grid-row:auto;margin-top:16px}
+  .gs-more>summary{padding:16px 50px 16px 18px}.gs-more>summary::after{right:22px;top:22px}
+  .ob{padding:0 18px 12px}.ob-cmd{padding:14px}.ob-line{flex-wrap:wrap}.ob-line code{flex:1 0 80%}.ob-copy{width:100%}
+  .ob-row{grid-template-columns:20px minmax(0,1fr) auto;gap:2px 10px;padding:10px 0}.ob-d{grid-column:2/-1;grid-row:2}.ob-a{grid-column:3;grid-row:1}
 }
 `;
 
@@ -1522,7 +1534,7 @@ export const ONBOARD_JS = `
     var log = $("ob-log"); log.textContent = "";
     (run.log || []).slice(-10).forEach(function(l){
       var li = document.createElement("li"); li.className = l.result;
-      li.textContent = (l.result === "done" ? "\\u2714 " : l.result === "failed" ? "\\u2716 " : "\\u2192 ") + l.doing + (l.result === "skipped" || l.result === "quit" ? ": left for later" : l.result === "failed" ? ": did not finish" : "");
+      li.textContent = (l.result === "done" ? "\\u2713 " : l.result === "failed" ? "\\u00D7 " : "\\u2192 ") + l.doing + (l.result === "skipped" || l.result === "quit" ? ": left for later" : l.result === "failed" ? ": did not finish" : "");
       log.appendChild(li);
     });
     if (run.finished) live(run.exit ? "finished, a step needs you" : "done in your terminal", false);
