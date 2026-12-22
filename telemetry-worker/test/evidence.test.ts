@@ -1,6 +1,6 @@
 // What recordings show about each problem (src/evidence.ts): visits that met it, and what they did next.
 import { describe, expect, it } from "vitest";
-import { errorMessage, evidenceLine, evidenceOf, evidenceTitle, type EvidenceRow } from "../src/evidence.js";
+import { errorMessage, evidenceOf, evidenceTitle, type EvidenceRow } from "../src/evidence.js";
 import { storyOf } from "../src/watch-story.js";
 
 const page = (route: string, i: number, t: number) => ({ i, t, ms: 0, c: 0, sc: 0, route, load: 1, dev: "desktop", w: 1400, h: 800, clicks: 0, rage: 0, dead: 0, errors: 0, findings: 0, depth: 800 });
@@ -31,7 +31,6 @@ describe("evidence: JavaScript errors", () => {
     expect(rest).toEqual([]);
     expect(e).toMatchObject({ kind: "js-error", what: MSG, page: "/checkout", impact: "breaks", visits: 3, of: 4, times: 5, left: 1, again: 1, on: 1 });
     expect(e!.recs).toEqual([{ rec: "left", at: 12_000 }, { rec: "again", at: 11_000 }, { rec: "stayed", at: 5000 }]);
-    expect(evidenceLine(e!)).toBe("3 of 4 visits, 1 left right after, 1 tried again");
     expect(evidenceTitle(e!)).toBe(MSG);
   });
 

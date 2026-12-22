@@ -164,11 +164,6 @@ function before(clicks: readonly StoryClick[], t: number, page: number): string 
   return k;
 }
 
-/** "3 of 41 visits, 2 left right after": what recordings show, in one short line. */
-export function evidenceLine(e: Pick<Evidence, "visits" | "of" | "left" | "again">): string {
-  return [`${e.visits} of ${e.of} visit${e.of === 1 ? "" : "s"}`, e.left ? `${e.left} left right after` : "", e.again ? `${e.again} tried again` : ""].filter(Boolean).join(", ");
-}
-
 /** What a problem is called: an error by its message, a click by its element. "" for a finding (its kind has a name). */
 export function evidenceTitle(e: Pick<Evidence, "kind" | "what">): string {
   if (e.kind === "js-error") return e.what || "JavaScript error with no message";
