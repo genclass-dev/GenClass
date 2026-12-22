@@ -1,4 +1,4 @@
-// The mark on the `genclass` command's welcome card: GenClass's logo, the wireframe G, in block characters. Also the
+// The mark on the `genclass` command's welcome card and at the top of its home: GenClass's logo, the wireframe G, in block characters. Also the
 // green the command draws its borders, bars and prompt with.
 //
 // Invariants:
@@ -8,7 +8,7 @@
 //   ten lines and keeps its proportions in a terminal's two-to-one character box.
 // - One ink, as on genclass.dev: the terminal's own text colour, so it reads on a dark and on a light window and is
 //   the same with NO_COLOR.
-// - The card and the mark are drawn only on a terminal that can (canDraw). Piped output, a dumb terminal and a plain
+// - The card, the home's top and the mark are drawn only on a terminal that can (canDraw). Piped output, a dumb terminal and a plain
 //   Windows console get the name as text, so nothing an agent or a log reads ever holds the art.
 
 import { c, useColor } from "../../runtime/bin/lib/ui.mjs";

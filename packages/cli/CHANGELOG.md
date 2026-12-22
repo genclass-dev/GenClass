@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.25
+
+- **The logo is at the top of the command's home too.** 0.3.24 put it on the welcome card, which only a first setup
+  shows. Typing `genclass` when you are signed in now opens on the logo, with the version, the app, your account and
+  plan, and the folder beside it.
+
 ## 0.3.24
 
 - **The welcome card shows GenClass's logo, the wireframe G.** It replaces the green and red arrows. It is drawn in the
