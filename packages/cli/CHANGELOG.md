@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.26
 
+- **The command stays in your project.** Setup adds `genclass` to your app's `package.json`, as a dev dependency with a
+  `"genclass"` script, using your own package manager. Everyone who installs the project then has it: `npx genclass`
+  runs the project's copy, and so does `npm run genclass`. It was only ever on the machine that ran setup.
+  - An app you set up earlier is asked once per `genclass setup`; `--yes` and `genclass onboard` add it without asking.
+  - Your own `genclass` version or script is never replaced. An install that fails is a warning, and setup goes on.
+  - `status` and `status --json` (`command`) say whether the project has it.
+  - The project's copy never updates itself: at most once a day it says that a newer one is out, with the line to run.
+  - `genclass remove` takes both out again. `GENCLASS_NO_INSTALL=1` keeps setup from adding them.
 - **`genclass fix` starts with what stops visitors.** Problems are listed as on the dashboard: what stops visitors, then
   what slows them, then what only looks wrong, and the prompt for all of them says to do the cosmetic ones last. It was
   the most frequent first, which put a layout shift seen on every page load above an order sent twice.

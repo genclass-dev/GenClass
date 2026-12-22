@@ -10,6 +10,7 @@
 //   process only waits for genclass.dev to say they happened.
 // - A question that gets no answer because input ended is a no (tui.mjs agree, pick): nothing is written, sent or
 //   opened on an empty answer unless someone could still have typed one.
+// - A fresh app keeps the command too (repo.mjs keepCommand): the step's sentence says so, and Enter is the yes.
 // - Nothing this command sets up is drawn on a page: the runtime is added without the developer overlay
 //   (runtimeArgs), so a site's visitors and its developer see their own layout and nothing of GenClass's.
 // - A browser is opened only for addresses on the host this CLI talks to, built here or checked against that host
@@ -29,6 +30,7 @@ import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
 import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
 import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, planCard, spinner, warn } from "./tui.mjs";
+import { keepCommand } from "./repo.mjs";
 import { planViteSettings } from "./vite.mjs";
 
 /** Resolves after `ms`, or at once when `signal` aborts. */
@@ -336,6 +338,9 @@ export async function addRuntime(state, o = {}) {
     // init returns 0 when the person says no to its change: then there is no GenClass to add Vite settings for
     const after = inspectProject({ cwd: state.cwd });
     if (after.fresh) return "skipped";
+    // the command stays in the project (repo.mjs): the step's sentence said so. An app that had GenClass is asked by
+    // the walk (setup.mjs), whose step here is another one
+    if (cmd === "init" && !o.noInstall) await keepCommand(state.cwd, o.deps);
     // signed in, GenClass is in the code but the app never reached the account (genclass.dev did not answer): the
     // step did not finish, so the walk says so and ends with exit code 1 instead of "done"
     const optedOut = args.some((a) => a === "--no-telemetry" || a === "--no-token" || a === "--no-network" || a === "--dry-run");

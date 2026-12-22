@@ -79,7 +79,16 @@ November 2026 keep every app they cover. What the website's page check gives wit
 too: `scan <url>` and `fix <url>` need no sign-in, and show a page's score and its three worst problems in full,
 which `fix` hands to your coding agent; signed in, every finding.
 
-**Just `genclass`.** `npx` runs the command without installing it, so the first run on a terminal installs it
+**In your project.** Setup keeps the command in your app: `genclass` as a dev dependency and a `"genclass"` script in
+its `package.json`, added with your own package manager (npm, pnpm, yarn or bun). Commit both files it changes, and
+everyone who installs the project has the command: `npx genclass` runs the project's copy, and so does
+`npm run genclass` (with a command: `npm run genclass -- status`). An app you set up earlier is asked the next time you
+run `npx genclass setup`. A version or a script you wrote yourself is never replaced, an install that fails is a
+warning, and a page without a `package.json` is left as it is. The project's copy changes only when you update it:
+when a newer one is out it says so, at most once a day, with the line to run (`npm install -D genclass@latest`).
+`npx genclass remove` takes both out again, and `GENCLASS_NO_INSTALL=1` keeps setup from adding them.
+
+**Just `genclass`.** Outside a project that has it, `npx` runs the command without installing it, so the first run on a terminal installs it
 (`npm install -g genclass`, said on screen; `npm uninstall -g genclass` takes it out, `GENCLASS_NO_INSTALL=1` turns
 it off). After that you type `genclass`, and every screen says `genclass` instead of `npx genclass`. The installed
 command keeps itself current: after a command on a terminal it asks npm, at most once a day, and updates itself when a
@@ -91,7 +100,7 @@ newer `genclass` is out (or says how to by hand, when it cannot); never with `--
 | Part | What the step does | What it changes |
 |---|---|---|
 | Account | Opens genclass.dev in your browser; you approve a short code there. | A session file in your user config folder. Nothing is typed in the terminal. |
-| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. | Your entry file and `package.json`; you see the change first. `genclass remove` undoes it. |
+| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. | Your entry file and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script); you see the code change first. `genclass remove` undoes it. |
 | App plan | Only for an app past the apps your plan covers: it waits on its plan page in your browser until a plan covers it. An app your plan covers has nothing to choose here. | Nothing in your project. |
 | Dashboard | Waits for your live site to be opened once. GenClass sends nothing from localhost. | Nothing. |
 | Test workflow | Runs your Playwright tests once more per pull request with slow and reordered responses. | One new file, `.github/workflows/genclass.yml`, which you commit. |
@@ -318,8 +327,9 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 
 ## Commands
 
-`npx` runs the command without installing it. The first run on a terminal installs it, so you can type just
-`genclass` (by hand: `npm install -g genclass`).
+Setup keeps the command in your project, so `npx genclass` and `npm run genclass` run it for everyone who installs it.
+The first run on a terminal also installs it on your machine, so you can type just `genclass` (by hand:
+`npm install -g genclass`).
 
 | | |
 |---|---|
@@ -350,7 +360,7 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 | `npx genclass apps`, `plan`, `team` | your apps, your plan, the people on it |
 | `npx genclass profile`, `upgrade` | your account and each app's plan; start a paid plan |
 | `npx genclass login`, `logout`, `whoami` | your account |
-| `npx genclass remove` | take GenClass out of the app again |
+| `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
 Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
@@ -360,7 +370,8 @@ Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd 
 `genclass` asks nothing when it is not run on a terminal, so an agent can drive it:
 
 ```bash
-npx genclass status --json     # where things stand, and "next": the command to run or what only a person can do
+npx genclass status --json     # where things stand, "next": the command to run or what only a person can do, and
+                               # "command": whether the project keeps genclass in its package.json
 npx genclass setup --yes       # does every step that needs no person; prints the links for the ones that do
 npx genclass suggest --json    # the checks that failed, with evidence, in order
 npx genclass dashboard --json  # what GenClass found on the live site

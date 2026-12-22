@@ -111,7 +111,7 @@ export function usage(cols = width()) {
   lines.push("");
   text("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
   lines.push("");
-  text('Run it in your web app\'s folder. npx runs it without installing; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
+  text('Run it in your web app\'s folder. Setup keeps the command in your project (package.json), so npx genclass runs it for everyone who installs it; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
   return lines.join("\n");
 }
 
@@ -238,7 +238,24 @@ export async function run(argv, ctx = {}) {
     }
   }
   if (cmd === "connect") return thenPlan(await (await import("../../runtime/bin/lib/login.mjs")).run(cmd, args));
-  if (cmd === "init") return thenPlan(await (await import("../../runtime/bin/lib/init.mjs")).run(cmd, args));
+  if (cmd === "init") {
+    const { inspectProject, run: init } = await import("../../runtime/bin/lib/init.mjs");
+    const here = () => {
+      try {
+        return inspectProject({ cwd: po.cwd });
+      } catch {
+        return null;
+      }
+    };
+    const fresh = !asksHelp && !!here()?.fresh;
+    const code = await init(cmd, args);
+    // a fresh app keeps the command, as with the setup (status names init for that step): asked, as init asks its own
+    if (code === 0 && fresh && !["--no-install", "--dry-run", "--no-network"].some((a) => args.includes(a))) {
+      const now = here();
+      if (now && !now.fresh) await (await import("./repo.mjs")).offerCommand(now.cwd, { yes: po.yes });
+    }
+    return thenPlan(code);
+  }
   if (cmd === "scan" || cmd === "audit") {
     // this command carries no copy of the runtime's script-tag build, so the page check runs on genclass.dev unless asked otherwise
     const withHost = args.includes("--local") || args.includes("--hosted") || args.includes("--help") ? args : [...args, "--hosted"];
