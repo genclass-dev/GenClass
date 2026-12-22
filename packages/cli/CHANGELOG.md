@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.27
 
 - **Setup works in a pnpm project.** pnpm 11 and 12 add GenClass and then end with an error, because one package's
   install script waits for your yes or no. Setup took that for a failed install and stopped. It now goes on, and says
