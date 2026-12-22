@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **`init` works with pnpm 11 and 12.** They end `pnpm add` with an error (`ERR_PNPM_IGNORED_BUILDS`) while a package's
+  install script waits for your yes or no, although the package is in. `init` read that as a failed install and stopped
+  before it changed your app, with the package left in `package.json`. Now `init` and `remove` go by what is in
+  `package.json` and `node_modules`, and say in one sentence what pnpm still wants: until you run
+  `pnpm approve-builds` and commit `pnpm-workspace.yaml`, every later `pnpm install` fails, in a fresh clone and in a
+  deploy too. The script is `protobufjs`'s (it comes with `onnxruntime-web`), it only prints a version warning, and
+  GenClass does not need it: leave it off. `init` never answers for you (docs/runtime/INSTALL.md, "pnpm").
+- **A failed install leaves every file as it was**, also when the package manager had already written some (pnpm 12
+  leaves a new `pnpm-workspace.yaml` when a download breaks).
+
 ## 0.3.1 (2026-12-19)
 
 - **`init` tells genclass.dev the app is installed, and says to publish it.** A new user's recording (2026-12-10) showed

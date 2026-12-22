@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.27
+
+- **Setup works in a pnpm project.** pnpm 11 and 12 add GenClass and then end with an error, because one package's
+  install script waits for your yes or no. Setup took that for a failed install and stopped. It now goes on, and says
+  the one thing left for you: run `pnpm approve-builds` (leave `protobufjs` off, GenClass does not need its script) and
+  commit `pnpm-workspace.yaml`. Until then `pnpm install` fails, in a fresh clone and in a deploy too. `remove` no
+  longer reports a failure when only that is open. An install that really fails still stops setup, and changes no file.
+
 ## 0.3.26
 
 - **The command stays in your project.** Setup adds `genclass` to your app's `package.json`, as a dev dependency with a

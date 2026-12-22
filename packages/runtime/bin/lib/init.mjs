@@ -13,7 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readText, walkSkipped, walkSources } from "./detect.mjs";
+import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readJson, readText, walkSkipped, walkSources } from "./detect.mjs";
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
 import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./plan.mjs";
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
@@ -229,6 +229,80 @@ function spawn(cmd, args, cwd) {
     }
   }
   return r.status === 0;
+}
+
+const DEP_KEYS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+/** Whether the package.json in `cwd` names the package. */
+const namesPackage = (cwd) => {
+  const pkg = readJson(join(cwd, "package.json"));
+  return DEP_KEYS.some((k) => typeof pkg?.[k]?.[PKG] === "string");
+};
+/** The version the project in `cwd` really has: named in its package.json and there in node_modules. Else null. */
+const presentVersion = (cwd) => (namesPackage(cwd) ? installedVersion(cwd) : null);
+
+/** The folder pnpm keeps its files in for the project in `cwd`: this one, or the workspace's root above it. */
+function pnpmRoot(cwd) {
+  for (let d = resolve(cwd); ; d = dirname(d)) {
+    if (isFile(join(d, "pnpm-workspace.yaml")) || isFile(join(d, "pnpm-lock.yaml"))) return d;
+    if (isDir(join(d, ".git")) || dirname(d) === d) return cwd;
+  }
+}
+
+/** The packages whose install script pnpm left out and wants a yes or no for, by name (node_modules/.modules.yaml, which pnpm writes as JSON). */
+function pendingBuilds(cwd) {
+  const list = readJson(join(pnpmRoot(cwd), "node_modules", ".modules.yaml"))?.ignoredBuilds;
+  return Array.isArray(list) ? list.filter((x) => typeof x === "string").map((x) => x.replace(/(.)@.*$/, "$1")) : [];
+}
+
+/**
+ * The line under a package manager's error when the work was done all the same. pnpm 11 and later end every install
+ * with an error while a package's install script waits for a yes or no (ERR_PNPM_IGNORED_BUILDS), also in a fresh
+ * clone and in a deploy, until the answer is in pnpm-workspace.yaml. That answer is the person's: nothing is approved
+ * here. onnxruntime-web brings one such package, protobufjs; its script only prints a version warning, and the
+ * builds the runtime loads (onnxruntime-web/webgpu, /wasm) do not have the package in them, so it can stay off.
+ */
+function explainError(pm, cwd) {
+  const pending = pm === "pnpm" ? pendingBuilds(cwd) : [];
+  if (!pending.length) {
+    out(`  ${c.yellow(sym.warn)} ${pm} ended with an error, but the change was made.`);
+    return;
+  }
+  out(`  ${c.yellow(sym.warn)} pnpm install fails until you run ${c.cyan("pnpm approve-builds")}`);
+  out(`    ${pending.includes("protobufjs") ? "(leave protobufjs off) " : ""}and commit pnpm-workspace.yaml.`);
+}
+
+/**
+ * Installs (or upgrades) the package. True when the project has it afterwards: what counts is that it is there, not
+ * the exit code alone (explainError). After a real failure the files the package manager may have touched are as they
+ * were.
+ */
+function installPackage(project, spec, cwd) {
+  const had = presentVersion(cwd);
+  const root = pnpmRoot(cwd);
+  const files = [join(cwd, "package.json"), ...(project.pm === "pnpm" ? [join(root, "pnpm-lock.yaml"), join(root, "pnpm-workspace.yaml")] : [])].map((f) => ({ file: f, there: isFile(f), before: readText(f) }));
+  if (spawn(...installArgs(project.pm, spec), cwd)) return true;
+  const has = presentVersion(cwd);
+  if (has !== null && has !== had) {
+    explainError(project.pm, cwd);
+    return true;
+  }
+  for (const { file, there, before } of files) {
+    try {
+      if (!there) rmSync(file, { force: true });
+      else if (before !== null && readText(file) !== before) writeFileSync(file, before);
+    } catch {
+      /* the package manager's own message says what went wrong */
+    }
+  }
+  return false;
+}
+
+/** Uninstalls the package. True when it is gone afterwards, whatever the exit code (as installPackage). */
+function uninstallPackage(project, cwd) {
+  if (spawn(...uninstallArgs(project.pm), cwd)) return true;
+  if (namesPackage(cwd) || isDir(join(cwd, "node_modules", PKG))) return false;
+  explainError(project.pm, cwd);
+  return true;
 }
 
 function installSpec(o) {
@@ -661,7 +735,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     }
     out();
   }
-  if (install && !spawn(...installArgs(project.pm, spec), cwd)) {
+  if (install && !installPackage(project, spec, cwd)) {
     err(`  ${c.red(sym.cross)} Installing ${PKG} failed, so no files were changed.`);
     return { code: 1, applied: false, tk };
   }
@@ -1186,7 +1260,7 @@ export async function init(o, ctx = {}) {
       }
       if (!ok) return 0;
     }
-    return spawn(...installArgs(project.pm, spec), cwd) ? 0 : 1;
+    return installPackage(project, spec, cwd) ? 0 : 1;
   }
 
   // nothing init sets up is drawn on a page unless asked for (--devtools; never through a host CLI such as genclass):
@@ -1263,7 +1337,7 @@ export async function init(o, ctx = {}) {
     out();
   }
 
-  if (install && !spawn(...installArgs(project.pm, spec), cwd)) {
+  if (install && !installPackage(project, spec, cwd)) {
     err(`  ${c.red(sym.cross)} Installing ${PKG} failed, so no files were changed.`);
     return 1;
   }
@@ -1409,7 +1483,7 @@ async function remove(o) {
     writeChange(ch);
     if (ch.kind === "delete") pruneEmptyDirs(ch.file, cwd);
   }
-  if (uninstall && !spawn(...uninstallArgs(project.pm), cwd)) {
+  if (uninstall && !uninstallPackage(project, cwd)) {
     err(`  ${c.red(sym.cross)} The files were restored, but uninstalling ${PKG} failed; run ${uninstallArgs(project.pm).flat().join(" ")} yourself.`);
     return 1;
   }
