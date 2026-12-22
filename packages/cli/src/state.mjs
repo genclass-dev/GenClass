@@ -28,6 +28,7 @@ import { hostConfig } from "../../runtime/bin/lib/host.mjs";
 import { accountLabel, inspectProject } from "../../runtime/bin/lib/init.mjs";
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { gitInfo, renamedRepo } from "./git.mjs";
+import { mayKeep, repoCommand } from "./repo.mjs";
 import { readNotes } from "./store.mjs";
 import { ago, clean } from "./tui.mjs";
 import { planViteSettings } from "./vite.mjs";
@@ -227,6 +228,11 @@ export async function readState(o = {}, deps = {}) {
     human: "approve the sign-in in your browser",
   });
 
+  // the command kept in the project (repo.mjs): a fresh app gets it with the runtime, one set up earlier is offered it
+  // by the next setup. It is no step of its own, so an app that was finished stays finished
+  const command = repoCommand(cwd);
+  const keeps = isApp && command.possible && command.version === null && mayKeep();
+
   // 2. the runtime in this app
   const linked = !!st.token && (!me || !!app);
   // added and in the account, but on Vite 7 or earlier without the build setting the model's worker needs (vite.mjs)
@@ -255,12 +261,12 @@ export async function readState(o = {}, deps = {}) {
               : `${st.handWritten ? "added by hand" : "added"}${app ? ` · app "${app.name}"` : ""}`,
     why: st.fresh
       ? o.noAnalytics
-        ? "One import and the package. You see the change first. Nothing is drawn on your pages."
-        : "One import and the package. It counts visitors too. You see it first. Nothing is drawn on pages."
+        ? `${keeps ? "One import, the package and the genclass command. You see the code change first." : "One import and the package. You see the change first."} Nothing is drawn on your pages.`
+        : `${keeps ? "One import, the package and the genclass command. It counts visitors too. You see the code change first." : "One import and the package. It counts visitors too. You see it first."} Nothing is drawn on pages.`
       : vite
         ? `Without them "vite build" fails on Vite ${vite.major}. You see the change first.`
         : "Gives the app its place in your account, so what it finds shows on your dashboard.",
-    more: `The runtime watches the page in your users' browsers for lost edits, double submits and old data shown over new. It only reports, to the browser console and your dashboard: it never holds, delays or changes anything your app does, and it puts nothing on the page.${st.fresh && !o.noAnalytics ? " Visitor analytics are on too: page views, time on a page, clicks per element (never its text) and where visits come from, with no cookies. Without them: npx genclass setup --no-analytics. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and start them once the visitor agrees." : ""}`,
+    more: `The runtime watches the page in your users' browsers for lost edits, double submits and old data shown over new. It only reports, to the browser console and your dashboard: it never holds, delays or changes anything your app does, and it puts nothing on the page.${st.fresh && keeps ? " The genclass command goes into package.json as a dev dependency, with a script of its name, so everyone who installs the project has it." : ""}${st.fresh && !o.noAnalytics ? " Visitor analytics are on too: page views, time on a page, clicks per element (never its text) and where visits come from, with no cookies. Without them: npx genclass setup --no-analytics. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and start them once the visitor agrees." : ""}`,
     // the command that does what the sentence above says: init turns visitor analytics on only when asked to
     run: st.fresh ? (o.noAnalytics ? "npx genclass init" : "npx genclass init --analytics") : vite ? "npx genclass setup" : "npx genclass connect",
     human: null,
@@ -463,6 +469,8 @@ export async function readState(o = {}, deps = {}) {
     app: { name: app?.name ?? project.name ?? null, framework: project.label || null, isApp, token: st.token ?? null, analytics: !!st.analytics, dashboardUrl: app?.dashboard_url ?? st.local?.dashboardUrl ?? null, site: notes.site ?? null, ...(isApp ? {} : { below: appsBelow(cwd) }) },
     account: me ? { label: accountLabel(me.account), plan: me.plan, suggestions: me.suggestions, billingUrl: me.billingUrl, github: me.github, offer: me.offer ?? null, cli: me.cli ?? null, teamPlan: me.account?.teamPlan ?? null } : null,
     signedIn: !!me,
+    /** the command in this project (repo.mjs repoCommand); `offer`: GenClass is here and the command is not yet */
+    command: { ...command, offer: keeps && !st.fresh },
     /** the account's apps as genclass.dev lists them ([] signed out) */
     projects: me?.projects ?? [],
     sessionProblem: creds && !me ? offline : null,
@@ -523,6 +531,8 @@ export function stateJson(s) {
     signed_in: s.signedIn,
     account: s.account ? { label: s.account.label, plan: s.account.plan } : null,
     github: s.git.github,
+    // the genclass command in this project's package.json: npx genclass then runs that copy, for everyone who installs it
+    command: { in_project: s.command.version !== null, version: s.command.version, installed: s.command.installed, script: s.command.script === "genclass", add: s.command.offer ? "npx genclass setup --yes" : null },
     // a step that does not apply here (optional: no git repository, no tests) has nothing for an agent to run
     steps: s.steps.map((x) => ({ id: x.id, title: x.title, state: x.blocking === false && x.state !== "done" ? "optional" : x.state, detail: x.detail, run: x.state === "done" || x.state === "optional" || x.blocking === false ? null : forAgent(x.run), human: x.state === "done" || x.state === "optional" ? null : x.human })),
     next: agentNext ? { id: agentNext.id, title: agentNext.doing, run: forAgent(agentNext.run), human: agentNext.human, why: agentNext.why } : null,
