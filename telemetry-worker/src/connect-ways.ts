@@ -95,6 +95,8 @@ export interface WaysView {
   install: Install | null;
   /** After the wait card (Get started: its Skip link). */
   after?: string;
+  /** On Get started: the cards are Liquid Glass panes (src/glass.ts). */
+  glass?: boolean;
 }
 
 /** The card and the wait card under it. */
@@ -107,15 +109,16 @@ export function connectWays(v: WaysView): string {
   const line = (id: string, code: string, what: string) =>
     `<div class="wz-line"><code id="${id}">${esc(code)}</code><button class="wz-copy" type="button" data-copy="${esc(code)}" data-target="${id}" aria-label="Copy ${esc(what)}">Copy</button></div>`;
   const w = waitLine(v.install);
-  return `<section class="wz" aria-labelledby="wz-h">
-<h2 id="wz-h">Add GenClass to ${esc(v.name)}</h2>
-<p class="wz-sub">Pick the way that suits you. It takes about a minute.</p>
+  const gl = v.glass ? " gl" : "", go = v.glass ? " gl-btn" : "";
+  return `<section class="wz${gl}" aria-labelledby="wz-h">
+<h2 id="wz-h" data-dev>Add GenClass to ${esc(v.name)}</h2><h2 data-vibe>Paste this into your AI.</h2>
+<p class="wz-sub" data-dev>Pick the way that suits you. It takes about a minute.</p>
 <div class="wz-ways" role="tablist" aria-label="How to add GenClass">${tab("agent", "My coding agent", "Claude Code, Cursor, Codex", true)}${tab("cli", "A terminal", "One command in your app's folder", false)}${tab("tag", "A script tag", "Plain HTML, WordPress, Webflow", false)}${tab("shop", "A Shopify store", "Two lines in your theme", false)}</div>
 <div data-genclass-block>
 <div class="wz-panel" role="tabpanel" id="wz-p-agent" aria-labelledby="wz-t-agent">
-<p>Open your coding agent in your app's folder and paste this. It adds GenClass, checks that your app still works and helps you publish it.</p>
+<p data-dev>Open your coding agent in your app's folder and paste this. It adds GenClass, checks that your app still works and helps you publish it.</p><p data-vibe>Claude Code, Cursor or Codex. It adds GenClass to ${esc(v.name)} and helps you publish it.</p>
 <pre class="wz-code" id="wz-prompt" tabindex="0">${esc(prompt)}</pre>
-<button class="wz-go" type="button" data-copy="${esc(prompt)}" data-target="wz-prompt" aria-label="Copy the prompt for your coding agent">Copy prompt</button>
+<button class="wz-go${go}" type="button" data-copy="${esc(prompt)}" data-target="wz-prompt" aria-label="Copy the prompt for your coding agent">Copy prompt</button>
 </div>
 <div class="wz-panel" role="tabpanel" id="wz-p-cli" aria-labelledby="wz-t-cli" hidden>
 <p>In your app's folder, run:</p>
@@ -130,8 +133,9 @@ ${line("wz-tag", tag, `the script tag for ${v.name}`)}
 ${shopifySteps(v.token, "wz-shop")}
 </div>
 </div>
+<button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
-<section class="wz wz-wait${v.install ? " inst" : ""}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p></div></section>${v.after ?? ""}`;
+<section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p></div></section>${v.after ?? ""}`;
 }
 
 /** The card's look (Get started and the dashboard both have the studio frame's colours). */
@@ -234,6 +238,12 @@ export const WAYS_JS = `
     tabs.forEach(function(x){ var on = x === t; x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1; var p = document.getElementById(x.getAttribute("aria-controls")); if (p) p.hidden = !on; });
     if (focus) t.focus();
   }
+  // Vibe Coder shows the prompt alone until this is pressed (src/vibe-ui.ts)
+  document.addEventListener("click", function(e){
+    var b = e.target && e.target.closest ? e.target.closest("[data-allways]") : null; if (!b) return;
+    var w = b.closest(".wz"); if (w) w.classList.add("all");
+    if (tabs[1]) pick(tabs[1], true);
+  });
   tabs.forEach(function(t, i){
     t.addEventListener("click", function(){ pick(t, false); });
     t.addEventListener("keydown", function(e){

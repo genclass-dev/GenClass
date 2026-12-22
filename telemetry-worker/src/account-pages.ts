@@ -11,6 +11,8 @@
 
 import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
 import { connectWays, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
+import { VIBE_FOOT } from "./vibe-ui.js";
 import type { Install } from "./installs.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
 import { entitled, FREE, planById } from "./plans.js";
@@ -923,9 +925,9 @@ export function accountPage(nonce: string, v: AccountView): string {
     .map((p) => {
       const live = !!p.last_event;
       return `<li class="pcard" data-name="${esc(p.name.toLowerCase())}">
-  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk" data-genclass-mask>${esc(p.token)}</p></div>
+  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk" data-genclass-mask data-dev>${esc(p.token)}</p></div>
   <div class="meta"><span class="bdg ${live ? "brand" : "warning"}"><i></i>${live ? "Live" : "Waiting"}</span>${live ? `<span>Last event ${time(p.last_event, "ago")}</span>` : ""}</div>
-  <div class="acts"><span data-genclass-block><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button></span>${
+  <div class="acts"><span data-genclass-block data-dev><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button></span>${
     p.team
       ? `<span>Team of ${esc(p.team)}</span>`
       : p.privateLink
@@ -1012,15 +1014,15 @@ ${rows.map((s, i) => sessionRow(s, kind, i)).join("\n")}
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 ${v.notice ? `<p class="notice n-${v.notice.kind}" role="status"><b>${v.notice.kind === "ok" ? "Done." : "Not changed."}</b> ${esc(v.notice.text)}</p>` : ""}
-<div id="projects" data-v="projects">
-<header class="sb-ph"><div><h1>Apps</h1></div></header>
+<div id="projects" data-v="projects" data-both>
+<header class="sb-ph"><div><h1 data-dev>Apps</h1><h1 data-vibe>Your apps</h1></div></header>
 ${planBlock}
 <section id="apps">
   <div class="ptool"><div class="psearch">${icon("search", 14)}<input type="search" id="psearch" placeholder="Search your apps" aria-label="Search your apps" autocomplete="off"></div>${newProject}</div>
   ${grid}
   <p class="err" id="linkerr" role="alert"></p>
 </section>
-<section class="blk mt-xl" id="claim">
+<section class="blk mt-xl" id="claim" data-dev>
   <div class="blk-h"><h2>Import a dashboard</h2><span class="aside">From a private link</span></div>
   <form class="acct-form" id="claimf" novalidate>
     <div class="f"><label for="link">Dashboard link</label><input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://genclass.dev/dashboard/..."></div>
@@ -1029,9 +1031,9 @@ ${planBlock}
   <p class="err" id="claimerr" role="alert"></p>
 </section>
 </div>
-<div id="settings" data-v="settings">
-<header class="sb-ph"><div><h1>Account settings</h1><p class="who">${who} · since ${time(a.created)}</p></div></header>
-<section class="blk" id="account-id">
+<div id="settings" data-v="settings" data-both>
+<header class="sb-ph"><div><h1 data-dev>Account settings</h1><h1 data-vibe>Settings</h1><p class="who">${who} · since ${time(a.created)}</p></div></header>
+<section class="blk" id="account-id" data-dev>
   <div class="blk-h"><h2>Account ID</h2></div>
   <div class="acct-form"><code id="acid">${esc(a.id)}</code><button class="btn sm ghost" type="button" data-copy="${esc(a.id)}" aria-label="Copy your account ID">Copy</button></div>
   <p class="intro">To receive a project from another GenClass account, give its owner this ID. You get an email and accept it before anything moves.</p>
@@ -1070,6 +1072,7 @@ ${planBlock}
   <p class="err" id="delerr" role="alert"></p>
 </section>
 </div>
+${VIBE_FOOT}
 </div>
 <script type="application/json" id="acfg">${embed({ claim: !!v.pick?.claim, save: !!v.pick?.save, start: !!v.getStarted })}</script>`;
 
@@ -1216,107 +1219,139 @@ export interface GetStartedView {
 }
 
 /**
- * Get started's own look: the header, then the setup as a terminal (dark in both themes, as the genclass command's own
- * screen is): the command, the steps with the command's marks (✔ done, ● next, ◌ waiting on a person, → the command
- * does it, ○ later), the step running and what each step came to; the ways without a terminal under it.
+ * Get started's own look, in Liquid Glass (src/glass.ts; the owner, 2026-12-22: "so inconsistent with the whole
+ * GenClass theme ... make it easier to see"): the home page's painting, and on it three panes: the steps, the one thing
+ * to do now, and the rest of the setup. Before that it was a terminal drawn inside two boxes. Vibe Coder leaves the
+ * third pane out. The marks are the genclass command's own (✔ done, → next, a ring while a step runs).
  */
 export const GS_CSS = `
-.gs{max-width:920px}
-.gs-top{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-end;justify-content:space-between}
-.gs-top p{color:var(--ink2);font-size:15px;margin-top:6px;max-width:62ch}
-.gs-prog{font:13px var(--mono);color:var(--ink3);white-space:nowrap}
-.gs-prog b{color:var(--ink);font-weight:600}
-.gs-bar{height:4px;background:var(--s300);margin:18px 0 22px;overflow:hidden}
-.gs-bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .4s}
-.gs-bar[data-n="1"] i{width:25%}.gs-bar[data-n="2"] i{width:50%}.gs-bar[data-n="3"] i{width:75%}.gs-bar[data-n="4"] i{width:100%}
-.ob{background:#0F1115;color:#E9EBF1;border:1px solid #232832;box-shadow:0 24px 60px -28px rgba(8,10,14,.6)}
-.ob [hidden]{display:none!important}
-.ob-bar{display:flex;align-items:center;gap:10px;height:42px;padding:0 16px;border-bottom:1px solid #232832;font:12.5px var(--mono);color:#858C9C}
-.ob-dots{display:inline-flex;gap:6px}.ob-dots i{width:10px;height:10px;border-radius:50%;background:#2A2F39}
-.ob-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ob-live{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;max-width:55%;overflow:hidden;text-overflow:ellipsis}
-.ob-live i{flex:none;width:7px;height:7px;border-radius:50%;background:#5B6272}
-.ob-live.on{color:#E9EBF1}.ob-live.on i{background:#3DDC97;animation:ob-pulse 1.4s ease-in-out infinite}
-@keyframes ob-pulse{50%{opacity:.3}}
-.ob-cmd{padding:20px 18px 16px;border-bottom:1px solid #232832}
-.ob-ask{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;justify-content:space-between}
-.ob-ask p{max-width:60ch;color:#AEB4C2;font-size:14.5px;line-height:1.55}
-.ob-ask p b{color:#fff;font-weight:600}
-.ob-go{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border:0;background:#3DDC97;color:#06140D;font:700 15px/1 var(--sans);cursor:pointer;white-space:nowrap}
-.ob-go:hover{background:#6BE7AE;color:#06140D}
-.ob-go:disabled{opacity:.6;cursor:progress}
-.ob-go:focus-visible,.ob-copy:focus-visible,.ob-a:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.ob-line{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;background:#0A0C0F;border:1px solid #323946;font:14px/1.4 var(--mono);min-width:0}
-.ob-line .p{color:#3DDC97;flex:none}
-.ob-line code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:#fff;font:inherit}
-.ob-copy{flex:none;min-height:34px;padding:0 14px;border:1px solid #323946;background:#161A21;color:#E9EBF1;font:600 13px var(--sans);cursor:pointer}
-.ob-copy:hover{border-color:#E9EBF1;background:#1E232C;color:#fff}
-.ob-fine{margin-top:9px;font-size:12.5px;line-height:1.5;color:#858C9C}
-.ob-fine a{color:#AEB4C2}
-.ob-err{margin-top:10px;color:#FF8A70;font-size:13.5px}
-.ob-rows{list-style:none;padding:8px 18px 6px;font:13.5px/1.5 var(--mono)}
-.ob-row{display:grid;grid-template-columns:20px 128px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:38px;padding:4px 0;border-bottom:1px dashed #1E232C}
-.ob-row:last-child{border-bottom:0}
-.ob-g{display:inline-grid;place-items:center;width:16px;color:#5B6272;font-weight:700}
-.ob-row.done .ob-g{color:#3DDC97}
-.ob-row.next .ob-g{color:#fff}
-.ob-row.waiting .ob-g{color:#F2C879}
-.ob-row.blocked .ob-g{color:#FF8A70}
-.ob-row.running .ob-g{color:transparent;position:relative}
-.ob-row.running .ob-g::after{content:"";position:absolute;width:11px;height:11px;border:2px solid #3DDC97;border-right-color:transparent;border-radius:50%;animation:ob-spin .7s linear infinite}
-@keyframes ob-spin{to{transform:rotate(360deg)}}
-.ob-row.running{background:linear-gradient(90deg,rgba(61,220,151,.08),transparent 70%)}
-.ob-t{color:#E9EBF1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ob-row.later .ob-t,.ob-row.auto .ob-t,.ob-row.optional .ob-t{color:#AEB4C2}
-.ob-d{color:#858C9C;font:13px/1.45 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ob-row.done .ob-d,.ob-row.running .ob-d{color:#C9CED9}
-.ob-a{color:#3DDC97;font:600 13px var(--sans);white-space:nowrap;text-decoration:none;border-bottom:1px solid rgba(61,220,151,.4)}
-.ob-a:hover{color:#6BE7AE;border-bottom-color:#6BE7AE}
-.ob-log{list-style:none;padding:10px 18px 16px;border-top:1px solid #232832;font:12.5px/1.7 var(--mono);color:#AEB4C2}
-.ob-log:empty{display:none}
-.ob-log li.done{color:#3DDC97}.ob-log li.failed{color:#FF8A70}
-@media (prefers-reduced-motion:reduce){.ob-live.on i,.ob-row.running .ob-g::after{animation:none}}
-@media (max-width:640px){.ob-row{grid-template-columns:18px minmax(0,1fr) auto;gap:8px 10px}.ob-d{grid-column:2/-1;white-space:normal}.ob-cmd{padding:16px 14px}.ob-rows{padding:6px 14px}}
-.gs-other{margin-top:22px;border:1px solid var(--rule);background:var(--panel)}
-.gs-other>summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:14.5px;color:var(--ink)}
-.gs-other>summary::marker{color:var(--ink3)}
-.gs-ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;border-top:1px solid var(--rule)}
-.gs-way{padding:18px;min-width:0}
-.gs-way+.gs-way{border-left:1px solid var(--rule)}
-.gs-way h2{font-size:15.5px}
-.gs-way p{color:var(--ink2);font-size:14px;margin-top:4px;max-width:52ch}
-.gs-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
-.gs-cmd{display:flex;align-items:stretch;margin-top:12px;max-width:100%;min-width:0;border:1px solid var(--rule2);background:var(--code)}
-.gs-cmd code{flex:1;min-width:0;padding:9px 12px;font:12.5px/1.5 var(--mono);color:var(--codeink);overflow-x:auto;white-space:nowrap}
-.gs-cmd .btn{border-width:0 0 0 1px;min-height:0}
-.gs-help{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:24px;font-size:13.5px;color:var(--ink3)}
-.gs-help a{color:var(--ink2)}
-.wz-rail{display:flex;list-style:none;margin:22px 0 16px;border:1px solid var(--rule);background:var(--s75)}
-.wz-rail li{flex:1;display:flex;align-items:center;gap:10px;min-width:0;padding:12px 16px;font-size:14px;color:var(--ink3)}
-.wz-rail li+li{border-left:1px solid var(--rule)}
+.gs{max-width:948px;padding-top:56px;color:var(--gl-ink)}
+.gs h1{font-size:clamp(38px,5vw,62px);line-height:1.02;color:var(--gl-ink);text-shadow:0 2px 30px var(--gl-lo-s,transparent)}
+.gs-top p{color:var(--gl-ink);font-size:18px;line-height:1.45;margin-top:12px;max-width:44ch}
+/* the three steps: one long pane, the step you are on lifted out of it */
+.wz-rail{display:flex;list-style:none;margin:30px 0 18px;padding:7px;gap:4px}
+.wz-rail li{flex:1;display:flex;align-items:center;gap:12px;min-width:0;min-height:54px;padding:0 18px 0 11px;border-radius:999px;font-size:16px;font-weight:500;color:var(--gl-ink2)}
 .wz-rail li>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wz-rail li.now{color:var(--ink);font-weight:600;background:var(--panel);box-shadow:inset 0 -2px 0 var(--accent)}
-.wz-rail li.done{color:var(--ink2)}
-.wz-n{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--rule3);font:600 12.5px/1 var(--mono)}
-.wz-rail li.now .wz-n{background:var(--accent);border-color:var(--accent);color:var(--on-green)}
-.wz-rail li.done .wz-n{border-color:var(--accent);color:var(--accent)}
-.wz-field{display:flex;gap:10px;margin-top:22px;max-width:640px}
-.wz-field input{flex:1;min-width:0;min-height:52px;padding:0 16px;border:1px solid var(--rule3);background:var(--ctl);color:var(--ink);font:500 18px var(--sans)}
-.wz-field input::placeholder{color:var(--ph)}
-.wz-field input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
-.wz .hint{margin-top:10px}
-.wz-err{margin-top:10px;color:var(--warn);font-size:14px}
+.wz-rail li.now{color:var(--gl-ink);font-weight:600;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line),0 8px 20px -12px rgba(0,0,0,.5)}
+.wz-rail li.done{color:var(--gl-ink)}
+.wz-n{flex:none;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font:600 15px/1 var(--sans)}
+.wz-rail li.now .wz-n{background:var(--gl-btn);color:var(--gl-btn-t);box-shadow:none}
+.wz-rail li.done .wz-n{color:var(--gl-ok)}
+/* the card for the step you are on (src/connect-ways.ts has the same card on a dashboard, without glass) */
+.gs .wz{border:0;padding:40px 44px 44px;background:linear-gradient(140deg,var(--gl-t2),transparent 44%),var(--gl-t);text-align:left}
+.gs .wz+.wz{margin-top:14px}
+.gs .wz h2{font-size:clamp(27px,3.2vw,38px);line-height:1.12;letter-spacing:-.03em;font-weight:600;color:var(--gl-ink)}
+.gs .wz-sub,.gs .wz-panel>p{color:var(--gl-ink2);font-size:17px;line-height:1.5;margin-inline:0;max-width:54ch}
+.gs .wz-sub{margin-top:10px}
+.gs .wz-ways{gap:12px;margin-top:28px}
+.gs .wz-way{padding:18px 20px;border:0;border-radius:18px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font-size:15px;transition:background-color .15s}
+.gs .wz-way b{color:var(--gl-ink);font-size:17px}
+.gs .wz-way span{color:var(--gl-ink2);font-size:14.5px}
+.gs .wz-way:hover{background:var(--gl-t2)}
+.gs .wz-way[aria-selected="true"]{background:var(--gl-t2);box-shadow:inset 0 0 0 2px var(--gl-ink)}
+.gs .wz-panel{margin-top:26px}
+.gs .wz-code,.gs .wz-line{border:0;border-radius:16px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line)}
+.gs .wz-code{padding:18px 20px}
+.gs .wz-line{align-items:center;padding:7px 7px 7px 6px}
+.gs .wz-line code{color:var(--gl-ink);font-size:15px}
+.gs .wz-copy{min-height:44px;padding:0 22px;border:0;border-radius:12px;background:var(--gl-btn);color:var(--gl-btn-t);font-weight:600;font-size:15px}
+.gs :is(.wz-fine,.hint,.shp-fine,.shp,.shp-h>span){color:var(--gl-ink2)}
+.gs :is(.shp-code,.shp-mock){border:0;border-radius:14px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);overflow:hidden}
+.gs .shp-n{border-radius:50%}.gs .shp-btn{border-radius:999px}
+.wz-field{display:flex;gap:10px;margin-top:28px;max-width:640px}
+.gs .wz-field input{flex:1;min-width:0;min-height:60px;padding:0 22px;border:0;border-radius:999px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line);font:500 19px var(--sans)}
+.wz-field input::placeholder{color:var(--gl-ink2);opacity:.85}
+.gs .wz-field input:focus{outline:3px solid var(--gl-ink);outline-offset:0}
+.wz-field .wz-go{min-height:60px}
+.gs .hint{margin-top:12px;font-size:15px}
+.wz-err{margin-top:12px;color:var(--warn);font-size:15px;font-weight:500}
 .wz-err:empty{display:none}
-.wz-skip{margin-top:14px;font-size:14px}
-.wz-skip a{color:var(--ink2)}
-.wz-done h2{display:flex;align-items:center;gap:12px}
-.wz-ok{display:inline-grid;place-items:center;width:32px;height:32px;background:var(--accent);color:var(--on-green);font-size:17px}
-.wz-done .wz-go{margin-top:20px}
-.gs-more{margin-top:28px}
-.gs-more>.gs-prog-row{display:flex;justify-content:flex-end;padding:10px 18px 0;border-top:1px solid var(--rule)}
-.gs-more>.ob{margin:10px 18px 18px}
-@media (max-width:640px){.wz-field{flex-direction:column}.wz-rail li{padding:10px;font-size:12.5px;gap:6px}.wz-rail li>span:last-child{white-space:normal}}
-@media (max-width:640px){.gs-ways{grid-template-columns:minmax(0,1fr)}.gs-way+.gs-way{border-left:0;border-top:1px solid var(--rule)}}
+.wz-skip{margin-top:18px;font-size:15.5px}
+.wz-skip a,.gs-help a{color:var(--gl-ink);text-underline-offset:4px}
+.wz-done{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 24px;align-items:center}
+.gs .wz-done h2{display:contents}
+.gs .wz-done h2>span:last-child{align-self:end}
+.wz-ok{grid-row:1/3;display:inline-grid;place-items:center;width:76px;height:76px;border-radius:50%;background:var(--gl-t2);box-shadow:inset 0 1.5px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line),0 12px 28px -14px rgba(0,0,0,.6);color:var(--gl-ok);font-size:32px}
+.gs .wz-done .wz-sub{margin:0;align-self:start}
+.gs .wz-done .gl-btn{grid-column:1/-1;justify-self:start;margin-top:26px}
+.gs .wz-wait{display:flex;gap:18px;align-items:center;padding:24px 30px}
+.gs .wz-wait h2{font-size:20px;letter-spacing:-.02em}
+.gs .wz-wait p{color:var(--gl-ink2);font-size:16px}
+.gs .wz-spin{margin:0;width:26px;height:26px;border-width:2.5px;border-color:var(--gl-ok);border-right-color:transparent}
+/* the rest of the setup: one pane, a row a thing, with the command that does them all on top */
+.gs-more{margin-top:18px;padding:0}
+.gs-more>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:28px 84px 28px 44px;font-size:22px;font-weight:600;letter-spacing:-.025em;color:var(--gl-ink);border-radius:inherit}
+.gs-more>summary::-webkit-details-marker{display:none}
+.gs-more>summary span{font-size:16px;font-weight:400;letter-spacing:0;color:var(--gl-ink2)}
+.gs-more>summary::after{content:"";position:absolute;right:46px;top:36px;width:11px;height:11px;border:solid var(--gl-ink);border-width:0 2.4px 2.4px 0;transform:rotate(45deg);transition:transform .2s}
+.gs-more[open]>summary::after{transform:translateY(5px) rotate(225deg)}
+.gs-more>summary:focus-visible{outline:3px solid var(--gl-ink);outline-offset:-6px}
+.gs-prog-row{display:none}
+.ob{padding:0 44px 30px}
+.ob [hidden]{display:none!important}
+.ob-cmd{padding:22px 24px;border-radius:20px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line)}
+.ob-ask{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between}
+.ob-ask p{flex:1 1 320px;color:var(--gl-ink2);font-size:16px;line-height:1.5;max-width:46ch}
+.ob-ask p b{display:block;color:var(--gl-ink);font-weight:600;font-size:18px;letter-spacing:-.015em}
+.ob-go{min-height:50px;padding:0 24px;font-size:16px}
+.ob-line{display:flex;align-items:center;gap:12px;font:16px/1.4 var(--mono);min-width:0}
+.ob-line .p{color:var(--gl-ok);flex:none}
+.ob-line code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--gl-ink);font:inherit}
+.ob-copy{flex:none;min-height:46px;padding:0 24px;border:0;border-radius:999px;background:var(--gl-btn);color:var(--gl-btn-t);font:600 15.5px var(--sans);cursor:pointer}
+.ob-fine{margin-top:12px;font-size:14.5px;line-height:1.5;color:var(--gl-ink2)}
+.ob-fine a{color:var(--gl-ink)}
+.ob-err{margin-top:12px;color:var(--warn);font-size:15px}
+.ob-live{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:15.5px;font-weight:500;color:var(--gl-ink)}
+.ob-live:has(#ob-live-t:empty){display:none}
+.ob-live i{display:none}
+.ob-live.on i{display:block;flex:none;width:16px;height:16px;border:2.2px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .8s linear infinite}
+.ob-rows{list-style:none;margin:10px 0 0;padding:0}
+.ob-row{display:grid;grid-template-columns:34px 150px minmax(0,1fr) auto;gap:16px;align-items:center;min-height:62px;padding:10px 0;border-bottom:1px solid var(--gl-line)}
+.ob-row:last-child{border-bottom:0}
+.ob-g{display:inline-grid;place-items:center;position:relative;width:32px;height:32px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);color:transparent;font-size:14px;font-weight:700}
+.ob-row.done .ob-g{color:var(--gl-ok)}
+.ob-row.blocked .ob-g{color:var(--warn)}
+.ob-row.next .ob-g{color:var(--gl-btn-t);background:var(--gl-btn);font-size:0}
+.ob-row.next .ob-g::before{content:"";width:7px;height:7px;margin-left:-3px;border:solid var(--gl-btn-t);border-width:2.2px 2.2px 0 0;transform:rotate(45deg)}
+.ob-row.running .ob-g::after{content:"";position:absolute;inset:7px;border:2.4px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .7s linear infinite}
+@keyframes ob-spin{to{transform:rotate(360deg)}}
+.ob-t{color:var(--gl-ink);font-size:17px;font-weight:600;letter-spacing:-.015em}
+.ob-d{color:var(--gl-ink2);font-size:15.5px;line-height:1.4}
+.ob-row:not([data-key="suggestions"]) .ob-d::first-letter{text-transform:uppercase}
+/* what the steps above already say, unless the command is running and ticking them off one by one */
+.ob:not(.run) .ob-row.done:is([data-key="account"],[data-key="runtime"],[data-key="dashboard"],[data-key="plan"]){display:none}
+.ob-a{display:inline-flex;align-items:center;min-height:40px;padding:0 20px;border-radius:999px;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line);color:var(--gl-ink);font:600 15px var(--sans);white-space:nowrap;text-decoration:none}
+.ob-a:hover{background:var(--gl-btn);color:var(--gl-btn-t)}
+.gs :is(.ob-copy,.ob-a,.wz-copy,.wz-way):focus-visible{outline:3px solid var(--gl-ink);outline-offset:2px}
+.ob-log{list-style:none;margin:14px 0 0;padding:16px 20px;border-radius:16px;background:var(--gl-in);font:14px/1.8 var(--mono);color:var(--gl-ink2)}
+.ob-log:empty{display:none}
+.ob-log li.done{color:var(--gl-ok)}.ob-log li.failed{color:var(--warn)}
+/* Vibe Coder: the same panes, everything in the middle */
+:root[data-mode="vibe"] .gs-top{text-align:center}
+:root[data-mode="vibe"] .gs-top p{margin-inline:auto;font-size:21px}
+:root[data-mode="vibe"] .gs h1{font-size:clamp(44px,6.4vw,84px)}
+:root[data-mode="vibe"] .gs .wz:not(.wz-wait){padding:clamp(36px,5vw,68px) clamp(22px,5vw,64px)}
+:root[data-mode="vibe"] .gs .wz h2{font-size:clamp(32px,4.4vw,56px)}
+:root[data-mode="vibe"] .gs .wz-wait h2{font-size:22px}
+:root[data-mode="vibe"] .gs :is(.wz-sub,.wz-panel>p){margin-inline:auto;font-size:19px}
+:root[data-mode="vibe"] .gs .wz-code{background:var(--gl-in);margin-top:26px}
+:root[data-mode="vibe"] .gs .wz-field{margin-inline:auto}
+:root[data-mode="vibe"] .gs :is(.vb-ways){color:var(--gl-ink)}
+:root[data-mode="vibe"] .wz-done{grid-template-columns:minmax(0,1fr);justify-items:center}
+:root[data-mode="vibe"] .wz-ok{grid-row:auto;margin-bottom:12px}
+:root[data-mode="vibe"] .gs .wz-done .gl-btn{justify-self:center}
+:root[data-mode="vibe"] :is(.wz-skip,.gs-help){justify-content:center;text-align:center}
+.gs-help{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:28px;font-size:15.5px}
+@media (prefers-reduced-motion:reduce){.ob-live.on i,.ob-row.running .ob-g::after{animation:none}}
+@media (max-width:767px){
+  .gs{padding-top:32px}.wz-rail{padding:6px;margin:22px 0 14px}.gs .wz-rail{border-radius:22px}
+  .wz-rail li{flex-direction:column;justify-content:flex-start;gap:7px;padding:12px 6px 10px;border-radius:16px;font-size:13.5px;line-height:1.2;text-align:center}.wz-rail li>span:last-child{white-space:normal}
+  .gs .wz{padding:26px 22px 28px}.wz-field{flex-direction:column}.gs .wz-go,.ob-go{width:100%}
+  .wz-done{gap:6px 16px}.wz-ok{width:58px;height:58px;font-size:25px}
+  .gs-more>summary{padding:22px 60px 22px 22px;font-size:20px}.gs-more>summary::after{right:28px;top:28px}
+  .ob{padding:0 22px 20px}.ob-cmd{padding:18px}.ob-line{flex-wrap:wrap}.ob-line code{flex:1 0 80%}.ob-copy{width:100%}
+  .ob-row{grid-template-columns:34px minmax(0,1fr) auto;gap:2px 12px;padding:14px 0}.ob-d{grid-column:2/-1;grid-row:2}.ob-a{grid-column:3;grid-row:1}
+}
 `;
 
 /** The command's marks (packages/cli/src/tui.mjs): done, next, waiting on a person, the command's own, later. */
@@ -1351,16 +1386,16 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
       s.link ? `<a class="ob-a" href="${esc(s.link.href)}">${esc(s.link.label)}</a>` : "<span></span>"
     }</li>`;
   const STEPS = ["Name your app", "Add GenClass", "See your first visit"];
-  const rail = `<ol class="wz-rail" aria-label="Setup">${STEPS.map((t, i) => {
+  const rail = `<ol class="wz-rail gl pill" aria-label="Setup">${STEPS.map((t, i) => {
     const k = i + 1 < step || step === 3 ? "done" : i + 1 === step ? "now" : "todo";
     return `<li class="${k}"${k === "now" ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${k === "done" ? "✔" : i + 1}</span><span>${t}</span></li>`;
   }).join("")}</ol>`;
   let card: string;
   if (!f) {
-    card = `<section class="wz" aria-labelledby="wz-h"><form id="wz-name" novalidate>
+    card = `<section class="wz gl" aria-labelledby="wz-h"><form id="wz-name" novalidate>
 <h2 id="wz-h">What's your app called?</h2>
 <p class="wz-sub">The website or web app you want GenClass to watch. You can rename it later.</p>
-<div class="wz-field"><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. My Shop or myshop.com" required autofocus aria-labelledby="wz-h"><button class="wz-go" type="submit" id="wz-go"><span>Continue</span></button></div>
+<div class="wz-field"><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. My Shop or myshop.com" required autofocus aria-labelledby="wz-h"><button class="wz-go gl-btn" type="submit" id="wz-go"><span>Continue</span></button></div>
 <p class="hint" id="namehint" hidden>From the site you checked. You can change it.</p>
 <p class="wz-err" id="wz-err" role="alert"></p>
 </form></section>`;
@@ -1372,34 +1407,35 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
       command: v.command ?? setupCommand(f.token),
       appId: f.id,
       install: v.install ?? null,
+      glass: true,
       after: `\n<p class="wz-skip"><a href="/account/apps/${esc(f.id)}">Skip for now and open the dashboard</a></p>`,
     });
   } else {
-    card = `<section class="wz wz-done" aria-labelledby="wz-h">
-<h2 id="wz-h"><span class="wz-ok" aria-hidden="true">✔</span> ${esc(f.name)} is connected</h2>
-<p class="wz-sub">GenClass is watching it. Your dashboard fills in as people use your app.</p>
-<a class="wz-go" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
+    card = `<section class="wz wz-done gl" aria-labelledby="wz-h">
+<h2 id="wz-h"><span class="wz-ok" aria-hidden="true">✔</span> <span>${esc(f.name)} is connected</span></h2>
+<p class="wz-sub">Your dashboard fills in as people use your app.</p>
+<a class="wz-go gl-btn" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
 </section>`;
   }
   // the genclass command's whole setup: from step 2 on, folded until the app is connected
   const more = !f
     ? ""
-    : `<details class="gs-other gs-more"${step === 3 ? " open" : ""}><summary>More you can set up: tests, GitHub reviews, your coding agent's tools</summary>
+    : `<details class="gs-other gs-more gl"${step === 3 ? " open" : ""} data-dev><summary>Set up more <span>Tests, GitHub reviews and your coding agent</span></summary>
 <div class="gs-prog-row"><span class="gs-prog" id="gs-prog"><b>${n}</b> of ${g.steps.length} done</span></div>
-<section class="ob" id="ob" aria-labelledby="ob-h">
-<div class="ob-bar"><span class="ob-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ob-title" id="ob-h">npx genclass onboard</span><span class="ob-live" id="ob-live" role="status"><i></i><span id="ob-live-t">not running</span></span></div>
+<section class="ob" id="ob" aria-label="Set up with one command">
 <div class="ob-cmd">
-<div class="ob-ask" id="ob-ask"><p><b>One command does the whole setup.</b> Run it in your app's folder: it adds the test workflow, connects your coding agent and shows each step here.</p><button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button></div>
+<div class="ob-ask" id="ob-ask"><p><b>One command does all of it.</b> Run it in your app's folder. Each step shows up here as it happens.</p><button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button></div>
 <div id="ob-got" data-genclass-block hidden><div class="ob-line"><span class="p" aria-hidden="true">$</span><code id="ob-code"></code><button class="ob-copy" type="button" id="ob-copy">Copy</button></div><p class="ob-fine"><span id="ob-fine">Works once, for 10 minutes. Paste it to Claude Code, Cursor or Codex and they run it too.</span> <a href="#" id="ob-new">New command</a></p></div>
+<p class="ob-live" id="ob-live" role="status"><i></i><span id="ob-live-t"></span></p>
 <p class="ob-err" id="ob-err" role="alert" hidden></p>
 </div>
 <ol class="ob-rows" id="ob-rows" aria-label="The setup">${g.setup.map(row).join("")}</ol>
 <ol class="ob-log" id="ob-log" aria-label="What it did"></ol>
 </section>
 </details>`;
-  const body = `
+  const body = `${GLASS_BACK}
 <div class="sb-page gs" id="mc" tabindex="-1">
-<div class="gs-top"><div><h1>Get started</h1><p>Three steps, and GenClass is watching your app.</p></div></div>
+<div class="gs-top"><h1>${step === 3 ? "You're set up" : "Get started"}</h1><p>${step === 3 ? `GenClass is watching ${esc(f?.name ?? "your app")}.` : "Three steps, and GenClass is watching your app."}</p></div>
 ${rail}
 ${card}
 ${more}
@@ -1415,9 +1451,10 @@ ${more}
     ...orgRail("projects"),
     here: "start",
     railLabel: "Organization",
-    css: DASH_CSS + ORG_CSS + WAYS_CSS + GS_CSS,
+    css: DASH_CSS + ORG_CSS + WAYS_CSS + GLASS_CSS + GS_CSS,
+    glass: true,
     body: body + appNamesJson(v.projects),
-    script: CLIENT_JS + (f ? ONBOARD_JS : SITE_CHECKED_JS) + WAYS_JS + WIZARD_JS,
+    script: CLIENT_JS + (f ? ONBOARD_JS : SITE_CHECKED_JS) + WAYS_JS + WIZARD_JS + GLASS_JS,
   });
 }
 
@@ -1471,7 +1508,7 @@ export const ONBOARD_JS = `
   var MARK = ${JSON.stringify(OB_MARK)};
   var KEY = { "github-app": "github" };
   var made = 0, seen = "", timer = null, began = Date.now();
-  function live(t, on){ $("ob-live-t").textContent = t; $("ob-live").className = "ob-live" + (on ? " on" : ""); }
+  function live(t, on){ $("ob-live-t").textContent = t; $("ob-live").className = "ob-live" + (on ? " on" : ""); $("ob").classList.toggle("run", on); }
   function row(key, state, detail, running){
     var li = document.querySelector('.ob-row[data-key="' + key + '"]'); if (!li) return;
     li.className = "ob-row " + (running ? "running" : state);
@@ -1579,8 +1616,8 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 <form class="pnl newp" id="new-app" novalidate>
-  <div class="pnl-h"><h1>${v.shopify ? "Add your Shopify store" : "Create a new app"}</h1></div>
-  <div class="frow"><label for="org">Organization</label><div><select id="org" disabled><option>${esc(org)}</option></select></div></div>
+  <div class="pnl-h"><h1 data-dev>${v.shopify ? "Add your Shopify store" : "Create a new app"}</h1><h1 data-vibe>${v.shopify ? "What's your store called?" : "What's your app called?"}</h1></div>
+  <div class="frow" data-dev><label for="org">Organization</label><div><select id="org" disabled><option>${esc(org)}</option></select></div></div>
   <div class="frow"><label for="appname">${v.shopify ? "Store name" : "App name"}</label><div><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="${v.shopify ? "e.g. My Store" : "e.g. Acme checkout"}" required autofocus${v.suggested ? ` value="${esc(v.suggested)}"` : ""}><p class="hint" id="namehint"${v.suggested ? "" : " hidden"}>${v.site ? "From the website you typed. You can change it." : "From the site you checked. You can change it."}</p></div></div>
   <div class="pnl-f"><p class="err" id="newerr" role="alert"></p><div class="row"><a class="btn ghost" href="/account">Cancel</a><button class="btn" type="submit" id="newgo"><span>Create app</span></button></div></div>
 </form>

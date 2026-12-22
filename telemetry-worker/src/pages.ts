@@ -10,6 +10,7 @@
 
 import { HEAT_CSS, HEAT_JS, heatSections } from "./heat-ui.js";
 import { CYBER_CSS, CYBER_JS, cyberSection } from "./cyber-ui.js";
+import { DASH_NAV, VIBE_FOOT, VIBE_JS, vibeSections } from "./vibe-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
@@ -18,6 +19,7 @@ import { connectWays, shopifySteps, WAYS_CSS, WAYS_JS } from "./connect-ways.js"
 import { siteCheckCard, SITE_CHECK_CSS, SITE_CHECK_JS } from "./site-check.js";
 import type { Install } from "./installs.js";
 import { markSvg } from "./mark.js";
+import { MODE_CSS, MODE_HEAD_JS, MODE_JS, modeSwitch } from "./mode.js";
 import { SOURCE_JS, sourceHref, type SignupSource } from "./source.js";
 import { COPY_JS, icon, ICON_LINKS, LOCK_JS, STUDIO_FONTS, studioPage, THEME_COLOR_METAS, THEME_HEAD_JS, THEME_JS, themeButton, type ProductMenu, type RailItem } from "./studio.js";
 
@@ -275,6 +277,8 @@ export interface ShellOptions {
    * same backdrop as /admin's sign-in) on the right. The script is the site's, loaded under this page's nonce.
    */
   mesh?: boolean;
+  /** false: no Dev / Vibe Coder switch and always the Dev look (the Shopify app's pages, which Shopify reviews as they are). */
+  mode?: false;
   /** A page with a lock form (/start, the unlock page): the passkey and password helpers (studio.ts LOCK_JS). */
   lock?: boolean;
   /**
@@ -294,13 +298,13 @@ export interface ShellOptions {
 export const MESH_SCRIPT = "https://genclass.dev/signin-mesh.js?v=2";
 
 /** As on genclass.dev: Docs, Sign in, the theme button and one compact green button. Narrow screens drop Docs. */
-const DEFAULT_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login">Sign in</a>${themeButton("thm")}<a class="btn" href="/start">Get started</a>`;
+const DEFAULT_NAV = `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login">Sign in</a>${modeSwitch()}${themeButton("thm")}<a class="btn" href="/start">Get started</a>`;
 
 /**
  * The nav of /start itself, its setup page and the unlock page: no button to the page you are on. `query` ("" or
  * "?src=..." ready for an href) is where a /start visitor came from, carried on to the sign-in page (src/source.ts).
  */
-const quietNav = (query = ""): string => `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login${query}">Sign in</a>${themeButton("thm")}`;
+const quietNav = (query = ""): string => `<a class="dc" href="https://genclass.dev/docs">Docs</a><a href="/login${query}">Sign in</a>${modeSwitch()}${themeButton("thm")}`;
 export const QUIET_NAV = quietNav();
 
 /** Where the visitor came from as the start of a query, ready for an href ("" when the address carried nothing). */
@@ -329,7 +333,8 @@ function searchMeta(title: string, opts: ShellOptions): string {
  * keeps where the visitor came from and the page's links that lead to a sign-up carry it.
  */
 export function shell(nonce: string, title: string, body: string, script: string, opts: ShellOptions = {}): string {
-  const header = opts.bare ? "" : `<header class="top"><div class="wrap">${LOGO}
+  const moded = opts.mode !== false;
+  const header = opts.bare ? (moded ? `${modeSwitch("corner")}\n` : "") : `<header class="top"><div class="wrap">${LOGO}
 <nav>${opts.nav ?? DEFAULT_NAV}</nav></div></header>
 `;
   return `<!doctype html>
@@ -342,18 +347,47 @@ export function shell(nonce: string, title: string, body: string, script: string
 <title>${esc(title)}</title>
 ${searchMeta(title, opts)}${ICON_LINKS}
 ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
-<script nonce="${nonce}">${THEME_HEAD_JS}</script>
+<script nonce="${nonce}">${THEME_HEAD_JS}${moded ? MODE_HEAD_JS : ""}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${STUDIO_FONTS}">
-<style nonce="${nonce}">${CSS}</style>
+<style nonce="${nonce}">${CSS}${MODE_CSS}${SHELL_MODE_CSS}</style>
 </head>
 <body${opts.mesh ? ' class="mesh"' : ""}>
 <a class="skip" href="#${esc(opts.skip ?? "main")}">Skip to content</a>
 ${header}<main class="wrap" id="main">${body}</main>
-<script nonce="${nonce}">${SOURCE_JS}${COPY_JS}${THEME_JS}${opts.lock ? LOCK_JS : ""}${SNIPPETS_JS}${script}</script>
+<script nonce="${nonce}">${SOURCE_JS}${COPY_JS}${THEME_JS}${moded ? MODE_JS : ""}${opts.lock ? LOCK_JS : ""}${SNIPPETS_JS}${script}</script>
 ${opts.mesh ? `<canvas data-mesh aria-hidden="true"></canvas>\n<script nonce="${nonce}" src="${MESH_SCRIPT}" defer></script>\n` : ""}</body>
 </html>`;
 }
+
+/**
+ * Vibe Coder on the plain-frame pages (sign-in, /start, the setup page, the unlock page, GitHub's pages): one column in
+ * the middle, big sans type, ink buttons. The words these pages drop are marked data-dev where they are written.
+ */
+const SHELL_MODE_CSS = `
+.auth-h{display:flex;align-items:center;justify-content:space-between;gap:16px}
+:root[data-mode="vibe"] :is(h1,.lead){text-wrap:balance}
+:root[data-mode="vibe"] main h1{font-family:var(--sans);font-weight:600;font-size:clamp(38px,5.4vw,68px);line-height:1.01;letter-spacing:-.045em}
+:root[data-mode="vibe"] main .lead{font-size:clamp(18px,1.7vw,22px);line-height:1.42;color:var(--ink2)}
+:root[data-mode="vibe"] :is(.btn.green,.btn.prov.green){background:var(--ink);border-color:var(--ink);color:var(--paper)}
+:root[data-mode="vibe"] main .btn:not(.sm){min-height:56px;font-size:17px;font-weight:600}
+:root[data-mode="vibe"] :is(.auth,.acct-form,.st) input{min-height:54px;font-size:17px;border-color:#C9C9C4}
+:root[data-mode="vibe"] :is(.auth,.acct-form,.st) label{font:500 15.5px var(--sans);color:var(--ink2)}
+:root[data-mode="vibe"] :is(.st,.setup){text-align:center;margin-inline:auto}
+:root[data-mode="vibe"] :is(.st-card,.cmdbox){text-align:left}
+:root[data-mode="vibe"] .setup .row{justify-content:center}
+:root[data-mode="vibe"] body:not(.mesh) main{text-align:center}
+:root[data-mode="vibe"] body:not(.mesh) main :is(.lead,.gh-note,.cp-sub,.stack>p,.h2l){margin-inline:auto}
+:root[data-mode="vibe"] body:not(.mesh) main :is(.gh-cta,.gh-form,.row){justify-content:center}
+:root[data-mode="vibe"] body:not(.mesh) main .card{border:0;background:none;padding:0}
+:root[data-mode="vibe"] main :is(.gh-note,.cp-sub,.small,.opt,.hint){font-size:15.5px}
+:root[data-mode="vibe"] main .cprompt{justify-items:center}
+@media (max-width:480px){header.top nav:has(.mode-t):has(.btn) a:not(.btn){display:none}header.top nav:has(.mode-t){gap:10px}header.top:has(.mode-t):has(nav .btn) .logo{font-size:0;gap:0}}
+:root[data-mode="vibe"] main .gh-wf{margin-inline:auto}:root[data-mode="vibe"] main .gh-wf label{text-align:left}
+:root[data-mode="vibe"] .setup ol{list-style:none;padding:0}:root[data-mode="vibe"] .setup ol li{padding:0;justify-content:center}
+:root[data-mode="vibe"] .setup-status i{display:none}
+.lnk.ul{text-decoration:underline;text-underline-offset:4px;color:inherit}
+`;
 
 /** Header links for a signed-in page: the apps, the docs, and a sign-out form (POST /logout, same-origin). */
 export const SIGNED_IN_NAV =
@@ -481,7 +515,7 @@ export function startPage(nonce: string, opts: { error?: string; name?: string; 
     <button class="btn green xl" id="go" type="submit">Create dashboard</button>
   </form>
   <p class="st-alt">Have an account? <a href="/login${came}">Sign in</a></p>
-  <p class="st-alt">Or set everything up with one command in your app's folder: <code>npx genclass</code>. <a href="https://genclass.dev/docs/cli">How it works</a></p>
+  <p class="st-alt" data-dev>Or set everything up with one command in your app's folder: <code>npx genclass</code>. <a href="https://genclass.dev/docs/cli">How it works</a></p>
 </div>
 <style nonce="${nonce}">${START_CSS}</style>`;
   return shell(nonce, "Create your dashboard | GenClass", body, START_JS, { account: true, nav: quietNav(came), lock: true });
@@ -773,12 +807,13 @@ export function openSourcePage(nonce: string): string {
 <style nonce="${nonce}">${OSS_CSS}</style>
 <section class="stack mt-xl">
   <h1>GenClass without an account</h1>
-  <p class="lead">The open-source parts only, Apache-2.0: the runtime in your app's pages, and the MCP server and the
+  <p class="lead" data-vibe>Copy this into your AI. It adds GenClass to your app, and there is nothing to sign up for.</p>
+  <p class="lead" data-dev>The open-source parts only, Apache-2.0: the runtime in your app's pages, and the MCP server and the
   page check on your machine. No sign-in and no token to paste: the runtime's anonymous diagnostics stay on, and the
   init command gives the app its free dashboard link; one choice below sends nothing to genclass.dev at all.</p>
 </section>
 <section class="card stack">
-  <fieldset class="copts" id="choices">
+  <fieldset class="copts" id="choices" data-dev>
     <legend class="cp-sub">What the prompt sets up (both off is observe: it only reports; tick Guard, and Heal, when you trust it)</legend>
     ${choiceOpt("guard", "Guard", "GenClass fixes what it is sure of, reversibly: it drops a stale response, fixes a CSS bug on the page.", { on: d.guard })}
     ${choiceOpt("heal", "Heal", "With Guard: the heal mode, which also blocks a repeat, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync. Wrong interventions: 0.59% on held-out simulated apps at the default setting, 0.00% on held-out real apps (model 0.2.0).", { sub: true, on: d.heal })}
@@ -793,7 +828,8 @@ export function openSourcePage(nonce: string): string {
     <textarea class="cp-text" id="cpt" readonly hidden aria-label="The prompt, to copy by hand" rows="8">${esc(prompt)}</textarea>
   </div>
 </section>
-<section class="stack">
+<p class="lead" data-vibe>It watches and reports. Its counts and decisions go to genclass.dev, never the text on your page. <button class="lnk ul" type="button" data-mode-set="dev">Show me every choice</button></p>
+<section class="stack" data-dev>
   <h2 class="h2l">What leaves your network</h2>
   <ul class="facts">
     <li>To genclass.dev, with the defaults: the package name, once, when <code>init</code> creates the app's free dashboard link (the link stays in <code>.genclass.local</code>, which init adds to <code>.gitignore</code>), and then the runtime's anonymous diagnostics from public hosts: its decisions and counts with the app's hostname and the route without ids, no text from the page unless the app opts in, never from local hosts (every field: <a href="${repo}/blob/main/packages/runtime/TELEMETRY.md">TELEMETRY.md</a>). With <b>Nothing sent to genclass.dev</b> ticked: nothing; there is no token, and <code>telemetry: false</code> turns the diagnostics off.</li>
@@ -803,7 +839,7 @@ export function openSourcePage(nonce: string): string {
     <li>The runtime, the MCP server, the model's training code and the collector behind genclass.dev are on <a href="${repo}">GitHub</a> under the Apache-2.0 license; the model's weights are on npm as <code>@genclass/runtime-model</code> (Apache-2.0).</li>
   </ul>
 </section>
-<section class="stack cmds">
+<section class="stack cmds" data-dev>
   <h2 class="h2l">Or run the commands yourself</h2>
   ${cmd("Add the runtime to your app", `npx ${RUNTIME_PKG} init`)}
   ${cmd("Connect the dev pages to the MCP server: Vite", `${AGENT_LINK_HEAD}\nif (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime);`)}
@@ -812,7 +848,7 @@ export function openSourcePage(nonce: string): string {
   ${cmd("Check a page for visual bugs", `npx ${RUNTIME_PKG} scan http://localhost:5173/ --local`)}
   <p class="muted small">init shows the diff and asks before it writes; with <code>--no-telemetry</code> nothing is sent to genclass.dev; the mode is observe (it only reports) until you add <code>--mode guard</code> or <code>--mode heal</code>. Other agents: <code>npx -y ${MCP_PKG} config &lt;client&gt;</code> prints the block for Cursor, VS Code, Codex, Gemini CLI and others; with <code>--no-telemetry</code> keep <code>GENCLASS_DASHBOARD</code> and <code>GENCLASS_REPORT</code> out of it; otherwise <code>GENCLASS_DASHBOARD</code> may name the link from <code>.genclass.local</code>, so <code>genclass_analytics</code> reads the app's production numbers. The scan needs Playwright (<code>npm i -D playwright &amp;&amp; npx playwright install chromium</code>).</p>
 </section>
-<footer>The link init makes is the free dashboard, with no account; <a href="/signup">create a free account</a> to keep several apps in one place.
+<footer data-dev>The link init makes is the free dashboard, with no account; <a href="/signup">create a free account</a> to keep several apps in one place.
 Want a dashboard without sending data to us? The collector is open source too:
 <a href="${repo}/blob/main/telemetry-worker/README.md#self-host-the-collector-private-mode">run it on your own Cloudflare account</a>.</footer>`;
   const script = `
@@ -1287,9 +1323,8 @@ const DASH_JS = `
   //   Needs attention  problems on 1 in 200 to 1 in 50; errors; checks that are not cosmetic on 1 in 10 or more
   //   Serious          problems on 1 in 50 to 1 in 10
   //   Critical         problems on 1 in 10 page loads or more
-  function verdict(S){
+  function verdictOf(S){
     var T0 = S.totals, loads = T0.sessions || 0, errs = T0.errors || 0, range = lower(RANGE[S.range]);
-    var host = document.getElementById("verdict"); if (!host) return;
     // a check fix still in place counts as fixed live, like the model's
     var bugs = Math.max(0, (T0.detections || 0) - (T0.interventions || 0)), chk = Math.max(0, (T0.checks || 0) - checkFixed(S));
     function pctOf(x){ var p = 100 * x / loads; return p < 1 ? "under 1%" : Math.round(p) + "%"; }
@@ -1309,6 +1344,10 @@ const DASH_JS = `
       sub = felt ? plural(chk, "measured check", "measured checks") + " not fixed live" + on(chk) : plural(chk, "cosmetic issue", "cosmetic issues") + on(chk);
       v = (loads ? felt / loads >= 0.1 : felt >= 100) ? ["warn", "Needs attention", sub] : ["minor", "Minor issues", sub];
     } else v = ["minor", "Minor issues", "All fixed live, not yet in the code"];
+    return v;
+  }
+  function verdict(S){
+    var v = verdictOf(S), host = document.getElementById("verdict"); if (!host) return;
     host.classList.remove("ok", "minor", "warn", "bad"); host.classList.add(v[0]);
     document.getElementById("verdictt").textContent = v[1];
     document.getElementById("verdicts").textContent = v[2];
@@ -2700,6 +2739,7 @@ const DASH_JS = `
   function choicesSync(){ var g0 = choiceBox.querySelector('[data-choice="guard"]'), h0 = choiceBox.querySelector('[data-choice="heal"]'); if (g0 && h0) { h0.disabled = !g0.checked; if (!g0.checked) h0.checked = false; } var a0 = choiceBox.querySelector('[data-choice="agent"]'); if (a0 && a0.checked && !agentLink) a0.checked = false; promptNow(); }
   if (choiceBox) { promptNow(); window.addEventListener("pageshow", choicesSync); }
 
+${VIBE_JS}
   function render(S){
     shownS = S;
     // the fix prompts' lock: this answer's, or the app's own while the tour shows the sample (which has none)
@@ -2728,8 +2768,8 @@ const DASH_JS = `
     document.getElementById("content").classList.toggle("hidden", !live);
     ["period", "mdcopy", "verdict"].forEach(function(id){ var n = document.getElementById(id); if (n) n.classList.toggle("hidden", !live); });
     // no data: the sidebar's counts are emptied too, so a sample the tour showed leaves none of its numbers behind
-    if (!live) { ["c-trend", "c-found", "c-pages", "c-did"].forEach(function(id){ var n = document.getElementById(id); if (n) n.textContent = ""; }); return; }
-    verdict(S); tiles(S); usage(S); advisor(S); fixAll(S); trend(S); possibleTrend(S); cards(S); errorCards(S); possibleCards(S); pages(S); acted(S); health(S); stages(S); agentLog(S); loop(S); recent(S); visits(S); advanced(S); proLock(S);
+    if (!live) { ["c-trend", "c-found", "c-pages", "c-did"].forEach(function(id){ var n = document.getElementById(id); if (n) n.textContent = ""; }); vbRender(S, false); return; }
+    verdict(S); tiles(S); usage(S); advisor(S); fixAll(S); trend(S); possibleTrend(S); cards(S); errorCards(S); possibleCards(S); pages(S); acted(S); health(S); stages(S); agentLog(S); loop(S); recent(S); visits(S); advanced(S); proLock(S); vbRender(S, true);
     var B2 = S.breakdowns, T2 = S.totals;
     function put(id, t){ var n = document.getElementById(id); if (n) n.textContent = t; }
     put("c-trend", fmt(problemsOf(S)));
@@ -2759,6 +2799,9 @@ const DASH_JS = `
     };
     var PARENT = { "export": "settings" }, SCROLL = { did: 1, "possible-s": 1, "ix-sources": 1, "ix-devices": 1, "ix-sessions": 1, "ix-entry": 1, "ix-funnels": 1, clicks: 1, moves: 1, keys: 1, usage: 1, advisor: 1, getc: 1, adv: 1, "mcp-tools": 1, "mcp-json": 1, moveproj: 1, delproj: 1 };
     var links = [].slice.call(document.querySelectorAll(".snav a, .sb-pm a"));
+    // the simple mode's bar: which of its links a view belongs to, and Watch's three tabs
+    var BAR = { overview: "top", live: "live", recordings: "live", heat: "live", problems: "found", pages: "found", activity: "found", loop: "found", visitors: "visits" };
+    var bar = [].slice.call(document.querySelectorAll(".vb-nav a")), tabs = [].slice.call(document.querySelectorAll(".vb-tabs a"));
     var parts = [].slice.call(document.querySelectorAll("[data-v]"));
     var current = null;
     function has(s, v){ return (" " + s.getAttribute("data-v") + " ").indexOf(" " + v + " ") >= 0; }
@@ -2776,6 +2819,8 @@ const DASH_JS = `
       var r = links.filter(function(a){ return inRail(a) && hrefOf(a) === id && a.getClientRects().length; })[0] || links.filter(function(a){ return inRail(a) && VIEW[hrefOf(a)] === rv; })[0];
       var m = links.filter(function(a){ return !inRail(a) && hrefOf(a) === id; })[0] || links.filter(function(a){ return !inRail(a) && VIEW[hrefOf(a)] === v; })[0];
       links.forEach(function(a){ a.setAttribute("aria-current", String(a === r || a === m)); });
+      bar.forEach(function(a){ a.setAttribute("aria-current", String(hrefOf(a) === (BAR[v] || (v === "health" || v === "cyber" ? "top" : "settings")))); });
+      tabs.forEach(function(a){ var on = hrefOf(a) === v; a.classList.toggle("on", on); a.setAttribute("aria-current", String(on)); });
       var t = TITLE[v], vt = document.getElementById("vtitle"), vd = document.getElementById("vdesc");
       if (vt) { vt.textContent = t ? t[0] : ""; vt.classList.toggle("hidden", !t); }
       if (vd) { vd.textContent = t && t[1] ? t[1] : ""; vd.classList.toggle("hidden", !(t && t[1])); }
@@ -2791,7 +2836,7 @@ const DASH_JS = `
       try { history.replaceState(null, "", "#" + id); } catch (x) {}
     }
     document.addEventListener("click", function(e){
-      var a = e.target && e.target.closest ? e.target.closest("a[data-goto], .snav a, .sb-pm a") : null; if (!a) return;
+      var a = e.target && e.target.closest ? e.target.closest("a[data-goto], .snav a, .sb-pm a, .vb-nav a") : null; if (!a) return;
       var id = a.getAttribute("data-goto") || (hrefOf(a) && (a.getAttribute("href") || "").charAt(0) === "#" ? hrefOf(a) : "");
       if (id) go(e, id);
     });
@@ -2823,7 +2868,7 @@ const DASH_JS = `
         if (!r.ok) throw new Error("HTTP " + r.status); return r.json();
       })
       .then(function(S){ realS = S; if (!sampling) render(S); })
-      .catch(function(e){ document.getElementById("updated").textContent = "Could not load stats (" + e.message + "). Retrying in a minute."; })
+      .catch(function(e){ document.getElementById("updated").textContent = "Could not load stats (" + e.message + "). Retrying in a minute."; [].forEach.call(document.querySelectorAll(".vb-wait"), function(n){ n.textContent = "We could not get your numbers. Trying again in a minute."; }); })
       .then(function(){ btn.disabled = false; }));
   }
   // what the recordings show, once per period (never on the minute's refresh); the views that name problems are drawn
@@ -2839,7 +2884,7 @@ const DASH_JS = `
         if (r !== range || !j || j.ok !== true || !Array.isArray(j.problems)) return;
         var list = j.problems.filter(function(p){ return p && typeof p.kind === "string" && typeof p.title === "string" && typeof p.page === "string" && RANK[p.impact] != null && num(p.visits) && p.of > 0 && num(p.times) && Array.isArray(p.recs); });
         REC = { range: r, problems: list, more: num(j.more) ? j.more : 0 };
-        if (list.length && shownS && shownS.lastEvent && !sampling && shownS.range === r) { advisor(shownS); fixAll(shownS); cards(shownS); }
+        if (list.length && shownS && shownS.lastEvent && !sampling && shownS.range === r) { advisor(shownS); fixAll(shownS); cards(shownS); vbRender(shownS, true); }
       })
       .catch(function(){});
   }
@@ -3250,7 +3295,7 @@ const MCP_TOOLS: [string, string][] = [
 
 /** The MCP view: connect a coding agent (client, options, configuration, prompt), the agent link, the tools, the data. */
 function mcpView(acct: boolean, privateLink: boolean, member = false): string {
-  return `<div id="mcp" data-v="mcp">
+  return `<div id="mcp" data-v="mcp" data-both>
 <section class="blk">
   <div class="blk-h"><h2>Connect your agent</h2><span class="aside">${MCP_PKG}</span></div>
   <div class="mcpc" data-mcp data-genclass-block></div>
@@ -3259,13 +3304,13 @@ function mcpView(acct: boolean, privateLink: boolean, member = false): string {
   <div class="blk-h"><h2>Agent access</h2><span class="aside">GENCLASS_DASHBOARD</span></div>
   ${agentAccess(acct, privateLink, member)}
 </section>
-<section class="blk" id="mcp-tools">
+<section class="blk" id="mcp-tools" data-dev>
   <div class="blk-h"><h2>Tools</h2><span class="aside">${MCP_TOOLS.length}</span></div>
   <div class="tablewrap"><table class="dt tools-t"><thead><tr><th>Tool</th><th>Does</th></tr></thead><tbody>
   ${MCP_TOOLS.map(([n, d]) => `<tr><td>${n}</td><td>${esc(d)}</td></tr>`).join("\n  ")}
   </tbody></table></div>
 </section>
-<section class="blk" id="mcp-json">
+<section class="blk" id="mcp-json" data-dev>
   <div class="blk-h"><h2>JSON</h2><span class="aside">Read only</span></div>
   <pre class="code" id="jsonurl" data-genclass-block>${member ? "Ask the app's owner for the agent link." : "Create an agent link first."}</pre>
 </section>
@@ -3308,9 +3353,9 @@ export function dashboardPage(
   // what a new app's dashboard says first: Get started's own card (src/connect-ways.ts: the coding agent's prompt, the
   // command, the script tag, and the wait), so a person who left Get started finds the same prompt here; a
   // self-hosted collector (no CLI, its own endpoint) keeps the steps that open the Connect dialog
-  const sentryLine = `<p class="fine">No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>`;
+  const sentryLine = `<p class="fine" data-dev>No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>`;
   const nodata = opts.endpoint
-    ? `<section id="nodata" class="blk first hidden" data-v="overview problems pages activity visitors health loop">
+    ? `<section id="nodata" class="blk first hidden" data-both data-v="overview problems pages activity visitors health loop">
   <h2>Connect your app</h2>
   <ol class="steps">
     <li><span class="no">1</span><div><b>Add the key</b></div><button class="btn sm" type="button" data-open="m-connect" data-tab="fw">Connect</button></li>
@@ -3320,7 +3365,7 @@ export function dashboardPage(
   </ol>
   ${sentryLine}
 </section>`
-    : `<section id="nodata" class="nd first hidden" data-v="overview problems pages activity visitors health loop">
+    : `<section id="nodata" class="nd first hidden" data-both data-v="overview problems pages activity visitors health loop">
 ${acct && opts.site ? siteCheckCard(opts.site) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null })}
 <p class="nd-also">More: <button class="lnk" type="button" data-open="m-connect" data-tab="fw">every framework and option</button><span aria-hidden="true"> · </span><a class="lnk" href="#mcp" data-goto="mcp">your coding agent's tools (MCP)</a><span aria-hidden="true"> · </span><button class="lnk" type="button" data-open="m-connect" data-tab="ana">visitor analytics</button></p>
 ${sentryLine}
@@ -3333,8 +3378,8 @@ ${sentryLine}
     analytics: promptBlock(project.token, where, opts.endpoint ?? null, "Paste it into your coding agent."),
     choices: { agent: member ? null : acct ? (opts.privateLink ? "replace" : "new") : "this" },
   });
-  const settings = `<div id="settings" data-v="settings">
-<section class="blk">
+  const settings = `<div id="settings" data-v="settings" data-both>
+<section class="blk" data-dev>
   <div class="blk-h"><h2>General</h2></div>
   <div class="keyrow"><div class="k">Project name</div><div class="kval"><span>${esc(project.name)}</span></div></div>
   ${acct && opts.id ? `<div class="keyrow"><div class="k">Project ID</div><div class="kval"><code id="sid">${esc(opts.id)}</code><button class="btn sm ghost" type="button" data-copy="${esc(opts.id)}" data-target="sid" aria-label="Copy the project ID">Copy</button></div></div>` : ""}
@@ -3346,10 +3391,10 @@ ${sentryLine}
   <div class="blk-h"><h2>API keys</h2></div>
   <div class="keyrow"><div class="k">Project key</div><div class="kval" data-genclass-block><code id="skey">${t}</code><button class="btn sm ghost" type="button" data-copy="${t}" data-target="skey" aria-label="Copy the project key">Copy</button></div>
   <p class="kn">Safe to use in front-end code. <button class="lnk" type="button" data-open="m-connect" data-tab="fw">How to add it</button></p></div>
-  <div class="keyrow"><div class="k">Sentry DSN</div><div class="kval" data-genclass-block><code id="sdsn">${dsn}</code><button class="btn sm ghost" type="button" data-copy="${dsn}" data-target="sdsn" aria-label="Copy the DSN">Copy</button></div>
+  <div class="keyrow" data-dev><div class="k">Sentry DSN</div><div class="kval" data-genclass-block><code id="sdsn">${dsn}</code><button class="btn sm ghost" type="button" data-copy="${dsn}" data-target="sdsn" aria-label="Copy the DSN">Copy</button></div>
   <p class="kn">For an app with no web page (a desktop app, a server, a script): give this DSN to its Sentry SDK and its errors are listed on the overview, under Errors. Only each error's type, message, place and stack frames are kept.</p></div>
 </section>
-<section class="blk">
+<section class="blk" data-dev>
   <div class="blk-h"><h2>Agent access</h2><span class="aside">For @genclass/mcp</span></div>
   ${agentAccess(!!acct, !!opts.privateLink, member)}
 </section>
@@ -3448,10 +3493,11 @@ ${
   </div>
   <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""}><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" type="button" aria-label="Copy this period as Markdown">Copy as Markdown</button></div>
 </header>
+${vibeSections({ cyber: !!acct?.current })}
 ${connect}
 ${nodata}
 <div id="content" class="hidden">
-<div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop"><div class="minw0"><b id="prolockt">Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
+<div class="prolock hidden" id="prolock" data-both data-v="overview problems pages activity visitors health loop"><div class="minw0"><b id="prolockt">Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
 <div class="uh" data-v="overview"><h2 id="advn">Needs attention</h2><div class="acts"><button class="btn sm hidden" type="button" id="fixall2" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button><a class="btn sm ghost" href="#found" data-goto="found">All problems</a></div></div>
 <div class="adv" id="advisor" data-v="overview" data-tour="20|Fix what matters first|The worst problems come first, each with a prompt to paste into your coding agent." data-tour-view="advisor"></div>
 <div class="ovtop" data-v="overview">
@@ -3507,7 +3553,7 @@ ${nodata}
   <div class="blk-h"><h2>All breakdowns</h2><span class="aside">Top 10 each</span></div>
   <div class="kv" id="adv"></div>
 </section>
-<section class="blk" id="recent-s" data-v="activity">
+<section class="blk" id="recent-s" data-v="activity" data-both>
   <div class="blk-h"><h2>Recent activity</h2><span class="aside">Latest 50</span></div>
   <div class="tablewrap"><table class="dt"><thead><tr><th>Time</th><th>Page / function</th><th>What</th><th class="num">Confidence</th><th>GenClass</th><th>Mode</th></tr></thead>
   <tbody id="recent"></tbody></table></div>
@@ -3552,7 +3598,7 @@ ${nodata}
   <div id="ixsteps" class="mt-l"></div>
   <div id="ixexits" class="mt-l"></div>
 </section>
-<section class="blk" id="loop" data-v="loop" aria-labelledby="loop-h">
+<section class="blk" id="loop" data-v="loop" data-both aria-labelledby="loop-h">
   <div class="blk-h"><h2 id="loop-h">Closed-loop development</h2></div>
   <div class="flowwrap"><svg class="flow" id="loopstages" role="img" aria-labelledby="loop-h"></svg></div>
   <div class="blk-h sub"><h3 id="agentlog-h">Agent log</h3><span class="aside">Latest 50</span></div>
@@ -3570,6 +3616,7 @@ ${heatSections()}
 ${mcpView(!!acct, !!opts.privateLink, member)}
 ${settings}
 ${opts.extra?.html ?? ""}
+${VIBE_FOOT}
 </div>`;
   return studioPage(nonce, {
     title: `${project.name} | GenClass dashboard`,
@@ -3583,6 +3630,7 @@ ${opts.extra?.html ?? ""}
     rail,
     railEnd: [{ href: "#settings", label: "Project Settings", icon: "settings" }],
     railLabel: "Project",
+    simple: DASH_NAV,
     menus,
     commands: [
       { group: "Actions", label: "Connect to your project", href: "#connect", icon: "plug" },

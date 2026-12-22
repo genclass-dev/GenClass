@@ -173,8 +173,8 @@ describe("github app: its pages", () => {
     const at = (t: string) => html.indexOf(t);
     expect(at("Continue with GitHub")).toBeLessThan(at("In short"));
     expect(at("In short")).toBeLessThan(at("The one step left, with no change to your tests"));
-    expect(at("The one step left, with no change to your tests")).toBeLessThan(at('<details class="gh-more mt-l">'));
-    expect(at('<details class="gh-more mt-l">')).toBeLessThan(at("Or in your own e2e job"));
+    expect(at("The one step left, with no change to your tests")).toBeLessThan(at('<details class="gh-more mt-l" data-dev>'));
+    expect(at('<details class="gh-more mt-l" data-dev>')).toBeLessThan(at("Or in your own e2e job"));
     // opening the page asks nobody anything and keeps nothing
     expect(sql.rows("SELECT * FROM challenges")).toEqual([]);
     // a server that reviews every repository says so; one that cannot ask GitHub who someone is has no button

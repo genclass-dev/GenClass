@@ -832,7 +832,7 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(rail(fresh)).toEqual([["Name your app", "now", "1"], ["Add GenClass", "todo", "2"], ["See your first visit", "todo", "3"]]);
     expect(fresh).toContain("<h2 id=\"wz-h\">What's your app called?</h2>");
     expect(fresh).toMatch(/<input id="appname" type="text" maxlength="80"[^>]* required autofocus/);
-    expect(fresh).toContain('<button class="wz-go" type="submit" id="wz-go"><span>Continue</span></button>');
+    expect(fresh).toContain('<button class="wz-go gl-btn" type="submit" id="wz-go"><span>Continue</span></button>');
     expect(fresh).toContain('gcPost("/api/account/projects", { name: name.value })');
     expect(fresh).not.toContain('id="ob-make"');
     expect(rows(fresh)).toEqual([]);
@@ -841,17 +841,17 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await page();
     expect(rail(made)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "now", "2"], ["See your first visit", "todo", "3"]]);
-    expect(made).toContain('<h2 id="wz-h">Add GenClass to Shop</h2>');
+    expect(made).toContain('<h2 id="wz-h" data-dev>Add GenClass to Shop</h2>');
     expect(made).not.toContain('id="wz-name"');
     expect(made).toContain(`<code id="wz-cmd">${esc(setupCommand(shop.token))}</code>`);
     expect(made).toContain('aria-label="Copy the command that connects Shop"');
     expect(made).toContain(`<code id="wz-tag">${esc(`<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}" data-token="${shop.token}"></script>`)}</code>`);
     expect(made).toContain('aria-label="Copy the prompt for your coding agent"');
     // waiting for the first visit, which the page follows; the command's whole setup folded under it
-    expect(made).toContain(`<section class="wz wz-wait" id="wz-wait" data-app="${shop.id}"`);
+    expect(made).toContain(`<section class="wz wz-wait gl" id="wz-wait" data-app="${shop.id}"`);
     expect(made).toContain(`<a href="/account/apps/${shop.id}">Skip for now and open the dashboard</a>`);
-    expect(made).toContain('<details class="gs-other gs-more"><summary>');
-    expect(made).toContain('<button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button>');
+    expect(made).toContain('<details class="gs-other gs-more gl" data-dev><summary>');
+    expect(made).toContain('<button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button>');
     expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>2</b> of 4 done</span>');
     expect(rows(made)).toEqual([
       ["account", "done", "✔", "Account"],
@@ -872,10 +872,10 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     await sendBatch(t.env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
     const live = await page();
     expect(rail(live)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "done", "✔"], ["See your first visit", "done", "✔"]]);
-    expect(live).toContain("Shop is connected</h2>");
-    expect(live).toContain(`<a class="wz-go" href="/account/apps/${shop.id}">Open your dashboard</a>`);
+    expect(live).toContain("<span>Shop is connected</span></h2>");
+    expect(live).toContain(`<a class="wz-go gl-btn" href="/account/apps/${shop.id}">Open your dashboard</a>`);
     expect(live).not.toContain('id="wz-wait"');
-    expect(live).toContain('<details class="gs-other gs-more" open><summary>');
+    expect(live).toContain('<details class="gs-other gs-more gl" open data-dev><summary>');
     expect(rows(live).map((r) => r.slice(0, 2))).toEqual([["account", "done"], ["runtime", "done"], ["dashboard", "done"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
     expect(live).toContain('<span class="gs-prog" id="gs-prog"><b>4</b> of 4 done</span>');
     expect(live).toContain("signed in, here and in your terminal");

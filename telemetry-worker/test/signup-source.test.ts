@@ -181,7 +181,7 @@ describe("sign-up source: /signup, /login and /start read ?src= and ?from= and c
     const q = "?src=launch-hn&amp;from=news.ycombinator.com";
     expect(page).toContain(`<form id="f" class="st-card" method="post" action="/start${q}" data-lock>`);
     expect(page).toContain(`<p class="st-alt">Have an account? <a href="/login${q}">Sign in</a></p>`);
-    expect(page).toContain(`<a href="/login${q}">Sign in</a><button`);
+    expect(page).toContain(`<a href="/login${q}">Sign in</a><div class="mode-t"`);
     // the page's script posts to the form's own query
     expect(page).toContain('gcLkPost("/start" + (f.getAttribute("action") || "").replace(/^[^?]*/, ""), b)');
     const bare = await (await call(env, "GET", "/start", { origin: null })).text();
@@ -199,7 +199,7 @@ describe("sign-up source: /signup, /login and /start read ?src= and ?from= and c
     const setupHtml = await (await call(env, "GET", made.headers.get("location")!, { origin: null, cookie: link })).text();
     expect(setupHtml).toContain('id="save" href="/signup?next=%2Faccount%3Fsave%3D1&amp;src=launch-hn&amp;from=news.ycombinator.com">Save to an account</a>');
     // the setup page's own Sign in (its header) leads to a page that can make an account too, so it carries them as well
-    expect(setupHtml).toContain(`<a href="/login${q}">Sign in</a><button`);
+    expect(setupHtml).toContain(`<a href="/login${q}">Sign in</a><div class="mode-t"`);
     expect(setupHtml).not.toContain('href="/login"');
     // without them, and for a browser with Global Privacy Control, the pages are as they were
     const plain = await call(env, "POST", "/start", form);
@@ -207,7 +207,7 @@ describe("sign-up source: /signup, /login and /start read ?src= and ?from= and c
     const plainLink = plain.headers.getSetCookie().map((c) => c.split(";")[0]!).join("; ");
     const plainSetup = await (await call(env, "GET", plain.headers.get("location")!, { origin: null, cookie: plainLink })).text();
     expect(plainSetup).toContain('id="save" href="/signup?next=%2Faccount%3Fsave%3D1">Save to an account</a>');
-    expect(plainSetup).toContain('<a href="/login">Sign in</a><button');
+    expect(plainSetup).toContain('<a href="/login">Sign in</a><div class="mode-t"');
     const quiet = await call(env, "POST", `/start?${CAME}`, { ...form, headers: { ...form.headers, ...GPC } });
     expect(quiet.headers.get("location")).toMatch(/^\/start\/[A-Za-z0-9]{32}$/);
     expect(await (await call(env, "GET", `/start?${CAME}`, { origin: null, headers: GPC })).text()).toContain('action="/start" data-lock>');

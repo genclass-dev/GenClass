@@ -46,7 +46,7 @@ describe("on version 9's plans (Free without visitor analytics, export, forwardi
     // the sections are there and say which plans have them; no forms
     expect(page).toContain('<p class="intro">Included in Solo Dev, Startup and Enterprise. <a href="/account/billing">See plans</a></p>');
     // the problem sections give way to one banner with the way to Pro, shown by the page script when the stats say so
-    expect(page).toContain('<div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop">');
+    expect(page).toContain('<div class="prolock hidden" id="prolock" data-both data-v="overview problems pages activity visitors health loop">');
     expect(page).not.toContain('id="exf"');
     expect(page).not.toContain("data-kind=");
     // the Visitors view has its upgrade panel, shown by the page script when the stats say analytics are left out
