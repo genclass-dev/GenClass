@@ -48,7 +48,7 @@ command = "node scripts/cluks-docs.mjs"
 # deploy) to every release once release.yml has published it and jsDelivr serves it: 0.3.0-beta.5 now, "0.3.0" at 0.3.0
 # (with RUNTIME_PKG).
 [vars]
-RUNTIME_ON_NPM = "0.3.0"
+RUNTIME_ON_NPM = "0.3.3"
 # The most model calls this server makes in a UTC day, for every account, store and background job together
 # (src/model-budget.ts; README "What the model can cost"). At 1000, on gpt-6.2-sol, a day costs at most about $263 in
 # ordinary English and never more than $432, whatever is asked. "0" asks no model. Unset or not a whole number: the default in the code, which is the same 1000.

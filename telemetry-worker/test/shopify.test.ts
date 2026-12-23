@@ -6,7 +6,8 @@ import { createHmac } from "node:crypto";
 import { handle } from "../src/collector.js";
 import { signSessionToken, verifySessionToken, cleanShop } from "../src/shopify/session.js";
 import { readSettings, runtimeConfig } from "../src/shopify/store.js";
-import { SELF_RUNTIME_SRI } from "../src/self.js";
+import { EARLIER_RUNTIMES } from "../src/shopify/routes.js";
+import { SELF_RUNTIME, SELF_RUNTIME_SRI } from "../src/self.js";
 import { call, ORIGIN, sendBatch, setup, signedIn, now, resetClock, advance, detection, type Fetch } from "./account-helpers.js";
 import { APP, KEY, SECRET, SHOP, api, claims, fakeShopify, open, tokenFor, type FakeShopify } from "./shopify-helpers.js";
 
@@ -369,6 +370,19 @@ describe("GenClass for Shopify (src/shopify): the framed dashboard and the runti
     // the empty document recordings are rebuilt in may sit under the admin
     const frame = await call(w.env, "GET", "/dashboard-frame", { origin: null });
     expect(frame.headers.get("content-security-policy")).toMatch(/frame-ancestors 'self' https:\/\/admin\.shopify\.com https:\/\/\*\.myshopify\.com$/);
+  });
+
+  it("goes on serving the runtime a store's theme still asks for after the pin moves on", async () => {
+    const w = setup(APP);
+    const sh = fakeShopify();
+    // 0.3.0 is what every store's metafield named until 2026-12-23; only opening the app there rewrites it
+    for (const v of new Set(["0.3.0", ...EARLIER_RUNTIMES])) {
+      const old = await call(w.env, "GET", `/shopify/cdn/npm/@genclass/runtime@${v}/dist/genclass.global.min.js`, { fetch: sh.fetch, origin: null });
+      expect([v, old.status]).toEqual([v, 200]);
+      expect(await old.text()).toBe("console.log('genclass')");
+    }
+    expect(EARLIER_RUNTIMES).not.toContain(SELF_RUNTIME);
+    expect(String(runtimeConfig("gc_x", readSettings({}), ORIGIN).src)).toContain(`@genclass/runtime@${SELF_RUNTIME}/dist/`);
   });
 
   it("mirrors only the pinned runtime, model and onnxruntime-web files, with open CORS", async () => {

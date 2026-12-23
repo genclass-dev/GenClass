@@ -514,8 +514,20 @@ export async function routeShopify(request: Request, url: URL, path: string, env
 
 // --------------------------------------------------------------------------------------------- the runtime's files
 
-/** The packages and versions the mirror serves, and nothing else: exactly what runtimeConfig names. */
-const MIRRORED: readonly string[] = [`@genclass/runtime@${SELF_RUNTIME}/dist/`, `@genclass/runtime-model@${SHOPIFY_MODEL}/files/`, `onnxruntime-web@${SELF_ORT}/dist/`];
+/**
+ * Runtimes that runtimeConfig named before SELF_RUNTIME. A store's theme goes on asking for the one its metafield names
+ * until somebody opens the app there or saves its settings (pushConfig), which can be months, and GenClass is off on a
+ * store whose version is not served. So a version is added here when SELF_RUNTIME moves on, and not taken out while a
+ * store's `pushed` (shopify_shops) still names it.
+ */
+export const EARLIER_RUNTIMES: readonly string[] = ["0.3.0"];
+
+/** The packages and versions the mirror serves, and nothing else: what runtimeConfig names, or named before. */
+const MIRRORED: readonly string[] = [
+  ...[SELF_RUNTIME, ...EARLIER_RUNTIMES].map((v) => `@genclass/runtime@${v}/dist/`),
+  `@genclass/runtime-model@${SHOPIFY_MODEL}/files/`,
+  `onnxruntime-web@${SELF_ORT}/dist/`,
+];
 const JSDELIVR = "https://cdn.jsdelivr.net/npm/";
 
 /**
