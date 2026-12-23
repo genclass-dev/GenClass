@@ -11,7 +11,7 @@
 //   text, input values, coordinates, the order or timing of clicks, the query string or a visitor id.
 // - Visits (ANALYTICS.md section 1.2): a view's first event names its visit (a random id kept in localStorage under
 //   the app's token, replaced after VISIT_IDLE_MS without a page view or an event, or when a page load comes from
-//   another site or a campaign link). The view that opens a visit also says where it came from (the referring host,
+//   another site or a campaign link; coming back from a payment or sign-in page, PASS_THROUGH, goes on with it). The view that opens a visit also says where it came from (the referring host,
 //   three utm values without ids), the device class, browser and OS families (buckets, never the user agent) and
 //   whether this browser had a visit before (the stored flag). The stored entry is removed by stop(). Its own writes
 //   set rt.selfStorage, so the storage observer does not record them. Visit times are wall-clock ms
@@ -56,6 +56,20 @@ export const PATH_MAX = 10;
 export type NavType = "load" | "reload" | "back_forward" | "push" | "back" | "forward" | "pop";
 /** A visit ends after this long without a page view or an `interactions` event. */
 export const VISIT_IDLE_MS = 30 * 60_000;
+/**
+ * Hosts people are sent to and come back from in the middle of a visit: payment providers and sign-in pages, by name or
+ * by their first label (auth.acme.com for app.acme.com). A page load from one goes on with the visit, so who paid keeps
+ * where they came from. (The collector keeps the same list for older
+ * runtimes: telemetry-worker/src/wins.ts RETURN_HOSTS.)
+ */
+export const PASS_THROUGH =
+  /^(auth|login|signin|sso|accounts|checkout|pay|secure)\.|^appleid\.apple\.com$|(^|\.)(stripe\.com|paypal\.com|paypalobjects\.com|klarna\.com|afterpay\.com|affirm\.com|sezzle\.com|shop\.app|paddle\.com|lemonsqueezy\.com|polar\.sh|gumroad\.com|squareup\.com|square\.link|adyen\.com|mollie\.com|razorpay\.com|checkout\.com|3dsecure\.io|paystack\.com|gocardless\.com|moneris\.com|authorize\.net|payu\.(com|in)|sumup\.com|commerce\.coinbase\.com|mercadopago\.(com(\.[a-z]{2})?|cl)|chargebee\.com|onfastspring\.com|auth0\.com|okta\.com|onelogin\.com|kinde\.com|amazoncognito\.com|b2clogin\.com|clerk\.accounts\.dev|accounts\.dev|supabase\.co|firebaseapp\.com|workos\.com)$/;
+/**
+ * Sites that people come from and also sign in with, on the same host ("Continue with GitHub"). A page load from one goes
+ * on with a visit that is still fresh; with none, it opens a visit that came from there. The collector has the
+ * same list (wins.ts SIGN_IN_TOO): for a runtime without this one it cannot tell the two apart, and says "direct".
+ */
+export const ALSO_SIGN_IN = /(^|\.)(github\.com|gitlab\.com|bitbucket\.org|discord\.com|facebook\.com|linkedin\.com|x\.com|twitter\.com|slack\.com|twitch\.tv|spotify\.com)$/;
 /** utm_* values and the referring host are cut to these lengths. */
 export const UTM_MAX = 40;
 export const REF_MAX = 80;
@@ -282,8 +296,12 @@ export function refHost(referrer: string | undefined, host: string | undefined, 
   return h.length > REF_MAX || data.test(h) ? "(other)" : h;
 }
 
-/** A utm_* value as sent: lower case, letters, digits and . _ + - and spaces, id-like words dropped, at most UTM_MAX. */
+/**
+ * A utm_* value as sent: lower case, letters, digits and . _ + - and spaces, id-like words dropped, at most UTM_MAX.
+ * Nothing of one with an "@": it is an e-mail address.
+ */
 export function utmValue(v: string | null | undefined, data: RegExp): string | undefined {
+  if (v?.includes("@")) return undefined;
   const s = (v ?? "")
     .toLowerCase()
     .replace(/[^a-z0-9 ._+-]/g, "")
@@ -472,8 +490,10 @@ export function startAnalytics(rt: RuntimeImpl, t: TelemetryClient, ignored: (e:
           : ""
         : visit;
     // (a stored time ahead of now, from rounding or a clock set back, counts by its distance); a page load from another
-    // site or a campaign link starts a visit, as an idle gap does
-    if (src.ref || src.utm) cont = "";
+    // site or a campaign link starts a visit, as an idle gap does; back from paying or signing in is the same visit, also
+    // on the tagged address it was left from; a reload keeps its referrer and its tags, and comes from nowhere new
+    const ref = String(src.ref ?? "");
+    if (nav !== "reload" && nav !== "back_forward" && !PASS_THROUGH.test(ref) && ((ref && !ALSO_SIGN_IN.test(ref)) || src.utm)) cont = "";
     if (cont) {
       visit = cont;
       entry = null;
