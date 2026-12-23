@@ -2,7 +2,7 @@
 //
 // Invariants:
 // - Every number, order and prompt comes from the Dev view's own functions (src/pages.ts DASH_JS, whose closure VIBE_JS
-//   runs in): problemList, whereFor, problemBtn, fixAllPrompt, verdictOf. Nothing is computed a second way here.
+//   runs in): problemList, whereFor, problemBtn, fixAllPrompt, verdictOf, goodItem. Nothing is computed a second way here.
 // - Nothing is hidden that changes what a reader would do: a plan's lock is said (the #prolock box stays), a fix a plan
 //   does not have says so on its button, cosmetic problems are counted and one press away, and "Show me everything"
 //   on every view opens Dev.
@@ -134,6 +134,12 @@ export const VIBE_JS = `
     t.appendChild(el("h3", null, "Your app hit an error.")); t.appendChild(el("p", null, e.message || e.type));
     t.appendChild(el("p", "vb-at", (e.place ? "In " + e.place + ", " : "") + plural(e.count, "time", "times") + ".")); c.appendChild(t); return c;
   }
+  // rage clicks no recording lists: the same words as for one that does
+  function vbRage(S, n){
+    var c = el("article", "vb-card"), t = el("div", "vb-ct"), p = plain("rage-click"), top = pairs(S.breakdowns.ix_rage)[0]; c.appendChild(art(p[2]));
+    t.appendChild(el("h3", null, p[0])); t.appendChild(el("p", null, p[1]));
+    t.appendChild(el("p", "vb-at", (top && top.route ? "Most on " + top.route + ", " : "") + plural(n, "time", "times") + (top && top.route ? " in all." : "."))); c.appendChild(t); return c;
+  }
   function vbTop(title, line, go){
     var h = el("header", "vb-head"); h.appendChild(el("h1", null, title)); if (line) h.appendChild(el("p", null, line));
     if (go && go.length) { var g = el("div", "vb-go"); go.forEach(function(b){ if (b) g.appendChild(b); }); h.appendChild(g); }
@@ -169,37 +175,53 @@ export const VIBE_JS = `
   var VBTITLE = { "Healthy": "Your app is doing fine.", "Minor issues": "Your app works.", "Needs attention": "A few things need fixing.", "Serious": "People are hitting problems.", "Critical": "Many people are hitting problems." };
   function vbHome(S, host){
     var v = verdictOf(S), list = problemList(S), top3 = useful(list).slice(0, 3), cosm = cosmetic(list), errs = S.errors || [], T0 = S.totals, when = lower(RANGE[S.range] || RANGE[range]);
-    var bugs = Math.max(0, (T0.detections || 0) - (T0.interventions || 0)), line;
-    if (v[1] === "Healthy") line = "Nothing broke " + when + ".";
+    var bugs = Math.max(0, (T0.detections || 0) - (T0.interventions || 0)), rage = rageOf(S), none0 = nothingCame(S), others = (T0.errors || 0) + (T0.checks || 0), line;
+    if (none0) line = "";
+    else if (v[1] === "Healthy") line = "Nothing broke " + when + ".";
+    else if (rage && !bugs && !others && !(T0.interventions || 0) && !list.length) line = "People clicked the same thing again and again, " + plural(rage, "time", "times") + " " + when + ".";
     else if (list.length && cosm.length === list.length && !(T0.errors || 0)) line = "A few things look off. None of them stops your visitors.";
-    else if (!bugs && (T0.interventions || 0)) line = "GenClass fixed " + plural(T0.interventions, "problem", "problems") + " as they happened, " + when + ".";
-    else line = "GenClass saw " + plural(bugs || T0.errors || T0.checks || 0, "problem", "problems") + " " + when + ".";
+    else if (!bugs && !others && (T0.interventions || 0)) line = "GenClass fixed " + plural(T0.interventions, "problem", "problems") + " as they happened, " + when + ".";
+    else line = "GenClass saw " + plural(bugs + others || useful(list).length, "problem", "problems") + " " + when + ".";
+    var g = S.good; if (g && g.line) line = g.line + "." + (line ? " " + line : "");
     var go = [];
     if (list.length) {
       if (FIXLOCK) { var u = fixLink("vb-btn"); u.textContent = "Unlock the fixes"; go.push(u); }
       else { var b = vbBtn("button", "", "Copy the fixes for my AI"); b.setAttribute("data-copy", fixAllPrompt(S)); go.push(b); }
     }
     go.push(goTo("live", "Watch people use it", go.length ? "two" : ""));
-    host.appendChild(vbTop(VBTITLE[v[1]] || v[1], line, go));
-    if (top3.length || errs.length) {
+    host.appendChild(vbTop(none0 ? "Nothing arrived " + when + "." : VBTITLE[v[1]] || v[1], line, go));
+    // the numbers first, except when something is urgent: then what is wrong comes before them
+    var first = fixFirst(S);
+    var facts = g && g.tiles.length ? el("div", "vb-facts") : null;
+    if (facts) g.tiles.forEach(function(t){ var d = el("div"); d.appendChild(el("b", null, fmt(t.value))); d.appendChild(el("span", null, t.label + (t.change ? ", " + t.change : ""))); facts.appendChild(d); });
+    if (facts && !first) host.appendChild(facts);
+    var some = top3.map(function(x){ return vbCard(S, x); }), errs3 = errs.slice(0, 3 - some.length);
+    some = some.concat(errs3.map(vbErr)); if (rage && some.length < 3) some.push(vbRage(S, rage));
+    if (some.length) {
       host.appendChild(vbH2("Fix these first."));
-      var g = el("div", "vb-cards n" + Math.min(3, top3.length || Math.min(errs.length, 3)));
-      if (top3.length) top3.forEach(function(x){ g.appendChild(vbCard(S, x)); }); else errs.slice(0, 3).forEach(function(e){ g.appendChild(vbErr(e)); });
-      host.appendChild(g);
-      var rest = list.length - top3.length;
-      if (rest > 0 && top3.length) { var m = el("p", "vb-rest"); m.appendChild(goTo("found", "See " + plural(rest, "more", "more"), "two")); host.appendChild(m); }
+      var fx = el("div", "vb-cards n" + some.length); some.forEach(function(c){ fx.appendChild(c); });
+      host.appendChild(fx);
+      var rest = list.length - top3.length + errs.length - errs3.length;
+      if (rest > 0) { var m = el("p", "vb-rest"); m.appendChild(goTo("found", "See " + plural(rest, "more", "more"), "two")); host.appendChild(m); }
+    }
+    if (g) {
+      var gh = vbH2("Going well."); gh.id = "vb-goodn"; gh.tabIndex = -1; host.appendChild(gh); if (facts && first) host.appendChild(facts);
+      var gd = el("div", "vb-good"), ask = askBox(S, function(t, two){ return vbBtn("button", two ? "two" : "", t); });
+      g.items.forEach(function(x){ gd.appendChild(goodItem(x)); }); if (!g.items.length && g.counted) gd.appendChild(el("p", null, g.empty));
+      if (!g.counted) { var no = el("div", "goodask"), na = el("div", "vb-go acts"); no.appendChild(el("p", null, g.empty)); na.appendChild(goTo("visits", S.locked && S.locked.analytics ? "See how" : "Count my visitors")); no.appendChild(na); gd.appendChild(no); }
+      if (g.next) gd.appendChild(el("p", null, "Next: " + g.next)); if (ask) gd.appendChild(ask); host.appendChild(gd);
     }
     var d = vbDays(S); if (d) { host.appendChild(vbH2("Day by day.")); host.appendChild(d); }
     host.appendChild(vbMore([["where", "Which pages have problems"], ["visits", "Who visits"], ["mcp", "Connect your AI"]].concat(document.getElementById("cyber") ? [["cyber", "Is your app safe?"]] : []).concat([["health-s", "Is GenClass working?"]])));
   }
   function vbProblems(S, host){
-    var list = problemList(S), good = useful(list), cosm = cosmetic(list), errs = S.errors || [];
-    var none = !list.length && !errs.length;
-    if (none) { host.appendChild(vbTop(S.locked && S.locked.problems ? "What to fix." : "Nothing to fix.", S.locked && S.locked.problems ? "" : "Nothing broke " + lower(RANGE[S.range] || RANGE[range]) + ".")); return; }
-    host.appendChild(vbTop(good.length || errs.length ? "What to fix." : "Nothing is broken.", good.length ? (FIXLOCK ? "The most important first." : "The most important first. Copy one and paste it into your AI.") : errs.length ? "" : "A few things look off. None of them stops your visitors."));
-    if (good.length || errs.length) { var g = el("div", "vb-list"); good.forEach(function(x){ g.appendChild(vbCard(S, x)); }); errs.slice(0, 10).forEach(function(e){ g.appendChild(vbErr(e)); }); host.appendChild(g); }
+    var list = problemList(S), good = useful(list), cosm = cosmetic(list), errs = S.errors || [], rage = rageOf(S), when = lower(RANGE[S.range] || RANGE[range]);
+    var some = good.length || errs.length || rage, none = !list.length && !some, held = unlisted(S);
+    if (none) { host.appendChild(nothingCame(S) ? vbTop("Nothing arrived " + when + ".", "") : vbTop(held ? "What to fix." : "Nothing to fix.", held ? "" : "Nothing broke " + when + ".")); return; }
+    host.appendChild(vbTop(some ? "What to fix." : "Nothing is broken.", good.length ? (FIXLOCK ? "The most important first." : "The most important first. Copy one and paste it into your AI.") : some ? "" : "A few things look off. None of them stops your visitors."));
+    if (some) { var g = el("div", "vb-list"); good.forEach(function(x){ g.appendChild(vbCard(S, x)); }); errs.slice(0, 10).forEach(function(e){ g.appendChild(vbErr(e)); }); if (rage) g.appendChild(vbRage(S, rage)); host.appendChild(g); }
     if (!cosm.length) return;
-    if (!good.length && !errs.length) { var a = el("div", "vb-list"); cosm.forEach(function(x){ a.appendChild(vbCard(S, x)); }); host.appendChild(a); return; }
+    if (!some) { var a = el("div", "vb-list"); cosm.forEach(function(x){ a.appendChild(vbCard(S, x)); }); host.appendChild(a); return; }
     var d = el("details", "vb-small"), s = el("summary", null, plural(cosm.length, "small thing", "small things") + " that only " + (cosm.length === 1 ? "looks" : "look") + " off"), l = el("div", "vb-list");
     d.open = !!FOLD.vibe; d.addEventListener("toggle", function(){ FOLD.vibe = d.open; });
     cosm.forEach(function(x){ l.appendChild(vbCard(S, x)); }); d.appendChild(s); d.appendChild(l); host.appendChild(d);
@@ -324,6 +346,18 @@ export const VIBE_CSS = `
 .vb-facts{display:flex;flex-wrap:wrap;justify-content:center;gap:28px clamp(36px,6vw,88px);text-align:center}
 .vb-facts b{display:block;font:600 clamp(30px,3.6vw,46px)/1.08 var(--sans);letter-spacing:-.04em}
 .vb-facts span{display:block;margin-top:6px;font-size:16.5px;color:var(--ink2)}
+/* what goes well (src/good-ui.ts), under what to fix */
+.vb-good{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;max-width:900px;margin:0 auto}
+.vb-good>:only-child,.vb-good>article:only-of-type,.vb-good>p,.vb-good>.goodask{grid-column:1/-1}
+.vb-good>*{border:1px solid #DEDEDA;padding:26px 28px;background:var(--paper)}
+.vb-good h3{font-size:24px;line-height:1.16;letter-spacing:-.025em;font-weight:600;overflow-wrap:anywhere}
+.vb-good p{font-size:17px;line-height:1.45;color:var(--ink2);overflow-wrap:anywhere}
+.vb-good h3+p,.vb-good p+p{margin-top:8px}
+.vb-good .lnk{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+.vb-good .goodask>p:first-child{color:var(--ink);font-size:19px}
+.vb-good .goodask .vb-btn{min-height:46px;padding:0 20px;font-size:15.5px}
+.vb-facts+.vb-good{margin-top:clamp(28px,3vw,44px)}
+@media (max-width:720px){.vb-good{grid-template-columns:minmax(0,1fr)}}
 .vb-more{max-width:820px;margin:clamp(56px,7.5vw,104px) auto 0;border-top:1px solid #DEDEDA}
 .vb-more a{display:flex;justify-content:space-between;gap:16px;padding:20px 2px;border-bottom:1px solid #DEDEDA;font:500 20px/1.2 var(--sans);letter-spacing:-.02em;text-decoration:none}
 .vb-more a:hover{background:var(--s75)}

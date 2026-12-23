@@ -1008,15 +1008,28 @@ function heatClient(): void {
   let rpSig = "";
   // Overview's "Nothing broke" speaks of GenClass's own findings: while the recordings hold problems it says so
   // (the line is written again on every refresh and change of period, so it is watched)
+  // and the line on top (src/good-ui.ts ovLine) no longer says that there is nothing to fix; no count in its place, since
+  // the seven days may not be the period on screen
   const advisor = document.getElementById("advisor") as any;
+  const topLine = document.getElementById("ovline") as any;
+  // the simple views say it in their own words (src/vibe-ui.ts vbHome, vbProblems)
+  const simple = ["vb-home", "vb-fix"].map((id) => document.getElementById(id) as any).filter((e) => e);
   let recorded = 0;
   const soften = (): void => {
+    if (recorded && topLine && / ?Nothing to fix\.$/.test(topLine.textContent || "")) topLine.textContent = topLine.textContent.replace(/ ?Nothing to fix\.$/, "");
+    for (const box of recorded ? simple : []) {
+      const line = box.querySelector(".vb-head p");
+      const title = box.querySelector(".vb-head h1");
+      if (!line || !title || !/Nothing broke [^.]*\.$/.test(line.textContent || "")) continue;
+      line.textContent = line.textContent.replace(/Nothing broke [^.]*\.$/, "Recordings of the last 7 days show " + many(recorded, "problem") + ".");
+      title.textContent = box.id === "vb-fix" ? "What to fix." : "Your app works.";
+    }
     const p = advisor && advisor.querySelector(".none p");
     if (!p || !recorded || !/^Nothing broke/.test(p.textContent || "")) return;
     p.textContent = p.textContent.replace(/^Nothing broke/, "GenClass reported nothing") + " Recordings of the last 7 days show " + many(recorded, "problem") + ", listed below.";
   };
   const Watcher = (window as any).MutationObserver;
-  if (advisor && typeof Watcher === "function") new Watcher(soften).observe(advisor, { childList: true, subtree: true });
+  if (typeof Watcher === "function") for (const e of [advisor, topLine, ...simple]) if (e) new Watcher(soften).observe(e, { childList: true, subtree: true });
   async function loadElsewhere(): Promise<void> {
     if (!elsewhere.length) return;
     const j: any = await W.getJSON(HEAT + "?part=problems&days=7");

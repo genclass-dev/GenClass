@@ -1,6 +1,7 @@
 // Routes for GenClass reports by email (src/report.ts). Checked before the account routes; null for any other path.
 //
-//   GET  /account/report               browser session; how often, alerts, Send me one now, the preview
+//   GET  /account/report               browser session; how often, alerts (critical problems at once, and the short emails
+//                                      about a first or a round number), Send me one now, the preview
 //   GET  /account/report/preview       browser session; this account's report as the email shows it (nothing sent,
 //                                      no model summary)
 //   GET  /api/account/report           browser session; { every, alerts, next, email, can_send, state }
@@ -52,7 +53,7 @@ const WHEN: Record<Every, string> = {
   daily: `Every day at ${REPORT_HOUR_UTC}:00 UTC (9 am in Toronto).`,
   weekly: `Mondays at ${REPORT_HOUR_UTC}:00 UTC.`,
   monthly: `The 1st of the month at ${REPORT_HOUR_UTC}:00 UTC.`,
-  off: "No reports and no alerts.",
+  off: "No reports, alerts or good news.",
 };
 
 async function accountRow(c: C, id: string): Promise<AccountRow | null> {
@@ -141,7 +142,7 @@ function choices(every: Every, alerts: boolean): string {
   const radio = (e: Every) =>
     `<label><input type="radio" name="every" value="${e}"${e === every ? " checked" : ""}><b>${esc(EVERY_WORDS[e])}</b><small>${esc(WHEN[e])}</small></label>`;
   return `<fieldset class="rp-ch"><legend>How often</legend>${EVERY.map(radio).join("")}</fieldset>
-<label class="rp-al"><input type="checkbox" name="alerts" value="1"${alerts ? " checked" : ""}><span>Also email me at once when GenClass sees something critical (P0): an endpoint that keeps failing, a page that stopped working, an app that went silent. At most once a day per app and problem.</span></label>`;
+<label class="rp-al"><input type="checkbox" name="alerts" value="1"${alerts ? " checked" : ""}><span>Also email me at once about something critical (an endpoint that keeps failing, a page that stopped working, an app that went silent) and about good news (a first purchase or sign-up, then 10, 100 and 1,000). The same critical problem at most once a day per app, good news at most once a day.</span></label>`;
 }
 
 /** A page outside the account frame (the email's links): the sign-in pages' column. */
@@ -273,7 +274,7 @@ function settingsPage(nonce: string, o: { label: string; projects: { id: string;
 <header class="sb-ph"><div><h1>Email reports</h1><p class="who">${o.email ? `${on ? "Sent to" : "For"} ${esc(o.email)}` : "Your account has no email: add a password with an email, or sign in with Google, to get reports."}</p></div></header>
 ${stateBox(o.email, o.mail, o.sends)}
 <section class="blk"><div class="blk-h"><h2>Your GenClass report</h2></div>
-<p class="intro">What GenClass found on your apps, what changed in your code, who visited, anything unusual, what to fix in your setup and ideas for your website's design, each with a prompt you can paste into Claude Code.</p>
+<p class="intro">What to fix on your apps and what goes well, what changed in your code, who visited, anything unusual, what to fix in your setup and ideas for your website's design, each with a prompt you can paste into Claude Code.</p>
 ${closed ? `<p class="rp-acts"><a class="btn ghost" href="/account/report/preview" target="_blank" rel="noopener">Preview</a></p>` : `<form class="rp" id="rpf" novalidate>
 ${choices(o.every, o.alerts)}
 <div class="rp-acts"><button class="btn" type="submit" id="rpsave"><span>Save</span></button><button class="btn ghost" type="button" id="rptest"${o.canSend ? "" : " disabled"}><span>Send me one now</span></button><a class="btn ghost" href="/account/report/preview" target="_blank" rel="noopener">Preview</a></div>

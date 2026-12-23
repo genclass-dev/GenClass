@@ -101,6 +101,8 @@ import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
 import { cancelForDeletion } from "./stripe.js";
 import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
+import { forgetMilestones, lookAround } from "./milestones.js";
+import { putWins } from "./wins.js";
 import { askConfirm, mailOf } from "./report-confirm.js";
 import { bodySource, cleanSource, fromCli, gpc, NO_SOURCE, querySource, recordSource, withSource, type SignupSource } from "./source.js";
 import {
@@ -1870,6 +1872,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
   // and what init reported of its install (migration 0043, src/installs.ts)
   await forgetInstall(c.db, p.token);
+  // and its firsts and round numbers (migration 0047, src/milestones.ts)
+  await forgetMilestones(c.db, id);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
@@ -1986,6 +1990,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
   await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
+  // and their firsts and round numbers (migration 0047, src/milestones.ts)
+  await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
   await c.db.batch([
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
@@ -2544,17 +2550,18 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     const canDelete = c.req.method === "DELETE" && p.account_id === a.account.id && originOk(c);
     return watchApi(c.req, url, watch[2] ?? "", env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`, canDelete);
   }
-  const fun = /^\/api\/account\/projects\/([^/]+)\/funnels$/.exec(path);
+  // its funnels, and the pages that mean a win (src/wins.ts): the owner's to change
+  const fun = /^\/api\/account\/projects\/([^/]+)\/(funnels|wins)$/.exec(path);
   if (fun) {
     if (m !== "PUT") return method();
-    const a = await browserWriter(c, "funnels can be changed");
+    const a = await browserWriter(c, `${fun[2]} can be changed`);
     if (a instanceof Response) return a;
     const p = await ownedProject(c, a.account.id, fun[1]!);
     if (!p) return fail(404, "not found");
     const access = await projectAccess(c.db, p, env, c.now);
     if (!hasDashboard(access)) return lockedJson(c, access, p.id);
-    if (!hasAnalytics(access)) return upgradeJson(c, "funnels are part of visitor analytics", "analytics");
-    return putFunnels(c.req, c.db, p.token);
+    if (!hasAnalytics(access)) return upgradeJson(c, `${fun[2]} are part of visitor analytics`, "analytics");
+    return fun[2] === "wins" ? putWins(c.req, c.db, p.token, lookAround(c.db, p.token, c.now)) : putFunnels(c.req, c.db, p.token);
   }
   const link = /^\/api\/account\/projects\/([^/]+)\/link$/.exec(path);
   if (link) return m === "DELETE" ? turnOffLink(c, link[1]!) : post ? makeLink(c, link[1]!) : method();

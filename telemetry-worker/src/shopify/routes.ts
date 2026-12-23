@@ -37,6 +37,7 @@ import { json, readCapped } from "../http.js";
 import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
+import { forgetMilestones } from "../milestones.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
 import { billingJson, cancelPlan, clearPlan, customPlan, devStore, FREE_BILLING, planList, plansOn, readOffer, startPlan, storeDeal, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
 import { routeStoreCluks } from "./cluks.js";
@@ -627,6 +628,7 @@ async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
       await db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(p.id).run().catch(() => undefined);
       await db.prepare("DELETE FROM forward_log WHERE project_id = ?").bind(p.id).run().catch(() => undefined);
       await db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(p.id).run().catch(() => undefined);
+      await forgetMilestones(db, p.id);
       await unlinkProject(db, p.id).catch(() => undefined);
     }
     await forgetRecordings(db, env.BUCKET, [p.token]).catch(() => undefined);
