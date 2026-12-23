@@ -13,9 +13,10 @@
 // - The key is read in src/suggest.ts (modelText) and nowhere else. Without one, or when the model fails, the answer
 //   is null with the reason: the command then shows the numbers instead of an answer.
 
-import type { Env } from "./collector.js";
 import type { Stats } from "./dashboard.js";
-import { line, modelText } from "./suggest.js";
+import type { ModelCaller } from "./model-budget.js";
+import { shortPage } from "./names.mjs";
+import { line, modelText, type ModelEnv } from "./suggest.js";
 
 /** The largest request body read. */
 export const MAX_ASK_BYTES = 16 * 1024;
@@ -62,9 +63,14 @@ const paired = (list: Row[] | undefined, n: number, first: string, second: strin
 
 /**
  * What the model is given about the app: the dashboard's numbers for the period, by name, cut to the top rows of
- * each list. `analytics`: the app's plan shows visitor analytics (else that part says it is not in the plan). Pure.
+ * each list. `analytics`: the app's plan shows visitor analytics (else that part says it is not in the plan).
+ * `shortPages`: pages cut as in a prompt (names.mjs), for the report's model, which writes prompts. Pure.
  */
-export function appDigest(s: Stats, analytics: boolean): Record<string, unknown> {
+export function appDigest(s: Stats, analytics: boolean, o: { shortPages?: boolean } = {}): Record<string, unknown> {
+  const at = (x: Record<string, unknown>): Record<string, unknown> => (o.shortPages ? { ...x, page: shortPage(String(x.page)) } : x);
+  const name = (v: unknown): string | null => (typeof v === "string" && v && o.shortPages ? shortPage(v) : line(v, 120));
+  const pages = (list: Row[] | undefined, most: number): Record<string, unknown>[] => named(list, most, "page").map(at);
+  const paged = (list: Row[] | undefined, most: number, first: string, second: string): Record<string, unknown>[] => paired(list, most, first, second).map(at);
   const t = s.totals;
   const b = s.breakdowns;
   const n = (k: string): number => Number(t[k] ?? 0);
@@ -86,15 +92,15 @@ export function appDigest(s: Stats, analytics: boolean): Record<string, unknown>
     period_before: { page_loads: s.previous.sessions, problems_found: s.previous.detections, measured_check_findings: s.previous.checks },
     modes: named(b.mode, 4, "mode", 20),
     problems_by_kind: named(b.detect_diagnosis, 12, "kind", 40),
-    problems_by_kind_and_page: paired(b.detect_issue, 20, "kind", "page"),
-    possible_by_kind_and_page: paired(b.possible_issue, 8, "kind", "page"),
-    measured_checks_by_kind_and_page: paired(b.check_issue, 12, "check", "page"),
+    problems_by_kind_and_page: paged(b.detect_issue, 20, "kind", "page"),
+    possible_by_kind_and_page: paged(b.possible_issue, 8, "kind", "page"),
+    measured_checks_by_kind_and_page: paged(b.check_issue, 12, "check", "page"),
     what_genclass_did: named(b.intervention, 8, "action", 40),
     action_outcomes: named(b.action_outcome, 4, "outcome", 20),
-    page_loads_by_page: named(b.page_route, 10, "page"),
+    page_loads_by_page: pages(b.page_route, 10),
     latest: s.recent.slice(0, 12).map((r) => ({
       at: line(r.t, 30),
-      page: line(r.route, 120),
+      page: name(r.route),
       kind: line(r.diagnosis, 40),
       confidence: typeof r.confidence === "number" ? Math.round(r.confidence * 100) / 100 : null,
       mode: line(r.mode, 20),
@@ -109,22 +115,26 @@ export function appDigest(s: Stats, analytics: boolean): Record<string, unknown>
       visits: s.visits.sessions,
       page_views: views,
       one_page_visits: s.visits.bounces,
+      // past a day's limit a visit is only counted (dashboard.ts VisitStats.kept)
+      ...(s.visits.kept === undefined ? {} : { one_page_visits_entry_exit_and_funnels_cover_only: s.visits.kept }),
       seconds_on_a_page_on_average: views ? Math.round(n("ix_engaged_ms") / views / 1000) : null,
       clicks: n("ix_click"),
       rage_clicks: n("ix_rage"),
       dead_clicks: n("ix_dead"),
-      views_by_page: named(b.ix_views, 10, "page"),
-      came_in_on: named(s.visits.entry, 6, "page"),
-      left_from: named(s.visits.exit, 6, "page"),
+      views_by_page: pages(b.ix_views, 10),
+      came_in_on: pages(s.visits.entry, 6),
+      left_from: pages(s.visits.exit, 6),
       sources: named(b.ix_ref, 8, "source", 80),
       devices: named(b.ix_device, 4, "device", 20),
       browsers: named(b.ix_browser, 5, "browser", 30),
       countries: named(b.ix_country, 6, "country", 8),
       new_or_returning: named(b.ix_returning, 2, "visitor", 12),
-      most_clicked: paired(b.ix_click, 8, "page", "element"),
-      rage_clicked: paired(b.ix_rage, 6, "page", "element"),
-      clicked_with_no_effect: paired(b.ix_dead, 6, "page", "element"),
-      funnels: s.funnels.slice(0, 5).map((f) => ({ name: line(f.name, 60), steps: f.steps.map((x) => line(x, 120)), visits_reaching_each_step: f.counts })),
+      // an element's words are whatever the sender says they are: the model that writes the report's headline and
+      // prompts gets none of these lists (a rage click it should know of is an item of its own, cut short)
+      ...(o.shortPages
+        ? {}
+        : { most_clicked: paged(b.ix_click, 8, "page", "element"), rage_clicked: paged(b.ix_rage, 6, "page", "element"), clicked_with_no_effect: paged(b.ix_dead, 6, "page", "element") }),
+      funnels: s.funnels.slice(0, 5).map((f) => ({ name: line(f.name, 60), steps: f.steps.map(name), visits_reaching_each_step: f.counts })),
     };
   }
   return out;
@@ -160,11 +170,12 @@ export function cleanAnswer(text: unknown, max = MAX_ANSWER): string | null {
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** The model's answer to a question about an app, or null (no key, the model failed, or it answered nothing). */
-export async function answer(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, digest: Record<string, unknown>, q: Question): Promise<string | null> {
+/** The model's answer to a question about an app, or null (no key, the model failed, it answered nothing, or the day's calls are used up: `who.busy`). */
+export async function answer(env: ModelEnv, f: Fetch, digest: Record<string, unknown>, q: Question, who: ModelCaller): Promise<string | null> {
   const text = await modelText(
     env,
     f,
+    who,
     "ask",
     (model) => ({
       model,

@@ -259,7 +259,7 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     document.body.innerHTML = `<p title="(416) 555-1234">Call +1 (416) 555-1234</p>`;
     const a = await wrun();
     await started(a);
-    expect(JSON.stringify(a.sent)).not.toMatch(/416|555|1234/);
+    expect(JSON.stringify(a.sent.map((s) => s.events))).not.toMatch(/416|555|1234/); // the random id may hold them
   });
 
   it("prices, dates, times, counts and short numbers stay readable next to brackets", () => {

@@ -17,7 +17,7 @@
 // - A verdict orders and explains. It never adds a problem, never hides one and never makes one critical.
 import { evidenceTitle, type Evidence } from "./evidence.js";
 import { impactRank } from "./impact.js";
-import { FOUND, type Story } from "./watch-story.js";
+import { foundName, stepText, type Story } from "./watch-story.js";
 
 export const MAX_CHECKED = 8;
 /** Of those, how many are kept for clicks (rage clicks, clicks that do nothing) when there are more errors than fit. */
@@ -55,7 +55,7 @@ export function candidates(list: readonly Evidence[]): Evidence[] {
 }
 
 const clock = (ms: number): string => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-const nameOf = (e: Evidence): string => evidenceTitle(e) || FOUND[e.kind] || e.kind;
+const nameOf = (e: Evidence): string => evidenceTitle(e) || foundName(e.kind);
 
 /** The candidates as the model reads them, `p1` to `p8`: the measured numbers and what happened around each. Pure. */
 export function problemsToCheck(list: readonly Evidence[], stories: ReadonlyMap<string, Story>): Record<string, unknown>[] {
@@ -77,7 +77,7 @@ export function problemsToCheck(list: readonly Evidence[], stories: ReadonlyMap<
       // the lines nearest the moment, when there are more than fit
       const mid = near.filter((x) => x.t < at).length;
       const from = Math.max(0, Math.min(near.length - LINES, mid - LINES / 2));
-      return [{ recording: rec, happens_at: clock(at), visit_ends_at: clock(s.ms), steps: near.slice(from, from + LINES).map((x) => `${clock(x.t)} ${x.s}`.slice(0, 220)) }];
+      return [{ recording: rec, happens_at: clock(at), visit_ends_at: clock(s.ms), steps: near.slice(from, from + LINES).map((x) => `${clock(x.t)} ${stepText(x)}`.slice(0, 220)) }];
     }),
   }));
 }

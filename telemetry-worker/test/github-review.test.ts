@@ -500,6 +500,8 @@ describe("github app: replies", () => {
     const text = renderReplay(state.findings[0]!, { mention: "genclass-dev", headSha: SHA1, links: LINKS });
     expect(text).toContain("**Replay, finding 1**: Duplicate submit on `POST /api/orders`");
     expect(text).toContain('`npx playwright test checkout.spec.ts -g "places one order" --repeat-each 2`');
+    // the package is named: the command's own name is not a package of ours, and npx would ask npm for it
+    expect(text).toContain("; `npx -p @genclass/playwright genclass-playwright-report` prints the report.");
     expect(text).toContain("`genclass_explore`");
     expect(text).toContain("What usually causes this: The same request leaves twice from separate user actions. What usually fixes it: Disable the control while the request is in flight");
     expect(reproduceCommand({ test: "[chromium] a/b.spec.ts > x > y", seeds: [1, 2, 3], of: 3 })).toBe('npx playwright test a/b.spec.ts -g "y" --project=chromium --repeat-each 3');

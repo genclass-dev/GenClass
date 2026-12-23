@@ -13,7 +13,7 @@
 //   to an account with a passkey need a passkey assertion in this session within FRESH_MS; changing a password needs
 //   the current one or that assertion. The device flow rides on the web session, so it gets the same step.
 // - Passwords are stored only as PBKDF2-HMAC-SHA256 strings (src/password.ts), keyed by the email as the username
-//   (trimmed, lowercased, UNIQUE, never verified: there is no email sender yet). Wrong passwords for one account are
+//   (trimmed, lowercased, UNIQUE, never verified). Wrong passwords for one account are
 //   spaced out by a growing delay (src/password.ts delayAfter), never a lockout: a browser where that account's
 //   password was right before (the __Host-gc_device cookie, a hash in password_devices) skips the delay for a few
 //   tries, so a stranger guessing cannot keep the owner out. A sign-in for an email without a password does the same
@@ -23,6 +23,10 @@
 // - A Google or GitHub identity is attached to an existing account only through "Link" from a signed-in session,
 //   never because an email matches: emails typed at sign-up are unverified, so matching on them would let someone
 //   register a victim's address first and later receive the victim's sign-in.
+// - email_verified is 1 only when Google said so at the account's creation. An address typed here gets one "confirm your
+//   address" email (askToConfirm; src/report-confirm.ts), and confirming it decides only what GenClass may email. It
+//   never sets email_verified, and no sign-in or linking rule here reads it (mailView only shows it): whoever presses
+//   Confirm vouches for reports, not for the person who made the account.
 // - Every state-changing request authenticated by a cookie must carry an Origin equal to the expected origin (else
 //   403); so must sign-in and sign-up, with or without a session. The JSON endpoints the pages call also require
 //   Content-Type application/json. Bearer requests (the CLI) carry no ambient credentials and need no Origin.
@@ -97,6 +101,7 @@ import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
 import { cancelForDeletion } from "./stripe.js";
 import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
+import { askConfirm, mailOf } from "./report-confirm.js";
 import { bodySource, cleanSource, fromCli, gpc, NO_SOURCE, querySource, recordSource, withSource, type SignupSource } from "./source.js";
 import {
   b64url,
@@ -1189,6 +1194,16 @@ export async function oauthStartLimited(c: C): Promise<Response | null> {
   return (await overLimit(c, "oauth")) ? tooManyPage() : null;
 }
 
+/**
+ * An address nobody vouched for is now this account's: the one email that asks its mailbox (src/report-confirm.ts).
+ * After the answer when the runtime can (the sign-in never waits for it, and never fails with it).
+ */
+async function askToConfirm(c: C, id: string, email: string): Promise<void> {
+  const ask = askConfirm(c.env, { id, email }, c.now, "signup").then(() => undefined, () => undefined);
+  if (c.opts.waitUntil) c.opts.waitUntil(ask);
+  else await ask;
+}
+
 /** A new account for a Google or GitHub identity, and where it came from (`source`, and "cli" when `next` is the device page). */
 async function createProviderAccount(c: C, ident: Identity, source: SignupSource, next: string | null): Promise<string> {
   const id = randomBase62(22);
@@ -1206,6 +1221,7 @@ async function createProviderAccount(c: C, ident: Identity, source: SignupSource
     )
     .run();
   await recordSource(c.db, c.req, id, source, fromCli(next));
+  if (ident.email && !ident.emailVerified) await askToConfirm(c, id, ident.email);
   return id;
 }
 
@@ -1385,6 +1401,7 @@ async function passwordSignup(c: C): Promise<Response> {
     throw e;
   }
   await recordSource(c.db, c.req, id, bodySource(c.req, body), fromCli(next));
+  await askToConfirm(c, id, email);
   const s = await createSession(c, id, "web", null);
   const trust = await trustDevice(c, id);
   return withCookies(json(200, { ok: true, account: { id, email, github_login: null }, next: next ?? "/account?welcome=1" }), [sessionCookie(c, s.secret), trust]);
@@ -1482,6 +1499,7 @@ async function setPassword(c: C): Promise<Response> {
     if (await has()) return inUse();
     throw e;
   }
+  if (!a.account.email) await askToConfirm(c, a.account.id, email);
   return withCookies(json(200, { ok: true, added: true }), [await trustDevice(c, a.account.id)]);
 }
 
@@ -1960,8 +1978,11 @@ async function deleteAccount(c: C): Promise<Response> {
   const own = "SELECT token FROM projects WHERE account_id = ? AND private_link = 0";
   const owned = "SELECT id FROM projects WHERE account_id = ?";
   // `genclass suggest`'s count of model runs goes with the account (on its own: its table comes with migration 0015)
-  // and Cluks's count of questions (src/cluks.ts), kept in the same table under "cluks:<account id>"
-  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ? OR account_id = ?").bind(id, `cluks:${id}`).run().catch(() => undefined);
+  // and Cluks's counts, kept in the same table: its questions (src/cluks.ts) under "cluks:<account id>" and its runs of
+  // the suggestions from recordings (src/cluks-insights.ts) under "insights:<account id>". For an account that showed who
+  // it is, the same counts under a hash of that stay for the 3 days they are kept (src/suggest.ts runKeys): deleting the
+  // account and making it again must not start the day's limit again
+  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id IN (?, ?, ?)").bind(id, `cluks:${id}`, `insights:${id}`).run().catch(() => undefined);
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
   await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
@@ -1971,7 +1992,7 @@ async function deleteAccount(c: C): Promise<Response> {
     c.db.prepare(`DELETE FROM forward_log WHERE project_id IN (${owned})`).bind(id),
     c.db.prepare("DELETE FROM export_keys WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM custom_requests WHERE account_id = ?").bind(id),
-    ...["daily", "hourly", "recent", "sessions", "visits"].map((t) => c.db.prepare(`DELETE FROM ${t} WHERE token IN (${own})`).bind(id)),
+    ...["daily", "hourly", "recent", "sessions", "visits", "agent_reports", "agent_log"].map((t) => c.db.prepare(`DELETE FROM ${t} WHERE token IN (${own})`).bind(id)),
     c.db.prepare("DELETE FROM projects WHERE account_id = ? AND private_link = 0").bind(id),
     c.db.prepare("UPDATE projects SET account_id = NULL WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM credentials WHERE account_id = ?").bind(id),
@@ -1992,6 +2013,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await forgetAccountVisits(c.db, c.env.BUCKET, id).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody
   await forgetAccountGithub(c.db, id).catch(() => undefined);
+  // how many confirmation emails it asked for (migration 0045); the count and the block of the mailbox itself stay
+  await c.db.prepare("DELETE FROM report_confirm_sends WHERE key = ?").bind(`a:${id}`).run().catch(() => undefined);
   // requests to move a project from or to it (migration 0027, src/move.ts)
   await c.db.prepare("DELETE FROM project_moves WHERE from_account = ? OR to_account = ?").bind(id, id).run().catch(() => undefined);
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
@@ -2164,6 +2187,17 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   return { glance: g, apps: every };
 }
 
+/**
+ * What the account page and Get started say about the account's address (src/report-confirm.ts); null when there is
+ * nothing to say: no address, a server that sends no email, or a database without migration 0045.
+ */
+async function mailView(c: C, a: Auth): Promise<AccountView["mail"]> {
+  if (!a.account.email || !c.env.EMAIL) return null;
+  const m = await mailOf(c.db, a.account.id, a.account.email);
+  if (m.legacy || m.state === "none" || m.state === "unknown") return null;
+  return { state: m.state, asked: m.asked, off: m.every === "off" };
+}
+
 /** The signed-in account as the pages show it (no read: it came with the session). */
 function accountOf(a: Auth): AccountView["account"] {
   return {
@@ -2325,7 +2359,8 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (url.searchParams.get("welcome") === "1" && !url.searchParams.has("claim") && !url.searchParams.has("save") && !(await accountProjects(c, a.account.id)).length) {
         return redirect("/account/get-started");
       }
-      const view = await accountView(c, a);
+      const [view, mail] = await Promise.all([accountView(c, a), mailView(c, a)]);
+      view.mail = mail;
       view.notice = accountNotice(url);
       // a new account sets its app up first, then the trial (the owner, 2026-11-24: "it should let you set up your
       // entire app first before letting you put your credit card in"): with no app yet, the page sends the browser on
@@ -2341,9 +2376,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (!a) return entryRedirect(c, "/login?next=%2Faccount%2Fget-started");
       // the glance's own reads give the header's apps too (src/auth.ts glanceRead): no second read of the account
       // and what init reported of the apps' installs (src/installs.ts), read alongside: it needs nothing read first
-      const [{ glance: g, apps }, inst] = await Promise.all([glanceRead(c, a), installsOfAccount(c.db, a.account.id)]);
+      const [{ glance: g, apps }, inst, mail] = await Promise.all([glanceRead(c, a), installsOfAccount(c.db, a.account.id), mailView(c, a)]);
       const install = g.first ? (inst.get(g.first.token) ?? null) : null;
-      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null, install }));
+      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null, install, mail }));
     }
     case "/account/new": {
       // Studio's "Create a new project" (the form posts to /api/account/projects, as the CLI does)

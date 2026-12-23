@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { appKey, askModel, byWeight, DEFAULT_MODEL, designsFromAnswer, ideasFromAnswer, liveDesigns, MAX_DESIGNS, MAX_IDEAS, MODEL_URL, MODELS_URL, planFromAnswer, readDigest, resetStandIns, siteAddress, standIn, suggestionLimits } from "../src/suggest.js";
 import { FREE, PLANS } from "../src/plans.js";
 import { CLI_DASHBOARD_FROM } from "../src/cli.js";
-import { advance, call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setPlan, setup, signedIn } from "./account-helpers.js";
+import { advance, asking, call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setPlan, setup, signedIn } from "./account-helpers.js";
 import { APP_ID, fakeGithub, githubSetup, INSTALLATION, OWNER, REPO } from "./github-helpers.js";
 
 beforeEach(() => {
@@ -328,7 +328,7 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     expect(JSON.parse(String(kept[0]!.body))).toEqual({ source: "model", items: j.items, ideas: [], designs: [] });
     const rest = JSON.stringify(tables.filter((t) => t !== "suggest_results").map((t) => s.sql.rows(`SELECT * FROM "${t}"`)));
     expect(rest).not.toMatch(/Nobody can pay|text-without-js/);
-    expect(s.sql.rows("SELECT account_id, day, runs FROM suggest_usage")).toEqual([{ account_id: me.account.id, day: now().toISOString().slice(0, 10), runs: 1 }]);
+    expect(s.sql.rows("SELECT account_id, day, runs FROM suggest_usage WHERE account_id NOT LIKE 'server:%'")).toEqual([{ account_id: me.account.id, day: now().toISOString().slice(0, 10), runs: 1 }]);
     // another model, when the server names one
     const other = fakeModel(answer(DIGEST.checks.map((c) => ({ id: c.id }))));
     await post({ ...s.env, SUGGEST_MODEL: "gpt-5.1" }, me.bearer, DIGEST, other.fetch);
@@ -369,7 +369,7 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
     expect(s.sql.rows("SELECT COUNT(*) AS n FROM suggest_results")).toEqual([{ n: 2 }]);
     expect((await call(s.env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie: me.cookie })).status).toBe(204);
     expect(s.sql.rows("SELECT account_id FROM suggest_results")).toEqual([{ account_id: eve.account.id }]);
-    expect(s.sql.rows("SELECT account_id FROM suggest_usage")).toEqual([{ account_id: eve.account.id }]);
+    expect(s.sql.rows("SELECT account_id FROM suggest_usage WHERE account_id NOT LIKE 'server:%'")).toEqual([{ account_id: eve.account.id }]);
   });
 
   it("a model that fails, is slow, or answers something else gives the checks' own order, never an error", async () => {
@@ -510,13 +510,13 @@ describe("genclass command: the digest and the model's answer (src/suggest.ts)",
       return new Response(JSON.stringify({ choices: [{ message: { content: answer(DIGEST.checks.map((c) => ({ id: c.id }))) } }] }), { status: 200 });
     };
     try {
-      const plan = await askModel({ OPENAI_API_KEY: KEY }, fetch, digest);
+      const plan = await askModel({ OPENAI_API_KEY: KEY }, fetch, digest, asking());
       expect(plan?.items.map((p) => p.id)).toEqual(DIGEST.checks.map((c) => c.id));
       expect(calls.map((c) => c.model ?? "list")).toEqual([DEFAULT_MODEL, "list", "gpt-6.1-sol"]);
       expect(calls.every((c) => c.auth === `Bearer ${KEY}`)).toBe(true);
       // the next request asks the stand-in straight away: one call
       calls.length = 0;
-      expect(await askModel({ OPENAI_API_KEY: KEY }, fetch, digest)).not.toBeNull();
+      expect(await askModel({ OPENAI_API_KEY: KEY }, fetch, digest, asking())).not.toBeNull();
       expect(calls.map((c) => c.model)).toEqual(["gpt-6.1-sol"]);
       // the log says what happened and names models, never the key, a quoted part of one or a fine-tuned id
       const said = logs.join("\n");
@@ -530,7 +530,7 @@ describe("genclass command: the digest and the model's answer (src/suggest.ts)",
       resetStandIns();
       calls.length = 0;
       const none = async (url: string, init?: RequestInit) => (url === MODELS_URL ? new Response(JSON.stringify({ data: [{ id: "o3", created: 1 }] }), { status: 200 }) : fetch(url, { ...init, body: JSON.stringify({ model: DEFAULT_MODEL }) }));
-      expect(await askModel({ OPENAI_API_KEY: KEY }, none, digest)).toBeNull();
+      expect(await askModel({ OPENAI_API_KEY: KEY }, none, digest, asking())).toBeNull();
     } finally {
       console.log = log;
     }
@@ -544,15 +544,15 @@ describe("genclass command: the digest and the model's answer (src/suggest.ts)",
     expect(plan.map((p) => p.id)).toEqual(["llms-txt", "canonical", "description", "text-without-js", "test-keys-live"]);
     // no key: no request at all
     const model = fakeModel(answer([]));
-    expect(await askModel({}, model.fetch, digest)).toBeNull();
+    expect(await askModel({}, model.fetch, digest, asking())).toBeNull();
     expect(model.calls).toEqual([]);
     // nothing failed: the model is still asked, for its ideas and the designs (the route asks only when the app has a
     // site or says what it is about), and the answer has no items
-    expect(await askModel({ OPENAI_API_KEY: KEY }, model.fetch, { ...digest, checks: [] })).toEqual({ source: "model", items: [], ideas: [], designs: [] });
+    expect(await askModel({ OPENAI_API_KEY: KEY }, model.fetch, { ...digest, checks: [] }, asking())).toEqual({ source: "model", items: [], ideas: [], designs: [] });
     expect(model.calls).toHaveLength(1);
     // the ideas and designs never let an id into the checks: an answer whose items fail is no answer at all
     const bad = fakeModel(JSON.stringify({ items: [{ id: "invented" }], ideas: [{ title: "An idea" }], designs: [] }));
-    expect(await askModel({ OPENAI_API_KEY: KEY }, bad.fetch, digest)).toBeNull();
+    expect(await askModel({ OPENAI_API_KEY: KEY }, bad.fetch, digest, asking())).toBeNull();
   });
 
   it("the model's ideas: titled, cleaned and cut, at most 20; never measured, kept apart from the checks", () => {
@@ -619,7 +619,7 @@ describe("genclass command: the digest and the model's answer (src/suggest.ts)",
       url === MODEL_URL
         ? new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ items: DIGEST.checks.map((c) => ({ id: c.id, why: "w", step: "s", prompt: "p" })), ideas: [], designs: [{ title: "Calm", inspired_by: "https://linear.app", why: "w", prompt: long }, { title: "Gone", inspired_by: "https://b.example.org", why: "w", prompt: long }] }) } }] }), { status: 200 })
         : f(url, init);
-    const got = await askModel({ OPENAI_API_KEY: KEY }, both, digest);
+    const got = await askModel({ OPENAI_API_KEY: KEY }, both, digest, asking());
     expect(got!.designs.map((d) => d.title)).toEqual(["Calm"]);
   });
 });

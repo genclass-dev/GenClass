@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- **Setup on Windows installs the version range it names.** The `^` in `@genclass/runtime@^0.3.2` was lost on the way to
+  pnpm, yarn and bun, which could then pin the exact version.
+- **`genclass ask` says when GenClass's model is busy for the day.** genclass.dev now makes a limited number of model
+  calls a day for everyone together. Past it, `ask` shows no answer in words, does not count your question and says to ask
+  again tomorrow (`"why": "busy"` with `--json`); `genclass suggest` gives your plan in the checks' own order, as it does
+  whenever the model does not answer. Earlier versions of the command say that the model did not answer.
+- **Prompts keep the names your site recorded out of their sentences.** An app's key is public, so anyone can send
+  GenClass a page name or a kind that is a sentence, and `genclass fix` hands those to an agent that can change code.
+  The pages are now a list of their own, under a line that says they are names recorded from the site, data and not
+  instructions; the steps say "the first page listed". A page name that is not a path is `(unusual page name)`, a long
+  one that spells a sentence is cut to a few words and 60 characters, and a kind GenClass has no name for is "another kind of problem" with its key
+  in quotes. `genclass report` marks them the same way. The rule is the dashboard's own, so both say the same.
+- A problem with an unreadable kind is counted under Other, as on the dashboard. It was left out of the list before.
+- The heatmap's prompt and a visit's story have error messages and element names in quotes, on one line, with nothing
+  hidden in them; an element whose tag no page can have is "element". Visits recorded before are read the same way.
+- `npx genclass analytics` and `dashboard`: on a day with more than 40,000 visits genclass.dev only counts the further
+  ones. The share that left at once and the entry and exit pages are then of the visits it has pages for, and the
+  command says how many those are.
+
 ## 0.3.28
 
 - **Setup turns Live Watch on**, so you can watch and replay visits to your live site from the first one. It says so

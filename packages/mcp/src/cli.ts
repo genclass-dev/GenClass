@@ -12,12 +12,14 @@
 //   genclass-mcp status          the bridge's status, for people
 //   genclass-mcp config [client] how to add the server to an MCP client (all of them without an argument)
 //
+// "genclass-mcp" is a command inside @genclass/mcp: whatever is printed for people or agents to run names the package
+// (clients.ts, pinned), and packages/runtime/test/npx-names.test.ts checks it.
+//
 // init writes only those three files, merging with what is there (the skill: a rerun replaces a file that carries the
 // marker and leaves one without it), and says what it changed. The app's entry is the runtime CLI's to edit (its
 // markers, its diff, its question, its `remove`): this package has no runtime dependency, so it runs that CLI at the
 // version it pins, says so first, and prints the lines to add by hand only when that does not finish.
 
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +28,7 @@ import { callBridge } from "./http.js";
 import { serve, stateDirOf } from "./server.js";
 import { clean, q } from "./text.js";
 import { VERSION } from "./http.js";
+import { runRuntimeCli } from "./runtime-cli.js";
 import { callTool, setupText } from "./tools.js";
 import { DEFAULT_PORT, type Finding } from "./types.js";
 
@@ -37,6 +40,7 @@ export interface CliIo {
 }
 
 const HELP = `genclass-mcp ${VERSION}: GenClass for coding agents
+(with npx: npx -y ${pinned(VERSION)} <command>)
 
   genclass-mcp                 run the MCP server on stdio (the bridge listens on 127.0.0.1:${DEFAULT_PORT})
   genclass-mcp init [--hook] [--no-skill] [--no-link] [--yes]
@@ -108,16 +112,11 @@ function writeSkill(io: CliIo): void {
   io.out(cur === null ? `Wrote the genclass skill (the procedure Claude Code loads for timing bugs) to ${file}; --no-skill leaves it out.\n` : `Replaced the genclass skill at ${file} (it carried the ${SKILL_MARK} marker).\n`);
 }
 
-/** Runs a command in `cwd` with the terminal attached (the runtime CLI shows its diff and asks there). Its exit code; 1 when it did not start. */
-export type RunFn = (cmd: string, args: string[], cwd: string) => number;
-const runAttached: RunFn = (cmd, args, cwd) => {
-  try {
-    const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
-    return typeof r.status === "number" ? r.status : 1;
-  } catch {
-    return 1;
-  }
-};
+/**
+ * Runs the pinned runtime's CLI with these arguments in `cwd`, the terminal attached (it shows its diff and asks
+ * there). Its exit code; 1 when it did not start.
+ */
+export type RunFn = (args: string[], cwd: string) => number;
 
 /** What is left after init, said once: the agent has to load its MCP servers again. */
 const LEFT = "reload your agent's MCP servers (Claude Code: /mcp) or start a new agent session in this folder";
@@ -171,9 +170,14 @@ export function init(io: CliIo, hookOrOpts: boolean | InitOptions = {}, skillArg
   if (opts.link && existsSync(join(io.cwd, "package.json"))) {
     // the app's dev build: the runtime CLI adds the dev-only lines after GenClass's import (or sets GenClass up first,
     // in an app without it), with its own diff, question and markers, so its `remove` takes them out
-    const args = ["-y", pinnedRuntime(), "init", "--agent-link", "--cwd", io.cwd, ...(opts.yes ? ["--yes"] : [])];
-    io.out(`\nNow your app's dev build, so its pages reach the server. Running: npx ${args.join(" ")}\n(it shows the lines it adds and asks first)\n\n`);
-    const code = (opts.run ?? runAttached)("npx", args, io.cwd);
+    const args = ["init", "--agent-link", "--cwd", io.cwd, ...(opts.yes ? ["--yes"] : [])];
+    io.out(`\nNow your app's dev build, so its pages reach the server. Running: npx -y ${pinnedRuntime()} ${args.join(" ")}\n(it shows the lines it adds and asks first)\n\n`);
+    const attached: RunFn = (a, cwd) => {
+      const r = runRuntimeCli(a, cwd);
+      if (r.why) io.err(`${r.why}. To run it yourself, in this folder: npx -y ${pinnedRuntime()} init --agent-link\n`);
+      return r.code;
+    };
+    const code = (opts.run ?? attached)(args, io.cwd);
     if (code === 0) io.out(`\nLeft to do: ${LEFT}, then open your app's dev server and ask the agent for genclass_status.\n`);
     else io.out(`\nYour app is not connected yet (that command did not finish). In the app:\n\n${setupText(io.cwd)}\n\nThen ${LEFT}.\n`);
   } else io.out(`\nThen, in the app:\n\n${setupText(io.cwd)}\n\nThen ${LEFT}.\n`);

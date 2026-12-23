@@ -5,6 +5,14 @@ Changes to `@genclass/playwright`, the Playwright reporter for
 
 ## Unreleased
 
+- **Every command we print names the package it comes from**: `npx -p @genclass/playwright genclass-playwright-report`
+  and `npx -p @genclass/playwright genclass-playwright-run`, in the shortened report's footer, the README, the
+  commands' own usage and the message for a missing runtime. Write them this way in scripts and workflows copied from
+  an earlier version too. A copy installed in the project answers as before, without the network, and every argument
+  still reaches the command. A global copy is no longer used, nor one in a parent folder outside an npm workspace
+  (the root of a pnpm workspace, seen from one of its packages): npx fetches this package there.
+  `pnpm exec genclass-playwright-run` uses the workspace's copy. In a project that has neither package,
+  `genclass-playwright-run` takes `-p @genclass/runtime` too.
 - The npm description says "the GenClass runtime" and leaves out the implementation details, and `package.json`
   names the author, GenClass, Inc.
 - The package's `homepage` is https://genclass.dev/github (the GitHub App page, which reads this package's race

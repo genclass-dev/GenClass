@@ -8,7 +8,7 @@ import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
 import { FREE, planById } from "../src/plans.js";
-import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
+import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, recordingSweep, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -202,6 +202,38 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     expect((await call(e, "DELETE", `/api/account/projects/${app.id}`, { body: { confirm: "delete" }, cookie })).status).toBe(204);
     expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
     expect(keys()).toEqual([]);
+  });
+
+  it("a deleted recording takes no more chunks from a tab that is still open: none is stored without a row", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    const more = (s: number, q?: Record<string, string>) => chunk(e, app.token, { s, events: [["P", s, 1, 1]], q });
+    for (let s = 0; s < 4; s++) expect((s ? await more(s) : await chunk(e, app.token)).body.rec).toBe(true);
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).status).toBe(204);
+    for (let s = 4; s < 9; s++) expect(await more(s)).toEqual({ status: 200, body: { ok: true, rec: false, reason: "unknown recording" } });
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toEqual([]);
+    // the first chunk carries the page and can be overtaken by a hidden tab's: that one is kept
+    expect((await chunk(e, app.token, { rec: REC(2), s: 1, events: [["H", 50, 1]] })).status).toBe(202);
+    expect((await chunk(e, app.token, { rec: REC(2) })).status).toBe(202);
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toHaveLength(2);
+  });
+
+  it("a recording deleted while the storage does not answer: the tab cannot bring it back, and the next sweep finishes it", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    for (let s = 0; s < 3; s++) await chunk(e, app.token, { s, ...(s ? { events: [["P", s, 1, 1]] } : {}), country: "CA", cf: { city: "Toronto" } });
+    const del = b.delete.bind(b);
+    b.delete = async () => {
+      throw new Error("internal error");
+    };
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).status).toBe(503);
+    expect(sql.rows("SELECT country, city, entry FROM watch_recordings")).toEqual([{ country: null, city: null, entry: null }]);
+    // a summary, which moves a recording's row, and a plain chunk
+    for (const s of [3, 6]) expect((await chunk(e, app.token, { s, events: [["P", s, 1, 1]] })).body).toEqual({ ok: true, rec: false, reason: "unknown recording" });
+    b.delete = del;
+    expect(await recordingSweep(e.DB!, e.BUCKET, now())).toBe(1);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toEqual([]);
   });
 
   it("an account's app: the list with the plan's numbers, one recording's chunks in pages, Live Watch on Solo Dev", async () => {

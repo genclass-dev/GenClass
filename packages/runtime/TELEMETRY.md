@@ -501,14 +501,34 @@ Also new in `0.3.0-beta.11`: **a flag says what it was**, so the dashboard can n
 counting them. An error's flag carries the error's name, the first 120 characters of its message and its place as
 `file:line`; a GenClass finding's flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime
 words it (`GET /api/search was answered.`) and whether it was a possible one. **An error's message is text your app
-wrote**: it goes through the recorder's masking (e-mail addresses and runs of 9 or more digits are dots, query values
-are `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
+wrote**: it goes through the recorder's masking (e-mail addresses, runs of 9 or more digits and, after `0.3.2`, what
+was typed on this page are dots, what looks like a token or follows a secret's name is `•••`, query values are `…`),
+and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
 
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
-value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
-same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or
-more digits in any text, a phone number with its area code in brackets included, are dots; `data-genclass-mask` makes
-an element's text dots, `data-genclass-block` keeps only its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample: 0.25 }` records a share of visits.
+value, anything in a password, card or one-time-code field (with `data-genclass-unmask` too). **What someone types is
+dots** of the same length (at most 24) unless the field or an ancestor has `data-genclass-unmask`: a field's value,
+the text in an editor (`contenteditable`, `role="textbox"`, `designMode`, the lines Monaco, CodeMirror, Ace and xterm
+draw), and what the app shows again of a text typed on the same page, as text, in an attribute or in an error. One
+typed word inside a longer text, a short piece (under 12 letters) of a longer one, other capitals, what is typed in an
+iframe, and what is shown after the next page load are page text, and so is a password, a card or a code that your app
+shows outside its field (a card preview): put `data-genclass-mask` on them. E-mail addresses and runs of 9 or more
+digits in any text, a phone number with its area code in brackets included, are dots; `data-genclass-mask` makes an
+element's text dots, `data-genclass-block` keeps only its box, and `watch: { maskText: true }` makes every text dots.
+`watch: { sample: 0.25 }` records a share of visits.
+
+A link and a form keep where they lead, without query and fragment (of `mailto:`, `tel:` and `sms:` the scheme only).
+Images and styles keep the query their service reads, without the parameters that look like a secret or an e-mail
+address; one that needs its signature does not load in the replay. In links and in the page's own address the parts of
+a path that look like a token are `•••`; an image's or a style's path is sent, because the replay loads it. Of
+`<meta>`, only the contents a replay needs (`viewport`, `color-scheme`, `theme-color`); in other attributes tokens,
+long texts and JSON are hidden, but names and ids (`id`, `class`, `name`, `for`, `role`, `aria-controls`) are sent as
+they are. What looks like a token is a best effort: a short secret under a harmless name is sent. **Up to `0.3.2`**
+only a field's own value was dots: text typed in an editor, whole addresses with their query, `<meta>` contents and
+`data-*` values were sent as the page had them. Update to stop it; recordings made before keep what they hold until
+they are deleted (30 days, or by you on the dashboard).
+([LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md) section 1 has the
+whole list.)
 
 It needs telemetry on and the app's token (or your own `telemetry.endpoint`); every opt-out below and Global Privacy
 Control turn it off. One `sessionStorage` entry (`genclass.watch.<token>`) keeps the tab's recording id for 30 idle
@@ -619,7 +639,8 @@ section 4.5.
   advertising.
 - **Retention:** 90 days. An R2 lifecycle rule (`expire-90d`, prefix `events/`) deletes every stored batch 90 days after it
   was written. For an app on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise), a copy of
-  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and
+  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days; for the
+  other apps in an account only its name, the time received and the versions, for the same 90 days), and
   its dashboard data for up to 1 year; both are deleted 30 days after a paid period ends (when a grant ends, for
   Enterprise), and at once when the app or its account is deleted. The maintainers may change this later; changes are
   recorded in the [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md).

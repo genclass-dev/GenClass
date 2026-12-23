@@ -16,23 +16,25 @@
 //   own domain and a fixed list of places) and come back as cards. Nothing here runs one: on Approve the panel calls the
 //   app's own routes with a fresh session token, or opens the page.
 // - The store's own questions and the model's answers are not stored or logged. Limits: AUTH_LIMIT per store (bucket
-//   "cluks"), CLUKS_PER_DAY a store and UTC day (suggest_usage under "cluks:shop:<store>", a count only).
+//   "cluks"), CLUKS_PER_DAY a store and UTC day (suggest_usage under "cluks:shop:<store>", a count only), and the
+//   server's ceiling on model calls a day (src/model-budget.ts), of which the stores nobody pays for have a share.
 // - Never throws into the request.
 import { appDigest } from "../ask.js";
 import { overBudget } from "../billing.js";
 import { cleanReply, cleanText, CLUKS_PER_DAY, CLUKS_TIMEOUT_MS, loadDocs, MAX_ACTIONS, MAX_CLUKS_BYTES, MAX_HISTORY, MAX_QUESTION, MAX_TURN, searchDocs, type Turn } from "../cluks.js";
-import { insightsFor } from "../cluks-insights.js";
+import { insightsFor, type InsightsAsker } from "../cluks-insights.js";
 import type { Env } from "../collector.js";
 import { stats, type D1Like, type Project } from "../dashboard.js";
 import { json, readCapped } from "../http.js";
-import { hasAnalytics, hasDashboard, hasProblems, projectAccess, recordingsLimit } from "../plans.js";
+import type { ModelCaller, ModelShare } from "../model-budget.js";
+import { hasAnalytics, hasDashboard, hasProblems, pays, projectAccess, recordingsLimit, type Plan } from "../plans.js";
 import { usedThisMonth } from "../watch.js";
 import { dayWords, offerWords, planLines, plansOn, priceWords, STORE_PLANS, storeDeal, storePlanFor } from "./billing.js";
-import { claimRun, hasModel, line, modelResponse, usedToday, type ModelToolCall } from "../suggest.js";
+import { claimRun, giveBackRun, hasModel, line, modelResponse, usedToday, type ModelToolCall } from "../suggest.js";
 import { SHOPIFY_GUIDE } from "./guide.js";
 import { storeHandle, type Fetch } from "./session.js";
 import type { Settings, ShopRow } from "./store.js";
-import { storyText, type Story } from "../watch-story.js";
+import { storyText, tidyStory, type Story } from "../watch-story.js";
 
 /** What the routes know of the store behind the session token. */
 export interface StoreRef {
@@ -224,7 +226,7 @@ export async function storeFacts(db: D1Like, env: Env, now: Date, s: StoreRef, q
       try {
         const r = await db.prepare("SELECT s.story AS story, w.device AS device, w.country AS country, w.dur_ms AS dur_ms FROM watch_stories s JOIN watch_recordings w ON w.token = s.token AND w.rec = s.rec WHERE s.token = ? AND s.rec = ?").bind(p.token, q.watching.rec).first<{ story: string; device: string | null; country: string | null; dur_ms: number }>();
         if (r) {
-          const text = storyText(JSON.parse(r.story) as Story, [`Recording ${q.watching.rec}: ${r.device ?? "?"}, ${r.country ?? "?"}, ${Math.round(r.dur_ms / 1000)} s (each line: minutes:seconds from the visit's start, then what the shopper did)`]);
+          const text = storyText(tidyStory(JSON.parse(r.story) as Story), [`Recording ${q.watching.rec}: ${r.device ?? "?"}, ${r.country ?? "?"}, ${Math.round(r.dur_ms / 1000)} s (each line: minutes:seconds from the visit's start, then what the shopper did)`]);
           facts.recording_they_are_watching = text.length > 6000 ? `${text.slice(0, 6000)}\n(cut)` : text;
           recs.add(q.watching.rec);
         }
@@ -449,6 +451,12 @@ export function whyReply(calls: ModelToolCall[], n: number): string {
 
 // --------------------------------------------------------------------------------------------- the routes
 
+/** The store's plan, and its share of the server's model calls: the stores' one on the free plan and on a test charge. */
+async function storeAccess(env: Env, db: D1Like, s: StoreRef, now: Date): Promise<{ plan: Plan | null; share: ModelShare }> {
+  const access = s.project ? await projectAccess(db, s.project, env, now).catch(() => null) : null;
+  return { plan: access?.plan ?? null, share: access && pays(access) ? "paid" : "store" };
+}
+
 async function ask(request: Request, env: Env, db: D1Like, s: StoreRef, f: Fetch, now: Date): Promise<Response> {
   const raw = await readCapped(request, MAX_CLUKS_BYTES);
   if (raw === null) return json(413, { ok: false, error: "too large" });
@@ -466,7 +474,8 @@ async function ask(request: Request, env: Env, db: D1Like, s: StoreRef, f: Fetch
   if (await overBudget(env.AUTH_LIMIT, "cluks", `shop:${s.row.shop}`)) return json(429, { ok: false, error: "too many questions in a minute; try again in a moment" }, { "retry-after": "60" });
   const key = `cluks:shop:${s.row.shop}`;
   // the store's plan sets its answers a day (src/shopify/billing.ts)
-  const perDay = s.project ? storePlanFor((await projectAccess(db, s.project, env, now).catch(() => null))?.plan ?? STORE_PLANS[0]!.plan).cluksPerDay : CLUKS_PER_DAY;
+  const { plan, share } = await storeAccess(env, db, s, now);
+  const perDay = s.project ? storePlanFor(plan ?? STORE_PLANS[0]!.plan).cluksPerDay : CLUKS_PER_DAY;
   if ((await claimRun(db, key, now, perDay)) === null) {
     const full = (await usedToday(db, key, now)) >= perDay;
     return json(200, { ok: true, ready: true, reply: null, actions: [], why: full ? "limit" : "failed" });
@@ -476,9 +485,11 @@ async function ask(request: Request, env: Env, db: D1Like, s: StoreRef, f: Fetch
   const lastUser = [...q.history].reverse().find((t) => t.role === "user")?.content ?? "";
   const excerpts = d ? searchDocs(d, `${q.question}\n${lastUser}`, 4, 6000) : [];
   const docText = excerpts.length ? excerpts.map((x, i) => `[${i + 1}] ${x.source} > ${x.heading}\n${x.text}`).join("\n\n") : "(no excerpts matched)";
+  const who: ModelCaller = { db, now, share };
   const msg = await modelResponse(
     env,
     f,
+    who,
     "cluks-shopify",
     (model) => ({
       model,
@@ -495,7 +506,10 @@ async function ask(request: Request, env: Env, db: D1Like, s: StoreRef, f: Fetch
     }),
     CLUKS_TIMEOUT_MS,
   );
-  if (!msg) return json(200, { ok: true, ready: true, reply: null, actions: [], why: "failed" });
+  if (!msg) {
+    if (who.busy) await giveBackRun(db, key, now);
+    return json(200, { ok: true, ready: true, reply: null, actions: [], why: who.busy ? "busy" : "failed" });
+  }
   if (msg.tool_calls.some((t) => t.name === "not_about_the_store")) return json(200, { ok: true, ready: true, reply: STORE_OFF_TOPIC, actions: [], off_topic: true });
   const actions = storeActionsFrom(msg.tool_calls, { shop: s.row.shop, settings: s.settings, recs, inAccount: !!s.project?.account_id });
   const reply = cleanReply(msg.content) ?? (actions.length ? whyReply(msg.tool_calls, actions.length) : null);
@@ -504,7 +518,7 @@ async function ask(request: Request, env: Env, db: D1Like, s: StoreRef, f: Fetch
 }
 
 /** /shopify/api/cluks and /shopify/api/cluks/insights for the store behind the session token; null for other paths. */
-export async function routeStoreCluks(request: Request, url: URL, path: string, env: Env, db: D1Like, s: StoreRef, f: Fetch, now: Date): Promise<Response | null> {
+export async function routeStoreCluks(request: Request, url: URL, path: string, env: Env, db: D1Like, s: StoreRef, f: Fetch, now: Date, waitUntil?: InsightsAsker["waitUntil"]): Promise<Response | null> {
   const m = request.method;
   try {
     if (path === "/shopify/api/cluks") {
@@ -515,7 +529,8 @@ export async function routeStoreCluks(request: Request, url: URL, path: string, 
     if (path === "/shopify/api/cluks/insights") {
       if (m !== "GET") return json(405, { ok: false, error: "method not allowed" });
       if (!s.project?.first_event) return json(200, { ok: true, visits: 0, suggestions: [] });
-      return json(200, await insightsFor(db, env, f, now, s.row.token, url.searchParams.get("refresh") === "1"), { "cache-control": "no-store" });
+      const { share } = await storeAccess(env, db, s, now);
+      return json(200, await insightsFor(db, env, f, now, s.row.token, url.searchParams.get("refresh") === "1", { id: `shop:${s.row.shop}`, runs: `insights:shop:${s.row.shop}`, share, waitUntil }), { "cache-control": "no-store" });
     }
   } catch (e) {
     console.log(`shopify cluks: ${e instanceof Error ? e.name : "error"}`);

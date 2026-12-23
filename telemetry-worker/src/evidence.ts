@@ -14,7 +14,8 @@
 // - Measured checks (layout, images, fonts, ...) are not in recordings, so they have no evidence here, and nothing may
 //   say they were seen in one. A finding GenClass only calls possible, or judged expected, is left out.
 import { errorImpact, impactOf, impactRank, type Impact } from "./impact.js";
-import type { Story, StoryClick, StoryProblem } from "./watch-story.js";
+import { wordsText } from "./names.mjs";
+import { tidyStory, type Story, type StoryClick, type StoryProblem } from "./watch-story.js";
 
 /** A visit that ends on the page this soon after the problem counts as left. */
 export const LEFT_MS = 30_000;
@@ -63,13 +64,13 @@ export function errorMessage(s: string): string {
 /** One key for messages that differ only in an id, a count or a build's hash ("Loading chunk 12 failed"). */
 const same = (message: string): string => message.replace(/\b(?:\d+|(?=[0-9a-f]*\d)[0-9a-f]{6,})\b/gi, "#");
 
-/** The stories that can be read, in the rows' order. */
+/** The stories that can be read, in the rows' order, with the names in them cleaned (tidyStory). */
 function read(rows: readonly EvidenceRow[]): { row: EvidenceRow; s: Story }[] {
   const out: { row: EvidenceRow; s: Story }[] = [];
   for (const row of rows) {
     try {
       const s = JSON.parse(row.story) as Story;
-      if (s && Array.isArray(s.pages) && s.pages.length) out.push({ row, s });
+      if (s && Array.isArray(s.pages) && s.pages.length) out.push({ row, s: tidyStory(s) });
     } catch {
       // a damaged story: left out, and out of the count too
     }
@@ -167,7 +168,7 @@ function before(clicks: readonly StoryClick[], t: number, page: number): string 
 /** What a problem is called: an error by its message, a click by its element. "" for a finding (its kind has a name). */
 export function evidenceTitle(e: Pick<Evidence, "kind" | "what">): string {
   if (e.kind === "js-error") return e.what || "JavaScript error with no message";
-  if (e.kind === "rage-click") return `Rage clicks on “${e.what}”`;
-  if (e.kind === "dead-click") return `Clicks on “${e.what}” do nothing`;
+  if (e.kind === "rage-click") return `Rage clicks on ${wordsText(e.what)}`;
+  if (e.kind === "dead-click") return `Clicks on ${wordsText(e.what)} do nothing`;
   return "";
 }

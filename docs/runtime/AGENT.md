@@ -213,7 +213,7 @@ after 30 minutes and are not restored after a restart.
 | `genclass_sessions` | `{id?, live?, limit?}`: what real visitors did, read from the dashboard (`GENCLASS_DASHBOARD`; `docs/runtime/LIVE-WATCH.md`): the recorded visits newest first, who is on the site now (`live: true`, where the plan has Live Watch), and with `id` (a visit's id, the start of one, or `latest`) one visit as a story: pages in order, each click with its element and whether anything changed, what did not answer, errors, then the selector of each clicked element |
 | `genclass_heatmap` | `{days?, route?, device?}`: every recorded visit added up, read from the same dashboard: per page the loads, FCP and LCP in milliseconds at p75 with the share of good, slow and poor loads (rated from 5 loads), the largest element and where the time went; for one page the elements clicked most (selector, clicks, clicks that changed nothing, rage clicks) and how far down views got; the findings with what to do, or one line naming the plan when the app's plan leaves the how-to-fix lines out |
 | `genclass_setup` | the pinned install line and the lines to add for this project's framework (read from `package.json`), all behind a development check; changes no file, and tells the agent to show them and wait for a yes |
-| `genclass_scan` | `{url, phone?, hosted?}`: audits any page (no `connectAgent` needed) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it has the command, else `npx -y` of the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`) in the project's folder: headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks |
+| `genclass_scan` | `{url, phone?, hosted?}`: audits any page (no `connectAgent` needed) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it has the command, else the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, which `npx -y` fetches and Node then runs) in the project's folder; the address is one argument of Node's and never reaches a shell, npx's own included (`packages/mcp/src/runtime-cli.ts`; on Windows npm's `npx-cli.js` is run with Node, and when npm cannot be found the tool says what to install instead): headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks |
 | `genclass_clear` | forget runs and/or findings (runs findings still need are kept) |
 
 The server's `instructions` (sent at initialize, under 4,096 characters; the one piece of guidance every MCP client
@@ -249,6 +249,8 @@ start), `clear`. Local processes of the same user only (section 6).
 
 ### 4.4 Command and push
 
+- `genclass-mcp` is the command inside `@genclass/mcp`, run as `npx -y @genclass/mcp@0.2.5 <command>`: give npx
+  the package's name, as in that line.
 - `genclass-mcp` runs the server on stdio. `genclass-mcp init [--hook] [--no-skill]` adds it to `.mcp.json`
   (merging), writes the `genclass` skill to `.claude/skills/genclass/SKILL.md` (the package's copy with a
   `genclass:init` marker line after the frontmatter; a rerun replaces a file that carries the marker and leaves one
@@ -290,9 +292,10 @@ the agent does with each (Fig. 6); by default the dashboard cannot know what the
   finding id the kind, the route (normalised like the runtime's: id-like segments become `:id`), when it was found,
   when its evidence was first read, the last replay time and verdict, whether it ever reproduced, how many replays
   reproduced it, when a test was written and when the fix was proven: a replay that no longer reproduces it after one
-  that did. 90 days, like the rest. Rate limited per token (`SESSION_LIMIT`), 16 KB a request. Nothing in it feeds a
-  decision: the runtime never reads the dashboard. Events the dashboard does not know are dropped, so an older
-  dashboard keeps working with a newer server and the other way round.
+  that did. At most 1,000 findings per app (the ones changed longest ago go first), for 90 days like the rest. Rate
+  limited per token (`SESSION_LIMIT`), 16 KB a request. Nothing in it feeds a decision: the runtime never reads the
+  dashboard. Events the dashboard does not know are dropped, so an older dashboard keeps working with a newer server and
+  the other way round.
 - **How it is shown.** Fig. 3 counts, over the findings changed in the period: found (every finding reported),
   reproduced (a replay reproduced it), fix proven (a replay no longer reproduces it after one that did), closed (fix
   proven and a regression test written), open (found and not closed), and round again (replays that still reproduced a

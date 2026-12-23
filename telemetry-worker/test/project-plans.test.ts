@@ -21,7 +21,7 @@ import { trialFor } from "../src/billing.js";
 import { resetStripeCache, trialCancelled } from "../src/stripe.js";
 import { resetUsageCache } from "../src/usage.js";
 import { esc, setupCommand, SNIPPET_RUNTIME } from "../src/pages.js";
-import { call, cliToken, createApp, deliver, fakeStripe, GENCLASS_PORTAL, now, price, resetClock, sendBatch, setPlan, setup, signedIn, stripeEvent, subscription, WEBHOOK_SECRET } from "./account-helpers.js";
+import { call, cliToken, confirmMailbox, createApp, deliver, fakeStripe, GENCLASS_PORTAL, now, price, resetClock, sendBatch, setPlan, setup, signedIn, stripeEvent, subscription, WEBHOOK_SECRET } from "./account-helpers.js";
 
 const LIVE = { STRIPE_SECRET_KEY: "sk_live_fake", STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET, STRIPE_PORTAL_CONFIGURATION: GENCLASS_PORTAL };
 const text = async (r: Promise<Response> | Response) => (await r).text();
@@ -1206,6 +1206,7 @@ describe("a locked app's page: it can still be moved to another account or delet
     expect(locked).toContain('<button class="btn danger" type="button" id="delproj"><span>Delete Extra</span></button>');
     // the move and the delete answer for a locked app as for any other
     const other = await signedIn(t.env, "bea@daybot.ca");
+    confirmMailbox(t.sql, other.account.id);
     const ask = await call(t.env, "POST", `/api/account/projects/${t.apps[3]!.id}/move`, { body: { to: other.account.id }, cookie: t.cookie });
     expect(ask.status).toBe(201);
     expect(sent).toHaveLength(1);

@@ -494,7 +494,7 @@ export async function routeShopify(request: Request, url: URL, path: string, env
       return r ?? json(502, { ok: false, error: "the check did not answer" });
     }
     // Cluks for this store (src/shopify/cluks.ts): questions, and the suggestions from its recordings
-    const ck = await routeStoreCluks(request, url, path, env, db, s, f, now);
+    const ck = await routeStoreCluks(request, url, path, env, db, s, f, now, opts.waitUntil);
     if (ck) return ck;
     return json(404, { ok: false, error: "not found" });
   }
@@ -598,6 +598,8 @@ async function webhook(request: Request, env: Env, db: D1Like, app: ShopifyApp, 
 
 /** shop/redact: the store's row, and its GenClass app with everything kept for it when no GenClass account holds it. */
 async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
+  // what the store asked Cluks and had made from its recordings, counted by day under the store's name
+  await db.prepare("DELETE FROM suggest_usage WHERE account_id IN (?, ?)").bind(`cluks:shop:${shop}`, `insights:shop:${shop}`).run().catch(() => undefined);
   const row = await getShop(db, shop);
   if (!row) return;
   const p = await projectOf(db, row.token);
@@ -607,6 +609,7 @@ async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
       db.prepare("DELETE FROM projects WHERE token = ? AND account_id IS NULL").bind(p.token),
     ]);
     await db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
+    await db.prepare("DELETE FROM suggest_usage WHERE account_id IN (?, ?, ?)").bind(...["run", "wait", "tries"].map((x) => `insights-${x}:${p.token}`)).run().catch(() => undefined);
     await db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
     if (p.id) {
       await db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(p.id).run().catch(() => undefined);

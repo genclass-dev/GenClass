@@ -332,7 +332,7 @@ describe("run: the command, on a fake process", () => {
     expect(await runCommand([], noRuntime)).toBe(2);
     expect(noRuntime.spawned).toEqual([]);
     expect(noRuntime.stderr).toMatch(/^genclass-playwright-run: @genclass\/playwright: runtimeDir .*nowhere has no genclass\.global\.js/);
-    expect(noRuntime.stderr).toContain("Nothing was run. Install @genclass/runtime next to @genclass/playwright, or set GENCLASS_RUNTIME_DIR to its dist/ directory.\n");
+    expect(noRuntime.stderr).toContain("Nothing was run. Install @genclass/runtime in this project, or set GENCLASS_RUNTIME_DIR to its dist/ directory. In a project that has neither @genclass/runtime nor @genclass/playwright, npx fetches both: npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run\n");
     expect(leftovers(project)).toEqual([]);
   });
 

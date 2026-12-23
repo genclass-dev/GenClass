@@ -35,5 +35,5 @@ it("a plan without prompts gets the verdict and the evidence, and no fix; one wi
   expect(JSON.stringify(free)).not.toContain("Guard the null.");
   w.sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'team' WHERE id = ?").run("2027-06-01T00:00:00.000Z", app.id);
   expect((await read()).problems[0].checked.fix).toBe("Guard the null.");
-  expect((await mail()).text.replace(/\s+/g, " ")).toContain("Where to start: Guard the null.");
+  expect((await mail()).text.replace(/\s+/g, " ")).toContain("Where to start, says Cluks: \"Guard the null.\"");
 });

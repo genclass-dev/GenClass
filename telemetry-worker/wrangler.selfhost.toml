@@ -31,6 +31,9 @@ command = "node scripts/cluks-docs.mjs"
 # Your worker's URL: dashboard links, account cookies, the CSRF Origin check and passkeys use it.
 AUTH_ORIGIN = "https://genclass-collector.YOUR-SUBDOMAIN.workers.dev"
 AUTH_RP_ID = "genclass-collector.YOUR-SUBDOMAIN.workers.dev"
+# Only with an OPENAI_API_KEY secret of your own: the most model calls your key pays for in a UTC day (README "What the
+# model can cost"). Unset it is 1000.
+# MODEL_CALLS_PER_DAY = "1000"
 DASHBOARD_ORIGIN = "https://genclass-collector.YOUR-SUBDOMAIN.workers.dev"
 # The newest @genclass/runtime on npm that sends app tokens (the Connect panel says so until it is published).
 RUNTIME_ON_NPM = "0.3.0-beta.1"
@@ -80,7 +83,9 @@ simple = { limit = 120, period = 60 }
 
 # Daily retention sweep of dashboard rows (03:17 UTC). A collector that runs a GitHub App of its own
 # (docs/github-app/SETUP.md) also runs that app's owed reviews then; adding "*/20 * * * *" to the list runs them every
-# 20 minutes as well, as the hosted collector does.
+# 20 minutes as well, as the hosted collector does. The daily run deletes about 500 recordings past their 30 days
+# (Live Watch, src/watch.ts recordingSweep), the oldest first: a collector that records more than that a day needs the
+# "*/20 * * * *" trigger too (about 15,000 a day), or a lifecycle rule on watch/ in its bucket.
 [triggers]
 crons = ["17 3 * * *"]
 

@@ -182,7 +182,7 @@ describe("genclass command on version 9's plans (Free: 3 runs a day, one item sh
     expect([over.source, over.remaining_today, over.limited, over.upgrade_url, over.cached_at]).toEqual(["checks", 0, true, "https://genclass.dev/account/billing?plan=solo-dev&from=cli", null]);
     expect(over.items.map((i: any) => i.id)).toEqual(["text-without-js"]);
     expect(model.calls).toHaveLength(3);
-    expect(s.sql.rows("SELECT runs FROM suggest_usage")).toEqual([{ runs: 3 }]);
+    expect(s.sql.rows("SELECT runs FROM suggest_usage WHERE account_id NOT LIKE 'server:%'")).toEqual([{ runs: 3 }]);
     expect(((await (await call(s.env, "GET", "/api/cli/overview", { bearer: me.bearer, origin: null })).json()) as any).suggestions.used_today).toBe(3);
     // an app that has its answer kept still gets it with no run left: the model's order, not the checks'
     const again = (await (await post(s.env, me.bearer, at(1), model.fetch)).json()) as any;
@@ -202,7 +202,7 @@ describe("genclass command on version 9's plans (Free: 3 runs a day, one item sh
     expect(s.sql.rows("SELECT * FROM suggest_usage")).toEqual([]);
     expect(s.sql.rows("SELECT COUNT(*) AS n FROM suggest_results")).toEqual([{ n: 5 }]);
     await post(s.env, eve.bearer, at(6), model.fetch);
-    expect(s.sql.rows("SELECT account_id FROM suggest_usage")).toEqual([{ account_id: eve.account.id }]);
+    expect(s.sql.rows("SELECT account_id FROM suggest_usage WHERE account_id NOT LIKE 'server:%'")).toEqual([{ account_id: eve.account.id }]);
   });
 
   it("Free is shown the answer it got first for an app again, with when it was made and no new model run; Pro sees all of it", async () => {
@@ -254,7 +254,7 @@ describe("genclass command on version 9's plans (Free: 3 runs a day, one item sh
       expect(again).toMatchObject({ source: "model", total: 5, items: [{ id: "test-keys-live", why: "why test-keys-live 1" }], locked: 4, ideas_locked: 3, designs_locked: 2, cached_at: made, remaining_today: 2 });
     }
     expect(calls).toHaveLength(3);
-    expect(s.sql.rows("SELECT runs FROM suggest_usage")).toEqual([{ runs: 1 }]);
+    expect(s.sql.rows("SELECT runs FROM suggest_usage WHERE account_id NOT LIKE 'server:%'")).toEqual([{ runs: 1 }]);
     // an app without a site is kept under its name; another app is another answer
     const other = (await (await post(s.env, me.bearer, { ...DIGEST, app: { ...DIGEST.app, site: null, name: "Other app" } }, f)).json()) as any;
     expect([other.cached_at, other.items[0].why]).toEqual([null, "why test-keys-live 2"]);

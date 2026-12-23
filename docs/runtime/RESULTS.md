@@ -1667,6 +1667,10 @@ for this install.
 | the recorder, `dist/watch/index.js`, minified + gzip (esbuild 0.25) | 5.94 KB (raw 25.0 KB unminified) |
 | the recorder with carried stylesheets (2026-11-30, branch `feat/watch-inline-css`; `esbuild --bundle --minify` of `src/watch/index.ts`, gzip -9) | 6.90 KB; main at 862df570 (beta.8 with the bot filter): 6.49 KB, so +0.41 KB; the first load is unchanged |
 | masking one text of 200,000 characters without a space or an `@` (2026-12-23, branch `fix/watch-phone-mask`, Node 25.6.0, one run): a run of digits; `+123` repeated | 27.5 s and 21.2 s in 0.3.2; 35 ms and 33 ms after (the e-mail pattern read the text again from every character) |
+| the recorder with typed text, addresses and attributes cleaned (2026-12-23, branch `fix/recording-typed-text`, `esbuild --bundle --minify`, gzip -9) | 16.3 KB (36.3 KB minified); before, at 415e51ad: 9.44 KB (21.7 KB), so +6.9 KB in the lazy chunk (of it 2.9 KB for the memory of typed text and the wider cleaning of styles and addresses); the first load is unchanged |
+| the first copy of a page of 2,000 made-up rows (about 18,000 nodes) in headless Chromium, three runs each | nothing typed: 47 to 52 ms of work in 6 slices, worst slice 8.3 to 11.0 ms, 129.0 KB sent; at 415e51ad: 23 to 31 ms in 3 slices, worst 8.1 to 14.6 ms, 138.2 KB. With 5,000 characters typed before: 61 to 63 ms in 7 slices, worst 11.9 to 14.4 ms; with 100,000: 61 to 88 ms in 7 to 10 slices, worst 10.9 to 13.2 ms |
+| one batch of 2,800 added nodes, in the observer (same page, 2 runs with nothing typed, 2 with 100 texts) | 18.6 to 21.7 ms |
+| a key press in an editor that holds 944,000 characters, the recorder's own work in the event handler | 0 to 7 ms |
 | rrweb 2.2.2's recorder, `@rrweb/record` `umd/record.min.js`, gzip -9 | 24.1 KB (77.8 KB minified); rrweb with its player 87.9 KB |
 | first load, `/auto`, minified + gzip (test/bundle.test.ts method) | 108.96 KB without the stub, 109.09 KB with it (+0.14 KB) |
 | first load, main entry `GenClass.init({})` | 100.68 KB without, 100.80 KB with (+0.12 KB) |

@@ -3,6 +3,7 @@
 // collector, a fake Stripe API, and Stripe-signed webhook deliveries.
 import { expect } from "vitest";
 import { handle, type Env, type HandleOptions } from "../src/collector.js";
+import type { ModelCaller } from "../src/model-budget.js";
 import { d1 } from "./d1.js";
 
 export const ORIGIN = "https://genclass.dev";
@@ -34,6 +35,12 @@ export function bucket() {
         objects.delete(k);
       }
     },
+    /** As R2 lists: by name, at most 1,000 at a time, after `startAfter`. */
+    async list(o: { prefix: string; startAfter?: string; limit?: number }) {
+      const all = [...objects.keys()].filter((k) => k.startsWith(o.prefix) && (o.startAfter === undefined || k > o.startAfter)).sort();
+      const some = all.slice(0, Math.min(1000, o.limit ?? 1000));
+      return { objects: some.map((key) => ({ key, size: objects.get(key)!.length })), truncated: some.length < all.length };
+    },
   };
 }
 
@@ -43,6 +50,9 @@ export function setup(over: Partial<Env> = {}) {
   const env: Env = { BUCKET: r2, DB: sql.api, ...over };
   return { env, sql, r2 };
 }
+
+/** Someone whose model calls are counted (src/model-budget.ts), on a database of their own unless one is given. */
+export const asking = (db = d1().api): ModelCaller => ({ db, now: clock, share: "paid" });
 
 export interface CallOpts {
   body?: unknown;
@@ -81,6 +91,14 @@ export async function signedIn(env: Env, email = "ada@example.com") {
   const v = res.headers.getSetCookie().find((c) => c.startsWith("__Host-gc_session="))!.split(";")[0]!;
   const account = ((await res.json()) as any).account as { id: string; email: string };
   return { cookie: v, account };
+}
+
+/**
+ * The account's mailbox confirmed its address (src/report-confirm.ts), as test/report-confirm.test.ts does through the
+ * link: for tests about what a confirmed account is sent. A typed address gets nothing but the question before it.
+ */
+export function confirmMailbox(sql: ReturnType<typeof setup>["sql"], accountId: string): void {
+  sql.db.prepare("UPDATE accounts SET report_address = lower(email), report_asked = COALESCE(report_asked, created) WHERE id = ?").run(accountId);
 }
 
 export async function cliToken(env: Env, cookie: string): Promise<string> {

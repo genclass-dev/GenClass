@@ -165,6 +165,9 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   APPSUMO_CODE_SECRET?: string;
   /** The model asked (a var in wrangler.toml; default src/suggest.ts DEFAULT_MODEL). */
   SUGGEST_MODEL?: string;
+  /** The most model calls this server makes a UTC day, for everyone together (a var in wrangler.toml; default
+   * src/model-budget.ts MODEL_CALLS_PER_DAY). 0 asks no model. */
+  MODEL_CALLS_PER_DAY?: string;
   /** Export pages per account per minute (src/billing.ts); without it the export is not rate-limited. */
   EXPORT_LIMIT?: RateLimiterLike;
   /** 32 bytes, base64: encrypts forwarding settings at rest (src/forward.ts). Without it they cannot be saved. */
@@ -178,7 +181,8 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
    * still work and Live Watch says it is not set up. */
   WATCH?: RoomNamespace;
   /** Optional https URL that gets short JSON notices: a Custom purchase, a duplicate subscription, a plan switch
-   * that needs a refund by hand, a billing record holding something that is not GenClass's. */
+   * that needs a refund by hand, a billing record holding something that is not GenClass's, a day whose model calls
+   * are used up. */
   NOTIFY_WEBHOOK?: string;
 }
 

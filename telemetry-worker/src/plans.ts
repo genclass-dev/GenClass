@@ -461,7 +461,15 @@ export interface Access {
    * limits (apps, seats), never a subscription, a trial or a renewal. Every other grant is GenClass's by hand.
    */
   lifetime?: boolean;
+  /**
+   * The plan is a Shopify store's test charge (src/shopify/billing.ts): everything the plan has, and no money moves.
+   * Only what a plan's price pays for asks (pays).
+   */
+  test?: boolean;
 }
+
+/** Somebody pays for this plan, or GenClass gave it: not Free, and not a Shopify store's test charge. */
+export const pays = (a: Access): boolean => a.source !== null && a.test !== true;
 
 /**
  * The end date of an AppSumo lifetime grant (src/appsumo.ts): a grant with exactly this comp_until is the plan for
@@ -564,16 +572,27 @@ export function better(a: Access, b: Access): Access {
 }
 
 /** The columns a project's own plan is read from (migration 0016). */
-export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, comp_until, comp_plan";
+export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, subscription_status, comp_until, comp_plan";
 export interface ProjectPlanRow {
   id: string | null;
   token: string;
   created: string;
   plan: string | null;
   stripe_mode: string | null;
+  /** Read only to know a store's test charge (isTestCharge); left out where that does not matter. */
+  subscription_status?: string | null;
   comp_until: string | null;
   comp_plan: string | null;
 }
+
+/**
+ * What projects.subscription_status says of a store's plan on a test charge, and of one in its free days
+ * (src/shopify/billing.ts writePlan): neither is a status Stripe has, so nothing that asks whether a subscription
+ * bills takes it for one.
+ */
+export const TEST_CHARGE = "test";
+export const TEST_CHARGE_TRIAL = "test_trialing";
+const isTestCharge = (r: ProjectPlanRow): boolean => r.stripe_mode === "shopify" && (r.subscription_status === TEST_CHARGE || r.subscription_status === TEST_CHARGE_TRIAL);
 
 /**
  * What an account gives every one of its apps: a subscription of the whole account from before plans were per
@@ -603,7 +622,7 @@ export function storeOwnRow(row: ProjectPlanRow, store: boolean): ProjectPlanRow
 export const projectOwnAccess = (r: ProjectPlanRow, mode: StripeMode | null, now: Date): Access => {
   const a = accessOf({ plan: r.plan, stripe_mode: r.stripe_mode, comp_until: r.comp_until, comp_plan: r.comp_plan, seats: null }, mode, now);
   // version 7 made Pro one developer (limits.seats 1): an app's own subscription still holds the whole team
-  return a.source === "paid" ? { ...a, seats: null } : a;
+  return a.source === "paid" ? { ...a, seats: null, ...(isTestCharge(r) ? { test: true } : {}) } : a;
 };
 
 /**
@@ -615,9 +634,15 @@ export async function accountAccess(db: D1Like, accountId: string, env: Env, now
   const mode = stripeMode(env);
   const row = await db.prepare(`SELECT ${ACCESS_COLUMNS} FROM accounts WHERE id = ?`).bind(accountId).first<AccessRow>();
   let best = accessOf(row, mode, now);
+  let paying = pays(best);
   const r = await db.prepare(`SELECT ${PROJECT_PLAN_COLUMNS} FROM projects WHERE account_id = ?`).bind(accountId).all<ProjectPlanRow>();
-  for (const p of r.results ?? []) best = better(best, projectOwnAccess(p, mode, now));
-  return best;
+  for (const p of r.results ?? []) {
+    const a = projectOwnAccess(p, mode, now);
+    paying ||= pays(a);
+    best = better(best, a);
+  }
+  // a store's test charge can be the better plan of an account that pays for another one
+  return best.test && paying ? { ...best, test: false } : best;
 }
 
 /** The account's plan for its entitlements at `now`: the paid plan or the grant's, else Free. */
@@ -682,6 +707,7 @@ export async function coverage(db: D1Like, accountId: string, mode: StripeMode |
   const rows = (await db.prepare(`SELECT ${PROJECT_PLAN_COLUMNS} FROM projects WHERE account_id = ? ORDER BY created, rowid`).bind(accountId).all<ProjectPlanRow>()).results ?? [];
   const own = accessOf(acct, mode, now);
   let best = own;
+  let paying = pays(own);
   // the best plan a grant gives here (the account's or one copied to an app), which covers every app
   let granted: Plan | null = acct && future(acct.comp_until, now) && !isLifetime(acct) ? grantPlan(acct.comp_plan) : null;
   const ownPaid = new Set<string>();
@@ -689,8 +715,10 @@ export async function coverage(db: D1Like, accountId: string, mode: StripeMode |
     const a = projectOwnAccess(r, mode, now);
     if (a.source === "paid") ownPaid.add(r.token);
     if (a.source === "comp" && (!granted || rank(a.plan) > rank(granted))) granted = a.plan;
+    paying ||= pays(a);
     best = better(best, a);
   }
+  if (best.test && paying) best = { ...best, test: false };
   const limit = best.plan.limits.apps ?? null;
   const kept = own.source === "paid" ? Math.max(0, Math.floor(Number(acct?.apps_kept) || 0)) : 0;
   const cap =

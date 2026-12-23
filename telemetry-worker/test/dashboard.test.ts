@@ -27,7 +27,7 @@ function d1() {
   const stmt = (sql: string, params: unknown[] = []): Stmt => ({
     bind: (...v: unknown[]) => stmt(sql, v),
     first: async <T>() => {
-      if (gate && sql.startsWith("SELECT counts FROM sessions")) {
+      if (gate && sql.includes("SELECT counts FROM sessions WHERE sid_hash")) {
         const g = gate;
         await new Promise<void>((go) => {
           g.waiting.push(go);

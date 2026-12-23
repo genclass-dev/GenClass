@@ -67,7 +67,7 @@ export const APPS = {
     title: "Angular 22 (SSR + hydration, zoneless)",
     dir: "apps/angular",
     install: "the one import in src/main.ts",
-    build: "npx ng build",
+    build: "npx --no-install ng build",
     serve: { cmd: "node dist/compat-angular/server/server.mjs", env: { PORT: "{port}", HOST: "127.0.0.1" } },
     ssr: true,
     versions: ["@angular/core", "@angular/ssr", "rxjs"],

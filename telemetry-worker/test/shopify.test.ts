@@ -251,6 +251,25 @@ describe("GenClass for Shopify (src/shopify): webhooks", () => {
     expect(w.sql.rows("SELECT * FROM daily WHERE token = ?", token)).toHaveLength(0);
   });
 
+  it("takes the store's counts of Cluks along on shop/redact, whether or not its app stays", async () => {
+    for (const held of [false, true]) {
+      const w = setup(APP);
+      const sh = fakeShopify();
+      await open(w.env, sh);
+      const token = String(w.sql.rows("SELECT token FROM shopify_shops")[0]!.token);
+      if (held) w.sql.db.prepare("UPDATE projects SET account_id = ?, id = COALESCE(id, 'aaaaaaaaaaaaaaaa') WHERE token = ?").run((await signedIn(w.env)).account.id, token);
+      const count = (id: string) => w.sql.db.prepare("INSERT INTO suggest_usage (account_id, day, runs) VALUES (?, ?, 1)").run(id, now().toISOString().slice(0, 10));
+      for (const id of [`cluks:shop:${SHOP}`, `insights:shop:${SHOP}`, "cluks:shop:other.myshopify.com", `insights-run:${token}`, `insights-wait:${token}`, `insights-tries:${token}`]) count(id);
+      await webhook(w.env, "shop/redact", { shop_domain: SHOP });
+      const left = w.sql.rows("SELECT account_id FROM suggest_usage ORDER BY account_id").map((r) => r.account_id);
+      expect(left).toEqual(held ? ["cluks:shop:other.myshopify.com", `insights-run:${token}`, `insights-tries:${token}`, `insights-wait:${token}`] : ["cluks:shop:other.myshopify.com"]);
+      // asked again with the store's row gone already: the counts still go
+      count(`cluks:shop:${SHOP}`);
+      await webhook(w.env, "shop/redact", { shop_domain: SHOP });
+      expect(w.sql.rows("SELECT account_id FROM suggest_usage WHERE account_id = ?", `cluks:shop:${SHOP}`)).toEqual([]);
+    }
+  });
+
   it("keeps an app that a GenClass account holds on shop/redact", async () => {
     const w = setup(APP);
     const sh = fakeShopify();

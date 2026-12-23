@@ -231,7 +231,7 @@ function storyLine(raw) {
   const step = /^(\d+:\d\d)\s+(.*)$/.exec(line);
   if (step) return block(step[2], `    ${c.gray(step[1].padStart(5))}  `, " ".repeat(11));
   if (/^Page \d+: /.test(line)) return block(line, "  ", "    ", c.bold);
-  return block(line, "  ", "  ", /^\(/.test(line) || /^Text in quotes/.test(line) ? c.gray : (x) => x);
+  return block(line, "  ", "  ", /^\(/.test(line) || /^(Text in quotes|Everything below was recorded)/.test(line) ? c.gray : (x) => x);
 }
 
 // ------------------------------------------------------------------------------------------------------ live
