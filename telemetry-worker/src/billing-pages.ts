@@ -16,6 +16,7 @@ import { integrationRows, integrationsKey, KIND_NAMES, KINDS, maskConfig, openCo
 import { DASH_CSS, embed, esc, orgName } from "./pages.js";
 import { studioPage } from "./studio.js";
 import { suggestionLimits } from "./suggest.js";
+import { dayText } from "./trial-email.js";
 import {
   accountPlan,
   billingLive,
@@ -840,10 +841,13 @@ ${elsewhere}
   var b = document.querySelector("[data-plan]");
   if (b) b.addEventListener("click", function(){
     var err = document.getElementById("planerr"); err.textContent = "";
-    gcBusy(b, true, "Opening Stripe...");
-    gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project }).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    // the checkout on genclass.dev (/account/billing/start), back to this app's page when done
+    gcBusy(b, true, "One moment...");
+    location.href = "/account/billing/start?" + new URLSearchParams({ plan: b.getAttribute("data-plan"), project: cfg.project }).toString();
   });
   if (b) b.focus();
+  // back from the checkout page (the browser's Back keeps this page as it was): the button works again
+  window.addEventListener("pageshow", function(e){ if (e.persisted && b) gcBusy(b, false); });
   // sent here by the genclass command to start the plan: the same click a person would make
   if (b && cfg.go) b.click();
   // the small way on: Free for this app, for now, once the person has said what stops them from paying (the
@@ -1078,8 +1082,14 @@ ${teamSection(v)}
       }
       var interval = document.querySelector('[data-interval="' + body.plan + '"]');
       if (interval && interval.getAttribute("data-value") === "yearly") body.interval = "yearly";
-      gcBusy(b, true, "Opening Stripe...");
-      gcPost("/api/billing/checkout", body).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+      // the checkout on genclass.dev (/account/billing/start), which asks for the session itself
+      var q = new URLSearchParams({ plan: body.plan });
+      if (body.seats) q.set("seats", String(body.seats));
+      if (body.interval) q.set("interval", body.interval);
+      if (body.offer) q.set("offer", body.offer);
+      if (body.next) q.set("next", body.next);
+      gcBusy(b, true, "One moment...");
+      location.href = "/account/billing/start?" + q.toString();
     });
   });
   // a plan sold per seat: Monthly or Yearly, the - and + buttons, and the total for the seats, kept in step
@@ -1127,6 +1137,8 @@ ${teamSection(v)}
   gone("[data-leave]", "data-leave", "/api/team/memberships/", "Confirm leave", "leaveerr");
   var pick = document.querySelector("[data-pick]");
   if (pick) pick.focus();
+  // back from the checkout page (the browser's Back keeps this page as it was): the buttons work again
+  window.addEventListener("pageshow", function(e){ if (e.persisted) document.querySelectorAll("[data-plan]").forEach(function(x){ if (x.disabled) gcBusy(x, false); }); });
   // sent here to start that plan (the address said so, and it is gone from the address bar by now, so a reload
   // does not start it again): the same click a person would make, with the seats the page shows
   if (pick && cfg.go) pick.click();
@@ -1166,6 +1178,158 @@ ${teamSection(v)}
     body,
     script: CLIENT_JS + CANCEL_JS + script,
   });
+}
+
+// --------------------------------------------------------------------------------------------- the checkout on genclass.dev
+
+/**
+ * What a checkout charges, as the checkout pages say it: "$25 a month", "$790 a year for 5 seats". The buyer's
+ * country's price for monthly billing (src/plans.ts priceFor), the plan's own for yearly.
+ */
+export function chargeText(plan: Plan, o: { seats: number; yearly: boolean; country: string | null }): string {
+  const cents = o.yearly ? plan.price_usd_cents.yearly : priceFor(plan, o.country).price_usd_cents.monthly;
+  if (!cents) return priceText(plan, o.country);
+  const per = plan.per_seat === true;
+  return `${dollars(cents * (per ? o.seats : 1))} a ${o.yearly ? "year" : "month"}${per ? ` for ${o.seats} seat${o.seats === 1 ? "" : "s"}` : ""}`;
+}
+
+/** Stripe.js, versioned on the release of the API version the worker pins (src/stripe.ts STRIPE_VERSION, basil). */
+export const STRIPE_JS = "https://js.stripe.com/basil/stripe.js";
+
+/**
+ * The checkout page's Content-Security-Policy: the account pages' own (src/pages.ts securityHeaders) plus what Stripe's
+ * security guide lists for Stripe.js, Checkout and Link ("Content Security Policy"), and nothing else. Only this page
+ * has it.
+ */
+export function checkoutCsp(nonce: string): string {
+  return (
+    `default-src 'none'; script-src 'nonce-${nonce}' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com; ` +
+    `style-src 'nonce-${nonce}' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; ` +
+    `connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; ` +
+    `img-src 'self' data: https://genclass.dev https://*.stripe.com https://*.link.com; ` +
+    `frame-src 'self' https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; ` +
+    `base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
+  );
+}
+
+export interface CheckoutView {
+  account: { id: string; email: string | null; githubLogin: string | null };
+  apps: { id: string; name: string }[];
+  access: Access;
+  plan: Plan;
+  /** Days free the checkout should start with (billing.ts trialFor); the form's answer has the last word. */
+  trialDays: number;
+  /** The account pays for another plan now: this checkout replaces it. */
+  switching: boolean;
+  /** chargeText: "$25 a month". */
+  charge: string;
+  /** When the trial ends and the first charge is made (now plus trialDays), or null with no trial. */
+  chargeOn: Date | null;
+  /** The publishable key the form mounts with, or null: the page opens Stripe's own page instead. */
+  key: string | null;
+  /** What the page sends POST /api/billing/checkout. */
+  body: Record<string, unknown>;
+  /** Where "Back" goes: the plan page, the app's plan page, or the page check's report. */
+  back: string;
+  testMode: boolean;
+}
+
+const CHECKOUT_CSS =
+  ".co{max-width:560px;margin:0 auto;padding:12px 0 48px}.co h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}.co .lead{margin:0;color:var(--ink2);font-size:15px}" +
+  ".co .lead.test{margin-top:6px;font-size:13px;color:var(--ink3)}#checkout{margin-top:24px}#cowait{margin-top:24px;color:var(--ink3);font-size:14px}.co .err{margin-top:20px}.co .err:empty{display:none}" +
+  ".co .back{margin-top:20px;font-size:13px}.co .back a{color:var(--ink3)}.co .acts{margin-top:24px}";
+
+/** The organization frame the checkout pages share with the plan page. */
+function checkoutFrame(nonce: string, o: { title: string; account: CheckoutView["account"]; apps: CheckoutView["apps"]; planName: string; body: string; script: string }): string {
+  const label = o.account.email ?? (o.account.githubLogin ? `@${o.account.githubLogin}` : "Your account");
+  return studioPage(nonce, {
+    title: o.title,
+    account: true,
+    org: { name: orgName(label), plan: o.planName, href: "/account" },
+    projects: o.apps,
+    project: null,
+    user: { label, sub: orgName(label) },
+    ...orgRail("billing"),
+    railLabel: "Organization",
+    css: DASH_CSS + ORG_CSS + CHECKOUT_CSS,
+    body: o.body,
+    script: CLIENT_JS + o.script,
+  });
+}
+
+/**
+ * GET /account/billing/start: a heading ("Start your 7-day free trial"), the price after it in one line, and Stripe's
+ * Embedded Checkout under it. The script asks POST /api/billing/checkout for the session (its errors show here, with
+ * the way back); an answer with Stripe's own page (no publishable key) goes there. When the answer has no days free
+ * after all (the Stripe customer had a subscription before), the heading says so.
+ */
+export function checkoutPage(nonce: string, v: CheckoutView): string {
+  const charge = `${v.charge[0]!.toUpperCase()}${v.charge.slice(1)}`;
+  const plain = { h: `Start ${v.plan.name}`, p: `${charge}. Cancel anytime in your dashboard.` };
+  const trial = v.trialDays > 0 && !v.switching;
+  // the trial's terms next to the form: how long, the price after it, the day of the first charge (in the visitor's own
+  // time zone once the script runs; UTC before) and where to cancel
+  const until = v.chargeOn ? `<time datetime="${v.chargeOn.toISOString()}" data-day>${esc(dayText(v.chargeOn))}</time>` : "";
+  const shown = v.switching
+    ? { h: `Switch to ${v.plan.name}`, p: `${charge}. The unused days of your current plan are refunded.` }
+    : trial
+      ? { h: `Start your ${v.trialDays}-day free trial`, p: `${v.plan.name} is free until ${v.chargeOn ? dayText(v.chargeOn) : "the trial ends"}. Then ${v.charge}, first charged that day. Cancel anytime in your dashboard.` }
+      : plain;
+  const lead = trial && v.chargeOn
+    ? `${esc(v.plan.name)} is free until ${until}. Then ${esc(v.charge)}, first charged that day. Cancel anytime in your dashboard.`
+    : esc(shown.p);
+  const body = `
+<div class="sb-page co" id="mc" tabindex="-1">
+  <h1 id="coh">${esc(shown.h)}</h1>
+  <p class="lead" id="cop">${lead}</p>
+  ${v.testMode ? '<p class="lead test">Stripe test mode: card 4242 4242 4242 4242, any future date, any CVC.</p>' : ""}
+  <p id="cowait" role="status">${v.key ? "Loading the secure form..." : "Opening Stripe..."}</p>
+  <div id="checkout"></div>
+  <p class="err" id="coerr" role="alert"></p>
+  <p class="back"><a href="${esc(v.back)}">Back</a></p>
+</div>
+${v.key ? `<script src="${STRIPE_JS}"></script>` : ""}
+<script type="application/json" id="cfg">${embed({ key: v.key, body: v.body, ...(shown !== plain && !v.switching ? { alt: plain } : {}) })}</script>`;
+  const script = `
+(function(){
+  var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  var wait = document.getElementById("cowait"), err = document.getElementById("coerr");
+  try { document.querySelectorAll("time[data-day]").forEach(function(t){ t.textContent = new Date(t.dateTime).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }); }); } catch (e) {}
+  function fail(e){ wait.hidden = true; err.textContent = gcWhy(e); }
+  gcPost("/api/billing/checkout", cfg.body).then(function(j){
+    // Stripe's own page (no publishable key here, or a plan sold there): go there
+    if (j.url) { location.href = j.url; return; }
+    if (!j.trial_days && cfg.alt) { document.getElementById("coh").textContent = cfg.alt.h; document.getElementById("cop").textContent = cfg.alt.p; }
+    if (!cfg.key || !window.Stripe) throw new Error("the payment form did not load. Check your connection, or allow js.stripe.com, then reload this page");
+    return Stripe(cfg.key).initEmbeddedCheckout({ fetchClientSecret: function(){ return Promise.resolve(j.client_secret); } }).then(function(ck){
+      wait.hidden = true;
+      ck.mount("#checkout");
+    });
+  }).catch(fail);
+})();`;
+  return checkoutFrame(nonce, { title: `${shown.h} | GenClass`, account: v.account, apps: v.apps, planName: v.access.plan.name, body, script });
+}
+
+export interface CheckoutDoneView {
+  account: CheckoutView["account"];
+  apps: CheckoutView["apps"];
+  plan: Plan;
+  trialDays: number;
+  /** chargeText: "$25 a month". */
+  charge: string;
+  /** The way on: the app's dashboard, the dashboard, or Get started. */
+  go: { href: string; label: string };
+}
+
+/** GET /account/billing/return after a trial started: it says so, and the one button on. */
+export function checkoutDonePage(nonce: string, v: CheckoutDoneView): string {
+  const body = `
+<div class="sb-page co" id="mc" tabindex="-1">
+  <h1>Your ${v.trialDays}-day free trial has started</h1>
+  <p class="lead">${esc(v.plan.name)}, then ${esc(v.charge)}. Cancel anytime in <a href="/account/billing">Plans and billing</a>.</p>
+  <div class="acts"><a class="btn" href="${esc(v.go.href)}" id="cogo"><span>${esc(v.go.label)}</span></a></div>
+</div>`;
+  return checkoutFrame(nonce, { title: `Trial started | GenClass`, account: v.account, apps: v.apps, planName: v.plan.name, body, script: 'document.getElementById("cogo").focus();' });
 }
 
 // --------------------------------------------------------------------------------------------- app page sections

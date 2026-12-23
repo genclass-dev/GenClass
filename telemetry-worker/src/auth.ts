@@ -91,7 +91,7 @@ import { forgetAccount as forgetAccountGithub, unlinkProject } from "./github/st
 import { json, mediaType, readCapped } from "./http.js";
 import { dashboardPage, ownEndpoint, securityHeaders, setupCommand } from "./pages.js";
 import { DEVICE_FAILURES, DEVICE_MS, DUMMY_HASH, FAILURE_WINDOW_MS, FREE_FAILURES, MAX_DELAY_MS, PASSWORD_MAX, delayAfter, hashPassword, needsRehash, passwordProblem, verifyPassword, waitText } from "./password.js";
-import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
+import { accountAccess, accountBilling, canBuy, checkoutPath, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
 import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
@@ -2101,7 +2101,8 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const cli = !!cliRow;
   const { repo, reviewed } = ghRead;
   const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
-  const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
+  // the checkout on genclass.dev itself (src/billing.ts checkoutStart)
+  const start = plan ? checkoutPath(plan) : null;
   // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
   const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account

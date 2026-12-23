@@ -69,7 +69,7 @@ import { isKind, KINDS } from "./forward.js";
 import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
-import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
+import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, checkoutPath, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
@@ -150,7 +150,7 @@ async function cliJson(c: C, a: Auth): Promise<{ paid: true; via: "plan" | "team
   const via = await cliVia(c, a);
   if (via !== null) return { paid: true, via };
   const plan = PAID_PLANS[0]!;
-  return { paid: false, plan: plan.name, price: priceText(plan, countryOf(c.req)), trial_days: (await trialFor(c.db, a.account.id, plan)) || null, checkout_url: `${c.cfg.origin}/account/billing?plan=${planParam(plan)}&start=1` };
+  return { paid: false, plan: plan.name, price: priceText(plan, countryOf(c.req)), trial_days: (await trialFor(c.db, a.account.id, plan)) || null, checkout_url: `${c.cfg.origin}${checkoutPath(plan)}` };
 }
 
 /**
@@ -218,7 +218,7 @@ async function offerFor(c: C, account: { id: string; email: string | null }, acc
     summary: plan.summary,
     // the plan's own "N days free" line only while the account still has the trial
     features: plan.features.filter((f) => f.available && !/^Everything in /i.test(f.text) && (trialDays || !/days free/i.test(f.text))).map((f) => f.text).slice(0, 12),
-    checkout_url: one ? `${c.cfg.origin}/account/billing?project=${encodeURIComponent(one)}&from=cli` : `${c.cfg.origin}/account/billing?plan=${planParam(plan)}&start=1`,
+    checkout_url: one ? `${c.cfg.origin}/account/billing?project=${encodeURIComponent(one)}&from=cli` : `${c.cfg.origin}${checkoutPath(plan)}`,
     trial_days: trialDays,
     // a plan sold by units of apps (a design never sold): always null, kept because the genclass command reads it
     apps_per_unit: null,

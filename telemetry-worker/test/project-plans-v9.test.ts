@@ -304,8 +304,8 @@ describe("an app past what the plan covers waits on its plan page, on version 9'
     for (const [val, words] of FREE_REASONS) expect(one).toContain(`<label><input type="radio" name="why" value="${val}"> ${words.replace(/'/g, "&#39;")}</label>`);
     expect(one).toContain('<button class="btn ghost" type="submit" id="whygo" disabled><span>Continue with Free (limited)</span></button>');
     expect(one).toContain("<span>Start Solo Dev instead</span>");
-    // the Checkout is bought for the account, from this page (it comes back here)
-    expect(one).toContain('gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project })');
+    // the Checkout is bought for the account, on genclass.dev's checkout page, which comes back here
+    expect(one).toContain('location.href = "/account/billing/start?" + new URLSearchParams({ plan: b.getAttribute("data-plan"), project: cfg.project }).toString();');
     // it never sends anyone back to a terminal: the choice is made here (Pro's card lists the command as a feature)
     expect(one).toContain("<li>The genclass command in your terminal</li>");
     expect(one.replace("<li>The genclass command in your terminal</li>", "").toLowerCase()).not.toContain("terminal");
@@ -453,7 +453,7 @@ describe("the website on version 9's plans (Free without the command): set up fi
       ["suggestions", "later", "○", "Suggestions"],
     ]);
     // the trial is in Pro's row, after the setup
-    expect(made).toContain('<span class="ob-d">$25 / month, 7 days free, after the setup</span><a class="ob-a" href="/account/billing?plan=solo-dev&#38;start=1">Start 7-day free trial</a>');
+    expect(made).toContain('<span class="ob-d">$25 / month, 7 days free, after the setup</span><a class="ob-a" href="/account/billing/start?plan=solo-dev">Start 7-day free trial</a>');
     expect(made).toContain("Shop is in your account: the command adds GenClass to its code");
     expect(made).toContain(`<code id="wz-cmd">${esc(setupCommand(shop.token))}</code>`);
     expect(made).toContain(`aria-label="Copy the command that connects Shop"`);
@@ -479,7 +479,7 @@ describe("GET /api/account/glance on version 9's plans (Free without the command
 
   it("a new account on Free: no step done, Start 7-day free trial to the start URL; the app and its first event mark theirs", async () => {
     const t = await withApps([]);
-    const start = "/account/billing?plan=solo-dev&start=1";
+    const start = "/account/billing/start?plan=solo-dev";
     expect(await glance(t.env, t.cookie)).toEqual({
       ok: true,
       plan: "Free",
@@ -501,8 +501,8 @@ describe("GET /api/account/glance on version 9's plans (Free without the command
     // the genclass command's setup, as this server sees it (the test workflow and the coding agent are the command's)
     const states = (g: any) => g.setup.map((x: any) => [x.key, x.state]);
     expect(states(await glance(t.env, t.cookie))).toEqual([["account", "done"], ["runtime", "next"], ["dashboard", "later"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "later"], ["suggestions", "later"]]);
-    // the start URL opens the account's checkout at once
-    expect(await text(call(t.env, "GET", start, { cookie: t.cookie }))).toContain('"go":true');
+    // the start URL opens the account's checkout at once (on genclass.dev, /account/billing/start)
+    expect(await text(call(t.env, "GET", start, { cookie: t.cookie }))).toContain('<h1 id="coh">Start your 7-day free trial</h1>');
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await glance(t.env, t.cookie);
     // an app made on the website, with no terminal signed in yet: the command still has to add GenClass to its code

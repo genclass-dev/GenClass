@@ -787,10 +787,11 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     const back = await call(t.env, "GET", "/account?welcome=1", { cookie: t.cookie });
     expect(back.status).toBe(200);
     expect(await back.text()).toContain("Your account is ready.");
-    // the trial (Get started's third step) still opens the account's checkout at once (the billing page, go); links
-    // name the plan as every screen does (plans.ts planParam), and one sent before, with the plan's id, still works
-    expect(await text(call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: t.cookie }))).toContain('"go":true');
-    expect(await text(call(t.env, "GET", "/account/billing?plan=team&start=1", { cookie: t.cookie }))).toContain('"go":true');
+    // the trial (Get started's third step) still opens the account's checkout at once (on genclass.dev,
+    // /account/billing/start); links name the plan as every screen does (plans.ts planParam), and one sent before,
+    // with the plan's id, still works
+    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: t.cookie })).headers.get("location")).toBe("/account/billing/start?plan=solo-dev");
+    expect((await call(t.env, "GET", "/account/billing?plan=team&start=1", { cookie: t.cookie })).headers.get("location")).toBe("/account/billing/start?plan=solo-dev");
   });
 
   it("it stays on /account with an app, while a link is added (?claim, ?save) or for another notice; on Pro or where nothing is sold it goes on too", async () => {
@@ -907,7 +908,7 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
 
   it("a new account on Free: the plan step done (Free has what Solo Dev had since plans.json version 10), Start 7-day free trial offered but not pressed; the app and its first event mark theirs", async () => {
     const t = await withApps([]);
-    const start = "/account/billing?plan=solo-dev&start=1";
+    const start = "/account/billing/start?plan=solo-dev";
     expect(await glance(t.env, t.cookie)).toEqual({
       ok: true,
       plan: "Free",
@@ -930,8 +931,8 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     const states = (g: any) => g.setup.map((x: any) => [x.key, x.state]);
     expect(states(await glance(t.env, t.cookie))).toEqual([["account", "done"], ["runtime", "next"], ["dashboard", "later"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
     expect((await glance(t.env, t.cookie)).setup.find((x: any) => x.key === "plan")).toMatchObject({ title: "Free", state: "done", detail: "every feature, up to 3 apps", link: null });
-    // the start URL opens the account's checkout at once
-    expect(await text(call(t.env, "GET", start, { cookie: t.cookie }))).toContain('"go":true');
+    // the start URL opens the account's checkout at once (on genclass.dev, /account/billing/start)
+    expect(await text(call(t.env, "GET", start, { cookie: t.cookie }))).toContain('<h1 id="coh">Start your 7-day free trial</h1>');
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await glance(t.env, t.cookie);
     // an app made on the website, with no terminal signed in yet: the command still has to add GenClass to its code
@@ -1047,17 +1048,17 @@ describe("the website: an own app opens its dashboard at once (set up first, 202
     expect((await call(t.env, "GET", `/account/apps/${fifth.id}`, { cookie: t.cookie })).status).toBe(200);
   });
 
-  it("?plan=pro&start=1 (the pricing page, the genclass command's checkout_url) opens the account's billing page, which starts Pro's Checkout", async () => {
+  it("?plan=pro&start=1 (the pricing page, an older genclass command's checkout_url) opens Pro's checkout on genclass.dev", async () => {
     const t = setup(LIVE);
     const a = await signedIn(t.env);
     // no app needed: Pro is the account's
     const none = await call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: a.cookie });
-    expect(none.status).toBe(200);
-    const html = await none.text();
-    expect(html).toContain('"go":true');
-    expect(html).toContain('data-plan="team" data-pick aria-label="Start Solo Dev with 7 days free"><span>Start 7 days free</span>');
+    expect(none.status).toBe(302);
+    expect(none.headers.get("location")).toBe("/account/billing/start?plan=solo-dev");
+    const html = await text(call(t.env, "GET", "/account/billing/start?plan=solo-dev", { cookie: a.cookie }));
+    expect(html).toContain('<h1 id="coh">Start your 7-day free trial</h1>');
     await createApp(t.env, a.cookie, "Shop");
-    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: a.cookie })).status).toBe(200);
+    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: a.cookie })).headers.get("location")).toBe("/account/billing/start?plan=solo-dev");
     // a plain link shows the page, and starts nothing
     const plain = await text(call(t.env, "GET", "/account/billing?plan=pro", { cookie: a.cookie }));
     expect(plain).not.toContain('"go"');

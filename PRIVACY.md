@@ -254,7 +254,9 @@ paid plan (Solo Dev or Startup; the Individual plan was one until 22 October 202
 processes payments for us. We keep the number of developers a subscription pays for (for one bought per project on 12 November 2026,
 which app it pays for), next to its status. When you choose Free for an app, we keep when, the reason you picked and anything you wrote (at most 500 characters), and we read them to improve our plans. When you upgrade, we send Stripe
 your account's email (if it has one) and your GenClass account id, and you type your card or other payment details
-into Stripe's own checkout page: they go to Stripe and never reach GenClass. Stripe handles them under its own privacy
+into Stripe's checkout form (shown on genclass.dev in a frame Stripe serves, or on Stripe's own page): they go to
+Stripe and never reach GenClass. Three days before a free trial ends, we email your account's address the day it
+ends, what is charged then and where to cancel. Stripe handles them under its own privacy
 policy (stripe.com/privacy) and keeps your invoices and receipts, which you can see under Manage billing on your
 billing page.
 

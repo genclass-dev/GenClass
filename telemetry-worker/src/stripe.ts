@@ -88,6 +88,7 @@ import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
 import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
+import { amountText, FROM, trialEndingEmail } from "./trial-email.js";
 
 export const STRIPE_API = "https://api.stripe.com";
 /**
@@ -103,12 +104,13 @@ export const WEBHOOK_TOLERANCE_S = 300;
  * failed payment and a cancellation change a subscription, so each arrives as customer.subscription.created, .updated
  * or .deleted (Managed Payments subscriptions send the same events). invoice.paid is there because Stripe can make a
  * subscription active while its first payment is still processing (a bank debit): the plan is granted only once that
- * payment clears, which invoice.paid reports. charge.refunded and charge.dispute.created tell the owner about money
+ * payment clears, which invoice.paid reports. customer.subscription.trial_will_end (three days before a trial ends)
+ * sends the account the reminder of the day and the price (trialReminder). charge.refunded and charge.dispute.created tell the owner about money
  * going back. Invoices, charges and disputes carry the buyer's name, email or address: the worker reads only ids and
  * amounts from them (the invoice's subscription, the charge's customer), logs the event's type and id, and stores none
  * of it.
  */
-export const WEBHOOK_EVENTS = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid", "charge.refunded", "charge.dispute.created"];
+export const WEBHOOK_EVENTS = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "customer.subscription.trial_will_end", "invoice.paid", "charge.refunded", "charge.dispute.created"];
 /** metadata.genclass on every Stripe object GenClass creates (customers, Checkout Sessions, subscriptions, products, prices, portal configuration, webhook endpoint). */
 export const GENCLASS_MARK = "1";
 /** The description of every customer GenClass creates. */
@@ -402,13 +404,55 @@ export function managedPayments(env: Env, plan: Plan): boolean {
 }
 
 /**
+ * The publishable key the embedded Checkout mounts with (STRIPE_PUBLISHABLE_KEY), or null: unset, malformed, or of
+ * the other mode than the secret key (a pk_test_ next to an sk_live_ would mount a form that cannot pay).
+ */
+export function publishableKey(env: Env): string | null {
+  const k = (env.STRIPE_PUBLISHABLE_KEY ?? "").trim();
+  const mode = stripeMode(env);
+  return mode && /^pk_(live|test)_[A-Za-z0-9]{10,247}$/.test(k) && k.startsWith(`pk_${mode}_`) ? k : null;
+}
+
+/**
+ * This plan's Checkout is embedded in genclass.dev (Stripe's Embedded Checkout, ui_mode "embedded" under the pinned
+ * API version): a publishable key of the key's mode is set, and the plan is not sold through Managed Payments, which
+ * GenClass keeps on Stripe's own page (its checkout was only ever checked there). Otherwise Stripe's hosted page.
+ */
+export const embeddedCheckout = (env: Env, plan: Plan): boolean => publishableKey(env) !== null && !managedPayments(env, plan);
+
+/** A Checkout to open: Stripe's own page (`url`), or the client secret genclass.dev's page mounts it with. */
+export type CheckoutPage = { url: string; clientSecret: null } | { url: null; clientSecret: string };
+
+/** The JSON the checkout routes answer with: {url} for Stripe's page, {client_secret} for the embedded one. */
+export const checkoutJson = (p: CheckoutPage): { url: string } | { client_secret: string } => (p.url !== null ? { url: p.url } : { client_secret: p.clientSecret });
+
+/**
+ * One of this account's Checkout Sessions as Stripe has it now (the embedded checkout's return page): its status
+ * (open, complete, expired) and metadata, or null when the id is malformed, Stripe has no such session, or it is not
+ * one GenClass made for this account.
+ */
+export async function ownCheckoutSession(env: Env, f: Fetch, accountId: string, id: string): Promise<{ status: string; metadata: Record<string, string> } | null> {
+  if (!SESSION_ID_RE.test(id)) return null;
+  let s: Obj;
+  try {
+    s = await stripe(env, f, "GET", `/v1/checkout/sessions/${encodeURIComponent(id)}`);
+  } catch (e) {
+    if (e instanceof StripeError && e.status === 404) return null;
+    throw e;
+  }
+  if (!ownSession(s, accountId) || typeof s.status !== "string") return null;
+  return { status: s.status, metadata: s.metadata as Record<string, string> };
+}
+
+/**
  * A Checkout Session in subscription mode for one plan's monthly price, for the account's own GenClass customer, with
  * metadata genclass=1, genclass_account and genclass_plan (the subscription it starts carries genclass and
  * genclass_account), flexible billing mode, a payment method always collected (payment_method_collection "always"),
  * and Managed Payments when managedPayments says so (then nothing Managed Payments refuses is sent: no automatic_tax,
  * tax_id_collection, payment_method_types, customer_update or invoice settings). `switchFrom`: the GenClass
  * subscription this one replaces (metadata genclass_switch_from on the session and the subscription; the webhook
- * cancels it once the new one is active). Returns Stripe's page URL. Unless the customer is `fresh`, its open Checkout
+ * cancels it once the new one is active). Returns the page to open: embedded in genclass.dev when embeddedCheckout says so
+ * (ui_mode embedded, a return_url to /account/billing/return; its client secret), else Stripe's own page (its URL). Unless the customer is `fresh`, its open Checkout
  * pages are looked at first: GenClass's page for this plan and this switch is reused (a second click, or a second tab), any
  * other page of GenClass's is closed, so an abandoned tab cannot start a second subscription later. A page GenClass
  * did not make is left alone.
@@ -416,8 +460,8 @@ export function managedPayments(env: Env, plan: Plan): boolean {
 export async function checkoutSession(
   env: Env,
   f: Fetch,
-  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; interval?: Interval; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null },
-): Promise<string> {
+  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; interval?: Interval; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null; offerCode?: string },
+): Promise<CheckoutPage> {
   // free days only on a first subscription (the caller decides), never on a switch, and only what Stripe allows (1 to 730)
   const trialDays = !o.switchFrom && Number.isInteger(o.trialDays) && o.trialDays! >= 1 && o.trialDays! <= 730 ? o.trialDays! : 0;
   // yearly: the plan's own yearly price (country prices are monthly only); monthly: the price for the buyer's country
@@ -430,6 +474,18 @@ export async function checkoutSession(
   const perSeat = byQuantity(o.plan);
   const seats = perSeat ? (seatsToBuy(o.plan, o.seats ?? minSeats(o.plan)) ?? minSeats(o.plan)) : 1;
   if (o.switchFrom !== undefined && !idOf(o.switchFrom)) throw new StripeError("not a subscription id", 400);
+  // embedded in genclass.dev (embeddedCheckout), or Stripe's own page
+  const embedded = embeddedCheckout(env, o.plan);
+  // a project's checkout (version 4), or the account's started from an app's plan page (backTo), returns to that page
+  const backId = o.project?.id ?? o.backTo;
+  const back = backId ? `${o.origin}/account/billing?project=${encodeURIComponent(backId)}` : `${o.origin}/account/billing`;
+  // started from a page check (billing.ts scanNext): the plan page waits for the payment, then goes back to the report;
+  // a cancel goes straight back to it
+  const next = !backId && o.next ? o.next : null;
+  // the embedded checkout's return page (billing.ts checkoutReturn) reads the session, so it needs only what the
+  // session does not hold: the app's page it was started from and an offer link's code (to open the same checkout
+  // again if the payment did not go through)
+  const returnUrl = `${o.origin}/account/billing/return?session_id={CHECKOUT_SESSION_ID}${backId ? `&project=${encodeURIComponent(backId)}` : ""}${o.offerCode ? `&offer=${encodeURIComponent(o.offerCode)}` : ""}`;
   const closed: string[] = [];
   if (!o.fresh) {
     const open = await stripe(env, f, "GET", "/v1/checkout/sessions", { customer: o.customer, status: "open", limit: 20 });
@@ -445,8 +501,12 @@ export async function checkoutSession(
         x.metadata?.genclass_trial !== "1" &&
         (x.metadata?.genclass_trial_days ?? "0") === String(trialDays) &&
         (x.metadata?.genclass_seats ?? "1") === String(seats) &&
-        (x.metadata?.genclass_next ?? "") === (o.next ?? "");
-      if (same && typeof x.url === "string" && x.url.startsWith("https://")) return x.url;
+        (x.metadata?.genclass_next ?? "") === (o.next ?? "") &&
+        // the same kind of page (a hosted session from before the publishable key was set is closed), back to the same place
+        (x.ui_mode === "embedded") === embedded &&
+        (!embedded || x.return_url === returnUrl);
+      if (same && embedded && typeof x.client_secret === "string" && x.client_secret) return { url: null, clientSecret: x.client_secret };
+      if (same && !embedded && typeof x.url === "string" && x.url.startsWith("https://")) return { url: x.url, clientSecret: null };
       await stripe(env, f, "POST", `/v1/checkout/sessions/${encodeURIComponent(x.id)}/expire`, {});
       closed.push(x.id);
     }
@@ -456,12 +516,6 @@ export async function checkoutSession(
   if (o.switchFrom) mark.genclass_switch_from = o.switchFrom;
   // a plan per project: the subscription names its project, and the webhook writes it there (applyProjectSubscription)
   if (o.project) mark.genclass_project = o.project.id;
-  // a project's checkout (version 4), or the account's started from an app's plan page (backTo), returns to that page
-  const backId = o.project?.id ?? o.backTo;
-  const back = backId ? `${o.origin}/account/billing?project=${encodeURIComponent(backId)}` : `${o.origin}/account/billing`;
-  // started from a page check (billing.ts scanNext): the plan page waits for the payment, then goes back to the report;
-  // a cancel goes straight back to it
-  const next = !backId && o.next ? o.next : null;
   // a double click within the same minute gets the same session; after closing pages, a new key (the old session
   // under the plain key may be one of those just closed); a switch has its own
   const after = closed.length ? `-after-${(await sha256Hex(closed.join(","))).slice(0, 16)}` : "";
@@ -478,9 +532,14 @@ export async function checkoutSession(
         customer: o.customer,
         client_reference_id: o.account.id,
         line_items: [perSeat ? { price, quantity: seats, adjustable_quantity: { enabled: true, minimum: minSeats(o.plan), maximum: MAX_SEATS } } : { price, quantity: 1 }],
-        // back from a switch, the page waits for the new plan
-        success_url: backId ? `${back}&done=1` : `${o.origin}/account/billing?done=1${o.switchFrom ? `&to=${o.plan.id}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
-        cancel_url: next ? `${o.origin}${next}` : back,
+        // embedded: the form sits on genclass.dev's own page, and Stripe sends the buyer to the return page when done
+        ...(embedded
+          ? { ui_mode: "embedded", return_url: returnUrl }
+          : {
+              // back from a switch, the page waits for the new plan
+              success_url: backId ? `${back}&done=1` : `${o.origin}/account/billing?done=1${o.switchFrom ? `&to=${o.plan.id}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
+              cancel_url: next ? `${o.origin}${next}` : back,
+            }),
         metadata: { ...mark, genclass_plan: o.plan.id, genclass_price: lookup, ...(next ? { genclass_next: next } : {}), ...(perSeat ? { genclass_seats: String(seats) } : {}), ...(trialDays ? { genclass_trial_days: String(trialDays) } : {}) },
         // a card (or another payment method) up front
         payment_method_collection: "always",
@@ -489,14 +548,18 @@ export async function checkoutSession(
         subscription_data: { metadata: mark, billing_mode: { type: "flexible" }, ...(trialDays ? { trial_period_days: trialDays } : {}) },
         managed_payments: managedPayments(env, o.plan) ? { enabled: true } : undefined,
       },
-      `genclass-checkout-${o.account.id}${o.project ? `-p-${o.project.id}` : ""}-${o.plan.id}${lookup !== o.plan.stripe_lookup_keys.monthly ? `-k-${lookup}` : ""}${perSeat ? `-x${seats}` : ""}-${Math.floor(o.now.getTime() / 60_000)}${from}${after}${trialDays ? `-t${trialDays}` : ""}`,
+      `genclass-checkout-${o.account.id}${o.project ? `-p-${o.project.id}` : ""}-${o.plan.id}${lookup !== o.plan.stripe_lookup_keys.monthly ? `-k-${lookup}` : ""}${perSeat ? `-x${seats}` : ""}-${Math.floor(o.now.getTime() / 60_000)}${from}${after}${trialDays ? `-t${trialDays}` : ""}${embedded ? "-e" : ""}`,
     );
   } catch (e) {
     priceCache.delete(lookup); // the cached price may have been replaced since
     throw e;
   }
+  if (embedded) {
+    if (typeof s.client_secret !== "string" || !s.client_secret) throw new StripeError("Stripe did not return a checkout", 502);
+    return { url: null, clientSecret: s.client_secret };
+  }
   if (typeof s.url !== "string" || !s.url.startsWith("https://")) throw new StripeError("Stripe did not return a checkout page", 502);
-  return s.url;
+  return { url: s.url, clientSecret: null };
 }
 
 /**
@@ -840,6 +903,8 @@ export interface EventContext {
   db: D1Like;
   fetch: Fetch;
   now: Date;
+  /** genclass.dev's origin, for links in what the webhook sends (default https://genclass.dev). */
+  origin?: string;
 }
 
 /** The price id of an invoice line (API 2025-03-31 moved it under pricing.price_details). */
@@ -963,6 +1028,8 @@ export async function handleEvent(x: EventContext, event: Obj): Promise<EventRes
     subId = idOf(obj.id);
     if (!subId) return ignored("no subscription", event, true);
   }
+  // three days before a trial ends: the reminder (the day, the price, where to cancel); it changes no plan
+  if (type === "customer.subscription.trial_will_end") return trialReminder(x, account, subId, event);
   // from here on the event is about a GenClass customer and maybe GenClass's subscription
   // the subscription as it is now, so the order events arrive in does not matter
   let sub = await fetchSubscription(x, subId);
@@ -1001,6 +1068,36 @@ export async function handleEvent(x: EventContext, event: Obj): Promise<EventRes
   if (result.status === "applied" && type === "invoice.paid" && retiredSubscription(sub)) await retiredNotice(x, account, sub);
   if (one?.extra.length && result.status === "applied") await settleOthers(x, account, one);
   return result;
+}
+
+/**
+ * customer.subscription.trial_will_end (three days before a trial ends): the account's email gets the day the trial
+ * ends, what is charged then (the subscription's own price and quantity) and the plan page where it is cancelled
+ * (src/trial-email.ts). Only for the account's own GenClass subscription, still in its trial and not set to end with
+ * it. A send that fails throws, so the webhook answers 500 and Stripe's retry sends it; once sent, the event is
+ * recorded and a redelivery sends nothing. Without the EMAIL binding (a self-hosted collector) nothing is sent.
+ */
+async function trialReminder(x: EventContext, account: BillingAccount, subId: string, event: Obj): Promise<EventResult> {
+  const sub = await fetchSubscription(x, subId);
+  if (!accountsSubscription(account, sub) || !isGenClassSubscription(sub)) return ignored("not the account's GenClass subscription", event, true);
+  if (sub.status !== "trialing" || typeof sub.trial_end !== "number" || sub.trial_end * 1000 <= x.now.getTime()) return ignored("not in a trial", event, true);
+  if (trialCancelled(sub)) return ignored("set to end with its trial", event, true);
+  if (!account.email) return ignored("the account has no email", event, true);
+  if (!x.env.EMAIL) return ignored("this server sends no email", event, true);
+  const plan = planById(subscriptionState(sub).priced ?? "free");
+  // what Stripe charges when the trial ends: each item's unit amount times its quantity, in the price's currency
+  const items: Obj[] = sub.items.data;
+  const p0 = items[0]?.price;
+  const cents = items.reduce((n, it) => n + (typeof it?.price?.unit_amount === "number" ? it.price.unit_amount * (Number(it.quantity) || 1) : NaN), 0);
+  const every = p0?.recurring?.interval === "year" ? "a year" : p0?.recurring?.interval === "month" ? "a month" : null;
+  const seats = items.length === 1 && Number(items[0]?.quantity) > 1 ? ` for ${Number(items[0].quantity)} seats` : "";
+  const charge = Number.isFinite(cents) && typeof p0?.currency === "string" && every ? `${amountText(cents, p0.currency)} ${every}${seats}` : null;
+  const project = projectOf(sub);
+  const url = `${x.origin ?? "https://genclass.dev"}/account/billing${project ? `?project=${encodeURIComponent(project)}` : ""}`;
+  const mail = trialEndingEmail({ plan: plan.name, ends: new Date(sub.trial_end * 1000), charge, discount: Array.isArray(sub.discounts) && sub.discounts.length > 0, url });
+  await x.env.EMAIL.send({ to: account.email, from: FROM, subject: mail.subject, html: mail.html, text: mail.text, replyTo: PLANS_FILE.contact, headers: { "X-GenClass-Billing": "trial-ending" } });
+  console.log(`stripe webhook: account ${account.id}: trial reminder sent for subscription ${subId}`);
+  return { status: "applied", ours: true, account: account.id };
 }
 
 /** A refunded or disputed charge of a GenClass customer: the owner is told, with ids and amounts only. */

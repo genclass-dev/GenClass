@@ -73,15 +73,13 @@ describe("on version 9's plans (a Free without the genclass command): back to th
     expect(login.pathname).toBe("/login");
     expect(login.searchParams.get("next")).toBe(start);
     const me = await signedIn(t.env);
-    // Free: the plan page opens the checkout itself, and its script knows where to go after
+    // Free: straight to the checkout on genclass.dev, which keeps next
     const page = await call(t.env, "GET", start, { cookie: me.cookie, origin: null });
-    expect(page.status).toBe(200);
-    const html = await page.text();
-    const cfg = JSON.parse(/<script type="application\/json" id="cfg">([^<]*)<\/script>/.exec(html)![1]!.replace(/\\u003c/g, "<"));
-    expect(cfg).toMatchObject({ go: true, next: NEXT, done: false });
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toBe(`/account/billing/start?plan=solo-dev&next=${encodeURIComponent(NEXT)}`);
     // a bad next is dropped
-    const bad = await (await call(t.env, "GET", "/account/billing?plan=pro&start=1&next=%2F%2Fevil.example", { cookie: me.cookie, origin: null })).text();
-    expect(bad).not.toContain("evil.example");
+    const bad = await call(t.env, "GET", "/account/billing?plan=pro&start=1&next=%2F%2Fevil.example", { cookie: me.cookie, origin: null });
+    expect(bad.headers.get("location")).toBe("/account/billing/start?plan=solo-dev");
     // the checkout: Stripe comes back to the plan page with next, which waits for the payment; a cancel goes to the report
     const s = fakeStripe();
     const r = await call(t.env, "POST", "/api/billing/checkout", { body: { plan: "team", next: NEXT }, cookie: me.cookie, fetch: s.fetch });
