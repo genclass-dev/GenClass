@@ -409,8 +409,9 @@ rows and 837,623 real-browser rows (§6). Recall is the open problem.
   TELEMETRY.md first.
 - **With an app token** (`0.3.0`), batches also carry the token and the names of your `protect()`ed functions, so
   they show on your app's dashboard. Without telemetry, a token does nothing.
-- **Live Watch (beta) is off unless the app turns it on** (`watch: true` with the app's token; from
-  0.3.0-beta.8): **it sends page text**, the page's layout and text, then its changes, the pointer, clicks and
+- **Live Watch (beta) is off in the library, and the setup turns it on** (`watch: true` next to the app's token; the
+  library has it from 0.3.0-beta.8). `init` says so before it writes; `--no-watch` leaves it out and
+  `npx genclass live off` turns it off. **It sends page text**: the page's layout and text, then its changes, the pointer, clicks and
   scrolling, with typed text as dots and password, card and one-time-code fields never read, so the app's dashboard
   can replay visits and show every screen live, with each visit's city and country (never the IP address). From `0.3.0-beta.11` it also sends how
   fast each page painted (FCP and LCP, numbers from the browser) and where in an element a click landed, for the dashboard's Heatmap. A console line says so on each recorded page; every opt-out turns it

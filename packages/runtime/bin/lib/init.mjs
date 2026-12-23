@@ -47,7 +47,7 @@ export const FREE_LINES = HOST_CLI
 export const USAGE = `Usage:
   genclass-runtime init   [--mode observe|guard|heal] [--token <gc_...> | --no-token]
                           [--no-telemetry | --telemetry] [--analytics | --no-analytics]
-                          [--model-url <url>]
+                          [--no-watch | --watch] [--model-url <url>]
                           [--sink console-json|webhook:<url>]
                           [--yes] [--dry-run] [--no-install] [--devtools] [--agent-link] [--no-network]
                           [--cwd <dir>]
@@ -90,6 +90,15 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
                    meta line. Where the law asks for consent to analytics (the EU, EEA and UK), leave
                    them off and call runtime.analytics.start() once the visitor agrees (TELEMETRY.md)
   --no-analytics   undo --analytics: init takes the option out again (back to the default, off)
+  --no-watch       leave Live Watch out. With an app's first token, init turns it on (watch: true next to the
+                   token, data-watch="on" on a script tag, watch=on in the Astro meta line), says so and shows
+                   it in the diff before it writes: each visit to the live site can be watched and replayed on
+                   the app's dashboard. It sends the page's layout and text, clicks and scrolling; typed text is
+                   dots, passwords and card fields are never read. Never from localhost, and no visit from the
+                   EU, the EEA, the UK, Switzerland or Quebec is recorded. On an app that has it, --no-watch
+                   takes the option out again (TELEMETRY.md)
+  --watch          turn Live Watch on in an app init set up before; an app that has its token is never
+                   switched on without this flag
   --model-url <u>  use a self-hosted model directory (made with \`fetch-model\`), e.g. /genclass-model/,
                    with ONNX Runtime from <u>ort/ (for a Content-Security-Policy without cdn.jsdelivr.net)
   --sink <name>    also send every detection and intervention to your own side, with no new dependency:
@@ -138,6 +147,8 @@ const BOOL = {
   telemetry: "telemetry",
   analytics: "analytics",
   "no-analytics": "noAnalytics",
+  watch: "watch",
+  "no-watch": "noWatch",
   "no-token": "noToken",
   "in-account": "inAccount",
   "agent-link": "agentLink",
@@ -187,6 +198,9 @@ export function parse(argv, spec = { bool: BOOL, value: VALUE }) {
   if (o.analytics && o.noAnalytics) throw new UsageError(`--analytics and --no-analytics contradict each other`);
   if (o.analytics && o.noTelemetry) throw new UsageError(`--analytics needs telemetry on (visitor analytics are sent with it): drop --no-telemetry`);
   if (o.analytics && o.noToken) throw new UsageError(`--analytics needs the app's token (visitor analytics only feed its dashboard): drop --no-token`);
+  if (o.watch && o.noWatch) throw new UsageError(`--watch and --no-watch contradict each other`);
+  if (o.watch && o.noTelemetry) throw new UsageError(`--watch needs telemetry on (recordings are sent with it): drop --no-telemetry`);
+  if (o.watch && o.noToken) throw new UsageError(`--watch needs the app's token (recordings only feed its dashboard): drop --no-token`);
   if (o.token !== undefined && o.noToken) throw new UsageError(`--token and --no-token contradict each other`);
   if (o.token !== undefined && o.noTelemetry) throw new UsageError(`--no-telemetry means no token (a dashboard only gets data while telemetry is on): drop --token`);
   if (o.token !== undefined && !TOKEN_RE.test(o.token)) throw new UsageError(`--token must be "gc_" followed by 22 letters or digits (get one: ${START_URL})`);
@@ -478,7 +492,7 @@ function printRecommendations(recs) {
 
 // ----------------------------------------------------------------------------------------- options
 
-/** The options init writes: { token?, telemetry?, analytics?, model?, sinks? } (empty: none). */
+/** The options init writes: { token?, telemetry?, analytics?, watch?, model?, sinks? } (empty: none). init() adds `watch: true` with an app's first token. */
 export function configOf(o, token) {
   const c = {};
   if (token) c.token = token;
@@ -486,6 +500,8 @@ export function configOf(o, token) {
   else if (o.telemetry) c.telemetry = true;
   if (o.analytics) c.analytics = true;
   else if (o.noAnalytics) c.analytics = false;
+  if (o.watch) c.watch = true;
+  else if (o.noWatch) c.watch = false;
   if (o.modelUrl) {
     const u = o.modelUrl.endsWith("/") ? o.modelUrl : `${o.modelUrl}/`;
     c.model = { baseUrl: u, ortWasmPaths: `${u}ort/` };
@@ -564,6 +580,36 @@ function briefAnalytics(cfg) {
   briefLines(`Visitor analytics are on: ${ANALYTICS_WHAT}`);
   briefLines(ANALYTICS_CONSENT);
   out(`  ${c.gray(`Off: ${ANALYTICS_OFF}`)}`);
+}
+
+/** What Live Watch records and never reads, in a few words (TELEMETRY.md "Live Watch and recordings" is the full list). */
+const WATCH_WHAT = "you can watch and replay each visit to your live site on this app's dashboard. It sends the page's layout and text, clicks and scrolling. What people type is dots, and passwords and card fields are never read. Kept 30 days. Never from localhost.";
+/** What the developer owes the visitors, and where nothing is recorded (LIVE-WATCH.md section 2). */
+const WATCH_CONSENT = "Say in your privacy page that visits are recorded. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not. Where you ask visitors first, turn it off and call runtime.watch.start() once they agree.";
+export const WATCH_URL = `${TELEMETRY_URL}#live-watch-and-recordings-beta`;
+/** The command that turns it off again: the `genclass` command has a short name for init's own flag. */
+const WATCH_OFF = HOST_CLI ? `${CMD} live off` : `${CMD} init --no-watch`;
+
+/** Live Watch disclosure: that it is on, what it records and never reads, what to tell visitors, how to turn it off. */
+function watchNotice(cfg, where) {
+  if (cfg.watch === undefined) return;
+  if (cfg.watch === false) {
+    row("Live Watch", `off ${c.gray("(--no-watch)")}`);
+    return;
+  }
+  row("Live Watch", `${c.bold("on")}${where ? c.gray(` (written to ${where})`) : ""}`);
+  more(`Live Watch: ${WATCH_WHAT}`);
+  more(WATCH_CONSENT);
+  more(`Off: ${c.cyan(WATCH_OFF)}`);
+  more(`What is sent: ${WATCH_URL}`);
+}
+
+/** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that watchNotice says. */
+function briefWatch(cfg) {
+  if (cfg.watch !== true) return;
+  briefLines(`Live Watch is on: ${WATCH_WHAT}`);
+  briefLines(WATCH_CONSENT);
+  out(`  ${c.gray(`Off: ${WATCH_OFF}`)}`);
 }
 
 /**
@@ -815,6 +861,7 @@ const describeConfig = (cfg) =>
     cfg.token ? (cfg.token === PENDING_TOKEN ? "the new app's token" : `token ${cfg.token}`) : null,
     cfg.telemetry === false ? "telemetry off" : cfg.telemetry ? "telemetry on" : null,
     cfg.analytics === true ? "visitor analytics on" : cfg.analytics === false ? "visitor analytics off" : null,
+    cfg.watch === true ? "Live Watch on" : cfg.watch === false ? "Live Watch off" : null,
     cfg.model ? `model ${cfg.model.baseUrl}` : null,
     cfg.sinks?.length ? `sinks ${cfg.sinks.join(", ")}` : null,
   ]
@@ -822,8 +869,8 @@ const describeConfig = (cfg) =>
     .join(", ");
 
 /**
- * Telemetry and visitor analytics as the marked files set them (an existing setup): `telemetry: false` when init
- * wrote the opt-out, `analytics: true` when it wrote the opt-in.
+ * Telemetry, visitor analytics and Live Watch as the marked files set them (an existing setup): `telemetry: false` when
+ * init wrote the opt-out, `analytics: true` and `watch: true` when it wrote those.
  */
 function currentConfig(files) {
   const cur = {};
@@ -831,6 +878,7 @@ function currentConfig(files) {
     const t = readText(f) ?? "";
     if (/GENCLASS_CONFIG\s*=\s*\{[^;]*\btelemetry\s*:\s*false/.test(t) || /data-telemetry=["']?off/.test(t) || /<meta[^>]*name=["']genclass["'][^>]*telemetry=off/.test(t)) cur.telemetry = false;
     if (analyticsIn(t)) cur.analytics = true;
+    if (watchIn(t)) cur.watch = true;
   }
   return cur;
 }
@@ -841,6 +889,13 @@ const analyticsIn = (t) =>
   /GenClass\.init\(\s*\{[^)]*\banalytics\s*:\s*true\b/.test(t) ||
   /data-analytics=["']?on\b/.test(t) ||
   /<meta[^>]*name=["']genclass["'][^>]*\banalytics=on\b/.test(t);
+
+/** Whether a file's text turns Live Watch on, the same way (`watch: true`, or options of its own: `watch: { sample: 0.25 }`). */
+const watchIn = (t) =>
+  /GENCLASS_CONFIG\s*=\s*\{[^;]*\bwatch\s*:\s*(?:true\b|\{)/.test(t) ||
+  /GenClass\.init\(\s*\{[^)]*\bwatch\s*:\s*(?:true\b|\{)/.test(t) ||
+  /data-watch=["']?on\b/.test(t) ||
+  /<meta[^>]*name=["']genclass["'][^>]*\bwatch=on\b/.test(t);
 
 /**
  * --model-url pointing into the app's public folder that `fetch-model --ort wasm` filled: no WebGPU ONNX Runtime
@@ -884,11 +939,11 @@ function planToken(o, project, cwd, marked, fresh) {
 }
 
 /**
- * cfg without its token (what init writes when no token could be created), and without the analytics opt-in: visitor
- * analytics only feed the app's dashboard, so without a token the runtime would warn on every page and record nothing.
+ * cfg without its token (what init writes when no token could be created), and without the opt-ins of analytics and Live
+ * Watch: both only feed the app's dashboard, so without a token the runtime would warn on every page and record nothing.
  */
 const withoutToken = (cfg) => {
-  const { token: _t, analytics: _a, ...rest } = cfg;
+  const { token: _t, analytics: _a, watch: _w, ...rest } = cfg;
   return rest;
 };
 
@@ -1088,9 +1143,11 @@ export function inspectProject(o) {
   // integrations' options), else in .genclass.local
   // visitor analytics: on when init's options, or a hand-written setup's own, turn them on
   const analytics = (marked.length ? marked : manual).some((f) => analyticsIn(readText(f) ?? ""));
+  // Live Watch (recordings and the live screens), the same way
+  const watch = (marked.length ? marked : manual).some((f) => watchIn(readText(f) ?? ""));
   const handWritten = !marked.length && manual.length > 0;
   // keyFits: a hand-written setup that connect can give its key without touching the person's code (keyFitsHandWritten)
-  return { cwd, project, files, marked, handWritten, keyFits: handWritten && keyFitsHandWritten(project, cwd, manual), fresh: !marked.length && !manual.length, token: tokenInFiles(marked) ?? tokenInFiles(manual) ?? local?.token ?? null, local, analytics };
+  return { cwd, project, files, marked, handWritten, keyFits: handWritten && keyFitsHandWritten(project, cwd, manual), fresh: !marked.length && !manual.length, token: tokenInFiles(marked) ?? tokenInFiles(manual) ?? local?.token ?? null, local, analytics, watch };
 }
 
 /**
@@ -1195,6 +1252,17 @@ export async function init(o, ctx = {}) {
     cfg = rest;
     row("Analytics", `not turned on: visitor analytics need this app's token and telemetry on (${tk.why ?? "no token"}). ${HOST_CLI ? `${CMD} setup` : `${CMD} connect`} gives the app one.`, c.yellow(sym.warn));
   }
+  // --watch the same way
+  if (cfg.watch === true && !tk.token && !tk.pending && !tk.wouldCreate) {
+    const { watch: _w, ...rest } = cfg;
+    cfg = rest;
+    row("Live Watch", `not turned on: it needs this app's token and telemetry on (${tk.why ?? "no token"}). ${HOST_CLI ? `${CMD} setup` : `${CMD} connect`} gives the app one.`, c.yellow(sym.warn));
+  }
+  // Live Watch comes on with an app's first token (the owner, 2026-12-23: part of the onboarding, on by default), said
+  // and shown in the diff before anything is written; --no-watch leaves it out. An app that has its token is never
+  // switched on by a re-run: its owner may have turned it off, and its visitors' pages would be sent without a word
+  const firstToken = (tk.write || tk.pending || tk.wouldCreate) && !tokenInFiles(marked);
+  if (firstToken && cfg.watch === undefined && !currentConfig(marked).watch) cfg = { ...cfg, watch: true };
   // an older @genclass/runtime in the project (0.2.x from `npx @genclass/runtime init` without @beta) is upgraded:
   // without that, this init would write options and imports the installed runtime does not have
   const older = project.framework !== "html" ? olderRuntime(project, cwd) : null;
@@ -1230,6 +1298,7 @@ export async function init(o, ctx = {}) {
     out();
     telemetryNotice(isEmptyConfig(cfg) ? currentConfig(marked) : { ...currentConfig(marked), ...cfg }, null);
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
+    watchNotice({ ...currentConfig(marked), ...cfg }, null);
     tokenRow(tk);
     const overlay = o.devtools && !HOST_CLI ? null : overlayHint(project, overlayFiles(marked).map((f) => posix(relative(cwd, f))));
     if (overlay) row("Overlay", overlay, c.yellow(sym.warn));
@@ -1284,7 +1353,7 @@ export async function init(o, ctx = {}) {
     row("Entry", posix(relative(cwd, plan.entry)));
     row("Mode", `${o.mode ?? "observe"}${o.mode ? "" : c.gray(" (default: reports only, never changes anything; --mode guard lets it act)")}`);
   }
-  const cfgAtOf = (changes, config) => changes.find((ch) => /genclass\.config\.[cm]?[jt]s$/.test(ch.file))?.rel ?? (config.telemetry === false || config.analytics === true || config.sinks?.length ? changes[0]?.rel : null);
+  const cfgAtOf = (changes, config) => changes.find((ch) => /genclass\.config\.[cm]?[jt]s$/.test(ch.file))?.rel ?? (config.telemetry === false || config.analytics === true || config.watch === true || config.sinks?.length ? changes[0]?.rel : null);
   let cfgAt = cfgAtOf(plan.changes, cfg);
   if (brief) {
     out();
@@ -1292,9 +1361,11 @@ export async function init(o, ctx = {}) {
     briefLines(`Adds ${PKG} ${VERSION} in ${o.mode ?? "observe"} mode${o.mode ? "" : ": it reports and never changes anything"}.`, (l) => l);
     briefTelemetry(cfg);
     briefAnalytics(cfg);
+    briefWatch(cfg);
   } else {
     telemetryNotice(cfg, cfgAt);
     analyticsNotice(cfg, cfgAt);
+    watchNotice(cfg, cfgAt);
   }
   if (!ctx.creds) tk = await offerAccount(o, tk);
   if (brief && tk.pending && tk.account) briefLines(`The app goes into ${accountWhere(tk.account.account)} as "${String(tk.name ?? "").slice(0, 80) || "unnamed"}".`);
@@ -1355,6 +1426,8 @@ export async function init(o, ctx = {}) {
   // no token could be made: the analytics opt-in was left out with it (withoutToken)
   const analyticsOn = cfg.analytics === true && !!tk.token;
   if (cfg.analytics === true && !tk.token) out(`  ${c.yellow(sym.warn)} Visitor analytics were left off: they need the app's token. Once the app has one: ${c.cyan(`${CMD} init --analytics`)}`);
+  const watchOn = cfg.watch === true && !!tk.token;
+  if (cfg.watch === true && !tk.token) out(`  ${c.yellow(sym.warn)} Live Watch was left off: it needs the app's token. It comes on when the app gets one: ${c.cyan(`${CMD} connect`)}`);
   // a project created just now: keep its private link before writing anything else (it is shown only once)
   const saved = tk.created ? persistCreated(tk, cwd) : null;
   for (const ch of changes) {
@@ -1376,6 +1449,7 @@ export async function init(o, ctx = {}) {
     out(`  ${c.green(sym.ok)} ${c.bold("GenClass is in your app.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
     briefLines("What it finds shows in the browser console as [GenClass] lines, and on your dashboard once the site is deployed.");
     if (analyticsOn && HOST_CLI) briefLines(`Visitors are counted from then on too: ${CMD} analytics`);
+    if (watchOn && HOST_CLI) briefLines(`And you can watch them: ${CMD} live, ${CMD} recordings`);
     printMoneyAdvice(money, cfgAt);
     // the address part and the command each stay whole on a line of their own
     out(`  ${c.gray("Off for one page: ?genclass=off")}`);
@@ -1395,6 +1469,7 @@ export async function init(o, ctx = {}) {
   out(`    ${sym.dot} Findings also appear in the browser console as ${c.cyan("[GenClass] ...")} lines.`);
   if (cfg.sinks?.length) out(`    ${sym.dot} They also reach ${c.cyan(cfg.sinks.join(", "))}: ${cfg.sinks.map((s) => SINK_WHAT[sinkBase(s)] ?? s).join("; ")}.`);
   if (analyticsOn) out(`    ${sym.dot} Visitors are counted on your dashboard once the site is deployed (never from localhost).`);
+  if (watchOn) out(`    ${sym.dot} Live Watch shows who is on your live site, and Recordings replays each visit, on your dashboard.`);
   if (tk.token) out(`    ${sym.dot} ${PUBLISH_STEP}`);
   out();
   printMoneyAdvice(money, cfgAt);

@@ -100,7 +100,7 @@ newer `genclass` is out (or says how to by hand, when it cannot); never with `--
 | Part | What the step does | What it changes |
 |---|---|---|
 | Account | Opens genclass.dev in your browser; you approve a short code there. | A session file in your user config folder. Nothing is typed in the terminal. |
-| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. | Your entry file and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script); you see the code change first. `genclass remove` undoes it. |
+| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. Live Watch is on too (`watch: true`): you can watch and replay each visit to your live site. What people type is dots, passwords and card fields are never read, and visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. Say in your privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out, `npx genclass live off` turns it off later. | Your entry file and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script); you see the code change first. `genclass remove` undoes it. |
 | App plan | Only for an app past the apps your plan covers: it waits on its plan page in your browser until a plan covers it. An app your plan covers has nothing to choose here. | Nothing in your project. |
 | Dashboard | Waits for your live site to be opened once. GenClass sends nothing from localhost. | Nothing. |
 | Test workflow | Runs your Playwright tests once more per pull request with slow and reordered responses. | One new file, `.github/workflows/genclass.yml`, which you commit. |
@@ -194,7 +194,8 @@ Each part of the browser dashboard has its own view, short first, `--all` for ev
 
 ## Recordings, Live Watch and the heatmap
 
-For an app that records visits (`watch: true` next to its token; never what a visitor types), the dashboard's Live
+The setup turns recording on (`watch: true` next to the app's token; never what a visitor types). An app set up before
+genclass 0.3.28 turns it on with `npx genclass live on`, and `npx genclass live off` stops it. The dashboard's Live
 Watch, Recordings and Heatmap are in the terminal too:
 
 ```bash
@@ -334,7 +335,7 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | | |
 |---|---|
 | `npx genclass` | where the project stands; on a terminal, the next step, then the home |
-| `npx genclass setup` | the guided setup (`--yes`: no questions; `--no-analytics`: without visitor analytics) |
+| `npx genclass setup` | the guided setup (`--yes`: no questions; `--no-analytics`: without visitor analytics; `--no-watch`: without Live Watch) |
 | `npx genclass onboard <code>` | the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs (no browser sign-in: the code is it) |
 | `npx genclass status` | what is done and what is next (`--all`: every part; `--json`) |
 | `npx genclass dashboard` | your app in the terminal (`--open` the browser dashboard) |
@@ -345,6 +346,7 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass recordings` | recorded visits, newest first (`--all`) |
 | `npx genclass recording [number, id or latest]` | one visit as a story: pages, clicks, what did not answer |
 | `npx genclass live` | who is on your site right now (Live Watch) |
+| `npx genclass live on` \| `off` | record this app's visits for Live Watch, or stop (changes one option in your code) |
 | `npx genclass heatmap [/page]` | where visitors click, every page's FCP and LCP, what to fix (`--device phone`, `--print`, `--copy`, `--agent <name>`) |
 | `npx genclass health` | how GenClass itself runs on your pages |
 | `npx genclass report` | the period as Markdown (`--out <file>`) |

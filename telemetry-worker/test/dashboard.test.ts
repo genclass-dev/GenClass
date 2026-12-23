@@ -1045,12 +1045,15 @@ describe("/start: a name and a lock make the app; its setup page has the one com
     expect(await (await handle(get(`https://genclass.dev${to}?copied=1`, res), env, opts)).text()).toContain("The command is on your clipboard.");
   });
 
-  it("the agent links (owner, 2026-11-05): Codex's app, and Claude Code's desktop app then its terminal; a short prompt with --yes that they fill in and never run", () => {
+  it("the agent links (owner, 2026-11-05): Codex's app, and Claude Code's desktop app then its terminal; a short prompt with --yes and Live Watch on that they fill in and never run", () => {
     const token = "gc_TestToken0123456789abc";
     expect(setupCommand(token)).toBe(`npx @genclass/runtime init --token ${token} --mode heal`);
     const prompt = agentPrompt(token);
     expect(prompt).toContain(`${setupCommand(token)} --yes`);
-    expect(prompt.length).toBeLessThan(400);
+    // Live Watch comes on with the setup (the owner, 2026-12-23), whichever init runs, and the person is told to say so
+    expect(prompt).toContain('Turn on Live Watch, so I can watch and replay visits: `watch: true` next to the token (`data-watch="on"` on a script tag), if it is not there yet.');
+    expect(prompt).toContain("Visits are now recorded, so tell me to say that in my privacy page.");
+    expect(prompt.length).toBeLessThan(620);
     const links = agentLinks(prompt);
     expect(links.map((l) => l.label)).toEqual(["Codex", "Claude Code"]);
     expect(links[0]!.href.startsWith("codex://new?prompt=")).toBe(true);

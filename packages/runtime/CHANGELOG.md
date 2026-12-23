@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Setup turns Live Watch on.** `init` (and `connect`, when it adds an app's first token) now writes `watch: true` next
+  to the token, or `data-watch="on"` and `watch=on` in plain HTML, so visits show in Live Watch, Recordings and the
+  heatmap from the first one. It says so before it writes: the page's layout and text, clicks and scrolling are
+  recorded; what people type is dots; passwords and card fields are never read; visits from the EU, the EEA, the UK,
+  Switzerland and Quebec, and from localhost, are not recorded. Say in your privacy page that visits are recorded.
+  `--no-watch` leaves it out or takes it out again. **The library's own default is still off**: updating the package,
+  or running `init` again on an app that already has a token, changes nothing; `init --watch` turns it on there.
 - **`init` works with pnpm 11 and 12.** They end `pnpm add` with an error (`ERR_PNPM_IGNORED_BUILDS`) while a package's
   install script waits for your yes or no, although the package is in. `init` read that as a failed install and stopped
   before it changed your app, with the package left in `package.json`. Now `init` and `remove` go by what is in

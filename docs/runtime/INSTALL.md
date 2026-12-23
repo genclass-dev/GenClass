@@ -56,6 +56,8 @@ Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta 
 | `--telemetry` | init | undo `--no-telemetry`: back to the default (on, but never from local hosts); init takes the opt-out out and writes no telemetry option of its own |
 | `--analytics` | init | turn on [interaction analytics](../../packages/runtime/TELEMETRY.md#interaction-analytics) for the app's dashboard (off by default; they need the app's token and telemetry on; from 0.3.0-beta.8). Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), leave them off and call `runtime.analytics.start()` once the visitor agrees |
 | `--no-analytics` | init | undo `--analytics`: init takes the option out again |
+| `--watch` | init | turn on [Live Watch](../../packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta) in an app that has a token (visits recorded for Live Watch, Recordings and the heatmap; what people type is dots). With an app's **first** token `init` does this by itself and says so first (from 0.3.2) |
+| `--no-watch` | init | leave Live Watch out, or take it out again |
 | `--model-url <url>` | init | use a self-hosted model directory (made with `fetch-model`), with ONNX Runtime from `<url>ort/` |
 | `--sink <name>` | init | also send findings to your own side: `console-json`, `console-json:noevidence` or `webhook:<url>`; repeat the flag or comma-separate ([SINKS.md](SINKS.md)) |
 | `--yes`, `-y` | both | apply without asking |

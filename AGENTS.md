@@ -117,7 +117,11 @@ Azure, `git push`, `npm publish`.
    unless the app opts in, keeps every opt-out (`telemetry: false`, `?genclass=no-telemetry`, localStorage, GPC) and
    never feeds a decision. Widening what is sent needs the owner's OK. Owner, 2026-11-20: the `genclass` command's
    setup turns interaction analytics on (`init --analytics`, said before it writes; `setup --no-analytics` and
-   `genclass analytics off` are the opt-outs and work on every plan); the runtime's own default stays off.
+   `genclass analytics off` are the opt-outs and work on every plan); the runtime's own default stays off. Owner,
+   2026-12-23: every way of setting an app up also turns Live Watch on (`init` and `connect` with the app's first
+   token, the onboarding prompt, the Connect window, the script tags), said before it is written, with the privacy page
+   named; `--no-watch` and `genclass live off` are the opt-outs. The runtime's own default stays off, so an update of the
+   package never starts recording a site whose owner did not ask for it.
 9. **Publish only through the release workflows**: `.github/workflows/release.yml` on a `v*` tag whose version
    equals `packages/runtime/package.json`; `.github/workflows/release-mcp.yml` on a `mcp-v*` tag for
    `@genclass/mcp` (its first version is published once by the owner from the workflow's tarball, because npm sets up

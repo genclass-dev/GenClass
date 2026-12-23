@@ -985,7 +985,8 @@ export interface InitOptions {
    * dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
    * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)
    * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
-   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off.** Needs telemetry on and the app's `token` (or your own
+   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off** (`npx
+   * @genclass/runtime init` writes `watch: true` with an app's first token, since 0.3.2; `--no-watch` leaves it out). Needs telemetry on and the app's `token` (or your own
    * `telemetry.endpoint`); every telemetry opt-out and Global Privacy Control turn it off too. One `sessionStorage`
    * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording.
    * genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them).

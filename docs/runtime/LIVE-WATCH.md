@@ -4,7 +4,7 @@ Live Watch shows every screen on an app's site right now, as rounded phone and d
 fit the area; click one to follow that visitor. Recordings replays a visit: every page, click and scroll, with
 typed text hidden. The Heatmap adds every recorded visit up: where visitors click most, how fast each page paints
 (FCP and LCP on every page), what to fix and a prompt for the developer's coding agent. All three come from one
-recorder in `@genclass/runtime`, off by default. A developer reads the same from a terminal (`genclass recordings`,
+recorder in `@genclass/runtime`, off by default in the library and turned on by every setup (section 2). A developer reads the same from a terminal (`genclass recordings`,
 `recording`, `live`, `heatmap`) and their coding agent through `@genclass/mcp` (`genclass_sessions`,
 `genclass_heatmap`), so the app is built around what visitors do (sections 10 to 13).
 
@@ -61,6 +61,13 @@ automation (`navigator.webdriver`) start nothing, so a page Googlebot renders us
 `watch: { automation: true }` records them too, for an app's own end-to-end tests. The owner deletes a recording
 from the player (Delete, twice; `DELETE .../watch/<recording>`, our Origin only); deleting the app or the account
 deletes every recording with it.
+
+**The setup turns it on** (the owner, 2026-12-23: it is part of the whole GenClass). `init` and `connect` write
+`watch: true` with an app's first token and say so before they write: what is recorded, what never is, where not, the
+privacy page and the way off. The onboarding prompt, the script tags and the Connect window on genclass.dev have the
+option too, with a line that says it. `--no-watch` leaves it out; `genclass live off` and `live on` switch it in an app
+that has GenClass (off needs no sign-in). The library's own default stays off, and `init` run again on an app that has
+a token leaves the option as it is: an update never starts recording a site whose owner did not ask for it.
 
 The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); the recorder is the lazy chunk
 `dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9, 9.1 KB with the paint timings and what a flag was; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks

@@ -140,7 +140,7 @@ describe("the waiting pages say what init reported", () => {
   it("the prompt asks the agent to help publish (localhost sends nothing), asking before it pushes or deploys", () => {
     const p = agentPrompt("gc_TestToken0123456789abc");
     expect(p).toContain("Visits from localhost are not counted, so help me publish it (ask before you push or deploy) and open the live site.");
-    expect(p.length).toBeLessThan(400);
+    expect(p.length).toBeLessThan(620);
   });
 
   it("an app's name is text everywhere on the card", () => {

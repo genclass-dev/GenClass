@@ -89,6 +89,30 @@ describe("genclass without Pro: every opt-out and the app's own link keep workin
     expect(r.err).toMatch(/there is no part .*maybe.*analytics on.* or .*analytics off/s);
   });
 
+  it("Live Watch is turned off signed out, with no gate: live off, and init --no-watch; turning it on is behind it", async () => {
+    const dir = tempDir();
+    viteApp(dir);
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", TOKEN])).toBe(0));
+    const config = () => readFileSync(join(dir, "src/genclass.config.js"), "utf8");
+    expect(config()).toContain("watch: true");
+    forgetPro();
+    const off = await printed(async () => expect(await run(["live", "off", "--yes", "--cwd", dir])).toBe(0));
+    expect(off).not.toContain("Sign in first");
+    expect(config()).not.toContain("watch");
+    const on = await printed(async () => expect(await run(["live", "on", "--yes", "--cwd", dir])).toBe(1));
+    expect(flat(on)).toContain("Sign in first: npx genclass login");
+    expect(config()).not.toContain("watch");
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--watch"])).toBe(0));
+    expect(config()).toContain("watch: true");
+    const flag = await printed(async () => expect(await run(["init", "--no-watch", "--yes", "--no-install", "--cwd", dir])).toBe(0));
+    expect(flag).not.toContain("Sign in first");
+    expect(config()).not.toContain("watch");
+    expect(telemetryOnly(["--no-watch"])).toBe(true);
+    expect(telemetryOnly(["--watch"])).toBe(false);
+    const r = await quietErr(() => printed(async () => expect(await run(["live", "maybe", "--cwd", dir])).toBe(2)));
+    expect(r.err).toMatch(/there is no .*maybe.*live on.* and .*live off/s);
+  });
+
   it("signed in without Pro, the setup's commands run (the owner's call, 2026-11-24): init adds GenClass, apps lists the account's apps", async () => {
     const dir = tempDir();
     viteApp(dir);

@@ -193,7 +193,8 @@ describe("genclass recordings and recording (src/watch.mjs; LIVE-WATCH.md sectio
     const empty = await said(() => recordings(me.o, me.deps));
     expect(empty.code).toBe(0);
     expect(tooWide(empty.text)).toEqual([]);
-    expect(flat(empty.text)).toContain("No recorded visit in the last 30 days. Recording starts once your app runs GenClass with watch: true");
+    expect(flat(empty.text)).toContain("No recorded visit in the last 30 days. Visits show once your live site runs GenClass with Live Watch on (watch: true");
+    expect(empty.text).toContain("npx genclass live on");
     expect(flat(empty.text)).toContain("It never records what a visitor types.");
     expect(flat((await said(() => recording(me.o, me.deps))).text)).toContain("No recorded visit in the last 30 days.");
     const list = [{ rec: "ab12" + "0".repeat(12) }, { rec: "ab34" + "0".repeat(12) }, { rec: "cd56" + "0".repeat(12) }];

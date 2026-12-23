@@ -845,7 +845,9 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(made).not.toContain('id="wz-name"');
     expect(made).toContain(`<code id="wz-cmd">${esc(setupCommand(shop.token))}</code>`);
     expect(made).toContain('aria-label="Copy the command that connects Shop"');
-    expect(made).toContain(`<code id="wz-tag">${esc(`<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}" data-token="${shop.token}"></script>`)}</code>`);
+    expect(made).toContain(`<code id="wz-tag">${esc(`<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}" data-token="${shop.token}" data-watch="on"></script>`)}</code>`);
+    // what every way turns on is said on the card, with the privacy page and the way off
+    expect(made).toContain("Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
     expect(made).toContain('aria-label="Copy the prompt for your coding agent"');
     // waiting for the first visit, which the page follows; the command's whole setup folded under it
     expect(made).toContain(`<section class="wz wz-wait gl" id="wz-wait" data-app="${shop.id}"`);

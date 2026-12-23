@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Setup turns Live Watch on**, so you can watch and replay visits to your live site from the first one. It says so
+  before it changes anything, with what is recorded and what never is (what people type is dots; passwords and card
+  fields are never read; visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded). Say in your
+  privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out.
+- **`npx genclass live on` and `live off`** turn it on or off in an app that has GenClass already. Off needs no sign-in.
+  Apps set up before stay as they are until you run `live on`.
+
 ## 0.3.27
 
 - **Setup works in a pnpm project.** pnpm 11 and 12 add GenClass and then end with an error, because one package's

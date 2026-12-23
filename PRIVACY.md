@@ -46,8 +46,9 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
 - **Names of protected functions, only if the site set a token** (from runtime 0.3.0): the name the developer gave a
   function wrapped with `protect()`, on the decisions about what that function caused. A name that looks like data
   (an e-mail address, a URL, 4 or more digits in a row, a long hex id) is sent as `[redacted]`.
-- **What a visitor's screen shows, only if the website's developer turned on Live Watch** (`watch: true` with a
-  token; beta, from runtime 0.3.0-beta.8, off by default): the page's layout and text, the styles it can read, image addresses
+- **What a visitor's screen shows, only if the website has Live Watch on** (`watch: true` with a token; beta, from
+  runtime 0.3.0-beta.8, off by default in the runtime; from runtime 0.3.2 and genclass 0.3.28 the setup turns it on for
+  an app it sets up unless the developer passes `--no-watch`, and says so before it writes anything): the page's layout and text, the styles it can read, image addresses
   and the page's address without its query, then what changes on it, the pointer, clicks, scrolling, the window size and the device
   type, so that website's owner can replay the visit or watch it live on their dashboard. From runtime
   0.3.0-beta.11 it also holds how fast each page showed in your browser (the first and the largest paint, in

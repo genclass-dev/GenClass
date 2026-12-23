@@ -190,8 +190,8 @@ export async function status(o = {}) {
 /**
  * `genclass setup` (and `genclass` on a terminal): walks the steps. `runSuggest` runs the suggestions step (passed in
  * by cli.mjs, so this module does not load the checks until they are needed). Exit code 0, or 1 when a step failed.
- * @param {{ cwd?: string, yes?: boolean, noBrowser?: boolean, json?: boolean, all?: boolean, noAnalytics?: boolean }} o
- *   noAnalytics: the runtime step adds GenClass without visitor analytics (they are on by default)
+ * @param {{ cwd?: string, yes?: boolean, noBrowser?: boolean, json?: boolean, all?: boolean, noAnalytics?: boolean, noWatch?: boolean }} o
+ *   noAnalytics, noWatch: the runtime step adds GenClass without visitor analytics, without Live Watch (both are on by default)
  * @param {{ runSuggest?: (o: object) => Promise<number> }} [deps]
  */
 export async function setup(o = {}, deps = {}) {
@@ -226,7 +226,7 @@ const ONBOARD_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
  *   short words, nothing from the code. Get started draws them as they come. A report that fails changes nothing here.
  * Exit code: the walk's (0, or 1 when a step failed); 1 when the code did not sign in; 2 for a code that is not one.
  * @param {string | null} code
- * @param {{ cwd?: string, noBrowser?: boolean, noAnalytics?: boolean }} o
+ * @param {{ cwd?: string, noBrowser?: boolean, noAnalytics?: boolean, noWatch?: boolean }} o
  * @param {{ fetchFn?: typeof fetch }} [deps]
  */
 export async function onboard(code, o = {}, deps = {}) {
@@ -266,7 +266,7 @@ export async function onboard(code, o = {}, deps = {}) {
   note(`Your dashboard shows each step as it runs: ${apiHost().replace(/^https?:\/\//, "")}/account/get-started`);
   out();
   const exit = await walk({ ...o, yes: true, report }, {}, true);
-  await report({ type: "state", state: await readState({ cwd: o.cwd, noAnalytics: o.noAnalytics }) });
+  await report({ type: "state", state: await readState({ cwd: o.cwd, noAnalytics: o.noAnalytics, noWatch: o.noWatch }) });
   await send({ end: true, exit });
   return exit;
 }
@@ -281,7 +281,7 @@ async function walk(o, deps, auto) {
   let signInTries = 0;
   let offered = false;
   for (let turn = 0; turn < 14; turn++) {
-    const state = await readState({ cwd: o.cwd, skip, noAnalytics: o.noAnalytics });
+    const state = await readState({ cwd: o.cwd, skip, noAnalytics: o.noAnalytics, noWatch: o.noWatch });
     const step = state.next;
     // genclass onboard: where the setup stands, for genclass.dev to show (a report that fails changes nothing here)
     if (o.report) await o.report({ type: "state", state });
