@@ -1029,7 +1029,8 @@ describe("Live Watch: turning it on from the dashboard (LIVE-WATCH.md section 7)
     new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: () => void) => setTimeout(() => f(), 16), undefined);
     await new Promise((r) => setTimeout(r, 60));
     const setup = doc.querySelector(".rc-setup")!;
-    expect(setup.textContent).toContain("Turn on recording");
+    expect(setup.textContent).toContain("No visits recorded yet");
+    expect(setup.textContent).toContain("Setup turns recording on, so visits show here once people open your live site (localhost is not recorded).");
     const prompt = setup.querySelector("[data-copy]")!.getAttribute("data-copy")!;
     expect(prompt).toContain("watch: true");
     expect(prompt).toContain("gc_abcdefghijklmnopqrstuv");

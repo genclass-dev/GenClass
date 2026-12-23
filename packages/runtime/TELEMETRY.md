@@ -467,14 +467,19 @@ flag from `localStorage`.
 
 ### Live Watch and recordings (beta)
 
-New in `0.3.0-beta.8`. **Off by default.** An app turns it on for its own dashboard's Live Watch
-and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
+New in `0.3.0-beta.8`. **Off by default in the library; the setup turns it on**, for the app's own dashboard's Live
+Watch and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
 
 ```ts
 GenClass.init({ token: "gc_…", watch: true });
 ```
 
-(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). **Unlike the
+(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). From `0.3.2`,
+`npx @genclass/runtime init` (and `npx genclass`, from genclass 0.3.28) writes that option when it gives an app its
+first token, and says so before it writes anything. `--no-watch` leaves it out, and `npx genclass live off` (or
+`init --no-watch`) takes it out later. The prompts and script tags on genclass.dev have it too. An app that was set up
+before stays as it is, also when its package is updated, until its developer adds the option (`npx genclass live on`).
+Say in your privacy page that visits are recorded. **Unlike the
 rest of this page, it sends page text.** It records what the visitor's screen shows, as structure, not video: the
 page's elements, attributes, text and styles, image and stylesheet addresses, the text of each stylesheet the page
 can read (once per recording, so a replay never loads it from the app again) and the page's address without its query,

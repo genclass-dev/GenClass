@@ -309,11 +309,13 @@ async function waitForPlan(offer, o = {}, deps = {}) {
  * to the browser console, the dashboard and `genclass dashboard`. It also gets --analytics (the owner's call,
  * 2026-11-20): an app set up by this command counts its visitors from the first deploy, so `genclass analytics` and
  * the dashboard's Visitors have something to show; the step's sentence and init's own lines say so before anything
- * is written, and `setup --no-analytics` (o.noAnalytics) leaves it out.
+ * is written, and `setup --no-analytics` (o.noAnalytics) leaves it out. Live Watch needs no flag: init turns it on with
+ * an app's first key (the owner's call, 2026-12-23), says so before it writes, and `setup --no-watch` (o.noWatch)
+ * leaves it out, for connect too (an app that gets its first key there).
  */
 export function runtimeArgs(state, o = {}) {
   const connect = state.steps.find((s) => s.id === "runtime")?.run === "npx genclass connect";
-  const args = ["--cwd", state.cwd, ...(o.yes ? ["--yes"] : [])];
+  const args = ["--cwd", state.cwd, ...(o.yes ? ["--yes"] : []), ...(o.noWatch ? ["--no-watch"] : [])];
   // connect takes only its own options (packages/runtime/bin/lib/login.mjs SPECS.connect): it asks which app of the
   // account this is, and the account is the one signed in. init gets --in-account (signed in one step earlier, so
   // the app goes into that account without asking again), --no-devtools and --brief (the walk has its own header,
@@ -385,12 +387,23 @@ export async function sameApp(state, o = {}) {
   };
 }
 
+/** The two options a command switches: init's flags, what inspectProject() calls it, its line of code and its words. */
+const SWITCHES = {
+  analytics: { flag: "analytics", key: "analytics", code: "analytics: true", name: "visitor analytics", are: "Visitor analytics are", when: "Visits are counted on the deployed site, never from localhost." },
+  watch: { flag: "watch", key: "watch", code: "watch: true", name: "Live Watch", are: "Live Watch is", when: "Visits show from the deployed site, never from localhost." },
+};
+
+/** `genclass analytics on` and `off`: visitor analytics in this folder's app (switchOption). */
+export const switchAnalytics = (on, o = {}) => switchOption(SWITCHES.analytics, on, o);
+/** `genclass live on` and `off`: Live Watch, with its recordings and heatmap, in this folder's app (switchOption). */
+export const switchWatch = (on, o = {}) => switchOption(SWITCHES.watch, on, o);
+
 /**
- * `genclass analytics on` and `off`: turns visitor analytics on or off in what the setup added to this folder's app,
- * with the runtime CLI's own init (it shows the one-line change and asks; --yes: no question). Nothing is sent. An
- * app without GenClass is pointed at the setup, one set up by hand at its own GenClass.init(). Returns the exit code.
+ * Turns one option on or off in what the setup added to this folder's app, with the runtime CLI's own init (it shows
+ * the one-line change and asks; --yes: no question). Nothing is sent. An app without GenClass is pointed at the setup,
+ * one set up by hand at its own GenClass.init(). Returns the exit code.
  */
-export async function switchAnalytics(on, o = {}) {
+async function switchOption(s, on, o) {
   let st = null;
   try {
     st = inspectProject({ cwd: o.cwd });
@@ -399,24 +412,24 @@ export async function switchAnalytics(on, o = {}) {
   }
   if (!st || st.fresh) {
     out();
-    note(`GenClass is not in this app yet. ${c.cyan("npx genclass setup")} adds it${on ? ", with visitor analytics on" : ""}.`);
+    note(`GenClass is not in this app yet. ${c.cyan("npx genclass setup")} adds it${on ? `, with ${s.name} on` : ""}.`);
     out();
     return 1;
   }
-  if (st.analytics === on) {
+  if (st[s.key] === on) {
     out();
-    good(`Visitor analytics are already ${on ? "on" : "off"} in this app.`);
-    if (on) note("Visits are counted on the deployed site, never from localhost.");
+    good(`${s.are} already ${on ? "on" : "off"} in this app.`);
+    if (on) note(s.when);
     out();
     return 0;
   }
   if (st.handWritten) {
     out();
-    note(`GenClass is set up by hand here, so this command leaves the code alone: ${on ? "add analytics: true to" : "take analytics: true out of"} your GenClass.init({ ... }) options.`);
+    note(`GenClass is set up by hand here, so this command leaves the code alone: ${on ? `add ${s.code} to` : `take ${s.code} out of`} your GenClass.init({ ... }) options.`);
     out();
     return 1;
   }
-  return runInit("init", ["--cwd", st.cwd, ...(o.yes ? ["--yes"] : []), on ? "--analytics" : "--no-analytics"]);
+  return runInit("init", ["--cwd", st.cwd, ...(o.yes ? ["--yes"] : []), on ? `--${s.flag}` : `--no-${s.flag}`]);
 }
 
 /** Shows the two Vite settings and writes them on a yes (--yes, or one question on a terminal). */

@@ -1256,11 +1256,11 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     await h.close();
     const p = installPrompt("gc_TestToken0123456789abc");
     expect(p).toContain(`npm install ${RUNTIME_PKG}`);
-    expect(p).toContain('GenClass.init({ token: "gc_TestToken0123456789abc", autoState: true });');
+    expect(p).toContain('GenClass.init({ token: "gc_TestToken0123456789abc", autoState: true, watch: true });');
     // GenClass.init finds React, Redux and Zustand state only with the discover import first and autoState: true
     expect(p).toContain('import "@genclass/runtime/discover"; // first');
     expect(p.indexOf('import "@genclass/runtime/discover"')).toBeLessThan(p.indexOf('import { GenClass } from "@genclass/runtime"'));
-    expect(p).toContain(`<script src="${CDN_SCRIPT}" data-token="gc_TestToken0123456789abc" data-devtools="local"></script>`);
+    expect(p).toContain(`<script src="${CDN_SCRIPT}" data-token="gc_TestToken0123456789abc" data-watch="on" data-devtools="local"></script>`);
     expect(p).toContain("observe");
     expect(p).toContain("Run the dev server");
     // the whole flow from one paste: the state, the agent link, the MCP server in the agent, the status check
@@ -1271,7 +1271,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(p).toContain('import("@genclass/runtime/devtools").then((d) => d.mountDevtools(rt))');
     expect(p).toContain("genclass_status lists a dev page once you load it with the MCP server running");
     expect(p).toContain(`npx ${RUNTIME_PKG} init --token gc_TestToken0123456789abc --yes`);
-    expect(installPrompt("gc_x", "https://c.example/v1/events")).toContain('GenClass.init({ token: "gc_x", autoState: true, telemetry: { endpoint: "https://c.example/v1/events" } });');
+    expect(installPrompt("gc_x", "https://c.example/v1/events")).toContain('GenClass.init({ token: "gc_x", autoState: true, watch: true, telemetry: { endpoint: "https://c.example/v1/events" } });');
     // a site with no build step gets everything from the prompt alone: the script tag, the agent link from the CDN on local hosts
     expect(p).toContain("A site with no build step (plain HTML pages, no bundler) installs nothing");
     expect(p).toContain(`import("${CDN_SCRIPT}/dist/agent.js")`);
@@ -1284,8 +1284,8 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
   it("Connect prompt choices: guard (and heal), the badge on every host, the agent link with the Loop view, deploy", () => {
     const t = "gc_TestToken0123456789abc";
     const g = installPrompt(t, null, { guard: true, heal: true, badge: true, deploy: true, agentLink: "https://genclass.dev/dashboard/LINK" });
-    expect(g).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "heal", visual: { on: true, fix: true } });`);
-    expect(g).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="heal" data-visual="fix" data-devtools></script>`);
+    expect(g).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "heal", visual: { on: true, fix: true }, watch: true });`);
+    expect(g).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="heal" data-visual="fix" data-watch="on" data-devtools></script>`);
     expect(g).toContain(`npx ${RUNTIME_PKG} init --token ${t} --mode heal --yes does steps 1 and 2`);
     expect(g).toContain("3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos.");
     // the mode is an option the script tag carries: no GENCLASS_CONFIG line, and no aggressiveness anywhere
@@ -1298,20 +1298,28 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(g).toContain("9. Tell me what you changed and where it is deployed");
     // guard alone is mode guard
     const gd = installPrompt(t, null, { guard: true });
-    expect(gd).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "guard", visual: { on: true, fix: true } });`);
-    expect(gd).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="guard" data-visual="fix" data-devtools="local"></script>`);
+    expect(gd).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "guard", visual: { on: true, fix: true }, watch: true });`);
+    expect(gd).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="guard" data-visual="fix" data-watch="on" data-devtools="local"></script>`);
     expect(gd).toContain(`npx ${RUNTIME_PKG} init --token ${t} --mode guard --yes does steps 1 and 2`);
     expect(gd).toContain("3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response or fixes a CSS bug on the page) and never changes a response.");
     // neither is observe, with no mode flag; heal only with guard
     expect(installPrompt(t)).toContain("3. Mode observe, as chosen on the dashboard: GenClass reports and never changes what the app does.");
     expect(installPrompt(t)).not.toContain("--mode");
     expect(installPrompt(t, null, { heal: true })).toBe(installPrompt(t));
+    // Live Watch is on unless its box is unticked (the owner, 2026-12-23): said with what is never read and where not
+    const off = installPrompt(t, null, { watch: false });
+    expect(installPrompt(t)).toContain("Live Watch is on (watch: true above");
+    expect(installPrompt(t)).toContain("What people type is dots, and passwords and card fields are never read.");
+    expect(installPrompt(t)).toContain("If the app has a privacy page, add that visits are recorded.");
+    expect(installPrompt(t)).not.toContain("--no-watch");
+    expect(off).not.toMatch(/Live Watch|watch: true|data-watch/);
+    expect(off).toContain(`npx ${RUNTIME_PKG} init --token ${t} --no-watch --yes does steps 1 and 2`);
     // the dialog's defaults are observe (2026-11-24: detection first; fixing is ticked once a team trusts it)
-    expect(DEFAULT_CHOICES).toEqual({ guard: false, heal: false });
+    expect(DEFAULT_CHOICES).toEqual({ guard: false, heal: false, watch: true });
     expect(installPrompt(t, null, DEFAULT_CHOICES)).toBe(installPrompt(t));
     // a self-hosted collector's endpoint is the one GENCLASS_CONFIG line left, before the script tag
     expect(installPrompt(t, "https://c.example/v1/events", { guard: true, heal: true })).toContain(
-      `   <script>window.GENCLASS_CONFIG = { telemetry: { endpoint: "https://c.example/v1/events" } };</script>\n   <script src="${CDN_SCRIPT}" data-token="${t}" data-mode="heal" data-visual="fix" data-devtools="local"></script>`,
+      `   <script>window.GENCLASS_CONFIG = { telemetry: { endpoint: "https://c.example/v1/events" } };</script>\n   <script src="${CDN_SCRIPT}" data-token="${t}" data-mode="heal" data-visual="fix" data-watch="on" data-devtools="local"></script>`,
     );
   });
 
@@ -1437,13 +1445,20 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     const r = await render(st, { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     const box = (k: string) => r.doc.querySelector(`#cchoices [data-choice="${k}"]`) as unknown as HTMLInputElement;
     const copied = () => r.doc.getElementById("cpinstall")!.getAttribute("data-copy");
-    // nothing starts ticked (observe, 2026-11-24), in the markup too: the prompt sets no mode before and after the
+    // no fixing starts ticked (observe, 2026-11-24), in the markup too; Live Watch does (2026-12-23): the prompt sets no mode before and after the
     // script runs
     expect(copied()).toBe(installPrompt(st.token, null, DEFAULT_CHOICES));
     expect(copied()).toBe(installPrompt(st.token));
     expect(box("guard").hasAttribute("checked")).toBe(false);
     expect(box("heal").hasAttribute("checked")).toBe(false);
     for (const k of ["guard", "heal", "badge", "agent", "deploy"]) expect(box(k).checked, k).toBe(false);
+    expect(box("watch").checked).toBe(true);
+    expect(box("watch").hasAttribute("checked")).toBe(true);
+    // unticked, the prompt sets GenClass up without it; ticked again, it is back
+    box("watch").click();
+    expect(copied()).toBe(installPrompt(st.token, null, { watch: false }));
+    box("watch").click();
+    expect(copied()).toBe(installPrompt(st.token));
     // guard, then heal with it: the heal mode
     box("guard").click();
     expect(copied()).toBe(installPrompt(st.token, null, { guard: true }));

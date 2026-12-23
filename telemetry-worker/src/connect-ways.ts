@@ -7,6 +7,7 @@
 // - Every key, command and prompt sits under data-genclass-block (test/self.test.ts): genclass.dev records itself.
 // - The wait line says what init reported (src/installs.ts): "Installed. Now publish it" once the install command ran,
 //   because a page on localhost sends nothing and the card would otherwise wait with no word of why.
+// - Every way turns Live Watch on (the owner, 2026-12-23), and the card says so, with the privacy page and the way off.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
 // - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
 //   theme: requests.ignore for Shopify's own background calls (metrics, logs, analytics beacons, which are slow by
@@ -103,7 +104,7 @@ export interface WaysView {
 export function connectWays(v: WaysView): string {
   const prompt = agentPrompt(v.token);
   const command = v.command ?? setupCommand(v.token);
-  const tag = `<script src="${CDN_SCRIPT}" data-token="${v.token}"></script>`;
+  const tag = `<script src="${CDN_SCRIPT}" data-token="${v.token}" data-watch="on"></script>`;
   const tab = (id: string, title: string, sub: string, on: boolean) =>
     `<button type="button" role="tab" class="wz-way" id="wz-t-${id}" aria-controls="wz-p-${id}" aria-selected="${on}"${on ? "" : ' tabindex="-1"'}><b>${title}</b><span>${sub}</span></button>`;
   const line = (id: string, code: string, what: string) =>
@@ -133,6 +134,7 @@ ${line("wz-tag", tag, `the script tag for ${v.name}`)}
 ${shopifySteps(v.token, "wz-shop")}
 </div>
 </div>
+<p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
 <button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
 <section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p></div></section>${v.after ?? ""}`;
@@ -157,12 +159,13 @@ export const WAYS_CSS = `
 .wz-panel{margin-top:18px}
 .wz-panel>p{color:var(--ink2);font-size:15px;line-height:1.55;max-width:66ch}
 .wz-panel>*+*{margin-top:12px}
-.wz-code{padding:14px 16px;border:1px solid var(--rule2);background:var(--code);color:var(--codeink);font:13.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto}
+.wz-code{padding:14px 16px;border:1px solid var(--rule2);background:var(--code);color:var(--codeink);font:13.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:236px;overflow:auto}
 .wz-line{display:flex;align-items:stretch;border:1px solid var(--rule2);background:var(--code);min-width:0}
 .wz-line code{flex:1;min-width:0;padding:12px 14px;color:var(--codeink);font:14px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .wz-copy{flex:none;min-width:84px;padding:0 16px;border:0;border-left:1px solid var(--rule2);background:var(--accent);color:var(--on-green);font:700 14px var(--sans);cursor:pointer}
 .wz-copy:hover{filter:brightness(1.1)}
 .wz-fine{color:var(--ink3);font-size:13.5px}
+.wz-rec{margin-top:18px;line-height:1.55;max-width:78ch}
 .shp{--n:26px;color:var(--ink2);font-size:14.5px;line-height:1.55}
 .tabp .shp{margin-top:6px}
 .shp-steps{list-style:none;margin:0;padding:0}

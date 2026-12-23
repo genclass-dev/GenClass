@@ -1639,8 +1639,8 @@ function watchClient(): void {
     } else if (!j || !j.plan || !j.plan.live_watch) lock(j);
     else {
       if (!(j.recordings || []).length && !j.plan.used) {
-        $("lw-emptyt").textContent = "Recording is not on yet";
-        $("lw-emptys").textContent = "Turn it on in your app, then visitors appear here live.";
+        $("lw-emptyt").textContent = "No visits recorded yet";
+        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on.";
         $("lw-setup").classList.remove("hidden");
       }
       await refreshLive();
@@ -1772,10 +1772,10 @@ function watchClient(): void {
     const runtime = j.runtime || "0.3.0";
     const box = mk("section", "blk first rc-setup");
     const h = mk("div", "blk-h");
-    h.appendChild(mk("h2", "", "Turn on recording"));
+    h.appendChild(mk("h2", "", "No visits recorded yet"));
     h.appendChild(mk("span", "aside", "One line in your app"));
     box.appendChild(h);
-    box.appendChild(mk("p", "", "Add watch: true next to your project key. Each visit is then recorded for Recordings and Live Watch, with typed text hidden."));
+    box.appendChild(mk("p", "", "Setup turns recording on, so visits show here once people open your live site (localhost is not recorded). Nothing after a visit? Add watch: true next to your project key. Typed text is hidden."));
     const acts = mk("div", "acts");
     // the prompt and the line carry the app's key: a box in a recording of this page (src/self.ts)
     acts.setAttribute("data-genclass-block", "");

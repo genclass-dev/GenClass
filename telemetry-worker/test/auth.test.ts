@@ -717,8 +717,8 @@ describe("accounts: apps owned by an account", () => {
     expect(html).toContain("Connect to your project");
     expect(html).toContain("npx @genclass/runtime login"); // latest on npm is 0.2.x until 0.3.0
     // observe, as the prompts start (2026-11-24)
-    expect(html).toContain(`GenClass.init({ token: &#34;${project.token}&#34; })`);
-    expect(html).toContain(`data-token=&#34;${project.token}&#34;`);
+    expect(html).toContain(`GenClass.init({ token: &#34;${project.token}&#34;, watch: true })`);
+    expect(html).toContain(`data-token=&#34;${project.token}&#34; data-watch=&#34;on&#34;`);
     // RUNTIME_ON_NPM unset: the runtime that reads keys is named first
     expect(html).toContain("Project keys need @genclass/runtime 0.3.0-beta.0, which is not published yet.");
     // as the runtime behaves (src/telemetry/config.ts isLocalHost; its console says so): a key does not make a

@@ -226,7 +226,7 @@ describe("login: the device flow (RFC 8628 shapes, fake genclass.dev)", () => {
     const create = r.calls[4];
     expect(create.auth).toBe(`Bearer ${SESSION}`);
     expect(create.body).toEqual({ name: "shop-web" });
-    expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}" };`);
+    expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}", watch: true };`);
     expect(readFileSync(join(dir, "src/main.ts"), "utf8").split("\n")[0]).toBe(`import "./genclass.config"; // genclass:init`);
     // an app in the account has no secret link: nothing to keep in .genclass.local
     expect(existsSync(join(dir, ".genclass.local"))).toBe(false);
@@ -261,7 +261,7 @@ describe("connect: the app in this folder and an app of the account", () => {
     // and, once written, the report that it is installed (src/installs.ts on genclass.dev)
     expect(routes(r.calls)).toEqual(["GET /api/me", "POST /api/v1/installed"]);
     expect(r.calls[0].auth).toBe(`Bearer ${SESSION}`);
-    expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${SHOP.token}" };`);
+    expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${SHOP.token}", watch: true };`);
     expect(r.out).toContain(SHOP.dashboard_url);
     const again = run(["connect", "--yes", "--no-install", "--cwd", dir], { config, env });
     expect(again.code, again.out).toBe(0);
@@ -359,8 +359,24 @@ describe("connect: the app in this folder and an app of the account", () => {
     expect(r.code, r.out).toBe(0);
     expect(routes(r.calls)).toEqual(["GET /api/me", "POST /api/account/projects"]);
     const cfg = configOf(dir);
-    expect(cfg).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}", ${sinks} };`);
+    expect(cfg).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}", ${sinks}, watch: true };`);
     expect(cfg.split("\n").filter((l) => l.startsWith("import "))).toEqual([]);
+  });
+
+  it("connect and login turn Live Watch on with the app's first token, and --no-watch leaves it out of both (the owner, 2026-12-23)", () => {
+    const login = { env: { GENCLASS_TEST_DEVICE: "pending,ok" } };
+    const on = viteApp();
+    const said = run(["connect", "--yes", "--no-install", "--cwd", on], { config: signedIn() });
+    expect(said.code, said.out).toBe(0);
+    expect(said.out).toContain("Live Watch");
+    expect(configOf(on)).toContain(`{ token: "${NEW_TOKEN}", watch: true };`);
+    for (const [args, o] of [[["connect"], { config: signedIn() }], [["login"], login]] as const) {
+      const dir = viteApp();
+      const r = run([...args, "--yes", "--no-install", "--no-watch", "--cwd", dir], o);
+      expect(r.code, r.out).toBe(0);
+      expect(configOf(dir), args[0]).toContain(`{ token: "${NEW_TOKEN}" };`);
+      expect(configOf(dir), args[0]).not.toContain("watch");
+    }
   });
 
   it("--sink is init's and remove's: login and connect refuse it as an unknown option (exit 2) and contact nothing", () => {
@@ -441,7 +457,7 @@ describe("connect: the app in this folder and an app of the account", () => {
     const before = snapshot(dir);
     const r = run(["connect", "--yes", "--no-install", "--cwd", dir], { config: signedIn(), env: { GENCLASS_TEST_PROJECTS: JSON.stringify([SHOP]) } });
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toContain(`GenClass.init({ token: "${SHOP.token}" })`);
+    expect(r.out).toContain(`GenClass.init({ token: "${SHOP.token}", watch: true })`);
     expect(snapshot(dir)).toEqual(before);
   });
 });
@@ -587,7 +603,7 @@ describe("init and a signed-in account", () => {
     expect(r.out).toMatch(/Findings\s+console-json \(--sink, written to src\/genclass\.config\.ts\)/);
     expect(r.out).toContain("They also reach console-json");
     expect(routes(r.calls)).toEqual(["POST /api/account/projects", "POST /api/v1/installed"]);
-    expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}", sinks: ["console-json"] };`);
+    expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}", watch: true, sinks: ["console-json"] };`);
   });
 
   it("--yes uses the account; without saved credentials (or with ones for another host) init is unchanged", () => {

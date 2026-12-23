@@ -96,18 +96,21 @@ export interface InstallChoices {
   badge?: boolean;
   /** the agent link (a private dashboard link): the MCP server's production numbers and the Loop view */
   agentLink?: string | null;
+  /** Live Watch: visits recorded for Live Watch, Recordings and the heatmap; on unless false (the owner, 2026-12-23) */
+  watch?: boolean;
   /** deploy with the project's own deploy command at the end */
   deploy?: boolean;
 }
 
 /**
- * What the Connect dialog and /start/open-source tick when they load: nothing, which is observe (the owner,
+ * What the Connect dialog and /start/open-source tick when they load: no fixing, which is observe (the owner,
  * 2026-11-24: lead with detection; a team turns fixing on when it trusts what GenClass reports, and people held back
- * from trying it while the prompts turned fixing on at once). The prompt functions add nothing themselves (no choices
- * is observe): the server renders a page's prompt with these and the page script reads the boxes, so the prompt
+ * from trying it while the prompts turned fixing on at once). The Connect dialog also ticks Live Watch (the owner,
+ * 2026-12-23: it is part of the whole GenClass; /start/open-source has no key to record under, so no such box). The
+ * prompt functions turn no fixing on themselves (no choices is observe): the server renders a page's prompt with these and the page script reads the boxes, so the prompt
  * always says what the boxes say.
  */
-export const DEFAULT_CHOICES = { guard: false, heal: false } as const;
+export const DEFAULT_CHOICES = { guard: false, heal: false, watch: true } as const;
 
 // The palette, type, buttons, header and focus ring of genclass.dev (the 2026-11-24 redesign, site/src/css/base.css
 // and dark.css): near-black "dev mode" by default here and warm paper on <html data-theme="light">, ink buttons, sage
@@ -242,12 +245,12 @@ function snippets(tok, ep){
   var cfg = function(o){ return '<script>window.GENCLASS_CONFIG = { ' + o + 'telemetry: { endpoint: "' + ep + '" } };</' + 'script>'; };
   return [
     ["Easy: one script tag", "Paste into your HTML. GenClass starts itself and protects the whole app.",
-     (ep ? cfg("") + "\\n" : "") + '<script src="${CDN_SCRIPT}" data-token="' + tok + '" data-mode="heal"></' + 'script>'],
+     (ep ? cfg("") + "\\n" : "") + '<script src="${CDN_SCRIPT}" data-token="' + tok + '" data-mode="heal" data-watch="on"></' + 'script>'],
     ["Easy: with a bundler", ep ? "One line in your HTML head plus one import (npm i ${RUNTIME_PKG})." : "A meta tag plus one import (npm i ${RUNTIME_PKG}).",
-     ep ? "<!-- in your HTML <head> -->\\n" + cfg('token: "' + tok + '", ') + '\\n\\n// in your entry file\\nimport "@genclass/runtime/auto/heal";'
-        : '<meta name="genclass" content="token=' + tok + '">\\n\\n// in your entry file\\nimport "@genclass/runtime/auto/heal";'],
+     ep ? "<!-- in your HTML <head> -->\\n" + cfg('token: "' + tok + '", watch: true, ') + '\\n\\n// in your entry file\\nimport "@genclass/runtime/auto/heal";'
+        : '<meta name="genclass" content="token=' + tok + ', watch=on">\\n\\n// in your entry file\\nimport "@genclass/runtime/auto/heal";'],
     ["Function-specific", "Protect only the functions you choose; the dashboard shows each by name.",
-     'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", mode: "heal"' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
+     'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", mode: "heal", watch: true' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
   ].concat(ep ? [] : [["Automatic setup", "Run in your project folder: it detects your setup and wires GenClass (and a token) in for you.",
      'npx ${RUNTIME_PKG} init --mode heal']]);
 }
@@ -413,8 +416,9 @@ function cmdHtml(cmd: string): string {
 /** The shortest prompt that gets a coding agent to do the same; --yes because an agent has no Y/n to answer. */
 export function agentPrompt(token: string): string {
   // the last step is the one a Dec 10 visitor never got to: a page on localhost sends nothing, so the dashboard waits
-  // until the change is live; the agent asks before it pushes or deploys
-  return `Add GenClass to this web app: run \`${setupCommand(token)} --yes\` in the app's folder (ask me which if this one has no web app). Check that the app still works and tell me what changed. Visits from localhost are not counted, so help me publish it (ask before you push or deploy) and open the live site. \`npx ${RUNTIME_PKG} remove\` undoes it.`;
+  // until the change is live; the agent asks before it pushes or deploys. Live Watch is part of the setup (the owner,
+  // 2026-12-23): init turns it on, and the prompt names the option, so the agent adds it where an older init left it out
+  return `Add GenClass to this web app: run \`${setupCommand(token)} --yes\` in the app's folder (ask me which if this one has no web app). Turn on Live Watch, so I can watch and replay visits: \`watch: true\` next to the token (\`data-watch="on"\` on a script tag), if it is not there yet. Check that the app still works and tell me what changed. Visits are now recorded, so tell me to say that in my privacy page. Visits from localhost are not counted, so help me publish it (ask before you push or deploy) and open the live site. \`npx ${RUNTIME_PKG} remove\` undoes it.`;
 }
 
 /**
@@ -2719,7 +2723,7 @@ const DASH_JS = `
   function choiceOn(k){ var i = choiceBox && choiceBox.querySelector('[data-choice="' + k + '"]'); return !!(i && i.checked && !i.disabled); }
   function promptNow(){
     var b = document.getElementById("cpinstall"), t = document.getElementById("cpinstallt"); if (!b || !choiceBox) return;
-    var p = installPrompt(P.token, P.endpoint || null, { guard: choiceOn("guard"), heal: choiceOn("heal"), badge: choiceOn("badge"), deploy: choiceOn("deploy"), agentLink: choiceOn("agent") ? agentLink : null }, NAMES);
+    var p = installPrompt(P.token, P.endpoint || null, { guard: choiceOn("guard"), heal: choiceOn("heal"), badge: choiceOn("badge"), watch: choiceOn("watch"), deploy: choiceOn("deploy"), agentLink: choiceOn("agent") ? agentLink : null }, NAMES);
     b.setAttribute("data-copy", p); if (t) t.value = p;
   }
   if (choiceBox) choiceBox.addEventListener("change", function(e){
@@ -3076,15 +3080,17 @@ export function installPrompt(token: string, endpoint: string | null = null, c: 
   const heal = guard && !!c.heal;
   const mode = heal ? "heal" : guard ? "guard" : "";
   const badge = !!c.badge;
+  const watch = c.watch !== false;
   const link = c.agentLink || "";
   // GenClass.init has automatic state discovery off unless asked (autoState: true, with the discover import first)
   const init = [`token: "${token}"`, "autoState: true"];
   if (mode) init.push(`mode: "${mode}"`, "visual: { on: true, fix: true }");
+  if (watch) init.push("watch: true");
   if (endpoint) init.push(`telemetry: { endpoint: "${endpoint}" }`);
-  // the script tag carries the mode, the visual fixes and the overlay; a self-hosted collector's endpoint, which it
+  // the script tag carries the mode, the visual fixes, Live Watch and the overlay; a self-hosted collector's endpoint, which it
   // cannot carry, goes in GENCLASS_CONFIG
   const cfg = endpoint ? [`telemetry: { endpoint: "${endpoint}" }`] : [];
-  const tag = `<script src="${n.cdn}" data-token="${token}"${mode ? ` data-mode="${mode}" data-visual="fix"` : ""}${badge ? " data-devtools" : ' data-devtools="local"'}></script>`;
+  const tag = `<script src="${n.cdn}" data-token="${token}"${mode ? ` data-mode="${mode}" data-visual="fix"` : ""}${watch ? ' data-watch="on"' : ""}${badge ? " data-devtools" : ' data-devtools="local"'}></script>`;
   const local = '["localhost", "127.0.0.1"].includes(location.hostname)';
   const out = [
     "Add GenClass to this web app with its project key, so the app's GenClass dashboard shows what breaks for its users in production (double submits, stale responses, failing endpoints, write races), and so you, the coding agent, can see what happens on the dev pages, replay it and prove fixes. Do every step yourself.",
@@ -3098,7 +3104,12 @@ export function installPrompt(token: string, endpoint: string | null = null, c: 
     ...(cfg.length ? [`   <script>window.GENCLASS_CONFIG = { ${cfg.join(", ")} };</script>`] : []),
     `   ${tag}`,
     "   and in the page's scripts the handle (rt below) is GenClass.runtime.",
-    `   The key is public: it can only add telemetry to this app, so it belongs in front-end code. (With a bundler, npx ${n.pkg} init --token ${token}${mode ? ` --mode ${mode}` : ""} --yes does steps 1 and 2 and shows the diff.)`,
+    `   The key is public: it can only add telemetry to this app, so it belongs in front-end code. (With a bundler, npx ${n.pkg} init --token ${token}${mode ? ` --mode ${mode}` : ""}${watch ? "" : " --no-watch"} --yes does steps 1 and 2 and shows the diff.)`,
+    ...(watch
+      ? [
+          '   Live Watch is on (watch: true above, data-watch="on" on the script tag), so I can watch and replay visits on the dashboard. What people type is dots, and passwords and card fields are never read. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. If the app has a consent banner for other visitors, leave watch out and call GenClass.runtime?.watch?.start() once they agree. If the app has a privacy page, add that visits are recorded.',
+        ]
+      : []),
     (heal
       ? "3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos."
       : guard
@@ -3161,12 +3172,13 @@ function connectSection(c: ConnectOptions): string {
   // same-origin URLs, src/cdn/config.ts)
   const ep = endpoint ? `, telemetry: { endpoint: "${endpoint}" }` : "";
   const cfg = (o: string) => `<script>window.GENCLASS_CONFIG = { ${o}telemetry: { endpoint: "${endpoint}" } };</script>`;
-  // observe, as the prompts start (DEFAULT_CHOICES): it reports and changes nothing; guard or heal is one word later
-  const init = `import { GenClass } from "@genclass/runtime";\n\nGenClass.init({ token: "${token}"${ep} });`;
-  const tag = `${endpoint ? `${cfg("")}\n` : ""}<script src="${CDN_SCRIPT}" data-token="${token}"></script>`;
+  // observe with Live Watch on, as the prompts start (DEFAULT_CHOICES): it reports and changes nothing; guard or heal
+  // is one word later
+  const init = `import { GenClass } from "@genclass/runtime";\n\nGenClass.init({ token: "${token}", watch: true${ep} });`;
+  const tag = `${endpoint ? `${cfg("")}\n` : ""}<script src="${CDN_SCRIPT}" data-token="${token}" data-watch="on"></script>`;
   const meta = endpoint
-    ? `<!-- in your HTML <head> -->\n${cfg(`token: "${token}", `)}\n\n// in your entry file\nimport "@genclass/runtime/auto";`
-    : `<meta name="genclass" content="token=${token}">\n\n// in your entry file\nimport "@genclass/runtime/auto";`;
+    ? `<!-- in your HTML <head> -->\n${cfg(`token: "${token}", watch: true, `)}\n\n// in your entry file\nimport "@genclass/runtime/auto";`
+    : `<meta name="genclass" content="token=${token}, watch=on">\n\n// in your entry file\nimport "@genclass/runtime/auto";`;
   let n = 0;
   const snip = (label: string, name: string, code: string) => {
     const id = `csnip${++n}`;
@@ -3184,6 +3196,7 @@ function connectSection(c: ConnectOptions): string {
     ? `<div class="copts" id="cchoices" role="group" aria-label="What the prompt sets up">
   ${opt("guard", "Guard", "fixes what it is sure of", { on: d.guard })}
   ${opt("heal", "Heal", "With Guard: the heal mode, which also blocks a repeat, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync (0.59% wrong interventions on held-out simulated apps, 0.00% on real, model 0.2.0)", { sub: true, on: d.heal })}
+  ${opt("watch", "Live Watch", "watch and replay visits; what people type is hidden", { on: d.watch })}
   ${opt("badge", "Badge on the live site", "overlay on every host")}
   ${ch.agent ? opt("agent", "Connect my agent to production", agentNote) : ""}
   ${opt("deploy", "Deploy when done", "")}
@@ -3218,7 +3231,7 @@ function connectSection(c: ConnectOptions): string {
   <div class="tabp on" role="tabpanel" id="tp-fw" aria-labelledby="tab-fw">
   ${ask}
   ${ways}
-  <p class="fine">Local hosts do not send by default.<span id="cpoll"> Checking every 5 seconds.</span></p>
+  <p class="fine">Live Watch records visits: say so in your privacy page. Local hosts do not send by default.<span id="cpoll"> Checking every 5 seconds.</span></p>
   </div>
   ${
     endpoint

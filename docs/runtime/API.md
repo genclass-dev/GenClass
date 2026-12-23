@@ -102,7 +102,8 @@ warns once with both versions. `0.2.x`
 and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@genclass/runtime` 0.3.0
 ([ANALYTICS.md](ANALYTICS.md) section 4.1).
 
-**Live Watch and recordings** (beta, from 0.3.0-beta.8; [LIVE-WATCH.md](LIVE-WATCH.md)). Off by default.
+**Live Watch and recordings** (beta, from 0.3.0-beta.8; [LIVE-WATCH.md](LIVE-WATCH.md)). Off by default here;
+`init` writes `watch: true` with an app's first token (from 0.3.2; `--no-watch` leaves it out).
 `watch: true` with a `token` (or a custom `telemetry.endpoint`) records what the visitor's screen shows, as structure,
 not video, for the app's dashboard: Recordings plays a visit back, Live Watch streams every screen on the site while
 someone watches (every plan). **It sends page text**: the page's elements, attributes, text and styles (with the text of each
