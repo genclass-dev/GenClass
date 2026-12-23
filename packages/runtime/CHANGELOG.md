@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 (2026-12-23)
 
 - **Live Watch no longer sends text typed in an editor, nor the tokens a page holds.** Up to 0.3.2 only the value of an
   `<input>` or `<textarea>` was dots. Text typed in a rich-text editor (`contenteditable`, `role="textbox"`: chat boxes,
@@ -40,7 +40,7 @@
   nothing changes in the package). Anyone could sign up with anyone's address, and that person then got the account's
   reports and alerts. A typed address now gets one email, "Confirm your email address for GenClass", with nothing the
   account's maker wrote in it, and no report, alert, reminder or test until its link is confirmed. An address Google
-  vouched for goes on as before; an account with a typed address gets the question in place of its next report. "This
+  vouched for goes on as before, and an account made before we began to ask counts as confirmed. "This
   wasn't me" on the link's page stops every GenClass email to that address for good, with a +tag or without, also when
   the account that used it is gone; it names your own account first if that one's emails would stop too. Emails stopped
   from a link in one of them start again only from that mailbox. An address on genclass.dev/unsubscribe is not asked.

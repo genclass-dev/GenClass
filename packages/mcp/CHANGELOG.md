@@ -21,7 +21,7 @@
   project with its own `@genclass/runtime`, a scan could not start when Node is in a folder with a space in its name
   (`C:\Program Files`); and `genclass-mcp init` failed in a folder with a space or an `&` in its name. When npm cannot
   be found, the tool and `init` say what to run instead.
-- Runs and prints `@genclass/runtime` 0.3.2, whose `init` turns Live Watch on with an app's first token and says so.
+- Runs and prints `@genclass/runtime` 0.3.3, whose `init` turns Live Watch on with an app's first token and says so.
 - **`--help` says how to run its commands with npx**: `npx -y @genclass/mcp@<version> <command>`. Give npx the
   package's name, as in that line.
 - **`genclass_scan`'s JSON report is cleaned like its text.** Terminal escape sequences, line breaks, and zero-width,
