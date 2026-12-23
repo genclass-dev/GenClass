@@ -446,7 +446,7 @@ function cutNote(s: RaceSummary, lim: Limits, maxChars: number): string | null {
   if (!parts.length) return null;
   return (
     `_Shortened to fit ${maxChars} characters: ${andList(parts)} not shown. The counts include everything; ` +
-    "`npx genclass-playwright-report --max-chars 0` prints the whole report from the same files._"
+    "`npx -p @genclass/playwright genclass-playwright-report --max-chars 0` prints the whole report from the same files._"
   );
 }
 

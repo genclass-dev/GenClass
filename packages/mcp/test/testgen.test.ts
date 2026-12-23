@@ -146,4 +146,11 @@ describe("testgen (AGENT.md §5.3)", () => {
     expect(t).toContain('not.toContain("Arrives today")');
     expect(t).not.toContain("minutes ago");
   });
+
+  it("the page's own address is only ever a string in the code, never a command to paste (THREAT-MODEL T13)", () => {
+    // the URL parser keeps ; { } , $ ( ) in a host, so an origin can hold a shell command
+    const t = regressionTest(finding("race", { textOnlyBaseline: ["a"], textOnlyRun: ["b"] }), run([act(0, "click", 'button "Go"')], "http://x;{touch,pwned};$(id)/checkout"), { order: "seeded", seed: 2 })!;
+    const lines = t.split("\n").filter((l) => l.includes("pwned"));
+    expect(lines).toEqual(['const APP = process.env.GENCLASS_APP_URL ?? "http://x;{touch,pwned};$(id)";']);
+  });
 });

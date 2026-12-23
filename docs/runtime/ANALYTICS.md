@@ -183,7 +183,9 @@ adds counters for `interactions` events, in the existing `daily` and `hourly` ta
 | `ix_rage`, `ix_dead` | `''`, and route, tab, element key | rage / dead clicks |
 
 Interaction counters get their own per-batch budget (200 counters), so they never push out the diagnostics counters
-(`MAX_COUNTERS`). A batch that repeats one already counted is skipped as today. Retention is the dashboard's: 90 days
+(`MAX_COUNTERS`). An app has at most 1,000 different pages a day per metric, and of pairs 12,000 steps from page to
+page, 8,000 elements clicked and paths, 6,000 first elements, 4,000 scroll marks and 3,000 rage or dead clicks; what is
+past that counts under `(other)` and in the totals (telemetry-worker/README.md "What one key can add"). A batch that repeats one already counted is skipped as today. Retention is the dashboard's: 90 days
 (a year on a paid plan), hourly rows 48 hours.
 
 **Dashboard.** A "How visitors use this app" section on the app dashboard (`src/pages.ts`, every plan, the same range
@@ -219,13 +221,17 @@ from your pages, no IP addresses and no user agents are stored."
   `sha256(token + ":visit:" + id)` (never the id), with `started`, `updated`, `entry`, `exit`, `pages` and `routes`,
   the routes of about its first 50 page views (`VISIT_ROUTES`; the batch that crosses 50 still goes in whole) as
   `\t/a\t\t/b\t`. An upsert per visit per batch, in the same `db.batch` as the counters and skipped with them for a
-  repeated batch. At most 5 visits per batch. Deleted 90 days after `started`, on every plan, and with the account.
+  repeated batch. At most 5 visits per batch, and 40,000 new ones a day per app (a visit counting once per 256 bytes of its
+  page names); one past that is counted without a row (`ix_unkept`). Deleted 90 days after `started`, on every plan, and
+  with the account.
 - **Stats:** `visits` (`sessions`, `pages`, `bounces` (one page view), top 25 `entry` and `exit` pages) over the
-  visits that started in the period; `funnels` with per-step counts.
+  visits that started in the period; `funnels` with per-step counts. `sessions` is every visit; when some have no row,
+  `kept` says how many have one, and the rest, funnels included, is of those.
 - **Funnels.** `projects.funnels` (JSON): up to 5 funnels of 2 to 6 steps, a step a route normalised like the
   runtime's (`/products/123` becomes `/products/:id`) or a prefix ending in `*` (`/docs/*`). Step k counts the visits
   whose routes match `GLOB '*\t<step 1>\t*\t<step 2>\t* ... *'` for the first k steps: those steps in that order,
-  other pages allowed between them, case-sensitive. Counted at read time from the stored routes, so a funnel defined
+  other pages allowed between them, case-sensitive. A step with one of `' & ; $ | ^` counts the page in either spelling,
+  as it is or percent-encoded as the page list shows it (THREAT-MODEL.md T5, forged names). Counted at read time from the stored routes, so a funnel defined
   today counts the past 90 days. Saved with `PUT /api/projects/<secret>/funnels` (the private link) or
   `PUT /api/account/projects/<id>/funnels` (the owner's browser session with the site's Origin), body
   `{ "funnels": [{ "name", "steps" }] }`, the whole list at once, at most 4 KB; the sample dashboard answers 403.

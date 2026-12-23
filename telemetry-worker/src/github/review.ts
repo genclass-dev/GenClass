@@ -875,7 +875,7 @@ export function renderReplay(f: StoredFinding, m: { mention: string; headSha: st
   L.push("**On your machine**", "");
   L.push(
     cmd
-      ? `1. Run the test under the same seeds: ${code(cmd)}. The fixture writes one race file per seed to ${code("test-results/genclass")}; ${code("npx genclass-playwright-report")} prints the report.`
+      ? `1. Run the test under the same seeds: ${code(cmd)}. The fixture writes one race file per seed to ${code("test-results/genclass")}; ${code("npx -p @genclass/playwright genclass-playwright-report")} prints the report.`
       : `1. Run ${t.file ? code(t.file) : "the test"} with ${code("--repeat-each")} set to the number of seeds above. The fixture writes one race file per seed to ${code("test-results/genclass")}.`,
   );
   L.push(`2. The finding is reproduced when the same signature (${code(f.kind)} on ${code(f.op)}) is flagged again. Seeds change the order and delay of responses, so a signature that depends on timing may need more seeds.`);

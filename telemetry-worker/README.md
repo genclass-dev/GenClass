@@ -34,8 +34,9 @@ was bought before 13 November 2026 keeps covering what it covered (migration 002
     Check it with `npx --yes wrangler@4 r2 bucket lifecycle list genclass-telemetry`.
   - D1: a daily Cron Trigger (`17 3 * * *`, `scheduled` in `src/index.ts`, `retention()` in `src/dashboard.ts`)
     deletes `daily` and `recent` rows older than 90 days, `hourly` rows older than 48 hours and `sessions` rows older
-    than 2 days. Projects themselves (token, name, hash of the secret) are kept until deleted. (A second trigger,
-    `*/20 * * * *`, deletes nothing: it runs only the GitHub App's owed reviews, see [The GitHub App](#the-github-app).)
+    than 2 days (and the `#` rows of days that are over, see [What one key can add](#what-one-key-can-add)). Projects themselves (token, name, hash of the secret) are kept until deleted. (A second trigger,
+    `*/20 * * * *`, deletes recordings past their 30 days, makes the stories of new ones, and runs the GitHub App's owed
+    reviews, see [The GitHub App](#the-github-app).)
   - Paid plans keep an app's daily counters, recent rows and export copies for a year instead
     ([Paid plans](#paid-plans)); nothing is ever kept shorter than the 90 days above.
 
@@ -60,6 +61,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/self.ts` | GenClass on its own pages: `handle()` passes every response through `selfPage()`, which adds the runtime's script tag (heal mode, visual fixes, Live Watch, GenClass's own app key `SELF_TOKEN`) first in `<head>` and widens the page's Content-Security-Policy by the runtime's needs, on an allow-list of paths only (`WATCHED`: `/account`, `/account/get-started`, `/account/new`, `/account/apps/<id>`, `/account/github`, `/account/report`, `/dashboard/sample`). Never the sign-in pages, anything to do with paying, a page whose address is a secret (`/dashboard/<secret>`, `/start/<secret>`, move and invite links), `/unsubscribe` or the replay frame. What those pages show once or that works like a password is under `data-genclass-block` in the page's markup (`test/self.test.ts` renders the pages and reads them as the recorder does). Without `SELF_TOKEN` (every self-hosted collector) no page is changed. `SELF_ENDPOINT` names the ingest URL for a collector that is not genclass.dev (a local `wrangler dev` check). Whose visit: on the signed-in pages a second inline script (`selfPair`) posts the recording's id with the session cookie to `POST /api/account/self-watch`, which keeps it with the account (`watch_accounts`, migration 0030; `src/watch.ts` `pairRecording`), so genclass.dev's admin page can show how much each account uses the dashboard; deleted with the recording and with the account. |
 | `src/studio.ts` | the Supabase Studio frame the dashboards and the organization pages use: the 48px header (organization and project switchers, Connect, Feedback, search, help, the account menu), the icon rail that widens on hover, product menus, the dialog and tabs, the command menu (Ctrl/Cmd K), Studio's dark tokens and icons; the copy helpers every page shares |
 | `src/escape.ts` | `esc` and `embed`, for every page module |
+| `src/names.mjs` | the one rule for names that came from an app's pages (a page's route, a kind's key, an element's or an error's words): cleaned and merged when read, cut and quoted for prompts, emails and notifications (THREAT-MODEL.md T5, forged names). Plain `.mjs`, because the `genclass` command bundles it (`packages/cli/src/kinds.mjs`); `shortPage` and `plainText` are also sent to the dashboard's page as their own source. Tests: `test/names.test.ts`, and `test/forged-names.test.ts` for every place such a name is shown |
 | `src/auth.ts` | accounts: Google, email and password, GitHub, passkeys (sign-in, the passkey step, fresh confirmations), sessions, CSRF, the device flow, owned apps, their routes and their retention |
 | `src/source.ts` | where a new account came from: the tag and the linking site's host (on an address as `?src=` and `?from=`, or the host of the Referer header), validated, kept by every redirect of a signed-out visitor to an entry page, carried through each way an account is made and written once with its row (`accounts.source`, `accounts.source_host`); nothing for a request with `Sec-GPC: 1`. `SOURCE_JS` is the browser side every page for a signed-out visitor runs |
 | `src/link-lock.ts` | a private link protected by a password or a passkey: /start asks for one, the dashboard, setup page and their APIs (stats, status, funnels) open only in a browser that unlocked it (a 30-day cookie, its SHA-256 in `link_sessions`), the unlock page, and Protect for an open link (`migrations/0012_link_locks.sql`). The agent endpoint stays open |
@@ -108,7 +110,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `PUT /api/projects/<secret>/funnels` | body `{ funnels: [{ name, steps }] }` (application/json, at most 4 KB): replaces the app's funnels (at most 5, 2 to 6 routes each; a step ending in `*` matches every route under it). 200 `{ ok, funnels }`, 400 with the reason, 403 for the sample. Account mode: `PUT /api/account/projects/<id>/funnels` with the browser session and the site's Origin |
 | `GET /start` | "Get a token" page |
 | `POST /api/sales` | genclass.dev's Contact sales form (`src/sales.ts`): `{ name, email, company, size?, need?, plan?, website }` (JSON, or a form, which goes on to /thanks). From genclass.dev only, 20 a minute per client (`AUTH_LIMIT`), 8 KB at most; the `website` honeypot is answered as a success and kept nowhere. The request is kept whole in R2 (`sales/<iso>-<id>.json`), emailed to plans.json `contact` from report@genclass.dev with the asker as reply-to, and `NOTIFY_WEBHOOK` gets a notice with the id and team size only |
-| `GET /unsubscribe`, `POST /unsubscribe` | the unsubscribe page for email a person at GenClass writes by hand, linked from their signature (`src/unsubscribe.ts`): a form with one field. A post (the form, or JSON `{ email }`) saves the address, lower case, in `unsubscribes` (migration 0024) and shows "You are unsubscribed"; the answer is the same for an address already there. No sign-in. Nothing is sent to the typed address, and no account or report setting changes (reports have their own signed link, `/api/report/unsubscribe`). A new address sends one notice to `UNSUBSCRIBE_NOTIFY` through the `EMAIL` binding, at most 50 a day. `AUTH_LIMIT` per network; 400 for something that is not an address, 503 with a contact when the table is missing |
+| `GET /unsubscribe`, `POST /unsubscribe` | the unsubscribe page for email a person at GenClass writes by hand, linked from their signature (`src/unsubscribe.ts`): a form with one field. A post (the form, or JSON `{ email }`) saves the address, lower case, in `unsubscribes` (migration 0024) and shows "You are unsubscribed"; the answer is the same for an address already there. No sign-in. Nothing is sent to the typed address, and no account or report setting changes (reports have their own signed link, `/api/report/unsubscribe`). An address on the list is not sent "Confirm your email address" when somebody signs up with it, nor at an account's slot; only that account's button sends it one, once in 30 days (`src/report-confirm.ts`); to take one off at its owner's request, delete its row. A new address sends one notice to `UNSUBSCRIBE_NOTIFY` through the `EMAIL` binding, at most 50 a day. `AUTH_LIMIT` per network; 400 for something that is not an address, 503 with a contact when the table is missing |
 | `GET /start/open-source` | "Use GenClass without an account": the open-source parts only (the runtime, the agent link, the MCP server and the local page check, all Apache-2.0), with no account and no token to paste: the runtime's anonymous diagnostics stay on and `init` makes the app's free dashboard link (it sends the package name, nothing else, and keeps the link in `.genclass.local`); for teams that cannot sign up for a hosted dashboard. Choices (Guard and Heal, both off by default: observe, which only reports; both ticked: the heal mode, `mode: "heal"`, `data-mode="heal"`, `init --mode heal`; Findings in our own logs: the `console-json` sink; Serve the model ourselves: `fetch-model`; Nothing sent to genclass.dev: `telemetry: false`, `data-telemetry="off"` and `init --no-telemetry`, so no token and no dashboard link either, for teams that may send nothing; Deploy when done) rewrite one copied prompt (`openSourcePrompt`, run from its own source in the page, as `installPrompt` is); the page sends no request. Linked from `/start` and under the sign-in ways on `/login` and `/signup` |
 | `POST /api/projects/<secret>/agent` | the MCP server's log of the closed loop, mirrored, when the developer sets `GENCLASS_REPORT` for `@genclass/mcp` (docs/runtime/AGENT.md section 4.5): `{ schema: "genclass-agent/1", events: [{ t: "found" \| "explain" \| "armed" \| "replay" \| "test" \| "explore" \| "cleared", at, id?, kind?, route?, reproduced?, runs?, races?, what? }] }`, at most 50 events and 16 KB a request, rate limited per token (`SESSION_LIMIT`). Every accepted event is one row of `agent_log` (at most 500 per app, the oldest go first; unknown types are dropped); the ones about a finding also update `agent_reports` (kind, normalised route, found, explained, last replay and verdict, how many replays reproduced it, tested, proven: a replay that stops reproducing after one that did). 90 days; the stats carry them as `agent` (`findings`, `counts`, `stages`: found, explained, reproduced, fixed, closed, open, continued; `log`, the last 50) and the dashboard's Closed-loop development view shows them. The sample and unknown secrets 404; other methods 405. Ids, kinds, routes, verdicts, counts and times only, never page text |
 | `GET /dashboard/<secret>` | the dashboard (for an app with no account too: it is on Free), in the Supabase Studio frame (`src/studio.ts`), in views the rail switches between: Project overview (the name and status, the summary, four stats, the problems chart, usage cards per hour or day, Get connected, the problems that need attention with a Copy prompt each and Fix them all, and Getting started until the first event), Problems (what stops visitors first, then what slows them, the cosmetic ones folded under one line; each kind with its pages, what recordings show, its fix and a Copy prompt for a coding agent; Fix them all copies one prompt for every kind and the dev page's checks, in which the agent says what to do on the page and waits for the loads itself), Pages and Actions, Activity, Visitors (without interaction data, under the copy-prompt button, the runtime analytics need, `ANALYTICS_RUNTIME` 0.3.0-beta.1, with the install line and the app's older versions from the `runtime` breakdown; the Connect dialog says the same), Health, MCP (the @genclass/mcp setup per coding agent, with GENCLASS_DASHBOARD set to the agent link, a Copy prompt, the tools, the JSON address), Closed loop (Closed-loop development: Fig. 3, every issue's path, found, reproduced, fix proven, closed, or round again, with the period's counts from the agent's reports; Table 15, the agent's log mirrored from `@genclass/mcp`; Fig. 6, the app's problems and what the agent does with each), Integrations (forwarding, account mode) and Project Settings (general, the key, agent access; Export in account mode). Problems, Visitors and Project Settings have Studio's product menu. The header's Connect opens the Connect dialog (also `#connect`); its Framework tab's prompt (`installPrompt`: the runtime, or the script tags of a site with no build step, the state in one atom per response, the agent link, the MCP server) follows the choices above it, Guard (and Heal, both off by default: observe, which only reports; both ticked: the heal mode, `mode: "heal"`, `data-mode="heal"` and `init --mode heal`; guard alone is guard), Badge on the live site, Connect my coding agent to production (makes the agent link, or names a private link) and Deploy when done, by running `installPrompt`'s own source in the page; the hash names the view (`#found`, `#recent-s`, `#mcp`); every data view copies as Markdown; and without the script every section shows. On a private link the page's own address is the agent link. With a plan file that left the dashboard out, the locked page (sign in, add the app to the account, see the plans; `src/locked.ts`). On a plan without the `prompts` entitlement (Free, and so every private link of an app with no account, since 2026-11-30) the stats carry `locked.prompts`: each problem shows what it means and its pages, with an "Unlock the fix" link in place of its Fix line and Copy prompt, Fix them all is hidden, Copy as Markdown has no Fix lines, the Closed loop's per-kind steps give way to one generic reproduce step, and a banner names the plan; the tour's sample keeps the app's lock. 404 page for an unknown secret; `GET /dashboard` redirects to `/start`. `/dashboard/sample` stays open |
@@ -129,6 +131,51 @@ and the pages a strict CSP (`default-src 'none'`, scripts and styles only with t
 Limits: 256 KB body, 500 events per batch, `sid` 8-64 chars `[A-Za-z0-9_-]`, every event an object with a string `t`.
 Unknown top-level fields are dropped. Event objects are stored in R2 as sent (the client defines them).
 
+### What one key can add
+
+A project key is public, and the sender chooses the routes, function names, error types, page-load ids and visit ids
+in a batch. The rate limits above are per address and per `sid`, so they do not bound what one app adds to D1, which
+also holds the accounts. `src/rows.ts` does, per app and UTC day, whatever is sent:
+
+| rows | at most | past it |
+|---|---|---|
+| different keys of a metric in `daily` | 1,000 by page, function, or kind and page (2,000 `check_issue`); of pairs, of which a site has several a page: 12,000 steps (`ix_nav`, `ix_nav_ms`), 8,000 clicks and paths (`ix_click`, `ix_path`), 6,000 first elements (`ix_first`), 4,000 `ix_scroll` and `ix_arrive`, 3,000 `ix_rage` and `ix_dead`; 500 `ix_ref` and `error_issue`; 300 `host` and `ix_utm_*`; 200 for words the runtime chooses (triggers, diagnoses, versions, `error_type`) | counted under the key `(other)`, so a metric's sum stays right. Totals (key `''`) and closed sets (device, browser, country, latency) have no limit |
+| the same in `hourly`, per hour | 500 (1,000 `check_issue`); 2,500 steps and clicks, 2,000 paths, first elements, `ix_scroll` and `ix_arrive`, 1,000 `ix_rage` and `ix_dead`; 200, 100 and 100 | the same |
+| `sessions` (page-load state, at most 8 KB each) | 50,000 new ones a day, and 65,536 rows the app's further page loads share | a new page load is counted as before, in the shared row its id falls on; it takes the place of the page load that had it |
+| `visits` | 40,000 a day, a row counting once per 256 bytes of page names | a new visit is counted (`ix_unkept`; the dashboard's Visits is right) and has no row: entry and exit pages, bounces, pages per visit and funnels are of the visits that have one, and the page says how many that is |
+| `event_batches` (the export) | 1 | nothing: the app's batches are listed from R2 ([Export](#export)) |
+| `watch_vitals` (paint timings) | 400 a recording, and 5 for each recording the plan has a month, at most 50,000 (Free 25,000), ten times what a heatmap reads | the page view is missing from the heatmap's timings; the recording is kept |
+| `agent_reports`, `agent_log`, `recent`, `errors` | the newest 1,000, 500, 500 and 200 in all | the oldest go |
+
+- **A key that is there always goes on counting.** As many places as the app had keys the day before, up to half of
+  the limit (a quarter for steps, clicks, first elements and paths), are kept for those keys, so a flood of made-up
+  pages does not take the places of the app's own. An app that had none the day before has the whole limit.
+- **A key takes a place per 256 bytes of its text**, so the limits bound the bytes too. No key is taken apart by a
+  character a sender can send, and a NUL in one is replaced: SQLite's text functions stop there.
+- **Why these numbers.** A large site has a few hundred normalised routes; the dashboard lists at most 200 keys of a
+  metric, and a page that belongs in that list is among a day's first ones. A made-up shop of 400 pages with 5,000 page
+  views in its busiest hours and 104,000 a day has 9,300 different steps, 4,400 clicks and 1,600 first elements a day,
+  and at most 2,240 of one kind in an hour: all of them fit. Its 16,300 different paths do not (most were taken once):
+  the first 8,000 of a day are listed by name, the rest is under `(other)`.
+- **Who is near a limit:**
+  `SELECT token, SUM(count) AS places FROM daily WHERE day = '2026-12-23' AND metric = '#keys' GROUP BY token ORDER BY places DESC LIMIT 20`.
+- **Past the limits** counts stay right and lists lose detail: made-up names can push real ones down a list, pages first
+  seen later that day count under `(other)`, later visits are not in entry and exit pages, bounces and funnels, and a
+  page load may lose what only its next summary says. No key is removed, and one the day already has goes on counting: a
+  dashboard is a diagnostic view, not an audit record. The limits are per app, not for the collector as a whole.
+- **How it is counted.** How many places a metric's keys take is itself a row of the same table (metric `#keys`, key:
+  the metric; `#new`: those of keys the day before did not have), and how many rows of a kind an app added today
+  another one (metric `#rows` in `daily`), so no batch counts a day's keys. For the counters and the paint timings the
+  check is in the insert, in one transaction: batches at the same moment cannot pass a limit. For the other rows it is
+  read just before, so the batches in flight at that moment can pass it by their own rows. On the day (and in the hour)
+  this was deployed a metric could take one more limit on top of the keys it already had. The `#` rows are never in an
+  answer, and go when the day after theirs is over.
+- **Reading.** The stats go through at most 500,000 counter rows at once. For an app with more in its period (an
+  ordinary one has, over a year), they read one metric at a time by the primary key, to the same totals, lists and
+  counts. Only a metric with more than 20,000 keys in one day, which nothing but a flood before these limits left, is
+  read in part: `partial` names it, the page says so, and its totals are still exact. D1 answers with at most 500 keys
+  a metric, whatever is stored.
+
 ## Tokens and secrets
 
 - **Token** `gc_` + 22 base62 (about 131 bits) from `crypto.getRandomValues` (rejection-sampled, unbiased). Public: it
@@ -142,10 +189,10 @@ Unknown top-level fields are dropped. Event objects are stored in R2 as sent (th
 | table | columns | notes |
 |---|---|---|
 | `projects` | `token` PK, `secret_hash` UNIQUE, `name`, `created`, `last_event`; from 0003 `id` (16 hex, UNIQUE), `account_id` (nullable), `first_event` | one row per app; `account_id` is null for an app known only by its secret link |
-| `daily` | `token, day (YYYY-MM-DD), metric, key, count` PK(token, day, metric, key) | counters per UTC day; `key` is the breakdown value, `''` for totals |
+| `daily` | `token, day (YYYY-MM-DD), metric, key, count` PK(token, day, metric, key) | counters per UTC day; `key` is the breakdown value, `''` for totals, `(other)` for keys past the day's limit; metrics `#keys`, `#new` and `#rows` count the rows themselves ([What one key can add](#what-one-key-can-add)) |
 | `hourly` | `token, hour (YYYY-MM-DDTHH), metric, key, count` | same counters per UTC hour, kept 48 h (the 24 h view) |
 | `recent` | `id, token, t, route, fn, trigger, diagnosis, action, ran, confidence, mode, executed, acted, kind` | last 500 detections / acted decisions per token; never situation text |
-| `sessions` | `sid_hash, token, day, counts` | per page load (SHA-256 of token + sid): JSON state of its exact totals (below), kept 2 days after its last batch |
+| `sessions` | `sid_hash, token, day, counts` | per page load (SHA-256 of token + sid): JSON state of its exact totals (below), at most 8 KB, kept 2 days after its last batch. `<token>:<n>`: a row page loads past the day's limit share, the `id` in it saying whose it is |
 | `errors` (0026) | `token, type, place, message, level, handled, stack, platform, sdk, release, environment, first_seen, last_seen` PK(token, type, place) | per kind of error an app sent through a Sentry SDK (its type and place): the latest one's message and frames, cut down by `src/sentry.ts`; at most 200 kinds per app, 90 days after a kind was last seen |
 
 Metrics (`daily.metric`/`hourly.metric`; `key` in brackets):
@@ -174,7 +221,7 @@ and a client that samples or caps its decision records (its summary still counts
 therefore counted once. When two batches of one page load are processed at the same time, the exact counters and the
 state are written in one transaction guarded by the state's revision (`$.rev`); the batch that loses re-reads the state
 and retries that part (event counters are written once). A row in the previous format, or a page load quiet for more
-than 2 days (its row swept), starts a baseline: its next summary is not counted, only what follows it. Routes,
+than 2 days (its row swept), or one that lost a shared row, starts a baseline: its next summary is not counted, only what follows it. Routes,
 functions, `detect_route` / `detect_issue` and recent rows come from the events that arrived; `totals.detectionsWithPage`
 says how many detections came with a page.
 
@@ -197,9 +244,10 @@ released, no client sends `tier` and the tier stays empty.
 record, so these lean towards non-routine decisions and their counts are of records, not decisions. The session event
 carries no sampling settings (rule 8), so the worker cannot reweight them; the page labels them as records.
 
-Each batch is aggregated in one `db.batch()` (multi-row upserts `count = count + excluded.count`, at most 300 distinct
-event counters and 300 exact ones per batch) after one `SELECT` of its page load's state (both again, for the exact part
-only, when another batch of the same page load wrote first). Aggregation runs in `ctx.waitUntil` after the
+Each batch is aggregated in one `db.batch()` (`src/rows.ts` addCounters: one upsert `count = count + excluded.count` for
+the event counters and one for the exact ones, in `daily` and in `hourly`, however many there are; at most 300 distinct
+event counters and 300 exact ones per batch, keys past that under `(other)`) after one `SELECT` of its page load's state
+and the day's row counts (both again, for the exact part only, when another batch of the same page load wrote first). Aggregation runs in `ctx.waitUntil` after the
 202 and its failures are swallowed, so D1 can never break ingest. `ctx.waitUntil` also holds ingest itself from its first
 line, so a client that goes away mid-request (a browser being shut down) cancels neither the R2 write nor the counting.
 
@@ -264,8 +312,8 @@ also be added on `/account` (Security); once the account has one, every password
 for it ([The passkey step](#the-passkey-step)).
 
 - **Email and password** ([Passwords](#passwords)), no owner setup. Sign-up: `POST /api/auth/password/signup`; the
-  email, trimmed and lowercased, is the username (unique among passwords, never verified: GenClass has no email sender
-  yet) and the account's email. Sign-in: `POST /api/auth/password/login`, a session at once or the passkey step.
+  email, trimmed and lowercased, is the username (unique among passwords, never verified: confirming it for reports,
+  [Confirming an address](#confirming-an-address), is not a proof of who made the account) and the account's email. Sign-in: `POST /api/auth/password/login`, a session at once or the passkey step.
   `/login` links to `/login/forgot`, which says to write to mehar@genclass.dev from the address the account signs in
   with ([Owner steps: a forgotten password](#owner-steps-a-forgotten-password)).
 - **Passkeys (WebAuthn)**, no owner setup. Signed out, `POST /api/auth/passkey/register/options` starts a passkey
@@ -537,11 +585,24 @@ Live Watch (docs/runtime/LIVE-WATCH.md) needs, in this order, before or with the
    (migration 0028, `watch_recordings`; it only creates a table and two indexes).
 2. `npx --yes wrangler@4 deploy`: its `[[migrations]]` tag `v1-watch-room` creates the `WatchRoom` Durable Object class
    for the `WATCH` binding (SQLite-backed, nothing stored in it).
-3. An R2 lifecycle rule that expires `watch/` after 30 days, next to the daily sweep:
+3. An R2 lifecycle rule that expires `watch/` after 30 days, next to the collector's own sweep:
    `npx --yes wrangler@4 r2 bucket lifecycle add genclass-telemetry watch-30d watch/ --expire-days 30`.
 
 Without the binding, recordings work and Live Watch says it is not set up. The runtime that records is
 0.3.0-beta.8 and later.
+
+### Recordings kept 30 days: migration 0046 (owner steps)
+
+Until this change the daily run deleted at most 200 recordings a day for all apps together, in no order, so above that
+volume recordings stayed longer than the 30 days PRIVACY.md promises. Now `recordingSweep` (`src/watch.ts`) deletes the
+oldest first, every 20 minutes (about 210 a run, 15,000 a day) and in the daily run (about 500), and no list, read or
+story answers for a recording past its 30 days. Before or with the deploy that has it:
+
+1. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`
+   (migration 0046: one index on `watch_recordings`, so the sweep finds the oldest without reading the table; the
+   sweep works without it, slower). The number 0045 belongs to another change.
+2. `npx --yes wrangler@4 deploy`. What is past its days is gone within hours: count it before and after with
+   `SELECT COUNT(*) FROM watch_recordings WHERE last_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')`.
 
 ### The Heatmap: migration 0029 (owner steps)
 
@@ -634,7 +695,8 @@ npx --yes wrangler@4 deploy
 ### Owner steps: a forgotten password
 
 GenClass cannot email a reset link yet, so `/login/forgot` asks the person to write to mehar@genclass.dev from the
-address they sign in with. The address was never verified, so check that the mail really comes from it (the message's
+address they sign in with. A typed address is no proof of who made the account, also when its mailbox confirmed it for
+reports, so check that the mail really comes from it (the message's
 DKIM/SPF results in the mail client, and a reply to that address that they answer) before changing anything. An
 account with a passkey needs no help: after signing in with the passkey, Security, Change password takes a new password
 without the current one. Otherwise set a temporary password, send it to that address, and ask them to change it on
@@ -1146,7 +1208,8 @@ Additive. `accounts` gains `plan` (default `'free'`), `stripe_customer_id`, `sub
 `current_period_end`, `cancel_at_period_end` and `stripe_mode`. New tables: `billing_events` (ids of the Stripe events handled for GenClass customers),
 `custom_requests` (one row per paid subscription of a plan with a custom model, Individual (Custom before 2026-10-19), with its mode: the owner starts the training work from it),
 `integrations` (forwarding destinations, AES-GCM ciphertext only), `forward_log` (dedupe and the hourly cap, kept 2
-hours), `event_batches` (which stored batch belongs to which app in an account, for the export) and `export_keys` (hashes only).
+hours), `event_batches` (the days an app in an account has stored batches for its export; until the change of
+[Export](#export) one row per batch) and `export_keys` (hashes only).
 0005 adds `accounts.past_due_since`: when GenClass first saw the subscription `past_due` (NULL in any other status).
 The webhook, and the daily sweep for accounts no event arrives for, put an account on Free once that is more than 14
 days ago, or when the subscription is `unpaid`.
@@ -1241,14 +1304,21 @@ saved or sent.
 
 ### Export
 
-Every batch from an app whose account's plan includes export (every plan since version 10) gets an `event_batches`
-row (locked apps and apps known only by a private link get none, so they cost no D1 row), and is written to `export/<token>/dt=<day>/<uuid>.jsonl.gz`;
-the row points there. That prefix needs its own R2 lifecycle rule of 366 days (owner step 2 below), since `events/`
-expires after 90 days. The export streams the stored lines of the app's batches (each line is checked against the
-app's token), so it covers the batches received while the account's plan included export: for an account on Free
-before version 10, from the day version 10 was deployed. The daily sweep deletes the export copies of apps no longer on a plan with more history once they pass 90 days, and every copy past the longest plan's history,
-in rounds of 1,000 keys (40 rounds a pass), and any index row older than 367 days in one statement (R2's rule has
-removed its object by then).
+Every batch from an app whose account's plan includes export (every plan since version 10; not locked apps nor apps
+known only by a private link) gets an object under `export/<token>/t=<time received>/`: a copy, `<uuid>.jsonl.gz`, when
+the plan keeps more than 90 days, else an empty one, `ref/<the rest of the batch's name>`, which says which object under
+`events/` it is. An export lists that prefix, in order of time, and streams the lines of those batches (each line is
+checked against the app's token), so it covers the batches received while the account's plan included export: for an
+account on Free before version 10, from the day version 10 was deployed. That is one more R2 write per batch than for an
+app without export. D1 has one `event_batches` row an app and day (key `export/<token>/t=<day>`), never one per batch, so
+the table does not grow with the number of batches
+([What one key can add](#what-one-key-can-add)). Batches received before that have a row each, with their key, and an
+export reads both. The prefix needs its own R2 lifecycle rule of 366 days (owner step 2 below), since `events/` expires
+after 90 days. The daily sweep deletes what is under `export/` for an app that is not on a plan with more history once
+it is 90 days old, names included, and everyone's past the longest plan's history: by the days' rows, at most 40,000
+objects of one app's day and 300,000 in all a day (the rest the day after), and any index row older than 367 days in one
+statement (R2's rule has removed its objects by then). Deleting an app deletes its prefix at once, up to 40,000 objects;
+when there are more, a row with key `export/<token>/` stays and the sweep goes on with them.
 
 ### Settings
 
@@ -1262,7 +1332,7 @@ removed its object by then).
 | `STRIPE_TEST_ACCOUNTS` | secret | emails or account ids, comma-separated, that can buy while the key is a test key |
 | `MANAGED_PAYMENTS` | var (`wrangler.toml`) | `"off"` there, and unset counts as off: every plan is sold on standard Checkout. `"on"` (or `true`, `1`, `yes`): the Checkout of a plan marked `managed_payments` in `billing/plans.json` uses Stripe Managed Payments (none is today) |
 | `INTEGRATIONS_KEY` | secret | 32 random bytes, base64; encrypts forwarding settings. Set it once: another key makes saved settings unreadable (owners then save them again) |
-| `NOTIFY_WEBHOOK` | secret, optional | an https URL that gets `{ text, content, event, mode, at, ... }`: `custom_purchase` (`request_id`, `account_id`, `subscription_id`) when a paid plan with a custom model is paid (Individual until 2026-10-22), `plan_switch` after every switch and `duplicate_subscription` after an accidental second purchase (`kept`, `cancelled`, and `refunds`: each with the refund id and amount, or a `note` saying why nothing was refunded), `charge_refunded` and `charge_disputed` (`charge`, `dispute`, `amount`, `currency`) for a GenClass customer's charge, `shared_customer` (`account_id`, `customer`) when checkout or Manage billing found something that is not GenClass's on the account's Stripe customer and opened nothing, `retired_plan_billing` (`account_id`, `subscription_id`, `lookup_key`) each time a payment of a subscription to a plan GenClass no longer sells clears (`invoice.paid`; the account reads as Free: cancel and refund it). Ids only: the buyer's email stays in `custom_requests`. `text` suits Slack, `content` Discord; test-mode notices start with `[Stripe test mode, no real money]` |
+| `NOTIFY_WEBHOOK` | secret, optional | an https URL that gets `{ text, content, event, mode, at, ... }`: `custom_purchase` (`request_id`, `account_id`, `subscription_id`) when a paid plan with a custom model is paid (Individual until 2026-10-22), `plan_switch` after every switch and `duplicate_subscription` after an accidental second purchase (`kept`, `cancelled`, and `refunds`: each with the refund id and amount, or a `note` saying why nothing was refunded), `charge_refunded` and `charge_disputed` (`charge`, `dispute`, `amount`, `currency`) for a GenClass customer's charge, `shared_customer` (`account_id`, `customer`) when checkout or Manage billing found something that is not GenClass's on the account's Stripe customer and opened nothing, `retired_plan_billing` (`account_id`, `subscription_id`, `lookup_key`) each time a payment of a subscription to a plan GenClass no longer sells clears (`invoice.paid`; the account reads as Free: cancel and refund it). Ids only: the buyer's email stays in `custom_requests`. `text` suits Slack, `content` Discord; test-mode notices start with `[Stripe test mode, no real money]`. `model_ceiling` (`limit`, `calls`, `ceiling`, `day`): the first time a day that the model calls, or one share of them, are used up ([What the model can cost](#what-the-model-can-cost)) |
 | `EXPORT_LIMIT` | rate limit binding | export pages per account per minute (120) |
 
 An Individual buyer's email, for the notice above:
@@ -1468,6 +1538,7 @@ time and cached in memory until 5 minutes before they expire.
 | `GITHUB_MARKETPLACE_WEBHOOK_SECRET` | secret | the listing's webhook. Set it to a value of its own once the listing exists; unset, that endpoint accepts the app's webhook secret |
 | `OPENAI_API_KEY` | secret | `genclass suggest`: the key of the model that writes the plan ([The genclass command](#the-genclass-command)). Without it the plan is ordered by the checks' own weights |
 | `SUGGEST_MODEL` | var | the model asked (default `gpt-6.2-sol`) |
+| `MODEL_CALLS_PER_DAY` | var | the most calls that key pays for in a UTC day, for everything that asks a model together (default 1,000; `0` asks none): [What the model can cost](#what-the-model-can-cost) |
 | `APPSUMO_CODE_SECRET` | secret | AppSumo codes (`src/appsumo.ts`): every code is signed with it, and `/account/appsumo` redeems one (one code per account: Solo Dev for life, with Solo Dev's limits; it was "two codes give Business" on 2026-11-24 only). `scripts/appsumo-codes.mjs` makes the CSV AppSumo takes with the same secret; without it every code is refused |
 | `GITHUB_APP_SLUG` | var | the app's URL name (`genclass`): its bot is `<slug>[bot]` and its commands start with `@<slug>` |
 | `GITHUB_APP_PRIVATE_REPOS` | var | `plan` (default) or `open` |
@@ -1520,7 +1591,7 @@ sign-in, `/api/me`, `/api/account/projects`) and four of its own (`src/cli.ts`; 
 | `PUT /api/cli/funnels?id=<app id>` | the same session, the app's owner: the app's funnels, whole (`src/dashboard.ts putFunnels`; a plan with visitor analytics) |
 | `POST /api/cli/link?id=<app id>` | the same session, the app's owner: a new private dashboard link, shown once; it replaces any earlier one (`src/auth.ts makeLinkFor`) |
 | `GET /api/cli/watch?id=<app id>`, `/api/cli/watch/story?id=&rec=<recording>`, `/api/cli/watch/heat?id=&days=&route=&dev=` | CLI session approved at or after `CLI_WATCH_FROM` (the approval page's line "show your apps' recordings as text"; an older session gets `403` with `reauth: true`), the app's owner or a team member: the recordings list with who is on the site now, one recording as a story, the heatmap, each the dashboard route's own answer (`watchApi`) plus `dashboard_url`. Never a recording's chunks, the live socket or a delete. For `genclass recordings`, `recording`, `live`, `heatmap` |
-| `POST /api/cli/ask` | the same session. `{ id, range?, question, history? }` (a question of at most 600 characters, at most three earlier `{ q, a }` turns, 16 KB; anything else is dropped). The server reads the app's stats under the dashboard's plan rules, sends the question and a digest of them to the model (`src/ask.ts appDigest`: names, page paths and counts; visitor numbers only with the plan that has them; never a key, an email or an id) and answers `{ answer, why, range, remaining_today, per_day, upgrade_url }`; `answer` is null with `why` `no-model`, `limit` or `failed`. One model run of the account's day is taken (the count `suggest` uses); neither the question nor the answer is stored or logged. An app whose plan lacks `ask` (Free from 2026-11-12 until version 10; no plan since) gets 403 `{ locked: true, needs_plan: true, plan, upgrade_url, trial_days, price }` and takes no model run |
+| `POST /api/cli/ask` | the same session. `{ id, range?, question, history? }` (a question of at most 600 characters, at most three earlier `{ q, a }` turns, 16 KB; anything else is dropped). The server reads the app's stats under the dashboard's plan rules, sends the question and a digest of them to the model (`src/ask.ts appDigest`: names, page paths and counts; visitor numbers only with the plan that has them; never a key, an email or an id) and answers `{ answer, why, range, remaining_today, per_day, upgrade_url }`; `answer` is null with `why` `no-model`, `limit`, `busy` (the server's own day of model calls is used up; the run is given back) or `failed`. One model run of the account's day is taken (the count `suggest` uses); neither the question nor the answer is stored or logged. An app whose plan lacks `ask` (Free from 2026-11-12 until version 10; no plan since) gets 403 `{ locked: true, needs_plan: true, plan, upgrade_url, trial_days, price }` and takes no model run |
 
 What decides the answer:
 
@@ -1537,7 +1608,12 @@ What decides the answer:
   30, Solo Dev 60, Startup and Enterprise 100 since version 10), and `shown`, how many items of the plan come back in
   full (all, on every plan since version 10).
   The checks themselves run on the person's machine and are free for everyone.
-- **What is stored: a count.** `suggest_usage` (migration 0015) holds runs per account and day, for 3 days. Nothing
+- **The server's day** ([What the model can cost](#what-the-model-can-cost)). When its model calls are used up, the plan
+  is the checks by their own weights too, and the account's run is given back.
+- **What is stored: a count.** `suggest_usage` (migration 0015) holds runs per account and day, for 3 days (the daily
+  sweep deletes a day's rows on the fourth day after it, so none is older than 5 days), the same
+  runs under a hash of what shows who the account is (`person:<hash>`, which stays the 3 days when the account is
+  deleted), and the server's own counts beside them under names that start with `server:`. Nothing
   of a digest or an answer is stored or logged; the key is never returned or logged. On a database without the
   table there is no count, so no model run, and the route still answers.
 
@@ -1546,6 +1622,57 @@ What decides the answer:
 One new table, `suggest_usage`. Additive; apply it before or after the deploy:
 `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`. Then set the key, as a secret, from your own
 terminal: `npx --yes wrangler@4 secret put OPENAI_API_KEY`.
+
+### What the model can cost
+
+One key, `OPENAI_API_KEY`, pays for every model call. An account is one form with any address, so limits per account do
+not add up to a limit; `MODEL_CALLS_PER_DAY` (`src/model-budget.ts`) is the one for the whole server. Every request to
+the model's API is made in `src/suggest.ts` `postModel`, which claims it first: a second try with a stand-in model is a
+second call, and a count that cannot be read or written means no call. `test/model-budget.test.ts` fails when a request
+to a model's API appears anywhere else in `src/`.
+
+The most one call can cost on `gpt-6.2-sol` ($10 a million tokens out, $2 a million in, as of 2026-12-23; about 4
+characters a token, as in ordinary English, and every call filling its output limit, which few do):
+
+| log tag | what asks | output limit | about, in | at most |
+|---|---|---|---|---|
+| `suggest` | `genclass suggest` | 24,000 | 11,500 | $0.26 |
+| `cluks-insights` | the suggestions from recordings, asked for or made ahead by the 20-minute cron, with the check of the recorded problems in the same call | 14,000 | 17,000 | $0.17 |
+| `cluks-shopify` | Cluks in the Shopify app | 6,000 | 10,000 | $0.08 |
+| `cluks` | Cluks on the dashboard | 4,000 | 9,000 | $0.06 |
+| `report` | the summary of a report by email | 4,000 | 3,500 | $0.05 |
+| `ask` | `genclass ask` | 2,000 | 10,000 | $0.04 |
+
+So the default, **1,000 calls a UTC day, is about $263 a day in ordinary English**, and only if every call were a
+`suggest` that fills its limit. Digits, rare characters and other scripts take more tokens than that for the same text,
+up to one a byte. So a request over 96,000 bytes is not sent (`MAX_REQUEST_BYTES`; what can be left out, the last of the
+recordings' stories and of a report's apps, is left out first), and **a day never costs more than $432**, whatever
+anyone sends: 1,000 times 24,000 tokens out and 96,000 in. If the model or its prices change, these sums change too.
+
+| who | part of the day's calls | at the default |
+|---|---|---|
+| accounts and stores whose plan somebody pays for or GenClass gave | everything that is left, and always at least 20% | 200 to 1,000 |
+| accounts on Free with a verified email, Google or GitHub | at most 35% | 350 |
+| accounts on Free that have shown none of these | at most 15% | 150 |
+| Shopify stores on the free plan or a test charge | at most 10% | 100 |
+| the background: suggestions made ahead and report summaries | at most 20%, of which Free accounts and free stores at most 15%, and unverified accounts at most 10% | 200, 150 and 100 |
+
+Anyone can make as many Free accounts as they have addresses, and a Google account costs nothing either, so only what
+costs money has no share. Deleting an account and making it again starts no new day: its runs are also counted under a
+hash of the day and its Google id, GitHub id or verified email (`src/suggest.ts` `runKeys`, `person:<hash>`), and that
+row stays the 3 days when the account goes. The hash has no secret in it: whoever can read the database and has the id or
+the address, or guesses it, can work it out. An address nobody checked is not counted, because anyone can type another
+person's.
+
+- **Past the ceiling, or a share, nothing breaks.** `suggest` answers with the checks' own order, `ask` and Cluks say the
+  model is busy today (`why: "busy"`) and the question is not counted, the suggestions from recordings stay the last ones
+  kept, and a report goes out without its summary. It starts again at midnight UTC.
+- **To see a day** (the first row is all calls, the others are the shares; kept 3 days):
+  `npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "SELECT day, account_id, runs FROM suggest_usage WHERE account_id LIKE 'server:model-calls%' ORDER BY day DESC, account_id"`.
+- **The notice.** The first call that the ceiling, or a share, turns away on a day posts one `model_ceiling` notice to
+  `NOTIFY_WEBHOOK`, when that is set, with the limit's name and its number and nothing about who asked.
+- **To change it**, edit `MODEL_CALLS_PER_DAY` in `wrangler.toml` and deploy. It counts calls, not dollars, and only this
+  worker's: a budget on the key's project at OpenAI is the only limit on the bill itself.
 
 ## Cluks, the dashboard's helper
 
@@ -1556,7 +1683,7 @@ none). It answers questions about GenClass and the person's own account, and set
 | Route | |
 |---|---|
 | `GET /api/cluks` | cookie: `{ ok, ready }`; `ready` is false without `OPENAI_API_KEY`, and the panel says Cluks is not set up on this server |
-| `POST /api/cluks` | cookie + Origin: `{ question, history?, page? }` (a question of at most 800 characters, at most 10 earlier `{ role, content }` messages of 1,500, the page's path and open part; 24 KB). Answers `{ ok, ready, reply, actions, off_topic }`, or `reply: null` with `why` `not-set-up`, `limit` or `failed`. 401 signed out, 403 for a bearer token or another Origin, 429 past the account's per-minute budget |
+| `POST /api/cluks` | cookie + Origin: `{ question, history?, page? }` (a question of at most 800 characters, at most 10 earlier `{ role, content }` messages of 1,500, the page's path and open part; 24 KB). Answers `{ ok, ready, reply, actions, off_topic }`, or `reply: null` with `why` `not-set-up`, `limit`, `busy` or `failed`. 401 signed out, 403 for a bearer token or another Origin, 429 past the account's per-minute budget |
 
 - **What the model gets** (`accountFacts`): the plan and its status from the sidebar's own words (`glance`), the
   subscription's status and dates (no Stripe id), the plans on sale with the visitor's price, the account's apps and
@@ -1579,9 +1706,20 @@ none). It answers questions about GenClass and the person's own account, and set
 - **GenClass only.** When the model calls `not_about_genclass`, the answer is `OFF_TOPIC` and no action.
 - **Limits.** `AUTH_LIMIT`'s budget per account (`overBudget` bucket `cluks`), `CLUKS_PER_DAY` (40) questions per
   account and UTC day (counted in `suggest_usage` under `cluks:<account id>`, deleted with the account and after 3
-  days), the sizes above, and `max_completion_tokens` 3,000. Token counts and costs are never stored or shown.
+  days, and under `cluks:person:<hash>`, which stays the 3 days), the server's own calls a day (`why: "busy"`, the question not counted;
+  [What the model can cost](#what-the-model-can-cost)), the sizes above, and `max_output_tokens` 4,000. Token counts and
+  costs are never stored or shown.
+- **The suggestions from recordings** (`src/cluks-insights.ts`) are kept per app: made again after a day, or on request
+  once they are an hour old. A run takes the same `AUTH_LIMIT` budget (bucket `insights`) and one of `INSIGHTS_PER_DAY`
+  (40) runs per account and UTC day over all its apps (`insights:<account id>` and `insights:person:<hash>`; a store has its own 40). One run
+  at a time per app: a run holds it for 45 seconds and renews that while it works (`insights-run:<app key>`), so two
+  people pressing at once make one call, and a run that is cut off, because its reader left and the half minute that
+  `waitUntil` gives it was over, frees the app in under a minute. Whoever asks meanwhile reads that Cluks is going
+  through the recordings now. After a run that failed the app waits until 12 minutes from its start
+  (`insights-wait:<app key>`), so a failure is not repeated by every page that opens. Past any of these the last suggestions come back (`stale: true`), or a sentence
+  when there are none; never an error page. The cron tries an app three times a day at most, the least tried first.
 - **The model** is the one `genclass ask` and `suggest` use (`SUGGEST_MODEL`, default `gpt-6.2-sol`, OpenAI's
-  recommended starting point for most API work as of 2026-11-30), through `src/suggest.ts modelMessage`, the only
+  recommended starting point for most API work as of 2026-11-30), through `src/suggest.ts` (`modelResponse`), the only
   place the key is read. Nothing asked or answered is stored or logged.
 - **Owner steps:** the key is the existing `OPENAI_API_KEY` secret (`npx --yes wrangler@4 secret put OPENAI_API_KEY`
   from `telemetry-worker/`); for `wrangler dev`, the same line in `telemetry-worker/.dev.vars`. No migration.
@@ -1725,7 +1863,9 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
   a plan's longer history keeps only the plain count of errors a day, which holds no text. A key stays known to
   other isolates for up to 5 minutes after its app is deleted; what arrives then, counters included, is deleted by
   the next daily sweep (the state that tells a resend apart holds the event's hashed id and no text). An app keeps its latest 200 kinds, and a project key
-  is public, so someone who has it can push real ones out with made-up ones (as with the latest detections).
+  is public, so someone who has it can push real ones out with made-up ones (as with the latest detections). The
+  counters keyed by a type or a place have [the limits of every counter](#what-one-key-can-add): 200 types and 500
+  kinds a day, the rest under `(other)`; a listed kind whose count is in there shows 1.
 - **Compression:** `gzip`, `deflate` and `br` are decoded with `DecompressionStream` (sentry-python sends Brotli when
   that package is installed, gzip otherwise; workerd 1.20261127.1 decodes both). `zstd` is refused with 415.
 
@@ -1753,7 +1893,8 @@ missing common forms (Windows paths as Python quotes them, home directories off 
 
 ## Reports by email
 
-A GenClass report about an account's apps goes to the account's email on the schedule it chooses, and an alert goes
+A GenClass report about an account's apps goes to the account's email, once that address is confirmed
+([Confirming an address](#confirming-an-address)), on the schedule it chooses, and an alert goes
 out as soon as the hourly run sees a critical (P0) problem (the owner's request, 2026-11-13). `src/report.ts` builds
 it (data, priority rules, the model's summary, signed links, sending), `src/report-email.ts` renders it (subject, HTML,
 text), `src/report-sweep.ts` is the hourly run, `src/report-routes.ts` the pages and the settings API.
@@ -1797,6 +1938,10 @@ text), `src/report-sweep.ts` is the hourly run, `src/report-routes.ts` the pages
   recording there. Cosmetic checks share one line with their names and counts and are in no count of the subject or
   the headline. A web address in an error's message is cut to its path, and the summary's model never gets the
   message. What only recordings show never sends an hourly report by itself.
+- **Names from the site.** Pages, kinds and elements come through `src/names.mjs`: anyone with an app's public key can
+  send one. The subject and an alert's headline name the problem and never a page (`Item.bare`), a page is a path of a
+  few words (at most 60 characters) or "(unusual page name)", and each prompt lists its pages under a line that says they are data
+  (`test/forged-names.test.ts`).
 - **Alerts.** After the reports, the run reads the 24-hour stats of up to 60 apps that sent something in the last 30
   hours and emails each account its P0 items that no email told it about in the last day (`report_alerts`, per app
   and rule). An account whose report went out in that run gets no alert; a report marks its P0 items as told.
@@ -1810,14 +1955,71 @@ text), `src/report-sweep.ts` is the hourly run, `src/report-routes.ts` the pages
   onboarded: `npx --yes wrangler@4 email sending list`); replies go to mehar@genclass.dev. `wrangler dev` simulates
   it. A self-hosted collector has no such binding and sends nothing.
 
+### Confirming an address
+
+`src/report-confirm.ts` (migration 0045, tests `test/report-confirm.test.ts`). Anyone can sign up with anyone's
+address, and before migration 0045 that person then got the reports, alerts and reminders of the stranger's account, whose
+app names the stranger wrote. Now a typed address gets one kind of email until its mailbox says yes.
+
+- **One gate.** `mailOf` answers whether an account's address may be written to: `ok` when Google vouched for it
+  (`email_verified`) or its mailbox confirmed it (`report_address` equals the address), else `unconfirmed`, `stopped`,
+  `blocked`, `none` or `unknown`. `sendReport` asks it right before every send (reports, alerts, setup reminders, "Send
+  me one now"), and `src/move.ts` before both of its emails; the hourly run also leaves such accounts out of its queue,
+  so they take no place in it. A new sender must ask it too. Not gated, because they do not write to an account:
+  `src/unsubscribe.ts` and `src/sales.ts` write to GenClass's own inboxes. Receipts are Stripe's.
+- **The email.** One of two fixed texts: no app or account name, and not the address. "Confirm your email address for
+  GenClass" when the address is typed or the button is pressed; "GenClass reports are paused until you confirm your
+  email address" at a slot, for an account that may have had reports until then. Sent by itself once per account: at
+  sign-up, when a password brings an account its first address, or at an older account's next slot in place of its report
+  (under the 25 a run; weekly and monthly ones on the first day at 13:00 UTC). One that could not be sent, or that met
+  the mailbox's limit at a slot, is tried again at a slot of a later day: one try a UTC day, 3 in all (`CONFIRM_TRIES`),
+  counted under the account's own key. After that the button on `/account` and `/account/report` sends it.
+- **One mailbox.** `mailboxOf` writes the known ways to one mailbox the same: capitals, a +tag, Gmail's dots and
+  googlemail.com, Proton's dots, hyphens, underscores and other domains, Fastmail's anything@name.fastmail.com. It
+  cannot know that a whole domain is one mailbox (a catch-all). Every comparison goes by `mailboxHash`, kept in
+  `accounts.report_mailbox` and `unsubscribes.mailbox`; the hourly run fills it, 100 rows of each a run, and a reader
+  works it out itself for a row without it.
+- **Limits** (`report_confirm_sends`). 3 a UTC day per account and per mailbox, 6 per mailbox in 30 days. For a domain that
+  is not in the list of large mail providers (`PROVIDERS`), 10 a day and 60 in 30 days: this is what bounds a catch-all.
+  A confirmed one is taken off the domain's count, so a company whose people confirm never meets it; a stranger who signs up
+  with ten made-up addresses of a company can still use up its day, and its people are then told to try tomorrow. The
+  one question of an older account at its slot does not count for the domain. An email that is refused by one limit
+  counts for none of the mailbox and the domain, and neither does one that failed; the account's own count keeps the
+  failed ones and a slot's refused ones, as its tries.
+- **The unsubscribe page.** An address in `unsubscribes` is not asked by GenClass itself: its page says "We will not write
+  to you again". That page does not stop reports, so an older account whose address is on the list would lose them with
+  no way back: the account's button sends its mailbox the question, once in 30 days whichever account asks.
+- **The link** (`/account/report/confirm`) holds the account, when it was made, a hash of the address and the mailbox's hash,
+  signed together: another address voids it, and it confirms for 7 days. A GET changes nothing, since mail scanners open
+  links; the page's buttons post. "This wasn't me" has no end and needs no account: signing up with somebody's address and
+  deleting the account leaves that person their button. The signature is only ever in that email, never in an answer to a
+  signed-in session.
+- **It is about email only.** Confirming never sets `email_verified`, and sign-in and linking never read it. Otherwise a
+  stranger could sign up as a victim, have the victim press Confirm, and share the account with the victim's later
+  Google sign-in.
+- **A stop holds.** An unsubscribe or "Never" from an email's link sets `report_stopped`: a session, and the token its
+  own preview shows it, get 409; only a confirmation from an email sent after the stop starts the emails again. This is
+  so for a Google address too. "Never" chosen on `/account/report` is the account's own and can be taken back there.
+- **"This wasn't me"** keeps `mailboxHash` in `report_blocks`: no account with that mailbox is written to again, the
+  person's own account with Google included. So the page names that account before the button and after it, and `/account`
+  says at the top why nothing comes. To lift one at the person's own request, print the hash and delete that row (their
+  account then says "stopped", and they confirm from the link its button sends):
+  `node -e 'const e=process.argv[1];console.log(require("node:crypto").createHash("sha256").update("genclass-mailbox:"+e).digest("hex"))' <mailbox>`,
+  where `<mailbox>` is what `mailboxOf` makes of the address: in lower case without a +tag; for Gmail also without dots, at
+  gmail.com; for Proton without dots, hyphens and underscores, at proton.me.
+- **Without `INTEGRATIONS_KEY`** no link can be signed, so a typed address is never written to (503 on the button).
+
 | route | who | what |
 |---|---|---|
 | `GET /account/report` | browser session | how often, alerts, Send me one now, Preview |
 | `GET /account/report/preview` | browser session | the email as HTML (nothing sent, no summary) |
 | `GET`, `POST /api/account/report` | browser session (+ Origin) | `{ every, alerts }` |
-| `POST /api/account/report/test` | browser session + Origin | sends this account's report now |
+| `POST /api/account/report/test` | browser session + Origin | sends this account's report now; 409 until the address is confirmed |
+| `POST /api/account/report/confirm` | browser session + Origin | sends "confirm your address" again |
+| `GET /account/report/confirm?a=&i=&d=&m=&t=` | that email's signature | Confirm this address, and This wasn't me; a GET changes nothing |
+| `POST /api/report/confirm`, `POST /api/report/not-me` | that email's signature | the link's `{ a, i, d, m, t }`, a form or JSON; not-me also when the account is gone |
 | `GET /account/report/email?a=&t=[&every=]` | the email's token | the same choice and Save; a GET changes nothing |
-| `POST /api/report/settings` | the email's token | `{ a, t, every, alerts }`, a form or JSON |
+| `POST /api/report/settings` | the email's token | `{ a, t, every, alerts }`, or `{ a, t, again }` for a new confirmation email; a form or JSON |
 | `POST /api/report/unsubscribe?a=&t=` | the email's token | one click: reports and alerts off (a GET opens the page) |
 | `GET /account/report/prompt?q=&s=` | the prompt's signature | the prompt, Copy, Open in Claude Code or Codex |
 
@@ -1830,6 +2032,16 @@ and two tables (`report_alerts`, `report_sends`). Additive. Apply it before the 
 `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`.
 Until it is applied the routes answer "reports are unavailable" and the hourly run sends nothing. The first run after
 the deploy gives every account with an email its next 13:00 UTC; the first reports go out then.
+
+### Migration 0045 (`migrations/0045_report_confirm.sql`)
+
+Four columns on `accounts` (`report_address`, `report_asked`, `report_stopped`, `report_mailbox`), one on `unsubscribes`
+(`mailbox`) and two tables (`report_confirm_sends`, kept 31 days, and `report_blocks`, kept for good). Additive. Apply it before the deploy, with
+the command above. Until it is applied everything is sent as before it, to unconfirmed addresses too. After it, accounts
+with a typed address get the confirmation email at their next slot in place of a report, 25 an hour. Their alerts stop at
+the deploy, up to a day before that email. The migration can stay after a rollback of the worker, but the older code
+writes to unconfirmed addresses again, those of people who were told that nothing is sent before they confirm: fix
+forward instead.
 
 ## Self-host the collector (private mode)
 
@@ -1931,7 +2143,7 @@ npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "
 
 The dashboard link then returns 404 and later batches with that token are stored in R2 only (the in-memory token cache
 may keep aggregating for up to 5 minutes). Raw R2 objects under `events/` expire after 90 days; an app whose plan
-includes export (every plan since version 10) also has copies under `export/<token>/`, deleted with
+includes export (every plan since version 10) also has copies, or the names of its batches, under `export/<token>/`, deleted with
 `npx --yes wrangler@4 r2 object delete "genclass-telemetry/<key>" --remote` for each key the Cloudflare API lists under
 that prefix.
 

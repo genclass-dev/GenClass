@@ -107,13 +107,14 @@ and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@g
 `watch: true` with a `token` (or a custom `telemetry.endpoint`) records what the visitor's screen shows, as structure,
 not video, for the app's dashboard: Recordings plays a visit back, Live Watch streams every screen on the site while
 someone watches (every plan). **It sends page text**: the page's elements, attributes, text and styles (with the text of each
-linked stylesheet the page can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes (TELEMETRY.md "Live Watch and recordings"). Typed values are
-dots, a password, card or one-time-code field is never read, scripts and handlers are never recorded;
-`data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` and `watch: { maskText: true }` change what text is
+linked stylesheet the page can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes (TELEMETRY.md "Live Watch and recordings"). Typed text is
+dots, in a field, in an editor (`contenteditable`, `role="textbox"`) and where the app shows it again on the same page; a password, card or one-time-code field is never read, scripts and handlers are never recorded;
+links go without query and fragment, images without the parameters that look secret, `<meta>` contents and token-looking attribute values stay in the page, names and ids (`id`, `class`, `name`, `for`, `role`, `aria-controls`) are sent as they are (after 0.3.2; LIVE-WATCH.md section 1);
+`data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` (never a password's, a card's or a code's) and `watch: { maskText: true }` change what text is
 kept, `watch: { sample }` (0 to 1) records a share of visits, and crawlers and automated browsers are skipped
 (`runtime.watch.reason` "automation") unless `watch: { automation: true }`. From 0.3.0-beta.11 a recording also carries each page
 view's paint timings (FCP, LCP, the first byte, the largest element's tag and name) and where in its element a click
-landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10 and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 9.1 KB gzip),
+landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10 and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 16.3 KB gzip),
 outside the event log. `rt.watch` is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the
 visitor agrees, `stop()` stops and forgets the tab's recording). Also `data-watch="on"`, `watch=on` in the meta tag,
 `window.GENCLASS_CONFIG.watch`.
@@ -571,7 +572,8 @@ behaviour), `stale` (outdated data about to replace newer state), `conflict` (co
 `duplicate` (the same change or request again without a new intent), `inconsistent` (state contradicts itself),
 `failing` (keeps failing), `slow` (far slower than usual), `overload` (triggered far more often than usual),
 `unusual` (unlike how the same operation normally behaves), `transient` (a one-off failure likely to succeed if
-tried again).
+tried again). The dashboard shows a label of your own by its name when it is at most four words and 40 characters of
+letters, digits, hyphens and underscores; any other counts as "Other".
 
 Actions are offered only when they apply (`situation().notOffered` lists the built-in actions left out and why;
 an identical request exists, a cached response exists, the body can be

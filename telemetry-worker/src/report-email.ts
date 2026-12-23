@@ -88,11 +88,14 @@ const notSending = (r: Report): string => (r.apps.length === 1 ? `${r.apps[0]!.n
 /** "1 critical · 2 worth a look": the counts that are not 0, or "" when all are. */
 const countLine = (c: Record<Priority, number>): string => ([0, 1, 2] as Priority[]).filter((k) => c[k]).map((k) => `${fmt(c[k])} ${PRIORITY_WORDS[k].toLowerCase()}`).join(" · ");
 
+/** An item's name with no page and no other recorded name in it: a subject and an alert's headline are read as GenClass's own words. */
+const bareTitle = (i: Item): string => i.bare ?? i.title;
+
 /** The subject line. Pure. */
 export function subjectOf(r: Report): string {
   const test = r.kind === "test" ? "[Test] " : "";
   const p0 = r.items.filter((i) => i.p === 0);
-  if (r.kind === "alert" && p0[0]) return `${test}[P0] ${p0[0].app}: ${p0[0].title}${p0.length > 1 ? ` (+${p0.length - 1} more)` : ""}`.slice(0, 200);
+  if (r.kind === "alert" && p0[0]) return `${test}[P0] ${p0[0].app}: ${bareTitle(p0[0])}${p0.length > 1 ? ` (+${p0.length - 1} more)` : ""}`.slice(0, 200);
   const c = counts(counted(r));
   const adj = ADJ[r.every] || "daily";
   if (!r.apps.length) return `${test}GenClass ${adj} report: add your first app`;
@@ -128,7 +131,7 @@ const byP = (c: Record<Priority, number>): string => ([0, 1, 2] as Priority[]).f
 /** The headline when there is no model summary to lead with. */
 function headlineOf(r: Report): string {
   const c = counts(counted(r));
-  if (r.kind === "alert") return r.items.length === 1 ? r.items[0]!.title : `${fmt(r.items.length)} critical problems`;
+  if (r.kind === "alert") return r.items.length === 1 ? bareTitle(r.items[0]!) : `${fmt(r.items.length)} critical problems`;
   if (c[0]) return `${plural(c[0], "critical problem", "critical problems")}${c[1] ? ` and ${plural(c[1], "important one", "important ones")}` : ""}`;
   if (!r.apps.length) return "Add your first app to GenClass";
   if (!measured(r).length) return notSending(r);
@@ -521,6 +524,12 @@ function quietLine(r: Report): string {
   return parts.length ? `<table ${TABLE}><tr><td style="height:36px;line-height:36px;font-size:0">&nbsp;</td></tr><tr><td class="gc-rule" style="border-top:1px solid ${C.rule};padding:14px 0 0">${note(esc(parts.join(" ")), "margin:0")}</td></tr></table>` : "";
 }
 
+/**
+ * For an address its mailbox confirmed (Google did not vouch for it): what stopping does, exactly. After a stop nothing
+ * goes to it but the question itself, a few times at most, and that has "This wasn't me" (src/report-confirm.ts).
+ */
+const NOT_YOURS = "You confirmed this address for these emails. Not your account? Stop them: only you can start them again, by confirming this address again.";
+
 function footer(r: Report): string {
   const s = r.links.settings;
   const often = s
@@ -530,7 +539,7 @@ function footer(r: Report): string {
     : "";
   const alerts = r.every === "off" ? "" : r.kind === "alert" ? "You get alerts like this one when GenClass sees something critical. " : "You also get an alert as soon as GenClass sees something critical. ";
   const stop = s ? qa(`${s}&every=off`, "Stop these emails") : qa(r.links.account, "Change how often");
-  const who = r.account.verified ? "" : " Not your account? Stop these emails and nothing else is sent.";
+  const who = r.account.verified ? "" : ` ${esc(NOT_YOURS)}`;
   return `<table ${TABLE}><tr><td style="height:40px;line-height:40px;font-size:0">&nbsp;</td></tr><tr><td class="gc-rule gc-i3" style="border-top:1px solid ${C.rule};padding:16px 0 0;font-size:12px;line-height:19px;color:${C.ink3}">
 ${often ? `<p style="margin:0 0 8px">How often: ${often}</p>` : ""}<p style="margin:0 0 8px">${alerts}${stop}</p>
 <p style="margin:0">Sent to ${esc(r.account.email)} for your GenClass account.${who} Reply to reach a person.<br>GenClass, Inc. · ${qa(`${r.links.origin}/privacy`, "Privacy")}</p>
@@ -612,10 +621,13 @@ ${head}<table ${TABLE}><tr><td style="padding:32px 0 0">${leadHtml(r, l)}</td></
 
 // --------------------------------------------------------------------------------------------- plain text
 
+/** A prompt's lines, each wrapped at 96 characters or so where it has a space; a longer word stays whole. */
+const promptLines = (t: string): string[] => t.split("\n").flatMap((l) => (l ? (l.match(/\S(?:.{0,95}(?=\s|$)|\S*)/g) ?? []) : [""]));
+
 function textItem(i: Item): string[] {
   const out = [`[${P_LABEL[i.p]}] ${i.app}: ${i.title}`, `  ${i.detail}`];
   if (i.pages.length) out.push(`  Pages: ${i.pages.join(", ")}`);
-  if (i.prompt) out.push("  Prompt for your coding agent:", ...i.prompt.match(/.{1,96}(\s|$)/g)!.map((l) => `    ${l.trim()}`));
+  if (i.prompt) out.push("  Prompt for your coding agent:", ...promptLines(i.prompt).map((l) => `    ${l}`.trimEnd()));
   if (i.link) out.push(`  ${i.link.label}: ${i.link.href}`);
   return [...out, ""];
 }
@@ -675,7 +687,7 @@ export function textOf(r: Report): string {
       out.push("IDEAS BEFORE THE DATA", "Run npx genclass suggest in the app's folder: it suggests what to fix and website designs from sites in your field.", "");
     }
   }
-  out.push("--", `Sent to ${r.account.email} for your GenClass account.`, r.links.settings ? `Change how often, or stop these emails: ${r.links.settings}` : `Change how often: ${r.links.account}`, "Reply to reach a person at GenClass.");
+  out.push("--", `Sent to ${r.account.email} for your GenClass account.${r.account.verified ? "" : ` ${NOT_YOURS}`}`, r.links.settings ? `Change how often, or stop these emails: ${r.links.settings}` : `Change how often: ${r.links.account}`, "Reply to reach a person at GenClass.");
   return out.join("\n");
 }
 

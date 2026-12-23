@@ -12,10 +12,27 @@
 //   returns its result or throws its error unchanged; it is removed on stop. It never calls rt.user, rt.emit or rt.op;
 //   nothing it records reaches the event log, a situation, a fact, the gate or the model.
 // - Privacy (TELEMETRY.md "Live Watch"): never a script, an inline handler, a javascript: URL, a hidden input's value,
-//   a password, card or one-time-code field (isSensitiveField: not even the length), the query string or fragment.
-//   Typed values are dots of the same length (at most 24) unless the field or an ancestor has data-genclass-unmask;
-//   text under data-genclass-mask (or every text with maskText) is dots; data-genclass-block keeps only the box;
-//   e-mail addresses and runs of 9 or more digits in any text, a phone number's bracketed area code included, are dots.
+//   a password, card or one-time-code field (isSensitiveField: not even the length), data-genclass-unmask or not. What
+//   stands in one is not remembered either, so a copy of it elsewhere on the page is the page's text.
+//   Typed text is dots of the same length (at most 24) unless the field or an ancestor has data-genclass-unmask: a
+//   field's value, all text in an editor (EDITOR: contenteditable, role=textbox, designMode, a code editor's drawn
+//   lines), the attributes in an editor that hold text, and what the app shows again of a text typed on this page
+//   (typedTexts: hashes of it, kept in memory only): a typed line, or 12 letters and digits in a row of one, in texts,
+//   attributes, errors and addresses. What was typed is taken in before a batch of changes, or the first copy, is
+//   recorded, so it does not matter which of the two the app draws first.
+//   One typed word or a short piece inside a longer text, other capitals, and what is shown after the next page load
+//   are page text (data-genclass-mask hides it).
+//   Text under data-genclass-mask (or every text with maskText) is dots, and so is what attributes there hold;
+//   data-genclass-block keeps only the box; e-mail addresses and runs of 9 or more digits in any text, a phone
+//   number's bracketed area code included, are dots.
+// - Addresses: a link or a form keeps where it leads, without query and fragment (cleanLink); what the replay loads (an
+//   image, a sheet, a url() in CSS) keeps its query without the parameters that look secret (cleanSource); parts of a
+//   path that look like a token, in links and in the page's own address, become HIDDEN. <meta>: only what a replay
+//   needs (META). Other attributes: the names and states styles select on stay; a token, a secret's name, a long text
+//   and JSON are dots (attrValue). What looksSecret does not know is sent: these are best efforts, not a promise.
+// - Nothing here throws into the page. One odd node (a property the page replaced, a form with a field named like a
+//   method) is hidden or left out and the recording goes on (recordOf, attrOf, learn); an error nobody expected in
+//   copying the page or sending a chunk ends the recording with the reason "error".
 // - Cost: the copy of the page runs in idle slices of SLICE_MS on the injected Clock (rule 5), so it never makes a long
 //   task of its own; a page over MAX_NODES nodes is not recorded. Mutation batches over MAX_BATCH_NODES nodes start a
 //   new sliced copy instead of serialising in the observer callback. Pointer moves are sampled every MOVE_MS, scrolls
@@ -106,7 +123,59 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const SKIP = new Set(["script", "noscript", "template", "object", "embed", "applet", "portal"]);
 /** Attributes never recorded (besides on*). */
 const DROP_ATTR = new Set(["nonce", "integrity", "crossorigin", "srcdoc", "ping", "autofocus"]);
-const URL_ATTR = new Set(["href", "src", "action", "formaction", "xlink:href", "poster", "data"]);
+/** Inline handlers, and the same thing as frameworks write it in the markup (Alpine, Vue, htmx). */
+const HANDLER = /^(?:on|@|x-on|v-on|hx-on)/;
+/** Attributes the replay loads a file from, and those that only say where a link or a form leads. */
+const LOADS = new Set(["src", "poster", "background", "href", "xlink:href"]);
+const LEADS = new Set(["action", "formaction", "cite", "longdesc"]);
+/** The <meta> elements a replay needs; every other one's content stays in the page (a CSRF token, an account's id). */
+const META = /^(?:viewport|color-scheme|supported-color-schemes|theme-color)$/i;
+/** Attributes that hold words: masked like text. */
+const WORDS = /^(?:title|alt|placeholder|label|summary|aria-(?:label|description|placeholder|valuetext|roledescription|braille.*))$/;
+/** Names that styles and other attributes refer to, and what lays an element out: recorded as they are. */
+const PLAIN = /^(?:class|id|for|name|role|type|rel|sizes|media|headers|form|list|part|exportparts|slot|coords|width|height|(?:col|row)span|aria-.*)$/;
+/** Of these, the ones that hold a name or refer to one: in an editor they are made of what is typed (a heading's id). */
+const REFS = /^(?:id|for|name|headers|form|list|aria-(?:activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/;
+/** An element's name for tests and heatmaps (elementName): long ones are names too. */
+const NAME = /^data-(?:testid|test-id|genclass-name)$/;
+/** A data-* value with spaces longer than this is a text, not a state or a name. */
+const MAX_WORD = 32;
+/** Names of attributes whose short value is a state that styles select on (data-state="open", data-list="bullet"). */
+const STATE = /(?:^|-)(?:state|status|type|kind|list|align|side|orientation|placement|theme|mode|variant|size|color|level|indent|depth|node|lang|language|direction)$/;
+/**
+ * Where typed text is on the page as text: an editing host, a text box by role, a one-time-code field drawn as boxes
+ * (input-otp), and code editors and terminals, which draw what is typed next to a hidden field of their own.
+ */
+const EDITOR =
+  '[contenteditable]:not([contenteditable="false"]),[role~="textbox"],[role~="searchbox"],[data-input-otp-container],.monaco-editor,.CodeMirror,.ace_editor,.xterm';
+/** Inputs whose value is a choice or the page's own, not a text someone typed. */
+const NOT_TYPED = /^(?:checkbox|radio|range|color|file|button|submit|reset|image|hidden)$/;
+const UNMASK = "[data-genclass-unmask]";
+const MASKED = "[data-genclass-mask]";
+/**
+ * Typed text remembered on this page (typedTexts), to know it when the app shows it again: every run of RUN letters and
+ * digits in it, and the lines shorter than that. Of a longer text MAX_READ characters are read at once, around the
+ * place that changed; past MAX_RUNS or MAX_LINES the oldest go. A line that a key press made longer is forgotten about
+ * MAX_PASSED key presses later, unless the app showed it: a preview may lag behind its field, and `Home` is a word of the page's.
+ */
+const RUN = 12;
+const MAX_READ = 100_000;
+const MAX_RUNS = 150_000;
+const MAX_LINES = 20_000;
+const MAX_PASSED = 200;
+/**
+ * A line of the page's text is read SPAN text nodes at a time (SPAN_TEXT characters), with AROUND nodes on each side
+ * for the typed text that begins or ends there; an editor's line LINE nodes each way. So a very long line (highlighted
+ * code) costs what its length is, once, whatever a slice has room for.
+ */
+const SPAN = 200;
+const SPAN_TEXT = 64_000;
+const AROUND = 60;
+const LINE = 1_000;
+/** So many letters between two typed runs, or between one and the end of its line, go with them (a preview drawn before the editor). */
+const SLIP = 2;
+/** Elements that stand in a line of text. */
+const INLINE = /^(?:a|abbr|b|bdi|bdo|big|cite|code|data|del|dfn|em|font|i|img|ins|kbd|label|mark|q|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr)$/;
 const KEEP_LINK = /(^|\s)(stylesheet|icon|shortcut|apple-touch-icon)(\s|$)/i;
 /** An address's name part is at most 64 characters; the limit keeps a long unbroken text (base64) from being read again from every character. */
 const EMAIL = /[A-Z0-9._%+-]{1,64}@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi;
@@ -310,6 +379,420 @@ export function maskTyped(v: string, secret: boolean): string {
 
 const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
 
+// ------------------------------------------------------------------ typed text, known when the app shows it again
+
+/** `s` with the places in `marks` (typedTexts `at`) as dots, at most 24 a line; line breaks stay. */
+export function blot(s: string, marks: number[]): string {
+  let out = "";
+  let from = 0;
+  for (let i = 0; i < marks.length; i += 2) {
+    out += s.slice(from, marks[i]) + s.slice(marks[i], marks[i + 1]).replace(/[^\n\0]+/g, (m) => maskTyped(m, false));
+    from = marks[i + 1]!;
+  }
+  return from ? out + s.slice(from) : s;
+}
+
+/** What someone typed on this page: `saw` takes it in, `at` finds it in a text the app shows. */
+export interface TypedTexts {
+  /** `src` (a field, an editor, a line of one) holds `v` now. Reads what changed since the last time, and a little around it. */
+  saw(src: object, v: string): void;
+  /**
+   * Where typed text stands in `s`: from, to, from, to, ... `how` 0: a typed line that is a line of `s`, one of two words
+   * and 8 letters or more anywhere, and any run of RUN letters. 1: also a line of one word, 4 characters or more (an
+   * error's text, an address). 2: the runs only.
+   */
+  at(s: string, how?: 0 | 1 | 2): number[];
+  /** True when nothing else is in `s`. */
+  all(s: string): boolean;
+  /** True once anything was typed. */
+  any(): boolean;
+}
+
+/**
+ * Texts are compared by their letters and digits only, so that a line break, a bullet, a `**` or a curly quote between
+ * what was typed and what is shown makes no difference; capitals do. What is kept is numbers: a 53-bit hash of every
+ * RUN letters in a row and of every line shorter than that. One pass over a text, whatever it holds.
+ */
+export function typedTexts(): TypedTexts {
+  // the text read last: where each letter stands, two running hashes up to it, and what is in front of it (0 a letter,
+  // 1 something else, 2 the start of a line)
+  let pos = new Int32Array(1);
+  let a = pos;
+  let b = pos;
+  let edge = new Uint8Array(1);
+  let count = 0;
+  const pa = [1];
+  const pb = [1];
+  for (let i = 0; i < RUN; i++) {
+    pa.push(Math.imul(pa[i]!, 0x01000193));
+    pb.push(Math.imul(pb[i]!, 0x5bd1e995));
+  }
+  /** One byte for the first 16 bits of every hash kept: most texts of a page are told apart here. */
+  const maybe = new Uint8Array(65_536);
+  const runs = new Set<number>();
+  /** Short lines, and in how many places each was typed or shown. */
+  const lines = new Map<number, number>();
+  const passed: number[] = [];
+  const last = new WeakMap<object, string>();
+
+  const read = (s: string): number => {
+    if (s.length >= pos.length) {
+      pos = new Int32Array(s.length + 512);
+      a = new Int32Array(s.length + 512);
+      b = new Int32Array(s.length + 512);
+      edge = new Uint8Array(s.length + 512);
+    }
+    let n = 0;
+    let gap = 2;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      // no letter and no digit: ASCII, Latin-1 and general punctuation, spaces of every width
+      if (c < 48 || (c > 57 && c < 65) || (c > 90 && c < 97) || (c > 122 && c < 170) || (c > 8191 && c < 8304) || (c > 12287 && c < 12293) || c === 65279) {
+        gap = c < 14 && c !== 9 ? 2 : gap || 1;
+        continue;
+      }
+      pos[n] = i;
+      edge[n] = gap;
+      gap = 0;
+      a[n + 1] = Math.imul(a[n]!, 0x01000193) + c;
+      b[n + 1] = Math.imul(b[n]!, 0x5bd1e995) + c;
+      n++;
+    }
+    edge[n] = 2;
+    return (count = n);
+  };
+  /** The hash of letters i to j of the text read last, in two parts. */
+  const high = (i: number, j: number): number => (a[j]! - Math.imul(a[i]!, pa[j - i]!)) | 0;
+  const hash = (i: number, j: number): number => high(i, j) * 2_097_152 + ((b[j]! - Math.imul(b[i]!, pb[j - i]!)) >>> 11);
+  const mark = (i: number, j: number): number => {
+    maybe[high(i, j) >>> 16] = 1;
+    return hash(i, j);
+  };
+  /** The short lines of the text read last (also several together), and how a longer one begins (a list cuts it). */
+  const short = (n: number): Set<number> => {
+    const out = new Set<number>();
+    for (let i = 0; i < n; i++) {
+      if (edge[i] !== 2) continue;
+      for (let j = i + 2; j <= n && j - i < RUN; j++) if ((edge[j] === 2 || j - i > 7) && pos[j - 1]! - pos[i]! > 1) out.add(mark(i, j));
+    }
+    return out;
+  };
+  const trim = (m: { size: number; delete(k: number): unknown; keys(): Iterable<number> }, max: number): void => {
+    if (m.size > max)
+      for (const k of m.keys()) {
+        m.delete(k);
+        if (m.size <= max * 0.7) return;
+      }
+  };
+  /** A short line known, and from now on one the app shows. */
+  const known = (i: number, j: number): boolean => {
+    if (!maybe[high(i, j) >>> 16]) return false;
+    const h = hash(i, j);
+    const n = lines.get(h);
+    if (!n) return false;
+    lines.delete(h);
+    lines.set(h, n + 1);
+    return true;
+  };
+
+  const at = (s: string, how = 0): number[] => {
+    const out: number[] = [];
+    if (s.length < 3 || !(lines.size + runs.size)) return out;
+    const n = read(s);
+    for (let j = 2; j <= n; j++) {
+      let from = j;
+      if (j >= RUN && maybe[high(j - RUN, j) >>> 16] && runs.has(hash(j - RUN, j))) from = j - RUN;
+      if (how < 2 && edge[j]) {
+        for (let i = j - 1, words = 0; i >= 0 && j - i < RUN; i--) {
+          if (!edge[i]) continue;
+          words++;
+          const line = edge[i] === 2 && edge[j] === 2;
+          const size = pos[j - 1]! - pos[i]! + 1;
+          if ((line ? size > 2 : how ? size > 3 : words > 1 && j - i > 7) && (known(i, j) || (line && j - i > 4 && known(i, j - 1)))) from = Math.min(from, i);
+        }
+      }
+      if (from === j) continue;
+      while (out.length && from - out[out.length - 1]! <= SLIP) {
+        out.pop();
+        from = Math.min(from, out.pop()!);
+      }
+      out.push(from, j);
+    }
+    for (let k = 0; k < out.length; k += 2) {
+      let i = out[k]!;
+      let j = out[k + 1]!;
+      if (j - i >= RUN) {
+        for (let x = 1; x <= SLIP && edge[i] !== 2; x++) if (edge[i - x] === 2) i -= x;
+        for (let x = 1; x <= SLIP && edge[j] !== 2; x++) if (edge[j + x] === 2) j += x;
+      }
+      out[k] = pos[i]!;
+      out[k + 1] = pos[j - 1]! + 1;
+    }
+    return out;
+  };
+  return {
+    at,
+    any: () => lines.size + runs.size > 0,
+    all(s) {
+      const m = at(s);
+      return m.length === 2 && m[0] === pos[0] && m[1] === pos[count - 1]! + 1;
+    },
+    saw(src, v) {
+      const was = last.get(src) ?? "";
+      if (v === was) return;
+      last.set(src, v);
+      // what is the same before and after the change
+      const least = Math.min(v.length, was.length);
+      let p = 0;
+      while (p < least && v.slice(p, p + 999) === was.slice(p, p + 999)) p += 999;
+      while (p < least && v.charCodeAt(p) === was.charCodeAt(p)) p++;
+      let q = 0;
+      while (q < least - p && v.charCodeAt(v.length - 1 - q) === was.charCodeAt(was.length - 1 - q)) q++;
+      // the lines it is in, and the ones next to them: at most 200 characters each way, enough for a run
+      const from = Math.max(p - 200, p > 40 ? v.lastIndexOf("\n", p - 41) + 1 : 0);
+      const end = Math.min(v.length - q, p + MAX_READ);
+      const line = v.indexOf("\n", end + 40);
+      const to = Math.min(line < 0 ? v.length : line, end + 200);
+      const had = was ? short(read(was.slice(from, Math.max(from, was.length - v.length + to)))) : new Set<number>();
+      const n = read(v.slice(from, to));
+      const now = short(n);
+      for (const h of now) if (!had.has(h) || !lines.has(h)) lines.set(h, (lines.get(h) ?? 0) + 1);
+      // the 0 is the key press itself: `passed` moves on with every one
+      passed.push(0);
+      if (p + q === was.length) for (const h of had) if (!now.has(h)) passed.push(h);
+      while (passed.length > MAX_PASSED) {
+        const h = passed.shift()!;
+        const left = (lines.get(h) ?? 0) - 1;
+        if (left > 0) lines.set(h, left);
+        else lines.delete(h);
+      }
+      for (let j = RUN; j <= n; j++) runs.add(mark(j - RUN, j));
+      trim(runs, MAX_RUNS);
+      trim(lines, MAX_LINES);
+    },
+  };
+}
+
+// ------------------------------------------------------------------ secrets in attributes and addresses
+// Every pattern below reads its text once: no repeat can match what stands next to it, so none can go back and forth.
+
+/** What stands in a recording where a secret-looking piece was. */
+export const HIDDEN = MASK.repeat(3);
+/** Names of attributes and parameters that hold a secret or an e-mail address. */
+const SECRET = /token|secret|passw|pwd|signature|session|jwt|credential|csrf|xsrf|hmac|api[-_]?key|access[-_]?key|authorization|e-?mail|^x-(?:amz|goog)-/i;
+/** The same for parameters only, as whole words: `sig`, `key`, `Key-Pair-Id`, `auth_code`. */
+const SECRET_WORD = /(?:^|[^a-z])(?:sig|sign|key|auth|code|sid|pass|pin|otp|ticket|mail|phone|policy|nonce)(?![a-z])/i;
+const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+/** A parameter that is a file's id (`id`, `fileId`, `image_id`) and the ids it may hold: the replay finds the image by it. */
+const ID_NAME = /^id$|Id$|_id$/;
+const ID_VALUE = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{24})$/i;
+/** Path parts whose next part is a one-time link's secret (`/invite/Ab3xY9`, `/verify-email/Ab3xY9`). */
+const ONE_TIME = /^(?:[a-z]{1,12}-)?(?:tokens?|invites?|invitations?|reset|verify|verification|confirm|confirmation|magic|activate|activation|unsubscribe)(?:-[a-z]{1,12})?$/i;
+/** True when text typed on this page is in a decoded piece of an address or a style: 0 a part of a path, 1 a parameter's value, 2 a CSS string. */
+export type IsTyped = (s: string, what: 0 | 1 | 2) => boolean;
+
+/** Percent-escapes read, or the text itself when they are not valid. */
+const plain = (s: string): string => {
+  if (s.indexOf("%") < 0) return s;
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+/** encodeURIComponent, which throws on half an emoji: HIDDEN then, never the text as it was. */
+const encoded = (s: string): string => {
+  try {
+    return encodeURIComponent(s);
+  } catch {
+    return HIDDEN;
+  }
+};
+
+/**
+ * True for text that reads as a token, not as words and numbers: a signed token (JWT), or 16 letters and digits and
+ * more that change between capitals, small letters and digits all the time, in a piece of 8 or more without a
+ * separator. `galaxy-s24-5g-256gb`, a date with its time and a long camelCase name are none. One pass.
+ */
+export function looksSecret(s: string): boolean {
+  if (s.length < 16) return false;
+  if (/eyJ[\w.-]{13}/.test(s)) return true;
+  let n = 0;
+  let turns = 0;
+  let digits = 0;
+  let piece = 0;
+  let mixed = false;
+  let longest = 0;
+  let last = 0;
+  for (let i = 0; i < s.length && i < 500; i++) {
+    const c = s.charCodeAt(i);
+    const k = c > 47 && c < 58 ? 1 : c > 64 && c < 91 ? 2 : c > 96 && c < 123 ? 3 : 0;
+    if (!k) {
+      last = piece = 0;
+      mixed = false;
+      continue;
+    }
+    n++;
+    piece++;
+    if (k === 1) digits++;
+    // a capital and the small letters after it are one word
+    if (last && k !== last && !(last === 2 && k === 3)) {
+      turns++;
+      mixed = true;
+    }
+    if (mixed && piece > longest) longest = piece;
+    last = k;
+  }
+  return digits > 0 && digits < n ? n > 15 && longest > 7 && turns * 5 >= n : longest > 23 && turns * 6 >= n;
+}
+
+/** Text with its token-looking pieces replaced (`row-<uuid>` keeps `row-`). */
+export function hideTokens(s: string): string {
+  if (s.length < 16) return s;
+  return s.replace(UUID, HIDDEN).replace(/[\w.~+=-]{16,}/g, (m) => (looksSecret(m) ? HIDDEN : m));
+}
+
+/** A text without the query of an address in it (`reset.php?token=...`). */
+const noQuery = (s: string): string => (s.indexOf("=") < 0 ? s : s.replace(/[?#][^\s?#=]{1,64}=[^\s"')]*/g, ""));
+/** `name=value`, `name: value` and `"name":"value"` pairs whose name is a secret's, the value hidden; `AuthError: ...` is no such pair. */
+const hidePairs = (s: string): string =>
+  s.replace(/([\w.%[\]-]{1,64})(\\?["']?[=:]\s{0,3}\\?["']?(?:(?:bearer|basic)\s)?)([^\s&;,"'<>()]+)/gi, (m, name: string, eq: string) => (secretName(name) && !/(?:Error|Exception)$/.test(name) ? name + eq + HIDDEN : m));
+
+/** An e-mail address, and not a version, a pixel ratio or a file's name (`bootstrap@5.3.0`, `logo@2x.png`, `logo@dark.svg`). */
+const hasMail = (s: string): boolean =>
+  s.indexOf("@") >= 0 && s.search(EMAIL) >= 0 && !/@v?\d+(?:x|\.\d)|@[\w-]{1,64}\.(?:png|jpe?g|webp|avif|svg|gif|ico|css|m?js|woff2?|ttf|otf|eot)$/i.test(s);
+/** The part of an address before its path, without a name and password in it. */
+const hostOfUrl = (s: string): string => /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i.exec(s)?.[0] ?? "";
+const noUser = (host: string): string => host.replace(/\/\/.*@/, "//");
+
+/** A path with its secret-looking parts replaced by `by`: tokens, e-mail addresses, phone numbers, one-time links, typed text. */
+export function cleanPath(path: string, by = HIDDEN, all = false, typed?: IsTyped): string {
+  let after = false;
+  return path
+    .split("/")
+    .map((part) => {
+      const s = plain(part.split(";", 1)[0]!);
+      const hide = !!s && (all || hideTokens(s) !== s || looksSecret(s) || maskTextValue(s, false) !== s || (after && s.length > 5 && /\d|[a-z][A-Z]/.test(s)) || (s.indexOf("=") > 0 && /[?&#]/.test(s)) || typed?.(s, 0));
+      after = ONE_TIME.test(s);
+      return hide ? by : part.split(";", 1)[0]!;
+    })
+    .join("/");
+}
+
+/**
+ * Where a link or a form leads, as recorded: no query, no fragment, no name and password, and a clean path; of an
+ * address that is not a page (mailto:, tel:, sms:, data:) only the scheme. "#" when nothing is left, so that the
+ * element still is a link.
+ */
+export function cleanLink(v: string, all = false, typed?: IsTyped): string {
+  const s = v.replace(/[\t\n\r]/g, "").replace(/^[\u0000- ]+/, "");
+  if (!s) return "";
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(s)?.[0].toLowerCase();
+  if (scheme && scheme !== "http:" && scheme !== "https:") return scheme;
+  const end = s.search(/[?#]/);
+  const cut = (end < 0 ? s : s.slice(0, end)).replace(/\\/g, "/");
+  const host = hostOfUrl(cut);
+  return noUser(host) + cleanPath(cut.slice(host.length), HIDDEN, all, typed) || "#";
+}
+
+/** A name's words apart (`authCode`), for SECRET_WORD. */
+const secretName = (name: string): boolean => SECRET.test(name) || SECRET_WORD.test(name.replace(/([a-z])([A-Z])/g, "$1-$2"));
+
+/** One parameter without a secret or typed text in it, or null to leave it out; an address in it is cleaned as well. */
+function cleanParam(p: string, depth: number, typed?: IsTyped): string | null {
+  const eq = p.indexOf("=");
+  const name = plain(p.slice(0, Math.max(eq, 0)));
+  if (secretName(name)) return null;
+  const v = plain(p.slice(eq + 1));
+  if (v.indexOf("?") >= 0 || (v.indexOf("/") >= 0 && /[.:]|^\//.test(v))) {
+    if (depth > 3 || /^(?!https?:)[a-z][a-z0-9+.-]*:\/\//i.test(v)) return null;
+    const c = cleanSource(v, depth + 1, typed);
+    return c === v ? p : p.slice(0, eq + 1) + encoded(c);
+  }
+  // encoded twice: an address in it that has to be cleaned goes
+  const twice = plain(v);
+  return (looksSecret(v) && !(ID_NAME.test(name) && ID_VALUE.test(v))) || hasMail(v) || typed?.(v.replace(/\+/g, " "), 1) || (twice !== v && (depth > 3 || cleanSource(twice, depth + 1, typed) !== twice)) ? null : p;
+}
+
+/** A query without the parameters that look secret by name or by value. */
+const cleanQuery = (q: string, depth: number, typed?: IsTyped): string =>
+  q
+    .split("&")
+    .map((p) => {
+      // `;` stands between parameters too, and inside a value (`wght@400;700`)
+      const parts = p.split(";").map((x) => cleanParam(x, depth, typed));
+      return parts.every((x) => x === null) ? null : parts.filter((x) => x !== null).join(";");
+    })
+    .filter((p) => p !== null)
+    .join("&");
+
+/**
+ * An address the replay loads a file from: its path and its query stay (image services read the query), without the
+ * parameters that look secret, signed tokens, e-mail addresses and typed text. An image that needs one of them stays
+ * empty in the replay. A data: address is the file itself.
+ */
+export function cleanSource(v: string, depth = 0, typed?: IsTyped): string {
+  if (/^\s*data:/i.test(v)) return v;
+  const hash = v.indexOf("#");
+  const rest = hash < 0 ? v : v.slice(0, hash);
+  const frag = hash < 0 ? "" : v.slice(hash);
+  const mark = rest.indexOf("?");
+  const path = mark < 0 ? rest : rest.slice(0, mark);
+  const q = mark < 0 ? "" : rest.slice(mark + 1);
+  const host = hostOfUrl(path);
+  const clean = path
+    .slice(host.length)
+    .split("/")
+    .map((whole) => {
+      // a part's own parameters (`/i.png;jsessionid=...`)
+      const part = whole.indexOf(";") < 0 ? whole : whole.split(";").map((x, i) => (i ? cleanParam(x, depth, typed) : x)).filter((x) => x !== null).join(";");
+      const s = plain(part);
+      if (/^eyJ[\w-]+\.[\w-]/.test(part) || hasMail(s) || typed?.(s, 0)) return HIDDEN;
+      // a whole address as one part (`/fetch/https%3A%2F%2F...%3Ftoken%3D...`)
+      const c = s !== part && /[?;]/.test(s) && depth < 4 ? cleanSource(s, depth + 1, typed) : s;
+      return c === s ? part : encoded(c);
+    })
+    .join("/");
+  const query = q && cleanQuery(q, depth, typed);
+  return noUser(host) + clean + (mark >= 0 && (query || !q) ? "?" + query : "") + (/[=&]/.test(frag) || typed?.(plain(frag.slice(1)), 1) ? "" : frag);
+}
+
+/** Every address in a srcset. */
+const cleanSrcset = (v: string, typed?: IsTyped): string =>
+  v.replace(/\S+/g, (u) => {
+    let n = u.length;
+    while (n && u[n - 1] === ",") n--;
+    return cleanSource(u.slice(0, n), 0, typed) + u.slice(n);
+  });
+
+/**
+ * CSS in pieces, each read once: a comment, an escape (`.content-\[\'\'\]`), a string or a url(). A comment or a
+ * string that is not closed ends with the text or its line, as CSS has it.
+ */
+const CSS_PARTS =
+  /\/\*[^*]*(?:\*(?!\/)[^*]*)*(?:\*\/)?|\\[^]|(url\(\s*)?(?:"([^"\\\n]*(?:\\[^][^"\\\n]*)*)"?|'([^'\\\n]*(?:\\[^][^'\\\n]*)*)'?)|(url\(\s*)([^"')\s][^)\\]*(?:\\[^][^)\\]*)*)/gi;
+/** Text of a CSS string or address with its escapes read (`\3f`, `\?`). */
+const unescapeCss = (s: string): string =>
+  s.indexOf("\\") < 0 ? s : s.replace(/\\(?:([0-9a-f]{1,6})\s?|\n|([^]))/gi, (_, hex?: string, c?: string) => (hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : (c ?? "")));
+
+/** CSS with the addresses in its url()s and strings cleaned like a source's. */
+export function cleanCss(css: string, typed?: IsTyped): string {
+  if (!typed && !/url\(|[?\\]|eyJ|:\/\//i.test(css)) return css;
+  return css.replace(CSS_PARTS, (m: string, url?: string, dq?: string, sq?: string, open?: string, bare?: string) => {
+    const raw = bare ?? dq ?? sq;
+    // a comment draws nothing: one with an address in it goes
+    if (!raw) return m.length > 2 && m[1] === "*" && /\?|eyJ|:\/\//.test(m) ? "/**/" : m;
+    const t = unescapeCss(raw);
+    // a string that is no url() is an address when it has no white space (image-set, @import); a `content` text is not
+    const c = url || open || (!/\s/.test(t) && /\?|eyJ|:\/\//.test(t)) ? cleanSource(t, 0, typed) : typed?.(t, 2) ? maskTyped(t, false) : t;
+    if (c === t) return m;
+    const safe = c.replace(open ? /[\\"'()\s]/g : /[\\"'\n]/g, (x) => `\\${x.charCodeAt(0).toString(16)} `);
+    const head = open ?? `${url ?? ""}${dq === undefined ? "'" : '"'}`;
+    return head + safe + m.slice(head.length + raw.length);
+  });
+}
+
 function randomId(g: G): string {
   const b = g.crypto?.getRandomValues?.(new Uint8Array(8));
   if (!b) return "";
@@ -403,7 +886,9 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }
   };
   const device = deviceOf(g.navigator);
-  const routeNow = (): string => ctx.route(g.location?.pathname) ?? "/";
+  /** Telemetry's route of a path (ids as :id), and as :id too what only looksSecret and ONE_TIME know (a signed token). */
+  const routeOf = (path?: string): string => cleanPath(ctx.route(path) ?? "/", ":id", false, inAddress);
+  const routeNow = (): string => routeOf(g.location?.pathname);
 
   // ------------------------------------------------------------------ state
   const ids = new WeakMap<Node, number>();
@@ -419,6 +904,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   let fails = 0;
   let bytes = 0;
   let snapping = false;
+  /** What is left to take in of the page's fields and editors, once a page load. */
+  let before: (() => void)[] | undefined;
   /** The last copy of the page: the chunk it went in, when, and about how many bytes it took (see COPY_AFTER). */
   let copySeq = 0;
   let copiedAt = 0;
@@ -430,10 +917,18 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   const timers = new Set<unknown>();
   const at = (): number => (st ? Math.max(0, wall() - st.t0) : 0);
 
+  /** A callback of ours that the browser calls: an error in it is never the page's. */
+  const quiet = (fn: () => void): void => {
+    try {
+      if (!stopped) fn();
+    } catch {
+      /* never into the app */
+    }
+  };
   const later = (fn: () => void, ms: number): unknown => {
     const h = clock.setTimeout(() => {
       timers.delete(h);
-      if (!stopped) fn();
+      quiet(fn);
     }, ms);
     timers.add(h);
     return h;
@@ -442,7 +937,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const ric = g.requestIdleCallback;
     if (typeof ric === "function") {
       try {
-        ric.call(g, () => void (!stopped && fn()), { timeout: 500 });
+        ric.call(g, () => quiet(fn), { timeout: 500 });
         return;
       } catch {
         /* fall through to a timer */
@@ -460,7 +955,14 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }
     return v;
   };
-  const ignoredEl = (el: Element): boolean => el.hasAttribute("data-genclass-ignore");
+  /** Whether an element has the attribute; true as well when it cannot be asked, since these attributes hide. */
+  const has = (el: Element, name: string): boolean => {
+    try {
+      return !!el.hasAttribute?.(name);
+    } catch {
+      return true;
+    }
+  };
   const closest = (el: Element | null, sel: string): boolean => {
     try {
       return !!el?.closest?.(sel);
@@ -468,37 +970,331 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       return false;
     }
   };
+  /** Fields that held a secret once: "show password" makes a text field of one. */
+  const secrets = new WeakSet<Element>();
   const secretField = (el: Element): boolean => {
     try {
-      return ctx.sensitive(el);
+      if (!secrets.has(el) && (ctx.sensitive(el) || /^password$/i.test(el.getAttribute("type") ?? ""))) secrets.add(el);
+      return secrets.has(el);
     } catch {
       return true;
     }
   };
+  /** True when the app shows what is typed in `el`: data-genclass-unmask on it or around it, a web component's host included. */
+  const unmasked = (el: Element | null): boolean => {
+    if (closest(el, UNMASK)) return true;
+    const host = (el?.getRootNode?.() as ShadowRoot | undefined)?.host;
+    return !!host && unmasked(host);
+  };
+  // ---- typed text that is on the page as text: an editor's, and what the app shows again of a field's
+  /** Editing hosts seen, and whether one stopped being one: what was typed there is typed text for as long as the page lives. */
+  const hosts = new WeakSet<Element>();
+  let lost = false;
+  let design = false;
+  const hostOf = (el: Element | null): Element | null => {
+    try {
+      if (design || doc.designMode === "on") {
+        design = true;
+        return doc.documentElement;
+      }
+      const h = el?.closest?.(EDITOR) ?? null;
+      if (h) hosts.add(h);
+      else if (lost) for (let x = el; x; x = x.parentElement) if (hosts.has(x)) return x;
+      return h;
+    } catch {
+      return null;
+    }
+  };
+  /** What the text in `el` is: 0 the page's, 1 masked by the app, 2 typed, 3 typed in a secret field. */
+  const levelOf = (el: Element | null, host = hostOf(el)): 0 | 1 | 2 | 3 =>
+    host && (secretField(host) || has(host, "data-input-otp-container")) ? 3 : host && !unmasked(host) ? 2 : ctx.maskText || closest(el, MASKED) ? 1 : 0;
+  /** What was typed on this page, only to know it when the app shows it again: never sent, never stored. */
+  const typedText = typedTexts();
+  const isField = (tag: string): boolean => tag === "input" || tag === "textarea";
+  /** A field's value: a text whatever the page made of the property, and none when it cannot be read. */
+  const valueOf = (el: Element): string => {
+    try {
+      return String((el as HTMLInputElement).value ?? "");
+    } catch {
+      return "";
+    }
+  };
+  /** What someone typed into `el` itself, or undefined: never read from a secret field, or from one nobody types in. */
+  const typedIn = (el: Element | null): string | undefined => {
+    const field = !!el && isField(el.localName);
+    if (!el || !(field ? !NOT_TYPED.test((el as HTMLInputElement).type) : hosts.has(el) || el.hasAttribute("contenteditable")) || unmasked(el)) return undefined;
+    return secretField(el) ? undefined : field ? valueOf(el) : (el.textContent ?? "");
+  };
+  /** True for what stands in the field that `el` is, is around or is next to. */
+  const mirrors = (el: Element, v: string): boolean => {
+    const t = v.trim();
+    if (t.length < 3) return false;
+    const is = (x: Element | null): boolean => typedIn(x)?.trim() === t;
+    if (is(el) || is(el.previousElementSibling) || is(el.nextElementSibling)) return true;
+    let c = el.firstElementChild;
+    for (let i = 0; c && i < 8; i++, c = c.nextElementSibling) if (is(c)) return true;
+    return false;
+  };
+  /**
+   * Typed text in an address the replay loads, and in the page's own: words with spaces between them, or a parameter
+   * that is nothing else. A file or a page named after what was typed (`/winter-tires.jpg`) is the site's.
+   */
+  const inAddress: IsTyped = (t, what) => (what === 2 ? typedText.at(t, 2).length > 0 : /[\s+]/.test(t) ? typedText.at(t, 1).length > 0 : what === 1 && typedText.all(t));
+  const styles = (css: string): string => cleanCss(css, typedText.any() ? inAddress : undefined);
+  /** In a link, which the replay does not load, such a name goes too. */
+  const inLink: IsTyped = (t, what) => typedText.at(t).length > 0 || inAddress(t, what);
+
+  // An editor's lines, and a text's: the text nodes that stand next to each other with no block and no <br> between.
+  /** The text node next to `n` on its line, or null at the line's end. */
+  const beside = (n: Node, after: boolean): Node | null => {
+    for (;;) {
+      let m: Node | null = after ? n.nextSibling : n.previousSibling;
+      if (!m) {
+        const p = n.parentNode as Element | null;
+        if (!p || !INLINE.test(p.localName ?? "")) return null;
+        n = p;
+        continue;
+      }
+      while (m.nodeType === 1 && INLINE.test((m as Element).localName)) {
+        const c: Node | null = after ? m.firstChild : m.lastChild;
+        if (!c) break;
+        m = c;
+      }
+      if (m.nodeType === 3) return m;
+      // an empty element or a comment is passed over
+      if (m.nodeType === 1 && !INLINE.test((m as Element).localName)) return null;
+      n = m;
+    }
+  };
+  /** The text nodes next to `n` on its line, the nearest first: at most `max`, and `room` characters. */
+  const near = (n: Node, after: boolean, max: number, room = Infinity): Node[] => {
+    const out: Node[] = [];
+    for (let x = beside(n, after); x && out.length < max && room > 0; x = beside(x, after)) {
+      out.push(x);
+      room -= x.nodeValue!.length;
+    }
+    return out;
+  };
+  const piece = (n: Node, from = 0, to?: number): string => (n.nodeValue ?? "").slice(from, to).replace(/\0/g, " ");
+  /** Texts with a NUL between them: a line's end to typedTexts, which finds a node's text alone and the whole. */
+  const joined = (line: Node[]): string => line.map((x) => piece(x)).join("\0");
+  /** The texts of lines in pieces, as recorded, for as long as nothing can change the page (one slice, one batch). */
+  let shown = new Map<Node, string>();
+  /** A text of the page's as recorded: typed text in it is dots, also where its line is in pieces (`I have <b>HIV</b>`). */
+  const pageText = (n: Node): string => {
+    const text = n.nodeValue ?? "";
+    if (!/\S/.test(text)) return text;
+    const had = shown.get(n);
+    if (had !== undefined) return had;
+    const part = [n, ...near(n, true, SPAN, SPAN_TEXT)];
+    const lead = near(n, false, AROUND).reverse();
+    const tail = near(part[part.length - 1]!, true, AROUND);
+    // of the texts around the part only the ends next to it: enough for a run
+    const all = [...lead.map((x) => piece(x, -200)), ...part.map((x) => piece(x, 0, MAX_TEXT * 4)), ...tail.map((x) => piece(x, 0, 200))].join("\0");
+    const parts = blot(all, typedText.at(all)).split("\0").slice(lead.length);
+    if (part.length > 1) part.forEach((x, i) => void shown.set(x, parts[i]!));
+    return parts[0]!;
+  };
+
+  /** Takes in what stands in a field, or on the line of an editor that `n` is on. */
+  const take = (n: Node, host: Element | null, done: Set<Node>): void => {
+    if (n.nodeType === 1) {
+      const el = n as Element;
+      const v = isField(el.localName) ? typedIn(el) : undefined;
+      if (v !== undefined) typedText.saw(el, v);
+      // an editor in a shadow root, which the observer does not see: all of it, of which `saw` reads what changed
+      else if (el.getRootNode() !== doc && editorOf(el)) typedText.saw(el, joined(textsIn(el)));
+    } else if (host && !done.has(n)) {
+      const line = [...near(n, false, LINE).reverse(), n, ...near(n, true, LINE)];
+      for (const x of line) done.add(x);
+      // with a little of the lines around it: the app may show two short lines as one text
+      let text = joined(line);
+      const walk = doc.createTreeWalker(host, 4);
+      walk.currentNode = line[0]!;
+      for (let i = 0, x; i < 40 && (x = walk.previousNode()); i += 8 + x.nodeValue!.length) text = x.nodeValue!.slice(-200) + "\n" + text;
+      walk.currentNode = line[line.length - 1]!;
+      for (let i = 0, x; i < 40 && (x = walk.nextNode()); i += 8 + x.nodeValue!.length) text += "\n" + x.nodeValue!.slice(0, 200);
+      typedText.saw(line[0]!, text);
+    }
+  };
+  /** The same, for a node that may be odd. */
+  const learn = (n: Node, host: Element | null, done: Set<Node>): void => {
+    try {
+      take(n, host, done);
+    } catch {
+      /* the next one */
+    }
+  };
+  /** The editor `el` is in, when its text is typed text that may be known: not a secret's, and not what a terminal prints. */
+  const editorOf = (el: Element | null): Element | null => {
+    const host = hostOf(el);
+    return host && levelOf(el, host) === 2 && !closest(host, ".xterm") ? host : null;
+  };
+  const textsIn = (root: Node): Node[] => {
+    const out: Node[] = [];
+    const walk = doc.createTreeWalker(root, 4);
+    while (walk.nextNode()) out.push(walk.currentNode);
+    return out;
+  };
+  /** False on a page nobody has touched, where the browser says so: what a field holds is the page's. */
+  const touched = (): boolean => (g.navigator as { userActivation?: { hasBeenActive?: boolean } } | undefined)?.userActivation?.hasBeenActive !== false;
+  /**
+   * What was typed, from a batch of changes and before any of it is recorded: an app often draws its preview together
+   * with the editor, or before it says that a field has changed.
+   */
+  const learnFrom = (list: MutationRecord[]): void => {
+    // an element that became an editor, or stopped being one
+    for (const m of list)
+      if (m.attributeName === "contenteditable" || m.attributeName === "role") {
+        if (hosts.has(m.target as Element)) lost = true;
+        else hostOf(m.target as Element);
+      }
+    let f = doc.activeElement;
+    while (f?.shadowRoot?.activeElement) f = f.shadowRoot.activeElement;
+    const done = new Set<Node>();
+    if (f) learn(f, null, done);
+    const editors = new Map<Node | null, Element | null>();
+    const around = (p: Node | null): Element | null => {
+      let h = editors.get(p);
+      if (h === undefined) editors.set(p, (h = editorOf(p as Element | null)));
+      return h;
+    };
+    const text = (n: Node): void => learn(n, around(n.parentNode), done);
+    const added = (n: Node): void => {
+      if (n.nodeType === 3) text(n);
+      else if (n.nodeType !== 1) return;
+      else if (around(n.parentNode)) textsIn(n).forEach(text);
+      else for (const h of [n as Element, ...(n as Element).querySelectorAll(EDITOR)]) if (h !== n || h.matches(EDITOR)) textsIn(h).forEach(text);
+    };
+    for (const m of list) {
+      try {
+        // not a field that a script fills: a picked option, a stepper's number or a form's loaded values are the page's
+        if (m.type === "characterData") text(m.target);
+        else if (m.type === "childList") m.addedNodes.forEach(added);
+      } catch {
+        /* an odd node: the next record */
+      }
+    }
+  };
+  /**
+   * What was typed before the recording began: the page's fields and editors, those in open shadow roots as well. A
+   * field that still holds what the page gave it, on a page nobody has touched, is the page's.
+   */
+  const learnPage = (root: Document | ShadowRoot): (() => void)[] => {
+    const out: (() => void)[] = [];
+    const any = touched();
+    const done = new Set<Node>();
+    const each = (sel: string, fn: (el: Element) => void): void =>
+      root.querySelectorAll(sel).forEach((el) => {
+        try {
+          fn(el);
+        } catch {
+          /* an odd element: the next one */
+        }
+      });
+    each(`input,textarea,${EDITOR}`, (el) => {
+      if (isField(el.localName)) {
+        out.push(() => {
+          if (any || typedIn(el) !== (el as HTMLInputElement).defaultValue) learn(el, null, done);
+        });
+      } else if (editorOf(el) === el) for (const n of textsIn(el)) out.push(() => learn(n, el, done));
+    });
+    each("*", (el) => void (el.shadowRoot && out.push(...learnPage(el.shadowRoot))));
+    return out;
+  };
   /** A field's current value as recorded. */
   const typed = (el: Element): string => {
-    const v = (el as HTMLInputElement).value ?? "";
     if (secretField(el)) return "";
-    if (closest(el, "[data-genclass-unmask]")) return cap(maskTextValue(v, false), 200);
-    return maskTyped(v, false);
+    const v = valueOf(el);
+    return unmasked(el) ? cap(maskTextValue(v, false), 200) : maskTyped(v, false);
   };
-  /** One attribute as recorded, or undefined to leave it out. */
-  const attrValue = (el: Element, tag: string, name: string, v: string): string | undefined => {
+  /** An SVG's paint named by the page's whole address (`url(https://app.example/reset?token=...#g)`): only `url(#g)`. */
+  const ownPaint = (v: string): string =>
+    v.replace(/(url\(\s*["']?)([^\s"'()#][^"'()#]*)(?=#)/gi, (m, open: string, u: string) => {
+      try {
+        const at = new URL(u, doc.baseURI);
+        return at.origin === g.location?.origin && at.pathname === g.location.pathname ? open : m;
+      } catch {
+        return m;
+      }
+    });
+  /** One attribute as recorded, or undefined to leave it out. `known`: what is true for all of the element's, found once. */
+  const attrValue = (el: Element, tag: string, name: string, raw: string, known: { host?: Element | null; level?: number } = {}): string | undefined => {
     const n = name.toLowerCase();
-    if (n.startsWith("on") || DROP_ATTR.has(n)) return undefined;
-    if (URL_ATTR.has(n) && /^\s*(javascript|vbscript):/i.test(v)) return undefined;
-    if (tag === "input" || tag === "textarea") {
-      if (n === "value") return (el as HTMLInputElement).type === "hidden" ? undefined : typed(el);
+    if (HANDLER.test(n) || DROP_ATTR.has(n)) return undefined;
+    const loads = LOADS.has(n) || n === "srcset" || n === "imagesrcset";
+    const data = loads && /^\s*data:/i.test(raw);
+    if (data && raw.length > MAX_DATA_URL) return "";
+    // the work on one attribute has a limit; what is cut off here would be cut off below too
+    const v = data ? raw : cap(raw, MAX_ATTR * 4);
+    if (n === "value") {
+      if (isField(tag)) return (el as HTMLInputElement).type === "hidden" ? undefined : typed(el);
+      // a custom element's value is a field's own, copied to its attribute
+      if (tag.indexOf("-") > 0) return unmasked(el) && !secretField(el) ? cap(maskTextValue(v, false), 200) : maskTyped(v, secretField(el));
     }
     if (tag === "iframe" && n === "src") return undefined;
     if ((tag === "video" || tag === "audio" || tag === "source" || tag === "track") && (n === "src" || n === "autoplay")) return undefined;
-    if (tag === "meta" && n === "content" && /refresh/i.test(el.getAttribute("http-equiv") ?? "")) return undefined;
-    if ((n === "src" || n === "href" || n === "srcset") && v.startsWith("data:")) return v.length > MAX_DATA_URL ? "" : v;
-    if (n === "style") return cap(v, MAX_ATTR * 4);
-    // words a person reads (or an app stored on the element): masked like text
-    if (n === "title" || n === "alt" || n === "aria-label" || n === "placeholder") return cap(maskTextValue(v, ctx.maskText || closest(el, "[data-genclass-mask]")), MAX_ATTR);
-    if (n.startsWith("data-") || n === "value") return cap(maskTextValue(v, false), MAX_ATTR);
-    return cap(v, MAX_ATTR);
+    if (n === "style") return styles(v);
+    if (n === "content" && tag === "meta") return META.test(el.getAttribute("name") ?? "") ? cap(v, 200) : undefined;
+    const words = WORDS.test(n);
+    const svg = el.namespaceURI === SVG_NS;
+    /** Sent as it is, but for an e-mail address and a signed token. */
+    const kept = (x: string): string => {
+      const y = hasMail(x) ? x.replace(EMAIL, dots) : x;
+      return cap(y.indexOf("eyJ") < 0 ? y : y.replace(/[\w.-]{16,}/g, (m) => (/eyJ[\w-]{8}/.test(m) && m.indexOf(".") > 0 ? HIDDEN : m)), MAX_ATTR);
+    };
+    // names that styles refer to, and what draws an SVG
+    if (!words && PLAIN.test(n)) {
+      if (n === "class") return kept(v);
+      // a form's token as the name of a hidden field
+      if (n === "name" && tag === "input" && (el as HTMLInputElement).type === "hidden") return kept(hideTokens(v));
+      const host = REFS.test(n) && !svg ? (known.host = hostOf(el)) : null;
+      const level = host && host !== el ? levelOf(el, host) : 0;
+      return level > 1 ? maskTyped(v, level === 3) : kept(blot(v, typedText.at(v, 2)));
+    }
+    if (!words && svg && !loads && !n.startsWith("data-") && !/^\s*[[{<]/.test(v)) {
+      if (secretName(n)) return HIDDEN;
+      return kept(v.indexOf("url(") >= 0 ? styles(ownPaint(v)) : /^(?:d|points|path)$/.test(n) || !typedText.at(v).length ? v : maskTyped(v, false));
+    }
+    if (/^(?:true|false|\d{0,2})$/.test(v)) return v;
+    const host = known.host === undefined ? (known.host = hostOf(el)) : known.host;
+    // an editor's own attributes are the app's words
+    const level = (known.level ??= levelOf(el, host === el ? null : host));
+    if (loads || LEADS.has(n)) {
+      if (/^(javascript|vbscript):/i.test(v.replace(/[\u0000- ]+/g, ""))) return undefined;
+      // where a link leads; one in an editor was typed or pasted there
+      if (!loads || (n.endsWith("href") && (tag === "a" || tag === "area" || tag.indexOf("-") > 0))) return level > 1 ? "#" : cap(cleanLink(v, level > 0, inLink), MAX_ATTR);
+      // a picture pasted into an editor is not the page's, and one drawn as text may say what was typed
+      if (data) return level > 1 || (v.indexOf(";base64,") < 0 && typedText.at(plain(v), 0).length) ? "" : v;
+      // a sheet or an icon is a file of the site's
+      const typedIn = tag === "link" ? undefined : inAddress;
+      return cap(n.endsWith("srcset") ? cleanSrcset(v, typedIn) : cleanSource(v, 0, typedIn), MAX_ATTR);
+    }
+    // typed text in another attribute: inside an editor, or what was typed in a field. With data-genclass-mask every
+    // value but a short state is dots.
+    const at = level ? [] : typedText.at(v);
+    const echo = mirrors(el, v) || (!words && at.length > 0);
+    if (echo || level > 1 || (level === 1 && !words)) return !echo && STATE.test(n) && /^[\w-]{1,20}$/.test(v) ? v : maskTyped(v, level === 3);
+    if (level === 1) return cap(dots(v), MAX_ATTR);
+    if (!words && SECRET.test(n)) return maskTyped(v, false);
+    // the shorter names too (`data-otp`), but for a state (`data-auth-state`) and a word under a row's or a button's name (`data-key="Enter"`)
+    if (!words && secretName(n) && !STATE.test(n) && (/\d/.test(v) || !/(?:key|code)$/.test(n))) return HIDDEN;
+    const t = v.trim();
+    const space = /\s/.test(t);
+    // a title that is an address, not one that is a "?" or a "/"
+    if (!space && (!words || t.length > 1) && /^(?:[a-z][a-z0-9+.-]*:\/\/|mailto:|tel:|sms:|data:|\.{0,2}\/|\?)/i.test(t)) return cap(cleanLink(t, false, inLink), MAX_ATTR);
+    if (words) return cap(maskTextValue(hideTokens(noQuery(blot(v, at))), false), MAX_ATTR);
+    // state a framework keeps in the markup (JSON, a request's headers), and texts that are not on the page as text
+    if (/^[[{]/.test(t) || (t.length > MAX_WORD && /[-:]/.test(n + tag) && !NAME.test(n) && (space || t.length > 100))) return maskTyped(v, false);
+    return cap(maskTextValue(hideTokens(hidePairs(noQuery(v))), false), MAX_ATTR);
+  };
+  /** The same for an element that may be odd: an attribute that cannot be read is left out. */
+  const attrOf = (el: Element, tag: string, name: string, raw: string, known?: { host?: Element | null; level?: number }): string | undefined => {
+    try {
+      return attrValue(el, tag, name, raw, known);
+    } catch {
+      return undefined;
+    }
   };
   /** The text of the linked stylesheets sent in this copy of the page (MAX_SHEETS). */
   let sheetBytes = 0;
@@ -520,13 +1316,13 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       const parts: string[] = [];
       let size = 0;
       for (let i = 0; i < rules.length; i++) {
-        const t = rules[i]!.cssText;
+        const t = cleanCss(rules[i]!.cssText);
         size += t.length + 1;
         if (size > MAX_SHEET) return;
         parts.push(t);
       }
       const css = parts.join("\n");
-      const href = sheet.href ?? el.href ?? "";
+      const href = cleanSource((sheet.href ?? el.href ?? "").split(/[?#]/, 1)[0]!);
       const key = sheetKey(href, css);
       out[":cssbase"] = href;
       if ((st?.k ?? []).includes(key) || pendingKeys.includes(key)) {
@@ -546,9 +1342,10 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   const attrsOf = (el: Element, tag: string): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     const list = el.attributes;
+    const known = {};
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
-      const v = attrValue(el, tag, a.name, a.value);
+      const v = attrOf(el, tag, a.name, a.value, known);
       if (v !== undefined) out[a.name] = v;
     }
     // what a form field shows now (a property, not the markup's attribute)
@@ -570,7 +1367,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
           const rules: string[] = [];
           let size = 0;
           for (let i = 0; i < sheet.cssRules.length && size < MAX_CSS; i++) {
-            const r = sheet.cssRules[i]!.cssText;
+            const r = styles(sheet.cssRules[i]!.cssText);
             size += r.length;
             rules.push(r);
           }
@@ -590,21 +1387,25 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }
     return out;
   };
-  /** The record of one node, or null when it is not recorded (and its subtree neither). */
-  const recordOf = (n: Node, pid: number): NodeRecord | null => {
+  const nodeRecord = (n: Node, pid: number): NodeRecord | null => {
     if (n.nodeType === 3) {
       const p = n.parentNode as Element | null;
       const ptag = p?.localName ?? "";
       let text = n.nodeValue ?? "";
-      if (ptag === "style") text = cap(text, MAX_CSS);
+      if (ptag === "style") text = styles(cap(text, MAX_CSS));
       else if (ptag === "textarea") text = maskTyped(text, p ? secretField(p) : true);
-      else text = cap(maskTextValue(text, ctx.maskText || closest(p, "[data-genclass-mask]")), MAX_TEXT);
+      else {
+        const level = levelOf(p);
+        // the white space between an editor's blocks stays: dots there would be lines of their own
+        if (level > 1) text = /^[\s\u200b-\u200d\u2060]*$/.test(text) ? cap(text, 24) : maskTyped(text, level === 3);
+        else text = cap(maskTextValue(level ? text : pageText(n), level === 1), MAX_TEXT);
+      }
       return [nid(n), pid, 3, text];
     }
     if (n.nodeType !== 1) return null;
     const el = n as Element;
     const tag = (el.localName || el.nodeName || "").toLowerCase();
-    if (!tag || SKIP.has(tag) || ignoredEl(el)) return null;
+    if (!tag || SKIP.has(tag) || has(el, "data-genclass-ignore")) return null;
     if (tag === "base") return null;
     if (tag === "link" && !KEEP_LINK.test(el.getAttribute("rel") ?? "")) return null;
     if (tag === "meta" && el.hasAttribute("http-equiv")) return null;
@@ -619,7 +1420,29 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }
     return [v, pid, el.namespaceURI === SVG_NS ? 2 : 1, tag, attrsOf(el, tag)];
   };
-  const descend = (r: NodeRecord, n: Node): boolean => r[2] !== 3 && !(n as Element).hasAttribute?.("data-genclass-block") && (r[3] as string) !== "iframe";
+  /** The record of one node, or null when it is not recorded (and its subtree neither): an odd text is hidden, an odd element left out. */
+  const recordOf = (n: Node, pid: number): NodeRecord | null => {
+    try {
+      return nodeRecord(n, pid);
+    } catch {
+      if (n.nodeType === 3) return [nid(n), pid, 3, HIDDEN];
+      ids.delete(n);
+      return null;
+    }
+  };
+  const descend = (r: NodeRecord, n: Node): boolean => r[2] !== 3 && !has(n as Element, "data-genclass-block") && (r[3] as string) !== "iframe";
+
+  /** Records `n` and queues its children, the first on top. What is under an odd node is left out. */
+  const visit = (n: Node, pid: number, out: NodeRecord[], stack: [Node, number][]): void => {
+    try {
+      const r = recordOf(n, pid);
+      if (!r) return;
+      out.push(r);
+      if (descend(r, n)) for (let c = n.lastChild; c; c = c.previousSibling) stack.push([c, r[0]]);
+    } catch {
+      /* the next node */
+    }
+  };
 
   /** A subtree's records in document order, synchronously (mutations); null past `max` nodes. */
   const subtree = (root: Node, pid: number, max: number): NodeRecord[] | null => {
@@ -627,11 +1450,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const stack: [Node, number][] = [[root, pid]];
     while (stack.length) {
       const [n, p] = stack.pop()!;
-      const r = recordOf(n, p);
-      if (!r) continue;
-      out.push(r);
+      visit(n, p, out, stack);
       if (out.length > max) return null;
-      if (descend(r, n)) for (let c = n.lastChild; c; c = c.previousSibling) stack.push([c, r[0]]);
     }
     return out;
   };
@@ -650,7 +1470,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       `dev=${device}`,
       `w=${Math.round(g.innerWidth ?? 0)}`,
       `h=${Math.round(g.innerHeight ?? 0)}`,
-      `u=${encodeURIComponent(st?.u ?? routeNow())}`,
+      `u=${encoded(st?.u ?? routeNow())}`,
     ];
     if (end) q.push("e=1");
     return `${ctx.endpoint}?${q.join("&")}`;
@@ -701,7 +1521,9 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     if (buf.length >= MAX_EVENTS) void flush(false);
     else arm();
   };
-  const flush = async (beacon: boolean, end = false): Promise<void> => {
+  /** Sends what is buffered; an error in it ends the recording, and is no unhandled rejection of the page's. */
+  const flush = (beacon: boolean, end = false): Promise<void> => send(beacon, end).catch(() => finish("error"));
+  const send = async (beacon: boolean, end: boolean): Promise<void> => {
     if (!st || !id || (!buf.length && !end)) return;
     if (sending && !beacon) {
       again = true;
@@ -750,7 +1572,6 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     if (stopped || snapping) return;
     const root = doc.documentElement;
     if (!root) return;
-    snapping = true;
     sheetBytes = 0;
     pendingKeys = [];
     const out: NodeRecord[] = [];
@@ -758,11 +1579,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const meta = {
       w: Math.round(g.innerWidth ?? 0),
       h: Math.round(g.innerHeight ?? 0),
-      // the base for relative URLs: the page's origin and path, e-mail-like parts as dots, never the query
-      url: (() => {
-        const l = g.location;
-        return l ? `${l.origin}${maskTextValue(l.pathname, false)}` : "";
-      })(),
+      // the base for relative URLs: the page's origin and path, without e-mail addresses and tokens, never the query
+      url: g.location ? g.location.origin + cleanPath(g.location.pathname, HIDDEN, false, inAddress) : "",
       route: routeNow(),
       dev: device,
       dpr: g.devicePixelRatio ?? 1,
@@ -771,21 +1589,33 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       ...(fresh ? { again: 1 } : {}),
     };
     const step = (): void => {
+      try {
+        copy();
+      } catch {
+        // never into the app, and never a recording that says it runs and sends nothing
+        finish("error");
+      }
+    };
+    const copy = (): void => {
       if (stopped) return;
       const until = clock.now() + SLICE_MS;
+      shown = new Map();
+      // first what was typed before the recording began, so that no copy of it on the page goes as the page's text
+      before ??= learnPage(doc).reverse();
+      while (before.length) {
+        before.pop()!();
+        if (clock.now() > until) return idle(step);
+      }
       while (stack.length) {
         if (clock.now() > until) return idle(step);
         const [n, pid] = stack.pop()!;
         // moved or removed since it was queued: the observer's records bring it where it is now
         if (pid && ids.get(n.parentNode as Node) !== pid) continue;
-        const r = recordOf(n, pid);
-        if (!r) continue;
-        out.push(r);
+        visit(n, pid, out, stack);
         if (out.length > MAX_NODES) {
           snapping = false;
           return finish("too-big");
         }
-        if (descend(r, n)) for (let c = n.lastChild; c; c = c.previousSibling) stack.push([c, r[0]]);
       }
       snapping = false;
       copySeq = st?.s ?? 0;
@@ -797,6 +1627,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       if (queued.length) mutations(queued);
       void flush(false);
     };
+    snapping = true;
     idle(step);
   };
 
@@ -807,6 +1638,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       pendingRecords.push(...list);
       return;
     }
+    shown = new Map();
     const added = new Set<Node>();
     const removed: number[] = [];
     const attrs = new Map<Element, Set<string>>();
@@ -836,7 +1668,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     for (const n of added) {
       const p = n.parentNode;
       // never inside a blocked element: only its box is recorded, whatever is added to it later
-      if (!p || !n.isConnected || !ids.has(p) || (p as Element).hasAttribute?.("data-genclass-block")) continue;
+      if (!p || !n.isConnected || !ids.has(p) || has(p as Element, "data-genclass-block")) continue;
       let inside = false;
       for (let a: Node | null = p; a && a !== doc; a = a.parentNode) if (added.has(a)) inside = true;
       if (inside) continue;
@@ -865,12 +1697,12 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       }
     }
     for (const [el, names] of attrs) {
-      if (!el.isConnected || added.has(el)) continue;
       const v = ids.get(el)!;
-      const tag = (el.localName || "").toLowerCase();
+      if (!el.isConnected || added.has(el) || typeof el.localName !== "string" || typeof el.getAttribute !== "function") continue;
+      const tag = el.localName.toLowerCase();
       for (const name of names) {
         const raw = el.getAttribute(name);
-        const val = raw === null ? null : attrValue(el, tag, name, raw);
+        const val = raw === null ? null : attrOf(el, tag, name, raw);
         if (val !== undefined) ops.push(["a", v, name, val]);
       }
     }
@@ -915,7 +1747,26 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     st.g = (st.g ?? 0) + 1;
     push(what ? ["F", at(), kind, what] : ["F", at(), kind]);
   };
-  const said = (v: unknown, n: number): string => (typeof v === "string" ? cap(maskTextValue(v.replace(/([?&#][^=&#\s"]+)=([^&#\s"]*)/g, "$1=…"), false), n) : "");
+  /** A text of an error or a finding as recorded. `file`: it names a script's file, whose hash is no secret. */
+  const said = (v: unknown, n: number, file = false): string => {
+    if (typeof v !== "string") return "";
+    // an error's text may quote what was typed, also as an address has it
+    let s = cap(v, 2_000).replace(/[^\s/?#&=]+/g, (m) => (m.indexOf("%") >= 0 && typedText.at(plain(m), 1).length ? maskTyped(m, false) : m));
+    s = blot(s, typedText.at(s, 1));
+    s = hidePairs(s).replace(/([?&#][^=&#\s"]+)=([^&#\s"]*)/g, "$1=…").replace(/eyJ[\w.=-]{13,}/g, HIDDEN);
+    return cap(maskTextValue(file ? s : hideTokens(s), false), n);
+  };
+  /**
+   * An error's place, `app-4f2a.js:120`. An inline script's is the last part of the page's address instead, and that
+   * is a one-time link's secret on such a page: it is read as the part after `/verify/` is.
+   */
+  const place = (source: unknown): string => {
+    const v = typeof source === "string" ? cap(source, 2_000) : "";
+    if (/\.(?:[cm]?[jt]sx?|vue|svelte|html?|php|aspx?|jsp)(?![\w-])/i.test(v)) return said(v, 80, true);
+    const end = v.search(/:\d+$|[?#]/);
+    const name = end < 0 ? v : v.slice(0, end);
+    return said(cleanPath("/verify/" + name).slice(8) + v.slice(name.length), 80);
+  };
   const onClick = (e: Event): void => {
     if (e.isTrusted === false) return;
     const m = e as MouseEvent;
@@ -987,16 +1838,31 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   };
   const onInput = (e: Event): void => {
     const el = e.target as Element | null;
-    if (!el || e.isTrusted === false) return;
+    if (!el) return;
+    // the field itself when it is inside a custom element; what a script put there as well (a password manager, dictation)
+    learn((e.composedPath?.()[0] ?? el) as Element, null, new Set());
+    if (e.isTrusted === false) return;
     const v = ids.get(el);
     if (v === undefined) return;
     const tag = (el.localName || "").toLowerCase();
     if (tag === "select") push(["I", at(), v, (el as HTMLSelectElement).selectedIndex]);
     else if (tag === "input" && /^(checkbox|radio)$/i.test((el as HTMLInputElement).type)) push(["I", at(), v, (el as HTMLInputElement).checked === true]);
-    else if (tag === "input" || tag === "textarea") push(["I", at(), v, typed(el)]);
-    else if ((el as HTMLElement).isContentEditable) {
-      /* the observer records the text */
-    }
+    else if (isField(tag)) push(["I", at(), v, typed(el)]);
+    // an editor's text comes from the observer, as dots (recordOf)
+  };
+  /**
+   * What is pasted or dropped, for an app that takes it itself and puts it on the page without any field having held
+   * it. Not in a secret field or one the app shows; a drop only where text is typed, since a page's own cards drop too.
+   */
+  const onGive = (e: Event): void => {
+    const el = (e.composedPath?.()[0] ?? e.target) as Element | null;
+    const on = el?.nodeType === 1 ? el : (el?.parentElement ?? null);
+    const level = on && isField(on.localName) ? (secretField(on) ? 3 : 2) : levelOf(on);
+    // a component that keeps its field to itself (a closed shadow root): it may be a password's, which is never read
+    if (on && on.localName.indexOf("-") > 0 && !on.shadowRoot && level !== 2) return;
+    if (level === 3 || unmasked(on) || (e.type === "drop" && level !== 2)) return;
+    const data = (e as ClipboardEvent).clipboardData ?? (e as DragEvent).dataTransfer;
+    typedText.saw({}, String(data?.getData("text/plain") ?? ""));
   };
   // ------------------------------------------------------------------ paint timings
   // The first and the largest contentful paint of every page view, as the browser's own entries give them
@@ -1028,7 +1894,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   const cleanUrl = (u: string): string => {
     if (!u) return "";
     const scheme = /^(data|blob):/i.exec(u);
-    return scheme ? scheme[0]!.toLowerCase() : cap(maskTextValue(u.split(/[?#]/)[0]!, false), 300);
+    return scheme ? scheme[0]!.toLowerCase() : cap(maskTextValue(cleanSource(u.split(/[?#]/, 1)[0]!, 0, inAddress), false), 300);
   };
   const takeLargest = (vw: View, e: PerfEntry, value: number): void => {
     const el = e.element ?? null;
@@ -1037,7 +1903,10 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     vw.lcp = value;
     vw.el = el;
     vw.tag = el ? cap((el.localName || "").toLowerCase(), 40) : "";
-    vw.key = el && kept ? cap(maskTextValue(elementName(el), false), 120) : "";
+    // in an editor a name is made of what is typed
+    const host = hostOf(el);
+    const name = el && kept && (!host || host === el || levelOf(el, host) < 2) ? elementName(el) : "";
+    vw.key = name && cap(maskTextValue(hideTokens(blot(name, typedText.at(name))), false), 120);
     vw.raw = (kept || !el) && typeof e.url === "string" ? e.url : "";
     vw.url = cleanUrl(vw.raw);
     vw.size = Math.max(0, Math.round(fin(e.size) ?? 0));
@@ -1156,7 +2025,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const path = pathOf(e.name);
     const vw: View = {
       v: views.length,
-      r: path !== null ? (ctx.route(path) ?? "/") : routeNow(),
+      r: path !== null ? routeOf(path) : routeNow(),
       fcp: null,
       lcp: null,
       el: null,
@@ -1190,7 +2059,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     const types = PO?.supportedEntryTypes;
     if (typeof PO !== "function" || !types) return;
     const path = pathOf(navEntry()?.name);
-    views.push({ v: 0, r: path !== null ? (ctx.route(path) ?? "/") : routeNow(), fcp: null, lcp: null, el: null, tag: "", key: "", url: "", raw: "", size: 0, start: 0, sent: "" });
+    views.push({ v: 0, r: path !== null ? routeOf(path) : routeNow(), fcp: null, lcp: null, el: null, tag: "", key: "", url: "", raw: "", size: 0, start: 0, sent: "" });
     try {
       for (const e of g.performance?.getEntriesByType?.("visibility-state") ?? []) if (e.name === "hidden") hides.push(e.startTime);
     } catch {
@@ -1267,6 +2136,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     [g as unknown as EventTarget, "resize", onResize, { passive: true }],
     [doc, "input", onInput, { capture: true, passive: true }],
     [doc, "change", onInput, { capture: true, passive: true }],
+    [doc, "paste", onGive, { capture: true, passive: true }],
+    [doc, "drop", onGive, { capture: true, passive: true }],
     [doc, "visibilitychange", onVisibility, { passive: true }],
     [g as unknown as EventTarget, "pagehide", onPageHide, { passive: true }],
     [g as unknown as EventTarget, "pageshow", onPageShow, { passive: true }],
@@ -1286,7 +2157,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       const r = (origInsert as (...a: unknown[]) => number).apply(this, arguments as unknown as unknown[]);
       try {
         const v = stopped ? undefined : (sheets.get(this) ?? (this.ownerNode ? ids.get(this.ownerNode) : undefined));
-        if (v !== undefined) push(["Ri", at(), v, r, cap(String(rule), MAX_ATTR * 4)]);
+        if (v !== undefined) push(["Ri", at(), v, r, styles(cap(String(rule), MAX_ATTR * 4))]);
       } catch {
         /* never into the app */
       }
@@ -1323,7 +2194,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       if (e.kind === "nav") push(["U", at(), routeNow()]);
       else if (e.kind === "error") {
         const m = ctx.maskText ? said(e.name, 60) : said(e.data?.message, 160) || said(e.name, 60);
-        const s = said(e.data?.source, 80);
+        const s = place(e.data?.source);
         flag("error", { ...(m ? { m } : {}), ...(s ? { s } : {}) });
       }
     } catch {
@@ -1375,6 +2246,13 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   };
 
   const begin = (): void => {
+    try {
+      run();
+    } catch {
+      finish("error");
+    }
+  };
+  const run = (): void => {
     if (stopped) return;
     id = st!.r;
     st!.n = (st!.n ?? 0) + 1;
@@ -1383,6 +2261,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     try {
       mo = new g.MutationObserver!((list) => {
         try {
+          // also while the page is being copied: the next slice may come to the preview
+          learnFrom(list);
           mutations(list);
         } catch {
           /* never into the app */

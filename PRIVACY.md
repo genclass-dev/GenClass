@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-12-18._
+_Last updated: 2026-12-23._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -56,9 +56,14 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   owner sees added up over all visits (where people click most, which pages are slow), and, when the page hits a
   JavaScript error or GenClass reports a problem during the visit, which one: the error's name, the start of its
   message and the file and line it came from (e-mail addresses and long numbers in it are sent as dots). With it we keep your
-  approximate city and country, from our server provider (never your IP address). What the visitor types is
-  sent as dots of the same length; password, card and one-time-code fields are never read; e-mail addresses and long
-  numbers in the page's text are sent as dots; the developer can hide more. Crawlers and automated browsers are not
+  approximate city and country, from our server provider (never your IP address). What the visitor types, in a field
+  or in a text editor, is sent as dots of the same length, and so is the same text where the page shows it again right
+  away and we recognise it (a single word or a short piece inside other text is sent as the page has it); password, card and one-time-code fields are never read; e-mail addresses and long
+  numbers in the page's text are sent as dots; links are sent without what follows a "?" or "#", and secret-looking
+  parts of addresses are left out where we recognise them; the developer can hide more. What the page itself shows is
+  page text, sent as it is shown but for e-mail addresses and long numbers: a comment read back from the website, an
+  address or a key printed on the page, or a password that the website shows outside its field. Websites on runtime
+  0.3.2 or older send text typed in an editor, and whole addresses, as the page has them until their developer updates. Crawlers and automated browsers are not
   recorded, and neither is any visit from the EU, the EEA, the UK, Switzerland or Quebec (we refuse those, from where
   the request comes from). Kept 30 days, shown only to that website's owner and their team, who can delete any recording at once
   (deleting the app deletes all of them), never used to train or evaluate a model. To suggest fixes to that owner, Cluks
@@ -159,9 +164,11 @@ later) can keep their apps in one place. An account stores:
 
 - **An email address:** as Google returned it when you sign in with Google, or as you typed it (trimmed and
   lowercased) when you sign up with an email and a password or add a password to your account, together with whether
-  it is verified (only Google can mark it verified; we do not verify a typed address). A typed address is also your
-  username. We use it for notices about your account and for the reports about your apps described below (which
-  you can change or stop). A GitHub sign-in stores no email.
+  it is verified (only Google can mark it verified). A typed address is also your username. Until somebody with that
+  mailbox confirms it, the only email we send to it by ourselves asks for that confirmation (see "Reports and alerts
+  by email"). Confirming is about email only: it is not a way to sign in, and it does not join the address to another
+  account. We use the address for notices about your account and for the reports about your apps described below
+  (which you can change or stop). A GitHub sign-in stores no email.
 - **Your password, if you set one,** only as a salted one-way hash (PBKDF2-HMAC-SHA256, 600,000 iterations; the
   password itself is never stored or logged), with when it was set and last used, and how many wrong passwords were
   entered for the account in a row and when (to slow down guessing).
@@ -193,11 +200,25 @@ the session cookie, set when you sign in, the device cookie (`__Host-gc_device`,
 right, and short-lived cookies (10 minutes at most) that keep a Google or GitHub sign-in, and the passkey step after
 a password, Google or GitHub, tied to your browser. Sessions end after 30 days in the browser and 90 days for the CLI, or when you sign out
 or revoke them on your account page. To delete your account, choose Delete account on your account page while
-signed in: the account, its password, its passkeys and its sessions are deleted at once, apps created in the account are deleted
-with their stats, and apps that still have a private dashboard link leave the account and keep working through that
-link. If you cannot sign in any more, write to the contact below from an address Google has verified for that
-account, or, if you forgot your password, from the address you sign in with (GenClass cannot email a reset link
-yet); an account id alone is not enough, because it can be known to others.
+signed in: the account, its password, its passkeys and its sessions are deleted at once, apps created in the account
+are deleted with their stats, and apps that still have a private dashboard link leave the account and keep working
+through that link. Besides what other sections of this page say we keep (the diagnostics your apps sent, for example),
+this stays after that:
+
+- For up to 5 days, how many model runs you used on a day (Cluks, `genclass ask`, `genclass suggest` and suggestions
+  from recordings), under a one-way hash of the date and your Google id, GitHub id or verified email, so that deleting an
+  account and making it again does not start the day's limit again. The hash shows no name, address or id, but somebody
+  with access to our database who has your id or address, or guesses it, could work out the hash and find the count.
+- For up to 5 days, how many reports and alerts the account was emailed on a day, under the account's id.
+- If we sent your address the email that asks to confirm it, how many of those went to its mailbox and to its domain on
+  a day, as hashes, for up to 33 days; and if somebody pressed "This wasn't me" in one, a hash of the mailbox and the date,
+  with no end (see [Reports and alerts by email](#reports-and-alerts-by-email)).
+- With no end, under the account's id: the reason you picked, and anything you wrote, when you chose Free for an app,
+  and an AppSumo code you used, so that it works once.
+
+If you cannot sign in any more, write to the contact below from an address Google has verified for that account, or, if
+you forgot your password, from the address you sign in with (GenClass cannot email a reset link yet); an account id
+alone is not enough, because it can be known to others.
 
 ## GenClass on genclass.dev's own pages
 
@@ -236,11 +257,12 @@ and invite links.
 
 The owner of a project can give it to another GenClass account by typing that account's ID (shown on its Account
 settings). We then send one email to that account's address, from report@genclass.dev, saying who asks (their email
-or GitHub login) and which project, with a link that works once for 7 days; we store only a hash of the link. The
+or GitHub login) and which project, with a link that works once for 7 days; we store only a hash of the link. An
+account whose address nobody confirmed cannot be asked and gets no such email. The
 person asking sees the other address only masked (its first letter and its domain). Nothing moves until the other
 account, signed in, accepts. When it does, the project with its key, data and settings belongs to that account, its
 private dashboard link stops working, its alert integrations and linked GitHub repository are removed, and we email
-the old owner that it moved. A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days,
+the old owner, at an address that is confirmed, that it moved. A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days,
 and when either account or the project is deleted.
 
 ## Paid plans, payments and Stripe
@@ -344,10 +366,12 @@ and is deleted the moment the store uninstalls the app.
 
 **What the runtime sends from the store's pages** is what it sends from any site (sections above), to the store's own
 dashboard. Recordings and visitor analytics start only after a shopper allows analytics where the store's cookie
-banner asks (Shopify's Customer Privacy API), and stop if they withdraw it. Recordings never include typed text, card
-or password fields, e-mail addresses or long numbers, and we record no visits from the EU, the EEA, the UK,
-Switzerland or Quebec. Nothing runs on Shopify's checkout. We keep nothing tied to a Shopify customer: a recording
-has no customer id or name.
+banner asks (Shopify's Customer Privacy API), and stop if they withdraw it. In recordings what is typed in a field, e-mail
+addresses and long numbers are dots, card and password fields are never read, and we record no visits from the EU, the
+EEA, the UK, Switzerland or Quebec. While the runtime GenClass loads on the store is 0.3.2 or older, text typed in a
+rich-text editor, and whole addresses, are sent as the page has them. Nothing runs on Shopify's checkout. We keep
+nothing tied to a Shopify customer: a recording has no customer id, and a name only where the store's own page showed
+it as text.
 
 **What we store:** for each store, its myshopify.com address, name and primary domain, the settings chosen in the app,
 the encrypted access token, and the store's GenClass app with its private dashboard link (encrypted). The store's
@@ -366,12 +390,15 @@ sources, devices and clicked elements' names), and Cluks's suggestions from reco
 recording is playing, it also holds that visit written out step by step as for the suggestions (never what anyone
 typed). Never a Shopify token, the store's GenClass key or private link, or anything about a shopper's identity. Its
 suggestions from the store's recordings are made as for any app (same section). We do not store or log the questions,
-the summary or the answers; we keep one number, how many questions the store asked on a day, for 3 days, to hold a
-daily limit. What the staff mark as fixed in the Live view stays in their browser.
+the summary or the answers; we keep two numbers under the store's address, how many questions it asked on a day and
+how many times it had new suggestions made from recordings, for up to 5 days, to hold the daily limits, and for the store's
+app when its last run of suggestions began and how many were tried that day, also for up to 5 days. What the staff mark as
+fixed in the Live view stays in their browser.
 
 **How long:** uninstalling deletes the access token at once and keeps the store's app, so reinstalling finds the same
 dashboard. Forty-eight hours later Shopify asks us to erase the store's data: we delete the store's record and, unless a
-GenClass account holds the store's app, the app and everything kept for it (its counts, recordings and exports).
+GenClass account holds the store's app, the app and everything kept for it (its counts, recordings and exports). The
+two numbers kept for Cluks go with the store's record.
 Requests to send or delete a shopper's data have nothing to act on, because we keep nothing tied to a shopper.
 
 ## The genclass command and suggestions
@@ -407,9 +434,9 @@ dashboard already shows for the app and period (page paths, kinds of problem, co
 coding agent reported and, where the plan has visitor analytics, visits, sources, devices, countries and the names
 of clicked elements) and pass both to a language model (OpenAI's API), then return its answer. No source code is
 involved: we have none. We do not store or log the question, the numbers sent or the answer; we keep the same one
-number as for suggestions, how many model runs an account used on a day, for 3 days. The command says this before
-the first question and waits for the developer's Enter. OpenAI processes it under its API terms, and nothing from it
-is used to train GenClass's own model.
+number as for suggestions, how many model runs an account used on a day, for up to 5 days (after the account is deleted too,
+under a hash: [Accounts](#accounts-on-genclassdev)). The command says this before the first question and waits for the
+developer's Enter. OpenAI processes it under its API terms, and nothing from it is used to train GenClass's own model.
 
 **`genclass fix`** hands a problem to the developer's own coding agent. It builds a prompt on their machine from the
 dashboard's numbers (the kind of problem, the pages, the counts) and starts the agent they have installed with it,
@@ -438,7 +465,8 @@ its own ideas for the app and website designs inspired by real sites (we check t
 return its answer. We do not store or log the digest. Since 12 November 2026 we keep the last answer for each app of
 an account (the ordered checks with their reasons, the ideas and the designs, not the digest), so it can be shown
 again once the day's model runs are used up, and in your GenClass report (below); it is replaced by the next answer
-and deleted with the account. We also keep how many plans an account asked for on a day, for 3 days, to hold each plan's daily limit.
+and deleted with the account. We also keep how many plans an account asked for on a day, for up to 5 days, to hold each plan's
+daily limit (after the account is deleted too, under a hash: [Accounts](#accounts-on-genclassdev)).
 OpenAI processes the digest under its API terms. Nothing from a digest is used to train GenClass's own model.
 
 ## Cluks, the dashboard's helper
@@ -469,26 +497,47 @@ says what gets in its visitors' way. Once a day, and when someone who may read t
 genclass.dev adds up the app's last 400 recordings from those 30 days and writes a dozen of them out step by step,
 then passes that text to a language model (OpenAI's API). It holds page addresses with their ids replaced, the
 visible text of what was clicked (at most 60 characters, with e-mail addresses and long numbers as dots), when text
-was typed but never what (it is dots in every recording), devices, screen sizes, countries, how long each page was
+was typed but never what (an editor's text is never used as the name of what was clicked), devices, screen sizes, countries, how long each page was
 open, how fast it showed, and the errors and problems GenClass saw. For at most 8 of those problems it also holds the
 measured numbers (how many visits met it, how many left or tried again) and what happened just before and after it in
 at most 2 recordings each, so Cluks can say which ones stop visitors. Never a visitor's IP address or city, your
 email, your account id or an app's key. We keep the model's suggestions, and what it said of each problem, with the
 app, for its owner and team, until they are made again or the app is deleted; we do not store or log what was sent.
 
-**What we keep:** we do not store or log your questions, the summary or the answers. We keep one number, how many
-questions your account asked on a day, for 3 days, to hold a daily limit. The conversation stays in your browser tab
-(its session storage) until you close the tab or start a new chat; an agent link is never kept there. OpenAI
-processes what is sent under its API terms, and nothing from it is used to train GenClass's own model.
+**What we keep:** we do not store or log your questions, the summary or the answers. We keep two numbers, how many
+questions your account asked on a day and how many times it had new suggestions made from recordings, for up to 5 days, to
+hold the daily limits (after the account is deleted too, under a hash: [Accounts](#accounts-on-genclassdev)), and for
+each app when its last run began, or failed, and how many were tried that day, also for up to 5 days. The conversation stays
+in your browser tab (its session storage) until you close the tab or start a new chat; an agent link is never kept
+there. OpenAI processes what is sent under its API terms, and nothing from it is used to train GenClass's own model.
 
 ## Reports and alerts by email
 
-An account with an email address gets a GenClass report about its own apps, by default once a day at 13:00 UTC, and
+An account whose email address is confirmed gets a GenClass report about its own apps, by default once a day at 13:00 UTC, and
 an alert when GenClass sees something critical on one of them (an endpoint that keeps failing, a page that stopped
 working for visitors, an app that stopped reporting, problems that jumped within the hour). On the account's Email
 reports page (genclass.dev/account/report), or from the links at the foot of every report, you can get it every hour
 (only when something happened), every day, week or month, turn the alerts off, or stop both. Stopping takes one click
-and needs no sign-in; most mail apps also show it as Unsubscribe.
+and needs no sign-in; most mail apps also show it as Unsubscribe. Stopped from an email, the reports and alerts start
+again only when somebody with that mailbox confirms the address again; nobody signed in to the account can start them.
+
+**Anyone can type anyone's address, so a typed one is asked first.** An address Google vouched for is confirmed.
+Any other gets one email that asks to confirm it, when it is typed, and no report, alert, reminder or test until somebody
+opens its link and presses Confirm. An account made before we began to ask, in December 2026, counts as confirmed and
+gets no such email. That email holds nothing the account's maker wrote. It can be sent again from the account: at most
+3 times a day per account and per address, and 6 times in 30 days per address, whoever asks. To addresses at one domain
+that is not a large mail provider's we send at most 10 a day and 60 in 30 days that nobody confirms. To an address
+somebody typed at genclass.dev/unsubscribe we never send this email by ourselves; it goes there only when somebody
+signed in to an account with that address, or using a link from its emails, asks for it: at most one in 30 days.
+
+**Your address was used without you?** The link's page also has "This wasn't me". That button has no end date and works
+after the account was deleted too. Press it, and no GenClass account can make us email that address a report, an alert or
+this question again. That covers the ways to write the address that we know lead to one mailbox: capitals, anything after a "+",
+Gmail's dots and googlemail.com, Proton's dots, hyphens, underscores and other domains, and Fastmail's
+anything@name.fastmail.com. We cannot know which other addresses are yours, such as other names at your own domain:
+press the button for each, or write to mehar@genclass.dev. If you have a GenClass account of your own at that mailbox,
+the page names it first, because its emails stop too. To have the account that used your address deleted, write to
+mehar@genclass.dev.
 
 A report holds what your apps' dashboards already show you under each app's plan (the counts, the problems by kind and
 page, the measured checks, the errors your visitors' recordings show and what Cluks said of them, visitor numbers when
@@ -500,8 +549,14 @@ problems (titles, counts, page names, what recordings show of each and what Cluk
 message, your email, your account id, an app's key or anything a visitor typed) are sent to OpenAI's API, with the same key as `genclass ask`, so a model can write the short summary at the top; it
 is not stored or logged. The report is sent only to your account's email, through Cloudflare Email Sending, from
 report@genclass.dev. We keep, per account, how often you chose and when the last report went out, how many emails it
-was sent on a day (for 3 days, to cap them), and when each alert last went out per app (7 days), so an alert is sent
-once a day at most.
+was sent on a day (for up to 5 days, to cap them), and when each alert last went out per app (up to 8 days), so an alert is sent
+once a day at most. We also keep, per account, which address was confirmed, when we last asked and when the emails were
+stopped, and a SHA-256 hash of its address in its simplest form, to find accounts at one mailbox (we keep the same
+hash with an address typed at genclass.dev/unsubscribe); how many of those questions went out on a day, per account, per
+mailbox and per domain (up to 33 days; the mailbox and the domain as hashes); and, for a mailbox that said "This wasn't me",
+that hash and the date, with no end, because without it we would write to it again. The link in the email holds the hash
+too, so the button works without the account. The hash is not the address, but somebody who already has an address could
+check whether it is on the list.
 
 ## Where it goes and how long we keep it
 

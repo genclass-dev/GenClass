@@ -128,7 +128,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
     expect(one).not.toContain("────");
     const all = await printed(async () => expect(await fix({ cwd: dir, print: true }, deps)).toBe(0));
     expect(all.startsWith("Fix the problems GenClass found in this web app (shop).\n")).toBe(true);
-    expect(all).toContain("- Double submits, 14 times, on /checkout.");
+    expect(all).toMatch(/\n- Double submits, 14 times\. .+\n {2}Pages: \/checkout\n/);
     const errs: string[] = [];
     const spy = (await import("vitest")).vi.spyOn(process.stderr, "write").mockImplementation(((s: unknown) => (errs.push(String(s)), true)) as never);
     try {
@@ -165,7 +165,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
       expect(flat).toContain("Back from Claude Code.");
       expect(started).toHaveLength(1);
       expect(started[0]).toMatchObject({ agent: "claude", cwd: dir });
-      expect(started[0]!.prompt).toContain("stale responses, 11 times in the last 7 days, on /search (9), /checkout (2).");
+      expect(started[0]!.prompt).toContain("stale responses, 11 times in the last 7 days.\n");
     } finally {
       process.stdout.columns = cols;
     }

@@ -108,10 +108,10 @@ describe("cli (AGENT.md §4.4)", () => {
   it("init connects the app's dev build with the runtime CLI it pins, said first; only when that does not finish are the lines printed", () => {
     const dir = mkdtempSync(join(tmpdir(), "gc-init-"));
     writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { vite: "7" } }));
-    const runs: { cmd: string; args: string[]; cwd: string }[] = [];
+    const runs: { args: string[]; cwd: string }[] = [];
     const ok = io(dir);
-    expect(init(ok, { link: true, yes: true, run: (cmd, args, cwd) => (runs.push({ cmd, args, cwd }), 0) })).toBe(0);
-    expect(runs).toEqual([{ cmd: "npx", args: ["-y", `@genclass/runtime@${RUNTIME_VERSION}`, "init", "--agent-link", "--cwd", dir, "--yes"], cwd: dir }]);
+    expect(init(ok, { link: true, yes: true, run: (args, cwd) => (runs.push({ args, cwd }), 0) })).toBe(0);
+    expect(runs).toEqual([{ args: ["init", "--agent-link", "--cwd", dir, "--yes"], cwd: dir }]);
     const said = ok.o.join("");
     expect(said).toContain(`Running: npx -y @genclass/runtime@${RUNTIME_VERSION} init --agent-link --cwd ${dir} --yes`);
     expect(said).toContain("Left to do: reload your agent's MCP servers (Claude Code: /mcp) or start a new agent session in this folder");
@@ -167,6 +167,11 @@ describe("cli (AGENT.md §4.4)", () => {
     expect(existsSync(join(dir, ".mcp.json"))).toBe(false);
     expect(existsSync(join(dir, ".claude"))).toBe(false);
     expect(x.o.join("")).toContain("init");
+    // the help names the package npx needs, and so do the notes in the package
+    expect(x.o.join("")).toContain(`(with npx: npx -y @genclass/mcp@${VERSION} <command>)`);
+    const notes = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    expect(notes).toContain("`npx -y @genclass/mcp@<version> <command>`");
+    expect(notes).not.toMatch(/not (?:a )?packages? of ours/i);
   });
 
   it("init refuses to rewrite a .mcp.json it cannot parse", () => {

@@ -979,8 +979,11 @@ export interface InitOptions {
    * the text of each linked stylesheet it can read, once per recording, and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
    * tab is visible, and flags for rage clicks, errors and GenClass findings. The dashboard plays each recording
    * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, every plan).
-   * Never a script, an inline handler, the query string, a hidden input, a password, card or one-time-code field;
-   * typed values are dots of the same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`;
+   * Never a script, an inline handler, the page's or a link's query string, a hidden input, a password, card or
+   * one-time-code field; typed text is dots of the same length (at most 24) unless a field or an ancestor has
+   * `data-genclass-unmask`: a field's value, the text in an editor (`contenteditable`, `role="textbox"`, code editors),
+   * and what the app shows again of it on the same page (LIVE-WATCH.md section 1 says what is found). Image and style addresses lose the parameters that look
+   * secret, `<meta>` contents stay in the page but for what a replay needs, tokens and long texts in attributes are dots;
    * e-mail addresses and runs of 9 or more digits in text (a phone number's bracketed area code included) are dots;
    * `data-genclass-mask` turns an element's text into dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
    * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)

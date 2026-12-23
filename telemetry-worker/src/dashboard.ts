@@ -3,6 +3,8 @@
 // - A token (`gc_` + 22 base62) identifies one web app. It is public (ships in client code) and only lets data be
 //   sent. The dashboard secret (32 base62) is private; only its SHA-256 hex is stored.
 // - Aggregates are counters per (token, UTC day | UTC hour, metric, key). No situation text, no IP, no user agent.
+// - A token is public, so the rows one app can add are bounded (src/rows.ts): keys past a metric's limit count under
+//   "(other)", and page-load state and visits have a ceiling a day.
 // - Totals are exact: page loads, decisions, detections (and by diagnosis), acted, triggers and the loss counters come
 //   from each page load's cumulative `summary` once it arrives, and from its events until then, through a per-page-load
 //   high-water mark (sessions table) updated under optimistic concurrency, so a repeated, split or concurrently
@@ -45,6 +47,8 @@
 
 import { applyDemo, demoData } from "./demo.js";
 import { json, readCapped } from "./http.js";
+import { cleanRows, kindKey, pageAsSent, pageName, plainText } from "./names.mjs";
+import { addCounters, BOOKKEEPING, byteLength, countKeys, dayBefore, keyCounts, keyLimit, OTHER, otherKey, PAGE_LOAD_SLOTS, READ_ROWS, readAll, readKeys, readPerBucket, readTotals, ROW_LIMITS, ROWS_METRIC, rowsToday, visitPlaces, WAYS_IN } from "./rows.js";
 import { errorRow, type ErrorRow, type Frame } from "./sentry.js";
 
 export const TOKEN_RE = /^gc_[A-Za-z0-9]{22}$/;
@@ -53,7 +57,7 @@ export const SECRET_RE = /^[A-Za-z0-9]{32}$/;
 export const PROJECT_ID_RE = /^[0-9a-f]{16}$/;
 export const RECENT_CAP = 500;
 export const RETENTION_DAYS = 90;
-/** Distinct counters one batch may touch (bounds D1 writes per batch). */
+/** Distinct counters one batch may touch (bounds D1 writes per batch); keys past it are counted under "(other)". */
 export const MAX_COUNTERS = 300;
 /** Distinct interaction analytics counters one batch may touch, on top of MAX_COUNTERS. */
 export const MAX_IX_COUNTERS = 200;
@@ -64,7 +68,6 @@ export const ERROR_KINDS = 200;
 /** Kinds of error one batch may write a row for (bounds D1 writes per batch; every error is still counted). */
 const ERROR_ROWS = 20;
 const KEY_MAX = 120;
-const ROWS_PER_STMT = 16; // 5 bound params per row; D1 allows 100 per statement
 
 // --------------------------------------------------------------------------------------------- D1 subset
 
@@ -272,8 +275,17 @@ class Counters {
     if (!(n > 0) || !Number.isFinite(n)) return;
     const k = `${metric}\u0000${key ?? ""}`;
     const prev = this.m.get(k);
-    if (prev === undefined && this.m.size >= this.cap) return;
+    // past the cap a new key is counted under "(other)"; totals and closed sets (a few keys each) always have a place
+    if (prev === undefined && this.m.size >= this.cap && keyLimit(metric, key ?? "", false) !== null) return this.add(metric, otherKey(metric), n);
     this.m.set(k, (prev ?? 0) + n);
+  }
+  /** Metric, key and count of each. */
+  *entries(): Generator<[string, string, number]> {
+    // a metric's name has no NUL; a key can hold one (it is a sender's text), so only the first one ends the name
+    for (const [k, n] of this.m) {
+      const at = k.indexOf("\u0000");
+      yield [k.slice(0, at), k.slice(at + 1), n];
+    }
   }
 }
 
@@ -320,7 +332,11 @@ const EXACT_KEY_MAX = 64;
 const MAX_RANGES = 16;
 /** Tries when another batch of the same page load updates its state at the same time. */
 const MAX_ATTEMPTS = 4;
-const STATE_MAX = 64 * 1024;
+/**
+ * A page load's state, at most (bytes). An ordinary one has 2 KB; the largest the runtime's own names can make, a visit
+ * to 20 pages with findings on each and every count there is, 5 KB.
+ */
+export const STATE_MAX = 8 * 1024;
 
 const obj = (v: unknown): Ev => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Ev) : {});
 const cutKey = (k: string): string => [...k.trim()].slice(0, EXACT_KEY_MAX).join("");
@@ -450,7 +466,6 @@ const IX_FIELDS: [string, string][] = [
   ["dead", "ix_dead"],
 ];
 const chars = (s: string, n: number): string => [...s].slice(0, n).join("");
-const IX_NAV = new Set(["load", "reload", "back_forward", "push", "back", "forward", "pop"]);
 /** Routes of a path the collector keeps, and the key's length. */
 const IX_PATH_STEPS = 5;
 const IX_PATH_MAX = 240;
@@ -508,7 +523,7 @@ function interactions(ix: Counters, e: Ev, visits: Map<string, VisitPart>, count
   }
   if (Array.isArray(e.scroll)) for (const m of new Set(e.scroll)) if (IX_MILESTONES.has(m as number)) ix.add("ix_scroll", `${route}\t${m}`);
   if (e.start === true) {
-    const nav = typeof e.nav === "string" ? (IX_NAV.has(e.nav) ? e.nav : "(other)") : undefined;
+    const nav = typeof e.nav === "string" ? (WAYS_IN.has(e.nav) ? e.nav : OTHER) : undefined;
     if (nav) {
       ix.add("ix_arrive", nav);
       ix.add("ix_arrive", `${route}\t${nav}`);
@@ -754,8 +769,10 @@ export function summarize(batch: AggBatch): {
  * that carried it (events before it are in that count), `seen` the event seq ranges already counted, `rev` a revision
  * bumped on every write (the concurrency guard). `base`: what was counted
  * before is unknown except for these metrics (state written by the previous worker version, or a page load quiet for
- * longer than SESSION_KEEP_MS whose state was swept); the next summary then sets the baseline for the other metrics
- * instead of being counted, so nothing is counted twice.
+ * longer than SESSION_KEEP_MS whose state was swept, or one whose place another page load took); the next summary then
+ * sets the baseline for the other metrics instead of being counted, so nothing is counted twice. `cut`: the same for
+ * these metrics only, whose keys were too much text to keep (stateJson). `id`: in a row page loads share
+ * (PAGE_LOAD_SLOTS), the one it belongs to now.
  */
 export interface SidState {
   v: 2;
@@ -765,6 +782,8 @@ export interface SidState {
   seen: [number, number][];
   hw: Exact;
   base?: string[];
+  cut?: string[];
+  id?: string;
 }
 
 /** Read a sessions row (null when there is none). Exported for tests. */
@@ -796,6 +815,8 @@ export function parseState(raw: string | null | undefined, summary?: SummaryValu
       hw: exactOf(j.hw),
     };
     if (Array.isArray(j.base)) st.base = strs(j.base);
+    if (Array.isArray(j.cut)) st.cut = strs(j.cut);
+    if (typeof j.id === "string") st.id = j.id;
     return st;
   }
   const st = fresh();
@@ -854,13 +875,15 @@ export function advance(prev: SidState, contribs: Contribution[], seqs: number[]
       }
     }
   }
+  // what was counted before is not known for these: a summary's value is their baseline, its events are counted
+  const pending = (m: string) => (prev.base !== undefined && !prev.base.includes(m)) || prev.cut?.includes(m) === true;
   const delta: Exact = {};
   const hw: Exact = {};
   for (const [m, row] of Object.entries(want)) {
     for (const [k, w] of Object.entries(row)) {
       const have = prev.hw[m]?.[k] ?? 0;
       // baseline pending: count this batch's new events, not the summary's jump (that was partly counted before)
-      const d = prev.base && sum && !prev.base.includes(m) ? (fresh[m]?.[k] ?? 0) : Math.max(0, w - have);
+      const d = sum && pending(m) ? (fresh[m]?.[k] ?? 0) : Math.max(0, w - have);
       if (d > 0) put(delta, m, k, d, true);
       if (Math.max(have + d, w) > 0) put(hw, m, k, Math.max(have + d, w), false);
     }
@@ -869,14 +892,30 @@ export function advance(prev: SidState, contribs: Contribution[], seqs: number[]
   if (sum) for (const m of Object.keys(sum.values)) cov[m] = Math.max(cov[m] ?? -1, sum.seq);
   const next: SidState = { v: 2, rev: (prev.rev ?? 0) + 1, sb: sum ? sum.seq : prev.sb, cov, seen: addRanges(prev.seen, seqs), hw };
   if (prev.base && !sum) next.base = prev.base;
+  const cut = prev.cut?.filter((m) => !sum || !(m in sum.values));
+  if (cut?.length) next.cut = cut;
   return { next, delta };
 }
 
+/**
+ * The state as JSON, at most STATE_MAX bytes. One that is larger (only a made-up page load's) leaves out the counts of
+ * the metric with the most text in its keys, then the next one's: such a metric is `cut`, its later events are counted
+ * and its next summary is a baseline. The plain totals, a number each, always stay, so they stay exact.
+ */
 function stateJson(s: SidState): string {
   let j = JSON.stringify(s);
-  if (j.length > STATE_MAX && s.seen.length > 1) {
-    // only an adversarial client gets here; one range keeps the state bounded (late events are skipped, never doubled)
-    j = JSON.stringify({ ...s, seen: [[s.seen[0]![0], s.seen[s.seen.length - 1]![1]]] });
+  if (byteLength(j) <= STATE_MAX) return j;
+  const hw = { ...s.hw };
+  const cut = new Set(s.cut);
+  const bySize = Object.entries(s.hw)
+    .filter(([, row]) => Object.keys(row).some((k) => k !== ""))
+    .map(([m, row]) => [m, byteLength(JSON.stringify(row))] as const)
+    .sort((a, b) => b[1] - a[1]);
+  for (const [m] of bySize) {
+    delete hw[m];
+    cut.add(m);
+    j = JSON.stringify({ ...s, hw, cut: [...cut] } satisfies SidState);
+    if (byteLength(j) <= STATE_MAX) break;
   }
   return j;
 }
@@ -888,35 +927,23 @@ interface Guard {
   rev: number | null;
 }
 
-function upserts(db: D1Like, table: "daily" | "hourly", col: "day" | "hour", token: string, bucket: string, counters: Counters, guard?: Guard): D1Stmt[] {
-  const entries = [...counters.m];
-  const out: D1Stmt[] = [];
-  for (let i = 0; i < entries.length; i += ROWS_PER_STMT) {
-    const chunk = entries.slice(i, i + ROWS_PER_STMT);
-    const rows = chunk.map(() => "(?, ?, ?, ?, ?)").join(", ");
-    const conflict = ` ON CONFLICT (token, ${col}, metric, key) DO UPDATE SET count = count + excluded.count`;
-    // guarded: applies only while the page load's state still has the revision this batch read (see aggregate)
-    const sql = guard
-      ? `INSERT INTO ${table} (token, ${col}, metric, key, count) SELECT column1, column2, column3, column4, column5 FROM (VALUES ${rows}) ` +
-        `WHERE (SELECT ${REV_OF("counts")} FROM sessions WHERE sid_hash = ?) IS ?` +
-        conflict
-      : `INSERT INTO ${table} (token, ${col}, metric, key, count) VALUES ${rows}` + conflict;
-    const params: unknown[] = [];
-    for (const [k, n] of chunk) {
-      const [metric, key] = k.split("\u0000") as [string, string];
-      params.push(token, bucket, metric, key, n);
-    }
-    if (guard) params.push(guard.sidHash, guard.rev);
-    out.push(db.prepare(sql).bind(...params));
-  }
-  return out;
-}
+/** Counters for a bucket, while the page load's state still has the revision this batch read (see aggregate). */
+const guarded = (g: Guard) => ({ sql: `(SELECT ${REV_OF("counts")} FROM sessions WHERE sid_hash = ?5) IS ?6`, params: [g.sidHash, g.rev] });
 
 /**
  * Aggregate one accepted batch for a known token. The event counters, recent rows and last_event go in one
  * db.batch() with the exact totals; those are guarded by the page load's state revision and the state is written last
  * in the same transaction. When another batch of the same page load wrote its state in between, the guarded part did
  * nothing: read the state again and retry that part alone (the event counters are never written twice).
+ *
+ * What one app can add is bounded (src/rows.ts). Past the day's ROW_LIMITS:
+ * - page_loads: a new page load's state goes into one of the app's PAGE_LOAD_SLOTS rows, the one its id falls on, and
+ *   takes the place of the page load that had it. Its totals are as exact as any other's while the row is its own. One
+ *   that lost its place between two of its batches goes on by its events, and its next summary is a baseline: what only
+ *   that summary says is not counted, and nothing is counted twice. Two page loads share a row once in 65,536. A page
+ *   load that has a row of its own keeps it.
+ * - visits: a new visit gets no row, so it is missing from entry and exit pages, bounces and funnels; its page views
+ *   and clicks go on, and it is counted (ix_unkept: visitStats adds those). A visit that has a row keeps it.
  */
 export async function aggregate(db: D1Like, token: string, batch: AggBatch, now: Date): Promise<void> {
   const { counters, ix, recent, exact, seqs, summary, visits, errors } = summarize(batch);
@@ -924,13 +951,7 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
   const day = dayKey(now);
   const hour = hourKey(now);
 
-  const plain: D1Stmt[] = [
-    ...upserts(db, "daily", "day", token, day, counters),
-    ...upserts(db, "hourly", "hour", token, hour, counters),
-    ...upserts(db, "daily", "day", token, day, ix),
-    ...upserts(db, "hourly", "hour", token, hour, ix),
-    db.prepare("UPDATE projects SET last_event = ?1, first_event = COALESCE(first_event, ?1) WHERE token = ?2").bind(iso, token),
-  ];
+  const plain: D1Stmt[] = [db.prepare("UPDATE projects SET last_event = ?1, first_event = COALESCE(first_event, ?1) WHERE token = ?2").bind(iso, token)];
   for (const r of recent) {
     plain.push(
       db
@@ -945,29 +966,6 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
         .bind(token, RECENT_CAP - 1),
     );
   }
-  // each visit's row: created by its first batch, then its exit page, page count and (up to VISIT_ROUTES) routes
-  for (const [v, part] of visits) {
-    plain.push(
-      db
-        .prepare(
-          "INSERT INTO visits (visit_hash, token, started, updated, entry, exit, pages, routes) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-            "ON CONFLICT (visit_hash) DO UPDATE SET updated = excluded.updated, exit = excluded.exit, pages = visits.pages + excluded.pages, " +
-            "routes = CASE WHEN visits.pages >= ? THEN visits.routes ELSE visits.routes || excluded.routes END",
-        )
-        .bind(
-          (await sha256Hex(`${token}:visit:${v}`)).slice(0, 32),
-          token,
-          iso,
-          iso,
-          part.routes[0],
-          part.routes[part.routes.length - 1],
-          part.routes.length,
-          part.routes.map((r) => `\t${r}\t`).join(""),
-          VISIT_ROUTES,
-        ),
-    );
-  }
-
   // each kind of error's row (src/sentry.ts): created by its first one, then its latest one's message and stack
   for (const r of errors) {
     plain.push(
@@ -989,29 +987,107 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
   }
 
   const sidHash = (await sha256Hex(`${token}:${batch.sid}`)).slice(0, 32);
+  // the shared row this page load falls on, used past the day's limit
+  const slot = `${token}:${parseInt(sidHash.slice(0, 8), 16) % PAGE_LOAD_SLOTS}`;
+  const visitRows = new Map<string, VisitPart>();
+  for (const [v, part] of visits) visitRows.set((await sha256Hex(`${token}:visit:${v}`)).slice(0, 32), part);
+
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const row = await db.prepare("SELECT counts FROM sessions WHERE sid_hash = ?").bind(sidHash).first<{ counts: string }>();
-    const prev = parseState(row?.counts, summary);
+    // the page load's state, in a row of its own or in a shared one; how many rows the app has added today, and the day
+    // before (a page load that began then); and the visits of this batch that have a row
+    const row = await db
+      .prepare(
+        `SELECT (SELECT counts FROM sessions WHERE sid_hash = ?1) AS counts, (SELECT counts FROM sessions WHERE sid_hash = ?5) AS shared, ` +
+          `${rowsToday("page_loads", "?2", "?3")} AS loads, ${rowsToday("page_loads", "?2", "?4")} AS before` +
+          (visitRows.size
+            ? `, ${rowsToday("visits", "?2", "?3")} AS visits, (SELECT json_group_array(json_array(visit_hash, pages, length(CAST(entry || routes AS BLOB)), length(CAST(exit AS BLOB)))) FROM visits WHERE visit_hash IN (SELECT value FROM json_each(?6))) AS known`
+            : ""),
+      )
+      .bind(sidHash, token, day, dayBefore(day), slot, ...(visitRows.size ? [JSON.stringify([...visitRows.keys()])] : []))
+      .first<{ counts: string | null; shared: string | null; loads: number; before: number; visits?: number; known?: string }>();
+    const full = (Number(row?.loads) || 0) >= ROW_LIMITS.page_loads;
+    const shared = row?.shared == null ? null : parseState(row.shared);
+    const own = row?.counts != null;
+    const resident = !own && shared?.id === sidHash;
+    const inSlot = !own && (resident || full);
+    const prev = parseState(own ? row!.counts : resident ? row!.shared : null, summary);
+    if (!own && !resident) {
+      // new here. Unless this is a page load's first batch, one that came while the app was past its limit may have
+      // been counted already and lost its place since
+      if ((full || (Number(row?.before) || 0) >= ROW_LIMITS.page_loads) && !exact.some((x) => x.m === "sessions")) prev.base = [];
+      if (inSlot) prev.rev = shared?.rev ?? null;
+    }
+    const at = inSlot ? slot : sidHash;
     const { next, delta } = advance(prev, exact, seqs, summary);
+    const state = stateJson(inSlot ? { ...next, id: sidHash } : next);
     const ec = new Counters();
     for (const [m, r] of Object.entries(delta)) for (const [k, n] of Object.entries(r)) ec.add(m, k, n);
-    const guard: Guard = { sidHash, rev: prev.rev };
+    const guard = guarded({ sidHash: at, rev: prev.rev });
     // a batch whose every event was already counted is a repeat: its event counters and recent rows are skipped too
     const repeat = seqs.length > 0 && seqs.every((q) => prev.seen.some(([lo, hi]) => q >= lo && q <= hi));
+    const once: D1Stmt[] = [];
+    if (attempt === 0 && !repeat) {
+      const v = visitStmts(db, token, iso, visitRows, Number(row?.visits) || 0, row?.known);
+      if (v.unkept) ix.add(UNKEPT, "", v.unkept);
+      const all = [...counters.entries(), ...ix.entries()];
+      once.push(...addCounters(db, "daily", token, day, [...all, [ROWS_METRIC, "visits", v.added]]), ...addCounters(db, "hourly", token, hour, all), ...plain, ...v.stmts);
+    }
+    const added: [string, string, number] = [ROWS_METRIC, "page_loads", own || inSlot ? 0 : 1];
     const out = await db.batch([
-      ...(attempt === 0 && !repeat ? plain : []),
-      ...upserts(db, "daily", "day", token, day, ec, guard),
-      ...upserts(db, "hourly", "hour", token, hour, ec, guard),
+      ...once,
+      ...addCounters(db, "daily", token, day, [...ec.entries(), added], guard),
+      ...addCounters(db, "hourly", token, hour, ec.entries(), guard),
       db
         .prepare(
           "INSERT INTO sessions (sid_hash, token, day, counts) VALUES (?, ?, ?, ?) ON CONFLICT (sid_hash) DO UPDATE SET counts = excluded.counts, day = excluded.day " +
             `WHERE ${REV_OF("sessions.counts")} IS ? RETURNING sid_hash`,
         )
-        .bind(sidHash, token, day, stateJson(next), prev.rev),
+        .bind(at, token, day, state, prev.rev),
     ]);
     const res = out[out.length - 1] as { results?: unknown[] } | null | undefined;
     if (res?.results?.length) return;
   }
+}
+
+/** Counter: visits past the day's limit, which have no row. */
+const UNKEPT = "ix_unkept";
+
+/**
+ * Each visit's row: created by its first batch, then its exit page, page count and (up to VISIT_ROUTES) routes.
+ * `known`: the visits of this batch that have a row ([hash, pages, bytes of its entry page and routes, bytes of its
+ * exit page]). `rows`: the places the app's visits took today; past the limit a visit without a row gets none, and a
+ * row whose text would take another place keeps the text it has. `added`: the places this takes. `unkept`: the visits
+ * it opened that got no row.
+ */
+function visitStmts(db: D1Like, token: string, iso: string, visits: Map<string, VisitPart>, rows: number, known: string | undefined): { stmts: D1Stmt[]; added: number; unkept: number } {
+  const had = new Map<string, [number, number, number]>();
+  for (const [hash, ...x] of JSON.parse(known ?? "[]") as [string, number, number, number][]) had.set(hash, x);
+  let added = 0;
+  let unkept = 0;
+  const stmts: D1Stmt[] = [];
+  for (const [hash, part] of visits) {
+    const was = had.get(hash);
+    const entry = part.routes[0]!;
+    const exit = part.routes[part.routes.length - 1]!;
+    const routes = was && was[0] >= VISIT_ROUTES ? "" : part.routes.map((r) => `\t${r}\t`).join("");
+    const more = visitPlaces((was ? was[1] : byteLength(entry)) + byteLength(routes) + byteLength(exit)) - (was ? visitPlaces(was[1] + was[2]) : 0);
+    if (more > 0 && rows + added + more > ROW_LIMITS.visits) {
+      if (was) stmts.push(db.prepare("UPDATE visits SET updated = ?, pages = pages + ? WHERE visit_hash = ?").bind(iso, part.routes.length, hash));
+      else if (part.entry) unkept++;
+      continue;
+    }
+    added += Math.max(0, more);
+    stmts.push(
+      db
+        .prepare(
+          "INSERT INTO visits (visit_hash, token, started, updated, entry, exit, pages, routes) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT (visit_hash) DO UPDATE SET updated = excluded.updated, exit = excluded.exit, pages = visits.pages + excluded.pages, " +
+            "routes = CASE WHEN visits.pages >= ? THEN visits.routes ELSE visits.routes || excluded.routes END",
+        )
+        .bind(hash, token, iso, iso, entry, exit, part.routes.length, routes, VISIT_ROUTES),
+    );
+  }
+  return { stmts, added, unkept };
 }
 
 // --------------------------------------------------------------------------------------------- stats
@@ -1020,6 +1096,8 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
 export type Range = "24h" | "7d" | "30d" | "90d" | "1y";
 export const RANGES: Range[] = ["24h", "7d", "30d"];
 const SERIES_METRICS = ["sessions", "decisions", "detections", "acted", "possible", "checks", "ix_views", "ix_sessions"];
+/** The totals compared with the period before. */
+const PREV_METRICS = ["sessions", "detections", "acted", "checks", "ix_views", "ix_sessions"];
 
 export interface Stats {
   name: string;
@@ -1058,6 +1136,11 @@ export interface Stats {
    * (src/sentry.ts), the latest first, at most 50; `totals.errors` counts every one. Absent from the sample's stats.
    */
   errors?: ErrorKind[];
+  /**
+   * Metrics whose list may miss names: on some day of the period the app was sent more of them than can be read
+   * (src/rows.ts countKeys; only a day from before the limits there). Totals and the counts listed are right.
+   */
+  partial?: string[];
   /** The recorded demo's estimate stands in for the measured counts (src/demo.ts). */
   demo?: boolean;
   /** What the app's plan leaves out of this answer (stripAnalytics); absent when it leaves nothing out. */
@@ -1158,25 +1241,20 @@ export const PROBLEM_DETAIL = ["detect_issue", "detect_route", "detect_diagnosis
 export async function holdProblems(db: D1Like, s: Stats, token: string, lock: NonNullable<StatsLock["limit"]>): Promise<Stats> {
   const hourly = s.range === "24h";
   const table = hourly ? "hourly" : "daily";
-  const col = hourly ? "hour" : "day";
   const cut = hourly ? `${lock.from}T00` : lock.from;
-  const start = hourly ? s.from.slice(0, 13) : s.from.slice(0, 10);
-  const r = await db
-    .prepare(`SELECT metric, key, SUM(count) AS c FROM ${table} WHERE token = ? AND ${col} >= ? AND ${col} < ? AND key != '' AND metric IN (${PROBLEM_DETAIL.map(() => "?").join(", ")}) GROUP BY metric, key`)
-    .bind(token, start, cut, ...PROBLEM_DETAIL)
-    .all<{ metric: string; key: string; c: number }>();
+  // the period's buckets before it (every bucket has its bar), each kind's keys read by the primary key (src/rows.ts)
+  const buckets = s.series.map((x) => x.bucket).filter((x) => x < cut);
+  const counted = await countKeys(db, table, token, buckets, PROBLEM_DETAIL);
   const breakdowns = Object.fromEntries(Object.entries(s.breakdowns).filter(([k]) => !PROBLEM_DETAIL.includes(k)));
   const distinct = Object.fromEntries(Object.entries(s.distinct).filter(([k]) => !PROBLEM_DETAIL.includes(k)));
-  for (const x of r.results ?? []) {
-    const c = Number(x.c) || 0;
-    if (c > 0) (breakdowns[String(x.metric)] ??= []).push({ key: String(x.key), count: c });
-  }
+  for (const [m, list] of Object.entries(counted.top)) breakdowns[m] = list.filter((x) => x.count > 0);
   for (const m of PROBLEM_DETAIL) {
-    const list = breakdowns[m];
-    if (!list) continue;
+    if (!breakdowns[m]) continue;
+    const list = (breakdowns[m] = cleanRows(m, breakdowns[m]!));
     distinct[m] = list.length;
     topOf(m, list);
   }
+  for (const [m, rest] of Object.entries(counted.rest)) distinct[m] = (distinct[m] ?? 0) + rest.keys;
   const held = (b: string): boolean => b >= cut;
   const fromIso = `${lock.from}T00:00:00.000Z`;
   const before = new Map((breakdowns.error_issue ?? []).map((x) => [x.key, x.count]));
@@ -1195,8 +1273,14 @@ export async function holdProblems(db: D1Like, s: Stats, token: string, lock: No
 // --------------------------------------------------------------------------------------------- visits and funnels
 
 export interface VisitStats {
-  /** Visits that started in the period, their page views, and those with one page view only. */
+  /** Visits that started in the period. */
   sessions: number;
+  /**
+   * How many of them have a row, when that is not all of them (past the day's limit a visit is only counted,
+   * src/rows.ts ROW_LIMITS): `pages`, `bounces`, `entry`, `exit` and the funnels are of these, so shares are too.
+   */
+  kept?: number;
+  /** The page views of those with a row, and how many of those had one page view only. */
   pages: number;
   bounces: number;
   /** Top 25 entry and exit pages of those visits. */
@@ -1290,22 +1374,40 @@ export function funnelGlob(steps: string[]): string {
   return `*${steps.map((s) => `\t${s.endsWith("*") ? `${lit(s.slice(0, -1))}*` : lit(s)}\t`).join("*")}*`;
 }
 
-async function visitStats(db: D1Like, token: string, fromIso: string, funnels: Funnel[]): Promise<{ visits: VisitStats; funnels: FunnelStats[] }> {
-  const globs = funnels.flatMap((f) => f.steps.map((_, i) => funnelGlob(f.steps.slice(0, i + 1))));
-  const sums = globs.length ? globs.map((_, i) => `SUM(routes GLOB ?) AS g${i}`).join(", ") : "0 AS g";
-  const [tot, entry, exit, fun] = await db.batch([
+/**
+ * A visit's pages with the characters the page list percent-encodes (names.mjs pageName) as they are: pageAsSent, in SQL.
+ * One visit can hold "/men's" from the address bar and "/q%26a" from a link that was written so.
+ */
+const ROUTES_AS_SENT = ["27", "26", "3B", "24", "7C", "5E"].reduce((sql, x) => `REPLACE(${sql}, '%${x}', '${x === "27" ? "''" : String.fromCharCode(parseInt(x, 16))}')`, "routes");
+
+/** How a visit is matched to `steps` in SQL. A step with one of those characters counts either spelling. */
+function funnelMatch(steps: string[]): { sql: string; glob: string } {
+  const sent = steps.map(pageAsSent);
+  return sent.some((x) => /['&;$|^]/.test(x)) ? { sql: `${ROUTES_AS_SENT} GLOB ?`, glob: funnelGlob(sent) } : { sql: "routes GLOB ?", glob: funnelGlob(steps) };
+}
+
+/** `unkept`: reads the visits of the period counted without a row (readTotals). */
+async function visitStats(db: D1Like, token: string, fromIso: string, funnels: Funnel[], unkept: D1Stmt): Promise<{ visits: VisitStats; funnels: FunnelStats[] }> {
+  const parts = funnels.flatMap((f) => f.steps.map((_, i) => funnelMatch(f.steps.slice(0, i + 1))));
+  const globs = parts.map((x) => x.glob);
+  const sums = parts.length ? parts.map((x, i) => `SUM(${x.sql}) AS g${i}`).join(", ") : "0 AS g";
+  const [tot, entry, exit, fun, more] = await db.batch([
     db.prepare("SELECT COUNT(*) AS n, SUM(pages) AS p, SUM(pages = 1) AS b FROM visits WHERE token = ? AND started >= ?").bind(token, fromIso),
-    db.prepare("SELECT entry AS k, COUNT(*) AS c FROM visits WHERE token = ? AND started >= ? GROUP BY entry ORDER BY c DESC, entry LIMIT 25").bind(token, fromIso),
-    db.prepare("SELECT exit AS k, COUNT(*) AS c FROM visits WHERE token = ? AND started >= ? GROUP BY exit ORDER BY c DESC, exit LIMIT 25").bind(token, fromIso),
+    db.prepare("SELECT entry AS k, COUNT(*) AS c FROM visits WHERE token = ? AND started >= ? GROUP BY entry ORDER BY c DESC, entry LIMIT 200").bind(token, fromIso),
+    db.prepare("SELECT exit AS k, COUNT(*) AS c FROM visits WHERE token = ? AND started >= ? GROUP BY exit ORDER BY c DESC, exit LIMIT 200").bind(token, fromIso),
     db.prepare(`SELECT ${sums} FROM visits WHERE token = ? AND started >= ?`).bind(...globs, token, fromIso),
+    unkept,
   ]);
   const rows = (r: unknown) => ((r as { results?: Record<string, unknown>[] })?.results ?? []) as Record<string, unknown>[];
   const t = rows(tot)[0] ?? {};
-  const list = (r: unknown) => rows(r).map((x) => ({ key: String(x.k), count: Number(x.c) || 0 }));
+  // 200 read and 25 shown: names that are no page's path become one row (names.mjs) and do not push the real ones out
+  const list = (r: unknown) => cleanRows("ix_entry", rows(r).map((x) => ({ key: String(x.k), count: Number(x.c) || 0 }))).slice(0, 25);
   const f = rows(fun)[0] ?? {};
   let g = 0;
+  const kept = Number(t.n) || 0;
+  const rest = rows(more).reduce((sum, r) => sum + (Number(r.c) || 0), 0);
   return {
-    visits: { sessions: Number(t.n) || 0, pages: Number(t.p) || 0, bounces: Number(t.b) || 0, entry: list(entry), exit: list(exit) },
+    visits: { sessions: kept + rest, ...(rest ? { kept } : {}), pages: Number(t.p) || 0, bounces: Number(t.b) || 0, entry: list(entry), exit: list(exit) },
     funnels: funnels.map((x) => ({ ...x, counts: x.steps.map(() => Number(f[`g${g++}`]) || 0) })),
   };
 }
@@ -1319,6 +1421,8 @@ export const AGENT_MAX_EVENTS = 50;
 export const AGENT_MAX_BODY = 16 * 1024;
 /** Log rows kept per app (the oldest go first). */
 export const AGENT_LOG_CAP = 500;
+/** Findings kept per app (the ones changed longest ago go first). */
+export const AGENT_REPORTS_CAP = 1000;
 /** Log rows the stats carry. */
 export const AGENT_LOG_SHOWN = 50;
 /** The steps of the loop the MCP server mirrors (packages/mcp/src/report.ts ReportKind); anything else is dropped. */
@@ -1402,7 +1506,7 @@ export function normalizeRoute(v: unknown): string | null {
  * false after a true marks the fix proven, a second true marks the loop going round again), `test` (a regression test
  * was written), `explore` (an explore report: page loads and race findings, counts only) and `cleared` (what the
  * developer cleared on their machine). Every accepted event is one log row (AGENT_LOG_CAP per app); the ones about a
- * finding also update its row in agent_reports. Anything else in an event is dropped. Returns how many events were
+ * finding also update its row in agent_reports (AGENT_REPORTS_CAP per app). Anything else in an event is dropped. Returns how many events were
  * stored, or the reason none were.
  */
 export async function agentReport(db: D1Like, token: string, body: unknown, now: Date): Promise<{ stored: number } | { error: string }> {
@@ -1493,6 +1597,12 @@ export async function agentReport(db: D1Like, token: string, body: unknown, now:
   if (stored) {
     // the oldest rows past the cap go, like `recent`
     stmts.push(db.prepare("DELETE FROM agent_log WHERE token = ?1 AND id < (SELECT id FROM agent_log WHERE token = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)").bind(token, AGENT_LOG_CAP - 1));
+    // and so do the findings: their ids are the reporter's, so their number is not bounded by anything else
+    stmts.push(
+      db
+        .prepare("DELETE FROM agent_reports WHERE token = ?1 AND (updated, finding) < (SELECT updated, finding FROM agent_reports WHERE token = ?1 ORDER BY updated DESC, finding DESC LIMIT 1 OFFSET ?2)")
+        .bind(token, AGENT_REPORTS_CAP - 1),
+    );
     await db.batch(stmts);
   }
   return { stored };
@@ -1514,7 +1624,7 @@ export async function agentStats(db: D1Like, token: string, fromIso: string): Pr
   const findings: AgentFinding[] = ((r!.results ?? []) as Record<string, unknown>[]).map((x) => ({
     id: String(x.finding),
     kind: String(x.kind),
-    route: String(x.route),
+    route: pageName(x.route),
     found: x.found == null ? null : String(x.found),
     explained: x.explained == null ? null : String(x.explained),
     replayed: x.replayed == null ? null : String(x.replayed),
@@ -1540,7 +1650,7 @@ export async function agentStats(db: D1Like, token: string, fromIso: string): Pr
     t: String(x.t),
     id: x.finding == null ? null : String(x.finding),
     kind: x.kind == null ? null : String(x.kind),
-    route: x.route == null ? null : String(x.route),
+    route: x.route == null ? null : pageName(x.route),
     reproduced: x.reproduced == null ? null : !!x.reproduced,
     runs: x.runs == null ? null : Number(x.runs),
     races: x.races == null ? null : Number(x.races),
@@ -1556,34 +1666,35 @@ function topOf(metric: string, list: { key: string; count: number }[]): void {
   list.splice(metric === "detect_issue" || metric === "possible_issue" || metric === "check_issue" || metric === "error_issue" || metric.startsWith("ix_") ? 200 : 25);
 }
 
+/** A `recent` row with its recorded names cleaned; what is null stays null. */
+function cleanRecent(r: Record<string, unknown>): Record<string, unknown> {
+  const as = (k: string, f: (v: unknown) => string) => (r[k] == null ? null : f(r[k]));
+  return { ...r, route: as("route", pageName), fn: as("fn", plainText), trigger: as("trigger", kindKey), diagnosis: as("diagnosis", kindKey), action: as("action", kindKey), ran: as("ran", kindKey), mode: as("mode", (v) => plainText(v, 20)) };
+}
+
 export async function stats(db: D1Like, p: Project, range: Range, now: Date): Promise<Stats> {
   const hourly = range === "24h";
   const table = hourly ? "hourly" : "daily";
-  const col = hourly ? "hour" : "day";
   const span = hourly ? 24 : range === "7d" ? 7 : range === "90d" ? 90 : range === "1y" ? 365 : 30;
-  const buckets: string[] = [];
-  for (let i = span - 1; i >= 0; i--) {
+  // the period's hours or days, and as many before them
+  const both: string[] = [];
+  for (let i = 2 * span - 1; i >= 0; i--) {
     const d = new Date(now.getTime() - i * (hourly ? 3_600_000 : 86_400_000));
-    buckets.push(hourly ? hourKey(d) : dayKey(d));
+    both.push(hourly ? hourKey(d) : dayKey(d));
   }
+  const buckets = both.slice(span);
   const from = buckets[0]!;
-  const prevStart = new Date(Date.parse(hourly ? `${from}:00:00.000Z` : `${from}T00:00:00.000Z`) - span * (hourly ? 3_600_000 : 86_400_000));
-  const prevFrom = hourly ? hourKey(prevStart) : dayKey(prevStart);
 
   const [agg, series, recent, types, prev, fun, checkTypes] = await db.batch([
-    db.prepare(`SELECT metric, key, SUM(count) AS c FROM ${table} WHERE token = ? AND ${col} >= ? GROUP BY metric, key`).bind(p.token, from),
-    db
-      .prepare(`SELECT ${col} AS b, metric, SUM(count) AS c FROM ${table} WHERE token = ? AND ${col} >= ? AND key = '' AND metric IN (${SERIES_METRICS.map(() => "?").join(", ")}) GROUP BY ${col}, metric`)
-      .bind(p.token, from, ...SERIES_METRICS),
+    readAll(db, table, p.token, from),
+    readTotals(db, table, p.token, buckets, SERIES_METRICS),
     db
       .prepare("SELECT t, route, fn, trigger, diagnosis, action, ran, confidence, mode, executed, acted, kind FROM recent WHERE token = ? AND t >= ? ORDER BY id DESC LIMIT 50")
       .bind(p.token, hourly ? new Date(now.getTime() - 86_400_000).toISOString() : `${from}T00:00:00.000Z`),
-    db.prepare(`SELECT ${col} AS b, key, SUM(count) AS c FROM ${table} WHERE token = ? AND ${col} >= ? AND metric = 'detect_diagnosis' GROUP BY ${col}, key`).bind(p.token, from),
-    db
-      .prepare(`SELECT metric, SUM(count) AS c FROM ${table} WHERE token = ? AND ${col} >= ? AND ${col} < ? AND key = '' AND metric IN ('sessions', 'detections', 'acted', 'checks', 'ix_views', 'ix_sessions') GROUP BY metric`)
-      .bind(p.token, prevFrom, from),
+    readPerBucket(db, table, p.token, buckets, "detect_diagnosis"),
+    readTotals(db, table, p.token, both.slice(0, span), PREV_METRICS),
     db.prepare("SELECT funnels FROM projects WHERE token = ?").bind(p.token),
-    db.prepare(`SELECT ${col} AS b, key, SUM(count) AS c FROM ${table} WHERE token = ? AND ${col} >= ? AND metric = 'check_kind' GROUP BY ${col}, key`).bind(p.token, from),
+    readPerBucket(db, table, p.token, buckets, "check_kind"),
   ]);
   const rows = (r: unknown) => ((r as { results?: Record<string, unknown>[] })?.results ?? []) as Record<string, unknown>[];
 
@@ -1591,20 +1702,25 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
   const breakdowns: Record<string, { key: string; count: number }[]> = {};
   /** The period's count per kind of error (type TAB place), before its breakdown is cut to its top keys. */
   const errorCounts = new Map<string, number>();
-  for (const r of rows(agg)) {
-    const metric = String(r.metric);
-    const key = String(r.key ?? "");
-    const c = Number(r.c) || 0;
-    if (key === "") totals[metric] = (totals[metric] ?? 0) + c;
-    else (breakdowns[metric] ??= []).push({ key, count: c });
-    if (metric === "error_issue") errorCounts.set(key, c);
-  }
+  let counted = keyCounts(rows(agg));
+  // more counters than one pass goes through (a long period, or a flood of made-up names): one metric at a time
+  if (counted.read > READ_ROWS) counted = await countKeys(db, table, p.token, buckets);
+  Object.assign(totals, counted.totals);
+  for (const [metric, list] of Object.entries(counted.top)) breakdowns[metric] = [...list];
+  for (const x of counted.top.error_issue ?? []) errorCounts.set(x.key, x.count);
   const distinct: Record<string, number> = {};
   const sums: Record<string, number> = {};
-  for (const [metric, list] of Object.entries(breakdowns)) {
+  for (const [metric, raw] of Object.entries(breakdowns)) {
+    // every name below was sent by a page, and anyone can post one: a route, a kind or an element's name is cleaned
+    // here, on the way out, so rows stored before this are too (names.mjs)
+    const list = (breakdowns[metric] = cleanRows(metric, raw));
     distinct[metric] = list.length;
     sums[metric] = list.reduce((s, x) => s + x.count, 0);
     topOf(metric, list);
+  }
+  for (const [metric, rest] of Object.entries(counted.rest)) {
+    distinct[metric] = (distinct[metric] ?? 0) + rest.keys;
+    sums[metric] = (sums[metric] ?? 0) + rest.count;
   }
   const sumOf = (m: string) => sums[m] ?? 0;
   totals.latencyAvgMs = totals.latency_ms_n ? Math.round(totals.latency_ms_sum! / totals.latency_ms_n) : 0;
@@ -1633,18 +1749,21 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
     const m = new Map(buckets.map((b) => [b, { bucket: b, counts: {} as Record<string, number> }]));
     for (const r of rows(r0)) {
       const s = m.get(String(r.b));
-      if (s) s.counts[String(r.key ?? "")] = (s.counts[String(r.key ?? "")] ?? 0) + (Number(r.c) || 0);
+      const k = r.key ? kindKey(r.key) : "";
+      if (s) s.counts[k] = (s.counts[k] ?? 0) + (Number(r.c) || 0);
     }
     return [...m.values()];
   };
   const previous = { sessions: 0, detections: 0, acted: 0, checks: 0, ix_views: 0, ix_sessions: 0 };
   for (const r of rows(prev)) {
     const m = String(r.metric) as keyof typeof previous;
-    if (m in previous) previous[m] = Number(r.c) || 0;
+    if (m in previous) previous[m] += Number(r.c) || 0;
   }
 
   const fromIso = hourly ? `${from}:00:00.000Z` : `${from}T00:00:00.000Z`;
-  const vs = await visitStats(db, p.token, fromIso, parseFunnels(rows(fun)[0]?.funnels));
+  // visits are kept RETENTION_DAYS on every plan, so those counted without a row are added up over as long
+  delete totals[UNKEPT];
+  const vs = await visitStats(db, p.token, fromIso, parseFunnels(rows(fun)[0]?.funnels), readTotals(db, table, p.token, buckets.slice(-Math.max(24, RETENTION_DAYS)), [UNKEPT]));
   // the kinds of error seen in the period (src/sentry.ts); before migration 0026 the table is missing: no errors
   const errs = await db
     .prepare("SELECT type, place, message, level, handled, stack, platform, sdk, release, environment, first_seen, last_seen FROM errors WHERE token = ? AND last_seen >= ? ORDER BY last_seen DESC, rowid DESC LIMIT 50")
@@ -1659,6 +1778,9 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
       return [];
     }
   };
+  // a listed kind that is not among the most counted: its own count, or 1 when "(other)" holds it (it was seen)
+  const uncounted = rows(errs).map((r) => `${String(r.type)}\t${String(r.place)}`).filter((k) => !errorCounts.has(k));
+  if (uncounted.length) for (const r of (await readKeys(db, table, p.token, buckets, "error_issue", uncounted).all()).results ?? []) errorCounts.set(String(r.key), Number(r.c) || 0);
   const text = (v: unknown): string | null => (v == null ? null : String(v));
   const errors: ErrorKind[] = rows(errs).map((r) => ({
     type: String(r.type),
@@ -1673,7 +1795,7 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
     environment: text(r.environment),
     first: String(r.first_seen),
     last: String(r.last_seen),
-    count: errorCounts.get(`${String(r.type)}\t${String(r.place)}`) ?? 0,
+    count: errorCounts.get(`${String(r.type)}\t${String(r.place)}`) || 1,
   }));
   const out: Stats = {
     name: p.name,
@@ -1690,11 +1812,12 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
     typeSeries: perBucket(types),
     checkSeries: perBucket(checkTypes),
     previous,
-    recent: rows(recent).map((r) => ({ ...r, executed: r.executed === null ? null : !!r.executed, acted: r.acted === null ? null : !!r.acted })),
+    recent: rows(recent).map((r) => ({ ...cleanRecent(r), executed: r.executed === null ? null : !!r.executed, acted: r.acted === null ? null : !!r.acted })),
     agent: await agentStats(db, p.token, fromIso),
     visits: vs.visits,
     funnels: vs.funnels,
     errors,
+    ...(counted.partial.length ? { partial: counted.partial } : {}),
   };
   // the recorded demo's estimate for its project (src/demo.ts), until that project's first page load with measured
   // checks arrives (runtime 0.3.0-beta.5 on the live site): from then on, in every period, its measured counts
@@ -1716,6 +1839,8 @@ export async function retention(db: D1Like, now: Date, longer?: { tokens: string
   const p = longer?.params ?? [];
   const stmts = [
     db.prepare(`DELETE FROM daily WHERE day < ?${keep}`).bind(dayKey(cutoff), ...p),
+    // how many keys and rows an app had (src/rows.ts) is only read on its own day and the one after
+    db.prepare(`DELETE FROM daily WHERE metric IN (${BOOKKEEPING}) AND day < ?`).bind(dayBefore(dayKey(now))),
     db.prepare("DELETE FROM hourly WHERE hour < ?").bind(hourKey(new Date(now.getTime() - 48 * 3_600_000))),
     db.prepare(`DELETE FROM recent WHERE t < ?${keep}`).bind(cutoff.toISOString(), ...p),
     db.prepare("DELETE FROM sessions WHERE day < ?").bind(dayKey(new Date(now.getTime() - 2 * 86_400_000))),

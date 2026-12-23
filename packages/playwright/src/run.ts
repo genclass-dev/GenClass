@@ -1,6 +1,11 @@
 // `genclass-playwright-run`: an existing Playwright suite under GenClass with no change to its tests or its config.
 //
-//   npx genclass-playwright-run [arguments of "playwright test" ...]
+//   npx -p @genclass/playwright genclass-playwright-run [arguments of "playwright test" ...]
+//
+// With -p, always, which names the package. In a project that has neither package it takes -p @genclass/runtime too:
+// the runtime is an optional peer, which npx does not fetch by itself. That does not help where this package is
+// installed and the runtime is not: npx then runs the project's copy, which does not see what npx fetched
+// (findRuntimeDir), so the message for a missing runtime says to install it.
 //
 // It finds the project's own Playwright (never another copy) and the user's config the way Playwright finds it,
 // writes a config next to it that imports the register entry and then that config (wrapper.ts), runs
@@ -32,6 +37,8 @@ import { RACES_SCHEMA, type RacesFileInput } from "./types.js";
 import { isModuleFile, resolveConfig, wrapperConfigName, wrapperConfigSource, type ConfigLocation } from "./wrapper.js";
 
 export const RUN_USAGE = `usage: genclass-playwright-run [arguments of "playwright test" ...]
+with npx, both packages installed: npx -p @genclass/playwright genclass-playwright-run ...
+with npx, neither installed:       npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run ...
 
 Runs your Playwright suite with GenClass on the pages your tests open, with no change to your tests or
 your playwright.config, and writes one race file per test and seed.
@@ -306,7 +313,7 @@ export async function runCommand(argv: readonly string[], io: RunIo): Promise<nu
       const given = io.env[ENV.runtimeDir]?.trim();
       runtimeDir = findRuntimeDir(given ? resolve(io.cwd, given) : undefined, io.cwd);
     } catch (e) {
-      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run. Install @genclass/runtime next to @genclass/playwright, or set ${ENV.runtimeDir} to its dist/ directory.\n`);
+      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run. Install @genclass/runtime in this project, or set ${ENV.runtimeDir} to its dist/ directory. In a project that has neither @genclass/runtime nor @genclass/playwright, npx fetches both: npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run\n`);
       return 2;
     }
     const notesFile = join(io.tmpdir, `genclass-playwright-${io.id}.notes`);

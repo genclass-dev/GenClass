@@ -406,7 +406,7 @@ pull request up again at its next event, or at the sweep.
 
 - **"No race files for this commit".** No artifact whose name starts with `genclass` was uploaded by a workflow run on
   that commit. Check the upload step ran (`if: ${{ !cancelled() }}`) and that `test-results/genclass` has files:
-  `npx genclass-playwright-report` prints the same report locally.
+  `npx -p @genclass/playwright genclass-playwright-report` prints the same report locally.
 - **No check at all.** No race file was read for the repository yet, so a pull request without them gets none
   ([Setup](#setup), step 4). That includes an artifact that was uploaded and could not be read. `@genclass-dev review`
   answers with what there is, and says what was wrong with an artifact.

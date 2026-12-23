@@ -21,7 +21,9 @@
 // - Privacy (TELEMETRY.md "Live Watch"): the runtime masks what it records; the collector stores the chunk as it came
 //   with the country (Cloudflare's two letters) and the city Cloudflare names for the request on the recording's row
 //   (owner's OK, 2026-11-29), never the IP, user agent or another header.
-//   Recordings and their rows are kept RECORDING_DAYS (the daily sweep; the bucket's lifecycle rule on watch/ too).
+//   Recordings and their rows are kept RECORDING_DAYS: recordingSweep deletes older ones, the oldest first, every 20
+//   minutes and in the daily run (the bucket's lifecycle rule on watch/ is a second net), and no read answers for one.
+// - A chunk in R2 is found by its recording's row: whatever deletes a recording deletes the chunks first, then the row.
 // - Abuse: the app's token is public, so a chunk is capped (MAX_BODY compressed, MAX_JSON plain, MAX_EVENTS events),
 //   checked to be a JSON array of arrays, rate-limited per IP with ingest's limiter; the dashboard plays chunks in a
 //   sandboxed frame without scripts (src/watch-ui.ts, /dashboard-frame).
@@ -29,6 +31,7 @@
 import type { BucketLike, Env, RateLimiterLike } from "./collector.js";
 import { canonicalToken, TOKEN_RE, type D1Like } from "./dashboard.js";
 import { readCapped } from "./http.js";
+import { pageName } from "./names.mjs";
 import { ownerOf } from "./paid.js";
 import { FREE, firstPlanWith, GRANT_PLAN, hasLiveWatch, planGatesOpen, recordingsLimit, stripeMode, type Plan } from "./plans.js";
 import { monthOf } from "./usage.js";
@@ -275,6 +278,8 @@ async function planOf(db: D1Like, env: Env, token: string, now: Date): Promise<P
   const plan = open ? GRANT_PLAN : (owner?.plan ?? FREE);
   return { plan, limit: recordingsLimit(plan), live: hasLiveWatch({ plan }) };
 }
+/** Recordings a month on a plan that sets no limit: anyone can send one with an app's key, so their rows have an end. */
+export const RECORDINGS_MOST = 1_000_000;
 export async function usedThisMonth(db: D1Like, token: string, now: Date): Promise<number> {
   const r = await db.prepare("SELECT COUNT(*) AS n FROM watch_recordings WHERE token = ? AND month = ?").bind(token, monthOf(now).from.slice(0, 7)).first<{ n: number }>();
   return Number(r?.n ?? 0) || 0;
@@ -346,6 +351,12 @@ async function allowed(limiter: RateLimiterLike | undefined, key: string): Promi
   }
 }
 
+/**
+ * The first chunk has the whole page, and the next, sent as the tab is hidden, can arrive before it: up to this one, a
+ * chunk without a row is kept.
+ */
+const OVERTAKES = 2;
+
 async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now: Date, opts: WatchOptions): Promise<Response> {
   const ct = (request.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (ct !== "text/plain" && ct !== "application/octet-stream" && ct !== "application/json") return reply(415, { ok: false, error: "content-type must be text/plain" });
@@ -383,10 +394,12 @@ async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now
     ended: q.get("e") === "1" ? 1 : 0,
   };
   const at = now.toISOString();
+  // a recording past its days, or deleted while the storage did not answer (FORGET), takes no more chunks
+  const since = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
 
   // the recording's row: made with its first chunk while the plan has recordings left this month, then kept current
   if (seq === 0) {
-    const limit = pw.limit === null ? Number.MAX_SAFE_INTEGER : pw.limit;
+    const limit = pw.limit ?? RECORDINGS_MOST;
     const month = at.slice(0, 7);
     const r = await db
       .prepare(
@@ -408,11 +421,15 @@ async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now
     const page = events.some((e) => e[0] === "S") && !sum.ended;
     const r = await db
       .prepare(
-        `UPDATE watch_recordings SET last_at = ?, dur_ms = MAX(dur_ms, ?), pages = MAX(pages, ?), clicks = MAX(clicks, ?), flags = MAX(flags, ?), chunks = MAX(chunks, ?), ended = ${page ? "0" : "MAX(ended, ?)"}, w = ?, h = ? WHERE token = ? AND rec = ?`,
+        `UPDATE watch_recordings SET last_at = ?, dur_ms = MAX(dur_ms, ?), pages = MAX(pages, ?), clicks = MAX(clicks, ?), flags = MAX(flags, ?), chunks = MAX(chunks, ?), ended = ${page ? "0" : "MAX(ended, ?)"}, w = ?, h = ? WHERE token = ? AND rec = ? AND last_at >= ?`,
       )
-      .bind(...[at, sum.dur, sum.pages, sum.clicks, sum.flags, seq + 1, ...(page ? [] : [sum.ended]), sum.w, sum.h, token, rec])
+      .bind(...[at, sum.dur, sum.pages, sum.clicks, sum.flags, seq + 1, ...(page ? [] : [sum.ended]), sum.w, sum.h, token, rec, since])
       .run();
     if (!changesOf(r)) return reply(200, { ok: true, rec: false, reason: "unknown recording" });
+  } else if (seq > OVERTAKES) {
+    // no summary: the row is only looked at, so that a deleted recording gets no chunk that no row finds
+    const has = await db.prepare("SELECT 1 AS x FROM watch_recordings WHERE token = ? AND rec = ? AND last_at >= ?").bind(token, rec, since).first().catch(() => true);
+    if (!has) return reply(200, { ok: true, rec: false, reason: "unknown recording" });
   }
 
   try {
@@ -423,7 +440,7 @@ async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now
 
   // the page views' paint timings, for the heatmap (src/watch-heat.ts): a row per page view, never a reason to refuse
   if (events.some((e) => e[0] === "T")) {
-    const kept = saveVitals(db, token, rec, at, dev, events).then(() => undefined, () => undefined);
+    const kept = saveVitals(db, token, rec, at, dev, events, pw.limit).then(() => undefined, () => undefined);
     if (opts.waitUntil) opts.waitUntil(kept);
     else await kept;
   }
@@ -486,6 +503,8 @@ export async function watchList(db: D1Like, token: string, plan: Plan, now: Date
   const upsell = firstPlanWith("live_watch");
   // what each recording's problems were (which error, which finding, which element was rage-clicked), from its story;
   // `problems_pending`: recordings whose story the next read makes. Never a reason for the list to fail.
+  // the first page's address is what a visitor's browser sent: cleaned like every page's name (src/names.mjs)
+  for (const r of rows.results) if (r.entry) r.entry = pageName(r.entry);
   const told = o.bucket ? await problemsOf(db, o.bucket, token, rows.results, since, now).catch(() => null) : null;
   const recordings = told ? rows.results.map((r) => (told.by.has(r.rec) ? { ...r, problems: recProblems(told.by.get(r.rec)!) } : r)) : rows.results;
   return {
@@ -505,10 +524,11 @@ export async function watchList(db: D1Like, token: string, plan: Plan, now: Date
  * Chunks of one recording from `from`, in order: `{ chunks: [{ s, ev }], next }` (next: the chunk to ask for, or null).
  * At most `limit` chunks (READ_CHUNKS, or fewer when the dashboard asks for small reads to run several at once).
  */
-export async function watchChunks(bucket: BucketLike, db: D1Like, token: string, rec: string, from: number, limit = READ_CHUNKS): Promise<Record<string, unknown> | null> {
+export async function watchChunks(bucket: BucketLike, db: D1Like, token: string, rec: string, from: number, limit = READ_CHUNKS, now = new Date()): Promise<Record<string, unknown> | null> {
   const most = Math.max(READ_MIN, Math.min(READ_CHUNKS, Math.floor(limit) || READ_CHUNKS));
   if (!REC_RE.test(rec)) return null;
-  const row = await db.prepare("SELECT chunks FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, rec).first<{ chunks: number }>();
+  // one past its days is gone for its app, whether the sweep has come to it or not
+  const row = await db.prepare("SELECT chunks FROM watch_recordings WHERE token = ? AND rec = ? AND last_at >= ?").bind(token, rec, new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString()).first<{ chunks: number }>();
   if (!row) return null;
   if (!bucket.list || !bucket.get) return { chunks: [], next: null };
   const listed = await bucket.list({ prefix: recPrefix(token, rec), startAfter: from > 0 ? chunkKey(token, rec, from - 1) : undefined, limit: most + 1 });
@@ -588,15 +608,17 @@ export async function watchApi(
     return watchLive(request, env as { WATCH?: RoomNamespace }, token);
   }
   const m = /^\/([0-9a-f]{16})$/.exec(sub);
-  // one recording deleted, at once: its chunks, then its row (a tab still on the site is told "unknown recording" at
-  // its next summary and stops; anything it sent before that goes with the bucket's 30-day rule)
+  // one recording deleted, at once: its row is emptied (FORGET), its chunks go, then the row. A tab still on the site
+  // is told "unknown recording" at its next chunk and stops. When the storage does not answer, the next recordingSweep
+  // finishes it. A chunk that was being stored at that moment goes with the bucket's 30-day rule
   if (request.method === "DELETE" && m) {
     if (!canDelete) return json(403, { ok: false, error: "only the app's owner can delete a recording" });
     const row = await db.prepare("SELECT rec FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).first();
     if (!row) return json(404, { ok: false, error: "not found" });
-    await deleteChunks(env.BUCKET, recPrefix(token, m[1]!));
-    await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).run();
+    await db.prepare(`${FORGET} token = ? AND rec = ?`).bind(FORGOTTEN, token, m[1]!).run();
     await forgetHeat(db, token, m[1]!);
+    if (!(await deleteChunks(env.BUCKET, recPrefix(token, m[1]!)).catch(() => false))) return json(503, { ok: false, error: "not all of the recording is deleted yet; try again" });
+    await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).run();
     await forgetPairs(db, token, m[1]!);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   }
@@ -610,52 +632,189 @@ export async function watchApi(
     const s = await storyAnswer(db, env.BUCKET, token, m[1]!, now);
     return s ? json(200, s) : json(404, { ok: false, error: "not found" });
   }
-  const r = await watchChunks(env.BUCKET, db, token, m[1]!, int(url.searchParams.get("from"), MAX_SEQ), url.searchParams.has("n") ? int(url.searchParams.get("n"), READ_CHUNKS) : READ_CHUNKS);
+  const r = await watchChunks(env.BUCKET, db, token, m[1]!, int(url.searchParams.get("from"), MAX_SEQ), url.searchParams.has("n") ? int(url.searchParams.get("n"), READ_CHUNKS) : READ_CHUNKS, now);
   return r ? json(200, r) : json(404, { ok: false, error: "not found" });
 }
 
 // ------------------------------------------------------------------------------------------ retention
 
-/** Every object under `prefix` (at most 50,000 a call; the bucket's lifecycle rule takes anything left). */
-async function deleteChunks(bucket: BucketLike, prefix: string): Promise<void> {
-  if (!bucket.list || !bucket.delete) return;
+/** Every object under `prefix`, at most 50,000 a call. True when none is left. */
+async function deleteChunks(bucket: BucketLike, prefix: string): Promise<boolean> {
+  if (!bucket.list || !bucket.delete) return true;
   for (let i = 0; i < 50; i++) {
-    const l = await bucket.list({ prefix, limit: 1000 });
-    if (!l.objects.length) break;
-    await bucket.delete(l.objects.map((o) => o.key));
-    if (!l.truncated) break;
+    const l = await bucket.list({ prefix, limit: R2_KEYS });
+    if (l.objects.length) await bucket.delete(l.objects.map((o) => o.key));
+    if (!l.truncated) return true;
   }
+  return false;
 }
 
-/** An app's recordings, when the app or its account is deleted: the rows, then the chunks under watch/<token>/. */
+/**
+ * What a deletion does first to the rows of recordings: empties them of where the visitor was and dates them so that no
+ * list or read shows them, no later chunk moves them (ingestChunk) and the next run of recordingSweep takes them before
+ * any other. When the deletion does not get to every chunk (there are more, or the storage did not answer), the sweep
+ * finds the rest by them.
+ */
+const FORGET = "UPDATE watch_recordings SET last_at = ?, country = NULL, city = NULL, entry = NULL WHERE";
+const FORGOTTEN = new Date(0).toISOString();
+
+/**
+ * An app's recordings, when the app or its account is deleted: the rows emptied (FORGET), what was made from them
+ * (stories, paint timings, Cluks's suggestions), the chunks under watch/<token>/, then the rows.
+ */
 export async function forgetRecordings(db: D1Like, bucket: BucketLike, tokens: string[]): Promise<void> {
   for (const t of tokens) {
-    await db.prepare("DELETE FROM watch_recordings WHERE token = ?").bind(t).run().catch(() => undefined);
+    await db.prepare(`${FORGET} token = ?`).bind(FORGOTTEN, t).run().catch(() => undefined);
     await forgetHeat(db, t);
+    // on its own: the table comes with migration 0034
+    await db.prepare("DELETE FROM cluks_insights WHERE token = ?").bind(t).run().catch(() => undefined);
     await forgetPairs(db, t);
-    await deleteChunks(bucket, `watch/${t}/`).catch(() => undefined);
+    if (await deleteChunks(bucket, `watch/${t}/`).catch(() => false)) await db.prepare("DELETE FROM watch_recordings WHERE token = ?").bind(t).run().catch(() => undefined);
   }
 }
 
-/** Recordings past RECORDING_DAYS: their chunks and rows (at most `max` recordings a run). */
-export async function watchRetention(db: D1Like, bucket: BucketLike, now: Date, max = 200): Promise<number> {
-  const before = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
-  const old = await db.prepare("SELECT token, rec FROM watch_recordings WHERE last_at < ? LIMIT ?").bind(before, max).all<{ token: string; rec: string }>();
-  for (const r of old.results) {
-    try {
-      await deleteChunks(bucket, recPrefix(r.token, r.rec));
-      await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(r.token, r.rec).run();
-      await forgetHeat(db, r.token, r.rec);
-      await forgetPairs(db, r.token, r.rec);
-    } catch {
-      /* the next run tries again */
+/** Objects one list answer or one delete holds. */
+const R2_KEYS = 1000;
+/**
+ * What one run of recordingSweep may do: calls to R2 and D1 (a Worker call may make 10,000 on a paid plan, 1,000 before
+ * 2026-02-11, and the story sweep runs in the same one), and how long. One list per recording, deletes of up to 1,000
+ * chunks and four statements per SWEEP_PAGE recordings make about 210 recordings a run: some 15,000 a day with the
+ * trigger every 20 minutes, where one app at Solo Dev's limit records 670 a day.
+ */
+export const SWEEP_CALLS = 240;
+export const SWEEP_MS = 20_000;
+export const SWEEP_PAGE = 50;
+/** The daily run's calls: all there is on a collector with the daily trigger only (wrangler.selfhost.toml). */
+export const DAILY_CALLS = 600;
+/** The statements one page ends with: the rows of the recordings deleted, in four tables, and of those that failed. */
+const SWEEP_ROWS = 5;
+/** Lists at once (a Worker keeps six connections open), and the list answers read of one recording a run. */
+const SWEEP_PARALLEL = 6;
+const SWEEP_LISTS = 10;
+
+interface Old {
+  token: string;
+  rec: string;
+}
+/** `(token, rec) IN (...)` over a JSON list bound as one value. */
+const PAIRS = "(token, rec) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))";
+
+/**
+ * Recordings past RECORDING_DAYS, the oldest first, while the run's calls and time last: their chunks, then their rows
+ * and what was made from them. A row goes only once every chunk of its recording is gone, so a run that ends in between
+ * is finished by the next (only a chunk that was being stored at that moment is left to the bucket's 30-day rule).
+ * Chunks are looked for only while the calls and the time to delete them are left, so a page of recordings of thousands
+ * of chunks is worked off run by run, never only listed. A recording that cannot be deleted goes to the end of the
+ * queue (its `last_at` moves to just past the limit, where no list or read shows it), so however many there are, they
+ * never keep the sweep from the others. Returns the recordings deleted.
+ */
+export async function recordingSweep(db: D1Like, bucket: BucketLike, now: Date, o: { calls?: number; ms?: number } = {}): Promise<number> {
+  if (!bucket.list || !bucket.delete) return 0;
+  const list = bucket.list.bind(bucket);
+  const del = bucket.delete.bind(bucket);
+  const limit = now.getTime() - RECORDING_DAYS * 86_400_000;
+  const before = new Date(limit).toISOString();
+  const end = Date.now() + (o.ms ?? SWEEP_MS);
+  let calls = o.calls ?? SWEEP_CALLS;
+  const more = (): boolean => calls > 0 && Date.now() < end;
+  const stuck = new Set<string>();
+  let gone = 0;
+  // a page takes its query, a list, a delete and its rows at least
+  while (more() && calls >= SWEEP_ROWS + 3) {
+    calls--;
+    const page = await db.prepare("SELECT token, rec FROM watch_recordings WHERE last_at < ? ORDER BY last_at LIMIT ?").bind(before, SWEEP_PAGE).all<Old>();
+    const rows = page.results.filter((r) => !stuck.has(recPrefix(r.token, r.rec)));
+    if (!rows.length) break;
+    const failed = new Set<Old>();
+    /** Recordings whose every chunk is on the list below, and those with chunks this run does not reach. */
+    const listed = new Set<Old>();
+    const later = new Set<Old>();
+    const chunks: { r: Old; key: string }[] = [];
+    const until = Date.now() + (end - Date.now()) / 2;
+    let listing = 0;
+    let open = true;
+    /**
+     * Whether one more list leaves the calls to delete what it, the lists under way and those before it find. Once it
+     * does not, no other recording of this page is looked at: the oldest go first.
+     */
+    const room = (): boolean => (open = open && Date.now() < until && calls >= Math.ceil(chunks.length / R2_KEYS) + listing + SWEEP_ROWS + 2);
+    const find = async (r: Old): Promise<void> => {
+      let after: string | undefined;
+      try {
+        for (let i = 0; i < SWEEP_LISTS && room(); i++) {
+          calls--;
+          listing++;
+          try {
+            const l = await list({ prefix: recPrefix(r.token, r.rec), startAfter: after, limit: R2_KEYS });
+            for (const x of l.objects) chunks.push({ r, key: x.key });
+            if (!l.truncated) return void listed.add(r);
+            after = l.objects[l.objects.length - 1]?.key;
+            if (after === undefined) return void failed.add(r);
+          } finally {
+            listing--;
+          }
+        }
+      } catch {
+        failed.add(r);
+      }
+    };
+    for (let i = 0; i < rows.length && room(); i += SWEEP_PARALLEL) await Promise.all(rows.slice(i, i + SWEEP_PARALLEL).map(find));
+    for (let i = 0; i < chunks.length; i += R2_KEYS) {
+      const some = chunks.slice(i, i + R2_KEYS);
+      if (!more()) {
+        for (const c of some) later.add(c.r);
+        continue;
+      }
+      calls--;
+      try {
+        await del(some.map((c) => c.key));
+      } catch {
+        // one that cannot be deleted does not keep the others: each recording on its own
+        const by = new Map<Old, string[]>();
+        for (const c of some) {
+          const keys = by.get(c.r);
+          if (keys) keys.push(c.key);
+          else by.set(c.r, [c.key]);
+        }
+        for (const [r, keys] of by) {
+          if (!more()) {
+            later.add(r);
+            continue;
+          }
+          calls--;
+          if (by.size === 1 || !(await del(keys).then(() => true, () => false))) failed.add(r);
+        }
+      }
+    }
+    const json = (l: Old[]): string => JSON.stringify(l.map((r) => [r.token, r.rec]));
+    const done = [...listed].filter((r) => !failed.has(r) && !later.has(r));
+    if (done.length) {
+      calls -= 4;
+      await db.prepare(`DELETE FROM watch_recordings WHERE ${PAIRS}`).bind(json(done)).run();
+      gone += done.length;
+      // each on its own: their tables came with later migrations
+      for (const table of ["watch_stories", "watch_vitals", "watch_accounts"]) await db.prepare(`DELETE FROM ${table} WHERE ${PAIRS}`).bind(json(done)).run().catch(() => undefined);
+    }
+    if (failed.size) {
+      calls--;
+      for (const r of failed) stuck.add(recPrefix(r.token, r.rec));
+      await db.prepare(`UPDATE watch_recordings SET last_at = ? WHERE ${PAIRS}`).bind(new Date(limit - 60_000).toISOString(), json([...failed])).run();
     }
   }
+  return gone;
+}
+
+/** The daily run: recordings past RECORDING_DAYS (recordingSweep, as every 20 minutes), and what has no recording. */
+export async function watchRetention(db: D1Like, bucket: BucketLike, now: Date): Promise<number> {
+  const gone = await recordingSweep(db, bucket, now, { calls: DAILY_CALLS, ms: 2 * SWEEP_MS }).catch(() => 0);
   await heatRetention(db, now);
   // pairings whose recording never arrived, or went another way (on its own: the table comes with migration 0030)
   const stale = new Date(now.getTime() - (RECORDING_DAYS + 2) * 86_400_000).toISOString();
   await db.prepare("DELETE FROM watch_accounts WHERE at < ?").bind(stale).run().catch(() => undefined);
-  return old.results.length;
+  // suggestions of apps that are gone: a run under way when the app was deleted, or deleted before forgetRecordings
+  // took them along (2026-12-23)
+  await db.prepare("DELETE FROM cluks_insights WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.token = cluks_insights.token)").run().catch(() => undefined);
+  return gone;
 }
 
 // ------------------------------------------------------------------------------------------ whose visit
@@ -683,16 +842,19 @@ async function forgetPairs(db: D1Like, token: string, rec?: string): Promise<voi
 }
 
 /**
- * A deleted account takes its own visits to the dashboard with it: the recordings paired with it (chunks, rows,
- * heatmap rows), then the pairings. At most `max` recordings; any left are tied to no account from then on and go
- * with the sweep.
+ * A deleted account takes its own visits to the dashboard with it: the rows of the recordings paired with it emptied
+ * (FORGET), their stories and paint timings, their chunks and the rows, then the pairings. The chunks of at most `max`
+ * recordings; the rest, and those the storage did not delete, go with the next runs of recordingSweep.
  */
 export async function forgetAccountVisits(db: D1Like, bucket: BucketLike, accountId: string, max = 500): Promise<void> {
+  const theirs = "(token, rec) IN (SELECT token, rec FROM watch_accounts WHERE account_id = ?)";
+  await db.prepare(`${FORGET} ${theirs}`).bind(FORGOTTEN, accountId).run();
+  for (const table of ["watch_stories", "watch_vitals"]) await db.prepare(`DELETE FROM ${table} WHERE ${theirs}`).bind(accountId).run().catch(() => undefined);
   const mine = await db.prepare("SELECT token, rec FROM watch_accounts WHERE account_id = ? LIMIT ?").bind(accountId, max).all<{ token: string; rec: string }>();
   for (const r of mine.results) {
-    await deleteChunks(bucket, recPrefix(r.token, r.rec)).catch(() => undefined);
+    // chunks that are still there keep their row: the sweep finds them by it
+    if (!(await deleteChunks(bucket, recPrefix(r.token, r.rec)).catch(() => false))) continue;
     await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(r.token, r.rec).run().catch(() => undefined);
-    await forgetHeat(db, r.token, r.rec);
   }
   await db.prepare("DELETE FROM watch_accounts WHERE account_id = ?").bind(accountId).run();
 }

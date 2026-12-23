@@ -4,7 +4,7 @@
 // The model is a stand-in: the real API is never called.
 import { describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
-import { call, createApp, cliToken, detection, sendBatch, setup, signedIn, type Fetch } from "./account-helpers.js";
+import { call, confirmMailbox, createApp, cliToken, detection, sendBatch, setup, signedIn, type Fetch } from "./account-helpers.js";
 import { CLUKS_PER_DAY, cleanReply, MAX_QUESTION, OFF_TOPIC, readCluks, searchDocs, terms, TOOLS } from "../src/cluks.js";
 import { RESPONSES_URL } from "../src/suggest.js";
 import { dashboardPage } from "../src/pages.js";
@@ -44,6 +44,7 @@ async function twoAccounts(over: Record<string, unknown> = KEY) {
   const s = setup({ ...over, EMAIL } as any);
   const ada = await signedIn(s.env, "ada@example.com");
   const bob = await signedIn(s.env, "bob@example.com");
+  for (const x of [ada, bob]) confirmMailbox(s.sql, x.account.id);
   const shop = await createApp(s.env, ada.cookie, "Ada Shop");
   const bakery = await createApp(s.env, bob.cookie, "Bob Bakery");
   await sendBatch(s.env, shop.token, detection("duplicate", "/checkout"));

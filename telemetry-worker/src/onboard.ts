@@ -14,7 +14,7 @@
 //   list, their states, and short words, all cut to length. No file contents, no paths beyond the step's own detail,
 //   nothing from the visitor's code.
 // - A run is one row of `challenges` (kind 'onboard'), gone two hours after its last report (the cleanup in auth.ts),
-//   so nothing here needs a migration and nothing is kept for long.
+//   so nothing here needs a migration and nothing is kept for long. An account has at most ONBOARD_RUNS of them.
 // - A report is merged into the run: the steps are replaced as a whole, a step's result is appended to the run's log
 //   (40 lines at most), and a run that ended stays ended.
 
@@ -27,6 +27,8 @@ const STATES = new Set(["done", "next", "todo", "waiting", "optional", "blocked"
 const RESULTS = new Set(["running", "done", "failed", "skipped", "quit"]);
 /** How long a run is kept after its last report, and how long the command's code lasts. */
 export const ONBOARD_KEEP_MS = 2 * 60 * 60 * 1000;
+/** Runs an account keeps at once, the newest ones: a run's id is the command's to choose, so their number is not. */
+export const ONBOARD_RUNS = 5;
 /** A report's body, at most. */
 export const ONBOARD_BODY_MAX = 8192;
 const LOG_MAX = 40;
@@ -122,10 +124,18 @@ export async function saveReport(db: D1Like, account: string, r: Exclude<ReturnT
     if (r.exit !== null) run.exit = r.exit;
   }
   const expires = new Date(now.getTime() + ONBOARD_KEEP_MS).toISOString();
-  await db
+  const save = db
     .prepare("INSERT INTO challenges (id, kind, challenge, account_id, data, expires) VALUES (?, 'onboard', ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, expires = excluded.expires")
-    .bind(id, r.run, account, JSON.stringify(run), expires)
-    .run();
+    .bind(id, r.run, account, JSON.stringify(run), expires);
+  if (old) await save.run();
+  // a new run: the account's older ones go past ONBOARD_RUNS (the ids of its runs are one range of the primary key)
+  else
+    await db.batch([
+      save,
+      db
+        .prepare("DELETE FROM challenges WHERE id >= ?1 AND id < ?2 AND id NOT IN (SELECT id FROM challenges WHERE id >= ?1 AND id < ?2 ORDER BY expires DESC, id = ?3 DESC LIMIT ?4)")
+        .bind(rowId(account, ""), `onboard:${account};`, id, ONBOARD_RUNS),
+    ]);
   return run;
 }
 

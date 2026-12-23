@@ -66,6 +66,16 @@ describe("genclass analytics (src/views.mjs renderAnalytics)", () => {
     expect(funnels).toContain("npx genclass funnels");
   });
 
+  it("past a day's limit a visit is only counted: the shares are of the visits the server has pages for, and it says so", async () => {
+    const app = await appOf({ visits: { ...STATS.visits, sessions: 4000, kept: 1000 } });
+    const said = await at(58, () => renderAnalytics(app, { now: NOW }));
+    expect(said).toMatch(/Visits\s+4,000\s+Page views\s+3,100/);
+    expect(said).toMatch(/Left at once\s+42%/);
+    expect(said.replace(/\s+/g, " ")).toContain("cover 1,000 of these visits, the first ones of each day.");
+    expect(tooWide(said)).toEqual([]);
+    expect((await at(58, async () => renderAnalytics(await appOf(), { now: NOW })))).not.toContain("the first ones of each day");
+  });
+
   it("a plan without visitor analytics is told which plan has them and the command that starts it; no visits says how they come on", async () => {
     const locked = await at(58, async () => renderAnalytics(await appOf(LOCKED), { now: NOW }));
     expect(locked).toContain("Visitor analytics come with the Team plan.");

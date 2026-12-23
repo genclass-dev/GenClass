@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Live Watch no longer sends text typed in an editor, nor the tokens a page holds.** Up to 0.3.2 only the value of an
+  `<input>` or `<textarea>` was dots. Text typed in a rich-text editor (`contenteditable`, `role="textbox"`: chat boxes,
+  comments, notes, documents) was recorded as page text, key by key; so were whole link, form and image addresses with
+  their query, the contents of every `<meta>` (a CSRF token), and `data-*` values. **If your app has recordings on,
+  update**; recordings made before keep what they hold until they are deleted (30 days, or from the player). Now:
+  - Typed text is dots in editors too, also when the app closes the editor, in the lines Monaco, CodeMirror, Ace and
+    xterm draw, in attributes that mirror a field (`data-replicated-value`), and where the app shows it again on the same
+    page: a live preview (also one drawn before the field says it changed), an `<output>`, a sent message, a review step,
+    a title, an error's message, a map image's address. It is known however much was typed, with one word in bold, with
+    two lines run together, and when it was typed before the recording began. `data-genclass-unmask` on the field or
+    around it shows it, as before.
+  - Page text that repeats what was typed is dots too: after a search for `wireless headphones` a product's name with
+    these words has dots in a replay. One typed word inside a longer text (`Results for tires`) and a piece of fewer
+    than 12 letters are still page text, and so is what is shown after the next page load: `data-genclass-mask` hides those.
+  - Links and forms are recorded without query and fragment, `mailto:`, `tel:` and `sms:` as the scheme only. Images,
+    stylesheets and `url()`s keep the query their service reads, without the parameters that look secret by name or by
+    value; an image that needs its signature no longer loads in a replay. Parts of a path that look like a token
+    (`/reset/<token>`) are `•••`, in links and in the page's own address.
+  - Of `<meta>` only `viewport`, `color-scheme` and `theme-color`; in other attributes, tokens, long texts and JSON are
+    dots. What styles select on (`class`, `data-state="open"`) stays, so a replay looks the same.
+  - `data-genclass-mask` and `watch: { maskText: true }` cover the attributes that hold text and the paths of links.
+
+  The recorder, a lazy chunk, is 16.3 KB gzip (9.4 KB before); the first load does not change.
 - **Live Watch masks phone numbers with a bracketed area code.** Recordings turn runs of 9 or more digits into dots, but
   a bracket ended the run, so `(416) 555-1234` and `+1 (416) 555-1234` were recorded in clear text; so were numbers
   written in pairs with no three digits in a row, as `01 23 45 67 89`. Both are dots now. Prices, amounts, dates, times
@@ -10,6 +33,30 @@
 - **A very long text without a space no longer holds the page while it is recorded.** Looking for e-mail addresses read
   such a text (base64, for one) again from each of its characters: 200,000 characters took more than 20 seconds on the
   development Mac, and take about 35 ms now.
+- **`init` and `remove` on Windows give your package manager exactly what they say.** npm, pnpm, yarn and bun were
+  started through cmd.exe with nothing escaped: the `^` of `@genclass/runtime@^0.3.2` was lost, so pnpm, yarn and bun
+  could pin the exact version, and `--from` with a path that has a space in it (`C:\Users\Jane Doe\...`) failed.
+- **GenClass emails an address only once somebody with that mailbox confirmed it** (the collector on genclass.dev;
+  nothing changes in the package). Anyone could sign up with anyone's address, and that person then got the account's
+  reports and alerts. A typed address now gets one email, "Confirm your email address for GenClass", with nothing the
+  account's maker wrote in it, and no report, alert, reminder or test until its link is confirmed. An address Google
+  vouched for goes on as before; an account with a typed address gets the question in place of its next report. "This
+  wasn't me" on the link's page stops every GenClass email to that address for good, with a +tag or without, also when
+  the account that used it is gone; it names your own account first if that one's emails would stop too. Emails stopped
+  from a link in one of them start again only from that mailbox. An address on genclass.dev/unsubscribe is not asked.
+  Confirming is not a way to sign in. PRIVACY.md, "Reports and alerts by email", says which ways to write an address
+  count as one, and what is kept.
+- **What one app's key can add to genclass.dev's database is bounded** (the collector on genclass.dev, deployed
+  separately; nothing changes in the package). A project key is public, and a batch of made-up pages added hundreds of
+  rows to the database, without end. Now an app has a set number of different pages, elements, functions and errors a
+  day; new ones past it count under "(other)" on the dashboard, so sums and totals stay right, and one the day already
+  has always goes on counting. The limits are above what a site of 400 pages with 100,000 page views a day has (1,000
+  pages; 12,000 steps from page to page; 8,000 elements clicked), but for the tail of its paths of up to five pages.
+  Past 50,000 page loads a day an app's further ones share rows and are counted as before; past 40,000 visits a day the
+  further ones are counted, and entry and exit pages, bounces and funnels cover the first ones, which the page says.
+  The export lists an app's batches from storage instead of a database row for each, a coding agent's findings are kept
+  up to 1,000 per app, and the dashboard of an app that was flooded opens (telemetry-worker/README.md "What one key can
+  add").
 
 ## 0.3.2 (2026-12-23)
 

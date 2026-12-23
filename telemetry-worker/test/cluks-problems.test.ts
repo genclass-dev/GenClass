@@ -5,13 +5,13 @@ import { insightsFor, insightSweep, MIN_VISITS, recordedFor, runInsights, type I
 import { candidates, MAX_CHECKED, onlyNumbersOf, parseChecked, problemsToCheck, recordedProblems } from "../src/cluks-problems.js";
 import { evidenceOf, type Evidence } from "../src/evidence.js";
 import type { Story } from "../src/watch-story.js";
-import { call, createApp, setup, signedIn } from "./account-helpers.js";
+import { asking, call, createApp, setup, signedIn } from "./account-helpers.js";
 
 const MSG = "TypeError: Cannot read properties of undefined (reading 'price')";
 const page = (route: string, i: number, t: number) => ({ i, t, ms: 20000, c: 0, sc: 0, route, load: 1, dev: "desktop", w: 1400, h: 800, clicks: 0, rage: 0, dead: 0, errors: 0, findings: 0, depth: 1200 });
 const row = (rec: string, o: { ms?: number; pages?: unknown[]; clicks?: unknown[]; steps?: unknown[]; problems?: unknown[] } = {}): InsightRow => ({
   rec, started: "2026-12-10T10:00:00.000Z", device: "desktop", country: "CA", dur_ms: 60000, pages: 1, clicks: 1,
-  story: JSON.stringify({ v: 2, chunks: 1, ms: 60000, pages: [page("/checkout", 0, 0)], steps: [{ t: 0, k: "open", s: "Opened /checkout" }], clicks: [], problems: [], ...o }),
+  story: JSON.stringify({ v: 3, chunks: 1, ms: 60000, pages: [page("/checkout", 0, 0)], steps: [{ t: 0, k: "open", s: "Opened /checkout" }], clicks: [], problems: [], ...o }),
 });
 /** Pay fails: an error 1 s after the click, and the visit ends 8 s later. */
 const broken = (rec: string): InsightRow =>
@@ -37,7 +37,7 @@ describe("Cluks checks problems: what it is asked", () => {
     const [p] = problemsToCheck(asked, stories(ROWS)) as any[];
     expect(p).toMatchObject({ id: "p1", kind: "js-error", problem: MSG, page: "/checkout", visits_that_met_it: 2, visits_recorded: ROWS.length, left_within_30_seconds: 2, tried_again: 0, went_on_to_another_page: 0 });
     expect(p.recordings).toHaveLength(2);
-    expect(p.recordings[0]).toEqual({ recording: "a1", happens_at: "0:12", visit_ends_at: "0:20", steps: ["0:00 Opened /checkout", "0:11 Clicked “Pay” (button)", `0:12 JavaScript error: ${MSG} (app.js:12)`, "0:20 Left the page"] });
+    expect(p.recordings[0]).toEqual({ recording: "a1", happens_at: "0:12", visit_ends_at: "0:20", steps: ["0:00 Opened /checkout", "0:11 Clicked “Pay” (button)", `0:12 JavaScript error: "${MSG} (app.js:12)"`, "0:20 Left the page"] });
   });
 
   it("at most eight, errors first with room for clicks; never one that is cosmetic or a dead click seen once", () => {
@@ -133,13 +133,13 @@ describe("Cluks checks problems: the run, the kept row and the route", () => {
 
   it("is one more list in the same single call", async () => {
     const sent: string[] = [];
-    const got = await runInsights({ OPENAI_API_KEY: "k" }, async (_u, i) => { sent.push(String(i!.body)); return reply(answer([REAL])); }, ROWS);
+    const got = await runInsights({ OPENAI_API_KEY: "k" }, async (_u, i) => { sent.push(String(i!.body)); return reply(answer([REAL])); }, ROWS, asking());
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("problems_to_check");
     expect(sent[0]).toContain("left_within_30_seconds");
     expect(got!.checked).toMatchObject([{ key: KEY, verdict: "real" }]);
     // an answer with no such list (an older kept copy, a model that left it out) checked nothing
-    expect((await runInsights({ OPENAI_API_KEY: "k" }, async () => reply({ headline: "h", intro: "i", suggestions: [] }), ROWS))!.checked).toEqual([]);
+    expect((await runInsights({ OPENAI_API_KEY: "k" }, async () => reply({ headline: "h", intro: "i", suggestions: [] }), ROWS, asking()))!.checked).toEqual([]);
   });
 
   it("keeps the verdicts with the suggestions; the suggestions' own answer does not carry them", async () => {
@@ -150,7 +150,7 @@ describe("Cluks checks problems: the run, the kept row and the route", () => {
     const now = new Date();
     const f = async () => reply(answer([REAL]));
     for (const refresh of [false, false]) {
-      const out = await insightsFor(w.env.DB as never, w.env as never, f, now, app.token, refresh);
+      const out = await insightsFor(w.env.DB as never, w.env as never, f, now, app.token, refresh, { id: me.account.id, runs: `insights:${me.account.id}`, share: "unverified" });
       expect(out).toMatchObject({ ok: true, headline: "h" });
       expect(JSON.stringify(out)).not.toContain(REAL.fix);
     }
@@ -173,7 +173,7 @@ describe("Cluks checks problems: the run, the kept row and the route", () => {
     let asked = 0;
     const f = async () => { asked++; return reply(answer([REAL])); };
     await insightSweep(w.env as never, f, new Date());
-    await insightsFor(w.env.DB as never, w.env as never, f, new Date(), app.token, true);
+    await insightsFor(w.env.DB as never, w.env as never, f, new Date(), app.token, true, { id: me.account.id, runs: `insights:${me.account.id}`, share: "unverified" });
     const few = await recordedFor(w.env.DB as never, new Date(), app.token, 30, { fix: true });
     expect(asked).toBe(0);
     expect(few.problems).toHaveLength(1);

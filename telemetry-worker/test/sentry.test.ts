@@ -132,7 +132,8 @@ async function world(over: Partial<Env> = {}) {
   };
   const gz = (body: Uint8Array, headers: Record<string, string> = sdkHeaders(p.token)) => send(gzipSync(body), { ...headers, "content-encoding": "gzip" });
   const errors = () => sql.rows("SELECT * FROM errors ORDER BY last_seen, type, place");
-  const counters = () => Object.fromEntries(sql.rows("SELECT metric, key, count FROM daily WHERE token = ? ORDER BY metric, key", p.token).map((r) => [`${r.metric}|${r.key}`, r.count]));
+  // without the rows that count the others (src/rows.ts)
+  const counters = () => Object.fromEntries(sql.rows("SELECT metric, key, count FROM daily WHERE token = ? AND metric NOT LIKE '#%' ORDER BY metric, key", p.token).map((r) => [`${r.metric}|${r.key}`, r.count]));
   const project = async () => (await projectBySecret(sql.api, p.secret))!;
   /** Every row of every table, as text: what the database holds. */
   const everything = () =>

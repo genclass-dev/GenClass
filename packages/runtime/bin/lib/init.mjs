@@ -10,7 +10,6 @@
 // (POST /api/account/projects) instead of getting a private dashboard link (POST /api/projects); without saved
 // credentials it behaves exactly as before. `connect` (login.mjs) runs this same flow with an app of the account.
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readJson, readText, walkSkipped, walkSources } from "./detect.mjs";
@@ -20,6 +19,7 @@ import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./ag
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
 import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tellInstalled, tokenInFiles } from "./token.mjs";
+import { runProgram } from "./run.mjs";
 import { banner, c, confirm, err, interactive, more, out, printChange, row, sym } from "./ui.mjs";
 import { CMD, HOST_CLI, PKG, PKG_DIR, VERSION, compareVersions, distTags, installedVersion, versionInSpec, versionStatus } from "./version.mjs";
 
@@ -232,7 +232,7 @@ function spawn(cmd, args, cwd) {
   // give back the exact file.
   const pj = join(cwd, "package.json");
   const before = readText(pj);
-  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+  const r = runProgram(cmd, args, cwd);
   if (r.error) err(`  ${c.red(sym.cross)} ${r.error.message}`);
   const after = readText(pj);
   if (before !== null && after !== null && !before.endsWith("\n") && /\r?\n$/.test(after)) {

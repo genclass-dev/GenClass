@@ -27,13 +27,14 @@ import {
 import { reportSweep } from "../src/report-sweep.js";
 import { MODEL_URL } from "../src/suggest.js";
 import { fakeApp, fakeStats, NOW } from "./report-helpers.js";
-import { call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setup, signedIn } from "./account-helpers.js";
+import { call, cliToken, confirmMailbox, createApp, detection, now, resetClock, sendBatch, setNow, setup, signedIn } from "./account-helpers.js";
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i + 1)));
 
+/** What was sent: the reports, and apart from them the "confirm your address" a sign-up sends (test/report-confirm.test.ts). */
 function mailbox() {
-  const sent: EmailMessage[] = [];
-  return { sent, binding: { async send(m: EmailMessage) { sent.push(m); return { messageId: `m${sent.length}` }; } } };
+  const sent: EmailMessage[] = [], asked: EmailMessage[] = [];
+  return { sent, asked, binding: { async send(m: EmailMessage) { (m.headers?.["X-GenClass-Report"] === "confirm" ? asked : sent).push(m); return { messageId: `m${sent.length}` }; } } };
 }
 
 /** An env with the EMAIL stand-in and a link key, over node:sqlite. */
@@ -468,6 +469,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:07:00Z"));
     const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/"), ...detection("stale", "/search")]);
@@ -490,12 +492,13 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T15:00:00Z"));
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items")]);
     await reportSweep(env, new Date("2026-10-13T15:07:00Z"), noModel); // the slot (tomorrow 13:00), and the alert
     expect(box.sent).toHaveLength(1);
-    expect(box.sent[0]!.subject).toBe("[P0] Shop: Failing endpoints on /api/items");
+    expect(box.sent[0]!.subject).toBe("[P0] Shop: Failing endpoints");
     expect(box.sent[0]!.headers?.["X-GenClass-Report"]).toBe("alert");
     expect(accountRow(sql, account.id).report_next).toBe("2026-10-14T13:00:00.000Z");
     await reportSweep(env, new Date("2026-10-13T16:07:00Z"), noModel);
@@ -506,6 +509,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:00:00Z"));
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/")]);
@@ -522,6 +526,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:00:00Z"));
     const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel); // the slot (today 13:00), nothing sent
     const sentOn: number[] = [];
@@ -542,9 +547,10 @@ describe("reports: the hourly run", () => {
   });
 
   it("an account with no app is reminded three times too, and a new app starts three more", async () => {
-    const { env, box } = world();
+    const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:00:00Z"));
-    const { cookie } = await signedIn(env, "ada@example.com");
+    const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
     await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel);
     for (let d = 13; d <= 31; d++) await reportSweep(env, new Date(`2026-10-${d}T13:07:00Z`), noModel);
     expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report: add your first app"));
@@ -603,6 +609,7 @@ describe("reports: the settings and the email's links", () => {
   it("the account's settings: saved with a new slot; a terminal and another site are refused; Send me one now sends", async () => {
     const { env, sql, box } = world();
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     await createApp(env, cookie, "Shop");
     let r = await call(env, "POST", "/api/account/report", { body: { every: "weekly", alerts: false }, cookie });
     expect(r.status).toBe(200);

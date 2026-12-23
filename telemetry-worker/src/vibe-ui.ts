@@ -225,7 +225,7 @@ export const VIBE_JS = `
     host.appendChild(vbTop(nv ? plural(nv, "visit", "visits") + "." : plural(views, "page view", "page views") + ".", nv ? line.replace(/\\.$/, "") + ", " + lower(RANGE[S.range] || RANGE[range]) + "." : line));
     var facts = [];
     if (views) facts.push([dur((T0.ix_engaged_ms || 0) / views), "on each page"]);
-    if (V.sessions) facts.push([String(Math.round(10 * V.pages / V.sessions) / 10), "pages each visit"]);
+    if (V.kept || V.sessions) facts.push([String(Math.round(10 * V.pages / (V.kept || V.sessions)) / 10), "pages each visit"]);
     if (T0.ix_dead || T0.ix_rage) facts.push([fmt((T0.ix_dead || 0) + (T0.ix_rage || 0)), "clicks that did nothing"]);
     if (facts.length) { var f = el("div", "vb-facts"); facts.forEach(function(x){ var d = el("div"); d.appendChild(el("b", null, x[0])); d.appendChild(el("span", null, x[1])); f.appendChild(d); }); host.appendChild(f); }
     var DEV = { mobile: "Phone", tablet: "Tablet", desktop: "Computer" };

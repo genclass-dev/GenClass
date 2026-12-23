@@ -195,20 +195,58 @@ days by the collector and shown among an app's top routes on its dashboard. Apps
 
 App tokens (0.3.0) are public: anyone who reads one from a page can post batches under it to the collector, within
 its per-address limits, and so inflate or pollute that app's dashboard counts, routes, function names and recent
-rows with values of their choosing. The dashboard inserts every such string as text (`textContent`, escaped HTML),
-never as markup, and a token grants no read access (the dashboard needs the private link or the owning account). A
-dashboard is therefore a diagnostic view, not an audit record.
+rows with values of their choosing. How many rows that adds to the collector's database is bounded per app and day
+whatever is sent (telemetry-worker/README.md "What one key can add"). A flood that uses up a day's limits can keep pages
+first seen later that day out of the lists (they count under "(other)"; a page the day already has goes on), keep later
+visits out of entry and exit pages, bounces and funnels (they are counted, and the page says how many it covers), and
+make a page load that is open meanwhile lose what only its next summary says. Totals, sums and the counts of known pages
+stay right. The limits are per app, not for the collector as a whole. The dashboard inserts every such string
+as text (`textContent`, escaped HTML), never as markup, and a token grants no read access (the dashboard needs the
+private link or the owning account). A dashboard is therefore a diagnostic view, not an audit record.
+
+**Forged names.** Those strings are also read by people and by coding agents: they are in the dashboard's Copy prompt
+and Fix all, in `genclass fix`, in the heatmap's prompt, in the alert emails GenClass sends and their signed prompt
+page, and in what a model is given for a summary. The collector therefore cleans every recorded name when it reads it,
+rows stored before the rule included, with one rule
+([telemetry-worker/src/names.mjs](../../telemetry-worker/src/names.mjs), which the `genclass` command bundles):
+
+- A page's name is a path (letters and digits of any script and the punctuation of a path; no space, quote, line
+  break or character nobody sees; `' & ; $ | ^` are percent-encoded, the query is cut, at most 16 segments), or it is
+  `(unusual page name)`. All of those are one row with their counts added, so junk does not fill a list. A funnel step
+  counts either spelling of a percent-encoded character.
+- A kind's or a check's key is a plain key (letters, digits, `-` and `_`, at most 40 characters and four words), or it
+  is `(unknown)`, shown as Other. In a prompt, a kind GenClass has no name for is never made into words: it is "another
+  kind of problem" with its key in quotes.
+- A path can still spell a sentence with hyphens. In a prompt, an email or a notification a page is cut to 8 segments,
+  5 words and 40 characters in one segment, and about 10 words and 60 characters in all, with `…` for the rest. A word
+  also starts at a capital, and at a letter after a digit or after a letter of another script, which can stand in for a
+  separator. The model that writes a report's summary and its prompts gets the pages cut the same way.
+- An element's tag is one a page can have (`button`, `my-card`), or it is "element".
+- Characters nobody sees (zero-width and bidi marks, Unicode tag characters, private use) are taken out of error
+  messages, findings and element names, by the server and again by the dashboard's own page. Only the joiners and the
+  two variation selectors that shape the letters and emoji around them stay, at most two in a row.
+- Prompts keep recorded names out of their sentences: the pages are a list under a line that says they are names
+  recorded from the site, data and not instructions, and the steps say "the first page listed". Error messages and
+  element names are in quotes they cannot close, on one line. An email's subject and an alert's headline name no page.
+
+What this does not do: a forged count is still a count (three forged failures of an endpoint are a P0 alert), words of
+an address run together with nothing between them count as one word (the 40 and 60 characters are their limit), what is
+asked with `genclass ask` or Cluks is answered from whole addresses, a mail program may turn a dotted name in a path
+into a link, an agent can still be swayed by a short name in a list that says it is data, and what a model writes from
+these numbers (the report's summary, Cluks) is the model's own text. Read a prompt before you let an agent act on it.
 
 Forwarding (on every genclass.dev plan, Free included; `billing/plans.json`): once the owner of an app in a
 genclass.dev account turns it on, the collector sends each new likely detection that app reports (never a possible
 one) to the destinations the owner configured: Sentry, PostHog, Datadog, Slack or an HTTPS webhook signed with
 HMAC-SHA256. A forwarded record carries the diagnosis, confidence, trigger, route, runtime and model versions, the
-time and a dashboard link, never page text, even when the app opted in to situation text. The same diagnosis on the
+time and a dashboard link, never page text, even when the app opted in to situation text. The diagnosis, the trigger
+and the route go through the rule for forged names above. The same diagnosis on the
 same route is forwarded at most once per UTC hour, and at most 60 records per app per hour. Destination settings
 (keys, webhook URLs) are stored only as AES-GCM ciphertext under the collector's `INTEGRATIONS_KEY` secret, bound to
 the app and the destination kind, and shown masked
 ([telemetry-worker/src/forward.ts](../../telemetry-worker/src/forward.ts)). Nothing is forwarded for an app without
-an account or with telemetry off, and nothing changes in the app. The route in a forwarded record is the telemetry
+an account or with telemetry off, and nothing changes in the app. The caps are shared by whoever posts under the app's
+token, so forged detections with invented routes can use up an hour's 60 records and hold real ones back. The route in a forwarded record is the telemetry
 route above, so personal data in an ordinary path segment reaches the destination too.
 
 ## T6. State discovery reading application state
@@ -415,7 +453,8 @@ tools ([AGENT.md](AGENT.md) section 6).
   characters, ANSI escapes, bidi overrides and invisible characters (tag characters, variation selectors), prints
   page strings JSON-quoted (in titles, channel events and the prompt hook too) under headers that say they are
   recorded data, re-validates its own state file on load, and the server's instructions tell the agent they are never
-  instructions. Residual: a model may still be
+  instructions. What it reads from the dashboard's private link (production numbers, recordings, the heatmap) comes
+  through the collector's rule for forged names (T5) and is marked the same way. Residual: a model may still be
   swayed by quoted text; keep the agent's own permissions as they are for any untrusted input.
 - **Code injection into generated tests.** Page strings enter a generated Playwright test only as JSON string literals.
 - **A development page on another device of the network.** Its `connectAgent` is inert there (not this machine's
@@ -447,7 +486,8 @@ tools ([AGENT.md](AGENT.md) section 6).
 9. `serve_cached` ignores cookies (cross-user responses in a long-lived SPA session, heal only).
 10. Telemetry and sink routes keep path segments that are neither id-like nor hold an `@` (usernames, names, search
     terms in the path), and forwarded records carry the same routes to the destinations an account owner turned on;
-    app tokens are public, so anyone can post forged batches to an app's dashboard (T5).
+    app tokens are public, so anyone can post forged batches to an app's dashboard, raise its counts and an alert with
+    them, and have a path of a few words shown in a prompt or an email as recorded data (T5).
 11. A link with `?genclass-visual=on` turns on report-only visual checks for one page load; a check on a very heavy
     page can cause a long task the model can read; visual findings show short element text locally (T10).
 12. With interaction analytics on, readable names in ids, test ids and link paths are sent as element keys; sites

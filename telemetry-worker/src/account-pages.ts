@@ -765,6 +765,13 @@ export interface SessionRow {
   current: boolean;
 }
 
+/** What the pages say about the account's address: see AccountView.mail. */
+export interface MailView {
+  state: "ok" | "unconfirmed" | "stopped" | "blocked";
+  asked: string | null;
+  off: boolean;
+}
+
 export interface AccountView {
   account: { id: string; email: string | null; emailVerified: boolean; google: boolean; githubLogin: string | null; created: string };
   /** `team`: for an app of a team this account is a member of, that team's owner (its email or @login); the app is read-only here. */
@@ -787,6 +794,11 @@ export interface AccountView {
   plan?: string;
   /** This server runs the GitHub App (src/github/config.ts): the projects view links to /account/github. */
   githubApp?: boolean;
+  /**
+   * Whether GenClass may email the account's address (src/report-confirm.ts), when it was last asked to confirm it, and
+   * whether the account turned its reports off; null or left out: nothing to say.
+   */
+  mail?: MailView | null;
   /** No app yet: the page goes on to /account/get-started unless the address names a part of it (#settings). */
   getStarted?: boolean;
   /**
@@ -914,6 +926,51 @@ const SETTINGS_MENU: ProductMenu = {
 function whoOf(a: AccountView["account"]): string {
   return a.email ? `${esc(a.email)}${a.emailVerified ? " (verified by Google)" : ""}` : a.githubLogin ? `@${esc(a.githubLogin)} on GitHub` : "No email";
 }
+/** Why nothing goes to an address whose mailbox stopped the emails, and what to do: the notice and the settings' row. */
+function mailStopped(a: AccountView["account"], state: "stopped" | "blocked", contact: string): string {
+  const email = `<b>${esc(a.email!)}</b>`;
+  return state === "stopped"
+    ? `The emails to ${email} were stopped from a link in one of them. They start again only when that address is confirmed again.`
+    : `Somebody with the mailbox of ${email} told us that an account with this address was not theirs, so GenClass never writes to it. If that was a mistake, write to ${contact} from that address.`;
+}
+/**
+ * The account page's line on where its emails go: this is the notice over everything, while no report or alert can reach
+ * the account for a reason its own settings do not show; the other is Account settings' own row, for every state. Both
+ * say what to do.
+ */
+function mailTop(a: AccountView["account"], m: MailView | null | undefined, contact: string): string {
+  if (!m || !a.email || m.state === "ok") return "";
+  if (m.state !== "unconfirmed") {
+    return `<p class="notice" id="mailtop"><b>You get no reports or alerts.</b> ${mailStopped(a, m.state, contact)}${m.state === "stopped" ? ` <button class="btn sm ghost" type="button" data-askmail><span>Send the link</span></button> <span class="askmail" role="status"></span>` : ""}</p>
+`;
+  }
+  if (m.off) return "";
+  return `<p class="notice" id="mailtop"><b>Confirm your email address.</b> ${m.asked ? `We sent a link to ${esc(a.email)}. Until you open it and press Confirm, GenClass sends you no reports or alerts.` : `Until ${esc(a.email)} is confirmed, GenClass sends you no reports or alerts.`} <button class="btn sm ghost" type="button" data-askmail><span>${m.asked ? "Send it again" : "Send the link"}</span></button> <span class="askmail" role="status"></span></p>
+`;
+}
+/** After "you get an email" about a project somebody sends here: why this account gets none (src/report-confirm.ts mayNotify). */
+function mailMove(a: AccountView["account"], m: MailView | null | undefined): string {
+  if (!m || m.state === "ok" || (m.state === "stopped" && a.emailVerified)) return "";
+  return m.state === "blocked" ? " GenClass does not write to your address now (see Email below), so nobody can send you one." : " Confirm your email address first: until then nobody can send you one.";
+}
+function mailRow(a: AccountView["account"], m: MailView | null | undefined, contact: string): string {
+  if (!m || !a.email) return "";
+  const email = `<b>${esc(a.email)}</b>`;
+  const words: Record<MailView["state"], string> = {
+    ok: m.off ? `Reports and alerts to ${email} are turned off.` : `Reports and alerts go to ${email}.`,
+    unconfirmed: `${email} is not confirmed, so GenClass sends no reports or alerts to it. ${m.asked ? "Open the email we sent there and press Confirm this address." : "Send it the link, then open that email and press Confirm this address."}`,
+    stopped: mailStopped(a, "stopped", contact),
+    blocked: mailStopped(a, "blocked", contact),
+  };
+  const ask = m.state === "unconfirmed" || m.state === "stopped" ? `<button class="btn ghost" type="button" data-askmail><span>${m.state === "unconfirmed" && m.asked ? "Send it again" : "Send the link"}</span></button> ` : "";
+  return `<section class="blk" id="email">
+  <div class="blk-h"><h2>Email</h2></div>
+  <p class="intro">${words[m.state]}</p>
+  <div class="acct-form">${ask}<a class="btn ghost" href="/account/report">Email reports</a></div>
+  <p class="intro askmail" role="status"></p>
+</section>
+`;
+}
 const labelOf = (a: AccountView["account"]): string => a.email ?? (a.githubLogin ? `@${a.githubLogin}` : "Your account");
 
 export function accountPage(nonce: string, v: AccountView): string {
@@ -1014,7 +1071,7 @@ ${rows.map((s, i) => sessionRow(s, kind, i)).join("\n")}
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 ${v.notice ? `<p class="notice n-${v.notice.kind}" role="status"><b>${v.notice.kind === "ok" ? "Done." : "Not changed."}</b> ${esc(v.notice.text)}</p>` : ""}
-<div id="projects" data-v="projects" data-both>
+${mailTop(a, v.mail, recovery)}<div id="projects" data-v="projects" data-both>
 <header class="sb-ph"><div><h1 data-dev>Apps</h1><h1 data-vibe>Your apps</h1></div></header>
 ${planBlock}
 <section id="apps">
@@ -1036,9 +1093,9 @@ ${planBlock}
 <section class="blk" id="account-id" data-dev>
   <div class="blk-h"><h2>Account ID</h2></div>
   <div class="acct-form"><code id="acid">${esc(a.id)}</code><button class="btn sm ghost" type="button" data-copy="${esc(a.id)}" aria-label="Copy your account ID">Copy</button></div>
-  <p class="intro">To receive a project from another GenClass account, give its owner this ID. You get an email and accept it before anything moves.</p>
+  <p class="intro">To receive a project from another GenClass account, give its owner this ID. You get an email and accept it before anything moves.${mailMove(a, v.mail)}</p>
 </section>
-<section class="blk" id="security">
+${mailRow(a, v.mail, recovery)}<section class="blk" id="security">
   <div class="blk-h"><h2>Security</h2></div>
   <div class="tablewrap"><table class="dt rows"><thead><tr><th>Method</th><th>Details</th><th>Added</th><th>Last used</th><th></th></tr></thead><tbody>
   ${pwRow}
@@ -1080,7 +1137,7 @@ ${VIBE_FOOT}
 (function(){
   gcDropQuery([]);
   // views: Projects (the default) and Account settings; the hash names the part, so links and the back button work
-  var VIEW = { projects: "projects", apps: "projects", claim: "projects", "new-app": "projects", settings: "settings", security: "settings", password: "settings", passkeys: "settings", sessions: "settings", cli: "settings", "delete": "settings" };
+  var VIEW = { projects: "projects", apps: "projects", claim: "projects", "new-app": "projects", settings: "settings", security: "settings", password: "settings", passkeys: "settings", sessions: "settings", cli: "settings", email: "settings", "account-id": "settings", "delete": "settings" };
   var parts = [].slice.call(document.querySelectorAll("[data-v]"));
   function show(id, jump){
     if (id === "new-app") { location.replace("/account/new"); return true; }
@@ -1122,6 +1179,14 @@ ${VIBE_FOOT}
       });
     });
   }
+  // the "confirm your address" email again (POST /api/account/report/confirm); what happened, beside the button
+  document.querySelectorAll("[data-askmail]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var box = b.closest("p, section"), out = box && box.querySelector(".askmail");
+      b.disabled = true;
+      gcPost("/api/account/report/confirm", {}).then(function(j){ if (out) out.textContent = j.message; b.disabled = false; }, function(e){ if (out) out.textContent = gcWhy(e); b.disabled = false; });
+    });
+  });
   del("[data-revoke]", "data-revoke", function(id){ return "/api/account/sessions/" + encodeURIComponent(id); }, "clierr", null);
   // removing a passkey asks for a passkey first when this session has not used one in the last few minutes
   document.querySelectorAll("[data-rmkey]").forEach(function(b){
@@ -1216,6 +1281,8 @@ export interface GetStartedView {
   command: string | null;
   /** What init reported of the first app's install (src/installs.ts), if it ran. */
   install?: Install | null;
+  /** Whether GenClass may email the account's address: one line asks for the confirmation while it waits. */
+  mail?: MailView | null;
 }
 
 /**
@@ -1272,7 +1339,7 @@ export const GS_CSS = `
 .wz-err{margin-top:10px;color:var(--warn);font-size:14px;font-weight:500}
 .wz-err:empty{display:none}
 .wz-skip{margin-top:14px;font-size:14px}
-.wz-skip a,.gs-help a{color:var(--gl-ink);text-underline-offset:4px}
+.wz-skip a,.gs-help a,.gs-mail a{color:var(--gl-ink);text-underline-offset:4px}
 /* connected: one short row, the check, the words, the button */
 .wz-done{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 16px;align-items:center}
 .gs .wz-done h2{display:contents}
@@ -1352,8 +1419,9 @@ export const GS_CSS = `
 :root[data-mode="vibe"] .gs .wz-ok::before{width:22px;height:22px}
 :root[data-mode="vibe"] .gs .wz-done .wz-sub{grid-column:1}
 :root[data-mode="vibe"] .gs .wz-done .gl-btn{grid-area:auto;margin-top:18px}
-:root[data-mode="vibe"] :is(.wz-skip,.gs-help){justify-content:center;text-align:center}
+:root[data-mode="vibe"] :is(.wz-skip,.gs-help,.gs-mail){justify-content:center;text-align:center}
 .gs-help{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:20px;font-size:14px}
+.gs-mail{margin-top:20px;font-size:14px;overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){.ob-live.on i,.ob-row.running .ob-g::after{animation:none}}
 @media (max-width:767px){
   .gs{padding-top:26px}.wz-rail{margin:18px 0 10px}.gs .wz-rail{border-radius:18px}
@@ -1451,7 +1519,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
 ${rail}
 ${card}
 ${more}
-<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a><a href="https://discord.gg/KyKbg6HR76" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
+${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a><a href="https://discord.gg/KyKbg6HR76" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
 </div>`;
   return studioPage(nonce, {
     title: "Get started | GenClass",

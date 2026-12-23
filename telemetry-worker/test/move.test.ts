@@ -5,7 +5,7 @@ import { maskEmail, MOVE_MS, requestEmail } from "../src/move.js";
 import { resetOwnerCache } from "../src/paid.js";
 import { FREE } from "../src/plans.js";
 import type { EmailMessage } from "../src/report.js";
-import { advance, call, cliToken, createApp, now, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
+import { advance, call, cliToken, confirmMailbox, createApp, now, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
 
 // Moving a project to another account (src/move.ts): the owner asks with the other account's ID, GenClass emails that
 // account a link, and the project moves when that account, signed in, accepts.
@@ -27,6 +27,7 @@ function world(over: Record<string, unknown> = {}) {
 async function two(w: ReturnType<typeof world>) {
   const a = await signedIn(w.env, "ada@example.com");
   const b = await signedIn(w.env, "bea@daybot.ca");
+  for (const x of [a, b]) confirmMailbox(w.sql, x.account.id);
   const app = await createApp(w.env, a.cookie, "Polar Parts");
   return { a, b, app };
 }

@@ -50,8 +50,8 @@ const TEMPLATES = {
   // Astro 7's dev server keeps a background process that outlives the command (`astro dev status`): stopped after the visit
   astro: { prod: "HOST=127.0.0.1 PORT={port} node ./dist/server/entry.mjs", dev: "npx astro dev --host 127.0.0.1 --port {port}", afterDev: "npx astro dev stop" },
   nuxt: { prod: "HOST=127.0.0.1 PORT={port} node .output/server/index.mjs", dev: "npx nuxt dev --host 127.0.0.1 --port {port}" },
-  "react-router": { prod: "HOST=127.0.0.1 PORT={port} npx react-router-serve ./build/server/index.js", dev: "npx react-router dev --host 127.0.0.1 --port {port}" },
-  angular: { prod: "HOST=127.0.0.1 PORT={port} node dist/genclass-angular-starter/server/server.mjs", dev: "npx ng serve --host 127.0.0.1 --port {port}" },
+  "react-router": { prod: "HOST=127.0.0.1 PORT={port} npx --no-install react-router-serve ./build/server/index.js", dev: "npx react-router dev --host 127.0.0.1 --port {port}" },
+  angular: { prod: "HOST=127.0.0.1 PORT={port} node dist/genclass-angular-starter/server/server.mjs", dev: "npx --no-install ng serve --host 127.0.0.1 --port {port}" },
 };
 
 // The framework packages of this repository a template may depend on: packed from their workspace (built first) into

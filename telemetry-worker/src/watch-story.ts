@@ -10,13 +10,17 @@
 //   title, alt, placeholder or words, cut to LABEL characters. A typed value is never in a story, not even as dots.
 // - Bounded: at most MAX_NODES nodes of a page are kept, MAX_STEPS sentences, MAX_CLICKS clicks, MAX_PAGES pages
 //   (`cut: 1` says something was left out).
+// - Page addresses, element tags and words, error messages and findings are what a visitor's browser sent, and anyone
+//   can send one: a story is read through tidyStory, and stepText puts an error's and a finding's words in quotes.
 // - "No response" is a measurement, not a verdict: a click after which nothing the recorder sees changed for DEAD_MS
 //   (no change to the page, no scroll, no page change, no typing, the tab still in front). Clicks on form fields and
 //   on links are never counted: a field's focus and a slow page load change nothing the recorder sees.
 
+import { isKindKey, kindKey, pageName, plainText, quotedText, tagName, wordsText } from "./names.mjs";
 import { cleanRoute } from "./watch.js";
 
-export const STORY_VERSION = 2;
+/** 3 (2026-12-23): what is written in an editor names nothing (`editor`). An older story is made again when it is read. */
+export const STORY_VERSION = 3;
 export const MAX_STEPS = 400;
 export const MAX_CLICKS = 800;
 export const MAX_PAGES = 80;
@@ -134,7 +138,7 @@ interface Nd {
   k: number[] | null;
 }
 
-const KEEP = new Set(["id", "class", "data-genclass-name", "data-testid", "data-test-id", "aria-label", "title", "alt", "role", "type", "name", "placeholder", "href", "value", "for"]);
+const KEEP = new Set(["id", "class", "data-genclass-name", "data-testid", "data-test-id", "aria-label", "title", "alt", "role", "type", "name", "placeholder", "href", "value", "for", "contenteditable"]);
 const ACTION = new Set(["a", "button", "input", "select", "textarea", "label", "summary", "option"]);
 const ROLE = new Set(["button", "link", "tab", "menuitem", "checkbox", "switch", "option", "radio"]);
 const FIELD = new Set(["input", "select", "textarea", "label", "option", "video", "audio"]);
@@ -143,7 +147,7 @@ const GENERATED = /\d{4}|[0-9a-f]{8}|^:|^(css|sc|jsx|svelte|astro)-|__/i;
 const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 /** A string the recorder sent, as one line of at most `n` characters ("" for anything else). */
-const sent = (v: unknown, n: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n) : "");
+const sent = (v: unknown, n: number): string => (typeof v === "string" ? plainText(v.replace(/\s+/g, " "), n) : "");
 
 /** A finding's diagnosis as the dashboard names one of them (src/report.ts KINDS, in the singular). */
 export const FOUND: Record<string, string> = {
@@ -157,15 +161,123 @@ export const FOUND: Record<string, string> = {
   overload: "Request storm",
   unusual: "Unusual behaviour",
 };
-const foundName = (d: string): string => FOUND[d] ?? (d.charAt(0).toUpperCase() + d.slice(1)).replace(/[_-]+/g, " ");
+/** What a finding of a kind FOUND does not have is called: its key stays a key, never words of a sentence. */
+export const foundName = (d: string): string => (Object.hasOwn(FOUND, d) ? FOUND[d]! : isKindKey(d) ? `Other problem "${d}"` : "Other problem");
+/** How such a kind was named in the stories made until 2026-12-23. */
+const oldName = (d: string): string => (d.charAt(0).toUpperCase() + d.slice(1)).replace(/[_-]+/g, " ");
+/** Every way a finding's line can start. */
+const FOUND_STARTS = [...Object.values(FOUND).flatMap((n) => [n, `Possible ${n.toLowerCase()}`]), "Other problem", "Possible other problem"];
+
+/** A finding's line with its kind named as foundName does ("" stays ""). */
+function tidyFinding(s: string, d: string | undefined): string {
+  if (!s || FOUND_STARTS.some((x) => s === x || s.startsWith(`${x}: `) || s.startsWith(`${x} "`))) return s;
+  const maybe = s.startsWith("Possible ");
+  const name = d ? foundName(d) : "Other problem";
+  const old = d ? (maybe ? `Possible ${oldName(d).toLowerCase()}` : oldName(d)) : "";
+  const rest = old && s.startsWith(`${old}: `) ? s.slice(old.length) : "";
+  return `${maybe ? `Possible ${name.charAt(0).toLowerCase()}${name.slice(1)}` : name}${rest}`;
+}
+
+const SAID_ERROR = "JavaScript error: ";
+const SAID_FOUND = "GenClass finding: ";
+const SAID_RAGE = ": three or more quick clicks in one place";
+const SAID_DEAD = ", and nothing on the page changed";
+/** The longest line of a problem: an error's message and place, or a finding's name and what it was about. */
+const LINE = WHAT + 90;
+/** What a sentence about an element starts with, before its words in curly quotes. */
+const LEADS: Record<string, readonly string[]> = { click: ["Clicked "], rage: ["Rage click on "], type: ["Typed in "], pick: ["Ticked ", "Cleared ", "Chose an option in "] };
+
+/** No editor is in one of these, and what is typed in a field is never its words. */
+const CONTROLS = new Set(["button", "input", "select", "textarea"]);
+
+/** A click's sentence: the element's words in quotes they cannot close, and its tag. */
+const clickSaid = (label: string, tag: string): string => (label ? `Clicked ${wordsText(label, 200)}${tag ? ` (${tag})` : ""}` : !tag ? "Clicked" : tag === "element" ? "Clicked an element" : `Clicked a ${tag} element`);
+
+/** What a click's sentence says after the element: that nothing changed, and how many times it was clicked. */
+function clickEnd(s: string): string {
+  const times = /, \d{1,9} times$/.exec(s.slice(-20))?.[0] ?? "";
+  return (s.slice(0, s.length - times.length).endsWith(SAID_DEAD) ? SAID_DEAD : "") + times;
+}
+
+/**
+ * A sentence about an element as it is written now. Stories kept until 2026-12-23 hold the element's words and its tag
+ * as they were sent: the words are what stands between the first and the last curly quote. `unsure`: they may be an
+ * editor's (tidyStory).
+ */
+function tidySaid(k: string, s: string, unsure: boolean): string {
+  const lead = LEADS[k]?.find((l) => s.startsWith(`${l}“`));
+  const end = k === "click" ? clickEnd(s) : "";
+  const said = s.slice(0, s.length - end.length);
+  if (lead === undefined) return k === "click" && said.startsWith("Clicked a ") ? clickSaid("", tagName(said.slice("Clicked a ".length, -" element".length))) + end : s;
+  const to = said.lastIndexOf("”");
+  const label = said.slice(lead.length + 1, to > lead.length ? to : undefined);
+  if (unsure && k === "rage") return `Rage click${SAID_RAGE}`;
+  if (unsure && k === "type") return "Typed in a field";
+  if (k !== "click") return `${lead}${wordsText(label, 200)}${k === "rage" ? SAID_RAGE : ""}`;
+  const after = to > lead.length ? said.slice(to + 1) : "";
+  const tag = after && tagName(after.slice(" (".length, -1));
+  return clickSaid(unsure && !CONTROLS.has(tag) ? "" : label, tag) + end;
+}
+
+/** A story's problems with their pages, kinds and lines cleaned (tidyStory). */
+export const tidyProblems = (list: readonly StoryProblem[]): StoryProblem[] =>
+  list.map((p) => {
+    const d = typeof p.d === "string" && p.d ? p.d : undefined;
+    const s = typeof p.s === "string" ? p.s : "";
+    return { ...p, r: pageName(p.r), s: plainText(p.k === "finding" ? tidyFinding(s, d) : s, LINE), ...(d ? { d: kindKey(d) } : {}) };
+  });
+
+/**
+ * A story with the names in it cleaned (names.mjs): its pages' addresses, its elements' tags and words, its errors and
+ * findings, and the sentences about them. Every story goes through it when it is read, so the ones kept before a rule
+ * changed do too. A story kept before version 3 may name an element by what a visitor wrote in an editor and does not
+ * say so: until it is made again, only a control (CONTROLS) keeps its words. A click's `k` stays as it was sent: the
+ * heatmap's view finds the element by it, and text puts it in quotes. Gives a new story; the one passed in stays.
+ */
+export function tidyStory(story: Story): Story {
+  const unsure = !(story.v >= 3);
+  const raw = (Array.isArray(story.problems) ? story.problems : []).filter((p) => p && typeof p === "object").map((p) => (unsure && p.k === "rage" ? { ...p, s: "" } : p));
+  const problems = tidyProblems(raw);
+  // a finding's sentence is its problem's line: the same words before and after
+  const found = new Map(raw.flatMap((p, i) => (p.k === "finding" ? [[p.s, problems[i]!.s] as const] : [])));
+  const steps = (Array.isArray(story.steps) ? story.steps : []).map((x) => {
+    if (typeof x.s !== "string") return x;
+    const cut = x.k === "open" ? "Opened " : x.k === "go" ? "Went to " : x.k === "error" ? SAID_ERROR : x.k === "finding" ? SAID_FOUND : "";
+    if (!cut || !x.s.startsWith(cut)) return { ...x, s: tidySaid(x.k, x.s, unsure) };
+    const rest = x.s.slice(cut.length);
+    return { ...x, s: cut + (x.k === "error" ? plainText(rest, LINE) : x.k === "finding" ? (found.get(rest) ?? plainText(tidyFinding(rest, undefined), LINE)) : pageName(rest)) };
+  });
+  const clicks = (Array.isArray(story.clicks) ? story.clicks : []).map((c) => ({ ...c, g: c.g ? tagName(c.g) : "", l: unsure && !CONTROLS.has(c.g) ? "" : plainText(c.l, LABEL) }));
+  return { ...story, pages: story.pages.map((p) => ({ ...p, route: pageName(p.route) })), steps, clicks, problems };
+}
+
+/** A step's sentence for a person, their agent or a model: what an error or a finding said stands in quotes. */
+export function stepText(x: StoryStep): string {
+  if (x.k === "error" && x.s.startsWith(SAID_ERROR)) return `${SAID_ERROR}${quotedText(x.s.slice(SAID_ERROR.length), LINE)}`;
+  if (x.k === "finding" && x.s.startsWith(SAID_FOUND)) return `${SAID_FOUND}${foundLine(x.s.slice(SAID_FOUND.length))}`;
+  return x.s;
+}
+
+/** A finding's line with what it was about in quotes: `Stale response: "GET /api/search was answered."`. */
+export function foundLine(s: string): string {
+  const i = s.indexOf(": ");
+  return i < 0 ? s : `${s.slice(0, i)}: ${quotedText(s.slice(i + 2), WHAT)}`;
+}
 
 /** A problem as one line: what it was, or the kind of problem when the recording does not say. */
 export function problemTitle(p: { k: string; s: string }): string {
-  if (p.k === "rage") return p.s ? `Rage click on “${p.s}”` : "Rage click";
+  if (p.k === "rage") return p.s ? `Rage click on ${wordsText(p.s)}` : "Rage click";
   if (p.k === "error") return p.s || "JavaScript error";
   return p.s || "GenClass finding";
 }
 const words = (s: string): string => s.replace(/\s+/g, " ").trim();
+/** A label with nothing hidden in it (`plainText`), or "" when all of it is dots: a masked text or a typed one names nothing. */
+const name = (s: string): string => {
+  const l = plainText(words(s), LABEL);
+  return /[^\s\u2022]/.test(l) ? l : "";
+};
+/** An editing host: what is in it is what the visitor wrote. */
+const editor = (n: Nd): boolean => !!n.a && ((n.a.contenteditable ?? "false") !== "false" || /^(?:textbox|searchbox)$/.test(n.a.role ?? ""));
 const quote = (s: string): string => s.replace(/["\\]/g, "").slice(0, 60);
 
 /** The part of a key that needs no path above it: a name the app gave the element, or an id that looks written by hand. */
@@ -245,7 +357,7 @@ export class StoryBuilder {
         if (typeof v === "string") (a ??= {})[k] = cap(v, 200);
       }
     }
-    this.nodes.set(id, r[2] === 3 ? { p: pid, g: "", x: cap(String(r[3] ?? ""), 200), a: null, k: null } : { p: pid, g: cap(String(r[3] ?? "").toLowerCase(), 40), x: null, a, k: null });
+    this.nodes.set(id, r[2] === 3 ? { p: pid, g: "", x: cap(String(r[3] ?? ""), 200), a: null, k: null } : { p: pid, g: tagName(String(r[3] ?? "").toLowerCase(), 40), x: null, a, k: null });
     const parent = this.nodes.get(pid);
     if (!parent || parent.x !== null) return;
     const kids = (parent.k ??= []);
@@ -327,7 +439,7 @@ export class StoryBuilder {
       if (!n) continue;
       seen++;
       if (n.x !== null) out += n.x + " ";
-      else if (n.g !== "style" && n.k) for (let i = n.k.length - 1; i >= 0; i--) stack.push(n.k[i]!);
+      else if (n.g !== "style" && n.k && !editor(n)) for (let i = n.k.length - 1; i >= 0; i--) stack.push(n.k[i]!);
     }
     return out;
   }
@@ -336,9 +448,12 @@ export class StoryBuilder {
     const n = this.nodes.get(id);
     // the page itself has no name: a click on it is a click on nothing
     if (!n || n.g === "html" || n.g === "body") return "";
+    // what is written in an editor was typed there and names nothing, on a click and in the text around it: the
+    // editor's own label does (a recorder up to 0.3.2 sent that text readable)
+    for (let x: Nd | undefined = n, i = 0; x && i < 100; x = this.nodes.get(x.p), i++) if (editor(x)) return name(x.a?.["aria-label"] || x.a?.title || x.a?.placeholder || "");
     const a = n.a ?? {};
     const own = a["aria-label"] || a.title || a.alt || (n.g === "input" || n.g === "textarea" || n.g === "select" ? a.placeholder || (/^(submit|button|reset)$/i.test(a.type ?? "") ? a.value : "") || a.name : "");
-    return cap(words(own || this.text(id)), LABEL);
+    return name(own || this.text(id));
   }
 
   // ---------------------------------------------------------------------------------------------- the story
@@ -407,7 +522,7 @@ export class StoryBuilder {
         if (p) p.dead++;
         if (w.said && !w.said.dead) {
           w.said.dead = true;
-          w.said.base += ", and nothing on the page changed";
+          w.said.base += SAID_DEAD;
           w.said.step.s = w.said.base + (w.said.n > 1 ? `, ${w.said.n} times` : "");
         }
       } else if (!answered) keep.push(w);
@@ -474,7 +589,7 @@ export class StoryBuilder {
         page.clicks++;
         const id = this.target(num(e[4]));
         const n = this.nodes.get(id);
-        const g = n?.g ?? "";
+        const g = n?.g ? tagName(n.g) : "";
         const c: StoryClick = { t, p: page.i, x: Math.round(num(e[2]) + this.sx), y: Math.round(num(e[3]) + this.sy), w: this.w, k: id ? this.keyOf(id) : "", g, l: id ? this.label(id) : "" };
         if (typeof e[5] === "number" && typeof e[6] === "number") {
           c.fx = Math.max(0, Math.min(1000, Math.round(e[5])));
@@ -485,7 +600,7 @@ export class StoryBuilder {
         // a field's focus and a link's page load change nothing the recorder sees: never "no response"
         const empty = g === "html" || g === "body";
         const waits = !!id && !empty && !FIELD.has(g) && !(g === "a" && !!n?.a?.href);
-        const base = empty ? "Clicked an empty part of the page" : c.l ? `Clicked “${c.l}”${g ? ` (${g})` : ""}` : `Clicked${g ? ` a ${g} element` : ""}`;
+        const base = empty ? "Clicked an empty part of the page" : clickSaid(c.l, g);
         let said = this.lastClick;
         if (said && said.key === c.k && c.k && t - said.step.t < 5000) {
           said.n++;
@@ -517,7 +632,7 @@ export class StoryBuilder {
       case "I": {
         const id = num(e[2]);
         const l = this.label(id);
-        const name = l ? ` “${l}”` : " a field";
+        const name = l ? ` ${wordsText(l, 200)}` : " a field";
         if (typeof e[3] === "boolean") this.say(t, "pick", `${e[3] ? "Ticked" : "Cleared"}${name}`);
         else if (typeof e[3] === "number") this.say(t, "pick", `Chose an option in${name}`);
         else if (this.typing !== id) {
@@ -541,22 +656,23 @@ export class StoryBuilder {
           page.rage++;
           const c = this.clicks[this.clicks.length - 1];
           if (c && t - c.t <= 1500) c.r = 1;
-          this.say(t, "rage", `Rage click${c?.l ? ` on “${c.l}”` : ""}: three or more quick clicks in one place`);
+          this.say(t, "rage", `Rage click${c?.l ? ` on ${wordsText(c.l, 200)}` : ""}${SAID_RAGE}`);
           this.problem(t, "rage", c?.l ?? "");
         } else if (e[2] === "error") {
           page.errors++;
           const m = sent(what.m, WHAT);
           const at = sent(what.s, 80);
           const s = m ? `${m}${at ? ` (${at})` : ""}` : "";
-          this.say(t, "error", s ? `JavaScript error: ${s}` : "A JavaScript error happened on the page");
+          this.say(t, "error", s ? `${SAID_ERROR}${s}` : "A JavaScript error happened on the page");
           this.problem(t, "error", s);
         } else if (e[2] === "finding") {
           page.findings++;
           const d = typeof what.d === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(what.d) ? what.d : "";
           const about = sent(what.w, 120);
-          const name = d ? (what.p === "1" ? `Possible ${foundName(d).toLowerCase()}` : foundName(d)) : "";
+          const kind = foundName(d);
+          const name = d ? (what.p === "1" ? `Possible ${kind.charAt(0).toLowerCase()}${kind.slice(1)}` : kind) : "";
           const s = name ? `${name}${about ? `: ${about}` : ""}` : "";
-          this.say(t, "finding", s ? `GenClass finding: ${s}` : "GenClass reported a problem on the page");
+          this.say(t, "finding", s ? `${SAID_FOUND}${s}` : "GenClass reported a problem on the page");
           this.problem(t, "finding", s, d);
         }
         return;
@@ -605,7 +721,8 @@ const paint = (ms: number): string => `${Math.round(ms).toLocaleString("en-US")}
 
 /**
  * A story as text for a person or their coding agent: one header line per page with its numbers, then what the
- * visitor did there, a line each, with the time from the start of the visit.
+ * visitor did there, a line each, with the time from the start of the visit. An error's message and what a finding is
+ * about are in quotes: they are the visitor's browser's words, not GenClass's.
  */
 export function storyText(s: Story, head: string[] = []): string {
   const out: string[] = [...head];
@@ -623,7 +740,7 @@ export function storyText(s: Story, head: string[] = []): string {
     for (; i < s.steps.length && s.steps[i]!.t < end; i++) {
       const st = s.steps[i]!;
       if (st.t < p.t && p.i > 0) continue;
-      out.push(`  ${clock(st.t)}  ${st.s}`);
+      out.push(`  ${clock(st.t)}  ${stepText(st)}`);
     }
   }
   if (s.cut) out.push("", "(This visit is longer than a story holds: the rest is in the recording.)");

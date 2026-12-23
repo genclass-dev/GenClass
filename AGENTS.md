@@ -221,6 +221,11 @@ Azure, `git push`, `npm publish`.
   user or agent copies says plain `@genclass/runtime` (`npm install`, `npx ... init`), script tags pin the exact
   version, templates and peer ranges resolve to it. If a later line ships as prereleases first, its commands name
   `@beta` until its stable release, which moves `latest` and `beta` to it and drops `@beta` everywhere in one change. Exception: what `@genclass/mcp` runs or prints names the exact runtime, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, set by `npm run sync -w @genclass/mcp`.
+- A command that sits inside a package under another name is always written with its package
+  (`npx -p @genclass/playwright genclass-playwright-run`, `npx -y @genclass/mcp init`). `packages/runtime/test/npx-names.test.ts` reads every tracked
+  file and fails on an npx, npm exec, dlx or bunx command whose package is not on its lists of ours and of known tools.
+  It cannot read arguments kept in a variable (`spawn("npx", args)`), and in prose outside backticks it takes an
+  unknown one-word tool with no flag after it for a verb: check those yourself.
 - Tests: one `<area>.test.ts` per area; `test/helpers.ts` → `setup()` gives a fake clock, server and scripted decider
   (default `mode: "guard"`; pass `mode: undefined` for observe). Name the CONTRACT section in the `describe`.
 - Done means: `tsc` clean, `tsup` builds, both vitest steps pass with new tests, no review test edited, no

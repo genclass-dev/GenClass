@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
 import { handle } from "../src/collector.js";
 import { ownerOf, forgetOwner } from "../src/paid.js";
-import { projectAccess } from "../src/plans.js";
+import { pays, projectAccess } from "../src/plans.js";
 import { CUSTOM, linkRanges, planLines, STORE_PLANS, storePlanFor, testShop } from "../src/shopify/billing.js";
 import { call, ORIGIN, now, resetClock, setup, signedIn } from "./account-helpers.js";
 import { activeSub, APP, api, fakeShopify, open, SECRET, SHOP, tokenFor, type FakeShopify } from "./shopify-helpers.js";
@@ -135,6 +135,15 @@ describe("GenClass for Shopify (src/shopify/billing.ts): choosing a plan", () =>
     // a test subscription shows as one
     b.sh.billing.active = [activeSub("GenClass Grow", { test: true })];
     expect(await (await open(b.w.env, b.sh, "/shopify/plan")).text()).toContain("Test charge: nothing is billed");
+    // and the app's row says so: it has the plan, and is not one somebody pays for (src/plans.ts pays)
+    for (const [over, status, paid] of [[{ test: true }, "test", false], [{ test: true, trialDays: 7 }, "test_trialing", false], [{ trialDays: 7 }, "trialing", true], [{}, "active", true]] as const) {
+      b.sh.billing.active = [activeSub("GenClass Grow", over)];
+      await api(b.w.env, b.sh, "GET", "/shopify/api/plan");
+      expect(planRow(b.w, b.token)).toMatchObject({ plan: "team", subscription_status: status });
+      forgetOwner(b.token);
+      const a = await projectAccess(b.w.env.DB!, b.w.sql.rows("SELECT * FROM projects WHERE token = ?", b.token)[0] as never, b.w.env, now());
+      expect([a.plan.id, a.source, pays(a)], status).toEqual(["team", "paid", paid]);
+    }
   });
 
   it("gives one free trial per store: days already used count", async () => {

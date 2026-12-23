@@ -21,7 +21,9 @@
 // - GenClass only. The model is told to answer only about GenClass and the person's GenClass account; when it says a
 //   question is about something else (not_about_genclass), the answer is OFF_TOPIC and nothing else.
 // - Limits: AUTH_LIMIT's budget per account (overBudget "cluks"), CLUKS_PER_DAY questions per account and UTC day (the
-//   count suggest_usage keeps, under "cluks:<account id>": a number, nothing of what was asked), and the sizes below.
+//   count suggest_usage keeps, under "cluks:<account id>" and what else src/suggest.ts runKeys names: a number, nothing
+//   of what was asked), the server's ceiling on
+//   model calls a day (src/model-budget.ts: past it `why` is "busy" and the question is not counted), and the sizes below.
 //   Token counts and costs are never stored or shown (the owner's rule).
 // - Nothing asked or answered is stored or logged here. The key is read in src/suggest.ts (modelResponse) and nowhere
 //   else; without it the panel says Cluks is not set up on this server.
@@ -30,13 +32,16 @@
 import { appDigest } from "./ask.js";
 import { accountContext, accountProjects, fail, glance, readableProject, readJson, type Auth, type C } from "./auth.js";
 import { browserRead, browserWrite, overBudget, tooMany } from "./billing.js";
+import { workingAccess } from "./cli.js";
 import type { Env, HandleOptions } from "./collector.js";
 import { PROJECT_ID_RE, sanitizeName, stats, stripProblems, type Project } from "./dashboard.js";
 import { json } from "./http.js";
+import { personShare, type ModelCaller } from "./model-budget.js";
 import { ACCOUNT_ID_RE, maskEmail } from "./move.js";
 import { accountBilling, countryOf, hasAnalytics, hasDashboard, hasProblems, PAID_PLANS, pitchLines, priceText, problemsLock, projectAccess, type Access } from "./plans.js";
 import { EVERY, EVERY_WORDS, everyOf, type Every } from "./report.js";
-import { claimRun, hasModel, line, modelResponse, usedToday, type ModelToolCall } from "./suggest.js";
+import { mailOf, type MailState } from "./report-confirm.js";
+import { claimRun, giveBackRun, hasModel, line, modelResponse, runKeys, usedToday, type ModelToolCall } from "./suggest.js";
 import { SHOPIFY_GUIDE } from "./shopify/guide.js";
 import { membershipsOf, teamOf } from "./team.js";
 
@@ -246,15 +251,17 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
   for (const p of list) apps.set(p.id!, { p, mine: p.account_id === id, access: await projectAccess(c.db, p, c.env, c.now) });
 
   // every app's last 7 days in one read: the totals its dashboard shows first
-  const since = new Date(c.now.getTime() - 6 * 86_400_000).toISOString().slice(0, 10);
+  const days = Array.from({ length: 7 }, (_, i) => new Date(c.now.getTime() - i * 86_400_000).toISOString().slice(0, 10));
   const totals = new Map<string, Record<string, number>>();
   if (list.length) {
     try {
       const r = await c.db
         .prepare(
-          `SELECT token, metric, SUM(count) AS c FROM daily WHERE token IN (${list.map(() => "?").join(", ")}) AND day >= ? AND ((key = '' AND metric IN ('sessions', 'detections', 'possible', 'checks', 'ix_sessions')) OR (metric = 'intervention' AND key <> '')) GROUP BY token, metric`,
+          // by the primary key: these metrics' rows and no other counter of the apps
+          "SELECT d.token AS token, d.metric AS metric, SUM(d.count) AS c FROM json_each(?1) t CROSS JOIN json_each(?2) b CROSS JOIN json_each(?3) m CROSS JOIN daily d " +
+            "WHERE d.token = t.value AND d.day = b.value AND d.metric = m.value AND (d.key <> '') = (d.metric = 'intervention') GROUP BY d.token, d.metric",
         )
-        .bind(...list.map((p) => p.token), since)
+        .bind(JSON.stringify(list.map((p) => p.token)), JSON.stringify(days), JSON.stringify(["sessions", "detections", "possible", "checks", "ix_sessions", "intervention"]))
         .all<{ token: string; metric: string; c: number }>();
       for (const row of r.results ?? []) (totals.get(row.token) ?? totals.set(row.token, {}).get(row.token)!)[row.metric] = Number(row.c) || 0;
     } catch {
@@ -345,7 +352,14 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
     const r = await c.db.prepare("SELECT report_every, report_alerts, report_next FROM accounts WHERE id = ?").bind(id).first<{ report_every: string | null; report_alerts: number | null; report_next: string | null }>();
     const every = everyOf(r?.report_every);
     alerts = (r?.report_alerts ?? 1) === 1;
-    reports = { how_often: REPORT_WORDS[every], every, alerts: alerts ? "on" : "off", next: every === "off" ? null : (r?.report_next ?? null), sent_to: a.account.email ? "the account's email address" : "nobody: the account has no email address" };
+    const mail = await mailOf(c.db, id, a.account.email);
+    // why nothing is sent although a schedule is set (src/report-confirm.ts); Cluks can say it, and only the mailbox can change it
+    const waits: Partial<Record<MailState, string>> = {
+      unconfirmed: "nobody yet: the account's email address is not confirmed. Open the confirmation email and press Confirm this address, or send it again from /account/report",
+      stopped: "nobody: the emails were stopped from a link in one of them. A new confirmation link from /account/report starts them again",
+      blocked: "nobody: somebody with that mailbox said that an account with this address was not theirs. Only a person at GenClass can undo that: write to mehar@genclass.dev from that address",
+    };
+    reports = { how_often: REPORT_WORDS[every], every, alerts: alerts ? "on" : "off", next: every === "off" || mail.state !== "ok" ? null : (r?.report_next ?? null), sent_to: a.account.email ? (waits[mail.state] ?? "the account's email address") : "nobody: the account has no email address" };
   } catch {
     reports = { available: false };
   }
@@ -574,9 +588,9 @@ async function ask(c: C, f: Fetch): Promise<Response> {
   if (!hasModel(c.env)) return json(200, { ok: true, ready: false, reply: null, actions: [], why: "not-set-up" });
   if (await overBudget(c.env.AUTH_LIMIT, "cluks", a.account.id)) return tooMany();
   // a count per account and UTC day, nothing of the question (suggest_usage, its own key)
-  const key = `cluks:${a.account.id}`;
-  if ((await claimRun(c.db, key, c.now, CLUKS_PER_DAY)) === null) {
-    const full = (await usedToday(c.db, key, c.now)) >= CLUKS_PER_DAY;
+  const runs = await runKeys(a.account, c.now, "cluks:");
+  if ((await claimRun(c.db, runs, c.now, CLUKS_PER_DAY)) === null) {
+    const full = (await usedToday(c.db, runs, c.now)) >= CLUKS_PER_DAY;
     return json(200, { ok: true, ready: true, reply: null, actions: [], why: full ? "limit" : "failed" });
   }
   const ctx = await accountFacts(c, a, q.page);
@@ -584,9 +598,11 @@ async function ask(c: C, f: Fetch): Promise<Response> {
   const lastUser = [...q.history].reverse().find((t) => t.role === "user")?.content ?? "";
   const excerpts = d ? searchDocs(d, `${q.question}\n${lastUser}`) : [];
   const docText = excerpts.length ? excerpts.map((x, i) => `[${i + 1}] ${x.source} > ${x.heading}\n${x.text}`).join("\n\n") : "(no excerpts matched)";
+  const who: ModelCaller = { db: c.db, now: c.now, share: await personShare(a.account, async () => (await workingAccess(c, a.account.id)).paying) };
   const msg = await modelResponse(
     c.env,
     f,
+    who,
     "cluks",
     (model) => ({
       model,
@@ -604,7 +620,10 @@ async function ask(c: C, f: Fetch): Promise<Response> {
     }),
     CLUKS_TIMEOUT_MS,
   );
-  if (!msg) return json(200, { ok: true, ready: true, reply: null, actions: [], why: "failed" });
+  if (!msg) {
+    if (who.busy) await giveBackRun(c.db, runs, c.now);
+    return json(200, { ok: true, ready: true, reply: null, actions: [], why: who.busy ? "busy" : "failed" });
+  }
   if (msg.tool_calls.some((t) => t.name === "not_about_genclass")) return json(200, { ok: true, ready: true, reply: OFF_TOPIC, actions: [], off_topic: true });
   const typed = [q.question, ...q.history.filter((t) => t.role === "user").map((t) => t.content)].join("\n");
   const actions = actionsFrom(msg.tool_calls, { apps: ctx.apps, current: ctx.current, accountId: a.account.id, typed, alerts: ctx.alerts, covered: ctx.covered });

@@ -193,8 +193,18 @@ runs your own Playwright with GenClass on the pages your tests open:
 
 ```bash
 npm install -D @genclass/playwright @genclass/runtime
-npx genclass-playwright-run            # every argument goes to "playwright test": --project, --grep, a file, ...
+npx -p @genclass/playwright genclass-playwright-run   # every argument goes to "playwright test": --project, --grep, a file, ...
 ```
+
+Keep the `-p @genclass/playwright`: it names the package the command is in. npx runs the copy installed in your
+project, also from a package of an npm workspace, and fetches the package from npm where it finds none. It does not
+look at a global copy, nor, from a package of a pnpm workspace, at the one installed at the root: there,
+`pnpm exec genclass-playwright-run` runs the version your lockfile has.
+
+To try it in a project that has neither package, let npx fetch both:
+`npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run`. Where `@genclass/playwright` is installed
+and `@genclass/runtime` is not, install the runtime: npx runs your project's copy, which does not look for a runtime
+in the cache npx fetches into.
 
 When the run ends it prints where the race files are and what they hold, for example:
 
@@ -436,7 +446,7 @@ call from any script.
 ### Without the reporter, or with shards
 
 ```bash
-npx genclass-playwright-report [dir ...] [--out <file>|-] [--min-seeds <n>] [--max-chars <n>] [--title <text>] [--quiet]
+npx -p @genclass/playwright genclass-playwright-report [dir ...] [--out <file>|-] [--min-seeds <n>] [--max-chars <n>] [--title <text>] [--quiet]
 ```
 
 Same report from the same files (default dir `test-results/genclass`, default out `genclass-report.md`, `-` prints
@@ -660,7 +670,7 @@ jobs:
 
       - name: GenClass report in the job summary
         if: ${{ !cancelled() }}
-        run: npx genclass-playwright-report --max-chars 300000 --out - >> "$GITHUB_STEP_SUMMARY"
+        run: npx -p @genclass/playwright genclass-playwright-report --max-chars 300000 --out - >> "$GITHUB_STEP_SUMMARY"
 
       - name: GenClass report on the pull request (one comment, updated in place)
         if: ${{ !cancelled() && hashFiles('genclass-report.md') != '' && github.event.pull_request.head.repo.full_name == github.repository }}

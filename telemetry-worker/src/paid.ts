@@ -77,8 +77,8 @@ export async function afterBatch(env: Env & { BUCKET: BucketLike }, db: D1Like, 
   const owner = await ownerOf(db, b.token, now.getTime(), stripeMode(env), planGatesOpen(env));
   if (!owner?.accountId) return;
   const tasks: Promise<unknown>[] = [];
-  // the export covers the batches received while the account's plan includes it (one index row per batch, so not for
-  // Free apps, which could never read them)
+  // the export covers the batches received while the account's plan includes it (one more object per batch, so not for
+  // an app on a plan that could never read them)
   if (entitled(owner.plan, "export")) {
     tasks.push(
       storeForExport(db, env.BUCKET, {
@@ -86,7 +86,6 @@ export async function afterBatch(env: Env & { BUCKET: BucketLike }, db: D1Like, 
         key: b.key,
         gz: b.gz,
         received: b.received,
-        events: b.events.length,
         id: b.id,
         keepLong: keepDays(owner.plan) > RETENTION_DAYS,
       }),

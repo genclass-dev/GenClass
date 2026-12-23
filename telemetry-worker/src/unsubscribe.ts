@@ -8,6 +8,9 @@
 // Invariants:
 // - No sign-in and no link token: the link in a signature is the same for everyone, so the person types the address.
 // - Nothing is ever sent to the typed address: a form anyone can fill must not be a way to mail a stranger.
+// - An address on the list is not asked to confirm an account's email either (src/report-confirm.ts askConfirm), whoever
+//   signs up with it, unless somebody signed in to that account asks for the email: at most one in 30 days. What the form does not stop, the page says: the reports of an account whose address is
+//   confirmed, because nobody proves here that the address they type is theirs.
 // - The answer is the same for an address that was already on the list and one that was not.
 // - The request does nothing else: no account, report setting or app is read or changed.
 // - A new address sends one short notice to UNSUBSCRIBE_NOTIFY (when that and the EMAIL binding are set), at most
@@ -17,10 +20,11 @@
 import { ACCOUNT_CSS } from "./account-pages.js";
 import { cleanEmail, fail, page, RECOVERY_CONTACT } from "./auth.js";
 import type { Env, HandleOptions } from "./collector.js";
-import { sha256Hex } from "./dashboard.js";
+import { sha256Hex, type D1Like } from "./dashboard.js";
 import { esc } from "./escape.js";
 import { json, mediaType, readCapped } from "./http.js";
 import { LOGO, shell } from "./pages.js";
+import { mailboxHash, notMigrated } from "./report-confirm.js";
 import { FROM } from "./report.js";
 
 /** Notices to UNSUBSCRIBE_NOTIFY in one UTC day; past it the rows are still saved. */
@@ -49,12 +53,12 @@ function formPage(nonce: string, o: { error?: string; typed?: string } = {}): st
   ${o.error ? `<p class="un-err" id="un-err" role="alert">${esc(o.error)}</p>` : ""}
   <button class="btn prov green" type="submit"><span>Unsubscribe</span></button>
 </form>
-<p class="un-note">Reports from your own GenClass account are turned off with the link at the bottom of each report.</p>`,
+<p class="un-note">Reports from your own GenClass account are turned off with the link at the bottom of each report. If somebody signed in to an account with this address asks us to confirm it, we send one email for that, at most once in 30 days.</p>`,
   );
 }
 
 const donePage = (nonce: string, email: string): string =>
-  barePage(nonce, "You are unsubscribed", `<h1>You are unsubscribed</h1>\n<p class="lead">We will not write to ${esc(email)} again.</p>`);
+  barePage(nonce, "You are unsubscribed", `<h1>You are unsubscribed</h1>\n<p class="lead">We will not write to ${esc(email)} again.</p>\n<p class="un-note">Emails from your own GenClass account are separate: the link at the bottom of each report stops them. If somebody signed in to an account with this address asks us to confirm it, we send one email for that, at most once in 30 days.</p>`);
 
 const failedPage = (nonce: string): string =>
   barePage(
@@ -88,6 +92,16 @@ async function overLimit(env: Env, request: Request): Promise<boolean> {
     return !(await lim.limit({ key: (await sha256Hex(`unsubscribe:${ip}`)).slice(0, 32) })).success;
   } catch {
     return false; // the limiter is best effort
+  }
+}
+
+async function save(db: D1Like, email: string, now: Date): Promise<void> {
+  try {
+    await db.prepare("INSERT OR IGNORE INTO unsubscribes (email, created, mailbox) VALUES (?, ?, ?)").bind(email, now.toISOString(), await mailboxHash(email)).run();
+  } catch (e) {
+    if (!notMigrated(e)) throw e;
+    // migration 0045 not applied: without the mailbox's hash
+    await db.prepare("INSERT OR IGNORE INTO unsubscribes (email, created) VALUES (?, ?)").bind(email, now.toISOString()).run();
   }
 }
 
@@ -132,7 +146,7 @@ export async function routeUnsubscribe(request: Request, path: string, env: Env,
   try {
     if (!env.DB) throw new Error("no database");
     added = !(await env.DB.prepare("SELECT 1 AS x FROM unsubscribes WHERE email = ?").bind(email).first<{ x: number }>());
-    if (added) await env.DB.prepare("INSERT OR IGNORE INTO unsubscribes (email, created) VALUES (?, ?)").bind(email, now.toISOString()).run();
+    if (added) await save(env.DB, email, now);
   } catch {
     // no database, or migration 0024 not applied: say so, with a way to reach a person
     return wantsJson ? fail(503, "unsubscribe is unavailable") : page(503, (n) => failedPage(n));

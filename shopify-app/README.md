@@ -58,7 +58,8 @@ Every plan has the Live view, Cluks, heatmaps, layout checks, live fixes and the
   ends it. It never writes over an app's own Stripe plan.
 - **Trial**: 7 days, once per store; days used on an earlier subscription count.
 - **Test charges** (no money moves): on development stores, and on the stores `SHOPIFY_TEST_SHOPS` names
-  (a collector setting: myshopify.com hosts, comma separated, or `*`).
+  (a collector setting: myshopify.com hosts, comma separated, or `*`). The store gets the plan, and the app's row says
+  `subscription_status` `test` (or `test_trialing`): for the model calls GenClass pays for it counts as a free store.
 - **Only an app in a Shopify Partner organization can charge.** An app made in a Dev Dashboard organization that
   belongs to a store gets "this application is currently owned by a Shop. It must be migrated to the Shopify partners
   area before it can create charges with the API" (seen 2026-12-19); the Plan page shows Shopify's words. Shopify has

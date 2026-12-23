@@ -10,12 +10,14 @@
 //   answers follow it everywhere (plans.ts projectAccess, paid.ts ownerOf). Never over an app's own Stripe plan.
 // - Shopify is the record: every read of the plan asks currentAppInstallation.activeSubscriptions and writes what it
 //   says; the app_subscriptions/update webhook does the same at once; uninstalling ends it (Shopify cancels it).
-// - Test charges (no money moves) on development stores and on the stores SHOPIFY_TEST_SHOPS names.
+// - Test charges (no money moves) on development stores and on the stores SHOPIFY_TEST_SHOPS names. The store has the
+//   whole plan; its row says so (subscription_status TEST_CHARGE), and it asks the model from the free stores' share of
+//   the server's day (src/model-budget.ts), because a development store costs nothing to make.
 // - One free trial per store: days used on an earlier subscription count against a later one (allSubscriptions).
 // Every call to Shopify is a value on failure (null or an error string), never a throw.
 import { CLUKS_PER_DAY } from "../cluks.js";
 import { RANGES, type D1Like, type Range } from "../dashboard.js";
-import { FREE, PLANS, RANGE_DAYS, recordingsLimit, viewRanges, type Access, type Plan } from "../plans.js";
+import { FREE, PLANS, RANGE_DAYS, recordingsLimit, TEST_CHARGE, TEST_CHARGE_TRIAL, viewRanges, type Access, type Plan } from "../plans.js";
 import { forgetOwner } from "../paid.js";
 import type { Gql } from "./admin.js";
 
@@ -169,7 +171,7 @@ async function writePlan(db: D1Like, token: string, b: StoreBilling): Promise<vo
       "UPDATE projects SET plan = ?, subscription_id = ?, subscription_status = ?, current_period_end = ?, cancel_at_period_end = 0, stripe_mode = 'shopify' " +
         "WHERE token = ? AND (subscription_id IS NULL OR stripe_mode = 'shopify')",
     )
-    .bind(b.plan.plan.id, b.id, b.trialEnds ? "trialing" : "active", b.renews, token)
+    .bind(b.plan.plan.id, b.id, b.test ? (b.trialEnds ? TEST_CHARGE_TRIAL : TEST_CHARGE) : b.trialEnds ? "trialing" : "active", b.renews, token)
     .run();
   forgetOwner(token);
 }
@@ -219,7 +221,7 @@ export async function storeDeal(db: D1Like, shop: string, token: string, now: Da
     .first<{ plan: string | null; stripe_mode: string | null; subscription_status: string | null; current_period_end: string | null; comp_until: string | null }>()
     .catch(() => null);
   const pilot = p?.comp_until && Date.parse(p.comp_until) > now.getTime() ? new Date(Date.parse(p.comp_until)).toISOString() : null;
-  const custom = p?.stripe_mode === "shopify" && p.plan === CUSTOM.plan.id ? { trialing: p.subscription_status === "trialing", renews: p.current_period_end ?? null } : null;
+  const custom = p?.stripe_mode === "shopify" && p.plan === CUSTOM.plan.id ? { trialing: p.subscription_status === "trialing" || p.subscription_status === TEST_CHARGE_TRIAL, renews: p.current_period_end ?? null } : null;
   return { pilotUntil: p ? pilot : null, offer: p ? await readOffer(db, shop) : null, custom };
 }
 
