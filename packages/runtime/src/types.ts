@@ -981,8 +981,8 @@ export interface InitOptions {
    * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, every plan).
    * Never a script, an inline handler, the query string, a hidden input, a password, card or one-time-code field;
    * typed values are dots of the same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`;
-   * e-mail addresses and runs of 9 or more digits in text are dots; `data-genclass-mask` turns an element's text into
-   * dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
+   * e-mail addresses and runs of 9 or more digits in text (a phone number's bracketed area code included) are dots;
+   * `data-genclass-mask` turns an element's text into dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
    * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)
    * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
    * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off** (`npx

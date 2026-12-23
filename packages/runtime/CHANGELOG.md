@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Live Watch masks phone numbers with a bracketed area code.** Recordings turn runs of 9 or more digits into dots, but
+  a bracket ended the run, so `(416) 555-1234` and `+1 (416) 555-1234` were recorded in clear text; so were numbers
+  written in pairs with no three digits in a row, as `01 23 45 67 89`. Both are dots now. Prices, amounts, dates, times
+  and short numbers next to a count or a year in brackets stay readable. Recordings made before the update keep what
+  they hold until they are deleted (30 days, or from the player).
+- **A very long text without a space no longer holds the page while it is recorded.** Looking for e-mail addresses read
+  such a text (base64, for one) again from each of its characters: 200,000 characters took more than 20 seconds on the
+  development Mac, and take about 35 ms now.
+
 ## 0.3.2 (2026-12-23)
 
 - **Setup turns Live Watch on.** `init` (and `connect`, when it adds an app's first token) now writes `watch: true` next

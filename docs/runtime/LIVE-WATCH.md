@@ -45,8 +45,13 @@ addresses, `nonce` and `integrity`, iframe sources (a grey box instead), video a
 a hidden input's value, anything in a password, card or one-time-code field (`isSensitiveField`: not even its length),
 the query string or fragment, `[data-genclass-ignore]` (the devtools overlay). Typed values are dots of the same
 length (at most 24) unless the field or an ancestor has `data-genclass-unmask`. In every text and `title`, `alt`,
-`aria-label` and `placeholder`, e-mail addresses and runs of 9 or more digits are dots. `data-genclass-mask` turns an
-element's text into dots; `data-genclass-block` keeps only its box; `watch: { maskText: true }` masks every text.
+`aria-label` and `placeholder`, e-mail addresses and runs of 9 or more digits are dots; a space, a dot or a hyphen
+between digits does not end a run. After 0.3.2 brackets around a phone number's area code do not either
+(`(416) 555-1234`, `+44 (0)20 7946 0958`), nor do pairs (`01 23 45 67 89`): both were recorded in clear text until
+then. A count or a year in brackets followed by a price, an amount or a date (`Shirts (120) 1299.99`) stays readable. A
+number split over several elements, or with non-breaking spaces and no brackets, is not found: mask that element.
+`data-genclass-mask` turns an element's text into dots; `data-genclass-block` keeps only its box;
+`watch: { maskText: true }` masks every text.
 
 Nothing it records reaches the event log, a situation, a fact, the gate or the model (rules 1 to 3; the test "the
 event log and the situation are identical with Live Watch on and off").

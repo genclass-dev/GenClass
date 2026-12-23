@@ -15,7 +15,7 @@
 //   a password, card or one-time-code field (isSensitiveField: not even the length), the query string or fragment.
 //   Typed values are dots of the same length (at most 24) unless the field or an ancestor has data-genclass-unmask;
 //   text under data-genclass-mask (or every text with maskText) is dots; data-genclass-block keeps only the box;
-//   e-mail addresses and runs of 9 or more digits in any text are dots.
+//   e-mail addresses and runs of 9 or more digits in any text, a phone number's bracketed area code included, are dots.
 // - Cost: the copy of the page runs in idle slices of SLICE_MS on the injected Clock (rule 5), so it never makes a long
 //   task of its own; a page over MAX_NODES nodes is not recorded. Mutation batches over MAX_BATCH_NODES nodes start a
 //   new sliced copy instead of serialising in the observer callback. Pointer moves are sampled every MOVE_MS, scrolls
@@ -108,8 +108,20 @@ const SKIP = new Set(["script", "noscript", "template", "object", "embed", "appl
 const DROP_ATTR = new Set(["nonce", "integrity", "crossorigin", "srcdoc", "ping", "autofocus"]);
 const URL_ATTR = new Set(["href", "src", "action", "formaction", "xlink:href", "poster", "data"]);
 const KEEP_LINK = /(^|\s)(stylesheet|icon|shortcut|apple-touch-icon)(\s|$)/i;
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi;
+/** An address's name part is at most 64 characters; the limit keeps a long unbroken text (base64) from being read again from every character. */
+const EMAIL = /[A-Z0-9._%+-]{1,64}@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi;
 const DIGITS = /\d(?:[ .-]?\d){8,}/g;
+/**
+ * A phone number with its area code in brackets, which breaks the run DIGITS reads: `(416) 555-1234`,
+ * `+1 (416) 555-1234`, `+44 (0)20 7946 0958`. Groups: the plus, the area code, the rest. The digits and what may stand
+ * between them share no character and every repeat but the last is limited, so a pass is linear in the text.
+ */
+const PHONE = /(\+?)(?:\d{1,3}[ \u00a0.-]?)?\((\d{1,5})\)[ \u00a0.-]{0,3}(\d(?:[ \u00a0.-]?\d){4,})/g;
+/** What follows a count or a year in brackets and is no phone number: a price or an amount, or a date with its year. */
+const NOT_PHONE =
+  /^\d+\.\d{1,2}$|^\d{1,3}(?:[ \u00a0.]\d{3})+(?:\.\d{1,2})?$|^(?:19|20)\d\d([.-])\d\d?\1\d\d?(?!\d)|^\d\d?([.-])\d\d?\2(?:19|20)\d\d(?!\d)/;
+/** Text that can hold a number to mask: three digits in a row, two pairs (`01 23 45 67 89`) or a bracketed one. */
+const MAYBE_LONG = /\d{3}|\d\d[ .-]\d\d|\(\d/;
 
 /** One recorded event: an array whose first item is its type (LIVE-WATCH.md section 3). */
 export type WatchEvent = unknown[];
@@ -277,11 +289,18 @@ export function deviceOf(nav: (Navigator & { userAgentData?: { mobile?: boolean 
 /** Dots for every character that is not white space. */
 export const dots = (s: string): string => s.replace(/\S/g, MASK);
 
-/** Text as recorded: e-mail addresses and long digit runs always become dots; everything with `all`. */
+/** A PHONE match as recorded: dots, unless it has fewer than 9 digits or reads as a count or year, then an amount or date. */
+function maskPhone(m: string, plus: string, area: string, rest: string): string {
+  if (m.replace(/\D/g, "").length < 9) return m;
+  if (!plus && area[0] !== "0" && (/^(?:19|20)\d\d$/.test(area) || NOT_PHONE.test(rest))) return m;
+  return dots(m);
+}
+
+/** Text as recorded: e-mail addresses, long digit runs and phone numbers always become dots; everything with `all`. */
 export function maskTextValue(s: string, all: boolean): string {
   if (all) return dots(s);
-  if (s.indexOf("@") < 0 && !/\d{3}/.test(s)) return s;
-  return s.replace(EMAIL, dots).replace(DIGITS, dots);
+  if (s.indexOf("@") < 0 && !MAYBE_LONG.test(s)) return s;
+  return s.replace(EMAIL, dots).replace(PHONE, maskPhone).replace(DIGITS, dots);
 }
 
 /** A typed value as recorded: dots of its length (at most 24), or "" for a secret field. */
