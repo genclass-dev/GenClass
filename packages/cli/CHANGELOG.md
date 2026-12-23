@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.28
 
 - **Setup turns Live Watch on**, so you can watch and replay visits to your live site from the first one. It says so
   before it changes anything, with what is recorded and what never is (what people type is dots; passwords and card

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Runs and prints `@genclass/runtime` 0.3.2, whose `init` turns Live Watch on with an app's first token and says so.
+
 ## 0.2.5 (2026-12-19)
 
 - **Runs and prints `@genclass/runtime` 0.3.1**, whose `init` tells genclass.dev once GenClass is in an app, so the

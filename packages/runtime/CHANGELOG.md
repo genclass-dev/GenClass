@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (2026-12-23)
 
 - **Setup turns Live Watch on.** `init` (and `connect`, when it adds an app's first token) now writes `watch: true` next
   to the token, or `data-watch="on"` and `watch=on` in plain HTML, so visits show in Live Watch, Recordings and the
