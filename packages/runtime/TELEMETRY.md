@@ -507,8 +507,8 @@ are `…`), and with `watch: { maskText: true }` an error is its name only and a
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
 value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
 same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or
-more digits in any text are dots; `data-genclass-mask` makes an element's text dots, `data-genclass-block` keeps only
-its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample: 0.25 }` records a share of visits.
+more digits in any text, a phone number with its area code in brackets included, are dots; `data-genclass-mask` makes
+an element's text dots, `data-genclass-block` keeps only its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample: 0.25 }` records a share of visits.
 
 It needs telemetry on and the app's token (or your own `telemetry.endpoint`); every opt-out below and Global Privacy
 Control turn it off. One `sessionStorage` entry (`genclass.watch.<token>`) keeps the tab's recording id for 30 idle
