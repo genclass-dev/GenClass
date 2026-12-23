@@ -5,9 +5,13 @@
 // Invariants:
 // - Read only: one GET for the state (state.mjs) and one for the app's numbers (api.mjs fetchApp). Nothing is
 //   written, nothing is opened unless --open is passed.
-// - Short first: a handful of numbers, the top problems and one line per part. --all shows every row.
+// - Short first: one sentence (the visits and how many things there are to fix), at most three things to fix, at most
+//   two that go well, a handful of numbers and one line per part. --all shows every row.
 // - Every number is the server's. Nothing here adds, scales or guesses; a part with nothing to show says so in one
-//   line, or what to do to fill it.
+//   line, or what to do to fill it, and is never padded.
+// - What is said about visits is the server's own words (telemetry-worker/src/wins.ts goodNews), printed as they are.
+//   A server that sends none (an older one, the recorded demo) gets the view as it was before them.
+// - "Nothing to fix" is said only when the lists can say so: one the plan leaves out or holds back is not an empty one.
 // - Text from the server (app names, page routes, kinds) is data: it goes through tui.mjs clean() before printing.
 
 import { readCredentialsFor } from "../../runtime/bin/lib/account.mjs";
@@ -15,8 +19,9 @@ import { hostConfig, hostUrl } from "../../runtime/bin/lib/host.mjs";
 import { c, interactive, out, sym } from "../../runtime/bin/lib/ui.mjs";
 import { openBrowser, planNow, signIn } from "./actions.mjs";
 import { fetchApp, signInIsOld } from "./api.mjs";
+import { impactOf, infoOf, problemList, RAGE_FEW } from "./kinds.mjs";
 import { planName, readState } from "./state.mjs";
-import { ago, bad, clean, header, hint, linkLine, note, proBox, PROMPT, typed, visible, warn, width, wrap } from "./tui.mjs";
+import { ago, bad, clean, header, hint, linkLine, note, para, proBox, PROMPT, typed, visible, warn, width, wrap } from "./tui.mjs";
 
 /**
  * The views an app's plan may leave out (the server sends their data only to a plan that has them; every plan has
@@ -42,6 +47,7 @@ const monthDay = (iso) => {
 
 /** The model's default kinds in plain words (packages/runtime/src/situation/questions.ts DEFAULT_DIAGNOSES). */
 export const KINDS = {
+  __proto__: null, // a kind comes from outside: "constructor" is not one of these
   stale: "old data replaced newer data",
   conflict: "two operations competed over the same data",
   duplicate: "the same request went out twice",
@@ -78,28 +84,143 @@ const rows = (list) =>
  * have keeps its own name), and the page. Nothing is cut short: a row that does not fit puts the page on the line
  * under it. With `all`, the kind's own name follows the page.
  */
-function table(title, list, shown, describe, all = false) {
+function table(title, list, shown, describe, all, cols) {
   if (!list.length) return;
   out();
   out(`  ${c.bold(title)}`);
   const top = [...list]
     .sort((a, b) => b.count - a.count)
     .slice(0, shown)
-    .map((r) => ({ ...r, page: r.page || "(page unknown)", what: describe?.[r.kind] ?? r.kind }));
+    .map((r) => ({ count: r.count, what: describe?.[r.kind] ?? r.kind, tail: `${c.cyan(r.page || "(page unknown)")}${all && describe?.[r.kind] ? c.gray(`  ${r.kind}`) : ""}` }));
+  draw(top, cols);
+  if (list.length > shown) out(`    ${c.gray(`and ${n(list.length - shown)} more: npx genclass dashboard --all`)}`);
+}
+
+/** Rows of { count, what, tail } in columns, as they come; one longer than `cols` puts its tail on the line under it. */
+function draw(top, cols) {
   const wCount = Math.max(...top.map((r) => n(r.count).length));
-  const room = width() - 4 - wCount - 2;
+  const room = cols - 4 - wCount - 2;
   const wWhat = Math.max(...top.map((r) => r.what.length));
   for (const r of top) {
     const lead = `    ${c.bold(n(r.count).padStart(wCount))}  `;
-    const tail = `${c.cyan(r.page)}${all && describe?.[r.kind] ? c.gray(`  ${r.kind}`) : ""}`;
-    const row = `${r.what.padEnd(wWhat)}  ${tail}`;
+    const row = `${r.what.padEnd(wWhat)}  ${r.tail}`;
     if (visible(row) <= room) out(`${lead}${row}`.trimEnd());
     else {
       out(`${lead}${r.what}`);
-      out(`${" ".repeat(4 + wCount + 2)}${tail}`);
+      out(`${" ".repeat(4 + wCount + 2)}${r.tail}`);
     }
   }
-  if (list.length > shown) out(`    ${c.gray(`and ${n(list.length - shown)} more: npx genclass dashboard --all`)}`);
+}
+
+/** The most things to fix the short view names (the server sends at most two that go well). */
+const FIX_SHOWN = 3;
+/** The most lines "Going well" takes before the page it asks about is left to the dashboard: the short view is one screen. */
+const GOOD_LINES = 6;
+
+/**
+ * What there is to fix, as rows of { count, what, page, note, cosmetic }: every kind of problem in the order it matters
+ * to a visitor (kinds.mjs problemList), with the page it was on most, then the errors an app with no web page reports
+ * through its Sentry SDK (one row per type and place, as the dashboard counts them), then rage clicks as one row, when
+ * there are enough and no recording lists them, then what is only cosmetic.
+ * `listed`: how many of the rows are not cosmetic. `recorded`: how many more only the app's recordings show; they have
+ * no row here, the dashboard has them. `fix`: both, as the dashboard counts them. `unsure`: there are problems in the
+ * totals and none to list, because the plan leaves the lists out or holds them back, or they came without a kind; that
+ * is not "nothing to fix".
+ */
+function whatToFix(app) {
+  const t = app.totals;
+  const b = app.more?.breakdowns;
+  const on = { model: rows(app.problems), checks: rows(app.checks) };
+  const page = (x) => {
+    const at = on[x.check ? "checks" : "model"].filter((r) => r.kind === x.key && r.page && r.page !== "(unknown)").sort((p, q) => q.count - p.count);
+    return at.length ? `${at[0].page}${at.length > 1 ? ` and ${n(at.length - 1)} more` : ""}` : "(page unknown)";
+  };
+  const kinds = problemList(b).map((x) => {
+    const cosmetic = impactOf(x.key) === "cosmetic";
+    // the dashboard's names of the checks start with a capital; in a column with the model's kinds they do not
+    const what = (x.check ? null : KINDS[x.key]) ?? infoOf(x).name.replace(/^./, (l) => l.toLowerCase());
+    return { count: x.count, what, page: page(x), note: `${x.key}${cosmetic ? ", cosmetic" : ""}`, cosmetic };
+  });
+  const errors = rows(b?.error_issue ?? []).map((r) => ({ count: r.count, what: r.kind, page: r.page || "(unknown)", note: "", cosmetic: false }));
+  const clicks = app.more?.totals?.ix_rage ?? 0;
+  const clicked = new Map();
+  for (const r of rows(b?.ix_rage ?? [])) clicked.set(r.kind, (clicked.get(r.kind) ?? 0) + r.count);
+  const most = [...clicked].sort((p, q) => q[1] - p[1]);
+  const rage = clicks >= RAGE_FEW && !app.recordedRage ? [{ count: clicks, what: "people clicked the same spot again and again", page: most.length ? `${most[0][0]}${most.length > 1 ? ` and ${n(most.length - 1)} more` : ""}` : "(page unknown)", note: "rage-click", cosmetic: false }] : [];
+  const list = [...kinds.filter((x) => !x.cosmetic), ...errors, ...rage, ...kinds.filter((x) => x.cosmetic)];
+  const listed = list.filter((x) => !x.cosmetic).length;
+  const recorded = app.recorded ?? 0;
+  // rage clicks say nothing about the problems that are not listed
+  const unsure = listed === rage.length && (t.found > 0 || (t.checks > 0 && list.length === rage.length) || (app.more?.totals?.errors ?? 0) > 0 || !!app.problemsLimit?.held);
+  return { list, listed, recorded, fix: listed + recorded, unsure };
+}
+
+/**
+ * "To fix": one row per kind of problem. The short view leaves the cosmetic ones to --all and says how many there are;
+ * --all has every kind, with its own name. What only recordings show is one line. Returns whether it named --all.
+ */
+function toFix({ list, listed, recorded }, all) {
+  out();
+  out(`  ${c.bold("To fix")}`);
+  if (!list.length) {
+    out(recorded ? `    ${n(recorded)} in recordings, on the dashboard` : "    No problems found in this period.");
+    return false;
+  }
+  const shown = all ? list.length : Math.min(FIX_SHOWN, listed);
+  // on a narrow window the short view cuts a very long page (after the count's columns); --all never does
+  const page = (p) => (all ? p : clean(p, width() - 16));
+  if (shown) draw(list.slice(0, shown).map((x) => ({ ...x, tail: `${c.cyan(page(x.page))}${all && x.note ? c.gray(`  ${x.note}`) : ""}` })), width() - 2);
+  const rest = list.length - shown;
+  if (rest) {
+    const looks = list.length - listed;
+    const more = !shown ? (recorded ? plural(looks, "cosmetic one") : `Only cosmetic ones (${n(looks)})`) : `and ${n(rest)} more${looks === rest ? " (cosmetic)" : looks ? ` (${n(looks)} cosmetic)` : ""}`;
+    para(`${more}: npx genclass dashboard --all`, "    ", c.gray);
+  }
+  if (recorded) out(`    ${c.gray(`${n(recorded)} more in recordings, on the dashboard`)}`);
+  return rest > 0;
+}
+
+/**
+ * "Going well": what the server says went well, each with its one line more; with nothing, the server's line for that.
+ * Then its one next step, and that a page waits for an answer. `quiet`: nothing was seen in the period, which was just
+ * said.
+ */
+function goingWell(app, quiet, all, now) {
+  const g = app.good;
+  let used = 0;
+  const say = (text, pad, paint) => {
+    const room = width() - 2 - pad.length;
+    // a very long host or page is cut to the line, as "To fix" cuts its pages; --all never does
+    const shown = all ? text : text.split(" ").map((w) => clean(w, room)).join(" ");
+    used += wrap(shown, room).length;
+    para(shown, pad, paint);
+  };
+  const none = !g.items.length && !!g.empty && !quiet;
+  if (g.items.length || none) {
+    out();
+    out(`  ${c.bold("Going well")}`);
+  }
+  for (const it of g.items) {
+    say(it.title, "    ");
+    const when = it.latest ? ago(it.latest.at, now) : "";
+    const more = it.latest ? `Latest: ${it.latest.who}${when ? `, ${when}` : ""}.` : it.detail;
+    if (more) say(more, "      ", c.gray);
+  }
+  if (none) {
+    say(g.empty, "    ");
+    // the line names the plan; this is the way to it
+    if (app.visitorsPlan?.upgradeUrl) out(`    ${c.cyan(app.visitorsPlan.upgradeUrl)}`);
+  }
+  if (g.next) {
+    if (quiet) out();
+    say(`Next: ${g.next}`, quiet ? "  " : "    ");
+  }
+  // answered on the dashboard only: this command changes nothing there
+  if (g.ask && (all || used < GOOD_LINES)) {
+    const line = "A page is waiting for your answer on the dashboard";
+    const named = `${line}: ${g.ask.step}`;
+    para(named.length <= width() - 6 ? named : `${line}.`, "    ", c.gray);
+  }
 }
 
 /** A series folded into at most `max` buckets (each the sum of its part), so its chart fits the window. */
@@ -118,14 +239,44 @@ export function render(app, state, o = {}) {
   // the chart is as wide as the window allows and never wider
   const line = spark(fit(app.series, Math.max(8, width() - 4 - 15 - 17)));
   const cell = (label, value) => `${c.gray(label.padEnd(15))}${c.bold(String(value).padEnd(9))}`;
+  const g = app.good ?? null;
+  const todo = g ? whatToFix(app) : null;
+  // every line within width() - 2, as tui.mjs has it; the view without the server's words keeps the two columns it had
+  const list = (title, pairs, shown, describe) => table(title, pairs, shown, describe, all, width() - (g ? 2 : 0));
+  // nothing seen at all is not "nothing to fix"
+  const quiet = !t.visits && !t.found && !t.checks && !(g && (t.pageViews || g.items.length || todo.list.length));
+  if (g) {
+    const say = [g.line ? `${g.line}.` : "", quiet || todo.unsure ? "" : todo.fix ? `${plural(todo.fix, "thing")} to fix.` : "Nothing to fix."].filter(Boolean).join(" ");
+    if (say) para(say, "  ", c.bold);
+  }
   out(`  ${c.gray(RANGE_WORDS[app.range] ?? app.range)}${app.lastEvent ? c.gray(` · last page ${ago(app.lastEvent, o.now)}`) : ""}`);
-  out();
+  // every part below that has a heading of its own starts with an empty line
+  if (!g) out();
   // past this month's live fixes: GenClass observes only, and the way on is the app's plan
   const u = app.usage;
   if (u?.observeOnly && u.limit !== null) {
+    if (g) out();
     const [first = "", ...rest] = wrap(`Observing only. This app used its ${n(u.limit)} live fixes for the month, so GenClass finds and reports problems and fixes none${u.resets ? ` until ${monthDay(u.resets)}` : ""}. A paid plan has no limit: npx genclass plan`, width() - 6);
     out(`  ${c.yellow(sym.warn)} ${c.bold(first)}`);
     for (const l of rest) out(`    ${l}`);
+    if (!g) out();
+  }
+  const nothing = () => {
+    out();
+    note(app.lastEvent ? "Nothing in this period. Try a longer one: npx genclass dashboard --range 30d" : "Nothing received yet. GenClass sends nothing from localhost: deploy your app, open the live site once, and run this again.");
+  };
+  // a plan without the problem lists: the totals, and the way to the rest
+  const locked = () => proBox(`The problems, the pages they happen on and a fix prompt for each come with ${lockPlan(app.problemsPlan)}. This app's plan shows the totals.`, app.problemsPlan);
+  let pointed = false;
+  if (g) {
+    if (quiet) nothing();
+    else if (app.problemsPlan) locked();
+    else if (!todo.unsure) pointed = toFix(todo, all);
+    else {
+      if (!all) list("Problems", rows([...app.problems, ...app.checks]), 5, KINDS);
+      if (todo.recorded) toFix({ ...todo, list: [] }, all);
+    }
+    goingWell(app, quiet, all, o.now);
     out();
   }
   // the dashboard page's own words: a page load is one page GenClass watched
@@ -133,43 +284,52 @@ export function render(app, state, o = {}) {
   out(`  ${cell("Handled", n(t.handled))}  ${cell("Visual checks", n(t.checks))}`.trimEnd());
   if (line) out(`  ${c.gray("Problems".padEnd(15))}${c.green(line)}  ${c.gray("over the period")}`);
 
-  if (!t.visits && !t.found && !t.checks) {
-    out();
-    note(app.lastEvent ? "Nothing in this period. Try a longer one: npx genclass dashboard --range 30d" : "Nothing received yet. GenClass sends nothing from localhost: deploy your app, open the live site once, and run this again.");
-  } else if (!t.found && !t.checks) {
-    out();
-    out(`  ${c.green(sym.ok)} No problems found in this period.`);
+  // without the server's words: the view as it was before them
+  if (!g) {
+    if (quiet) nothing();
+    else if (!t.found && !t.checks) {
+      out();
+      out(`  ${c.green(sym.ok)} No problems found in this period.`);
+    }
+    if (app.problemsPlan) locked();
   }
-  // a plan without the problem lists: the totals above, and the way to the rest
-  if (app.problemsPlan) proBox(`The problems, the pages they happen on and a fix prompt for each come with ${lockPlan(app.problemsPlan)}. This app's plan shows the totals.`, app.problemsPlan);
-  else table("Problems", rows(app.problems), all ? 200 : 5, KINDS, all);
+  // "To fix" has said the short view's problems and checks
+  if (!app.problemsPlan && (all || !g)) list("Problems", rows(app.problems), all ? 200 : 5, KINDS);
   // a plan past its problems a month: the lists stop at the day that took it past, the totals above do not
   if (app.problemsLimit?.held) {
     const L = app.problemsLimit;
     const since = new Date(`${L.from}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
     proBox(`This app's plan lists up to ${n(L.limit)} problems a month. The ${n(L.held)} found since ${since} are in the totals above, not the lists: their pages and fix prompts come with ${lockPlan(L)}.`, L);
   }
-  if (all) table("Possible problems (lower confidence)", rows(app.possible), 200, KINDS, all);
-  table("Visual checks", rows(app.checks), all ? 200 : 3, null, all);
+  if (all) list("Possible problems (lower confidence)", rows(app.possible), 200, KINDS);
+  if (all || !g) list("Visual checks", rows(app.checks), all ? 200 : 3, null);
   if (all && app.recent.length) {
     out();
     out(`  ${c.bold("Latest")}`);
     for (const r of app.recent) out(`    ${c.gray(ago(r.at, o.now).padEnd(15))}${clean(r.kind ?? "", 22).padEnd(22)}  ${c.cyan(clean(r.route ?? "", 40))}${r.handled ? c.gray("  handled") : ""}`.trimEnd());
   }
 
-  // one line per other part of GenClass
-  out();
+  // one line per other part of GenClass, right under the numbers in the short view (it stays on one screen)
+  const short = !!g && !all;
+  if (!short || app.problemsLimit?.held) out();
   const part = (label, text) => {
     const [first = "", ...rest] = wrap(text, width() - 4 - 15);
     out(`  ${c.bold(label.padEnd(15))}${first}`);
     for (const l of rest) out(`  ${" ".repeat(15)}${l}`);
   };
-  if (app.visitors) {
+  // the first line says how many visits there were, 0 included, and an empty "Going well" which plan counts them: neither
+  // is said twice
+  const told = !!g && (app.visitors ? !app.visitors.visits && (!!g.line || !state.app) : !g.items.length && !quiet);
+  if (app.visitors && !told) {
     const v = app.visitors;
     const bounce = v.visits ? ` · ${Math.round((v.bounces / (v.kept || v.visits)) * 100)}% left after one page` : "";
-    part("Visitors", v.visits ? `${plural(v.visits, "visit")} · ${plural(v.pages, "page view")}${bounce}` : c.gray(!state.app ? "none counted in this period" : state.app.analytics ? "none counted in this period (the deployed site only)" : "off in this app: npx genclass analytics on"));
-    if (v.visits && v.entry.length) for (const l of wrap(`came in on ${v.entry.slice(0, all ? 10 : 3).map((e) => `${clean(e.key, 30)} (${n(e.count)})`).join(", ")}`, width() - 4 - 15)) out(`  ${" ".repeat(15)}${c.gray(l)}`);
-  } else if (app.visitorsPlan) part("Visitors", c.gray(`visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Solo Dev", 20)} plan${app.visitorsPlan.upgradeUrl ? `: ${app.visitorsPlan.upgradeUrl}` : ""}`));
+    part("Visitors", v.visits ? `${g?.line ? "" : `${plural(v.visits, "visit")} · `}${plural(v.pages, "page view")}${bounce}` : c.gray(!state.app ? "none counted in this period" : state.app.analytics ? "none counted in this period (the deployed site only)" : "off in this app: npx genclass analytics on"));
+    const cameIn = (k) => wrap(`came in on ${v.entry.slice(0, k).map((e) => `${clean(e.key, 30)} (${n(e.count)})`).join(", ")}`, width() - 4 - 15);
+    let k = all ? 10 : 3;
+    // as many of the three as one line holds
+    while (short && k > 1 && cameIn(k).length > 1) k--;
+    if (v.visits && v.entry.length) for (const l of cameIn(k)) out(`  ${" ".repeat(15)}${c.gray(l)}`);
+  } else if (app.visitorsPlan && !told) part("Visitors", c.gray(`visitor analytics come with the ${clean(app.visitorsPlan.plan ?? "Solo Dev", 20)} plan${app.visitorsPlan.upgradeUrl ? `: ${app.visitorsPlan.upgradeUrl}` : ""}`));
   if (u && u.limit !== null) part("Live fixes", u.observeOnly ? c.yellow(`${n(u.used)} of ${n(u.limit)} this month · observing only`) : `${n(u.used)} of ${n(u.limit)} this month`);
   else if (u?.used) part("Live fixes", `${n(u.used)} this month · no limit`);
   const a = app.agent;
@@ -181,7 +341,7 @@ export function render(app, state, o = {}) {
   if (sg) part("Suggestions", sg.detail ? (sg.state === "done" ? clean(sg.detail, 60) : `${clean(sg.detail, 60)}${c.gray(" · npx genclass suggest")}`) : c.gray("not run yet: npx genclass suggest"));
   out();
   if (app.dashboardUrl) linkLine("In the browser", app.dashboardUrl);
-  if (!all) out(`  ${c.gray("Every row:")} ${c.cyan("npx genclass dashboard --all")}`);
+  if (!all && !pointed) out(`  ${c.gray("Every row:")} ${c.cyan("npx genclass dashboard --all")}`);
   out();
 }
 

@@ -139,7 +139,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
     }
     expect(started).toEqual([]);
     // as data, for a coding agent that runs the command itself
-    const j = JSON.parse(await printed(async () => expect(await fix({ cwd: dir, json: true, what: "2" }, deps)).toBe(0)));
+    const j = JSON.parse(await printed(async () => expect(await fix({ cwd: dir, json: true, what: "3" }, deps)).toBe(0)));
     expect(j.problems.map((p: any) => [p.key, p.name, p.count, p.visual_check])).toContainEqual(["text-invisible", "Invisible text", 6, true]);
     expect(j.prompt).toContain("stale responses, 11 times");
   });
@@ -149,7 +149,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
     const cols = process.stdout.columns;
     process.stdout.columns = 58;
     try {
-      type("2");
+      type("3");
       setTimeout(() => type(""), 60);
       const said = await printed(async () => expect(await fix({ cwd: dir }, deps)).toBe(0));
       expect(tooWide(said)).toEqual([]);

@@ -7,9 +7,11 @@
 // - None of them rejects: each resolves { ok: true, ... } or { ok: false, reason, status?, missing? }. `missing` is
 //   true when the server has no such route (an older or self-hosted collector): the caller then says what it cannot
 //   check instead of failing.
-// - Text from the server is data. Whoever prints it passes it through tui.mjs clean() first.
+// - Text from the server is data. Whoever prints it passes it through tui.mjs clean() first; the sentences about what
+//   went well (goodOf) are cleaned here, field by field, because they are printed whole.
 
 import { cleanProject, failure, request } from "../../runtime/bin/lib/account.mjs";
+import { clean } from "./tui.mjs";
 
 const str = (v, max = 200) => (typeof v === "string" ? v.slice(0, max) : null);
 /** The server's 402 for an account without Pro (the genclass command is Pro's since 2026-11-13), as cliOf reads it. */
@@ -231,6 +233,37 @@ function liveUsage(u) {
 }
 
 /**
+ * What went well, in the server's own words (telemetry-worker/src/wins.ts Good): the first line, the numbers on top, at
+ * most two good things, what to say when there are none, one next step and one question about a page. Null when the server
+ * sends none (an older one, the recorded demo). Every string is cleaned; a part that is not what it should be is left out.
+ */
+function goodOf(g) {
+  if (!g || typeof g !== "object" || Array.isArray(g)) return null;
+  const say = (v, max) => clean(str(v, 2000), max);
+  const list = (v, max) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === "object").slice(0, max);
+  const latest = (l) => {
+    const who = say(l?.who, 160);
+    if (!who) return {};
+    const rec = str(l.rec, 80);
+    return { latest: { who, at: say(l.at, 40), ...(rec && /^[A-Za-z0-9_-]{1,64}$/.test(rec) ? { rec } : {}) } };
+  };
+  const text = g.ask && typeof g.ask === "object" ? say(g.ask.text, 240) : "";
+  return {
+    counted: g.counted === true,
+    line: say(g.line, 160) || null,
+    tiles: list(g.tiles, 4)
+      .map((x) => ({ key: say(x.key, 40), label: say(x.label, 60), value: count(x.value), change: say(x.change, 60) }))
+      .filter((x) => x.label),
+    items: list(g.items, 2)
+      .map((x) => ({ key: say(x.key, 40), title: say(x.title, 200), detail: say(x.detail, 300), ...latest(x.latest) }))
+      .filter((x) => x.title),
+    empty: say(g.empty, 300),
+    next: say(g.next, 300) || null,
+    ask: text ? { kind: say(g.ask.kind, 20), step: say(g.ask.step, 120), views: count(g.ask.views), text } : null,
+  };
+}
+
+/**
  * One app's dashboard as data, for `genclass dashboard`: the counts the browser dashboard shows, for the period.
  * `reauth` is true when this sign-in was approved before the command could show dashboards (sign in again);
  * `missing` when the server has no such route; `locked` when the app's plan leaves the dashboard out.
@@ -283,6 +316,12 @@ export async function fetchApp(creds, id, range = "7d", opts = {}) {
     planUrl: sameOrigin(j.plan_url, creds.host),
     /** the recorded demo's numbers stand in for measured ones (the server's sample app) */
     demo: j.demo === true,
+    /** how many problems only the app's recordings show (not cosmetic); null: this server does not say, or could not read them */
+    recorded: Number.isFinite(j.recorded) ? count(j.recorded) : null,
+    /** rage clicks are among those: they are not counted a second time */
+    recordedRage: j.recorded_rage === true,
+    /** what went well, in the server's words; null: this server sends none, and nothing is said about it */
+    good: goodOf(j.good),
     // The rest of what the dashboard page reads, for the other views (views.mjs): every total and breakdown by the
     // server's own key, the buckets, the latest events as they are stored, the visits' exit pages and the funnels.
     more: {

@@ -19,6 +19,7 @@ import { cleanRows, CUT_NAMES, isKindKey, NAMES_ARE_DATA, pageName, quotedText, 
 
 /** The model's kinds: a name, what it means, how it is usually fixed. */
 export const TYPES = {
+  __proto__: null, // a kind comes from outside: "constructor" is not one of these
   duplicate: {
     name: "Double submits",
     what: "The same request was sent again with no new intent behind it. Usually a second click on a button that stays enabled while the first request is still running.",
@@ -68,6 +69,7 @@ export const TYPES = {
 
 /** The measured visual checks: a name, what was measured, how it is usually fixed. */
 export const CHECKS = {
+  __proto__: null,
   "image-broken": { name: "Broken images", what: "An image failed to load or decode, so visitors saw an empty box or the browser's broken-image icon.", fix: "Fix the image's URL or the file it points to, and give images that matter a fallback." },
   "image-css-broken": { name: "Broken background images", what: "A background image set in CSS answered with an error, so its element showed without it (Chromium reports these).", fix: "Fix the url() in the stylesheet or the file it points to." },
   "media-failed": { name: "Video or audio that failed", what: "A video or audio element failed with a network or decoding error, or the browser could not play its format.", fix: "Check the media URL and offer a format every browser plays." },
@@ -98,6 +100,7 @@ export const CHECKS = {
 
 /** What to do on the dev page so a check measures it again. */
 export const CHECK_DO = {
+  __proto__: null,
   "scroll-lock-stuck": "Open and close every dialog, menu and notice on the page, error and cancel paths included, then try to scroll.",
   "pointer-events-leak": "Run every action that blocks clicks while it works, the failing path too (a bad input, the network off), then click something.",
   "click-blocked": "Open and close the overlays on the page, then click the controls under where they were.",
@@ -112,6 +115,7 @@ export const CHECK_DO = {
 
 /** How the agent reproduces each of the model's kinds with the MCP server's tools, on page `r`. */
 const STEPS = {
+  __proto__: null,
   stale: (r) => `genclass_explore with focus on the request behind ${r}: the same steps, its responses delivered later; genclass_replay of the stale order: reproduced. The generated test asserts the newest query's results stay.`,
   duplicate: (r) => `genclass_replay of the double click on ${r}; the identical-in-flight witness names both requests. The generated test asserts one request per click.`,
   conflict: (r) => `genclass_explore reorders the overlapping writes on ${r}; the overwrote-newer witness names the field. The generated test asserts the newer value stays.`,
@@ -163,7 +167,7 @@ export const infoOf = (x) => (x.check ? checkOf(x.key) : typeOf(x.key));
 
 /** "kind TAB page" rows as { kind: [{ route, count }] }, the most frequent page first. */
 function byKind(list) {
-  const out = {};
+  const out = Object.create(null);
   for (const x of list ?? []) {
     const i = x.key.indexOf("\t");
     if (i < 0) continue;
@@ -185,10 +189,20 @@ const IMPACTS = {
 /** A kind's group: "breaks", "slows" or "cosmetic". */
 export const impactOf = (key) => Object.keys(IMPACTS).find((g) => IMPACTS[g].includes(key)) ?? "slows";
 const RANK = { breaks: 0, slows: 1, cosmetic: 2 };
+/** What comes first of all, and from how many rage clicks they are one thing to fix: the collector's rules (telemetry-worker/src/impact.ts URGENT, RAGE_FEW; the same test). */
+export const URGENT = { page: /(checkout|payment|pay\b|\/pay|billing|cart|order|subscribe|subscription|purchase|invoice|donat)/i, kinds: ["duplicate", "conflict", "failing"], checks: ["page-blank", "pointer-events-leak", "scroll-lock-stuck", "click-blocked"], few: 3 };
+export const RAGE_FEW = 5;
+/** Whether one of the list below comes first: on its three most frequent pages it can cost money, it keeps failing, or the page is unusable. */
+export function urgent(x) {
+  if (x.check) return URGENT.checks.includes(x.key) && (x.key === "page-blank" || x.count >= URGENT.few);
+  if (x.key === "failing" && x.count >= URGENT.few) return true;
+  const isPage = (w) => w.route.startsWith("/");
+  return URGENT.kinds.includes(x.key) && [...x.where.filter(isPage), ...x.where.filter((w) => !isPage(w))].slice(0, 3).some((w) => URGENT.page.test(w.route));
+}
 
 /**
  * Every kind of problem in the period, the model's and the measured checks', in the dashboard's order (what stops
- * visitors, what slows them, what only looks wrong; in each, the most frequent first), each with the
+ * visitors, what slows them, what only looks wrong; in each, what is urgent and then the most frequent first), each with the
  * pages it was on: [{ key, count, check, where: [{ route, count }] }]. `breakdowns` is the server's own
  * (api.mjs fetchApp `more.breakdowns`); "expected" is not a problem and is left out. Kinds with no plain key are one kind.
  */
@@ -199,7 +213,7 @@ export function problemList(breakdowns) {
   const checks = byKind(rows("check_issue"));
   const out = rows("detect_diagnosis").filter((x) => x.key !== "expected").map((x) => ({ key: x.key, count: x.count, check: false, where: model[x.key] ?? [] }));
   for (const x of rows("check_kind")) out.push({ key: x.key, count: x.count, check: true, where: checks[x.key] ?? [] });
-  return out.sort((a, z) => RANK[impactOf(a.key)] - RANK[impactOf(z.key)] || z.count - a.count);
+  return out.sort((a, z) => RANK[impactOf(a.key)] - RANK[impactOf(z.key)] || Number(urgent(z)) - Number(urgent(a)) || z.count - a.count);
 }
 
 /** An app's name as it may stand in a prompt or a table: its owner's own words, on one line, without a backtick or a bar. */
