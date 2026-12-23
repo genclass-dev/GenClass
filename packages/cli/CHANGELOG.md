@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.29
 
 - **Setup on Windows installs the version range it names.** The `^` in `@genclass/runtime@^0.3.2` was lost on the way to
   pnpm, yarn and bun, which could then pin the exact version.
