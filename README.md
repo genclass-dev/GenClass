@@ -13,20 +13,18 @@ browser library that GenClass adds to your app.
 
 **Website and docs: [genclass.dev](https://genclass.dev)** · [Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Benchmarks](https://genclass.dev/benchmarks) · [Pricing](https://genclass.dev/pricing) · [Enterprise](https://genclass.dev/enterprise) · [FAQ](FAQ.md) · [Discord](https://discord.gg/KyKbg6HR76)
 
-**GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
-in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
-inconsistent state and failure storms.** A small model runs on the user's device, in a Web Worker on WebGPU or WASM,
-and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
-request, a response or a state write. The opt-in `guard` mode may act on a few of them
-([how often](#what-it-finds-measured)), and `heal` is experimental. It runs in React, Next.js, Vue, SvelteKit,
-Angular, Solid and plain-HTML apps (measured in Chromium with an unpublished 0.1.0-beta.4 build and model 0.2.0 on
-2026-10-10, not re-run on 0.2.2 or 0.3.0:
-[compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
+![Five small apps, each with one bug, and GenClass acting on each: a booking page that ignores clicks, the wrong client on an invoice, a menu that stopped scrolling, a flight search that turned Porto into Paris, and a Pay button with no readable label.](docs/media/genclass-live-fixes.gif)
 
-**Status: `@genclass/runtime@0.3.0`, the stable release (npm `latest`, 2026-12-05: `npm install @genclass/runtime`),
-with model `@genclass/runtime-model@0.2.0`.** `0.3.0-beta.0` to `beta.11` came before it (2026-10-15 to 2026-12-03),
-and the `beta` dist-tag points at `0.3.0` too. `0.2.x` is the older line. Both lines load the same model. AI coding agents working on this repository: start at
-[AGENTS.md](AGENTS.md).
+<sub>Recorded with the published runtime: five invented apps in headless Chrome, `@genclass/runtime@0.3.0-beta.7` in
+`guard` mode with visual fixes on (both opt-in). Two of the five are the model acting on a stale response, three are
+measured CSS checks. `observe`, the default, only reports and changes nothing.
+[How it was recorded](docs/media/README.md).</sub>
+
+GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library: add one import, and it reports
+a late response that landed over newer data, a form sent twice and similar bugs, each with the events that led to it.
+A small model runs on the user's device, in a Web Worker; nothing is sent to make a decision. By default it only
+reports (`observe`) and never holds, delays or changes anything; `guard` is opt-in and acts on a few cases
+([how often](#what-it-finds-measured)), and `heal` is experimental.
 
 <a id="install"></a>
 
@@ -53,17 +51,48 @@ can do in your browser: approve the sign-in, install the GitHub App and, for an 
 plan page. The agent gives you the link, waits, then runs `setup --yes` again. Guide: [genclass.dev/docs/cli](https://genclass.dev/docs/cli);
 package: [`packages/cli`](packages/cli/README.md).
 
-To add only the runtime, with no account:
+With no account:
 
 ```bash
-npx @genclass/runtime init   # finds your framework and shows the diff before it writes anything
+npx @genclass/runtime init         # adds the runtime to your app; shows the diff first
+npx @genclass/runtime scan <url>   # checks any page for visual bugs; adds nothing to it
 ```
 
-Once you approve, `init` installs the package, adds one import first in your entry file and creates your app's
-dashboard token (`--no-token` skips it; every flag: [INSTALL.md](docs/runtime/INSTALL.md)). It draws nothing on
-your pages.
+- **`init`** finds your framework, installs the package and adds one import first in your entry file. It also creates
+  a free dashboard for the app at genclass.dev and sends it the `name` from your `package.json`: `--no-token` skips
+  that and never contacts genclass.dev. `npx @genclass/runtime remove` takes out what `init` added. Every flag:
+  [INSTALL.md](docs/runtime/INSTALL.md).
+- **`scan`** (alias `audit`) prints a score and each problem with its element and a suggested CSS fix. It runs on your
+  machine when Playwright's Chromium is installed; without it the genclass.dev page check loads the page instead and
+  says so, never for a `localhost` or private address. Signed out, that hosted report gives part of its findings in
+  full and counts the rest, which come with a free genclass.dev account
+  ([Audit a page](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#audit-a-page)).
 
-Or by hand: `npm install @genclass/runtime`, then first in your entry file (any bundler; Next.js 15.3 or later:
+For your coding agent:
+
+```bash
+npx -y @genclass/mcp@0.2.4 init   # adds the MCP server to this project (Claude Code)
+```
+
+[`@genclass/mcp`](packages/mcp) is a free MCP server with no dependencies. It connects to your app's pages running
+on your machine (development builds) and gives the agent what happened in order, runs of your steps with the
+responses arriving in other orders, a replay of the order that broke, and a Playwright test that fails while the bug
+is there ([more below](#new-your-coding-agent-can-see-the-race-replay-it-and-prove-the-fix)).
+`init` writes `.mcp.json` and the `genclass` skill, then shows the lines it would add to your app's development build
+and asks first. Cursor, VS Code, Codex CLI, Gemini CLI and other clients:
+[one block each](packages/mcp/README.md#install).
+
+**Status: `@genclass/runtime@0.3.0`, the stable release (npm `latest`, 2026-12-05: `npm install @genclass/runtime`),
+with model `@genclass/runtime-model@0.2.0`.** `0.3.0-beta.0` to `beta.11` came before it (2026-10-15 to 2026-12-03),
+and the `beta` dist-tag points at `0.3.0` too. `0.2.x` is the older line. Both lines load the same model.
+**Anonymous diagnostics** (decisions and counts, no page text) are on by default on public hosts and off on
+`localhost`: `init --no-telemetry` or `telemetry: false` turns them off
+([TELEMETRY.md](packages/runtime/TELEMETRY.md)). AI coding agents working on this repository: start at
+[AGENTS.md](AGENTS.md).
+
+### Other ways to install
+
+By hand: `npm install @genclass/runtime`, then first in your entry file (any bundler; Next.js 15.3 or later:
 `instrumentation-client.ts`, earlier versions: a client component in the root layout or `pages/_app`):
 
 ```ts
@@ -75,6 +104,10 @@ Or with no build step, first in `<head>`:
 ```html
 <script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0"></script>
 ```
+
+It runs in React, Next.js, Vue, SvelteKit, Angular, Solid and plain-HTML apps (measured in Chromium with an
+unpublished 0.1.0-beta.4 build and model 0.2.0 on 2026-10-10, not re-run on 0.2.2 or 0.3.0:
+[compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
 
 - **That covers network, user actions, errors and timing in the whole app, and its state where it can be found.**
   React component state, Redux / Redux Toolkit stores and Zustand stores with `devtools` (in production builds only
@@ -102,11 +135,6 @@ Full install guide, with every `init` and `remove` flag, the app token and the t
 [docs/runtime/INSTALL.md](docs/runtime/INSTALL.md). The short version, with page configuration and the script-tag
 attributes, is in the
 [package README](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#install).
-
-To audit any page for visual bugs without adding anything to it: `npx @genclass/runtime scan <url>` (alias
-`audit`; a score and each problem with its element and a suggested CSS fix;
-[Audit a page](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#audit-a-page)).
-Coding agents get the same as `genclass_scan` in [`@genclass/mcp`](packages/mcp).
 
 ## What it finds (measured)
 
