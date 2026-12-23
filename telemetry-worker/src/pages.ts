@@ -33,10 +33,10 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
 /**
  * The runtime the snippets install: always the newest release on npm, prerelease or not (release.yml: set it with
  * RUNTIME_ON_NPM after each publish). The script tag pins it: the unversioned jsDelivr URL serves npm's `latest`
- * and may serve an older release from the CDN cache. 0.3.0 is `latest` (2026-12-05), so the npm and npx commands name
+ * and may serve an older release from the CDN cache. 0.3.3 is `latest` (2026-12-23), so the npm and npx commands name
  * no dist-tag; if a later line ships as prereleases first, RUNTIME_PKG names its tag (`@beta`) until its release.
  */
-export const SNIPPET_RUNTIME = "0.3.0";
+export const SNIPPET_RUNTIME = "0.3.3";
 export const RUNTIME_PKG = "@genclass/runtime";
 export const CDN_SCRIPT = `https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`;
 /** What local and private hosts do, as the runtime behaves (src/telemetry/config.ts) and PRIVACY.md says. */

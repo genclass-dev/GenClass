@@ -22,7 +22,9 @@ name: Release
 # After it: check the dist-tags (a prerelease lands on the tag named after it and `latest` stays), that the
 # "Verify the registry signature and provenance" step passed, and that jsDelivr serves @<version>,
 # /dist/cdn/worker.js and /dist/sinks/webhook.js; then set telemetry-worker RUNTIME_ON_NPM (wrangler.toml) and
-# src/pages.ts SNIPPET_RUNTIME to it and deploy the worker. The install lines name the newest release (AGENTS.md
+# src/pages.ts SNIPPET_RUNTIME, src/watch.ts WATCH_RUNTIME and src/self.ts SELF_RUNTIME (with SELF_RUNTIME_SRI, and the
+# version it replaces added to src/shopify/routes.ts EARLIER_RUNTIMES: Shopify stores go on asking for it) to it and
+# deploy the worker. The install lines name the newest release (AGENTS.md
 # conventions): a stable release publishes to `latest` below; also run `npm dist-tag add @genclass/runtime@<version>
 # beta`, so the `@beta` lines never resolve to an older prerelease, and drop `@beta` from the install lines.
 # The registry's top-level `readme` (`npm view @genclass/runtime readme`) is emptied by every publish to a tag other
