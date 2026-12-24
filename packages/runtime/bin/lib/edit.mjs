@@ -156,6 +156,32 @@ const LINE_RE = new RegExp(
     ].join("|") +
     ")$",
 );
+/**
+ * TanStack Start's own client entry, which an app without a src/client.* uses (its package's default-entry/client.tsx):
+ * init writes the same into src/client.tsx, after its imports (plan.mjs planTanStackStart).
+ */
+export const START_CLIENT = [
+  'import { StrictMode, startTransition } from "react";',
+  'import { hydrateRoot } from "react-dom/client";',
+  'import { StartClient } from "@tanstack/react-start/client";',
+  "",
+  "startTransition(() => {",
+  "  hydrateRoot(",
+  "    document,",
+  "    <StrictMode>",
+  "      <StartClient />",
+  "    </StrictMode>,",
+  "  );",
+  "});",
+];
+const START_CLIENT_RE = [
+  String.raw`import\{StrictMode,startTransition\}from"react";?`,
+  String.raw`import\{hydrateRoot\}from"react-dom/client";?`,
+  String.raw`import\{StartClient\}from"@tanstack/react-start/client";?`,
+  String.raw`startTransition\(\(\)=>\{hydrateRoot\(document,<StrictMode><StartClient/></StrictMode>\);?\}\);?`,
+];
+/** Whether a client entry is that one, apart from formatting. */
+export const isStartClient = (text) => new RegExp(`^${START_CLIENT_RE.join("")}$`).test(norm(text ?? ""));
 /** What the files init creates hold between their start and end markers (normalised, comment lines dropped). */
 const BLOCK_RE = new RegExp(
   "^(?:" +
@@ -170,6 +196,7 @@ const BLOCK_RE = new RegExp(
       AGENT_IMPORT,
       AGENT_LINE,
       AGENT_BLOCK,
+      ...START_CLIENT_RE,
       String.raw`importtype\{AppProps\}from"next/app";?`,
       String.raw`exportfunctionGenClassInit\(\)\{returnnull;?\}`,
       String.raw`exportdefaultdefineNuxtPlugin\(\(\)=>\{(?:${DEV_LINE}|${DEV_BLOCK})?\}\);?`,

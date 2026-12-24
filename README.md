@@ -33,19 +33,22 @@ with model `@genclass/runtime-model@0.2.0`.** The line began with `0.3.0` (2026-
 ## Quick start
 
 ```bash
-npx genclass   # signs you in (free), adds GenClass to your app and walks you through the rest
+npx genclass
 ```
 
-Run it in your web app's folder and press Enter for each step: account, runtime, dashboard, test workflow, GitHub
-App, coding agent, suggestions. Every step and every command work on a free account; paid plans add apps, history,
-model runs and a team ([genclass.dev/pricing](https://genclass.dev/pricing)). A step that does not fit your project is
-skipped, Enter also stops any wait, and running it again continues from where things are. It draws nothing on your
-pages. Then:
+Run it in your web app's folder. It signs you in (free), adds GenClass to your app and walks you through the rest.
+Press Enter for each step: account, runtime, dashboard, test workflow, GitHub App, coding agent, suggestions. Every
+step and every command work on a free account; paid plans add apps, history, model runs and a team
+([genclass.dev/pricing](https://genclass.dev/pricing)). A step that does not fit your project is skipped, Enter also
+stops any wait, and running it again continues from where things are. It draws nothing on your pages. Then:
 
 ```bash
-npx genclass dashboard   # what GenClass found on your live site, in the terminal
-npx genclass suggest     # what your app is missing, most important first
+npx genclass dashboard
+npx genclass suggest
 ```
+
+`dashboard` shows what GenClass found on your live site, in the terminal. `suggest` says what your app is missing, most
+important first.
 
 With a coding agent (Claude Code, Cursor, Codex), tell it to run `npx genclass status --json` and then
 `npx genclass setup --yes`: the command asks nothing when an agent runs it, and prints a link for each thing only you
@@ -56,12 +59,12 @@ package: [`packages/cli`](packages/cli/README.md).
 To add only the runtime, with no account:
 
 ```bash
-npx @genclass/runtime init   # finds your framework and shows the diff before it writes anything
+npx @genclass/runtime init
 ```
 
-Once you approve, `init` installs the package, adds one import first in your entry file and creates your app's
-dashboard token (`--no-token` skips it; every flag: [INSTALL.md](docs/runtime/INSTALL.md)). It draws nothing on
-your pages.
+It finds your framework and shows the diff before it writes anything. Once you approve, `init` installs the package,
+adds one import first in your entry file and creates your app's dashboard token (`--no-token` skips it; every flag:
+[INSTALL.md](docs/runtime/INSTALL.md)). It draws nothing on your pages.
 
 Or by hand: `npm install @genclass/runtime`, then first in your entry file (any bundler; Next.js 15.3 or later:
 `instrumentation-client.ts`, earlier versions: a client component in the root layout or `pages/_app`):
@@ -171,7 +174,7 @@ The full tables, with every false-intervention rate next to its recall, are unde
 
 ## New: your coding agent can see the race, replay it, and prove the fix
 
-`@genclass/mcp` (`0.2.0`, on npm since 2026-10-25) is an MCP server for Claude Code and other coding agents. Your
+`@genclass/mcp` (on npm since 2026-10-25) is an MCP server for Claude Code and other coding agents. Your
 app's development build (`@genclass/runtime` `0.3.0-beta.1` or later) connects to it with one line, and the agent
 gets every click, request, the order the responses arrived and what they wrote, uncaught errors with the click and
 request behind them, and the on-device model's detections. It can run your steps again with the network answering in
@@ -523,8 +526,8 @@ a new tag and regenerated data (`training/curriculum/rt.py` mirrors the renderer
 |---|---|
 | [`packages/runtime`](packages/runtime) | `@genclass/runtime`, the library: observers, causality, stores and adapters, learned baselines, relations and profiles, facts, triage, policy gate, actions, model host (Web Worker, ONNX Runtime Web on WebGPU or WASM), measured visual checks, devtools overlay. [README](packages/runtime/README.md) · [CHANGELOG](packages/runtime/CHANGELOG.md) |
 | [`packages/runtime-model`](packages/runtime-model) | `@genclass/runtime-model`, the default model package (data only; `files/` is gitignored and filled at release time) and its [model card](packages/runtime-model/MODEL_CARD.md) |
-| [`packages/mcp`](packages/mcp) | `@genclass/mcp` (`0.2.0` on npm), the MCP server for coding agents: pages connect through `@genclass/runtime/agent`; the agent gets findings in causal order, replays, explore verdicts, generated regression tests and, with `genclass_scan`, the page audit ([AGENT.md](docs/runtime/AGENT.md)). [README](packages/mcp/README.md) · [CHANGELOG](packages/mcp/CHANGELOG.md) |
-| [`packages/playwright`](packages/playwright) | `@genclass/playwright` (unreleased), GenClass for Playwright: a fixture that puts the runtime on every page under test (observe mode, seeded network chaos with `page.route`, the model skipped by default) and writes one race file per test, and a reporter that turns those files into one markdown report for the pull request, with the evidence line and what reproduced across seeds. [README](packages/playwright/README.md) |
+| [`packages/mcp`](packages/mcp) | `@genclass/mcp` (on npm), the MCP server for coding agents: pages connect through `@genclass/runtime/agent`; the agent gets findings in causal order, replays, explore verdicts, generated regression tests and, with `genclass_scan`, the page audit ([AGENT.md](docs/runtime/AGENT.md)). [README](packages/mcp/README.md) · [CHANGELOG](packages/mcp/CHANGELOG.md) |
+| [`packages/playwright`](packages/playwright) | `@genclass/playwright` (on npm), GenClass for Playwright: a fixture that puts the runtime on every page under test (observe mode, seeded network chaos with `page.route`, the model skipped by default) and writes one race file per test, and a reporter that turns those files into one markdown report for the pull request, with the evidence line and what reproduced across seeds. [README](packages/playwright/README.md) |
 | [`packages/nuxt`](packages/nuxt), [`packages/astro`](packages/astro) | `@genclass/nuxt` and `@genclass/astro` (unreleased): the runtime as a Nuxt module and as an Astro integration, one line in the framework's config, with options for the mode, the token, telemetry and the devtools overlay; browser only. [Nuxt README](packages/nuxt/README.md) · [Astro README](packages/astro/README.md) |
 | [`packages/sv`](packages/sv) | `@genclass/sv` (unreleased), a community add-on for the Svelte CLI: `npx sv add @genclass` sets up GenClass in a SvelteKit app (the dependency and its import first in `src/hooks.client`). [README](packages/sv/README.md) |
 | [`docs/runtime`](docs/runtime) | [Docs index](docs/runtime/README.md) · [Results](docs/runtime/RESULTS.md) · [Coding agents](docs/runtime/AGENT.md) · [API](docs/runtime/API.md) · [Architecture](docs/runtime/ARCHITECTURE.md) · [Build contract](docs/runtime/CONTRACT.md) · [Threat model](docs/runtime/THREAT-MODEL.md) |

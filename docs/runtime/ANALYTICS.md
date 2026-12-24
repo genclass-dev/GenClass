@@ -5,7 +5,7 @@ clicks) per element, for an app's own dashboard on genclass.dev. They are off by
 app's token (or a custom telemetry endpoint), are turned off by every telemetry opt-out and Global Privacy Control,
 never record element text, and never reach the model or a decision. Status: merged into `main` on 2026-10-18 and
 shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22); visits, funnels, navigation paths and the version check
-(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0, npm's `latest` since 2026-12-05, has all
+(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0 (2026-12-05) and later have all
 of it; 0.2.x has no analytics (section 4.1).
 
 Design written 2026-10-17 and **approved by the owner the same day** with every recommendation in
@@ -267,9 +267,9 @@ GenClass.init({ token: "gc_…", analytics: true });
 
 ### 4.1 Which runtime: loud, never silent
 
-Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1** and are in 0.3.0, npm's `latest` since
-2026-12-05 (install it with `npm install @genclass/runtime`, `npx @genclass/runtime init`, or a script tag pinned to
-the exact version, `@0.3.0`). `0.2.x` and `0.3.0-beta.0` have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
+Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1** and are in 0.3.0
+(2026-12-05) and later (install npm's `latest` with `npm install @genclass/runtime` or `npx @genclass/runtime init`, or
+use a script tag pinned to an exact version). `0.2.x` and `0.3.0-beta.0` have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
 `runtime.analytics`, nothing sent; a TypeScript app gets a type error for the unknown option). Those releases cannot
 change, so every path that the newest line controls says it instead:
 
