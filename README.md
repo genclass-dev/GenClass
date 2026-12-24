@@ -171,7 +171,7 @@ The full tables, with every false-intervention rate next to its recall, are unde
 
 ## New: your coding agent can see the race, replay it, and prove the fix
 
-`@genclass/mcp` (`0.2.0`, on npm since 2026-10-25) is an MCP server for Claude Code and other coding agents. Your
+`@genclass/mcp` (on npm since 2026-10-25) is an MCP server for Claude Code and other coding agents. Your
 app's development build (`@genclass/runtime` `0.3.0-beta.1` or later) connects to it with one line, and the agent
 gets every click, request, the order the responses arrived and what they wrote, uncaught errors with the click and
 request behind them, and the on-device model's detections. It can run your steps again with the network answering in

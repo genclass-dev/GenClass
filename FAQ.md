@@ -1,7 +1,7 @@
 # GenClass Runtime: questions and answers
 
-Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3.0 (npm
-`latest` since 2026-12-05), with the model `@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
+Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3 (npm's
+`latest`), with the model `@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
 is from
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) (the compatibility
 details from [compat/RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)), which

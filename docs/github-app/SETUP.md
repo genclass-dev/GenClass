@@ -199,12 +199,11 @@ a commit.
 - Anything else, and unset: off. No check carries the link, every text the app writes on GitHub is what it is without
   the setting, and `/github/setup` says to copy the file from this repository.
 
-It is `"off"` in `wrangler.toml` and stays off until the first version of `@genclass/playwright` is on npm. The
-workflow installs that package from npm, so before it is published the job fails at its install step. After
-publishing, set the var to `"on"` and deploy. The checks that have nothing to read then get the new text at the next
-review of their pull request.
+It is `"on"` in `wrangler.toml` since 2026-11-10, when the first version of `@genclass/playwright` went to npm: the
+workflow installs that package from npm. After a change of the var and a deploy, the checks that have nothing to read
+get the new text at the next review of their pull request.
 
-What to know before turning it on:
+What to know about it:
 
 - The address is `https://github.com/OWNER/REPO/new/BRANCH?filename=.github/workflows/genclass.yml&value=TEXT`, with
   the text percent-encoded (checked on github.com on 2026-11-10, signed in). `BRANCH` must be a branch that exists:

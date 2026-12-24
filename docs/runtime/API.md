@@ -1,7 +1,7 @@
 # GenClass Runtime API reference (@genclass/runtime)
 
 This page describes every export, option, event, action and type of `@genclass/runtime` on `main`.
-`npm i @genclass/runtime` installs 0.3.0 (npm `latest` since 2026-12-05). Items
+`npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`). Items
 marked 0.3.0 are not in 0.2.x; an item marked with a beta number (0.3.0-beta.1, say) is not in the betas before it.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in

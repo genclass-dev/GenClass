@@ -410,8 +410,8 @@ witnesses are the default.
 The same page under a suite nobody edited ([`test/e2e-unmodified`](test/e2e-unmodified), which imports only
 `@playwright/test`), run through `genclass-playwright-run`, is the second half of that check
 ([`test/e2e/unmodified.mjs`](test/e2e/unmodified.mjs)): it requires the witness on the buggy page in at least one of
-the command's two seeds, nothing on the fixed page and nothing in a latency-only run. It has no row in the table
-yet: it was written without a browser at hand, and its numbers are added after its first runs in CI.
+the command's two seeds, nothing on the fixed page and nothing in a latency-only run. It has no row in the table;
+it runs in CI on every change to this package and before every release, and fails when one of these does not hold.
 
 One page is not a benchmark: the numbers to expect on your app depend on what state the runtime can see (above).
 Wider measurements (the six demos, the real-app corpus) are the next step and will go to

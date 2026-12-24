@@ -4,9 +4,9 @@ GenClass Runtime (`@genclass/runtime`), an open-source browser library that repo
 sends anonymous diagnostics about its own decisions to its maintainers, by default on public websites; this page lists
 every event and field it sends, where they are stored and for how long, and every way to turn it off.
 
-> **Version.** Written for `@genclass/runtime` 0.3.0 (2026-12-05), the version on GitHub `main`, in `package.json`
+> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`; the exact version is in `package.json`
 > and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
-> `npm i @genclass/runtime` installs 0.3.0 (npm `latest` since 2026-12-05; 0.3.0-beta.0 to beta.11 came before it).
+> `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`; 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11).
 > Items
 > marked 0.3.0 are not in 0.2.x; interaction analytics are marked 0.3.0-beta.1, visits and navigation paths
 > 0.3.0-beta.2.

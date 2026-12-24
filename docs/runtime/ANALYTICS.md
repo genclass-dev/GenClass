@@ -5,7 +5,7 @@ clicks) per element, for an app's own dashboard on genclass.dev. They are off by
 app's token (or a custom telemetry endpoint), are turned off by every telemetry opt-out and Global Privacy Control,
 never record element text, and never reach the model or a decision. Status: merged into `main` on 2026-10-18 and
 shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22); visits, funnels, navigation paths and the version check
-(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0, npm's `latest` since 2026-12-05, has all
+(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0 (2026-12-05) and later have all
 of it; 0.2.x has no analytics (section 4.1).
 
 Design written 2026-10-17 and **approved by the owner the same day** with every recommendation in
