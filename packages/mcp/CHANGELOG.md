@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.6 (2026-12-23)
 
 - **Security, Windows: an address given to `genclass_scan` could run a command.** The scan was started through cmd.exe
   with the address unquoted, so what followed an `&` in it ran as a command, and an agent takes addresses from the

@@ -3,7 +3,7 @@
 Changes to `@genclass/playwright`, the Playwright reporter for
 [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime) race files.
 
-## Unreleased
+## 0.1.1 (2026-12-23)
 
 - **Every command we print names the package it comes from**: `npx -p @genclass/playwright genclass-playwright-report`
   and `npx -p @genclass/playwright genclass-playwright-run`, in the shortened report's footer, the README, the
