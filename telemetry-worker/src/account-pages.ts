@@ -10,7 +10,7 @@
 // Copy buttons use gcCopy (pages.ts): the Clipboard API, else the text is selected for the person to copy.
 
 import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
-import { connectWays, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import { connectWays, WAYS_CSS, WAYS_JS, fixLive } from "./connect-ways.js";
 import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
 import { VIBE_FOOT } from "./vibe-ui.js";
 import type { Install } from "./installs.js";
@@ -1495,7 +1495,8 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
 <h2 id="wz-h"><span class="wz-ok" aria-hidden="true">✔</span> <span>${esc(f.name)} is connected</span></h2>
 <p class="wz-sub">Your dashboard fills in as people use your app.</p>
 <a class="wz-go gl-btn" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
-</section>`;
+</section>
+${fixLive(true)}`;
   }
   // the genclass command's whole setup: from step 2 on, folded until the app is connected
   const more = !f
