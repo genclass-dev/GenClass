@@ -15,6 +15,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readJson, readText, walkSkipped, walkSources } from "./detect.mjs";
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
 import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./plan.mjs";
+import { CONFIG_FILE_RE, keepChange, keepNote, unkeepChange } from "./side-effects.mjs";
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
@@ -363,8 +364,11 @@ function writeChange(ch) {
     rmSync(ch.file, { force: true });
     return;
   }
+  // package.json: the install that ran since the plan was made wrote to it too, so the edit is made on what is there now
+  const after = ch.edit ? ch.edit(readText(ch.file) ?? ch.before) : ch.after;
+  if (after === null) return;
   mkdirSync(dirname(ch.file), { recursive: true });
-  writeFileSync(ch.file, ch.after);
+  writeFileSync(ch.file, after);
 }
 
 /** Removes directories left empty by deleted files, up to (not including) root. */
@@ -756,6 +760,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
   let changes = planned;
   if (what.mode) row("Mode", `${o.mode} ${c.gray("(switching what init added)")}`);
   if (what.options) row("Options", `${what.options} ${c.gray(what.byHand ? "(in a file of its own, imported right before your GenClass import)" : "(changing what init added)")}`);
+  if (what.kept) row("Build", what.kept, c.yellow(sym.warn));
   out();
   out(`  ${c.bold("Changes")}`);
   out();
@@ -768,7 +773,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     return { code: 0, applied: false, tk };
   }
   if (!o.yes) {
-    const ok = await confirm(what.mode ? `Switch to ${o.mode} mode${what.options ? ` (${what.options})` : ""}?` : `Apply ${what.options}?`);
+    const ok = await confirm(what.mode ? `Switch to ${o.mode} mode${what.options ? ` (${what.options})` : ""}?` : what.options ? `Apply ${what.options}?` : "Change package.json?");
     if (ok === null) {
       out(`  Not a terminal, so nothing was written. Re-run with ${c.bold("--yes")} to apply.`);
       out();
@@ -796,7 +801,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     }
   }
   for (const ch of changes) writeChange(ch);
-  const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null].filter(Boolean).join("; ");
+  const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null, what.kept && !what.mode && !what.options ? "keeps its options in production builds" : null].filter(Boolean).join("; ");
   out(`  ${c.green(sym.ok)} ${c.bold(`GenClass Runtime ${done}.`)} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
   out();
   return { code: 0, applied: true, tk };
@@ -1294,7 +1299,11 @@ export async function init(o, ctx = {}) {
       }
       switches.splice(0, switches.length, ...[...byFile.values()].filter((ch) => ch.after !== ch.before));
     }
+    // the options file, there already or added just now, in an app whose "sideEffects" drops it from production builds:
+    // a setup made by 0.3.4 or earlier runs without its key there, and this repairs it
+    const keeps = [...marked, ...switches.filter((ch) => ch.kind === "create").map((ch) => ch.file)].filter((f) => CONFIG_FILE_RE.test(f)).map((f) => [keepChange(f, cwd), posix(relative(cwd, f))]).filter(([ch]) => ch);
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
+    switches.push(...keeps.map(([ch]) => ch));
     out();
     telemetryNotice(isEmptyConfig(cfg) ? currentConfig(marked) : { ...currentConfig(marked), ...cfg }, null);
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
@@ -1307,7 +1316,7 @@ export async function init(o, ctx = {}) {
     cspAdvice(project, files, cfg);
     out();
     if (switches.length) {
-      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed }, tk);
+      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
       dashboardNotice(r.tk ?? tk, cwd, r.applied);
       return r.code;
     }
@@ -1500,6 +1509,9 @@ async function remove(o) {
     const created = before.includes(`${MARK} start`) && next.trim() === "";
     changes.push(created ? { file: f, rel, kind: "delete", before, after: "" } : { file: f, rel, kind: "modify", before, after: next });
     after.set(f, created ? "" : next);
+    // the options file goes, and with it its entry in package.json's "sideEffects"
+    const unkept = created && CONFIG_FILE_RE.test(f) ? unkeepChange(f, cwd) : null;
+    if (unkept) changes.push(unkept);
   }
   if (problems.length) {
     out(`  ${c.yellow(sym.warn)} Not removing anything: these places carry init's marker but are not what init wrote, so`);

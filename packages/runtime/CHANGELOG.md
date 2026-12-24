@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **`init` no longer loses your app's key in projects with `"sideEffects": false`.** That line in `package.json` tells
+  bundlers to drop files that are imported only for their effect, and `genclass.config.ts`, which holds the key and your
+  options, is one. The app worked in development; its production build ran GenClass without the key, so the dashboard
+  stayed on "Waiting" with no error anywhere. Lovable's TanStack Start projects have that line. `init` now lists this
+  one file as the exception (`"sideEffects": ["./src/genclass.config.ts"]`, or one more entry in your list), shows it in
+  the diff and says why; every other file is treated as before, and `remove` puts the field back. **If you set GenClass
+  up in such a project with 0.3.4 or earlier, run `init` again**: it adds the missing line. Checked with esbuild and
+  Vite production builds; webpack documents the same field and was not run.
+- **`init` knows TanStack Start.** It adds the import to `src/client.tsx`, or creates that file as the framework's own
+  default client entry with GenClass first. If your version's default differs from the one `init` knows, it changes
+  nothing and says what to create. Before, it took the app for Vite + React and stopped because it found no entry file.
+
 ## 0.3.4 (2026-12-23)
 
 - **Coming back from paying or signing in is the same visit.** With interaction analytics on, every page load that came
