@@ -33,7 +33,7 @@ import { canonicalToken, TOKEN_RE, type D1Like } from "./dashboard.js";
 import { readCapped } from "./http.js";
 import { pageName } from "./names.mjs";
 import { ownerOf } from "./paid.js";
-import { FREE, firstPlanWith, GRANT_PLAN, hasLiveWatch, planGatesOpen, recordingsLimit, stripeMode, type Plan } from "./plans.js";
+import { FREE, firstPlanWith, GRANT_PLAN, hasLiveWatch, LIFETIME_UNTIL, planGatesOpen, recordingsLimit, stripeMode, type Plan } from "./plans.js";
 import { monthOf } from "./usage.js";
 import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, readAnswer, recProblems, saveVitals, storyAnswer } from "./watch-heat.js";
 
@@ -280,8 +280,17 @@ async function planOf(db: D1Like, env: Env, token: string, now: Date): Promise<P
 }
 /** Recordings a month on a plan that sets no limit: anyone can send one with an app's key, so their rows have an end. */
 export const RECORDINGS_MOST = 1_000_000;
+/**
+ * The apps whose recordings count together, as SQL that takes the app's token twice: the app itself, and for an account
+ * with an AppSumo lifetime grant (plans.ts isLifetime) every app of that account. A lifetime code is paid once, so its
+ * month is one total; counted per app it was ten times the plan's number, every month, for life (2026-12-23).
+ */
+const COUNTED_TOGETHER =
+  "(SELECT ? UNION SELECT q.token FROM projects p JOIN accounts a ON a.id = p.account_id JOIN projects q ON q.account_id = a.id " +
+  `WHERE p.token = ? AND a.comp_until = '${LIFETIME_UNTIL}')`;
+
 export async function usedThisMonth(db: D1Like, token: string, now: Date): Promise<number> {
-  const r = await db.prepare("SELECT COUNT(*) AS n FROM watch_recordings WHERE token = ? AND month = ?").bind(token, monthOf(now).from.slice(0, 7)).first<{ n: number }>();
+  const r = await db.prepare(`SELECT COUNT(*) AS n FROM watch_recordings WHERE month = ? AND token IN ${COUNTED_TOGETHER}`).bind(monthOf(now).from.slice(0, 7), token, token).first<{ n: number }>();
   return Number(r?.n ?? 0) || 0;
 }
 
@@ -404,10 +413,10 @@ async function ingestChunk(request: Request, url: URL, env: Env, db: D1Like, now
     const r = await db
       .prepare(
         "INSERT INTO watch_recordings (token, rec, month, started, last_at, device, w, h, country, city, entry, dur_ms, pages, clicks, flags, chunks, ended) " +
-          "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ? WHERE (SELECT COUNT(*) FROM watch_recordings WHERE token = ? AND month = ?) < ? " +
+          "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ? WHERE (SELECT COUNT(*) FROM watch_recordings WHERE month = ? AND token IN " + COUNTED_TOGETHER + ") < ? " +
           "ON CONFLICT (token, rec) DO NOTHING",
       )
-      .bind(token, rec, month, at, at, dev, sum.w, sum.h, country, city, cleanRoute(q.get("u")), sum.dur, sum.pages, sum.clicks, sum.flags, sum.ended, token, month, limit)
+      .bind(token, rec, month, at, at, dev, sum.w, sum.h, country, city, cleanRoute(q.get("u")), sum.dur, sum.pages, sum.clicks, sum.flags, sum.ended, month, token, token, limit)
       .run();
     if (!changesOf(r)) {
       const has = await db.prepare("SELECT 1 AS x FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, rec).first();

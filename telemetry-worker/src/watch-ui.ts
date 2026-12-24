@@ -47,15 +47,15 @@ export const WATCH_CSS = `
 .lw-tile:hover .lw-dev{border-color:var(--lw-cap)}
 .lw-tile:focus-visible .lw-dev{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),var(--lw-shadow)}
 .lw-tile.small .lw-bar{display:none}
-.lw-tile[data-dev="mobile"] .lw-dev{border-radius:30px;padding:9px 7px}
+.lw-tile[data-device="mobile"] .lw-dev{border-radius:30px;padding:9px 7px}
 .lw-tile.hot .lw-dev{border-color:var(--warn-f);box-shadow:0 0 0 2px var(--warn-f),var(--lw-shadow)}
 .lw-tile.focus .lw-dev{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),var(--lw-shadow)}
 .lw-tile.idle .lw-scr,.lw-tile.away .lw-scr{opacity:.5}
 .lw-bar{display:flex;justify-content:center;margin:0 0 6px}
 .lw-url{max-width:86%;height:20px;display:flex;align-items:center;padding:0 10px;border-radius:5px;background:var(--lw-bar);color:var(--lw-cap);font:11px/1 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lw-tile[data-dev="mobile"] .lw-url{border-radius:10px;max-width:80%}
+.lw-tile[data-device="mobile"] .lw-url{border-radius:10px;max-width:80%}
 .lw-scr{position:relative;overflow:hidden;border-radius:7px;background:#fff;transition:opacity .3s ease}
-.lw-tile[data-dev="mobile"] .lw-scr{border-radius:22px}
+.lw-tile[data-device="mobile"] .lw-scr{border-radius:22px}
 .lw-scr iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;pointer-events:none;background:#fff}
 .lw-tile.off .lw-scr iframe,.lw-tile.nosnap .lw-scr iframe{visibility:hidden}
 .lw-tile.nosnap .lw-scr{background:var(--lw-bar)}
@@ -850,7 +850,7 @@ function watchClient(): void {
       }
       return out;
     };
-    return { meta, recs, script, route, place: ["Toronto, CA", "Seattle, US", "Vancouver, CA", "London, GB", "Berlin, DE", "Calgary, CA"][seed % 6]! };
+    return { meta, recs, script, route, place: ["Toronto, CA", "Seattle, US", "Vancouver, CA", "Austin, US", "Chicago, US", "Calgary, CA"][seed % 6]! };
   }
 
   // ------------------------------------------------------------------ Live Watch
@@ -1098,7 +1098,8 @@ function watchClient(): void {
   }
   function makeTile(rec: string, dev: string, place: string, route: string): Tile {
     const el = mk("div", "lw-tile new nosnap");
-    el.setAttribute("data-dev", dev);
+    // never data-dev: src/mode.ts hides [data-dev] in Vibe Coder, and with it went every screen (2026-12-23)
+    el.setAttribute("data-device", dev);
     el.setAttribute("role", "listitem");
     el.setAttribute("tabindex", "0");
     const devEl = mk("div", "lw-dev");
@@ -1640,7 +1641,7 @@ function watchClient(): void {
     else {
       if (!(j.recordings || []).length && !j.plan.used) {
         $("lw-emptyt").textContent = "No visits recorded yet";
-        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on.";
+        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included.";
         $("lw-setup").classList.remove("hidden");
       }
       await refreshLive();
@@ -1792,7 +1793,7 @@ function watchClient(): void {
     const line = mk("pre", "", code + "\n\n<!-- or on the script tag -->\ndata-watch=\"on\"");
     line.setAttribute("data-genclass-block", "");
     box.appendChild(line);
-    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. GenClass records no visitor in the EU, the UK, Switzerland or Quebec."));
+    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included."));
     body.appendChild(box);
   }
   function renderSampleList(): void {
@@ -1838,7 +1839,7 @@ function watchClient(): void {
     scr.appendChild(screen.wrap);
     dev.appendChild(scr);
     const holder = mk("div", "lw-tile");
-    holder.setAttribute("data-dev", r.device || "desktop");
+    holder.setAttribute("data-device", r.device || "desktop");
     holder.style.position = "relative";
     holder.appendChild(dev);
     stage.appendChild(holder);

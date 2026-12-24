@@ -1,6 +1,7 @@
 // Dev and Vibe Coder on the pages this worker serves (src/mode.ts, src/vibe-ui.ts, src/glass.ts): Dev and dark are the
 // defaults, ?mode= sets the mode and keeps it, every page but an app's dashboard has the switch and something to show in
 // both modes, and an app's dashboard has one look, whatever was picked elsewhere.
+import { readdirSync, readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetTokenCache } from "../src/dashboard.js";
@@ -60,6 +61,19 @@ const shows = (e: any, mode: "dev" | "vibe"): boolean => {
   }
   return true;
 };
+
+describe("Dev and Vibe Coder: what the mode may hide", () => {
+  it("nothing carries data-dev or data-vibe as a value of its own: Live Watch's screens had data-dev=desktop, and Vibe Coder hid every one (2026-12-22 to 23)", () => {
+    const dir = new URL("../src/", import.meta.url);
+    const bad: string[] = [];
+    for (const f of readdirSync(dir, { recursive: true }) as string[]) {
+      if (!f.endsWith(".ts")) continue;
+      for (const [i, l] of readFileSync(new URL(f, dir), "utf8").split("\n").entries())
+        if (/setAttribute\(["']data-(?:dev|vibe)["'],\s*(?!["']{2})|dataset\.(?:dev|vibe)\s*=|\[data-(?:dev|vibe)=|\bdata-(?:dev|vibe)=/.test(l)) bad.push(`${f}:${i + 1}`);
+    }
+    expect(bad).toEqual([]);
+  });
+});
 
 describe("Dev and Vibe Coder: every page", () => {
   it("has the switch, a heading in both modes, and the way back to everything where Vibe Coder shows less", async () => {
