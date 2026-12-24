@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 (2026-12-23)
 
 - **Coming back from paying or signing in is the same visit.** With interaction analytics on, every page load that came
   from another site opened a new visit, so someone back from Stripe or Google sign-in counted twice, the second time as

@@ -23,7 +23,7 @@ Angular, Solid and plain-HTML apps (measured in Chromium with an unpublished 0.1
 2026-10-10, not re-run on 0.2.2 or 0.3.0:
 [compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
 
-**Status: `@genclass/runtime@0.3.3`, the stable release (npm `latest`, 2026-12-23: `npm install @genclass/runtime`),
+**Status: `@genclass/runtime@0.3.4`, the stable release (npm `latest`, 2026-12-23: `npm install @genclass/runtime`),
 with model `@genclass/runtime-model@0.2.0`.** The line began with `0.3.0` (2026-12-05), after `0.3.0-beta.0` to
 `beta.11` (2026-10-15 to 2026-12-03); the `beta` dist-tag points at `0.3.0`. `0.2.x` is the older line. Both lines load the same model. AI coding agents working on this repository: start at
 [AGENTS.md](AGENTS.md).
@@ -73,7 +73,7 @@ import "@genclass/runtime/auto";
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"></script>
 ```
 
 - **That covers network, user actions, errors and timing in the whole app, and its state where it can be found.**
