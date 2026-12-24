@@ -100,7 +100,7 @@ export const GOOD = {
   line: "1,000 visits, up 11%",
   tiles: [{ key: "new", label: "New visitors", value: 640, change: "" }, { key: "purchase", label: "Purchases", value: 9, change: "3 more" }, { key: "ai", label: "From AI", value: 38, change: "" }, { key: "returning", label: "Came back", value: 360, change: "" }],
   items: [
-    { key: "purchase", title: "9 purchases, 3 more than the week before", detail: "", latest: { who: "a new visitor from ChatGPT, in Canada", at: "2026-11-12T10:00:00.000Z", rec: "0123456789abcdef" }, rules: ["purchase:1", "purchase:10", "purchase:100", "purchase:1000"] },
+    { key: "purchase", title: "9 purchases, 3 more than the week before", detail: "", latest: { who: "a new visitor from ChatGPT, in Canada", at: "2026-11-12T10:00:00.000Z", rec: "0123456789abcdef" }, rules: ["purchase:1"] },
     { key: "ai", title: "38 visits came from ChatGPT", detail: "4 of them made a purchase.", rules: ["source:ChatGPT"] },
   ],
   empty: "No purchases in the last 7 days.",

@@ -56,7 +56,7 @@ export const GOOD_JS = `
   // never "nothing to fix" (the genclass command has the same rule: packages/cli/src/app.mjs whatToFix)
   function unlisted(S){
     var T0 = S.totals, L = S.locked || {};
-    return !!L.problems || (!listed(S) && !!(L.limit || T0.detections || T0.errors || (T0.checks && !problemList(S).length)));
+    return !!L.problems || (!listed(S) && !!(T0.detections || T0.errors || (T0.checks && (L.limit || !problemList(S).length))));
   }
   // "412 visits, up 38%. 3 things to fix."
   function ovLine(S){
@@ -108,11 +108,13 @@ export const GOOD_JS = `
     var tl = document.getElementById("goodtiles"); tl.textContent = ""; tl.classList.toggle("hidden", !g.tiles.length);
     g.tiles.forEach(function(t){ var d = stat(t.label, fmt(t.value), t.change); if (/^up |more$/.test(t.change)) d.classList.add("up"); tl.appendChild(d); });
     g.items.forEach(function(x){ host.appendChild(goodItem(x)); });
-    if (!g.items.length && g.counted) host.appendChild(el("p", "none", g.empty));
+    // nothing arrived at all: neither visitor counting nor a plan would help
+    var gone = nothingCame(S);
+    if (!g.items.length && (g.counted || gone)) host.appendChild(el("p", "none", g.empty));
     if (g.next) { var n = el("p", "goodnext"); n.appendChild(el("b", null, "Next: ")); n.appendChild(document.createTextNode(g.next)); host.appendChild(n); }
     var ask = askBox(S, function(t, ghost){ return el("button", "btn sm" + (ghost ? " ghost" : ""), t); }); if (ask) host.appendChild(ask);
     // not counted yet, or not in the plan: what it would show, and the one thing that starts it
-    if (!g.counted) {
+    if (!g.counted && !gone) {
       var lock = S.locked && S.locked.analytics, o = el("div", "goodask"), a = el("div", "acts"), on = el(lock ? "a" : "button", "btn sm", lock ? "See the plans" : "Turn on visitor counting");
       if (lock) on.href = typeof lock.upgrade_url === "string" && lock.upgrade_url.indexOf("https://") === 0 ? lock.upgrade_url : "/account/billing";
       else { on.type = "button"; on.setAttribute("data-open", "m-connect"); on.setAttribute("data-tab", "ana"); }

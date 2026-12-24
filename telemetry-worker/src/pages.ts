@@ -1322,6 +1322,7 @@ const DASH_JS = `
   // attention; the measured checks (found again on every load) make it Minor issues or Needs attention, never more, and
   // the cosmetic ones (src/impact.ts) Minor issues at most, however often they are seen: an app whose visitors get
   // everything done does not need attention (2026-12-22). Without page loads to compare, the count alone: 10, 100, 1,000.
+  //   Nothing arrived  no page load in the period, from an app that had some before
   //   Healthy          nothing in the period
   //   Minor issues     every problem fixed live; or problems not fixed live on under 1 in 200 page loads; or measured
   //                    checks on under 1 in 10; or cosmetic checks only; or nothing counted and problems in recordings, or rage clicks
@@ -1339,6 +1340,8 @@ const DASH_JS = `
     // what only the recordings show (JavaScript errors, clicks that do nothing) is in no total, and is there to fix
     var seen = problemsOf(S) || errs ? 0 : useful(problemList(S)).length;
     if (seen) v = ["minor", "Minor issues", plural(seen, "problem", "problems") + " in recordings"];
+    // a site that sends nothing is not known to be well
+    else if (nothingCame(S)) v = ["minor", "Nothing arrived", range];
     else if (!problemsOf(S) && !errs) v = rageOf(S) ? ["minor", "Minor issues", plural(rageOf(S), "rage click", "rage clicks") + " " + range] : ["ok", "Healthy", "No problems " + range];
     else if (bugs) {
       var rate = loads ? bugs / loads : bugs >= 1000 ? 0.1 : bugs >= 100 ? 0.02 : bugs >= 10 ? 0.005 : 0;
@@ -1818,6 +1821,9 @@ const DASH_JS = `
   function advisor(S){
     var host = document.getElementById("advisor"); if (!host) return; host.textContent = "";
     var list = problemList(S), top3 = useful(list).slice(0, 3), cosm = cosmetic(list);
+    // what put this part above the numbers (fixFirst) is on one of its cards
+    var due = useful(list).filter(function(x){ return x.urgent; })[0];
+    if (due && top3.indexOf(due) < 0) top3 = [due].concat(top3.slice(0, 2));
     var lead = document.getElementById("advn");
     var errs = S.totals.errors || 0, held = unlisted(S) ? problemsOf(S) - sum(kindsOf(S)) : 0;
     var none0 = nothingCame(S), rage = rageOf(S), when = lower(RANGE[range]);

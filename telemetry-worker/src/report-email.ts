@@ -127,11 +127,22 @@ const behindLock = (x: AppReport): number => (x.locked ? x.totals.problems + (x.
 const unlisted = (r: Report): number => hiddenProblems(r) + limited(r).reduce((k, x) => k + x.limit!.held, 0) + measured(r).reduce((k, x) => k + behindLock(x), 0);
 /** The apps that reported errors of their own (their Sentry SDK's): no item of this report names them, the dashboard does. */
 const reporting = (r: Report): AppReport[] => heard(r).filter((x) => (x.totals.errors ?? 0) > 0);
+/**
+ * The apps nothing arrived from in the period and no item says it of: an app that is quiet for more than three days has
+ * its own ("No data since"), and one that stopped after steady traffic is critical.
+ */
+const quiet = (r: Report): AppReport[] => measured(r).filter((x) => x.silent && !r.items.some((i) => i.appId === x.id && (i.rule === "silent" || i.rule === "setup:stopped")));
+/** "Nothing arrived from Shop"; "" when every app sent something. */
+const quietText = (r: Report): string => {
+  const q = quiet(r);
+  return !q.length ? "" : `Nothing arrived from ${q.length > 2 ? `${q.length} of your ${r.apps.length} apps` : andList(q.map((x) => x.name))}`;
+};
 /** What "To fix" says under its items, or in place of them. */
 function restToFix(r: Report): string[] {
   const listed = toFix(r).length > 0;
   const held = !listed && unlisted(r) ? `${plural(unlisted(r), "problem is", "problems are")} counted, not listed.` : "";
-  return [held, errorsText(r)].filter(Boolean).concat(listed || held || errorsText(r) ? [] : ["Nothing to fix."]);
+  const said = [held, errorsText(r), quietText(r) && `${quietText(r)} in ${measured(r)[0]!.period}.`].filter(Boolean);
+  return said.length || listed ? said : ["Nothing to fix."];
 }
 /** "50 errors from Billing API, on the dashboard."; "" when no app reported any. */
 function errorsText(r: Report): string {
@@ -190,7 +201,8 @@ export function subjectOf(r: Report): string {
   const say = (...xs: string[]): string => `${lead}: ${xs.filter(Boolean).join(", ")}`.slice(0, 200);
   if (c[0] || (c[1] && measured(r).length)) return say(c[0] ? `${c[0]} critical` : "", c[1] ? `${c[1]} important` : "", goalOf(r));
   if (!measured(r).length) return `${lead}: finish setting up`;
-  return say(goalOf(r), smallOf(r).toLowerCase());
+  // one app is named before the colon
+  return say(goalOf(r), smallOf(r) ? smallOf(r).toLowerCase() : r.apps.length === 1 ? "nothing arrived" : quietText(r).replace(/^N/, "n"));
 }
 
 const hiddenProblems = (r: Report): number => r.problemsHidden.reduce((n, x) => n + x.counts[0] + x.counts[1] + x.counts[2], 0);
@@ -223,16 +235,17 @@ function headlineOf(r: Report): string {
   if (!r.apps.length) return "Add your first app to GenClass";
   if (!measured(r).length) return notSending(r);
   if (c[1]) return `${plural(c[1], "important thing", "important things")} to look at`;
-  return `${smallOf(r)} on ${appsName(r)}`;
+  return smallOf(r) ? `${smallOf(r)} on ${appsName(r)}` : quietText(r);
 }
 /**
  * What the subject and the headline say when nothing is critical or important. "All clear" does not stand over a list of
- * things to fix, nor over problems this plan counts and does not list, nor over errors the app reported itself.
+ * things to fix, nor over problems this plan counts and does not list, nor over errors the app reported itself, nor over
+ * an app that sent nothing ("": quietText says it).
  */
 function smallOf(r: Report): string {
   const fix = twoSided(r) ? things(grouped(toFix(r))) : 0;
   const found = fix ? `${plural(fix, "thing", "things")} to fix` : unlisted(r) ? "Problems found" : reporting(r).length ? "Errors found" : "";
-  return found || (onlyCosmetic(r) ? "Only cosmetic issues" : "All clear");
+  return found || (quiet(r).length ? "" : onlyCosmetic(r) ? "Only cosmetic issues" : "All clear");
 }
 
 /** A setup step, or the check that GenClass still reaches the live site ("silent"): its prompt is a setup prompt. */
@@ -273,7 +286,7 @@ function numbersText(r: Report): string {
   const ofThem = !cosm ? "" : cosm >= checks ? (checks === 1 ? ", a cosmetic one" : ", all of them cosmetic") : `, ${fmt(cosm)} of them cosmetic`;
   const visits = twoSided(r) && m.every((x) => onTop(r).includes(x));
   const when = visits ? ` in ${period}` : "";
-  const found = problems && checks ? `GenClass found ${plural(problems, "problem", "problems")}${when}, and its measured checks fired ${plural(checks, "time", "times")}${ofThem}.` : problems ? `GenClass found ${plural(problems, "problem", "problems")}${when}.` : checks ? `GenClass's measured checks fired ${plural(checks, "time", "times")}${when}${ofThem}.` : toFix(r).length || reporting(r).length || unlisted(r) ? "" : `Nothing broke${when}.`;
+  const found = problems && checks ? `GenClass found ${plural(problems, "problem", "problems")}${when}, and its measured checks fired ${plural(checks, "time", "times")}${ofThem}.` : problems ? `GenClass found ${plural(problems, "problem", "problems")}${when}.` : checks ? `GenClass's measured checks fired ${plural(checks, "time", "times")}${when}${ofThem}.` : toFix(r).length || reporting(r).length || unlisted(r) || quiet(r).length ? "" : `Nothing broke${when}.`;
   return [visits ? "" : `${who} had ${plural(loads, "page load", "page loads")} in ${period}${vs}.`, found, inRecordings ? `Recordings show ${found ? plural(inRecordings, "more problem", "more problems") : `${plural(inRecordings, "problem", "problems")}${when}`}.` : ""].filter(Boolean).join(" ");
 }
 

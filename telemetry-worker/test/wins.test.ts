@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { d1 } from "./d1.js";
+import { fakeStats } from "./report-helpers.js";
 import { setup as acctSetup, call, createApp, signedIn } from "./account-helpers.js";
 import { aggregate, createProject, stats, stripAnalytics, type Project, type Range } from "../src/dashboard.js";
 import { handle } from "../src/collector.js";
@@ -160,7 +161,7 @@ describe("what is counted", () => {
     s = await statsOf();
     expect(s.wins!.counts).toMatchObject([{ kind: "purchase", steps: ["/thank-you"], name: null, count: 2, previous: 1 }]);
     expect(s.good!.ask).toBeNull();
-    expect(s.good!.items[0]).toEqual({ key: "purchase", title: "2 purchases, 1 more than the week before", detail: "", rules: ["purchase:1", "purchase:10", "purchase:100", "purchase:1000"], latest: { who: "a visitor, in Germany", at: ago(1).toISOString() } });
+    expect(s.good!.items[0]).toEqual({ key: "purchase", title: "2 purchases, 1 more than the week before", detail: "", rules: ["purchase:1"], latest: { who: "a visitor, in Germany", at: ago(1).toISOString() } });
     // back from Stripe: never told as where they came from
     expect(JSON.stringify(s.good)).not.toMatch(/stripe/i);
     expect(s.wins!.sources).toEqual([{ name: "ChatGPT", kind: "ai", count: 1, wins: 1 }]);
@@ -311,6 +312,11 @@ describe("what is counted", () => {
     await visit(["/"], ago(1, 3), { ref: "github.com", again: true, runtime: "0.3.4" });
     expect(sql.rows("SELECT source, again FROM visits ORDER BY started")).toEqual([{ source: "github.com", again: 1 }, { source: "l.facebook.com", again: 1 }, { source: "github.com", again: 0 }, { source: "(direct)", again: null }]);
     expect((await statsOf()).wins!.sources).toEqual([{ name: "GitHub", kind: "place", count: 2, wins: 0 }, { name: "Facebook", kind: "place", count: 1, wins: 0 }]);
+    // the first of them from before visits kept their source: more came from GitHub than is known, so no number is given
+    sql.db.exec("UPDATE visits SET source = NULL WHERE started = (SELECT MIN(started) FROM visits)");
+    let s = await statsOf();
+    expect([s.wins!.sources.map((x) => x.name), s.wins!.unsaid]).toEqual([["Facebook"], 3]);
+    expect(JSON.stringify(s.good)).not.toMatch(/GitHub|best source/);
     // from before visits kept their source, the two cannot be told apart: not named
     sql.db.exec("UPDATE visits SET source = NULL");
     expect((await statsOf()).wins!.sources.map((x) => x.name)).toEqual(["Facebook"]);
@@ -627,4 +633,12 @@ describe("the words", () => {
       }
     }
   });
+});
+
+it("the second place is not told as the first while the first one's number is not known", () => {
+  const base = fakeStats({ totals: { sessions: 300, ix_sessions: 220, ix_views: 500 } } as unknown as Partial<Stats>);
+  const wins = (unsaid?: number) => ({ config: { pages: [], no: [] }, guesses: [], counts: [], recent: [], sources: [{ name: "Google", kind: "search", count: 12, wins: 0 }], first: "2026-09-01T00:00:00.000Z", comparable: false, before: null, capped: false, reached: [], ...(unsaid ? { unsaid } : {}) });
+  const said = (unsaid?: number) => goodNews({ ...base, wins: wins(unsaid) } as unknown as Stats).items.map((x) => x.title);
+  expect(said()).toEqual(["12 visits came from Google"]);
+  expect(said(208)).toEqual([]);
 });

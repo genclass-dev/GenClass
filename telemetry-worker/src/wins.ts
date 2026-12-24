@@ -328,6 +328,8 @@ export interface WinStats {
   comparable: boolean;
   /** Visits in the period before, over as long a time as has passed in this one; null when it was not counted whole. */
   before: number | null;
+  /** Visits counted from the biggest place that `sources` leaves out, because how many of them came from there is not known. */
+  unsaid?: number;
   /** The period is longer than visits are kept: `counts`, `recent` and `sources[].wins` are of the last 90 days. */
   capped: boolean;
   /** Milestones reached in the period (src/milestones.ts): "purchase:1", "source:ChatGPT". */
@@ -433,6 +435,8 @@ export async function winStats(
     const c = rowsOf(counts)[0] ?? {};
     const hosts = (o.breakdowns.host ?? []).map((x) => x.key);
     const own = (k: string): boolean => ownHost(hosts, k);
+    // places whose number is not known in this period: more visits were counted than kept their source
+    const unsure = new Map<string, number>();
     const named = new Map<string, { name: string; kind: SourceName["kind"]; by: [number, number, number]; wins: number }>();
     const add = (key: string, i: 0 | 1 | 2, n: number, wins = 0) => {
       const s = sourceName(key);
@@ -445,7 +449,10 @@ export async function winStats(
     for (const r of rowsOf(sources)) add(String(r.source), 0, num(r.n), num(r.w));
     if (unsourced) {
       // before visits kept their source, nobody told who came back from "Continue with GitHub" from who came from GitHub
-      for (const x of o.breakdowns.ix_ref ?? []) if (!early || !SIGN_IN_TOO.test(x.key)) add(x.key, 1, x.count);
+      for (const x of o.breakdowns.ix_ref ?? []) {
+        if (!early || !SIGN_IN_TOO.test(x.key)) add(x.key, 1, x.count);
+        else if (!own(x.key) && x.count > (named.get(sourceName(x.key)?.name ?? "")?.by[0] ?? 0)) unsure.set(sourceName(x.key)?.name ?? "", Math.max(x.count, unsure.get(sourceName(x.key)?.name ?? "") ?? 0));
+      }
       for (const x of o.breakdowns.ix_utm_source ?? []) add(x.key, 2, x.count);
     }
 
@@ -482,8 +489,10 @@ export async function winStats(
       }),
       recent: seen.slice(0, rowsOf(recent).length).map((x) => x.visit),
       sources: [...named.values()]
+        .filter((s) => !unsure.has(s.name))
         .map((s) => ({ name: s.name, kind: s.kind, count: Math.max(...s.by), wins: s.by[0] === Math.max(...s.by) ? s.wins : null }))
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+      ...(unsure.size ? { unsaid: Math.max(...unsure.values()) } : {}),
       first: firstAt,
       comparable,
       before: comparable ? num(f.before) : null,
@@ -673,7 +682,7 @@ export function goodNews(s: Stats): Good {
       const first = g.count === 1 && !!w!.reached.includes(`${ruleOf(g)}:1`);
       const v = g.latest;
       const title = first ? (g.kind === "key" ? `The first visit reached ${nameOf(g)}` : `Your first ${countWords(g, 1).replace(/^1 /, "")}`) : `${some ? "At least " : ""}${countWords(g, g.count)}${kept}${up ? `, ${more(c)}` : ""}`;
-      return { key: g.kind, title, detail: "", rules: STEPS.map((n) => `${ruleOf(g)}:${n}`), ...(v ? { latest: { who: v.who, at: v.at, ...(v.rec ? { rec: v.rec } : {}) } } : {}) };
+      return { key: g.kind, title, detail: "", rules: STEPS.filter((n) => g.count >= n).map((n) => `${ruleOf(g)}:${n}`), ...(v ? { latest: { who: v.who, at: v.at, ...(v.rec ? { rec: v.rec } : {}) } } : {}) };
     });
 
   // ---------- where people came from, and how it moved
@@ -697,7 +706,8 @@ export function goodNews(s: Stats): Good {
     );
   }
   const top = src.find((x) => x.kind !== "ai" && x.count >= 3);
-  if (top) {
+  // never the second place told as if it were the first
+  if (top && top.count >= (w?.unsaid ?? 0)) {
     const place: GoodItem = { key: "source", rules: [], title: `${plural(top.count, "visit", "visits")} came from ${top.name}`, detail: did(top.wins, top.count) };
     // one or two visits from an assistant do not stand before the place that brings the rest, unless they are the first ever
     if (aiVisits > 0 && aiVisits < 3 && !/^Your first/.test(traffic[0]!.title)) traffic.unshift(place);
@@ -744,7 +754,7 @@ export function goodNews(s: Stats): Good {
           : `${plural(visits, "visit", "visits")} ${DURING[s.range]}. Good news shows up here as soon as there is some.`;
 
   const g = w?.guesses[0];
-  return { counted, line: counted ? `${plural(visits, "visit", "visits")}${move && move !== "no change" ? `, ${more(move)}` : ""}` : null, tiles, items, empty, next: silent ? `Check that your site is up and still loads GenClass. Nothing has arrived since ${dayWords(s.lastEvent!)}.` : counted && visits < SMALL ? nextStep(visits, src) : null, ask: g ? { ...g, text: ASK[g.kind](g.step) } : null };
+  return { counted, line: counted ? `${plural(visits, "visit", "visits")}${move && move !== "no change" ? `, ${more(move)}` : ""}` : null, tiles, items, empty, next: silent ? `Check that your site is up and still loads GenClass. Nothing has arrived since ${dayWords(s.lastEvent!)}.` : counted && visits < SMALL ? nextStep(visits, w?.unsaid ? [] : src) : null, ask: g ? { ...g, text: ASK[g.kind](g.step) } : null };
 }
 
 const dayWords = (iso: string): string => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });

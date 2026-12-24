@@ -291,6 +291,29 @@ describe("the overview: what to fix next to what goes well", () => {
     r.close();
   });
 
+  it("nothing arrived, with visits never counted: no button that would not help", async () => {
+    const st = quiet(stats());
+    const none = { ...st, breakdowns: {}, wins: null, silent: true as const, lastEvent: "2026-12-03T10:00:00.000Z", totals: { ...st.totals, sessions: 0, ix_views: 0, ix_sessions: 0 }, visits: { ...st.visits, sessions: 0, pages: 0 } } as unknown as Stats;
+    const r = await open({ ...none, good: goodNews(none) });
+    expect(r.text("#goodl")).toMatch(/^Nothing arrived in the last 7 days\.Next: Check that your site is up/);
+    expect(r.all("#goodl button, #goodl a")).toHaveLength(0);
+    r.close();
+  });
+
+  it("past the month's limit, a period with nothing in it is still \"Nothing to fix\"", async () => {
+    const st = quiet(stats());
+    const r = await open({ ...st, locked: { limit: { limit: 5000, used: 5200, held: 200, from: "2026-12-01", resets: "2027-01-01", plan: "Solo Dev", upgrade_url: "https://genclass.dev/pricing", trial_days: null, price: null } } } as unknown as Stats);
+    expect(r.text("#ovline")).toMatch(/ Nothing to fix\.$/);
+    r.close();
+  });
+
+  it("an urgent problem is on the first card, before what the recordings show", async () => {
+    const js = (n: number) => ({ key: `e${n}`, kind: "js-error", what: `e${n}`, title: `Error ${n}`, page: "/search", impact: "breaks", visits: 3, of: 40, times: 5, left: 0, again: 0, on: 0, recs: [{ rec: REC, at: 0 }], checked: { verdict: "real", seen: "It broke." } });
+    const r = await open(withFew([["duplicate", 6, "/checkout"]]), { rec: { ok: true, problems: [js(1), js(2), js(3)], more: 0 } });
+    expect(r.all("#advisor h3").map((x) => x.textContent)).toEqual(["Double submits", "Error 1JavaScript error", "Error 2JavaScript error"]);
+    r.close();
+  });
+
   it("rage clicks are one thing to fix from five on, with where they are listed", async () => {
     const st = withFew([], { rage: 9 });
     const r = await open(st);
@@ -311,6 +334,7 @@ describe("the overview: what to fix next to what goes well", () => {
     const r = await open(s);
     expect(r.text("#ovline")).toBe(`${s.good!.line}.`);
     expect(r.text("#advisor")).toBe("Nothing arrived in the last 7 days.");
+    expect([r.text("#verdictt"), r.text("#verdicts")]).toEqual(["Nothing arrived", "in the last 7 days"]);
     expect(r.text("#advn")).toBe("To fix");
     r.close();
   });

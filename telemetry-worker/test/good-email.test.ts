@@ -253,6 +253,25 @@ describe("a report's two sides: to fix, going well", () => {
     expect(`${gone.html}${gone.text}`).not.toMatch(/nothing broke/i);
   });
 
+  it("an app nothing arrived from is never called clear, and the item that already says so is not repeated", () => {
+    const over = { silent: true, lastEvent: ago(30 * 60) } as unknown as Partial<Stats>;
+    const none = { visits: 0, prevVisits: 4, loads: 0, prevLoads: 9, over };
+    const one = send([app(none)]);
+    expect(one.subject).toBe("GenClass daily report, Shop: nothing arrived");
+    expect(seen(one.html)[2]).toBe("Nothing arrived from Shop");
+    expect(col(one.html, "To fix")).toEqual(["Nothing arrived from Shop in the last 24 hours."]);
+    expect(col(one.html, "Going well").join(" ")).toContain("Check that your site is up");
+    // next to an app that is well
+    const two = send([app({}), app({ ...none, id: OTHER, name: "Blog" })]);
+    expect(two.subject).toBe("GenClass daily report, 2 apps: nothing arrived from Blog");
+    expect(two.text).toContain("TO FIX\nNothing arrived from Blog in the last 24 hours.\n");
+    for (const m of [one, two]) expect(`${m.subject}${m.html}${m.text}`).not.toMatch(/all clear|nothing broke|nothing to fix/i);
+    // under what there is to fix, and not again when an item says it
+    expect(col(send([app(BUSY), app({ ...none, id: OTHER, name: "Blog" })]).html, "To fix").pop()).toBe("Nothing arrived from Blog in the last 24 hours.");
+    const gone = send([app({ ...none, over: { ...over, lastEvent: new Date(NOW.getTime() - 5 * 86_400_000).toISOString() } })]);
+    expect(col(gone.html, "To fix")).toEqual(["No data since 2026-10-08"]);
+  });
+
   it("errors that only recordings show count one by one, also the ones it has no room for", () => {
     const err = (i: number) => ({ key: `e${i}`, kind: "js-error", impact: "slows", title: "JavaScript error", what: `boom ${i}`, page: `/p${"abcdefgh"[i]}`, times: 2, visits: 1, of: 40, left: 0, again: 0, recs: [] });
     const a = app({});

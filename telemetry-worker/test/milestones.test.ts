@@ -100,6 +100,17 @@ describe("what is reached", () => {
     expect(s.good!.items.map((i) => i.title)).toEqual(["1 purchase", "1 visit came from ChatGPT"]);
   });
 
+  it("a script that came through a link of ChatGPT is not the first visit from there", async () => {
+    const { sql, token, visits, look } = await app();
+    await look();
+    // counted like any other, and its visit is marked as automated (src/dashboard.ts)
+    sql.db.prepare("INSERT INTO daily (token, day, metric, key, count) VALUES (?, ?, 'ix_ref', 'chatgpt.com', 1)").run(token, NOW.toISOString().slice(0, 10));
+    visits(1, "\t/\t", "(automated)");
+    expect(await look(at(1))).toEqual([]);
+    visits(1, "\t/\t", "chatgpt.com", at(1));
+    expect(await look(at(2))).toEqual(["source:ChatGPT"]);
+  });
+
   it("more sources than are read at once: the newest are the ones read", async () => {
     const { visits, look } = await app();
     for (let i = 0; i < 520; i++) visits(1, "\t/\t", `site-${i}.example`, at(-100 + i / 100));

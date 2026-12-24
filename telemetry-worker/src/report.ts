@@ -250,6 +250,8 @@ export interface AppReport {
   visitors: Visitors | null;
   /** A Free app's visitors: the numbers only, its lists (pages, sources, countries, devices) are Pro's. */
   visitorsLimited: boolean;
+  /** No page load came in the period, from an app that had some before (stats' `silent`): nothing says it is well. */
+  silent?: boolean;
   /** What went well in the period, in words (src/wins.ts goodNews); null (or left out, an older report): nothing is known of it. */
   good?: Good | null;
   /**
@@ -1004,6 +1006,7 @@ export function appReport(p: Project, access: Access, s: Stats, origin: string, 
     // a locked app's dashboard is off: none of its visitors either
     visitors: s.demo || access.locked ? null : hasAnalytics(access) && pro ? visitorsOf(s) : freeVisitors(s),
     visitorsLimited: !s.demo && !access.locked && !(hasAnalytics(access) && pro),
+    ...(s.silent ? { silent: true } : {}),
     good: goodOf(s, access, origin),
     limit: s.locked?.limit ? { limit: s.locked.limit.limit, held: s.locked.limit.held, from: s.locked.limit.from } : null,
     prs: [],

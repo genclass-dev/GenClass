@@ -1912,8 +1912,12 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
   };
   // the period before over as long a time as this one has lasted, wherever visits are compared
   if (out.wins?.before != null) previous.ix_sessions = out.wins.before;
-  // nothing since before the period, from an app that has page loads: one with no web page only reports errors, and none is good
-  if (p.last_event && p.last_event < fromIso && (previous.sessions > 0 || (await db.prepare("SELECT 1 AS ok FROM daily WHERE token = ? AND metric IN ('sessions', 'ix_sessions') LIMIT 1").bind(p.token).first()))) out.silent = true;
+  // nothing since before the period, from an app that has page loads: one with no web page only reports errors, and none is
+  // good. An app whose every count is past its plan's days is not known to be well either
+  if (p.last_event && p.last_event < fromIso) {
+    const any = (sql: string) => db.prepare(`SELECT 1 AS ok FROM daily WHERE token = ?${sql} LIMIT 1`).bind(p.token).first();
+    if (previous.sessions > 0 || (await any(" AND metric IN ('sessions', 'ix_sessions')")) || !(await any(""))) out.silent = true;
+  }
   out.good = goodNews(out);
   // the recorded demo's estimate for its project (src/demo.ts), until that project's first page load with measured
   // checks arrives (runtime 0.3.0-beta.5 on the live site): from then on, in every period, its measured counts
@@ -1922,7 +1926,7 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
   const measured = await db.prepare("SELECT 1 AS ok FROM daily WHERE token = ? AND metric = 'check_loads' LIMIT 1").bind(p.token).first();
   if (measured) return out;
   // the estimate is not this app's own news
-  const { good: _, wins: __, ...est } = applyDemo(out, demo, now);
+  const { good: _, wins: __, silent: ___, ...est } = applyDemo(out, demo, now);
   return est;
 }
 

@@ -53,10 +53,12 @@ export async function recordMilestones(db: D1Like, p: MilestoneApp, now: Date, n
     db.prepare("SELECT rule FROM milestones WHERE project_id = ?").bind(p.id),
     db.prepare(`SELECT COUNT(*) AS n${sql.map((g, i) => `, SUM(${g}) AS g${i}, MIN(CASE WHEN ${g} THEN started END) AS f${i}`).join("")} FROM visits WHERE token = ?1`).bind(p.token, ...needles),
     db.prepare("SELECT source AS k, MIN(started) AS first FROM visits WHERE token = ? AND source IS NOT NULL GROUP BY source ORDER BY MAX(started) DESC LIMIT 500").bind(p.token),
-    // the hosts and utm values counted before visits kept their source (migration 0047)
+    // the hosts and utm values counted before visits kept their source (migration 0047): for an app's first look only,
+    // because they count the visits of scripts too
     db.prepare("SELECT key AS k FROM daily WHERE token = ? AND metric IN ('ix_ref', 'ix_utm_source') AND key != '' GROUP BY key ORDER BY MAX(day) DESC LIMIT 500").bind(p.token),
   ]);
   const have = new Set(rowsOf(had).map((r) => String(r.rule)));
+  const fresh = !p.first_event || now.getTime() - Date.parse(p.first_event) < NEW_APP_MS;
   const c = rowsOf(visits)[0] ?? {};
   /** When a first happened, by its rule. */
   const when = new Map<string, string>(groups.flatMap((g, i) => (c[`f${i}`] ? [[`${ruleOf(g)}:1`, String(c[`f${i}`])] as const] : [])));
@@ -66,10 +68,9 @@ export async function recordMilestones(db: D1Like, p: MilestoneApp, now: Date, n
       const rule = `source:${sourceName(String(r.k))?.name}`;
       if (!when.has(rule) || when.get(rule)! > String(r.first)) when.set(rule, String(r.first));
     }
-    const ai = [...rowsOf(sources), ...rowsOf(refs)].map((r) => sourceName(String(r.k))).filter((s) => s?.kind === "ai");
+    const ai = [...rowsOf(sources), ...(have.has("seen:source") || fresh ? [] : rowsOf(refs))].map((r) => sourceName(String(r.k))).filter((s) => s?.kind === "ai");
     looks.push({ seen: "seen:visits", rules: reachedBy("visits", Number(c.n) || 0) }, { seen: "seen:source", rules: [...new Set(ai.map((s) => `source:${s!.name}`))] });
   }
-  const fresh = !p.first_event || now.getTime() - Date.parse(p.first_event) < NEW_APP_MS;
   const iso = now.toISOString();
   const write: { rule: string; at: string; sent: string | null }[] = [];
   const news: string[] = [];

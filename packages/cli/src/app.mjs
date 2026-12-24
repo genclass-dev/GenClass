@@ -127,7 +127,7 @@ const GOOD_LINES = 6;
  * totals and none to list, because the plan leaves the lists out or holds them back, or they came without a kind; that
  * is not "nothing to fix".
  */
-function whatToFix(app) {
+export function whatToFix(app) {
   const t = app.totals;
   const b = app.more?.breakdowns;
   const on = { model: rows(app.problems), checks: rows(app.checks) };

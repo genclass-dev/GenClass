@@ -23,7 +23,7 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { c, interactive, out, sym } from "../../runtime/bin/lib/ui.mjs";
-import { appView, KINDS, n, RANGE_WORDS } from "./app.mjs";
+import { appView, KINDS, n, RANGE_WORDS, whatToFix } from "./app.mjs";
 import { BUILD } from "./assets.mjs";
 import { fixAllPrompt, fixPrompt, infoOf, problemList } from "./kinds.mjs";
 import { agentSetup } from "./views.mjs";
@@ -174,7 +174,10 @@ export function fix(o = {}, deps = {}) {
         else {
           out(`  ${c.gray(RANGE_WORDS[app.range] ?? app.range)}`);
           out();
-          good("No problems found in this period, so there is nothing to fix.");
+          // rage clicks, an SDK's errors and what only recordings show have no fix prompt here; "nothing to fix" would be wrong
+          const todo = whatToFix(app);
+          if (todo.fix || todo.unsure) note("None of what there is to fix has a prompt here. See it with: npx genclass dashboard");
+          else good("No problems found in this period, so there is nothing to fix.");
           if (app.totals.possible) note(`${n(app.totals.possible)} possible problems (lower confidence) are listed by: npx genclass problems --all`);
           out();
         }
