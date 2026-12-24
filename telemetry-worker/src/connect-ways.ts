@@ -106,6 +106,22 @@ export interface WaysView {
   glass?: boolean;
 }
 
+/** How long a person waits before the card says what may be in the way (Sentry's own waiting page takes as long). */
+export const WAIT_WHY_MS = 120_000;
+
+/**
+ * What may be in the way when no visit arrives, hidden until WAYS_JS shows it two minutes into the wait. The Global
+ * Privacy Control line shows only in a browser that sends it: GenClass sends nothing from there, so its owner could
+ * open the live site all day and see no visit.
+ */
+function waitWhy(appId: string | null): string {
+  return `<div class="wz-why" id="wz-why"${appId ? ` data-wait="${esc(appId)}"` : ""} hidden><b>Nothing yet? Check these:</b><ul>
+<li id="wz-gpc" hidden>This browser tells sites not to share your data (Global Privacy Control), so GenClass sends nothing from it. Open your site in another browser.</li>
+<li>Your change is published. Visits on localhost are not sent.</li>
+<li>No ad blocker is on when you open your live site. Your phone is a quick way to check.</li>
+</ul><p><a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a></p></div>`;
+}
+
 /** The card and the wait card under it. */
 export function connectWays(v: WaysView): string {
   const prompt = agentPrompt(v.token);
@@ -144,7 +160,7 @@ ${shopifySteps(v.token, "wz-shop")}
 <p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
 <button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
-<section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p><p>${helpLine("Not connecting?")}</p></div></section>${v.after ?? ""}`;
+<section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p>${waitWhy(v.appId)}<p>${helpLine("Not connecting?")}</p></div></section>${v.after ?? ""}`;
 }
 
 /** The card's look (Get started and the dashboard both have the studio frame's colours). */
@@ -232,8 +248,13 @@ export const WAYS_CSS = `
 .wz-wait h2{font-size:17px}
 .wz-wait p{color:var(--ink2);font-size:14.5px;margin-top:4px;max-width:66ch}
 .wz-wait.inst{border-color:var(--accent)}
+.wz-why{margin:6px 0 14px;color:var(--ink2);font-size:14.5px;line-height:1.55}
+.wz-why[hidden]{display:none}
+.wz-why b{color:var(--ink);font-weight:600}
+.wz-why ul{margin:6px 0 0;padding-left:18px;list-style:disc}
+.wz-why li{margin-top:4px}
+.wz-why p{margin-top:10px}
 .wz-spin{flex:none;width:18px;height:18px;margin-top:3px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:wz-spin .8s linear infinite}
-.wz-wait.idle .wz-spin{animation:none;border-color:var(--rule3)}
 @keyframes wz-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.wz-spin{animation:none}}
 @media (max-width:640px){.wz{padding:20px 16px 22px}.wz-ways{grid-template-columns:minmax(0,1fr)}.wz-wait{padding:18px 16px}}
@@ -242,7 +263,7 @@ export const WAYS_CSS = `
 /**
  * The card in the browser: the tabs switch the way shown (arrow keys too), ?via=shopify opens it on the Shopify way;
  * gcWaitInstalled(install) rewrites the wait line once the page's poll sees what init reported (the same words as
- * waitLine).
+ * waitLine); two minutes into the wait it shows what may be in the way (waitWhy).
  */
 export const WAYS_JS = `
 (function(){
@@ -278,4 +299,14 @@ export const WAYS_JS = `
     document.getElementById("wz-wh").textContent = T;
     document.getElementById("wz-wt").textContent = PRE + (i.framework ? " (" + i.framework + ")" : "") + POST;
   };
+  // two minutes in, what may be in the way. This browser keeps when the wait for this app began, so a reload or a
+  // visit the next day does not start the two minutes again.
+  var why = document.getElementById("wz-why");
+  if (why) {
+    var app = why.getAttribute("data-wait"), key = "gc-wait-" + app, now = Date.now(), from = now;
+    try { from = app && Number(window.localStorage.getItem(key)) || now; if (app && from === now) window.localStorage.setItem(key, String(now)); } catch (e) {}
+    if (window.navigator.globalPrivacyControl === true) document.getElementById("wz-gpc").hidden = false;
+    // its first line says what the wait line says, so that one steps aside
+    window.setTimeout(function(){ why.hidden = false; document.getElementById("wz-wt").hidden = true; }, Math.max(0, ${WAIT_WHY_MS} - (now - from)));
+  }
 })();`;

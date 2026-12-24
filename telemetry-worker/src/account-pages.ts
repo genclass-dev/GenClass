@@ -1350,9 +1350,9 @@ export const GS_CSS = `
 .gs .wz-done .wz-sub{grid-column:2;margin:0;align-self:start}
 .gs .wz-done .gl-btn{grid-column:3;grid-row:1/3}
 .gs .wz-done{padding-block:22px}
-.gs .wz-wait{display:flex;gap:14px;align-items:center;padding:16px 22px}
+.gs .wz-wait{display:flex;gap:14px;align-items:flex-start;padding:16px 22px}
 .gs .wz-wait h2{font-size:16px;letter-spacing:-.012em}
-.gs .wz-wait p{color:var(--gl-ink2);font-size:14px}
+.gs .wz-wait :is(p,li){color:var(--gl-ink2);font-size:14px}
 .gs .wz-spin{margin:0;width:20px;height:20px;border-width:2px;border-color:var(--gl-ok);border-right-color:transparent}
 /* the rest of the setup: one pane, a row a thing, with the command that does them all on top */
 .gs-more{margin-top:12px;padding:0}
@@ -1543,8 +1543,8 @@ ${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `
 
 /**
  * Get started's steps in the browser: step 1's form makes the app and reloads on step 2; on step 2 (its tabs are
- * WAYS_JS's) the page asks GET /api/account/projects every 4 s while the tab is shown (at once when it comes back), for
- * half an hour, says so once init reported the install, and reloads on step 3 once the app has its first visit.
+ * WAYS_JS's) the page asks GET /api/account/projects every 4 s while the tab is shown (at once when it comes back), every
+ * 30 s after half an hour, says so once init reported the install, and reloads on step 3 once the app has its first visit.
  */
 export const WIZARD_JS = `
 (function(){
@@ -1565,14 +1565,13 @@ export const WIZARD_JS = `
   var id = wait.getAttribute("data-app"), began = Date.now(), timer = null;
   function check(){
     clearTimeout(timer);
-    if (Date.now() - began > 1800000) { $("wz-wt").textContent = "Still waiting. Open your live site, then reload this page."; wait.classList.add("idle"); return; }
     if (document.hidden) return;
     fetch("/api/account/projects", { credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
       var p = j && (j.projects || []).filter(function(x){ return x.id === id; })[0];
       if (p && (p.first_event || p.last_event)) { location.replace("/account/get-started"); return; }
       // init reported the install (src/installs.ts): the wait card says so and asks for the live site
       if (p && p.installed && window.gcWaitInstalled) window.gcWaitInstalled(p.installed);
-      timer = setTimeout(check, 4000);
+      timer = setTimeout(check, Date.now() - began > 1800000 ? 30000 : 4000);
     }, function(){ timer = setTimeout(check, 8000); });
   }
   document.addEventListener("visibilitychange", function(){ if (!document.hidden) check(); });
