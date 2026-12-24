@@ -21,8 +21,11 @@ Three things decide whether the app can launch as described. None of them can be
 2. **`@genclass/playwright` on npm (done 2026-11-10).** The app reads the files that package's fixture writes.
    0.1.0 was published once by the owner from the tarball the release run built (`release-playwright.yml`, tag
    `playwright-v0.1.0`; the `npm-publish` environment needed the tag rule `playwright-v*`). Later versions publish
-   from that workflow: trusted publishing is set for it on npm since the same day (`npm trust github`, npm 11:
-   repository genclass-dev/GenClass, file `release-playwright.yml`, environment `npm-publish`).
+   from that workflow through npm's trusted publishing (repository genclass-dev/GenClass, file
+   `release-playwright.yml`, environment `npm-publish`, `npm publish` allowed). npm
+   [cancels a new setting after 48 hours](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire)
+   unless a version was published through it: the one made on 2026-11-10 was lost that way, and it was made again on
+   2026-12-24 for 0.1.1. A release then fails with `E404 ... PUT`, and the package's settings page says "Expired".
 3. **The public commitment about automated reports** ([issue 173](https://github.com/genclass-dev/GenClass/issues/173)).
    The app only ever acts where someone installed it, so it is not what that issue is about. Announcing it is: see
    [the launch notes](#launch-notes).
