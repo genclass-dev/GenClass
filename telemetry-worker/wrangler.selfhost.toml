@@ -36,7 +36,7 @@ AUTH_RP_ID = "genclass-collector.YOUR-SUBDOMAIN.workers.dev"
 # MODEL_CALLS_PER_DAY = "1000"
 DASHBOARD_ORIGIN = "https://genclass-collector.YOUR-SUBDOMAIN.workers.dev"
 # The newest @genclass/runtime on npm that sends app tokens (the Connect panel says so until it is published).
-RUNTIME_ON_NPM = "0.3.3"
+RUNTIME_ON_NPM = "0.3.4"
 MANAGED_PAYMENTS = "off"
 # Your own server sells nothing and locks nothing: every account has everything in billing/plans.json's grant plan
 # (visitor analytics, forwarding, export, a year of history, members). genclass.dev leaves this unset.
