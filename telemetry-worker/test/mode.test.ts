@@ -1,13 +1,11 @@
-// Dev and Vibe Coder on every page this worker serves (src/mode.ts, src/plain.ts, src/vibe-ui.ts, src/glass.ts): Dev and
-// dark are the defaults, ?mode= sets the mode and keeps it, every page has the switch once and something to show in
-// both modes, the simple dashboard says the same facts, and every kind of problem has plain words.
+// Dev and Vibe Coder on the pages this worker serves (src/mode.ts, src/vibe-ui.ts, src/glass.ts): Dev and dark are the
+// defaults, ?mode= sets the mode and keeps it, every page but an app's dashboard has the switch and something to show in
+// both modes, and an app's dashboard has one look, whatever was picked elsewhere.
 import { Window } from "happy-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetTokenCache } from "../src/dashboard.js";
 import { MODE_CSS, MODE_HEAD_JS, MODE_JS } from "../src/mode.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { OTHER, PLAIN, plainOf } from "../src/plain.js";
-import { CHECK_KINDS, KINDS } from "../src/report.js";
 import { THEME_HEAD_JS } from "../src/studio.js";
 import { VIBE_CSS } from "../src/vibe-ui.js";
 import { call, createApp, resetClock, sendBatch, setup, signedIn } from "./account-helpers.js";
@@ -69,8 +67,8 @@ describe("Dev and Vibe Coder: every page", () => {
     const { cookie } = await signedIn(env);
     const shop = await createApp(env, cookie, "Shop");
     await sendBatch(env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
-    const pages: [string, boolean][] = [["/account", true], ["/account/new", true], ["/account/get-started", true], ["/account/billing", true], ["/account/report", true], [`/account/apps/${shop.id}`, true],
-      ["/login", false], ["/signup", false], ["/login/forgot", false], ["/start", false], ["/start/open-source", false], ["/cyber-safe", false], ["/dashboard/sample", false]];
+    const pages: [string, boolean][] = [["/account", true], ["/account/new", true], ["/account/get-started", true], ["/account/billing", true], ["/account/report", true],
+      ["/login", false], ["/signup", false], ["/login/forgot", false], ["/start", false], ["/start/open-source", false], ["/cyber-safe", false]];
     for (const [path, signed] of pages) {
       const r = await call(env, "GET", path, signed ? { cookie } : { origin: null });
       expect(r.status, path).toBe(200);
@@ -80,7 +78,7 @@ describe("Dev and Vibe Coder: every page", () => {
       expect(html, path).toContain(MODE_HEAD_JS);
       expect(html.indexOf(MODE_HEAD_JS), path).toBeLessThan(html.indexOf("<style"));
       expect(doc.querySelectorAll(".mode-t").length, path).toBeGreaterThanOrEqual(1);
-      for (const mode of ["dev", "vibe"] as const) expect([...doc.querySelectorAll("h1,.vb-wait")].some((h) => shows(h, mode)), `${path} in ${mode}`).toBe(true);
+      for (const mode of ["dev", "vibe"] as const) expect([...doc.querySelectorAll("h1")].some((h) => shows(h, mode)), `${path} in ${mode}`).toBe(true);
       void win.happyDOM.close();
     }
   });
@@ -88,13 +86,38 @@ describe("Dev and Vibe Coder: every page", () => {
   it("a view of a page that hides whole views in Vibe Coder is either simple itself or marked to stay", async () => {
     const { env } = setup();
     const { cookie } = await signedIn(env);
-    const shop = await createApp(env, cookie, "Shop");
-    for (const path of ["/account", `/account/apps/${shop.id}`]) {
+    await createApp(env, cookie, "Shop");
+    for (const path of ["/account"]) {
       const html = await (await call(env, "GET", path, { cookie })).text();
       const views = new Map<string, boolean>();
       for (const m of html.matchAll(/<[a-z]+ [^>]*data-v="([^"]+)"[^>]*>/g)) for (const v of m[1]!.split(" ")) views.set(v, (views.get(v) ?? false) || /data-vibe|data-both/.test(m[0]));
       expect(views.size, path).toBeGreaterThan(1);
       expect([...views].filter(([, ok]) => !ok).map(([v]) => v), path).toEqual([]);
+    }
+  });
+
+  it("an app's dashboard has one look: no switch, no simple view, and no notice of a Vibe Coder picked elsewhere", async () => {
+    const { env } = setup();
+    const { cookie } = await signedIn(env);
+    const shop = await createApp(env, cookie, "Shop");
+    await sendBatch(env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
+    for (const path of [`/account/apps/${shop.id}`, `/account/apps/${shop.id}?mode=vibe`, "/dashboard/sample", "/dashboard/sample?mode=vibe"]) {
+      const r = await call(env, "GET", path, path.startsWith("/account") ? { cookie } : { origin: null });
+      expect(r.status, path).toBe(200);
+      const html = await r.text();
+      const win = new Window({ url: "https://genclass.dev" + path }), doc = win.document;
+      doc.body.innerHTML = html.slice(html.indexOf(">", html.indexOf("<body")) + 1, html.lastIndexOf("</body>")).replace(/<script[\s\S]*?<\/script>/g, "");
+      expect(doc.querySelectorAll('.mode-t, .vb-nav, .vb-foot, [id^="vb-"], [data-mode-set]').length, path).toBe(0);
+      expect(doc.body.textContent, path).not.toContain("Vibe Coder");
+      expect(html, path).not.toContain(MODE_HEAD_JS);
+      expect(html, path).not.toContain(MODE_JS);
+      // what the head leaves on the page when Vibe Coder was picked on the site: no mode, and the reader's own light or dark
+      const headJs = /<head>[\s\S]*?<script nonce="[^"]*">([\s\S]*?)<\/script>/.exec(html)![1]!;
+      win.localStorage.setItem("gc-mode", "vibe");
+      win.localStorage.setItem("gc-theme", "dark");
+      new Function("window", "document", "location", "localStorage", "URLSearchParams", "matchMedia", headJs)(win, doc, win.location, win.localStorage, URLSearchParams, () => ({ matches: false, addEventListener() {} }));
+      expect([doc.documentElement.getAttribute("data-mode"), doc.documentElement.getAttribute("data-theme")], path).toEqual([null, "dark"]);
+      void win.happyDOM.close();
     }
   });
 
@@ -109,19 +132,5 @@ describe("Dev and Vibe Coder: every page", () => {
       const loose = rules.filter((r) => !/data-mode|data-vibe|\.vb-|\.mode-t|html:not\(\.js\)/.test(r));
       expect(loose).toEqual([]);
     }
-  });
-});
-
-describe("plain words for every kind of problem", () => {
-  it("each kind has a title of eight words or fewer, one sentence and no jargon; an unknown kind has the general one", () => {
-    for (const k of [...Object.keys(KINDS), ...Object.keys(CHECK_KINDS)]) expect(PLAIN[k], k).toBeDefined();
-    for (const [k, [title, line]] of [...Object.entries(PLAIN), ["other", OTHER] as const]) {
-      expect(title.split(" ").length, `${k}: ${title}`).toBeLessThanOrEqual(8);
-      expect(title.endsWith("."), k).toBe(true);
-      expect(line.endsWith("."), k).toBe(true);
-      expect(`${title} ${line}`, k).not.toMatch(/\u2014|race condition|payload|endpoint|request|response|runtime|viewport|render|DOM|CSS|HTTP|API|stale|latency/i);
-    }
-    expect(plainOf("some-new-kind")).toBe(OTHER);
-    expect(plainOf("constructor")).toBe(OTHER);
   });
 });

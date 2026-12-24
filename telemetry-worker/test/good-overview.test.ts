@@ -35,7 +35,6 @@ const quiet = (st: Stats): Stats => {
 
 interface Open {
   opts?: DashboardOptions;
-  vibe?: boolean;
   put?: (body: any) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
   /** The stats of a period, in place of `st` for every one. */
   of?: (range: string) => Stats;
@@ -51,7 +50,6 @@ async function open(st: Stats, o: Open = {}) {
   const script = /<script nonce="NONCE">([\s\S]*?)<\/script>/.exec(inBody)![1]!;
   const win = new Window({ url: opts.account ? `https://genclass.dev/account/apps/${ID}` : `https://genclass.dev/dashboard/${st.name === "Shop" ? "a".repeat(32) : "sample"}` });
   const doc = win.document;
-  if (o.vibe) doc.documentElement.setAttribute("data-mode", "vibe");
   doc.body.innerHTML = inBody.replace(/<script nonce="NONCE">[\s\S]*?<\/script>/, "");
   const sent: { url: string; body: any }[] = [];
   let shown = st;
@@ -201,13 +199,10 @@ describe("the overview: what to fix next to what goes well", () => {
     r.close();
   });
 
-  it("errors that are not listed count too, and Vibe Coder says the same", async () => {
+  it("errors that are not listed count too", async () => {
     const e = await open(held({ errors: 4 }, false));
     expect(e.text("#ovline")).toMatch(/^[\d,]+ visits, up \d+%\.$/);
     e.close();
-    const v = await open(held({ detections: 300 }), { vibe: true });
-    expect(v.text("#vb-fix h1")).toBe("What to fix.");
-    v.close();
   });
 
   it("nothing counted, or only cosmetic things and all of them listed, is \"Nothing to fix\"", async () => {
@@ -223,16 +218,13 @@ describe("the overview: what to fix next to what goes well", () => {
     r.close();
   });
 
-  it("problems that only the recordings show are in the status too, in both modes", async () => {
+  it("problems that only the recordings show are in the status too", async () => {
     const js = (title: string) => ({ key: title, kind: "js-error", what: title, title, page: "/checkout", impact: "breaks", visits: 3, of: 40, times: 5, left: 0, again: 0, on: 0, recs: [{ rec: REC, at: 0 }] });
     const rec = { ok: true, problems: [js("TypeError: x"), js("ReferenceError: y")], more: 0 };
     const r = await open(quiet(stats()), { rec });
     expect([r.text("#verdictt"), r.text("#verdicts")]).toEqual(["Minor issues", "2 problems in recordings"]);
     expect(r.text("#ovline")).toMatch(/ 2 things to fix\.$/);
     r.close();
-    const v = await open(quiet(stats()), { rec, vibe: true });
-    expect(v.text("#vb-home .vb-head p")).toMatch(/ GenClass saw 2 problems in the last 7 days\.$/);
-    v.close();
     const looks = await open(quiet(stats()), { rec: { ...rec, problems: [{ ...js("x"), impact: "cosmetic" }] } });
     expect(looks.text("#verdictt")).toBe("Healthy");
     looks.close();
@@ -274,17 +266,13 @@ describe("the overview: what to fix next to what goes well", () => {
     };
   };
 
-  it("what the email calls critical comes first here too, above the numbers, in both modes", async () => {
+  it("what the email calls critical comes first here too, above the numbers", async () => {
     const pay = withFew([["stale", 40, "/search"], ["duplicate", 1, "/checkout"]]);
     const r = await open(pay);
     expect(r.text("#verdictt")).not.toBe("Critical");
     expect(r.q("#ovtwo")!.nextElementSibling!.id).toBe("ovnum");
     expect(r.all("#advisor h3").map((x) => x.textContent)).toEqual(["Double submits", "Stale responses"]);
     r.close();
-    const v = await open(pay, { vibe: true });
-    const at = (s: string) => [...v.doc.querySelectorAll("#vb-home *")].indexOf(v.q(s) as never);
-    expect(at("#vb-home .vb-cards")).toBeLessThan(at("#vb-home .vb-facts"));
-    v.close();
     // the same request on a page that takes no money, and one failure, stay under the numbers
     const calmer = await open(withFew([["duplicate", 1, "/search"], ["failing", 2, "/search"]]));
     expect(calmer.q("#ovnum")!.nextElementSibling!.id).toBe("ovtwo");
@@ -301,11 +289,6 @@ describe("the overview: what to fix next to what goes well", () => {
     expect(r.all("#advisor article")).toHaveLength(1);
     expect(r.text("#advisor .also")).toBe("16 errors in the last 7 days, listed under Errors.");
     r.close();
-    const v = await open(st, { vibe: true });
-    expect(v.all("#vb-home .vb-cards h3").map((x) => x.textContent)).toEqual([expect.any(String), "Your app hit an error.", "Your app hit an error."]);
-    expect(v.text("#vb-home .vb-rest")).toBe("See 2 more");
-    expect(v.text("#vb-home .vb-head p")).toMatch(/ GenClass saw 17 problems in the last 7 days\.$/);
-    v.close();
   });
 
   it("rage clicks are one thing to fix from five on, with where they are listed", async () => {
@@ -315,11 +298,6 @@ describe("the overview: what to fix next to what goes well", () => {
     expect(r.text("#ovline")).toMatch(/ 1 thing to fix\.$/);
     expect([r.text("#advn"), r.text("#advisor")]).toEqual(["To fix", "9 rage clicks in the last 7 days, listed under Visitors."]);
     r.close();
-    const v = await open(st, { vibe: true });
-    expect(v.text("#vb-home .vb-head p")).toMatch(/ People clicked the same thing again and again, 9 times in the last 7 days\.$/);
-    expect(v.text("#vb-home .vb-card .vb-at")).toBe("Most on /pricing, 9 times in all.");
-    expect([v.text("#vb-fix h1"), v.all("#vb-fix .vb-card").length]).toEqual(["What to fix.", 1]);
-    v.close();
     const few = await open(withFew([], { rage: 4 }));
     expect([few.text("#verdictt"), few.text("#advn")]).toEqual(["Healthy", "No problems"]);
     expect(few.text("#ovline")).toMatch(/ Nothing to fix\.$/);
@@ -335,20 +313,6 @@ describe("the overview: what to fix next to what goes well", () => {
     expect(r.text("#advisor")).toBe("Nothing arrived in the last 7 days.");
     expect(r.text("#advn")).toBe("To fix");
     r.close();
-    const v = await open(s, { vibe: true });
-    expect([v.text("#vb-home h1"), v.text("#vb-fix h1")]).toEqual(["Nothing arrived in the last 7 days.", "Nothing arrived in the last 7 days."]);
-    expect(v.text("#vb-home .vb-head p")).toBe(`${s.good!.line}.`);
-    v.close();
-  });
-
-  it("Vibe Coder does not say \"Nothing broke\" over problems that recordings show (a private link)", async () => {
-    const heat = { days: 7, visits: { total: 40, flagged: 4, pending: 0 }, problems: [{ kind: "error", what: "TypeError: x", route: "/checkout", visits: 4, count: 9, named: true, rec: REC, t: 0 }] };
-    const st = quiet(stats());
-    const v = await open(st, { opts: {}, heat, vibe: true });
-    await v.tick();
-    expect(v.text("#vb-home .vb-head p")).toBe(`${st.good!.line}. Recordings of the last 7 days show 1 problem.`);
-    expect([v.text("#vb-home h1"), v.text("#vb-fix h1"), v.text("#vb-fix .vb-head p")]).toEqual(["Your app works.", "What to fix.", "Recordings of the last 7 days show 1 problem."]);
-    v.close();
   });
 
   it("Good events is offered only when the Visitors view has that part to open", async () => {
@@ -426,10 +390,11 @@ describe("the question about a page", () => {
     r.close();
   });
 
-  it.each([["Dev", "#goodl .goodask"], ["Vibe Coder", "#vb-home .goodask"]])("an answer that fails after the page was read again says so on the question on screen: %s", async (mode, box) => {
+  it("an answer that fails after the page was read again says so on the question on screen", async () => {
+    const box = "#goodl .goodask";
     let fail!: () => void;
     const wait = new Promise<void>((x) => (fail = x));
-    const r = await open(asking(), { vibe: mode === "Vibe Coder", put: async () => (await wait, { status: 500, body: { ok: false, error: "try again" } }) });
+    const r = await open(asking(), { put: async () => (await wait, { status: 500, body: { ok: false, error: "try again" } }) });
     await r.click(`${box} button`, "Yes");
     await r.click("#refresh", r.q("#refresh")!.textContent!);
     fail();
@@ -440,16 +405,16 @@ describe("the question about a page", () => {
     r.close();
   });
 
-  it.each([["Dev", "#goodl", "goodn"], ["Vibe Coder", "#vb-home", "vb-goodn"]])("the keyboard stays with the question, then goes to the heading: %s", async (mode, part, heading) => {
-    const box = `${part} .goodask button`;
-    const r = await open(asking(), { vibe: mode === "Vibe Coder" });
+  it("the keyboard stays with the question, then goes to the heading", async () => {
+    const box = "#goodl .goodask button";
+    const r = await open(asking());
     expect(r.focused()).toBe("nothing");
     await r.click(box, "Something else");
     expect(r.focused()).toBe("Sign-up");
     await r.click(box, "Back");
     expect(r.focused()).toBe("Yes");
     await r.click(box, "Yes");
-    expect(r.doc.activeElement!.id).toBe(heading);
+    expect(r.doc.activeElement!.id).toBe("goodn");
     r.close();
   });
 
@@ -594,19 +559,6 @@ describe("Good events, while the editor is open", () => {
     r.close();
     r = await open(calm(stats({ capped: false })));
     expect(r.text("#ix-wins .aside")).toBe("Visits that reached a page you named");
-    r.close();
-  });
-});
-
-describe("Vibe Coder", () => {
-  it("the same numbers and good things, under what to fix", async () => {
-    const st = calm(stats());
-    const r = await open(st, { vibe: true });
-    const heads = r.all("#vb-home .vb-h2").map((x) => x.textContent);
-    expect(heads.slice(0, 2)).toEqual(["Fix these first.", "Going well."]);
-    expect(r.all("#vb-home .vb-good article h3").map((x) => x.textContent)).toEqual(st.good!.items.map((x) => x.title));
-    expect(r.text("#vb-home .vb-head p")).toContain(`${st.good!.line}. `);
-    expect(r.all("#vb-home > .vb-facts > div")).toHaveLength(4);
     r.close();
   });
 });

@@ -884,8 +884,8 @@ export interface StudioOptions {
    * into the page).
    */
   link?: { locked: boolean } | null;
-  /** The simple mode's top bar (src/vibe-ui.ts); without it the account's pages (Apps, Plan, Settings). */
-  simple?: SimpleLink[];
+  /** An app's dashboard has one look: no Dev / Vibe Coder switch, whatever was picked elsewhere (the owner, 2026-12-23). */
+  noMode?: boolean;
   /** The page lies on a painting under glass panes (src/glass.ts: GLASS_BACK, GLASS_CSS). */
   glass?: boolean;
   /** Which workspace link is the page's own: Get started, Home (the apps), or none (an app's pages mark the app). */
@@ -932,11 +932,9 @@ function workspace(o: StudioOptions): string {
 const WRAPPED_URL = "https://genclass.dev/wrapped";
 
 /**
- * The simple mode's links (src/mode.ts): the page's own (an app's views), else the account's three pages; none where
- * nobody is signed in and the page has no views.
+ * The simple mode's links (src/mode.ts): the account's three pages; none where nobody is signed in.
  */
 function simpleLinks(o: StudioOptions): SimpleLink[] {
-  if (o.simple) return o.simple;
   const at = o.rail.flat().concat(o.railEnd ?? []).find((r) => r.current)?.href ?? "";
   return o.org
     ? [
@@ -992,10 +990,10 @@ function header(o: StudioOptions): string {
 <a class="sb-home" href="${o.user ? "/account" : "https://genclass.dev/"}" aria-label="${o.user ? "All apps" : "GenClass"}">${MARK}</a>
 <nav class="sb-crumbs" aria-label="Breadcrumb">${projectMenu}</nav>
 ${acts}
-${simpleNav(simpleLinks(o), esc)}
+${o.noMode ? "" : simpleNav(simpleLinks(o), esc)}
 <div class="sb-mid"><button class="sb-search" type="button" data-open="m-cmd" aria-label="Search">${icon("search", 15)}<span>Search pages, problems, settings…</span><kbd>⌘K</kbd></button></div>
 <div class="sb-right">
-${modeSwitch()}
+${o.noMode ? "" : modeSwitch()}
 <span class="sb-th">${themeButton("sb-ib")}</span>
 ${help}
 ${me}
@@ -1100,7 +1098,7 @@ export function studioPage(nonce: string, o: StudioOptions): string {
     ? `<div class="sb-plan" id="sb-plan"><div class="sb-plan-h"><b id="sbp-n">${esc(o.org.plan ?? "Free")}</b><span id="sbp-s">plan</span></div><div class="sb-meter" id="sbp-m" hidden><i></i></div><p id="sbp-p" hidden></p><a class="btn sm ghost" id="sbp-a" href="/account/billing">Plans and billing</a></div>`
     : "";
   const side = `<div class="sb-side"><a class="sb-brand" href="${o.user ? "/account" : "https://genclass.dev/"}">${MARK}<span>GenClass</span></a>
-${modeSwitch()}
+${o.noMode ? "" : modeSwitch()}
 ${workspace(o)}
 <div class="sb-scroll">${work}${o.project ? `<span class="sb-gl">${esc(o.project.name)}</span>` : ""}<nav class="snav" id="snav" aria-label="${esc(o.railLabel)}">${rail}${end}</nav></div>
 <div class="sb-foot">${plan}<nav aria-label="Help"><a class="sb-doc" href="https://genclass.dev/docs" target="_blank" rel="noopener">${icon("book", 18)}<span class="lbl">Documentation</span><span class="ext">${icon("external", 13)}</span></a></nav></div>
@@ -1118,10 +1116,10 @@ ${workspace(o)}
 <title>${esc(o.title)}</title>
 ${ICON_LINKS}
 ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
-<script nonce="${nonce}">${THEME_HEAD_JS}${MODE_HEAD_JS}</script>
+<script nonce="${nonce}">${THEME_HEAD_JS}${o.noMode ? "" : MODE_HEAD_JS}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${STUDIO_FONTS}">
-<style nonce="${nonce}">${STUDIO_CSS}${o.css ?? ""}${cluks ? CLUKS_CSS : ""}${MODE_CSS}${VIBE_CSS}</style>
+<style nonce="${nonce}">${STUDIO_CSS}${o.css ?? ""}${cluks ? CLUKS_CSS : ""}${MODE_CSS}${o.noMode ? "" : VIBE_CSS}</style>
 </head>
 <body class="sb"${o.tour ? ` data-tour-auto="${esc(o.tour)}"` : ""}${cluks && o.cluksInsights ? ` data-ck-ins="${esc(o.cluksInsights)}"` : ""}>
 <a class="skip" href="#mc">Skip to content</a>
@@ -1138,7 +1136,7 @@ ${menus}
 ${commandMenu(o)}
 ${o.link && !o.link.locked ? protectDialog() : ""}
 ${cluks ? cluksHtml(icon) : ""}
-<script nonce="${nonce}">${o.user ? "" : SOURCE_JS}${COPY_JS}${THEME_JS}${MODE_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}${cluks ? CLUKS_JS : ""}</script>
+<script nonce="${nonce}">${o.user ? "" : SOURCE_JS}${COPY_JS}${THEME_JS}${o.noMode ? "" : MODE_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}${cluks ? CLUKS_JS : ""}</script>
 </body>
 </html>`);
 }

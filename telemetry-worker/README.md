@@ -254,11 +254,11 @@ line, so a client that goes away mid-request (a browser being shut down) cancels
 
 ## Dev and Vibe Coder
 
-Every page this worker serves has genclass.dev's switch (`src/mode.ts`), kept in the browser as `gc-mode` and shared with
-the site; `?mode=vibe` and `?mode=dev` set it, so a link can. Dev is the default and is the page as it always was, dark
-until the reader picks light. Vibe Coder is always light and says the same facts with fewer words: the dashboard's Home,
-Fix, Pages, Visitors and Health are drawn by `src/vibe-ui.ts` from the same stats, each kind of problem in plain words
-from `src/plain.ts` (one entry per kind; `test/mode.test.ts` keeps it complete), and "Show me everything" goes back to Dev.
+The account, sign-in, GitHub and Cyber Safe pages have genclass.dev's switch (`src/mode.ts`), kept in the browser as
+`gc-mode` and shared with the site; `?mode=vibe` and `?mode=dev` set it, so a link can. Dev is the default and is the
+page as it always was, dark until the reader picks light. Vibe Coder is always light and says the same with fewer words
+(`src/vibe-ui.ts`), and "Show me everything" goes back to Dev. **An app's dashboard has no switch and one look**, whatever
+was picked elsewhere (`noMode` in `src/studio.ts`; the owner, 2026-12-23).
 In markup, `data-dev` hides in Vibe Coder, `data-vibe` hides in Dev and `data-both` keeps a view in both. The mode only
 chooses what is shown: nothing is counted, allowed or sent differently. The Shopify app's pages and `/admin` have no
 switch. Get started's glass panes over a painting are `src/glass.ts`, on that page only.

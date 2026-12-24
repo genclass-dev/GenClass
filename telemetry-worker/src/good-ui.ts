@@ -83,7 +83,7 @@ export const GOOD_JS = `
     function put(kind){
       var next = winConf(S); if (kind) next.pages.push({ kind: kind, step: q.step }); else next.no.push(q.step);
       [].slice.call(acts.children).forEach(function(b){ b.disabled = true; }); err.textContent = "";
-      saveWins(next).then(function(){ winMore = false; load().then(function(){ refocus(vibe() ? "#vb-goodn" : "#goodn"); }); }).catch(function(x){
+      saveWins(next).then(function(){ winMore = false; load().then(function(){ refocus("#goodn"); }); }).catch(function(x){
         // the question can have been drawn again while it was being saved: the one on screen says why
         [].slice.call(document.querySelectorAll(".goodask .err")).forEach(function(e){ e.textContent = "Not saved: " + x.message + "."; [].slice.call(e.parentNode.querySelectorAll("button")).forEach(function(b){ b.disabled = false; }); });
       });
