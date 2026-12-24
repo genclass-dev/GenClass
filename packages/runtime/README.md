@@ -28,15 +28,15 @@ endpoint that starts failing at 2 a.m. Stale responses are reported for state it
 ## Quick start
 
 ```bash
-npx @genclass/runtime init   # finds your framework, shows the diff, then adds one import
+npx @genclass/runtime init
 ```
 
-Once you approve the diff, `init` also creates your app's free dashboard at genclass.dev and sends it your
-`package.json` `name`; `--no-token`, `--no-telemetry` and `--dry-run` create no dashboard and never contact
-genclass.dev, and `--token` uses the app you name ([Your dashboard](#your-dashboard)). Once its changes are written
-into an app with a token, `init` tells genclass.dev it is installed (the token, the framework it found, its version
-and the mode; `--no-network` sends nothing), so that app's dashboard asks for the live site: pages on localhost send
-nothing.
+It finds your framework, shows the diff, then adds one import. Once you approve the diff, `init` also creates your
+app's free dashboard at genclass.dev and sends it your `package.json` `name`; `--no-token`, `--no-telemetry` and
+`--dry-run` create no dashboard and never contact genclass.dev, and `--token` uses the app you name ([Your
+dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev it is
+installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that app's
+dashboard asks for the live site: pages on localhost send nothing.
 
 Or by hand:
 

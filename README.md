@@ -33,19 +33,22 @@ with model `@genclass/runtime-model@0.2.0`.** The line began with `0.3.0` (2026-
 ## Quick start
 
 ```bash
-npx genclass   # signs you in (free), adds GenClass to your app and walks you through the rest
+npx genclass
 ```
 
-Run it in your web app's folder and press Enter for each step: account, runtime, dashboard, test workflow, GitHub
-App, coding agent, suggestions. Every step and every command work on a free account; paid plans add apps, history,
-model runs and a team ([genclass.dev/pricing](https://genclass.dev/pricing)). A step that does not fit your project is
-skipped, Enter also stops any wait, and running it again continues from where things are. It draws nothing on your
-pages. Then:
+Run it in your web app's folder. It signs you in (free), adds GenClass to your app and walks you through the rest.
+Press Enter for each step: account, runtime, dashboard, test workflow, GitHub App, coding agent, suggestions. Every
+step and every command work on a free account; paid plans add apps, history, model runs and a team
+([genclass.dev/pricing](https://genclass.dev/pricing)). A step that does not fit your project is skipped, Enter also
+stops any wait, and running it again continues from where things are. It draws nothing on your pages. Then:
 
 ```bash
-npx genclass dashboard   # what GenClass found on your live site, in the terminal
-npx genclass suggest     # what your app is missing, most important first
+npx genclass dashboard
+npx genclass suggest
 ```
+
+`dashboard` shows what GenClass found on your live site, in the terminal. `suggest` says what your app is missing, most
+important first.
 
 With a coding agent (Claude Code, Cursor, Codex), tell it to run `npx genclass status --json` and then
 `npx genclass setup --yes`: the command asks nothing when an agent runs it, and prints a link for each thing only you
@@ -56,12 +59,12 @@ package: [`packages/cli`](packages/cli/README.md).
 To add only the runtime, with no account:
 
 ```bash
-npx @genclass/runtime init   # finds your framework and shows the diff before it writes anything
+npx @genclass/runtime init
 ```
 
-Once you approve, `init` installs the package, adds one import first in your entry file and creates your app's
-dashboard token (`--no-token` skips it; every flag: [INSTALL.md](docs/runtime/INSTALL.md)). It draws nothing on
-your pages.
+It finds your framework and shows the diff before it writes anything. Once you approve, `init` installs the package,
+adds one import first in your entry file and creates your app's dashboard token (`--no-token` skips it; every flag:
+[INSTALL.md](docs/runtime/INSTALL.md)). It draws nothing on your pages.
 
 Or by hand: `npm install @genclass/runtime`, then first in your entry file (any bundler; Next.js 15.3 or later:
 `instrumentation-client.ts`, earlier versions: a client component in the root layout or `pages/_app`):
