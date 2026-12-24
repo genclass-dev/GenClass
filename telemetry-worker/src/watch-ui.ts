@@ -1798,7 +1798,7 @@ function watchClient(): void {
   }
   function renderSampleList(): void {
     body.appendChild(mk("div", "rc-note", "Sample recordings, made up to show the player."));
-    const recs = [0, 1, 2, 3, 4].map((i) => ({ rec: "s" + i, started: new Date(Date.now() - (i + 1) * 3_600_000).toISOString(), entry: ["/", "/winter", "/products/:id", "/sale", "/"][i], device: i % 3 === 1 ? "mobile" : "desktop", country: ["CA", "US", "GB", "CA", "DE"][i], city: ["Toronto", "Chicago", "Manchester", "Montr\u00e9al", "Munich"][i], pages: 1 + (i % 3), dur_ms: 60000 + i * 17000, flags: i === 2 ? 1 : 0 }));
+    const recs = [0, 1, 2, 3, 4].map((i) => ({ rec: "s" + i, started: new Date(Date.now() - (i + 1) * 3_600_000).toISOString(), entry: ["/", "/winter", "/products/:id", "/sale", "/"][i], device: i % 3 === 1 ? "mobile" : "desktop", country: ["CA", "US", "US", "CA", "US"][i], city: ["Toronto", "Chicago", "Denver", "Halifax", "Portland"][i], pages: 1 + (i % 3), dur_ms: 60000 + i * 17000, flags: i === 2 ? 1 : 0 }));
     const blk = mk("section", "blk first");
     blk.appendChild(renderList(recs, (r: any) => openPlayer(r, Number(r.rec.slice(1)))));
     body.appendChild(blk);

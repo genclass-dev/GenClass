@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
+import { WATCH_JS } from "../src/watch-ui.js";
 import { FREE, LIFETIME_UNTIL, planById } from "../src/plans.js";
 import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, recordingSweep, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
@@ -1115,6 +1116,16 @@ describe("Live Watch: the city on a recording", () => {
 });
 
 describe("Live Watch: no recording where it needs the visitor's consent (the owner, 2026-11-30)", () => {
+  it("the sample visitors live where visits are recorded, never in Quebec or Europe", () => {
+    const lists = WATCH_JS.match(/country: \[[^\]]+\]|city: \[[^\]]+\]|place: \[[^\]]+\]/g) ?? [];
+    expect(lists.length).toBe(3);
+    const said = lists.join(" ");
+    const codes = [...said.matchAll(/"(?:[^"]+, )?([A-Z]{2})"/g)].map((m) => m[1]);
+    expect(codes.length).toBe(11);
+    for (const c of codes) expect(["CA", "US"]).toContain(c);
+    expect(said).not.toMatch(/Montr|Qu\u00e9bec|Quebec|Laval|Gatineau/);
+  });
+
   it("Quebec, the EU, the EEA, the UK, Switzerland and an unknown place: the check says no and a chunk is not stored", async () => {
     const { env: e, sql, r2: b } = env();
     const p = await createProject(e.DB!, "Shop", now());
