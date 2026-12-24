@@ -65,7 +65,7 @@ describe("AppSumo codes: redeeming (POST /api/account/appsumo, /account/appsumo)
     const html = await (await call(env, "GET", "/account/billing", { cookie: me.cookie })).text();
     expect(html).toContain("<b>Solo Dev for life</b> from AppSumo");
     expect(html).toContain(`<code>${code}</code>`);
-    expect(html).toContain("up to 10 apps and one developer");
+    expect(html).toContain("up to 10 apps, 20,000 recordings a month across them and one developer");
     expect(html).toContain("nothing is ever billed");
     expect(html).toContain("Lifetime, from AppSumo");
     // the usage tiles on top say the same: the plan for life, its apps against Solo Dev's 10, no trial anywhere

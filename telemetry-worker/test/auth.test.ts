@@ -2745,7 +2745,7 @@ describe("POST /start signed in: the one click puts the app in the account", () 
     const j = await handle(new Request(`${ORIGIN}/start`, { method: "POST", headers }), env, { now: () => clock });
     expect(j.status).toBe(201);
     const body = (await j.json()) as Record<string, string>;
-    expect(body.command).toBe(`npx @genclass/runtime init --token ${body.token} --mode heal`);
+    expect(body.command).toBe(`npx @genclass/runtime init --token ${body.token}`);
     expect(body.copiedUrl).toMatch(/^\/account\/apps\/[^/]+#connect$/);
     // no trustworthy Origin (CSRF check): nothing is made, the signed-in form asks
     const before = sql.rows("SELECT COUNT(*) AS n FROM projects")[0]!.n;

@@ -717,20 +717,20 @@ neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
 
 ## For AI coding agents installing GenClass
 
-1. Run `npx @genclass/runtime init --dry-run --mode heal` (it shows the diff and sends nothing). Tell the user that
+1. Run `npx @genclass/runtime init --dry-run` (it shows the diff and sends nothing). Tell the user that
    anonymous diagnostics are on by default on public hosts, and that applying `init` creates the app's dashboard at
    genclass.dev from `package.json`'s `name` unless they pass `--no-token`.
 2. Apply it with `--yes` only once they agree. Telemetry is the user's decision: add `--no-telemetry` or
    `telemetry: false` only if they ask.
-3. Use `--mode heal`, the mode genclass.dev's docs and setup prompts recommend (the Modes table above still labels it
-   experimental): it reports, and fixes what the model is sure of (discards and
-   rollbacks can be undone; a breaker steps the mode down after repeated undos). Drop the flag only if the user asks
-   for observe, which only reports. In guard or heal keep payment and sign-in endpoints observe-only:
+3. It starts in observe, which only reports. If the user wants problems fixed in visitors' browsers too, run
+   `npx @genclass/runtime init --mode heal` in an app `init` set up (the Modes table above labels it experimental): it
+   also fixes what the model is sure of (discards and rollbacks can be undone; a breaker steps the mode down after
+   repeated undos). In guard or heal keep payment and sign-in endpoints observe-only:
    `requests: { protect: ["preset:payments", "preset:auth"] }` in `window.GENCLASS_CONFIG` (the `genclass.config.ts` that
    `init` writes), or `protect: protectPreset("payments", "auth")` with `GenClass.init()`.
 4. `.genclass.local` holds the private dashboard link and is gitignored: never paste it into code, docs, commits or
    pull requests. The token (`gc_...`) is public and belongs in the code.
-5. Check: the console shows `[GenClass] Model ready (...). Mode: heal.`; undo with
+5. Check: the console shows `[GenClass] Model ready (...). Mode: observe.`; undo with
    `npx @genclass/runtime remove`.
 6. Help the user publish the change (ask before you push or deploy) and open the live site once: pages on localhost
    send nothing, so the app's dashboard stays empty until the site is live.
