@@ -390,6 +390,15 @@ export const readTotals = (db: D1Like, table: "daily" | "hourly", token: string,
     )
     .bind(token, JSON.stringify(buckets), JSON.stringify(metrics));
 
+/** The most counted keys of one metric that hold one of these texts (in small letters), at most 200, over the buckets named. */
+export const namedKeys = (db: D1Like, table: "daily" | "hourly", token: string, buckets: string[], metric: string, parts: readonly string[]): D1Stmt =>
+  db
+    .prepare(
+      `SELECT r.key AS key, SUM(r.count) AS c FROM json_each(?2) b CROSS JOIN ${table} r WHERE r.token = ?1 AND r.${table === "daily" ? "day" : "hour"} = b.value AND r.metric = ?3 AND r.key > '' ` +
+        "AND EXISTS (SELECT 1 FROM json_each(?4) k WHERE instr(lower(r.key), k.value) > 0) GROUP BY r.key ORDER BY c DESC, r.key LIMIT 200",
+    )
+    .bind(token, JSON.stringify(buckets), metric, JSON.stringify(parts));
+
 /** The counts of the keys named (`key`, `c`) over the buckets, each by the primary key. */
 export const readKeys = (db: D1Like, table: "daily" | "hourly", token: string, buckets: string[], metric: string, keys: string[]): D1Stmt =>
   db

@@ -1,4 +1,4 @@
-// Dev and Vibe Coder: the one switch every page this worker serves has, the same as genclass.dev's (genclass-site
+// Dev and Vibe Coder: the one switch the pages this worker serves have, the same as genclass.dev's (genclass-site
 // site/vibe.py). Dev is the default and is the page as it always was; Vibe Coder shows the same facts with fewer
 // words, bigger type and one thing to do.
 //
@@ -8,6 +8,8 @@
 // - <html data-mode> is set in <head> before anything paints, so no page flashes the other mode.
 // - The mode only chooses what is shown. Nothing is asked for, counted or allowed differently, and nothing that costs
 //   money, deletes something or limits a plan is left out of Vibe Coder: it says it in fewer words.
+// - An app's dashboard has no switch and one look, whatever was picked elsewhere (src/studio.ts noMode; the owner,
+//   2026-12-23: the simple dashboard "just looks ugly").
 // - Markup: [data-dev] is hidden in Vibe Coder, [data-vibe] is hidden in Dev, [data-both] stays where a page hides whole
 //   views (src/vibe-ui.ts). Every rule is behind :root[data-mode="vibe"], so Dev's CSS is as it was.
 // - Vibe Coder is always light. Dev keeps the reader's light or dark (src/studio.ts THEME_KEY), dark when they never chose.

@@ -34,6 +34,8 @@
 
 import { routeSales } from "./sales.js";
 import { routeInstalled } from "./installs.js";
+import { lookAround } from "./milestones.js";
+import { putWins } from "./wins.js";
 import { framePage, routeWatch, watchApi, type RoomNamespace } from "./watch.js";
 import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
 import { accountContext, authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
@@ -660,18 +662,20 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     return "error" in r ? json(400, { ok: false, error: r.error }) : json(200, { ok: true, stored: r.stored });
   }
 
-  // The app's funnels (interaction analytics), the whole list at once, from its dashboard (src/pages.ts).
-  const funnelApi = /^\/api\/projects\/([^/]+)\/funnels$/.exec(path);
+  // The app's funnels, and the pages that mean a win (src/wins.ts): interaction analytics', each whole at once, from
+  // its dashboard (src/pages.ts).
+  const funnelApi = /^\/api\/projects\/([^/]+)\/(funnels|wins)$/.exec(path);
   if (funnelApi) {
     if (m !== "PUT") return json(405, { ok: false, error: "method not allowed" });
-    if (funnelApi[1] === SAMPLE_SECRET) return json(403, { ok: false, error: "the sample dashboard's funnels cannot be changed" });
+    if (funnelApi[1] === SAMPLE_SECRET) return json(403, { ok: false, error: `the sample dashboard's ${funnelApi[2]} cannot be changed` });
     const p = env.DB ? await projectBySecret(env.DB, funnelApi[1]!) : null;
     if (!p || !env.DB) return json(404, { ok: false, error: "not found" });
     if (!(await linkUnlocked(request, env, env.DB, p.token, now))) return lockedJson();
     const access = await projectAccess(env.DB, p, env, now);
     if (!hasDashboard(access)) return json(402, { ok: false, error: lockedError(env), locked: true });
     if (!hasAnalytics(access)) return json(403, { ok: false, error: analyticsError(env), upgrade_url: upgradeUrl(env) });
-    return putFunnels(request, env.DB, p.token);
+    const db = env.DB;
+    return funnelApi[2] === "wins" ? putWins(request, db, p.token, lookAround(db, p.token, now)) : putFunnels(request, db, p.token);
   }
 
   // Live Watch and recordings from a private link (src/watch.ts): the list, one recording, the live socket (a private

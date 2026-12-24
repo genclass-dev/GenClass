@@ -41,7 +41,7 @@ const HELP = [
     ["npx genclass status", "what is done, what is next (--all: every part; --json)"],
   ]],
   ["See", [
-    ["npx genclass dashboard", "your app, whole: problems found, checks, visitors, agent, GitHub App"],
+    ["npx genclass dashboard", "your app, whole: what to fix, what goes well, visitors, agent, GitHub App"],
     ["npx genclass problems", "every problem found, by kind and page, and what GenClass did about it"],
     ["npx genclass analytics", "visitors: visits, pages, time, where they come from, what they click (one part in full: analytics pages | sources | devices | clicks | paths | funnels; analytics on | off: count this app's visitors, or stop)"],
     ["npx genclass events", "the latest events, one per line (--all: each one's mode and trigger)"],

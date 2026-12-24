@@ -804,7 +804,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     expect(text("#ixlocka")).toBe("See the plans");
     expect(text("#c-visits")).toBe("");
     // neither the setup prompt (the app may have analytics on already) nor any analytics section
-    for (const id of ["ixsetup", "ixsum", "ixpages", "clicks", "ix-sources", "ix-devices", "ix-sessions", "ix-entry", "ix-funnels", "moves"]) expect(hidden(id), id).toBe(true);
+    for (const id of ["ixsetup", "ixsum", "ixpages", "clicks", "ix-sources", "ix-devices", "ix-sessions", "ix-entry", "ix-funnels", "ix-wins", "moves"]) expect(hidden(id), id).toBe(true);
     // the problems are all there
     expect(text("#tiles > div:nth-child(1) .v")).toBe(nf.format(problems(st)));
     await close();
@@ -894,7 +894,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     expect(hidden("nav-visits")).toBe(false);
     expect(text("#c-visits")).toBe("");
     expect(hidden("ixsetup")).toBe(false);
-    for (const id of ["ixsum", "ixpages", "clicks", "ix-sources", "ix-devices", "ix-sessions", "ix-entry", "ix-funnels", "moves"]) expect(hidden(id), id).toBe(true);
+    for (const id of ["ixsum", "ixpages", "clicks", "ix-sources", "ix-devices", "ix-sessions", "ix-entry", "ix-funnels", "ix-wins", "moves"]) expect(hidden(id), id).toBe(true);
     // the button comes first, then at most two lines
     const box = doc.querySelector("#ixsetup .cprompt")!;
     const btn = box.firstElementChild as HTMLButtonElement;
@@ -1334,7 +1334,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     // the model's kinds and the measured checks' kinds
     const kinds = [...st.breakdowns.detect_diagnosis!.filter((x) => x.key !== "expected"), ...st.breakdowns.check_kind!];
     expect(r.doc.querySelectorAll("#advisor article")).toHaveLength(3);
-    expect(r.text("#advn")).toBe("Needs attention");
+    expect(r.text("#advn")).toBe("To fix");
     expect(r.text("#c-found")).toBe(String(kinds.length));
     expect(r.doc.querySelectorAll("#advisor [data-copy]")).toHaveLength(3);
     // every problem card copies a prompt: what, where, the usual fix, and the MCP steps that prove the fix
@@ -1572,7 +1572,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(r.hidden("prolock")).toBe(false);
     expect(r.text("#prolockt")).toBe("Free shows the problems. Solo Dev shows how to fix them");
     expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
-    expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|Needs attention|The problems to look at first: what stops visitors comes before what only looks wrong.");
+    expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|To fix|The problems to look at first: what stops visitors comes before what only looks wrong.");
     // Copy as Markdown: the problems, their meaning and pages, no Fix: line
     (r.doc.getElementById("mdcopy") as unknown as HTMLElement).click();
     await new Promise((x) => setTimeout(x, 5));
@@ -1622,7 +1622,7 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
   /** A period with measured checks only: no model detections, `fixed` check fixes still in place. */
   function checksOnly(checks: number, fixed = 0): Stats {
     const st = noChecks(sampleStats("7d", NOW));
-    st.totals = { ...st.totals, detections: 0, detectionsWithPage: 0, interventions: 0, possible: 0, sessions: 100, checks, checksWithPage: checks, check_loads: 100 };
+    st.totals = { ...st.totals, detections: 0, detectionsWithPage: 0, interventions: 0, possible: 0, ix_rage: 0, sessions: 100, checks, checksWithPage: checks, check_loads: 100 };
     st.breakdowns = { ...st.breakdowns, detect_diagnosis: [], detect_issue: [], detect_route: [], intervention: [], action_outcome: [], possible_diagnosis: [], possible_issue: [], possible_route: [], check_kind: checks ? [{ key: "scroll-lock-stuck", count: checks }] : [], check_issue: checks ? [{ key: "scroll-lock-stuck\t/", count: checks }] : [], check_fix: fixed ? [{ key: "applied", count: fixed }] : [], visual_setting: [{ key: "on", count: 100 }] };
     st.distinct = { ...st.distinct, detect_route: 0 };
     st.typeSeries = st.typeSeries.map((b) => ({ ...b, counts: {} }));

@@ -133,6 +133,41 @@ describe("genclass against the collector (src/api.mjs, telemetry-worker/src/cli.
     expect(old).toContain(`${HOST}/account/apps/${app.id}`);
   });
 
+  it("npx genclass dashboard says what goes well in the server's own words, on the real route: visits, a purchase, where it came from", async () => {
+    const { env, sql } = setup();
+    setNow(new Date(Date.parse(CLI_DASHBOARD_FROM) + 3_600_000));
+    const me = await account(env);
+    const dir = tempDir();
+    viteApp(dir);
+    const app = await createApp(env, me.cookie, "shop");
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", app.token])).toBe(0));
+    const visit = (i: number, routes: string[], source?: string) =>
+      sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: routes[0] }, ...routes.map((route, k) => ({ t: "interactions", seq: k + 1, at: k * 10, view: k + 1, route, start: true, visit: i.toString(16).padStart(16, "0"), ...(k ? {} : { entry: true, device: "desktop", browser: "Chrome", os: "macOS", returning: false, ...(source ? { utm: { source } } : {}) }) }))], { sid: `visit${String(i).padStart(7, "0")}` });
+    await visit(1, ["/", "/checkout", "/thank-you"], "chatgpt.com");
+    await visit(2, ["/"]);
+    const deps = { runGit: () => null, fetchFn: through(env), now: now().getTime() };
+    const look = async () => (await printed(async () => expect(await dashboard({ cwd: dir }, deps)).toBe(0))).replace(/\s+/g, " ");
+    // the page that looks like a purchase is a question on the dashboard, never a number here
+    const asked = await look();
+    expect(asked).toContain("2 visits. Nothing to fix.");
+    expect(asked).toContain("A page is waiting for your answer on the dashboard: /thank-you");
+    expect(asked).not.toMatch(/\d purchase/);
+    // the owner says what it means
+    sql.db.prepare("UPDATE projects SET wins = ? WHERE id = ?").run(JSON.stringify({ pages: [{ kind: "purchase", step: "/thank-you" }], no: [] }), app.id);
+    await sendBatch(env, app.token, detection("duplicate", "/checkout"), { sid: "problem00001" });
+    const data = (await fetchApp(me.creds, app.id, "7d", deps)) as any;
+    // every word is the server's: what it sent is what is kept, but for `rules`, which are between it and its emails
+    const raw = await (await deps.fetchFn(`${HOST}/api/cli/app?id=${app.id}&range=7d`, { headers: { authorization: `Bearer ${me.creds.access_token}` } })).json();
+    expect(raw.good.items.length).toBeGreaterThan(0);
+    expect(data.good).toEqual({ ...raw.good, items: raw.good.items.map(({ rules: _, ...x }: any) => x) });
+    const said = await look();
+    expect(said).toContain(`${raw.good.line}. 1 thing to fix.`);
+    expect(said).toMatch(/To fix 1 the same request went out twice \/checkout Going well/);
+    for (const it of raw.good.items) expect(said).toContain(it.title);
+    expect(said).toContain("Latest: a new visitor from ChatGPT, just now.");
+    expect(said).not.toContain("waiting for your answer");
+  });
+
   it("npx genclass dashboard on Free past 5,000 problems a month: every one is listed (plans.json version 10 has no problems a month on Free)", async () => {
     const { env, sql } = setup();
     setNow(new Date(Date.parse(CLI_DASHBOARD_FROM) + 3_600_000));

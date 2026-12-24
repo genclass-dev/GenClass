@@ -80,6 +80,31 @@ export function impactOf(kind: string): Impact {
   return Object.prototype.hasOwnProperty.call(IMPACT, kind) ? IMPACT[kind]! : "slows";
 }
 
+/**
+ * What comes before everything else, one rule for the report email (its P0), the dashboard's overview and the command: a
+ * request sent twice, clashing or failing on a page that takes money; one that failed from three times on; and a page
+ * that is blank or has stopped taking clicks. `packages/cli/src/kinds.mjs` keeps a copy (its test fails when they differ).
+ */
+export const URGENT = {
+  /** Pages where a duplicate or a race can cost money. */
+  page: /(checkout|payment|pay\b|\/pay|billing|cart|order|subscribe|subscription|purchase|invoice|donat)/i,
+  /** Kinds that can charge someone twice or lose an order there. */
+  kinds: ["duplicate", "conflict", "failing"],
+  /** Measured checks that leave a page unusable: from `few` a period, a blank page from one. */
+  checks: ["page-blank", "pointer-events-leak", "scroll-lock-stuck", "click-blocked"],
+  few: 3,
+};
+/** Whether a kind on these pages (its three most frequent) can cost money. */
+export const onMoneyPage = (kind: string, pages: readonly string[]): boolean => URGENT.kinds.includes(kind) && pages.some((p) => URGENT.page.test(p));
+/** Whether a problem comes first of all. `check`: a measured check, not one of the model's kinds. */
+export function urgent(x: { key: string; count: number; check: boolean }, pages: readonly string[]): boolean {
+  if (x.check) return URGENT.checks.includes(x.key) && (x.key === "page-blank" || x.count >= URGENT.few);
+  return (x.key === "failing" && x.count >= URGENT.few) || onMoneyPage(x.key, pages);
+}
+
+/** Rage clicks in a period from which they are one thing to fix. */
+export const RAGE_FEW = 5;
+
 /** The place of a group in the order: 0 first. */
 export function impactRank(i: Impact): number {
   return IMPACTS.indexOf(i);

@@ -520,7 +520,7 @@ Where it shows:
   clicks and the paint timings; only flagged recordings are read). The block stays away for an app with no recording.
 - **Heatmap**: the same list in full ("Problems visitors ran into"), and each error and finding as an item of "What
   to fix" with the visit to watch, so the prompt for the coding agent names them too.
-- **Needs attention, Problems and the email report**: each error as a problem of its own, and each finding's card,
+- **To fix, Problems and the email report**: each error as a problem of its own, and each finding's card,
   with the visits that met it out of those recorded, how many left within 30 seconds or tried again, and a link that
   opens the recording at that moment (`?rec=<id>&at=<ms>#recordings`). Cluks reads a few of them once a day and says
   which ones stopped a visitor (telemetry-worker/README.md, "Which problems come first").

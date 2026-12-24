@@ -37,6 +37,7 @@ import { json, readCapped } from "../http.js";
 import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
+import { forgetMilestones } from "../milestones.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
 import { billingJson, cancelPlan, clearPlan, customPlan, devStore, FREE_BILLING, planList, plansOn, readOffer, startPlan, storeDeal, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
 import { routeStoreCluks } from "./cluks.js";
@@ -514,8 +515,20 @@ export async function routeShopify(request: Request, url: URL, path: string, env
 
 // --------------------------------------------------------------------------------------------- the runtime's files
 
-/** The packages and versions the mirror serves, and nothing else: exactly what runtimeConfig names. */
-const MIRRORED: readonly string[] = [`@genclass/runtime@${SELF_RUNTIME}/dist/`, `@genclass/runtime-model@${SHOPIFY_MODEL}/files/`, `onnxruntime-web@${SELF_ORT}/dist/`];
+/**
+ * Runtimes that runtimeConfig named before SELF_RUNTIME. A store's theme goes on asking for the one its metafield names
+ * until somebody opens the app there or saves its settings (pushConfig), which can be months, and GenClass is off on a
+ * store whose version is not served. So a version is added here when SELF_RUNTIME moves on, and not taken out while a
+ * store's `pushed` (shopify_shops) still names it.
+ */
+export const EARLIER_RUNTIMES: readonly string[] = ["0.3.0"];
+
+/** The packages and versions the mirror serves, and nothing else: what runtimeConfig names, or named before. */
+const MIRRORED: readonly string[] = [
+  ...[SELF_RUNTIME, ...EARLIER_RUNTIMES].map((v) => `@genclass/runtime@${v}/dist/`),
+  `@genclass/runtime-model@${SHOPIFY_MODEL}/files/`,
+  `onnxruntime-web@${SELF_ORT}/dist/`,
+];
 const JSDELIVR = "https://cdn.jsdelivr.net/npm/";
 
 /**
@@ -615,6 +628,7 @@ async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
       await db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(p.id).run().catch(() => undefined);
       await db.prepare("DELETE FROM forward_log WHERE project_id = ?").bind(p.id).run().catch(() => undefined);
       await db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(p.id).run().catch(() => undefined);
+      await forgetMilestones(db, p.id);
       await unlinkProject(db, p.id).catch(() => undefined);
     }
     await forgetRecordings(db, env.BUCKET, [p.token]).catch(() => undefined);

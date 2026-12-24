@@ -84,10 +84,18 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   anything that looks like an ID removed); the type of device (desktop, mobile or tablet), the browser family and the
   operating system family (never the full user-agent string); and the pages of the visit in order. We do not collect
   what visitors type, where the mouse was, the order of clicks, or anything that links one visit to another, and we
-  do not count unique visitors. We store only a one-way hash of the visit ID, and delete visit records 90 days after
-  the visit started. We use this data only to show it on that website's dashboard (including funnels the website's
-  owner sets up there: a few pages in order and how many visits reached each) and in its export, never to train or
-  evaluate the model. Also, within one page load: how each page view was reached (a page load, a reload, the
+  do not count unique visitors. Our record of a visit holds a one-way hash of the visit ID, the visit's pages and
+  times, where it came from (the link's `utm_source`, unless it could be an e-mail address, or else the website's
+  domain), the visitor's country and whether the browser visited the site before; never the visitor's e-mail address, IP address or city, and no name
+  unless the site puts one in a page's path or a link. We delete it 90 days after the visit started. We use this data
+  only to show it to that website's owner: on the dashboard (including funnels the owner sets up there: a few pages in
+  order and how many visits reached each), in the reports we email them, in the `genclass` command and in the export;
+  never to train or evaluate the model. The owner can mark pages that mean a purchase, a sign-up, a sent form or a
+  booking, or a key page of the site. We count the visits that reached them and describe the latest, for example "a new
+  visitor from ChatGPT, in Canada". If the website also has Live Watch on and exactly one recording fits such a visit
+  (the same page reached, the same country where both are known, started within 3 minutes, and no other such visit from
+  that country at the time), the dashboard links to it.
+  Also, within one page load: how each page view was reached (a page load, a reload, the
   browser's back or forward button, a link inside the site), the previous page's path and the time spent before
   moving on, the element the visitor first clicked or (with the keyboard) first moved to on each page and how long
   that took, and, when the page load ends, its pages in order (at most 10) and that it ended there.
@@ -107,16 +115,18 @@ works on their own site. We do not sell the data, use it for advertising, or try
 A website owner can get a private dashboard link for their site's token. Whoever holds that link can see aggregated diagnostics for that site (counts of decisions, detections, possible detections and actions, the site's hostnames,
 routes, the names the developer gave to protected functions, model speed, versions, the measured visual checks' counts per check and page and their fixes; with interaction analytics on,
 page views, the paths between pages, time on page, scroll depth and clicks per page and element, visits per day, pages per visit, where visits
-came from, devices, countries, new or returning, entry and exit pages and funnels) and a list of recent detections
-(time, route or function name, diagnosis, action). Dashboards do not show the situation text. Data from browsers that opted out or
+came from, devices, countries, new or returning, entry and exit pages, funnels and how many visits reached the pages the
+owner marked), a list of recent detections (time, route or function name, diagnosis, action) and, with interaction
+analytics on, the latest visits that reached a marked page (when, where from, the country, new or returning, and the
+recording that fits). Dashboards do not show the situation text. Data from browsers that opted out or
 send Global Privacy Control never reaches a dashboard.
 
 When a developer creates a token with `npx @genclass/runtime init` (runtime 0.3.0-beta.0 and
 later), after approving its changes, the tool sends us the name in
 their project's `package.json`. When they create one at https://genclass.dev/start, we receive the app name they
 type, if any. We keep one record per token: the token, that name, when it was created,
-when data first and last arrived, a one-way hash of the dashboard link's secret, and the account it belongs to, if
-any. These records are kept until the owner
+when data first and last arrived, a one-way hash of the dashboard link's secret, the account it belongs to, if
+any, and the funnels and pages its owner set up. These records are kept until the owner
 asks us to delete them (contact below, with the token); the dashboard data itself is deleted after 90 days.
 
 Once `npx @genclass/runtime init` has written its changes into an app that has a token (runtime 0.3.1 and later), it
@@ -408,7 +418,7 @@ account in the browser, adds GenClass to their app and shows where the setup sta
 their machine to do that. The files stay there.
 
 **`genclass dashboard`** shows a developer their own app's dashboard in the terminal. It reads, with their
-command-line sign-in, the same counts the dashboard page on genclass.dev shows for that app, and nothing else. The
+command-line sign-in, what the dashboard page on genclass.dev shows for that app, and nothing else. The
 page where a sign-in is approved says the terminal can do this; a sign-in approved before that page said so (before
 2026-11-12) cannot, and is asked to sign in again. Nothing new is collected or stored for it.
 
@@ -515,7 +525,9 @@ there. OpenAI processes what is sent under its API terms, and nothing from it is
 
 An account whose email address is confirmed gets a GenClass report about its own apps, by default once a day at 13:00 UTC, and
 an alert when GenClass sees something critical on one of them (an endpoint that keeps failing, a page that stopped
-working for visitors, an app that stopped reporting, problems that jumped within the hour). On the account's Email
+working for visitors, an app that stopped reporting, problems that jumped within the hour). With reports and alerts on,
+it also gets at most one email a day when an app with interaction analytics reaches a first or a round number (its
+first purchase, its first visit from ChatGPT, 100 visits). On the account's Email
 reports page (genclass.dev/account/report), or from the links at the foot of every report, you can get it every hour
 (only when something happened), every day, week or month, turn the alerts off, or stop both. Stopping takes one click
 and needs no sign-in; most mail apps also show it as Unsubscribe. Stopped from an email, the reports and alerts start
@@ -550,7 +562,8 @@ message, your email, your account id, an app's key or anything a visitor typed) 
 is not stored or logged. The report is sent only to your account's email, through Cloudflare Email Sending, from
 report@genclass.dev. We keep, per account, how often you chose and when the last report went out, how many emails it
 was sent on a day (for up to 5 days, to cap them), and when each alert last went out per app (up to 8 days), so an alert is sent
-once a day at most. We also keep, per account, which address was confirmed, when we last asked and when the emails were
+once a day at most. Per app we also keep which firsts and round numbers it reached and when, until the app is deleted,
+so each is told once. We also keep, per account, which address was confirmed, when we last asked and when the emails were
 stopped, and a SHA-256 hash of its address in its simplest form, to find accounts at one mailbox (we keep the same
 hash with an address typed at genclass.dev/unsubscribe); how many of those questions went out on a day, per account, per
 mailbox and per domain (up to 33 days; the mailbox and the domain as hashes); and, for a mailbox that said "This wasn't me",

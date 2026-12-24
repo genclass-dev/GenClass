@@ -1,5 +1,5 @@
 // D1 stand-in backed by node:sqlite running every migration in migrations/ (in order), so the SQL itself is under
-// test. batch() runs in a transaction like D1's. `before` + `seed` run the migrations older than `before`, then seed
+// test. batch() runs in a transaction like D1's, one after another when several are asked for at once. `before` + `seed` run the migrations older than `before`, then seed
 // (rows written the way older code wrote them), then the rest: the migrations are tested on a populated database too.
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -15,6 +15,14 @@ export const MIGRATIONS = MIGRATION_FILES.map((m) => m.sql).join("\n");
 
 type Db = InstanceType<typeof DatabaseSync>;
 
+/** Cloudflare builds SQLite with patterns of at most 50 bytes; node:sqlite takes any, so the stand-in checks it itself. */
+const PATTERN_MAX = 50;
+const matcher = (name: "glob" | "like", re: (p: string) => RegExp) => (pattern: unknown, text: unknown) => {
+  if (Buffer.byteLength(String(pattern)) > PATTERN_MAX) throw new Error(`${name}: LIKE or GLOB pattern too complex: SQLITE_ERROR`);
+  return text == null || pattern == null ? null : re(String(pattern)).test(String(text)) ? 1 : 0;
+};
+const lit = (s: string) => s.replace(/[.+^${}()|\\]/g, "\\$&");
+
 export function d1(o: { before?: string; seed?: (db: Db) => void } = {}) {
   const db = new DatabaseSync(":memory:");
   if (o.before) {
@@ -24,7 +32,10 @@ export function d1(o: { before?: string; seed?: (db: Db) => void } = {}) {
   } else {
     db.exec(MIGRATIONS);
   }
+  db.function("glob", { deterministic: true }, matcher("glob", (p) => new RegExp(`^${lit(p).replace(/\*/g, "[^]*").replace(/\?/g, "[^]")}$`)));
+  db.function("like", { deterministic: true }, matcher("like", (p) => new RegExp(`^${lit(p).replace(/[[\]*?]/g, "\\$&").replace(/%/g, "[^]*").replace(/_/g, "[^]")}$`, "i")));
   let batches = 0;
+  let last: Promise<unknown> = Promise.resolve();
   const stmt = (sql: string, params: unknown[] = []): D1Stmt => ({
     bind: (...v: unknown[]) => stmt(sql, v),
     first: async <T>() => (db.prepare(sql).get(...(params as never[])) ?? null) as T | null,
@@ -33,18 +44,23 @@ export function d1(o: { before?: string; seed?: (db: Db) => void } = {}) {
   });
   const api: D1Like = {
     prepare: (sql) => stmt(sql),
-    async batch(stmts) {
+    batch(stmts) {
       batches++;
-      db.exec("BEGIN");
-      try {
-        const out = [];
-        for (const s of stmts) out.push(await s.all());
-        db.exec("COMMIT");
-        return out;
-      } catch (e) {
-        db.exec("ROLLBACK");
-        throw e;
-      }
+      const run = async () => {
+        db.exec("BEGIN");
+        try {
+          const out = [];
+          for (const s of stmts) out.push(await s.all());
+          db.exec("COMMIT");
+          return out;
+        } catch (e) {
+          db.exec("ROLLBACK");
+          throw e;
+        }
+      };
+      const mine = last.then(run);
+      last = mine.catch(() => undefined);
+      return mine;
     },
   };
   return { api, db, rows: (sql: string, ...p: unknown[]) => db.prepare(sql).all(...(p as never[])) as Record<string, unknown>[], batches: () => batches };

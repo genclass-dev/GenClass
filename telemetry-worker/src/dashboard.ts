@@ -34,8 +34,11 @@
 //   each view was reached, the first element interacted with per page, where page loads started and ended, and the
 //   first 5 routes of each page load's path, all as counters per route or element key.
 // - Funnels: up to MAX_FUNNELS per app (projects.funnels), each 2 to MAX_STEPS routes; a step is counted for the visits
-//   whose routes include every step up to it in order (GLOB on the visit's route list), so a funnel defined today
+//   whose routes include every step up to it in order (instr on the visit's route list), so a funnel defined today
 //   counts the visits already stored.
+// - Good news (src/wins.ts): a visit's row also keeps where it came from (the utm_source value or the referring host),
+//   its country and whether the browser had been here before, so a visit that reached a page the owner named as a
+//   purchase or a sign-up can be told as "a new visitor from ChatGPT, in Canada". Never who it was.
 // - Errors from an app with no web page (`error` events, src/sentry.ts: what its Sentry SDK sent, cut down there): a
 //   fact the app reported, never a model finding, so never in detections. Their own counters (errors, error_type,
 //   error_issue: type TAB place) and, per kind of error (its type and place), one row with the latest one's message
@@ -48,8 +51,9 @@
 import { applyDemo, demoData } from "./demo.js";
 import { json, readCapped } from "./http.js";
 import { cleanRows, kindKey, pageAsSent, pageName, plainText } from "./names.mjs";
-import { addCounters, BOOKKEEPING, byteLength, countKeys, dayBefore, keyCounts, keyLimit, OTHER, otherKey, PAGE_LOAD_SLOTS, READ_ROWS, readAll, readKeys, readPerBucket, readTotals, ROW_LIMITS, ROWS_METRIC, rowsToday, visitPlaces, WAYS_IN } from "./rows.js";
+import { addCounters, BOOKKEEPING, byteLength, countKeys, dayBefore, keyCounts, keyLimit, namedKeys, OTHER, otherKey, PAGE_LOAD_SLOTS, READ_ROWS, readAll, readKeys, readPerBucket, readTotals, ROW_LIMITS, ROWS_METRIC, rowsToday, visitPlaces, WAYS_IN } from "./rows.js";
 import { errorRow, type ErrorRow, type Frame } from "./sentry.js";
+import { AUTOMATED, goodNews, RETURN_HOSTS, SIGN_IN_TOO, sourceKey, winStats, type Good, type WinStats } from "./wins.js";
 
 export const TOKEN_RE = /^gc_[A-Za-z0-9]{22}$/;
 export const SECRET_RE = /^[A-Za-z0-9]{32}$/;
@@ -483,12 +487,23 @@ const REF_RE = /^[a-z0-9][a-z0-9.-]{0,79}$/;
 const UTM_RE = /^[a-z0-9][a-z0-9 ._+-]{0,39}$/;
 /** Distinct visits one batch may add to (a page load names one, rarely two), and routes per visit per batch. */
 const VISITS_PER_BATCH = 5;
-/** A visit's row keeps the routes of about its first this many page views (funnels look no further). */
+/**
+ * A visit's row keeps the routes of about its first this many page views, in order. After that only a page it had not
+ * been to yet is added, up to VISIT_CHARS: a purchase after 60 product pages is still a purchase.
+ */
 export const VISIT_ROUTES = 50;
+const VISIT_CHARS = 8000;
+/** In front of a visit's route list when its first page was a tab opened again (no list starts with it otherwise). */
+export const OLD_TAB = "\n";
 /** One batch's page views for one visit, in order; `entry` when one of them opened the visit. */
 export interface VisitPart {
   routes: string[];
   entry: boolean;
+  /** From the view that opened it: where it came from (src/wins.ts sourceKey), and whether the browser was here before. */
+  source?: string;
+  again?: boolean;
+  /** Its first page was already there: a reloaded or restored tab. It was reached in an earlier visit, not in this one. */
+  old?: boolean;
 }
 /** A route as it goes into a visit's route list: no tabs (the separator), at most 100 characters. */
 const visitRoute = (r: string): string => chars(r.replace(/\t/g, " "), 100);
@@ -500,7 +515,7 @@ const visitRoute = (r: string): string => chars(r.replace(/\t/g, " "), 100);
  * (nav, and route TAB nav), ix_first (route TAB element key), ix_first_n and ix_first_ms (route), ix_exit, ix_path.
  * Element keys are selectors and names from the page's markup, never its text (the runtime builds them).
  */
-function interactions(ix: Counters, e: Ev, visits: Map<string, VisitPart>, country: string | null | undefined): void {
+function interactions(ix: Counters, e: Ev, visits: Map<string, VisitPart>, country: string | null | undefined, runtime: string): void {
   const route = chars(str(e.route) ?? "(unknown)", 100);
   if (e.start === true) {
     ix.add("ix_views");
@@ -512,7 +527,18 @@ function interactions(ix: Counters, e: Ev, visits: Map<string, VisitPart>, count
       if (part.routes.length < VISIT_ROUTES) part.routes.push(visitRoute(route));
       if (e.entry === true && !part.entry) {
         part.entry = true;
-        visitCounters(ix, e, country);
+        const utm = obj(e.utm).source;
+        const ref = refKey(e.ref);
+        // up to runtime 0.3.3, back from paying or signing in opens a second visit that calls itself returning: nobody
+        // knows. GitHub and its like are both: from there and returning is taken for a sign-in, from there and new is not
+        const back = typeof utm !== "string" && !!ref && (RETURN_HOSTS.test(ref) || (e.returning === true && SIGN_IN_TOO.test(ref) && secondVisits(runtime)));
+        const again = typeof e.returning === "boolean" && !back ? e.returning : undefined;
+        visitCounters(ix, e, country, again);
+        // a browser with no name of its own is a crawler or a script, except inside an iPhone's apps (Instagram, TikTok)
+        const script = e.browser === "Other" && e.os !== "iOS";
+        part.source = script ? AUTOMATED : sourceKey(back && !RETURN_HOSTS.test(ref) ? undefined : ref, typeof utm === "string" && UTM_RE.test(utm) ? utm : undefined);
+        part.again = again;
+        part.old = part.routes.length === 1 && (e.nav === "reload" || e.nav === "back_forward");
       }
     }
   }
@@ -564,15 +590,25 @@ function interactions(ix: Counters, e: Ev, visits: Map<string, VisitPart>, count
   }
 }
 
+/** Runtimes that open a second visit when someone comes back from a sign-in page (up to 0.3.3). */
+function secondVisits(runtime: string): boolean {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(runtime);
+  return !!m && (Number(m[1]) * 1e6 + Number(m[2]) * 1e3 + Number(m[3])) <= 3003;
+}
+
+/** The referring host as sent when it is one, "(other)" for anything else, undefined for none. */
+const refKey = (v: unknown): string | undefined => (typeof v !== "string" ? undefined : v === "(other)" || REF_RE.test(v) ? v : "(other)");
+/** A two-letter country, or null. */
+const countryKey = (v: string | null | undefined): string | null => (v && /^[A-Z0-9]{2}$/.test(v) ? v : null);
+
 /**
  * The counters of a view that opened a visit, one each: ix_sessions, ix_ref (the referring host, or "(direct)"),
  * ix_utm_source / ix_utm_medium / ix_utm_campaign (when sent), ix_device, ix_browser, ix_os, ix_country,
  * ix_returning ("new" or "returning", when the runtime could tell). Values outside the allowlists are not counted.
  */
-function visitCounters(ix: Counters, e: Ev, country: string | null | undefined): void {
+function visitCounters(ix: Counters, e: Ev, country: string | null | undefined, again: boolean | undefined): void {
   ix.add("ix_sessions");
-  const ref = typeof e.ref === "string" ? e.ref : undefined;
-  ix.add("ix_ref", ref === undefined ? "(direct)" : ref === "(other)" || REF_RE.test(ref) ? ref : "(other)");
+  ix.add("ix_ref", refKey(e.ref) ?? "(direct)");
   const utm = obj(e.utm);
   for (const f of ["source", "medium", "campaign"]) {
     const v = utm[f];
@@ -586,8 +622,8 @@ function visitCounters(ix: Counters, e: Ev, country: string | null | undefined):
     const v = e[field];
     ix.add(metric, typeof v === "string" && ok.has(v) ? v : field === "device" ? "(unknown)" : "Other");
   }
-  ix.add("ix_country", country && /^[A-Z0-9]{2}$/.test(country) ? country : "(unknown)");
-  if (typeof e.returning === "boolean") ix.add("ix_returning", e.returning ? "returning" : "new");
+  ix.add("ix_country", countryKey(country) ?? "(unknown)");
+  if (again !== undefined) ix.add("ix_returning", again ? "returning" : "new");
 }
 
 /** Pure part of the aggregation: event counters, recent rows and exact-metric contributions for one batch (exported for tests). */
@@ -725,7 +761,7 @@ export function summarize(batch: AggBatch): {
         break;
       }
       case "interactions":
-        interactions(ix, e, visits, batch.country);
+        interactions(ix, e, visits, batch.country, batch.runtime);
         break;
       case "error": {
         // an app with no web page, through its Sentry SDK (src/sentry.ts): its own metrics, never a detection
@@ -1000,7 +1036,7 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
         `SELECT (SELECT counts FROM sessions WHERE sid_hash = ?1) AS counts, (SELECT counts FROM sessions WHERE sid_hash = ?5) AS shared, ` +
           `${rowsToday("page_loads", "?2", "?3")} AS loads, ${rowsToday("page_loads", "?2", "?4")} AS before` +
           (visitRows.size
-            ? `, ${rowsToday("visits", "?2", "?3")} AS visits, (SELECT json_group_array(json_array(visit_hash, pages, length(CAST(entry || routes AS BLOB)), length(CAST(exit AS BLOB)))) FROM visits WHERE visit_hash IN (SELECT value FROM json_each(?6))) AS known`
+            ? `, ${rowsToday("visits", "?2", "?3")} AS visits, (SELECT json_group_array(json_array(visit_hash, pages, length(CAST(entry || routes AS BLOB)), length(CAST(exit AS BLOB)), CASE WHEN pages >= ${VISIT_ROUTES} THEN routes END)) FROM visits WHERE visit_hash IN (SELECT value FROM json_each(?6))) AS known`
             : ""),
       )
       .bind(sidHash, token, day, dayBefore(day), slot, ...(visitRows.size ? [JSON.stringify([...visitRows.keys()])] : []))
@@ -1027,7 +1063,7 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
     const repeat = seqs.length > 0 && seqs.every((q) => prev.seen.some(([lo, hi]) => q >= lo && q <= hi));
     const once: D1Stmt[] = [];
     if (attempt === 0 && !repeat) {
-      const v = visitStmts(db, token, iso, visitRows, Number(row?.visits) || 0, row?.known);
+      const v = visitStmts(db, token, iso, countryKey(batch.country), visitRows, Number(row?.visits) || 0, row?.known);
       if (v.unkept) ix.add(UNKEPT, "", v.unkept);
       const all = [...counters.entries(), ...ix.entries()];
       once.push(...addCounters(db, "daily", token, day, [...all, [ROWS_METRIC, "visits", v.added]]), ...addCounters(db, "hourly", token, hour, all), ...plain, ...v.stmts);
@@ -1053,15 +1089,17 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
 const UNKEPT = "ix_unkept";
 
 /**
- * Each visit's row: created by its first batch, then its exit page, page count and (up to VISIT_ROUTES) routes.
+ * Each visit's row: created by its first batch with where it came from (in whichever batch the view that opened it
+ * arrives), then its exit page, page count and routes: every one up to VISIT_ROUTES page views, after that the pages it
+ * was not on yet, up to VISIT_CHARS.
  * `known`: the visits of this batch that have a row ([hash, pages, bytes of its entry page and routes, bytes of its
- * exit page]). `rows`: the places the app's visits took today; past the limit a visit without a row gets none, and a
+ * exit page, and its routes once it is past VISIT_ROUTES]). `rows`: the places the app's visits took today; past the limit a visit without a row gets none, and a
  * row whose text would take another place keeps the text it has. `added`: the places this takes. `unkept`: the visits
  * it opened that got no row.
  */
-function visitStmts(db: D1Like, token: string, iso: string, visits: Map<string, VisitPart>, rows: number, known: string | undefined): { stmts: D1Stmt[]; added: number; unkept: number } {
-  const had = new Map<string, [number, number, number]>();
-  for (const [hash, ...x] of JSON.parse(known ?? "[]") as [string, number, number, number][]) had.set(hash, x);
+function visitStmts(db: D1Like, token: string, iso: string, country: string | null, visits: Map<string, VisitPart>, rows: number, known: string | undefined): { stmts: D1Stmt[]; added: number; unkept: number } {
+  const had = new Map<string, [number, number, number, string | null]>();
+  for (const [hash, ...x] of JSON.parse(known ?? "[]") as [string, number, number, number, string | null][]) had.set(hash, x);
   let added = 0;
   let unkept = 0;
   const stmts: D1Stmt[] = [];
@@ -1069,7 +1107,10 @@ function visitStmts(db: D1Like, token: string, iso: string, visits: Map<string, 
     const was = had.get(hash);
     const entry = part.routes[0]!;
     const exit = part.routes[part.routes.length - 1]!;
-    const routes = was && was[0] >= VISIT_ROUTES ? "" : part.routes.map((r) => `\t${r}\t`).join("");
+    const list = part.routes.map((r) => `\t${r}\t`);
+    const before = was?.[3];
+    // a tab opened again is where a funnel can start and no new purchase: OLD_TAB says so to src/wins.ts
+    const routes = (part.old && !was ? OLD_TAB : "") + (typeof before !== "string" ? list : before.length < VISIT_CHARS ? [...new Set(list)].filter((r) => !before.includes(r)) : []).join("");
     const more = visitPlaces((was ? was[1] : byteLength(entry)) + byteLength(routes) + byteLength(exit)) - (was ? visitPlaces(was[1] + was[2]) : 0);
     if (more > 0 && rows + added + more > ROW_LIMITS.visits) {
       if (was) stmts.push(db.prepare("UPDATE visits SET updated = ?, pages = pages + ? WHERE visit_hash = ?").bind(iso, part.routes.length, hash));
@@ -1080,11 +1121,12 @@ function visitStmts(db: D1Like, token: string, iso: string, visits: Map<string, 
     stmts.push(
       db
         .prepare(
-          "INSERT INTO visits (visit_hash, token, started, updated, entry, exit, pages, routes) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-            "ON CONFLICT (visit_hash) DO UPDATE SET updated = excluded.updated, exit = excluded.exit, pages = visits.pages + excluded.pages, " +
-            "routes = CASE WHEN visits.pages >= ? THEN visits.routes ELSE visits.routes || excluded.routes END",
+          "INSERT INTO visits (visit_hash, token, started, updated, entry, exit, pages, routes, source, country, again) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT (visit_hash) DO UPDATE SET updated = excluded.updated, exit = excluded.exit, pages = visits.pages + excluded.pages, routes = visits.routes || excluded.routes, " +
+            // the batch that opened the visit may arrive after a later one
+            "source = COALESCE(visits.source, excluded.source), country = COALESCE(visits.country, excluded.country), again = COALESCE(visits.again, excluded.again)",
         )
-        .bind(hash, token, iso, iso, entry, exit, part.routes.length, routes, VISIT_ROUTES),
+        .bind(hash, token, iso, iso, entry, exit, part.routes.length, routes, part.source ?? null, country, part.again === undefined ? null : part.again ? 1 : 0),
     );
   }
   return { stmts, added, unkept };
@@ -1129,6 +1171,10 @@ export interface Stats {
   visits: VisitStats;
   /** The app's funnels and, per step, the visits that started in the period and reached it in order. */
   funnels: FunnelStats[];
+  /** The pages that mean a win, the visits that reached them and where visits came from (src/wins.ts); null when unread. */
+  wins?: WinStats | null;
+  /** What went well, in words (src/wins.ts goodNews); absent for the recorded demo, whose numbers are an estimate. */
+  good?: Good;
   /** What the developer's coding agent reported through @genclass/mcp in the period (agentStats); off unless the developer turned reporting on. */
   agent: AgentStats;
   /**
@@ -1143,6 +1189,8 @@ export interface Stats {
   partial?: string[];
   /** The recorded demo's estimate stands in for the measured counts (src/demo.ts). */
   demo?: boolean;
+  /** The app had page loads and has sent nothing since before the period: that is no news, never "nothing broke". */
+  silent?: true;
   /** What the app's plan leaves out of this answer (stripAnalytics); absent when it leaves nothing out. */
   locked?: StatsLock;
 }
@@ -1180,7 +1228,7 @@ export interface StatsLock {
  */
 export function stripAnalytics(s: Stats, lock: StatsLock["analytics"]): Stats {
   const keep = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith("ix_")));
-  return {
+  const out: Stats = {
     ...s,
     totals: keep(s.totals),
     breakdowns: keep(s.breakdowns),
@@ -1189,8 +1237,12 @@ export function stripAnalytics(s: Stats, lock: StatsLock["analytics"]): Stats {
     previous: { ...s.previous, ix_views: 0, ix_sessions: 0 },
     visits: { sessions: 0, pages: 0, bounces: 0, entry: [], exit: [] },
     funnels: [],
+    wins: null,
     locked: { ...(s.locked ?? {}), analytics: lock },
   };
+  // what is left to say without visits: how many page loads had no problem
+  if (s.good) out.good = goodNews(out);
+  return out;
 }
 
 /**
@@ -1306,9 +1358,11 @@ export function funnelStep(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.trim();
   const prefix = s.endsWith("*");
-  const r = normalizeRoute(prefix ? s.slice(0, -1) : s);
+  // a visit keeps an accent or a space as the address bar has it (%C3%A9, %20), and 100 characters of a page
+  const r = normalizeRoute(prefix ? s.slice(0, -1) : s)
+    ?.replace(/[^\x21-\x7e]+|["<>`{}]+/g, (c) => (c.includes("\t") ? c : encodeURIComponent(c.toWellFormed())));
   if (!r || r.includes("*") || r.includes("\t")) return null;
-  return prefix ? `${r}*` : r;
+  return prefix ? `${visitRoute(r)}*` : visitRoute(r);
 }
 
 /** Check funnels sent by the dashboard: the cleaned list, or why it was refused. */
@@ -1368,47 +1422,52 @@ export async function putFunnels(request: Request, db: D1Like, token: string): P
   return json(200, { ok: true, funnels: f });
 }
 
-/** A GLOB pattern matching a visit's route list ("\t/a\t\t/b\t") when it includes `steps` in order. */
-export function funnelGlob(steps: string[]): string {
-  const lit = (s: string) => s.replace(/[*?[]/g, (c) => `[${c}]`);
-  return `*${steps.map((s) => `\t${s.endsWith("*") ? `${lit(s.slice(0, -1))}*` : lit(s)}\t`).join("*")}*`;
-}
+/** What a visit's route list ("\t/a\t\t/b\t") holds when it reached `step`: for instr, which has no limit on length. */
+export const stepNeedle = (step: string): string => (step.endsWith("*") ? `\t${step.slice(0, -1)}` : `\t${step}\t`);
 
 /**
  * A visit's pages with the characters the page list percent-encodes (names.mjs pageName) as they are: pageAsSent, in SQL.
  * One visit can hold "/men's" from the address bar and "/q%26a" from a link that was written so.
  */
 const ROUTES_AS_SENT = ["27", "26", "3B", "24", "7C", "5E"].reduce((sql, x) => `REPLACE(${sql}, '%${x}', '${x === "27" ? "''" : String.fromCharCode(parseInt(x, 16))}')`, "routes");
-
-/** How a visit is matched to `steps` in SQL. A step with one of those characters counts either spelling. */
-function funnelMatch(steps: string[]): { sql: string; glob: string } {
+/** Where to look for `steps` in a visit's row, and for what: a step with one of those characters counts either spelling. */
+export function stepMatch(steps: readonly string[]): { routes: string; needles: string[] } {
   const sent = steps.map(pageAsSent);
-  return sent.some((x) => /['&;$|^]/.test(x)) ? { sql: `${ROUTES_AS_SENT} GLOB ?`, glob: funnelGlob(sent) } : { sql: "routes GLOB ?", glob: funnelGlob(steps) };
+  return sent.some((x) => /['&;$|^]/.test(x)) ? { routes: ROUTES_AS_SENT, needles: sent.map(stepNeedle) } : { routes: "routes", needles: steps.map(stepNeedle) };
+}
+
+/** One funnel's statement: per step, the visits left after it, each cut to what came after the step's first match. */
+function funnelStmt(db: D1Like, steps: readonly string[], token: string, fromIso: string): D1Stmt {
+  const { routes, needles } = stepMatch(steps);
+  const cte = steps.map((_, i) => `s${i}(r) AS MATERIALIZED (SELECT substr(r, instr(r, ?${i + 3}) + length(?${i + 3})) FROM ${i ? `s${i - 1}` : `(SELECT ${routes} AS r FROM visits WHERE token = ?1 AND started >= ?2)`} WHERE instr(r, ?${i + 3}) > 0)`);
+  return db.prepare(`WITH ${cte.join(", ")} SELECT ${steps.map((_, i) => `(SELECT COUNT(*) FROM s${i}) AS c${i}`).join(", ")}`).bind(token, fromIso, ...needles);
 }
 
 /** `unkept`: reads the visits of the period counted without a row (readTotals). */
 async function visitStats(db: D1Like, token: string, fromIso: string, funnels: Funnel[], unkept: D1Stmt): Promise<{ visits: VisitStats; funnels: FunnelStats[] }> {
-  const parts = funnels.flatMap((f) => f.steps.map((_, i) => funnelMatch(f.steps.slice(0, i + 1))));
-  const globs = parts.map((x) => x.glob);
-  const sums = parts.length ? parts.map((x, i) => `SUM(${x.sql}) AS g${i}`).join(", ") : "0 AS g";
-  const [tot, entry, exit, fun, more] = await db.batch([
+  // on their own: a funnel that cannot be counted takes nothing else down with it
+  const reached = funnels.length
+    ? db.batch(funnels.map((f) => funnelStmt(db, f.steps, token, fromIso))).catch((e) => {
+        console.error("funnels: not read", e);
+        return [];
+      })
+    : Promise.resolve([]);
+  const [tot, entry, exit, more] = await db.batch([
     db.prepare("SELECT COUNT(*) AS n, SUM(pages) AS p, SUM(pages = 1) AS b FROM visits WHERE token = ? AND started >= ?").bind(token, fromIso),
     db.prepare("SELECT entry AS k, COUNT(*) AS c FROM visits WHERE token = ? AND started >= ? GROUP BY entry ORDER BY c DESC, entry LIMIT 200").bind(token, fromIso),
     db.prepare("SELECT exit AS k, COUNT(*) AS c FROM visits WHERE token = ? AND started >= ? GROUP BY exit ORDER BY c DESC, exit LIMIT 200").bind(token, fromIso),
-    db.prepare(`SELECT ${sums} FROM visits WHERE token = ? AND started >= ?`).bind(...globs, token, fromIso),
     unkept,
   ]);
   const rows = (r: unknown) => ((r as { results?: Record<string, unknown>[] })?.results ?? []) as Record<string, unknown>[];
   const t = rows(tot)[0] ?? {};
   // 200 read and 25 shown: names that are no page's path become one row (names.mjs) and do not push the real ones out
   const list = (r: unknown) => cleanRows("ix_entry", rows(r).map((x) => ({ key: String(x.k), count: Number(x.c) || 0 }))).slice(0, 25);
-  const f = rows(fun)[0] ?? {};
-  let g = 0;
   const kept = Number(t.n) || 0;
   const rest = rows(more).reduce((sum, r) => sum + (Number(r.c) || 0), 0);
+  const fun = await reached;
   return {
     visits: { sessions: kept + rest, ...(rest ? { kept } : {}), pages: Number(t.p) || 0, bounces: Number(t.b) || 0, entry: list(entry), exit: list(exit) },
-    funnels: funnels.map((x) => ({ ...x, counts: x.steps.map(() => Number(f[`g${g++}`]) || 0) })),
+    funnels: funnels.map((x, j) => ({ ...x, counts: x.steps.map((_, i) => Number(rows(fun[j])[0]?.[`c${i}`]) || 0) })),
   };
 }
 
@@ -1483,6 +1542,32 @@ export interface AgentStats {
   last: string | null;
 }
 
+/**
+ * Letters that read as words, unlike a token of 20 letters: three or more to a piece ("appointment-confirmation"), or
+ * pieces between dashes that keep to one case ("you-are-all-set-to-go", "ORDER-CONFIRMATION-PAGE").
+ */
+const isWords = (seg: string): boolean =>
+  /^[A-Za-z_-]+$/.test(seg) &&
+  (seg.replace(/[-_]/g, "").length >= 3 * seg.split(/[-_]+|(?=[A-Z])/).filter(Boolean).length || /^([a-z]+|[A-Z]+)([-_]+([a-z]+|[A-Z]+))+$/.test(seg));
+/**
+ * A part of a path that names one thing, not a page. Everything the runtime calls one (packages/runtime/src/util.ts
+ * isIdSegment; test/visits.test.ts holds the two together), so a page saved here is the page a visit keeps, and a long
+ * token without a digit too: an agent's report comes from outside.
+ */
+function isIdPart(seg: string): boolean {
+  if (/^(\d+|[0-9a-f]{8,}|[0-9a-f-]{32,}|[^@]*@[^@]*)$/i.test(seg)) return true;
+  if (!/^[A-Za-z0-9_-]{4,}$/.test(seg)) return false;
+  if (!/\d/.test(seg)) return seg.length >= 20 && !isWords(seg);
+  if (!/[A-Za-z]/.test(seg)) return seg.length >= 20;
+  if (seg.length >= 16) return true;
+  if (/^v\d+([a-z]+\d*)?$/i.test(seg)) return false;
+  for (const part of seg.split(/[-_]/)) {
+    if (!/\d/.test(part) || !/[A-Za-z]/.test(part)) continue;
+    if (/^\d/.test(part) || (part.match(/[A-Za-z](?=\d)|\d(?=[A-Za-z])/g) ?? []).length >= 2) return true;
+  }
+  return seg.length >= 6 && /[a-z]/.test(seg) && /[A-Z]/.test(seg);
+}
+
 /** A page route as the dashboard keys it: path only, capped, with id-like segments replaced by :id (as the runtime does). */
 export function normalizeRoute(v: unknown): string | null {
   if (typeof v !== "string") return null;
@@ -1492,7 +1577,7 @@ export function normalizeRoute(v: unknown): string | null {
   if (!r.startsWith("/")) return null;
   r = r
     .split("/")
-    .map((seg) => (/^(\d+|[0-9a-f]{8,}|[0-9a-f-]{32,}|[A-Za-z0-9_-]{20,}|[^@]*@[^@]*)$/i.test(seg) ? ":id" : seg))
+    .map((seg) => (isIdPart(seg) ? ":id" : seg))
     .join("/");
   // eslint-disable-next-line no-control-regex
   r = r.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, "");
@@ -1692,7 +1777,7 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
       .prepare("SELECT t, route, fn, trigger, diagnosis, action, ran, confidence, mode, executed, acted, kind FROM recent WHERE token = ? AND t >= ? ORDER BY id DESC LIMIT 50")
       .bind(p.token, hourly ? new Date(now.getTime() - 86_400_000).toISOString() : `${from}T00:00:00.000Z`),
     readPerBucket(db, table, p.token, buckets, "detect_diagnosis"),
-    readTotals(db, table, p.token, both.slice(0, span), PREV_METRICS),
+    readTotals(db, table, p.token, both.slice(0, span), [...PREV_METRICS, UNKEPT]),
     db.prepare("SELECT funnels FROM projects WHERE token = ?").bind(p.token),
     readPerBucket(db, table, p.token, buckets, "check_kind"),
   ]);
@@ -1761,6 +1846,11 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
   }
 
   const fromIso = hourly ? `${from}:00:00.000Z` : `${from}T00:00:00.000Z`;
+  const gone = dayKey(new Date(now.getTime() - RETENTION_DAYS * 86_400_000));
+  const older = !hourly && rows(series).some((r) => r.metric === "ix_sessions" && String(r.b) <= gone && Number(r.c) > 0);
+  const morePages = async (names: readonly string[]) =>
+    cleanRows("ix_views", rows(await namedKeys(db, table, p.token, buckets.slice(-30), "ix_views", names).all()).map((r) => ({ key: String(r.key), count: Number(r.c) || 0 })));
+  const winsP = winStats(db, p, { fromIso, prevIso: hourly ? `${both[0]!}:00:00.000Z` : `${both[0]!}T00:00:00.000Z`, breakdowns, unkept: [!!totals[UNKEPT], rows(prev).some((r) => r.metric === UNKEPT)], older, uncounted: previous.sessions > 0 && !previous.ix_sessions, more: (distinct.ix_views ?? 0) > (breakdowns.ix_views?.length ?? 0) ? morePages : undefined }, now);
   // visits are kept RETENTION_DAYS on every plan, so those counted without a row are added up over as long
   delete totals[UNKEPT];
   const vs = await visitStats(db, p.token, fromIso, parseFunnels(rows(fun)[0]?.funnels), readTotals(db, table, p.token, buckets.slice(-Math.max(24, RETENTION_DAYS)), [UNKEPT]));
@@ -1816,15 +1906,28 @@ export async function stats(db: D1Like, p: Project, range: Range, now: Date): Pr
     agent: await agentStats(db, p.token, fromIso),
     visits: vs.visits,
     funnels: vs.funnels,
+    wins: await winsP,
     errors,
     ...(counted.partial.length ? { partial: counted.partial } : {}),
   };
+  // the period before over as long a time as this one has lasted, wherever visits are compared
+  if (out.wins?.before != null) previous.ix_sessions = out.wins.before;
+  // nothing since before the period, from an app that has page loads: one with no web page only reports errors, and none is
+  // good. An app whose every count is past its plan's days is not known to be well either
+  if (p.last_event && p.last_event < fromIso) {
+    const any = (sql: string) => db.prepare(`SELECT 1 AS ok FROM daily WHERE token = ?${sql} LIMIT 1`).bind(p.token).first();
+    if (previous.sessions > 0 || (await any(" AND metric IN ('sessions', 'ix_sessions')")) || !(await any(""))) out.silent = true;
+  }
+  out.good = goodNews(out);
   // the recorded demo's estimate for its project (src/demo.ts), until that project's first page load with measured
   // checks arrives (runtime 0.3.0-beta.5 on the live site): from then on, in every period, its measured counts
   const demo = demoData(p.name);
   if (!demo || !p.last_event) return out;
   const measured = await db.prepare("SELECT 1 AS ok FROM daily WHERE token = ? AND metric = 'check_loads' LIMIT 1").bind(p.token).first();
-  return measured ? out : applyDemo(out, demo, now);
+  if (measured) return out;
+  // the estimate is not this app's own news
+  const { good: _, wins: __, silent: ___, ...est } = applyDemo(out, demo, now);
+  return est;
 }
 
 // --------------------------------------------------------------------------------------------- retention

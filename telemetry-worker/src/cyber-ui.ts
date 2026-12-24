@@ -23,7 +23,7 @@ const CORE = `<div class="cy-head"><span class="cy-verdict" id="cy-verdict" role
 
 /** The dashboard section; `api` is the project's endpoint. */
 export function cyberSection(api: string): string {
-  return `<section class="blk" id="cyber" data-v="cyber" data-both data-cyber="${esc(api)}" aria-labelledby="cy-h">
+  return `<section class="blk" id="cyber" data-v="cyber" data-cyber="${esc(api)}" aria-labelledby="cy-h">
   <div class="blk-h"><h2 id="cy-h">Cyber Safe</h2><span class="aside" id="cy-when"></span></div>
   ${CORE}
   <details class="cy-more" id="cy-add"><summary>Add something we missed</summary>

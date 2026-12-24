@@ -428,24 +428,36 @@ New in `0.3.0-beta.2` (2026-10-25). A **visit** is a run of page views with no g
   `genclass.analytics.endpoint` with your own endpoint and no token), holding `{ "v": <visit id>, "t": <time of the
   last page view or event, ms>, "r": 1 }`. The visit id is 16 random hex characters (`crypto.getRandomValues`). A page
   view more than 30 minutes after `t`, or a page load that comes from another site or from a link with utm values,
-  starts a new visit with a new id. `r` only says that this browser had a visit before, which is all "new or
+  starts a new visit with a new id. From the release after `0.3.3`, coming back from a payment or sign-in page (Stripe,
+  PayPal, Google sign-in, GitHub and others in a fixed list, or an address that starts with `auth.`, `login.`,
+  `checkout.` or the like) within those 30 minutes goes on with the visit, and so does reloading a page.
+  `r` only says that this browser had a visit before, which is all "new or
   returning" means: there is no visitor id. It is written only while analytics run (so never with any opt-out below,
   GPC or on a local host by default) and `runtime.analytics.stop()` removes it. With storage blocked, a visit lasts
   the page load and `returning` is not sent.
 - **Where a visit came from**, on the view that opened it: the referring site's host only (`google.com`, never its
   path or query; your own site is not a source), and the `utm_source`, `utm_medium` and `utm_campaign` values of the
-  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). No other query
-  parameter is read.
+  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). From the release
+  after `0.3.3`, a value with an `@` in it, an e-mail address, is not sent. No other query parameter is read.
 - **The device class, browser family and OS family**, from the user agent and its hints, as one of the buckets listed
   under the [`interactions` event](#interactions-event) above. The user agent string itself is never sent.
 - **The country** is the collector's own coarse `request.cf.country` (two letters), as for every batch, counted once
-  per visit.
+  per visit and kept with it (below).
 
-The collector keeps per visit only a hash of the app's token and the visit id (never the id itself), when it started
-and was last seen, its entry and exit page, its number of page views and the routes of its first 50 page views in
-order, and deletes it 90 days after the visit started. That is what the dashboard's entry and exit pages, pages per
+The collector's row for a visit holds only a hash of the app's token and the visit id (never the id itself), when it
+started and was last seen, its entry and exit page, its number of page views, the routes of its first 50 page views in
+order and of the pages it reached for the first time after those, whether the first of them was a reloaded tab, where it
+came from (the `utm_source` value, one with a dot only when it is a site GenClass knows, since it may be an e-mail
+address; else the referring host, else direct; or that it was a script, not a person), its country and whether the
+browser had visited before; never the visitor's e-mail address, IP address or city, and no name unless the app puts one
+in a page's path or a link. It is deleted 90 days after the visit started.
+That is what the dashboard's entry and exit pages, pages per
 visit and **funnels** come from: an app defines up to 5 funnels of 2 to 6 routes on its dashboard (stored with the
-app), and each step counts the visits that reached the steps before it in that order.
+app), and each step counts the visits that reached the steps before it in that order. The app's owner can also mark
+pages that mean a purchase, a sign-up, a sent form or a booking, or a key page: the visits that reached them are
+counted, and the latest are described ("a new visitor from ChatGPT, in Canada"). When exactly one recording
+([Live Watch](#live-watch-and-recordings-beta)) fits such a visit (the same page reached, the same country where both
+are known, started within 3 minutes) and no other such visit from that country was going on, the dashboard links it.
 
 **Never recorded:** element text, labels, `alt`, `title`, placeholders, input values or what was typed, mouse
 coordinates, the order or timing of clicks, the query string or fragment (beyond the three utm values), the
@@ -457,8 +469,8 @@ events inside `[data-genclass-ignore]` are not counted.
 
 They never reach the model or a decision: they are recorded by their own listeners (a separate file the runtime loads
 only when analytics are on), outside GenClass's event log, and change nothing on the page in any mode. The
-maintainers use `interactions` events only for the app's dashboard and its export, never for model training or
-evaluation.
+maintainers use `interactions` events only to show the app's owner their own app (the dashboard, the email reports, the
+`genclass` command and the export), never for model training or evaluation.
 
 **After consent:** `runtime.analytics.start()` turns them on later (for example once a visitor accepts analytics in
 your consent banner), `runtime.analytics.stop()` turns them off, drops the counts not sent yet and removes the visit
@@ -557,7 +569,9 @@ or at https://genclass.dev/start.
   token is created) can see aggregated diagnostics for that token (decisions, detections by diagnosis, possible
   detections (the `detect` events with `tier: "possible"`, shown apart), actions, the app's hostnames, top routes and
   protected functions, model load, backend and latency, versions; with interaction analytics on, page views, visits,
-  their sources, devices, countries, entry and exit pages and the app's funnels) and its recent detections. Dashboard
+  their sources, devices, countries, entry and exit pages, the app's funnels, how many visits reached the pages its
+  owner marked, and for the latest of those visits when it was, its source, its country, whether the browser had
+  visited before and the recording that fits it) and its recent detections. Dashboard
   data is also deleted after 90 days (visits after 90 days on every plan). From runtime `0.3.0-beta.5` it also shows
   the measured visual checks' counts per check and page and their runtime fixes, as their own kind ("measured
   check"), never as model detections.
@@ -574,7 +588,10 @@ or at https://genclass.dev/start.
   approved its changes (or passed `--yes`): it sends one request, `POST https://genclass.dev/api/projects` with
   `{ "name": <package.json name, at most 80 characters> }`. The collector keeps one record per project: the token,
   that name, the creation time, the times of the first and the last batch, a SHA-256 hash of the dashboard secret
-  (never the secret itself) and, when the app belongs to a genclass.dev account, that account. Project records have
+  (never the secret itself) and, when the app belongs to a genclass.dev account, that account; with interaction
+  analytics on, also its funnels, the pages its owner marked, and the firsts and round numbers it reached (its first
+  purchase, 100 visits).
+  Project records have
   no automatic expiry; the aggregated dashboard data does (90 days). To delete a project and its dashboard data,
   write to the contact in [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) with the
   token.

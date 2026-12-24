@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ACTION_NAMES, CHECK_DO, checkFixed, checkOf, CHECKS, didAct, fixAllPrompt, fixPrompt, impactOf, markdown, problemList, TYPES, typeOf } from "../src/kinds.mjs";
-import { impactOf as dashboardImpactOf } from "../../../telemetry-worker/src/impact.js";
+import { ACTION_NAMES, CHECK_DO, checkFixed, checkOf, CHECKS, didAct, fixAllPrompt, fixPrompt, impactOf, markdown, problemList, RAGE_FEW, TYPES, typeOf, URGENT, urgent } from "../src/kinds.mjs";
+import { impactOf as dashboardImpactOf, RAGE_FEW as DASHBOARD_RAGE_FEW, URGENT as DASHBOARD_URGENT, urgent as dashboardUrgent } from "../../../telemetry-worker/src/impact.js";
 import { appOf, STATS } from "./stats.js";
 
 // the page's script is a string in a template literal: \\u201c there is “ in the browser
@@ -74,10 +74,10 @@ describe("genclass fix: the kinds and their texts (src/kinds.mjs) are the dashbo
     expect(`${one}${all}`).not.toContain("gc_AbCdEf");
   });
 
-  it("problemList: the model's kinds and the measured checks, what stops visitors first, without `expected`", () => {
+  it("problemList: the model's kinds and the measured checks, what stops visitors first and what is urgent before the rest of it, without `expected`", () => {
     const list = problemList(STATS.breakdowns);
-    expect(list.map((x) => [x.key, x.count, x.check])).toEqual([["duplicate", 14, false], ["stale", 11, false], ["failing", 3, false], ["text-invisible", 6, true], ["image-broken", 3, true], ["odd_plugin_kind", 2, false]]);
-    expect(list[1]!.where).toEqual([{ route: "/search", count: 9 }, { route: "/checkout", count: 2 }]);
+    expect(list.map((x) => [x.key, x.count, x.check])).toEqual([["duplicate", 14, false], ["failing", 3, false], ["stale", 11, false], ["text-invisible", 6, true], ["image-broken", 3, true], ["odd_plugin_kind", 2, false]]);
+    expect(list[2]!.where).toEqual([{ route: "/search", count: 9 }, { route: "/checkout", count: 2 }]);
     expect(problemList({})).toEqual([]);
     // a kind this file does not know keeps its own name, made readable, and nothing is said about it
     expect(typeOf("odd_plugin_kind")).toEqual({ name: "Odd plugin kind", what: "", fix: "" });
@@ -86,6 +86,18 @@ describe("genclass fix: the kinds and their texts (src/kinds.mjs) are the dashbo
     expect(didAct({ tier: "acted", executed: true, ran: "discard" })).toBe(true);
     expect(didAct({ tier: "acted", executed: true, ran: "deliver" })).toBe(false);
     expect(didAct({ tier: "detect", executed: false, ran: null })).toBe(false);
+  });
+
+  it("a kind named like something every object has is no kind GenClass has: counted under Other, and nothing breaks", () => {
+    for (const k of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
+      const list = problemList({ detect_diagnosis: [{ key: k, count: 2 }], detect_issue: [{ key: `${k}\t/a`, count: 2 }] });
+      expect(list).toEqual([{ key: expect.any(String), count: 2, check: false, where: [{ route: "/a", count: 2 }] }]);
+      expect(typeOf(list[0]!.key).what).toBe("");
+      expect([typeOf(k).what, checkOf(k).what]).toEqual(["", ""]);
+      const kind = { key: k, count: 2, check: false, where: [{ route: "/a", count: 2 }] };
+      expect(`${fixPrompt("shop", "7d", kind)}${fixPrompt("shop", "7d", { ...kind, check: true })}`).not.toMatch(/\[object |function |undefined/);
+    }
+    expect(problemList({ detect_diagnosis: [{ key: "__proto__", count: 2 }], detect_issue: [{ key: "__proto__\t/a", count: 2 }] })).toEqual([{ key: "(unknown)", count: 2, check: false, where: [{ route: "/a", count: 2 }] }]);
   });
 
   it("each kind is in the dashboard's group (telemetry-worker/src/impact.ts), and cosmetic ones come last in the prompt, whatever they count", () => {
@@ -97,6 +109,11 @@ describe("genclass fix: the kinds and their texts (src/kinds.mjs) are the dashbo
     expect(all.indexOf("Cosmetic (how the page looks, not what it does), to do last:")).toBeGreaterThan(all.indexOf("Slow operations"));
     expect(all.indexOf("Layout shifts")).toBeGreaterThan(all.indexOf("to do last:"));
     expect(PAGE).toContain("Cosmetic (how the page looks, not what it does), to do last:");
+  });
+
+  it("what is urgent is the dashboard's and the email's rule (telemetry-worker/src/impact.ts urgent)", () => {
+    expect([URGENT, RAGE_FEW]).toEqual([DASHBOARD_URGENT, DASHBOARD_RAGE_FEW]);
+    for (const check of [false, true]) for (const key of Object.keys(check ? CHECKS : TYPES)) for (const count of [1, 3]) for (const route of ["/checkout", "/search"]) expect([key, count, route, urgent({ key, count, check, where: [{ route, count }] })]).toEqual([key, count, route, dashboardUrgent({ key, count, check }, [route])]);
   });
 
   it("the Markdown report has the dashboard's sections and numbers", async () => {

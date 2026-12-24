@@ -169,7 +169,7 @@ const CHEV_R = chev("m9 18 6-6-6-6");
 /** The two views' markup (the client fills them). */
 export function watchSections(): string {
   const play = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>';
-  return `<section class="lw-view" id="live" data-v="live" data-both aria-label="Live Watch">
+  return `<section class="lw-view" id="live" data-v="live" aria-label="Live Watch">
   <div class="lw-top">
     <div class="lw-now" aria-live="polite"><span class="dot" id="lw-dot"></span><b id="lw-count">0</b><span id="lw-subt">on your site now</span><span class="lw-split" id="lw-split"></span><span class="bdg warning hidden" id="lw-sample">Sample data</span><span class="bdg">Beta</span></div>
     <div class="lw-tools">
@@ -193,7 +193,7 @@ export function watchSections(): string {
     </aside>
   </div>
 </section>
-<section class="lw-view" id="recordings" data-v="recordings" data-both aria-label="Recordings">
+<section class="lw-view" id="recordings" data-v="recordings" aria-label="Recordings">
   <div id="rc-body"><p class="quiet">Loading recordings…</p></div>
 </section>
 <div class="rc-player" id="rc-player" role="dialog" aria-modal="true" aria-label="Recording">

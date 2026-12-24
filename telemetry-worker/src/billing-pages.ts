@@ -1331,11 +1331,11 @@ ${rows}
   }
 
   const html = `<style nonce="${nonce}">${EXTRA_CSS}</style>
-<section class="blk paid" id="forwarding" data-v="forwarding" data-both>
+<section class="blk paid" id="forwarding" data-v="forwarding">
   <div class="blk-h"><h2>Forwarding</h2><span class="aside">${fw ? "New detections" : esc(plansWith("forwarding"))}</span></div>
   ${forwarding}
 </section>
-<section class="blk paid" id="export" data-v="export" data-both>
+<section class="blk paid" id="export" data-v="export">
   <div class="blk-h"><h2>Export</h2><span class="aside">${ex ? "File or API" : esc(plansWith("export"))}</span></div>
   ${exportHtml}
 </section>
