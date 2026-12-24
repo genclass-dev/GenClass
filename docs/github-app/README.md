@@ -48,6 +48,9 @@ private ones with a free genclass.dev account ([Plans](#plans)).
    npm i -D @genclass/playwright @genclass/runtime
    ```
 
+   If your app already has `@genclass/runtime`, run `npm install @genclass/runtime@latest` and then
+   `npm i -D @genclass/playwright` instead, so the runtime stays in `dependencies`.
+
    ```ts
    // playwright.config.ts
    use: { genclass: { chaos: { seed: 1, delayMs: [0, 600] } } },

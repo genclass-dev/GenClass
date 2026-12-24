@@ -37,6 +37,15 @@ outcome, and the fixture logs nothing to the page's console. No runtime dependen
 npm install -D @genclass/playwright @genclass/runtime
 ```
 
+If your app already has `@genclass/runtime`, use these two lines instead. The line above would move it from
+`dependencies` to `devDependencies`, and a 0.2.x that is in `devDependencies` would stay as it is, which makes the next
+`npm ci` fail:
+
+```bash
+npm install @genclass/runtime@latest
+npm install -D @genclass/playwright
+```
+
 Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later (npm's `latest` is; 0.2.x has no agent entry,
 so the fixture stops with an error naming it). The package is ESM only. A test
 project that is CommonJS (no `"type": "module"`) needs Node 20.19+ or 22.12+, where `require` loads ES modules, and,
@@ -89,7 +98,7 @@ Set in `use` in the config, or `test.use({ genclass: {...} })` in a spec or a `d
 | `model` | `"skip"` | `"skip"`: no model download; the file carries the runtime's witnesses, facts computed without the model, and no model confidences. `"load"`: the runtime loads its model (from `modelUrl`, else the package default on jsDelivr: 13 MB, cached by the browser) and the file also carries its detections with their confidence. |
 | `modelUrl` | package default | With `model: "load"`: a model directory URL (the runtime's `model.baseUrl`). |
 | `chaos` | off | Seeded network chaos (below): an object, or `true` for the defaults. Off unless given. |
-| `outDir` | `genclass` in the project's `outputDir` | Where the files go, relative to the config's directory. The default (test-results/genclass) is emptied by Playwright at the start of each run, so files of an earlier run are never read as more seeds. The reporter reads it by default. |
+| `outDir` | `genclass` in the project's `outputDir` | Where the files go, relative to the config's directory. The default (test-results/genclass) is emptied by Playwright at the start of each run, so files of an earlier run are never read as more seeds. The reporter reads it by default; when you name another folder here, name it in the reporter's `dir` too. |
 | `runtimeDir` | the installed package's `dist/` | `@genclass/runtime`'s `dist/` directory, when it is not resolvable from your project. |
 
 ### Chaos
@@ -192,7 +201,7 @@ For a suite that already exists: no import changes in a spec, nothing is added t
 runs your own Playwright with GenClass on the pages your tests open:
 
 ```bash
-npm install -D @genclass/playwright @genclass/runtime
+npm install -D @genclass/playwright @genclass/runtime   # an app that already has the runtime: see "Install"
 npx -p @genclass/playwright genclass-playwright-run   # every argument goes to "playwright test": --project, --grep, a file, ...
 ```
 
