@@ -98,7 +98,7 @@ Set in `use` in the config, or `test.use({ genclass: {...} })` in a spec or a `d
 | `model` | `"skip"` | `"skip"`: no model download; the file carries the runtime's witnesses, facts computed without the model, and no model confidences. `"load"`: the runtime loads its model (from `modelUrl`, else the package default on jsDelivr: 13 MB, cached by the browser) and the file also carries its detections with their confidence. |
 | `modelUrl` | package default | With `model: "load"`: a model directory URL (the runtime's `model.baseUrl`). |
 | `chaos` | off | Seeded network chaos (below): an object, or `true` for the defaults. Off unless given. |
-| `outDir` | `genclass` in the project's `outputDir` | Where the files go, relative to the config's directory. The default (test-results/genclass) is emptied by Playwright at the start of each run, so files of an earlier run are never read as more seeds. The reporter reads it by default; when you name another folder here, name it in the reporter's `dir` too. |
+| `outDir` | `genclass` in the project's `outputDir` | Where the files go, relative to the config's directory. The default (test-results/genclass) is emptied by Playwright at the start of each run, so files of an earlier run are never read as more seeds. The reporter reads it by default; when you name another folder here, name it in the reporter's `dir` too, and if it is outside `outputDir`, empty it before each run. |
 | `runtimeDir` | the installed package's `dist/` | `@genclass/runtime`'s `dist/` directory, when it is not resolvable from your project. |
 
 ### Chaos
@@ -198,11 +198,13 @@ Limits, as they are today:
 ## Without changing your tests
 
 For a suite that already exists: no import changes in a spec, nothing is added to `playwright.config`. One command
-runs your own Playwright with GenClass on the pages your tests open:
+runs your own Playwright with GenClass on the pages your tests open. Every argument you add goes to `playwright test`:
+`--project`, `--grep`, a file, ... If your app already has `@genclass/runtime`, use the two install lines of
+[Install](#install) instead of the first line here:
 
 ```bash
-npm install -D @genclass/playwright @genclass/runtime   # an app that already has the runtime: see "Install"
-npx -p @genclass/playwright genclass-playwright-run   # every argument goes to "playwright test": --project, --grep, a file, ...
+npm install -D @genclass/playwright @genclass/runtime
+npx -p @genclass/playwright genclass-playwright-run
 ```
 
 Keep the `-p @genclass/playwright`: it names the package the command is in. npx runs the copy installed in your

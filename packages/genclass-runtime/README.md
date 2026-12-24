@@ -15,7 +15,7 @@ failures, and `heal` is experimental.
 ## What should I run instead?
 
 ```bash
-npx @genclass/runtime init                  # the newest 0.3 release, npm's latest
+npx @genclass/runtime init
 npx @genclass/runtime init --token gc_...   # use a token you already have (no call to genclass.dev)
 npx @genclass/runtime init --no-token       # no token, no call to genclass.dev
 ```
