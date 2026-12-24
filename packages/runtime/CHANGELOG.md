@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Coming back from paying or signing in is the same visit.** With interaction analytics on, every page load that came
+  from another site opened a new visit, so someone back from Stripe or Google sign-in counted twice, the second time as
+  a visit from there. Within 30 minutes such a return now goes on with the visit it left (a fixed list of payment and
+  sign-in hosts, GitHub, Discord and Facebook among them, and addresses that start with `auth.`, `login.`, `checkout.` or
+  the like), so an app that sends people through one counts fewer visits than before. Reloading a page that was reached
+  from another site or a tagged link no longer opens a second visit either. Nothing new is sent.
+- **An e-mail address in a link's `utm_` value is not sent.** `?utm_source=jane.doe@example.com` was sent as
+  `jane.doeexample.com`. A value with an `@` is left out now.
+- **The dashboard says what goes well next to what to fix.** The runtime sends nothing more for it. For an app with
+  interaction analytics on, the collector now keeps with each visit where it came from, its country and whether the
+  browser had visited before (deleted after 90 days as the visit is), and counts the visits that reached a page the app's
+  owner named as a purchase, a sign-up, a form or a key page.
+
 ## 0.3.3 (2026-12-23)
 
 - **Live Watch no longer sends text typed in an editor, nor the tokens a page holds.** Up to 0.3.2 only the value of an

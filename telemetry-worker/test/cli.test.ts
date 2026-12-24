@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { appKey, askModel, byWeight, DEFAULT_MODEL, designsFromAnswer, ideasFromAnswer, liveDesigns, MAX_DESIGNS, MAX_IDEAS, MODEL_URL, MODELS_URL, planFromAnswer, readDigest, resetStandIns, siteAddress, standIn, suggestionLimits } from "../src/suggest.js";
 import { FREE, PLANS } from "../src/plans.js";
 import { CLI_DASHBOARD_FROM } from "../src/cli.js";
+import { evidenceOf } from "../src/evidence.js";
 import { advance, asking, call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setPlan, setup, signedIn } from "./account-helpers.js";
 import { APP_ID, fakeGithub, githubSetup, INSTALLATION, OWNER, REPO } from "./github-helpers.js";
 
@@ -460,6 +461,53 @@ describe("genclass command: GET /api/cli/app (src/cli.ts)", () => {
     expect(await old.json()).toMatchObject({ ok: false, reauth: true });
     // and the route the dashboard page reads is still the browser's only
     expect((await call(env, "GET", `/api/account/projects/${app.id}/stats`, { bearer: me.bearer, origin: null })).status).toBe(403);
+  });
+});
+
+describe("genclass command: GET /api/cli/app and the app's recordings", () => {
+  it("says how many problems only recordings show, as the dashboard counts them; leaves it out when they cannot be read", async () => {
+    const { env, sql } = setup();
+    setNow(new Date(Date.parse(CLI_DASHBOARD_FROM) + 3_600_000));
+    const me = await cliUser(env);
+    const app = await createApp(env, me.cookie, "Shop");
+    await sendBatch(env, app.token, [{ t: "session", host: "shop.example", route: "/" }]);
+    const ask = async (range = "7d") => (await (await call(env, "GET", `/api/cli/app?id=${app.id}&range=${range}`, { bearer: me.bearer, origin: null })).json()) as any;
+    expect((await ask()).recorded).toBe(0);
+    const put = async (rec: string, hoursAgo: number, errors: [string, string][]) => {
+      const at = new Date(now().getTime() - hoursAgo * 3_600_000).toISOString();
+      const story = { v: 2, chunks: 1, ms: 20_000, pages: [{ i: 0, t: 0, ms: 20_000, route: errors[0]![0] }], steps: [], clicks: [], problems: errors.map(([r, s], i) => ({ t: 12_000 + i, p: 0, r, k: "error", s, n: 1 })) };
+      await env.DB!.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at, device, dur_ms, pages, clicks) VALUES (?, ?, '2026-11', ?, ?, 'desktop', 20000, 1, 1)").bind(app.token, rec, at, at).run();
+      await env.DB!.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?)").bind(app.token, rec, at, at, JSON.stringify(story)).run();
+    };
+    await put("00000000000000aa", 1, [["/checkout", "TypeError: x"]]);
+    await put("00000000000000bb", 72, [["/cart", "TypeError: y"]]);
+    // one Cluks looked at and called cosmetic is nothing to fix
+    await put("00000000000000cc", 1, [["/about", "TypeError: z"]]);
+    const checked = [{ key: "js-error|/about|TypeError: z", verdict: "cosmetic", seen: "Nothing changed.", cost: "", fix: "", visits: 1, of: 3, left: 0, again: 0, recs: [] }];
+    await env.DB!.prepare("INSERT INTO cluks_insights (token, made, visits, result) VALUES (?, ?, 3, ?)").bind(app.token, now().toISOString(), JSON.stringify({ v: 3, visits: 3, headline: "", intro: "", suggestions: [], checked })).run();
+    const page = (await (await call(env, "GET", `/api/account/projects/${app.id}/cluks/problems?range=7d`, { cookie: me.cookie })).json()) as any;
+    expect(page.problems.map((x: any) => [x.kind, x.page, x.impact === "cosmetic"]).sort()).toEqual([["js-error", "/about", true], ["js-error", "/cart", false], ["js-error", "/checkout", false]]);
+    const j = await ask();
+    expect(j.recorded).toBe(2);
+    expect((await ask("24h")).recorded).toBe(1);
+    // rage clicks among them are said, so that the command does not count them twice
+    expect(j).not.toHaveProperty("recorded_rage");
+    const at = now().toISOString();
+    const raged = { v: 2, chunks: 1, ms: 20_000, pages: [{ i: 0, t: 0, ms: 20_000, route: "/pricing" }], steps: [], clicks: [{ t: 5_000, p: 0, x: 1, y: 1, w: 1400, k: "k:Buy", g: "button", l: "Buy", r: 1 }], problems: [] };
+    await env.DB!.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at, device, dur_ms, pages, clicks) VALUES (?, '00000000000000dd', '2026-11', ?, ?, 'desktop', 20000, 1, 5)").bind(app.token, at, at).run();
+    await env.DB!.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, '00000000000000dd', ?, ?, ?)").bind(app.token, at, at, JSON.stringify(raged)).run();
+    // listed only once Cluks saw them do nothing, as on the dashboard
+    expect(await ask()).not.toHaveProperty("recorded_rage");
+    const seen = evidenceOf([{ rec: "00000000000000dd", story: JSON.stringify(raged), last_at: at } as never], now())[0]!;
+    const real = { key: seen.key, verdict: "real", seen: "They pressed Buy and nothing happened.", cost: "", fix: "", visits: 1, of: 4, left: 0, again: 0, recs: seen.recs };
+    await env.DB!.prepare("UPDATE cluks_insights SET result = ? WHERE token = ?").bind(JSON.stringify({ v: 3, visits: 4, headline: "", intro: "", suggestions: [], checked: [...checked, real] }), app.token).run();
+    expect(await ask()).toMatchObject({ recorded: 3, recorded_rage: true });
+    // the count and nothing of the recordings themselves
+    expect(JSON.stringify(j)).not.toMatch(/TypeError|00000000000000/);
+    sql.db.exec("DROP TABLE watch_stories");
+    const without = await ask();
+    expect(without).not.toHaveProperty("recorded");
+    expect(without.name).toBe("Shop");
   });
 });
 

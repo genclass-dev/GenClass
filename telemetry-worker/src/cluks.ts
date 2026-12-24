@@ -200,14 +200,14 @@ export function searchDocs(d: Docs, text: string, maxSections = DOC_SECTIONS, ma
 
 /** The places Cluks can open: where each is, what it is called and what it shows (the dashboard's own words). */
 export const PLACES: Record<string, { label: string; app: boolean; owner?: boolean; at: (id: string) => string; about: string }> = {
-  overview: { label: "Project overview", app: true, at: (id) => `/account/apps/${id}#top`, about: "the status line (how the app is doing), the key numbers, problems over time, and Needs attention: the worst problems first, each with a prompt for a coding agent" },
+  overview: { label: "Project overview", app: true, at: (id) => `/account/apps/${id}#top`, about: "the status line (how the app is doing), the key numbers, problems over time, To fix: the worst problems first, each with a prompt for a coding agent, and Going well: purchases, sign-ups and where visits came from" },
   problems: { label: "Problems", app: true, at: (id) => `/account/apps/${id}#found`, about: "every kind of problem GenClass found, where it happened, how to fix it, and possible issues (lower confidence)" },
   pages: { label: "Pages", app: true, at: (id) => `/account/apps/${id}#where`, about: "which pages have problems, worst first" },
   actions: { label: "Actions", app: true, at: (id) => `/account/apps/${id}#did`, about: "where GenClass stepped in on a page, and what it did" },
   activity: { label: "Activity", app: true, at: (id) => `/account/apps/${id}#recent-s`, about: "the latest detections, newest first" },
   live_watch: { label: "Live Watch", app: true, at: (id) => `/account/apps/${id}#live`, about: "every visitor's screen as it happens (beta)" },
   recordings: { label: "Recordings", app: true, at: (id) => `/account/apps/${id}#recordings`, about: "replays of visits: every page, click and scroll, with typed text hidden" },
-  visitors: { label: "Visitors", app: true, at: (id) => `/account/apps/${id}#visits`, about: "visits, sessions, sources, devices, entry and exit pages, funnels, clicks, rage clicks, dead clicks and navigation" },
+  visitors: { label: "Visitors", app: true, at: (id) => `/account/apps/${id}#visits`, about: "visits, sessions, sources, devices, entry and exit pages, funnels, good events (the pages that mean a purchase, a sign-up or a form), clicks, rage clicks, dead clicks and navigation" },
   health: { label: "Health", app: true, at: (id) => `/account/apps/${id}#health-s`, about: "whether GenClass runs well on visitors' devices: model loading, latency, fail-opens" },
   mcp: { label: "MCP", app: true, at: (id) => `/account/apps/${id}#mcp`, about: "connecting a coding agent (Claude Code, Codex, Cursor) so it can read these problems and fix them; the agent link" },
   closed_loop: { label: "Closed loop", app: true, at: (id) => `/account/apps/${id}#loop`, about: "how the coding agent finds, fixes and proves each problem" },

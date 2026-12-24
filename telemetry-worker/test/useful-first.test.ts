@@ -46,7 +46,7 @@ function stats(kinds: [string, number][], checks: [string, number][]): Stats {
     check_kind: checks.map(([key, count]) => ({ key, count })),
     check_issue: checks.map(([k, count]) => ({ key: `${k}\t/`, count })),
   };
-  st.totals = { ...st.totals, sessions: 1000, detections: kinds.reduce((n, k) => n + k[1], 0), checks: checks.reduce((n, k) => n + k[1], 0) };
+  st.totals = { ...st.totals, ix_rage: 0, sessions: 1000, detections: kinds.reduce((n, k) => n + k[1], 0), checks: checks.reduce((n, k) => n + k[1], 0) };
   return st;
 }
 const rec = (o: Partial<Recorded> = {}): Recorded => ({ key: "k", kind: "js-error", what: MSG, title: MSG, page: "/checkout", impact: "breaks", visits: 3, of: 40, times: 5, left: 2, again: 1, on: 0, recs: [{ rec: "00000000000000aa", at: 42_000 }], ...o });
@@ -61,7 +61,7 @@ describe("dashboard: what stops visitors comes first", () => {
     const r = await open(st, null, {});
     expect(r.titles("#advisor article h3 > span:not(.key):not(.bdg)")).toEqual(["Scroll locked", "Double submits", "Slow operations"]);
     expect(r.titles("#issues > .find h3 > span:not(.key):not(.bdg)")).toEqual(["Scroll locked", "Double submits", "Slow operations"]);
-    expect(r.text("#advn")).toBe("Needs attention");
+    expect(r.text("#advn")).toBe("To fix");
     expect(r.text("#c-found")).toBe("5");
     expect(r.text("#c-trend")).toBe("942");
     expect(r.text("#tiles .v")).toBe("942");

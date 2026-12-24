@@ -63,14 +63,15 @@
 import { answer, appDigest, MAX_ASK_BYTES, readQuestion } from "./ask.js";
 import { accountContext, accountJson, accountProjects, authenticate, fail, lockedJson, makeLinkFor, ownedProject, projectJson, readableProject, readJson, upgradeJson, type Auth, type C } from "./auth.js";
 import { exportFor, integrationsFor, overBudget, tooMany, trialFor } from "./billing.js";
+import { recordedFor } from "./cluks-insights.js";
 import type { Env, HandleOptions } from "./collector.js";
-import { putFunnels, stats, stripAnalytics, lockPrompts, stripProblems } from "./dashboard.js";
+import { putFunnels, stats, stripAnalytics, lockPrompts, stripProblems, type Range } from "./dashboard.js";
 import { isKind, KINDS } from "./forward.js";
 import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
 import { personShare, type ModelCaller } from "./model-budget.js";
-import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pays, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
+import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pays, pickRange, priceText, problemsLock, projectAccess, RANGE_DAYS, viewRanges, type Access } from "./plans.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, giveBackRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, runKeys, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
@@ -245,6 +246,18 @@ export const CLI_DASHBOARD_FROM = "2026-11-12T10:00:00.000Z";
 /** How many of the most recent findings the terminal gets: what the browser dashboard reads (`genclass events`). */
 const APP_RECENT = 50;
 
+/**
+ * How many problems only the app's recordings show in the period (JavaScript errors, clicks that do nothing), the
+ * cosmetic ones left out: what the browser dashboard adds to its things to fix. A number, never a recording. Null when
+ * they cannot be read.
+ */
+async function recordedCount(c: C, token: string, range: Range): Promise<{ n: number; rage: boolean } | null> {
+  const seen = await recordedFor(c.db, c.now, token, RANGE_DAYS[range] ?? 1, { fix: false }).catch(() => null);
+  if (!seen) return null;
+  // the dashboard's own rule for rage clicks (src/pages.ts rageOf): one that is listed, whatever its group, is not counted again
+  return { n: seen.problems.filter((r) => r.impact !== "cosmetic" && (r.kind === "js-error" || r.kind === "rage-click" || r.kind === "dead-click")).length, rage: seen.problems.some((r) => r.kind === "rage-click") };
+}
+
 async function app(c: C): Promise<Response> {
   const a = await authenticate(c);
   if (!a) return fail(401, "not signed in");
@@ -266,8 +279,8 @@ async function app(c: C): Promise<Response> {
   const listed = hasProblems(access) ? await limitProblems(c.db, seen, p.token, access.plan, c.now, lock) : stripProblems(seen, lock);
   // how to fix each problem comes with a paid plan (entitlement `prompts`): the command prints the problems without it
   const view = hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(planUrl, countryOf(c.req), "prompts"));
-  const usage = await liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null);
-  return json(200, { ...view, recent: view.recent.slice(0, APP_RECENT), dashboard_url: projectJson(c, p).dashboard_url, usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+  const [usage, recorded] = await Promise.all([liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null), hasProblems(access) && !s.demo ? recordedCount(c, p.token, range) : null]);
+  return json(200, { ...view, recent: view.recent.slice(0, APP_RECENT), ...(recorded === null ? {} : { recorded: recorded.n, ...(recorded.rage ? { recorded_rage: true } : {}) }), dashboard_url: projectJson(c, p).dashboard_url, usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
 }
 
 async function suggest(c: C): Promise<Response> {

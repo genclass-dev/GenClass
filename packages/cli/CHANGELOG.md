@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **`genclass dashboard` shows what goes well next to what to fix.** It opens on one sentence, "412 visits, up 38%. 3
+  things to fix.", then "To fix": the three problems that matter most to a visitor, each with how often and the page.
+  Then "Going well": at most two good things, such as "9 purchases, 3 more than the week before" and the latest visit
+  behind it, or "38 visits came from ChatGPT". A side with nothing says so in one line.
+  - Problems are in the dashboard's order (what stops visitors, then what slows them; a double submit at checkout or a
+    request that keeps failing before the rest), no longer the most frequent first, here and in `genclass fix`. Five
+    rage clicks or more are one thing to fix. Cosmetic ones are counted in "and 3 more" and listed by `--all`, with every table that was there before.
+  - Problems only your recordings show (a JavaScript error, a click that does nothing) are counted too, with one line
+    that says they are on the dashboard.
+  - Purchases, sign-ups and forms are counted once you say on the dashboard which page means one. When GenClass has a
+    page to ask you about, the command says so; you answer on the dashboard.
+  - `dashboard --json` has the same under `good`, or `null` when the server sends none (an older or self-hosted
+    genclass.dev, which gets the screen as it was).
+- **A problem whose kind is a word like `constructor` no longer stops `dashboard` or `fix`.**
 - **Setup on Windows installs the version range it names.** The `^` in `@genclass/runtime@^0.3.2` was lost on the way to
   pnpm, yarn and bun, which could then pin the exact version.
 - **`genclass ask` says when GenClass's model is busy for the day.** genclass.dev now makes a limited number of model

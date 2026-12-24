@@ -543,7 +543,7 @@ describe("reports: the hourly run", () => {
     await sendBatch(env, app.token, [page("/")]);
     await reportSweep(env, new Date("2026-11-01T13:07:00Z"), noModel);
     await reportSweep(env, new Date("2026-11-02T13:07:00Z"), noModel);
-    expect(box.sent.slice(3).map((m) => m.subject)).toEqual(["GenClass daily report, Shop: all clear", "GenClass daily report, Shop: all clear"]);
+    expect(box.sent.slice(3).map((m) => m.subject)).toEqual(["GenClass daily report, Shop: all clear", "GenClass daily report, Shop: nothing arrived"]);
   });
 
   it("an account with no app is reminded three times too, and a new app starts three more", async () => {

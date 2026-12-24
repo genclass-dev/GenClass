@@ -1,5 +1,6 @@
-// The hourly run of GenClass reports (cron REPORT_CRON, src/index.ts): the reports that are due, then P0 alerts for
-// apps whose critical problems no report has told their owner about yet.
+// The hourly run of GenClass reports (cron REPORT_CRON, src/index.ts): first the look at what apps reached
+// (src/milestones.ts), then the reports that are due, then P0 alerts for apps whose critical problems no report has told
+// their owner about yet, then the short emails about good news.
 //
 // Invariants:
 // - A report is claimed before it is built: one statement moves the account's report_next to the next slot only if
@@ -20,18 +21,25 @@
 // - An alert goes out at most once a day per app and rule (report_alerts), only for P0 items, only to an account with
 //   alerts on and reports not 'off', and never in the same run as that account's report (the report holds the same
 //   items). Every email counts against the account's daily cap (src/report.ts claimSend).
+// - Good news alone goes out last, at most once a day per account, only for firsts and round numbers, to an account with
+//   alerts on that got no report and no alert in this run. Each is claimed before its email is sent and stays claimed
+//   when the send fails or the day's cap is used up: late good news is not worth a second try. Nothing of an app that is
+//   locked or whose plan has no visitor analytics is told. What a report showed is told: no email of its own follows.
+// - The look at what apps reached also runs without the EMAIL binding, and its failure stops nothing.
 // - Nothing here throws: each account runs in its own try/catch, and a failure leaves its slot moved on (the next
 //   slot tries again) rather than retrying every hour.
 
 import type { Env } from "./collector.js";
 import { dayKey, PROJECT_COLUMNS, stats, type D1Like, type Project } from "./dashboard.js";
-import { renderReport } from "./report-email.js";
+import { claimMoments, dueMoments, milestoneRetention, milestoneSweep, reportTold, type Moment } from "./milestones.js";
+import { goodEmail, goodPicks, renderReport } from "./report-email.js";
 import {
   ACCOUNT_REPORT_COLUMNS,
   ALERT_APPS,
   appItems,
   appReport,
   buildReport,
+  emailLinks,
   everyOf,
   hourlyWorthSending,
   MODEL_EVERY_MS,
@@ -45,7 +53,7 @@ import {
   type AccountRow,
   type Item,
 } from "./report.js";
-import { accountProjectsAccess } from "./plans.js";
+import { accountProjectsAccess, hasAnalytics } from "./plans.js";
 import { askConfirm, confirmedSql, confirmRetention, fillMailboxes, mailOf, notMigrated } from "./report-confirm.js";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -119,6 +127,8 @@ export async function runReport(env: Env, a: AccountRow, now: Date, f: Fetch): P
   const sent = await sendReport(env, r, renderReport(r), now);
   // a report covers the P0 items it lists: no alert for them for a day
   if (sent) await markAlerted(db, r.items.filter((i) => i.p === 0 && i.appId), now);
+  // and no email of its own for the good news it shows; what it had no room for is still to be told
+  if (sent) await reportTold(db, goodPicks(r).map((x) => ({ projectId: x.app.id, rules: x.item.rules ?? [] })), now);
   return sent;
 }
 
@@ -183,13 +193,29 @@ async function runAlert(env: Env, accountId: string, fresh: Item[], now: Date, f
   return sent;
 }
 
+/** One account's email about good news alone: what its apps reached, claimed, then sent. Whether an email went out. */
+async function runGood(env: Env, accountId: string, due: Moment[], now: Date): Promise<boolean> {
+  const db = env.DB!;
+  const shown = new Set((await accountProjectsAccess(db, accountId, env, now)).filter((x) => !x.access.locked && hasAnalytics(x.access)).map((x) => x.row.id));
+  const list = due.filter((m) => shown.has(m.projectId));
+  if (!list.length) return false;
+  const a = await db.prepare(`SELECT ${ACCOUNT_REPORT_COLUMNS} FROM accounts WHERE id = ?`).bind(accountId).first<AccountRow>();
+  if (!a?.email || (await mailOf(db, a.id, a.email)).state !== "ok") return false;
+  const mine = await claimMoments(db, accountId, list, now);
+  if (!mine.length) return false;
+  const to = { account: { id: a.id, email: a.email, verified: !!a.email_verified }, links: await emailLinks(env, a.id, originOf(env)) };
+  return sendReport(env, { kind: "good", ...to }, goodEmail({ ...to, generated: now.toISOString() }, mine), now);
+}
+
 /**
- * The hourly run. Returns what it sent, for the tests and the log. Without the database or the EMAIL binding it
- * sends nothing.
+ * The hourly run. Returns what it sent, for the tests and the log (`good`, the emails about good news alone, only when
+ * there was one). Without the database or the EMAIL binding it sends nothing.
  */
-export async function reportSweep(env: Env, now: Date, f: Fetch = fetch): Promise<{ reports: number; alerts: number }> {
+export async function reportSweep(env: Env, now: Date, f: Fetch = fetch): Promise<{ reports: number; alerts: number; good?: number }> {
   const db = env.DB;
-  const done = { reports: 0, alerts: 0 };
+  const done: { reports: number; alerts: number; good?: number } = { reports: 0, alerts: 0 };
+  // before the reports, so that a first reached this hour is in them
+  if (db) await milestoneSweep(db, now).catch(() => undefined);
   if (!db || !env.EMAIL) return done;
   await giveSlots(db, now);
   await fillMailboxes(db);
@@ -201,16 +227,27 @@ export async function reportSweep(env: Env, now: Date, f: Fetch = fetch): Promis
     now.toISOString(),
   );
   const reported = new Set<string>();
+  /** The accounts that got an email in this run. */
+  const mailed = new Set<string>();
   await inGroups(due, PARALLEL, async (a) => {
     if (!(await claim(db, a, now))) return;
     reported.add(a.id);
-    if (await runReport(env, a, now, f)) done.reports++;
+    if (!(await runReport(env, a, now, f))) return;
+    done.reports++;
+    mailed.add(a.id);
   });
   const alerts = await dueAlerts(env, now, reported);
   await inGroups([...alerts.entries()], PARALLEL, async ([id, items]) => {
-    if (await runAlert(env, id, items, now, f)) done.alerts++;
+    if (!(await runAlert(env, id, items, now, f))) return;
+    done.alerts++;
+    mailed.add(id);
   });
-  if (done.reports || done.alerts) console.log(`report: ${done.reports} reports and ${done.alerts} alerts sent`);
+  let good = 0;
+  await inGroups([...(await dueMoments(db, now, mailed)).entries()], PARALLEL, async ([id, list]) => {
+    if (await runGood(env, id, list, now)) good++;
+  });
+  if (good) done.good = good;
+  if (done.reports || done.alerts || good) console.log(`report: ${done.reports} reports, ${done.alerts} alerts and ${good} good-news emails sent`);
   return done;
 }
 
@@ -221,4 +258,5 @@ export async function reportRetention(db: D1Like, now: Date): Promise<void> {
     db.prepare("DELETE FROM report_sends WHERE day < ?").bind(new Date(now.getTime() - 3 * 86_400_000).toISOString().slice(0, 10)),
     db.prepare("DELETE FROM report_alerts WHERE sent < ?").bind(new Date(now.getTime() - 7 * 86_400_000).toISOString()),
   ]);
+  await milestoneRetention(db);
 }

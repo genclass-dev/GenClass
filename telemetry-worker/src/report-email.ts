@@ -1,4 +1,5 @@
-// The GenClass report as an email (src/report.ts builds it): a subject, an HTML body and a plain-text body.
+// The GenClass report as an email (src/report.ts builds it): a subject, an HTML body and a plain-text body. And the short
+// email for a first or a round number (goodEmail; src/milestones.ts has its words).
 //
 // Invariants:
 // - Pure: the same report gives the same email. Everything from outside (app and page names, the model's words,
@@ -6,7 +7,13 @@
 //   src/report.ts or here from the report's own origin.
 // - Summary first (the owner, 2026-11-15): a headline, a few short sentences (what happened, what to do first) and at
 //   most one button; the details follow below a rule. The model's summary leads only once an app has measured data;
-//   before that the lead is written here from the report's own items.
+//   before that the lead is written here from the report's own items. A critical problem comes first of all: it is the
+//   headline and the subject's first words, whatever went well.
+// - "To fix" next to "Going well" (the owner, 2026-12-23), once an app has sent data: at most three problems, by title
+//   only, on the wider side, and at most two good things on the other. Never padded: an empty side says so in one line.
+//   The good side, the traffic that opens the lead and the goal in the subject are src/wins.ts's words as they are; no
+//   number of visits is worked out here. What stands there is not said again below (the counts under the lead, a visit
+//   total under Visitors). Without good news to read (the recorded demo, an older report) the email is what it was.
 // - Looks like genclass.dev: black and green, square corners (no border-radius anywhere), 1px rules between sections
 //   instead of cards, no pills, dots or emoji. Light colours are inline; the dark ones come from one <style> block
 //   (prefers-color-scheme, and Outlook.com's data-ogsc/data-ogsb) for the clients that read it.
@@ -15,17 +22,21 @@
 // - Short to read: a prompt is a link to its signed page (/account/report/prompt), never a block of text, and the same
 //   setup step on several apps is one row. Only without a signed link (no INTEGRATIONS_KEY, or past the 60 links a
 //   report signs) is a prompt printed, and then only a short one; the plain-text body always has them all.
-// - The details and their order: Free's half, what needs fixing (critical, then important), setup when an app is not
-//   connected, the apps' numbers, code changes, visitors, security, setup otherwise, worth a look, the cosmetic issues
-//   as one line with their names and counts (never counted in the subject, the headline or a section), suggestions, website
-//   design, then one quiet line for the sections with nothing new, and how to change or stop these emails. Every
+// - The details and their order, under the lead and its two lists: Free's half, what needs fixing (critical, then
+//   important), setup when an app is not connected, the apps' numbers, code changes, visitors, security, setup
+//   otherwise, worth a look, the cosmetic issues as one line with their names and counts (never counted in the subject,
+//   the headline or a section), suggestions, website design, then one quiet line for the sections with nothing new, and
+//   how to change or stop these emails. Every
 //   section is about the account's own sites: while GenClass has measured none of them and has no genclass suggest
 //   answer, the lead names the apps that send nothing yet and the details hold no generic ideas.
 // - An app on Free is counted, not listed: its problems' count shows with Pro's box, never its pages or prompts.
 
 import { esc } from "./escape.js";
 import { byImpact, impactOf } from "./impact.js";
-import { DESIGN_CHECKS, EVERY_WORDS, isCosmetic, measuredApps, PRIORITY_WORDS, showcasePrompt, type AppReport, type Every, type Item, type Priority, type Report } from "./report.js";
+import type { Moment } from "./milestones.js";
+import { DESIGN_CHECKS, EVERY_WORDS, isCosmetic, measuredApps, PRIORITY_WORDS, showcasePrompt, words, type AppReport, type Every, type Item, type Mailed, type Priority, type Report } from "./report.js";
+import { line } from "./suggest.js";
+import { MAX_ITEMS, WIN_KINDS, type GoodItem, type WinKind } from "./wins.js";
 
 /** Light colours (inline) and their dark twins (the <style> block): the dashboard's light theme and genclass.dev. */
 // genclass.dev's palette (the 2026-11-24 redesign: warm paper, soft ink, sage green; "dev mode" at night), with the
@@ -77,7 +88,7 @@ function cosmeticLine(r: Report): string {
 }
 const COSMETIC_NOTE = "They change how pages look, not what visitors can do.";
 /** Nothing needs attention and something cosmetic was found. */
-const onlyCosmetic = (r: Report): boolean => !counted(r).some((i) => i.section === "problems") && !hiddenProblems(r) && cosmeticOf(r).length > 0;
+const onlyCosmetic = (r: Report): boolean => !reporting(r).length && !counted(r).some((i) => i.section === "problems") && !hiddenProblems(r) && cosmeticOf(r).length > 0;
 const measured = measuredApps;
 /** Whether GenClass knows anything about the account's sites: a measured app, or a genclass suggest answer. */
 const knowsSites = (r: Report): boolean => measured(r).length > 0 || r.suggestions.length + r.suggestionsHidden + r.designs.length + r.designsHidden > 0;
@@ -91,6 +102,92 @@ const countLine = (c: Record<Priority, number>): string => ([0, 1, 2] as Priorit
 /** An item's name with no page and no other recorded name in it: a subject and an alert's headline are read as GenClass's own words. */
 const bareTitle = (i: Item): string => i.bare ?? i.title;
 
+// --------------------------------------------------------------------------------------------- to fix, going well
+
+/** The most problems "To fix" names. */
+const MAX_FIX = 3;
+/** Apps whose traffic stands on top of the two lists, when a report covers several. */
+const MAX_LINES = 3;
+/** The measured apps whose good news is known. */
+const heard = (r: Report): AppReport[] => measured(r).filter((x) => x.good);
+/** Whether the email has the two lists: a report about an app that sent data, not an alert, and not without good news to read. */
+const twoSided = (r: Report): boolean => r.kind !== "alert" && heard(r).length > 0;
+
+/**
+ * What there is to fix, in the report's order: the apps' problems, their request storms (the Security section's) and what
+ * keeps GenClass from working there. Not the cosmetic ones, traffic that jumped, account events or an app still to connect.
+ */
+const toFix = (r: Report): Item[] => r.items.filter((i) => i.appId && !isCosmetic(i) && (i.section === "problems" || i.rule.startsWith("kind:") || i.rule === "setup:stopped" || i.rule === "setup:model"));
+/** How many things a row of the list stands for: one, or every error behind "5 more errors in recordings". */
+const sized = (i: Item): number => (i.rule === "recorded:more" ? (i.count ?? 1) : 1);
+const things = (groups: Item[][]): number => groups.reduce((k, g) => k + (g[0]!.rule === "recorded:more" ? g.reduce((n, i) => n + sized(i), 0) : 1), 0);
+/** What an app past the plan's number of apps had: its dashboard is off, and no item of this report names any of it. */
+const behindLock = (x: AppReport): number => (x.locked ? x.totals.problems + (x.totals.errors ?? 0) + x.checks.filter((c) => impactOf(c.kind) !== "cosmetic").reduce((k, c) => k + c.count, 0) : 0);
+/** Problems this report counts and does not list (a plan's half, past its problems a month, an app past its apps): "nothing to fix" would be wrong. */
+const unlisted = (r: Report): number => hiddenProblems(r) + limited(r).reduce((k, x) => k + x.limit!.held, 0) + measured(r).reduce((k, x) => k + behindLock(x), 0);
+/** The apps that reported errors of their own (their Sentry SDK's): no item of this report names them, the dashboard does. */
+const reporting = (r: Report): AppReport[] => heard(r).filter((x) => (x.totals.errors ?? 0) > 0);
+/**
+ * The apps nothing arrived from in the period and no item says it of: an app that is quiet for more than three days has
+ * its own ("No data since"), and one that stopped after steady traffic is critical.
+ */
+const quiet = (r: Report): AppReport[] => measured(r).filter((x) => x.silent && !r.items.some((i) => i.appId === x.id && (i.rule === "silent" || i.rule === "setup:stopped")));
+/** "Nothing arrived from Shop"; "" when every app sent something. */
+const quietText = (r: Report): string => {
+  const q = quiet(r);
+  return !q.length ? "" : `Nothing arrived from ${q.length > 2 ? `${q.length} of your ${r.apps.length} apps` : andList(q.map((x) => x.name))}`;
+};
+/** What "To fix" says under its items, or in place of them. */
+function restToFix(r: Report): string[] {
+  const listed = toFix(r).length > 0;
+  const held = !listed && unlisted(r) ? `${plural(unlisted(r), "problem is", "problems are")} counted, not listed.` : "";
+  const said = [held, errorsText(r), quietText(r) && `${quietText(r)} in ${measured(r)[0]!.period}.`].filter(Boolean);
+  return said.length || listed ? said : ["Nothing to fix."];
+}
+/** "50 errors from Billing API, on the dashboard."; "" when no app reported any. */
+function errorsText(r: Report): string {
+  const from = reporting(r);
+  return !from.length ? "" : `${plural(from.reduce((k, x) => k + x.totals.errors!, 0), "error", "errors")} from ${r.apps.length > 1 ? andList(from.map((x) => x.name)) : "your app"}, on the dashboard.`;
+}
+
+/**
+ * The good things the email shows: at most MAX_ITEMS over all apps, in turn from each, so that one app does not take both
+ * while another has news; in a turn, what a visit reached (a purchase first) before where visits came from.
+ */
+export function goodPicks(r: Report): { app: AppReport; item: GoodItem }[] {
+  if (!twoSided(r)) return [];
+  const rank = (i: GoodItem): number => (WIN_KINDS.includes(i.key as WinKind) ? WIN_KINDS.indexOf(i.key as WinKind) : WIN_KINDS.length);
+  const turn = (k: number) => heard(r).flatMap((app) => (app.good!.items[k] ? [{ app, item: app.good!.items[k]! }] : [])).sort((x, y) => rank(x.item) - rank(y.item));
+  return Array.from({ length: MAX_ITEMS }, (_, k) => turn(k)).flat().slice(0, MAX_ITEMS);
+}
+/** The apps whose traffic is said on top: the one app's opens the lead, several stand over the two lists. */
+const onTop = (r: Report): AppReport[] => (twoSided(r) ? heard(r).filter((x) => x.good!.line).slice(0, MAX_LINES) : []);
+/** "412 visits, up 38%. " to open the lead of a report about one app; "" when visits are not counted. */
+const trafficText = (r: Report): string => (r.apps.length === 1 && onTop(r)[0] ? `${onTop(r)[0]!.good!.line}. ` : "");
+/** One thing to do next, when every app is small. */
+const nextOf = (r: Report): AppReport | null => (heard(r).every((x) => x.good!.next) ? heard(r)[0]! : null);
+
+/** "9 purchases" or "first purchase" for the subject: the first goal shown (a purchase, a sign-up or a form), with its app when there are several. */
+function goalOf(r: Report): string {
+  const g = goodPicks(r).find((x) => x.item.key === "purchase" || x.item.key === "signup" || x.item.key === "form");
+  // up to its first comma, which is not the one inside 1,234
+  return g ? `${g.item.title.split(", ")[0]!.replace(/^Your first /, "first ")}${r.apps.length > 1 ? ` on ${g.app.name}` : ""}` : "";
+}
+
+/** "just now", "5 minutes ago", "3 hours ago", "2 days ago" at the time of the report; "" for no time. */
+function ago(iso: string, at: string): string {
+  const min = Math.floor((Date.parse(at) - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(min)) return "";
+  if (min < 1) return "just now";
+  return `${min < 60 ? plural(min, "minute", "minutes") : min < 48 * 60 ? plural(Math.floor(min / 60), "hour", "hours") : plural(Math.floor(min / 1440), "day", "days")} ago`;
+}
+/** "Latest: a new visitor from ChatGPT, in Canada, 2 hours ago." */
+function latestText(r: Report, i: GoodItem): string {
+  if (!i.latest) return "";
+  const t = ago(i.latest.at, r.generated);
+  return `Latest: ${i.latest.who}${t ? `, ${t}` : ""}.`;
+}
+
 /** The subject line. Pure. */
 export function subjectOf(r: Report): string {
   const test = r.kind === "test" ? "[Test] " : "";
@@ -101,9 +198,11 @@ export function subjectOf(r: Report): string {
   if (!r.apps.length) return `${test}GenClass ${adj} report: add your first app`;
   const name = r.apps.length === 1 ? r.apps[0]!.name : `${r.apps.length} apps`;
   const lead = `${test}GenClass ${adj} report, ${name}`;
-  if (c[0] || (c[1] && measured(r).length)) return `${lead}: ${[c[0] ? `${c[0]} critical` : "", c[1] ? `${c[1]} important` : ""].filter(Boolean).join(", ")}`.slice(0, 200);
+  const say = (...xs: string[]): string => `${lead}: ${xs.filter(Boolean).join(", ")}`.slice(0, 200);
+  if (c[0] || (c[1] && measured(r).length)) return say(c[0] ? `${c[0]} critical` : "", c[1] ? `${c[1]} important` : "", goalOf(r));
   if (!measured(r).length) return `${lead}: finish setting up`;
-  return `${lead}: ${onlyCosmetic(r) ? "only cosmetic issues" : "all clear"}`;
+  // one app is named before the colon
+  return say(goalOf(r), smallOf(r) ? smallOf(r).toLowerCase() : r.apps.length === 1 ? "nothing arrived" : quietText(r).replace(/^N/, "n"));
 }
 
 const hiddenProblems = (r: Report): number => r.problemsHidden.reduce((n, x) => n + x.counts[0] + x.counts[1] + x.counts[2], 0);
@@ -136,7 +235,17 @@ function headlineOf(r: Report): string {
   if (!r.apps.length) return "Add your first app to GenClass";
   if (!measured(r).length) return notSending(r);
   if (c[1]) return `${plural(c[1], "important thing", "important things")} to look at`;
-  return `${onlyCosmetic(r) ? "Only cosmetic issues" : "All clear"} on ${appsName(r)}`;
+  return smallOf(r) ? `${smallOf(r)} on ${appsName(r)}` : quietText(r);
+}
+/**
+ * What the subject and the headline say when nothing is critical or important. "All clear" does not stand over a list of
+ * things to fix, nor over problems this plan counts and does not list, nor over errors the app reported itself, nor over
+ * an app that sent nothing ("": quietText says it).
+ */
+function smallOf(r: Report): string {
+  const fix = twoSided(r) ? things(grouped(toFix(r))) : 0;
+  const found = fix ? `${plural(fix, "thing", "things")} to fix` : unlisted(r) ? "Problems found" : reporting(r).length ? "Errors found" : "";
+  return found || (quiet(r).length ? "" : onlyCosmetic(r) ? "Only cosmetic issues" : "All clear");
 }
 
 /** A setup step, or the check that GenClass still reaches the live site ("silent"): its prompt is a setup prompt. */
@@ -157,7 +266,10 @@ function itemAction(r: Report, i: Item): { href: string; label: string; prompt?:
   return i.link ? { href: i.link.href, label: i.link.label } : null;
 }
 
-/** What happened, in a sentence or two, from the measured apps' numbers. */
+/**
+ * What happened, in a sentence or two, from the measured apps' numbers. Where every app's visits stand on top (onTop), the
+ * page loads are left to the table: one number for the traffic. Nothing "broke" only when nothing is there to fix.
+ */
 function numbersText(r: Report): string {
   const m = measured(r);
   const tot = (f: (x: AppReport) => number) => m.reduce((s, x) => s + f(x), 0);
@@ -168,19 +280,23 @@ function numbersText(r: Report): string {
   const vs = !before ? "" : d > 0 ? `, ${d}% more than the ${span(period)} before` : d < 0 ? `, ${-d}% fewer than the ${span(period)} before` : `, as many as the ${span(period)} before`;
   const who = m.length === 1 ? m[0]!.name : `Your ${m.length} apps`;
   // JavaScript errors and dead clicks: in no total, so said on their own
-  const inRecordings = r.items.filter((i) => i.rule.startsWith("recorded:") && i.recorded && !isCosmetic(i)).length;
+  const inRecordings = r.items.filter((i) => i.rule.startsWith("recorded:") && !isCosmetic(i)).reduce((k, i) => k + sized(i), 0);
   // how many of the checks only say how a page looks
   const cosm = m.reduce((s, x) => s + x.checks.filter((c) => impactOf(c.kind) === "cosmetic").reduce((k, c) => k + c.count, 0), 0);
   const ofThem = !cosm ? "" : cosm >= checks ? (checks === 1 ? ", a cosmetic one" : ", all of them cosmetic") : `, ${fmt(cosm)} of them cosmetic`;
-  const found = problems && checks ? `GenClass found ${plural(problems, "problem", "problems")}, and its measured checks fired ${plural(checks, "time", "times")}${ofThem}.` : problems ? `GenClass found ${plural(problems, "problem", "problems")}.` : checks ? `GenClass's measured checks fired ${plural(checks, "time", "times")}${ofThem}.` : inRecordings ? "" : "Nothing broke.";
-  return `${who} had ${plural(loads, "page load", "page loads")} in ${period}${vs}. ${[found, inRecordings ? `Recordings show ${found ? plural(inRecordings, "more problem", "more problems") : plural(inRecordings, "problem", "problems")}.` : ""].filter(Boolean).join(" ")}`;
+  const visits = twoSided(r) && m.every((x) => onTop(r).includes(x));
+  const when = visits ? ` in ${period}` : "";
+  const found = problems && checks ? `GenClass found ${plural(problems, "problem", "problems")}${when}, and its measured checks fired ${plural(checks, "time", "times")}${ofThem}.` : problems ? `GenClass found ${plural(problems, "problem", "problems")}${when}.` : checks ? `GenClass's measured checks fired ${plural(checks, "time", "times")}${when}${ofThem}.` : toFix(r).length || reporting(r).length || unlisted(r) || quiet(r).length ? "" : `Nothing broke${when}.`;
+  return [visits ? "" : `${who} had ${plural(loads, "page load", "page loads")} in ${period}${vs}.`, found, inRecordings ? `Recordings show ${found ? plural(inRecordings, "more problem", "more problems") : `${plural(inRecordings, "problem", "problems")}${when}`}.` : ""].filter(Boolean).join(" ");
 }
 
 /** What to do first, in a sentence. */
 function firstText(r: Report, i: Item | undefined): string {
   if (i) return `First: ${i.title}${r.apps.length > 1 && i.appId && !i.title.includes(i.app) ? ` (${i.app})` : ""}.`;
   const p2 = problemItems(r).filter((x) => x.p === 2).length;
-  return p2 ? `Nothing critical or important. ${plural(p2, "problem is", "problems are")} worth a look below.` : onlyCosmetic(r) ? `Everything found is cosmetic. ${COSMETIC_NOTE}` : "";
+  // the list under the lead names them
+  if (reporting(r).length || unlisted(r)) return "";
+  return p2 ? `Nothing critical or important.${twoSided(r) ? "" : ` ${plural(p2, "problem is", "problems are")} worth a look below.`}` : onlyCosmetic(r) ? `Everything found is cosmetic. ${COSMETIC_NOTE}` : "";
 }
 
 interface Lead {
@@ -197,7 +313,7 @@ interface Lead {
   model: boolean;
 }
 
-/** The headline, the summary and the first thing to do. Pure. */
+/** The headline, the traffic, the summary and the first thing to do. Pure. */
 function leadOf(r: Report): Lead {
   const top = firstItem(r);
   const button = top ? itemAction(r, top) : null;
@@ -226,8 +342,8 @@ function leadOf(r: Report): Lead {
     };
   }
   const s = r.summary;
-  if (s) return { headline: s.headline, text: s.text, steps: s.actions, button: s.actions.length || r.actionsHidden ? null : button, model: true, ...none };
-  return { headline: headlineOf(r), text: [numbersText(r), firstText(r, top)].filter(Boolean).join(" "), steps: [], button, model: false, ...none };
+  if (s) return { headline: s.headline, text: trafficText(r) + s.text, steps: s.actions, button: s.actions.length || r.actionsHidden ? null : button, model: true, ...none };
+  return { headline: headlineOf(r), text: (trafficText(r) + [numbersText(r), firstText(r, top)].filter(Boolean).join(" ")).trim(), steps: [], button, model: false, ...none };
 }
 
 // --------------------------------------------------------------------------------------------- html pieces
@@ -338,11 +454,47 @@ function steps(r: Report, list: { title: string; why: string | null; prompt: str
 
 // --------------------------------------------------------------------------------------------- the parts
 
+/** The counts by priority under the lead; none where the two lists follow. */
+const leadCounts = (r: Report): string => (r.kind === "alert" || !measured(r).length || twoSided(r) ? "" : countLine(counts(counted(r))));
+
+/** The wider side's share of the 600 px: 58%. */
+const LEFT = 348;
+/** The small heading of a part of the lead: the two lists, and the steps under them. */
+const sideTitle = (name: string): string => `<h2 class="gc-i1" style="margin:0;font-size:15px;line-height:22px;font-weight:700;color:${C.ink}">${esc(name)}</h2>`;
+const WHAT_TO_DO = "What to do";
+/** One of the two columns: beside the other from 600 px of room, under it with less (inline blocks; two cells in Outlook). */
+const column = (name: string, width: number, pad: number, body: string): string =>
+  `<div class="gc-col" style="display:inline-block;width:100%;max-width:${width}px;vertical-align:top"><table ${TABLE}><tr><td style="padding:26px ${pad}px 0 0">${sideTitle(name)}${body}</td></tr></table></div>`;
+
+/** "To fix" next to "Going well", right under the lead; "" for an alert, before data, and without good news to read. */
+function twoLists(r: Report): string {
+  if (!twoSided(r)) return "";
+  const several = r.apps.length > 1;
+  const of = (names: string) => (several ? `<span class="gc-i3" style="color:${C.ink3};font-weight:400"> · ${esc(names)}</span>` : "");
+  const plain = (t: string, name: string) => p(`${esc(t)}${of(name)}`, "margin:8px 0 0");
+  const all = grouped(toFix(r));
+  const left = all.length
+    ? all.slice(0, MAX_FIX).map((g) => `<table ${TABLE}><tr><td style="padding:8px 0 0">${barred(g[0]!.p, `<p class="gc-i1" style="margin:0;font-size:14px;line-height:21px;color:${C.ink}">${esc(g[0]!.title)}${of(andList(g.map((i) => i.app)))}</p>`)}</td></tr></table>`).join("") + (all.length > MAX_FIX ? note(`${fmt(things(all.slice(MAX_FIX)))} more below.`, "margin-top:8px") : "") + restToFix(r).map((t) => note(esc(t), "margin-top:8px")).join("")
+    : restToFix(r).map((t) => p(esc(t), "margin:8px 0 0")).join("");
+  const picks = goodPicks(r), first = heard(r)[0]!, small = nextOf(r);
+  const right = picks.map(({ app, item: i }) => {
+    const seen = [i.detail, latestText(r, i)].filter(Boolean).map(esc);
+    if (i.latest?.rec) seen.push(a(`${app.dashboard}?rec=${encodeURIComponent(i.latest.rec)}#recordings`, "Watch"));
+    return `<p class="gc-i1" style="margin:${i === picks[0]!.item ? 8 : 12}px 0 0;font-size:14px;line-height:21px;font-weight:600;color:${C.ink}">${esc(i.title)}${of(app.name)}</p>${seen.length ? note(seen.join(" "), "margin:2px 0 0") : ""}`;
+  });
+  if (!picks.length) right.push(plain(first.good!.empty, first.name));
+  if (small) right.push(note(`${strong("Next:")} ${esc(small.good!.next!)}${of(small.name)}`));
+  const lines = several && onTop(r).length ? p(onTop(r).map((x) => `${strong(x.name)} ${esc(x.good!.line!)}`).join(" &nbsp;·&nbsp; "), "margin-top:20px") : "";
+  // no space between the two blocks: together they are as wide as the column
+  return `${lines}<table ${TABLE}><tr><td style="font-size:0;text-align:left">
+<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td width="${LEFT}" valign="top"><![endif]-->${column("To fix", LEFT, 28, left)}<!--[if mso]></td><td width="${600 - LEFT}" valign="top"><![endif]-->${column("Going well", 600 - LEFT, 0, right.join(""))}<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>`;
+}
 function leadHtml(r: Report, l: Lead): string {
-  const cl = r.kind === "alert" || !measured(r).length ? "" : countLine(counts(counted(r)));
+  const cl = leadCounts(r);
   const hidden = l.model && r.actionsHidden ? lockedLine(r, `${plural(r.actionsHidden, "next step", "next steps")}, each with a prompt for your coding agent, ${r.actionsHidden === 1 ? "comes" : "come"} with ${esc(r.upgrade?.plan ?? "a paid plan")}.`) : "";
   return `<h1 class="gc-i1" style="margin:0;font-size:25px;line-height:32px;font-weight:700;letter-spacing:-0.01em;color:${C.ink}">${esc(l.headline)}</h1>
-${l.text ? `<p class="gc-i1" style="margin:12px 0 0;font-size:16px;line-height:25px;color:${C.ink}">${esc(l.text)}</p>` : ""}${l.pages.length ? `<p class="gc-i2" style="margin:8px 0 0;font-family:${MONO};font-size:13px;line-height:19px;color:${C.ink2}">${l.pages.map(esc).join(" &nbsp;·&nbsp; ")}</p>` : ""}${cl ? note(esc(cl), "margin-top:12px;font-size:14px;line-height:21px") : ""}${l.steps.length ? `<table ${TABLE}><tr><td style="padding:10px 0 0">${steps(r, l.steps, "Copy the prompt")}</td></tr></table>` : ""}${hidden}${l.button ? button(l.button.href, l.button.label) : ""}${l.link ? links([a(l.link.href, l.link.label)]) : ""}${l.model ? note("Summary written by a model from the numbers below. The priorities are GenClass's own rules.", "margin-top:14px") : ""}`;
+${l.text ? `<p class="gc-i1" style="margin:12px 0 0;font-size:16px;line-height:25px;color:${C.ink}">${esc(l.text)}</p>` : ""}${l.pages.length ? `<p class="gc-i2" style="margin:8px 0 0;font-family:${MONO};font-size:13px;line-height:19px;color:${C.ink2}">${l.pages.map(esc).join(" &nbsp;·&nbsp; ")}</p>` : ""}${cl ? note(esc(cl), "margin-top:12px;font-size:14px;line-height:21px") : ""}${l.button ? button(l.button.href, l.button.label) : ""}${l.link ? links([a(l.link.href, l.link.label)]) : ""}${twoLists(r)}${l.steps.length ? `<table ${TABLE}><tr><td style="padding:${twoSided(r) ? 26 : 10}px 0 0">${twoSided(r) ? sideTitle(WHAT_TO_DO) : ""}${steps(r, l.steps, "Copy the prompt")}</td></tr></table>` : ""}${hidden}${l.model ? note("Summary written by a model from the numbers below. The priorities are GenClass's own rules.", "margin-top:14px") : ""}`;
 }
 
 /** For an account with a Free app: what this report leaves out, the plan that shows it, and the trial. */
@@ -435,7 +587,8 @@ function visitorsSection(r: Report): string {
       withV.map((x) => {
         const v = x.visitors!;
         const list = (l: { key: string; count: number }[]) => l.map((y) => `${esc(y.key)} <span class="gc-i3" style="color:${C.ink3}">${fmt(y.count)}</span>`).join(" &nbsp;·&nbsp; ");
-        const facts = [plural(v.visits, "visit", "visits"), plural(v.views, "page view", "page views"), v.seconds !== null ? `${fmt(v.seconds)} s a page` : "", v.rage ? plural(v.rage, "rage click", "rage clicks") : "", v.dead ? plural(v.dead, "dead click", "dead clicks") : ""].filter(Boolean);
+        // the visits already stand on top, where they are
+        const facts = [onTop(r).includes(x) ? "" : (x.good?.line ?? plural(v.visits, "visit", "visits")), plural(v.views, "page view", "page views"), v.seconds !== null ? `${fmt(v.seconds)} s a page` : "", v.rage ? plural(v.rage, "rage click", "rage clicks") : "", v.dead ? plural(v.dead, "dead click", "dead clicks") : ""].filter(Boolean);
         const line = (k: string, l: { key: string; count: number }[]) => (l.length ? `<p class="gc-i2" style="margin:4px 0 0;font-size:13px;line-height:20px;color:${C.ink2}"><span class="gc-i3" style="color:${C.ink3}">${k}</span>${GAP}${list(l)}</p>` : "");
         return `${withV.length > 1 || r.apps.length > 1 ? title(x.name) : ""}<p class="gc-i1" style="margin:0 0 4px;font-size:14px;line-height:21px;color:${C.ink}">${esc(facts.join(" · "))}</p>${line("Top pages", v.pages)}${line("From", v.sources)}${line("Countries", v.countries)}${line("Devices", v.devices)}${x.visitorsLimited ? lockedLine(r, "The pages they read, where they came from, their countries and devices are in the other half.") : ""}`;
       }),
@@ -537,12 +690,17 @@ function footer(r: Report): string {
         .map((e) => (e === r.every ? `<strong class="gc-i1" style="color:${C.ink};font-weight:600">${esc(EVERY_WORDS[e])}</strong>` : qa(`${s}&every=${e}`, EVERY_WORDS[e])))
         .join(" &nbsp;·&nbsp; ")
     : "";
-  const alerts = r.every === "off" ? "" : r.kind === "alert" ? "You get alerts like this one when GenClass sees something critical. " : "You also get an alert as soon as GenClass sees something critical. ";
+  const alerts = r.every === "off" || r.alerts === false ? "" : r.kind === "alert" ? "You get alerts like this one when GenClass sees something critical. " : `You also get an email as soon as GenClass sees something critical${heard(r).some((x) => x.good!.counted) ? ", and for a first purchase, sign-up or visit from an AI assistant" : ""}. `;
   const stop = s ? qa(`${s}&every=off`, "Stop these emails") : qa(r.links.account, "Change how often");
-  const who = r.account.verified ? "" : ` ${esc(NOT_YOURS)}`;
+  return footOf(r.account, r.links.origin, `${often ? `<p style="margin:0 0 8px">How often: ${often}</p>` : ""}<p style="margin:0 0 8px">${alerts}${stop}</p>`);
+}
+
+/** The end of every email: why it came and how to stop it (`why`), whose it is, and who sent it. */
+function footOf(to: Report["account"], origin: string, why: string): string {
+  const who = to.verified ? "" : ` ${esc(NOT_YOURS)}`;
   return `<table ${TABLE}><tr><td style="height:40px;line-height:40px;font-size:0">&nbsp;</td></tr><tr><td class="gc-rule gc-i3" style="border-top:1px solid ${C.rule};padding:16px 0 0;font-size:12px;line-height:19px;color:${C.ink3}">
-${often ? `<p style="margin:0 0 8px">How often: ${often}</p>` : ""}<p style="margin:0 0 8px">${alerts}${stop}</p>
-<p style="margin:0">Sent to ${esc(r.account.email)} for your GenClass account.${who} Reply to reach a person.<br>GenClass, Inc. · ${qa(`${r.links.origin}/privacy`, "Privacy")}</p>
+${why}
+<p style="margin:0">Sent to ${esc(to.email)} for your GenClass account.${who} Reply to reach a person.<br>GenClass, Inc. · ${qa(`${origin}/privacy`, "Privacy")}</p>
 </td></tr></table>`;
 }
 
@@ -568,20 +726,37 @@ const darkRules = (pre: string, bgPre: string): string =>
   ].join("\n");
 const DARK = `<style>
 :root{color-scheme:light dark;supported-color-schemes:light dark}
+@media (max-width:639px){.gc-col{max-width:100%!important}}
 @media (prefers-color-scheme:dark){
 ${darkRules("", "")}
 }
 ${darkRules("[data-ogsc] ", "[data-ogsb] ")}
 </style>`;
 
+/** The document around an email's parts: the mark with the date, the inbox's preview line, one column of 600 px. */
+function docOf(o: { subject: string; preview: string; origin: string; when: string }, body: string): string {
+  const head = `<table ${TABLE}><tr>
+<td style="vertical-align:middle;white-space:nowrap"><a class="gc-i1" href="${esc(o.origin)}" style="text-decoration:none;color:${C.ink};font-size:16px;line-height:24px;font-weight:700"><img src="https://genclass.dev/brand/mark-64.png?v=11" width="24" height="24" alt="" style="vertical-align:-6px;border:0;margin-right:8px">GenClass</a></td>
+<td class="gc-i3" style="vertical-align:middle;text-align:right;font-size:13px;line-height:19px;color:${C.ink3}">${esc(o.when)}</td></tr></table>`;
+  // the inbox's preview line: the summary, not the header's words
+  const preview = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:${C.bg};opacity:0">${esc(o.preview.slice(0, 180))}${"&#8204;&nbsp;".repeat(40)}</div>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${esc(o.subject)}</title>${DARK}</head>
+<body class="gc-bg" style="margin:0;padding:0;background:${C.bg};font-family:${FONT}">${preview}
+<table ${TABLE} class="gc-bg" bgcolor="${C.bg}" style="background:${C.bg}"><tr><td align="center" style="padding:28px 20px 40px">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table ${TABLE} style="max-width:600px"><tr><td style="font-family:${FONT};text-align:left;word-break:break-word;overflow-wrap:anywhere">
+${head}<table ${TABLE}><tr><td style="padding:32px 0 0">${body}
+</td></tr></table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>
+</body></html>`;
+}
+
 /** The HTML body. Pure. */
 export function htmlOf(r: Report): string {
   const l = leadOf(r);
   // the date (the subject says which report); the hour too when reports come hourly or this is an alert
   const when = `${r.kind === "alert" ? "Alert · " : r.kind === "test" ? "Test · " : ""}${day(r.generated)}${r.kind === "alert" || r.every === "hourly" ? `, ${clock(r.generated)}` : ""}`;
-  const head = `<table ${TABLE}><tr>
-<td style="vertical-align:middle;white-space:nowrap"><a class="gc-i1" href="${esc(r.links.origin)}" style="text-decoration:none;color:${C.ink};font-size:16px;line-height:24px;font-weight:700"><img src="https://genclass.dev/brand/mark-64.png?v=11" width="24" height="24" alt="" style="vertical-align:-6px;border:0;margin-right:8px">GenClass</a></td>
-<td class="gc-i3" style="vertical-align:middle;text-align:right;font-size:13px;line-height:19px;color:${C.ink3}">${esc(when)}</td></tr></table>`;
   // a new account's first step is to connect its app: that section comes before the empty numbers
   const setupFirst = !measured(r).length || r.items.some((i) => i.section === "setup" && i.p === 0);
   // a single alert is all lead (its text, pages, prompt and dashboard); several get a row each below it, and so does
@@ -605,18 +780,7 @@ export function htmlOf(r: Report): string {
           knowsSites(r) ? designSection(r) : ideasSection(r),
           quietLine(r),
         ].join("");
-  // the inbox's preview line: the summary, not the header's words
-  const preview = `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:${C.bg};opacity:0">${esc(l.text.slice(0, 180))}${"&#8204;&nbsp;".repeat(40)}</div>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${esc(subjectOf(r))}</title>${DARK}</head>
-<body class="gc-bg" style="margin:0;padding:0;background:${C.bg};font-family:${FONT}">${preview}
-<table ${TABLE} class="gc-bg" bgcolor="${C.bg}" style="background:${C.bg}"><tr><td align="center" style="padding:28px 20px 40px">
-<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-<table ${TABLE} style="max-width:600px"><tr><td style="font-family:${FONT};text-align:left;word-break:break-word;overflow-wrap:anywhere">
-${head}<table ${TABLE}><tr><td style="padding:32px 0 0">${leadHtml(r, l)}</td></tr></table>${details}${footer(r)}
-</td></tr></table>
-<!--[if mso]></td></tr></table><![endif]-->
-</td></tr></table>
-</body></html>`;
+  return docOf({ subject: subjectOf(r), preview: l.text, origin: r.links.origin, when }, `${leadHtml(r, l)}</td></tr></table>${details}${footer(r)}`);
 }
 
 // --------------------------------------------------------------------------------------------- plain text
@@ -632,18 +796,40 @@ function textItem(i: Item): string[] {
   return [...out, ""];
 }
 
+/** "TO FIX" and "GOING WELL" as text; none where the HTML has no two lists. */
+function twoTexts(r: Report): string[] {
+  if (!twoSided(r)) return [];
+  const several = r.apps.length > 1;
+  const of = (names: string) => (several ? ` (${names})` : "");
+  const all = grouped(toFix(r)), picks = goodPicks(r), first = heard(r)[0]!, small = nextOf(r);
+  return [
+    ...(several && onTop(r).length ? [...onTop(r).map((x) => `${x.name}: ${x.good!.line}`), ""] : []),
+    "TO FIX",
+    ...(all.length ? all.slice(0, MAX_FIX).map((g) => `- ${g[0]!.title}${of(andList(g.map((i) => i.app)))}`) : []),
+    ...(all.length > MAX_FIX ? [`${fmt(things(all.slice(MAX_FIX)))} more below.`] : []),
+    ...restToFix(r),
+    "",
+    "GOING WELL",
+    ...(picks.length ? picks.flatMap(({ app, item: i }) => [`- ${i.title}${of(app.name)}`, ...[i.detail, latestText(r, i)].filter(Boolean).map((t) => `  ${t}`)]) : [`${first.good!.empty}${of(first.name)}`]),
+    ...(small ? [`Next: ${small.good!.next}${of(small.name)}`] : []),
+    "",
+  ];
+}
+
 /** The plain-text body: the same lead first, then every section with its prompts in full. Pure. */
 export function textOf(r: Report): string {
   const adj = ADJ[r.every] || "daily";
   const l = leadOf(r);
-  const cl = r.kind === "alert" || !measured(r).length ? "" : countLine(counts(counted(r)));
+  const cl = leadCounts(r);
   const out: string[] = [`${r.kind === "alert" ? "GenClass alert" : `GenClass ${adj} report${r.kind === "test" ? " (test)" : ""}`} · ${day(r.generated)}, ${clock(r.generated)}`, "", l.headline, ""];
   if (l.text) out.push(l.text, "");
   if (cl) out.push(cl, "");
-  l.steps.forEach((x, k) => out.push(`${k + 1}. ${x.title}${x.why ? `. ${x.why}` : ""}`, ...(x.prompt ? [`   Prompt: ${x.prompt}`] : []), ""));
-  if (l.model && r.actionsHidden) out.push(`${plural(r.actionsHidden, "next step", "next steps")} with prompts: with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   // a prompt's link is long and its text is printed in full below
   if (l.button && !l.button.prompt) out.push(`${l.button.label}: ${l.button.href}`, "");
+  out.push(...twoTexts(r));
+  if (twoSided(r) && l.steps.length) out.push(WHAT_TO_DO.toUpperCase());
+  l.steps.forEach((x, k) => out.push(`${k + 1}. ${x.title}${x.why ? `. ${x.why}` : ""}`, ...(x.prompt ? [`   Prompt: ${x.prompt}`] : []), ""));
+  if (l.model && r.actionsHidden) out.push(`${plural(r.actionsHidden, "next step", "next steps")} with prompts: with ${r.upgrade?.plan ?? "a paid plan"}.`, "");
   if (r.upgrade && r.apps.length && r.kind !== "alert" && leftOut(r).length) {
     const lo = leftOut(r);
     out.push(`Part of this report comes with ${r.upgrade.plan}. It adds ${lo.join(", ")}. ${r.upgrade.price}${r.upgrade.trialDays ? `, ${r.upgrade.trialDays} days free to start` : ""}: ${r.upgrade.url}`, "");
@@ -694,4 +880,42 @@ export function textOf(r: Report): string {
 /** Subject, HTML and text. Pure. */
 export function renderReport(r: Report): { subject: string; html: string; text: string } {
   return { subject: subjectOf(r), html: htmlOf(r), text: textOf(r) };
+}
+
+// --------------------------------------------------------------------------------------------- good news alone
+
+/**
+ * The email for what an account's apps just reached (src/milestones.ts claimMoments, the most important first): that one
+ * as the headline, the rest a line each, one button, and why it came. Pure.
+ */
+export function goodEmail(o: Omit<Mailed, "kind"> & { generated: string }, list: readonly Moment[]): { subject: string; html: string; text: string } {
+  const m = list.map((x) => ({ ...x, app: line(x.app, 80) ?? "Your app", title: words(x.title, 160), detail: words(x.detail, 200) }));
+  const top = m[0]!, rest = m.slice(1);
+  const subject = `${top.app}: ${top.title.charAt(0).toLowerCase()}${top.title.slice(1)}${rest.length ? ` and ${fmt(rest.length)} more` : ""}`.slice(0, 200);
+  const several = m.some((x) => x.projectId !== top.projectId);
+  const open = `${o.links.origin}/account/apps/${encodeURIComponent(top.projectId)}`;
+  const why = "You get this for a first (a purchase, a sign-up, a visit from an AI assistant) and at 10, 100 and 1,000, at most once a day.";
+  const stop = o.links.settings ?? o.links.account;
+  const when = `${top.app} · ${day(o.generated)}`;
+  const also = (x: Moment): string => `<p class="gc-i2" style="margin:${x === rest[0] ? 18 : 8}px 0 0;font-size:14px;line-height:21px;color:${C.ink2}">${strong(x.title)}${several ? `<span class="gc-i3" style="color:${C.ink3}"> · ${esc(x.app)}</span>` : ""}${x.detail ? `<br>${esc(x.detail)}` : ""}</p>`;
+  const html = docOf(
+    { subject, preview: [top.detail, ...rest.map((x) => `${x.title}.`)].filter(Boolean).join(" ") || top.title, origin: o.links.origin, when },
+    `<h1 class="gc-i1" style="margin:0;font-size:25px;line-height:32px;font-weight:700;letter-spacing:-0.01em;color:${C.ink}">${esc(top.title)}</h1>
+${top.detail ? `<p class="gc-i1" style="margin:12px 0 0;font-size:16px;line-height:25px;color:${C.ink}">${esc(top.detail)}</p>` : ""}${rest.map(also).join("")}${button(open, "Open the dashboard")}</td></tr></table>${footOf(o.account, o.links.origin, `<p style="margin:0 0 8px">${esc(why)} ${qa(stop, "Change or stop these emails")}</p>`)}`,
+  );
+  const text = [
+    `GenClass · ${when}`,
+    "",
+    top.title,
+    ...(top.detail ? [top.detail] : []),
+    "",
+    ...(rest.length ? [...rest.map((x) => `- ${x.title}${several ? ` (${x.app})` : ""}${x.detail ? `. ${x.detail}` : ""}`), ""] : []),
+    `Open the dashboard: ${open}`,
+    "",
+    "--",
+    why,
+    `Change or stop these emails: ${stop}`,
+    `Sent to ${o.account.email} for your GenClass account. Reply to reach a person at GenClass.`,
+  ].join("\n");
+  return { subject, html, text };
 }

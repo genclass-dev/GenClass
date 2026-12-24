@@ -907,7 +907,7 @@ describe("dashboard page: errors from an app with no web page", () => {
     // an app with errors is not called healthy, and the overview does not say nothing broke
     expect(p.text("#verdictt")).toBe("Needs attention");
     expect(p.text("#verdicts")).toBe("1 error in the last 7 days");
-    expect(p.text("#advn")).toBe("Needs attention");
+    expect(p.text("#advn")).toBe("To fix");
     expect(p.text("#advisor")).toBe("1 error in the last 7 days, listed under Errors.");
     // errors are never counted as problems
     expect(p.text("#c-trend")).toBe("0");
@@ -929,6 +929,16 @@ describe("dashboard page: errors from an app with no web page", () => {
     expect(none.text("#verdictt")).toBe("Healthy");
     expect(none.text("#advisor")).toBe("Nothing broke in the last 7 days.");
     none.close();
+
+    // no error since is good news for an app with no web page: it is not told that its site is down
+    const w = await world();
+    await w.gz(oneError());
+    const later = await stats(w.sql.api, await w.project(), "7d", new Date(NOW.getTime() + 20 * 86_400_000));
+    expect(later).not.toHaveProperty("silent");
+    expect(later.good?.next ?? "").not.toContain("Check that your site is up");
+    const calm = await render(later);
+    expect(calm.text("#advisor")).toBe("Nothing broke in the last 7 days.");
+    calm.close();
   });
 
   it("the DSN: Settings shows it with the project key where Sentry's public key goes, on this collector's own origin; the first screen points there", async () => {

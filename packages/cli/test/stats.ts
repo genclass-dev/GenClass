@@ -80,6 +80,34 @@ export const STATS = {
   dashboard_url: `${HOST}/account/apps/proj000000000001`,
 };
 
+/** What genclass.dev knows of the app above's wins (telemetry-worker/src/wins.ts WinStats): the words of GOOD come from it. */
+export const WINS = {
+  config: { pages: [{ kind: "purchase", step: "/thank-you" }], no: [] },
+  guesses: [],
+  counts: [{ kind: "purchase", steps: ["/thank-you"], name: null, count: 9, previous: 6, latest: { kind: "purchase", name: null, step: "/thank-you", at: "2026-11-12T10:00:00.000Z", source: "chatgpt.com", country: "CA", again: false, who: "a new visitor from ChatGPT, in Canada", rec: "0123456789abcdef" } }],
+  recent: [],
+  sources: [{ name: "Google", kind: "search", count: 520, wins: 3 }, { name: "ChatGPT", kind: "ai", count: 38, wins: 4 }],
+  first: "2026-10-01T00:00:00.000Z",
+  comparable: true,
+  before: 900,
+  capped: false,
+  reached: [],
+};
+
+/** What went well, as genclass.dev words it for that app (telemetry-worker/src/wins.ts goodNews; app.test.ts checks it). */
+export const GOOD = {
+  counted: true,
+  line: "1,000 visits, up 11%",
+  tiles: [{ key: "new", label: "New visitors", value: 640, change: "" }, { key: "purchase", label: "Purchases", value: 9, change: "3 more" }, { key: "ai", label: "From AI", value: 38, change: "" }, { key: "returning", label: "Came back", value: 360, change: "" }],
+  items: [
+    { key: "purchase", title: "9 purchases, 3 more than the week before", detail: "", latest: { who: "a new visitor from ChatGPT, in Canada", at: "2026-11-12T10:00:00.000Z", rec: "0123456789abcdef" }, rules: ["purchase:1"] },
+    { key: "ai", title: "38 visits came from ChatGPT", detail: "4 of them made a purchase.", rules: ["source:ChatGPT"] },
+  ],
+  empty: "No purchases in the last 7 days.",
+  next: null,
+  ask: null,
+};
+
 /** The answer as the command reads it (src/api.mjs fetchApp), with `over` merged into what the server sends. */
 export async function appOf(over: Record<string, unknown> = {}) {
   const server = fakeServer({ "GET /api/cli/app": { json: { ...STATS, ...over } } });
