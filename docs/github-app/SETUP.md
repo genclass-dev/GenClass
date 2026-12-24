@@ -25,7 +25,8 @@ Three things decide whether the app can launch as described. None of them can be
    `release-playwright.yml`, environment `npm-publish`, `npm publish` allowed). npm
    [cancels a new setting after 48 hours](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire)
    unless a version was published through it: the one made on 2026-11-10 was lost that way, and it was made again on
-   2026-12-24 for 0.1.1. A release then fails with `E404 ... PUT`, and the package's settings page says "Expired".
+   2026-12-24 for 0.1.1. While a setting is expired, a release fails with `E404 ... PUT`, and the package's settings
+   page says "Expired".
 3. **The public commitment about automated reports** ([issue 173](https://github.com/genclass-dev/GenClass/issues/173)).
    The app only ever acts where someone installed it, so it is not what that issue is about. Announcing it is: see
    [the launch notes](#launch-notes).
@@ -219,10 +220,10 @@ What to know about it:
   `genclass-races`, the name the file uploads under): the file would upload something the app does not read there.
 - The link is in the check and on `/github/setup` only, never in a comment, a reply or an issue.
 - On a GitHub Enterprise Server the address starts with `GITHUB_WEB_URL`.
-- Tested against a fake GitHub only (`test/github-workflow.test.ts`). The address was opened by hand on github.com; a
-  check that carries it has not been written to GitHub yet, and the form on `/github/setup` has not been used in a
-  browser. After turning it on, open the check on a pull request of a repository without race files, follow the
-  link, and see that the editor opens with the file filled in. Do the same once from `/github/setup`.
+- Tested against a fake GitHub (`test/github-workflow.test.ts`) and twice on the real one, on 2026-11-10: the address
+  opened by hand, and the form on `/github/setup` (section 6). A check that carries the link has not been written to
+  GitHub yet. Once one is, follow its link from a pull request of a repository without race files, and see that the
+  editor opens with the file filled in.
 
 Checked on github.com on 2026-11-10, signed in: the address the worker builds for this repository (4,035 characters)
 opens the new-file editor at `.github/workflows/genclass.yml` on `main` with the whole file filled in

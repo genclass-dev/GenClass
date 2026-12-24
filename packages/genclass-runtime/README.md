@@ -15,12 +15,12 @@ failures, and `heal` is experimental.
 ## What should I run instead?
 
 ```bash
-npx @genclass/runtime init                  # 0.3.0, npm's latest since 2026-12-05
+npx @genclass/runtime init                  # the newest 0.3 release, npm's latest
 npx @genclass/runtime init --token gc_...   # use a token you already have (no call to genclass.dev)
 npx @genclass/runtime init --no-token       # no token, no call to genclass.dev
 ```
 
-`@genclass/runtime` 0.3.0 is the stable release (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
+`@genclass/runtime` 0.3 is the stable line (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
 `npx genclass-runtime init` runs that old CLI unless the project already has `@genclass/runtime` installed (see
 below).
 

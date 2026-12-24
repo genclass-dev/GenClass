@@ -106,7 +106,7 @@ jobs:
             - Do not hide the symptom, do not delete or skip tests, do not touch workflow files.
             - Commit to this branch only, with a message that names the finding. Do not commit .genclass-brief.md.
             - The dev server runs at http://127.0.0.1:5173.
-          # ADAPT: the tools your project's commands need. @genclass/mcp is pinned to the release this was written with.
+          # ADAPT: the tools your project's commands need. @genclass/mcp is pinned to one release; raise it when you want a newer one.
           claude_args: |
             --mcp-config '{"mcpServers":{"genclass":{"command":"npx","args":["-y","@genclass/mcp@0.2.6"]}}}'
             --allowedTools "mcp__genclass__genclass_status,mcp__genclass__genclass_findings,mcp__genclass__genclass_explain,mcp__genclass__genclass_explore,mcp__genclass__genclass_replay,Read,Edit,Write,Glob,Grep,Bash(npx playwright test:*),Bash(npm run:*),Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*)"
