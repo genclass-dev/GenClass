@@ -21,8 +21,12 @@ Three things decide whether the app can launch as described. None of them can be
 2. **`@genclass/playwright` on npm (done 2026-11-10).** The app reads the files that package's fixture writes.
    0.1.0 was published once by the owner from the tarball the release run built (`release-playwright.yml`, tag
    `playwright-v0.1.0`; the `npm-publish` environment needed the tag rule `playwright-v*`). Later versions publish
-   from that workflow: trusted publishing is set for it on npm since the same day (`npm trust github`, npm 11:
-   repository genclass-dev/GenClass, file `release-playwright.yml`, environment `npm-publish`).
+   from that workflow through npm's trusted publishing (repository genclass-dev/GenClass, file
+   `release-playwright.yml`, environment `npm-publish`, `npm publish` allowed). npm
+   [cancels a new setting after 48 hours](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire)
+   unless a version was published through it: the one made on 2026-11-10 was lost that way, and it was made again on
+   2026-12-24 for 0.1.1. While a setting is expired, a release fails with `E404 ... PUT`, and the package's settings
+   page says "Expired".
 3. **The public commitment about automated reports** ([issue 173](https://github.com/genclass-dev/GenClass/issues/173)).
    The app only ever acts where someone installed it, so it is not what that issue is about. Announcing it is: see
    [the launch notes](#launch-notes).
@@ -196,12 +200,11 @@ a commit.
 - Anything else, and unset: off. No check carries the link, every text the app writes on GitHub is what it is without
   the setting, and `/github/setup` says to copy the file from this repository.
 
-It is `"off"` in `wrangler.toml` and stays off until the first version of `@genclass/playwright` is on npm. The
-workflow installs that package from npm, so before it is published the job fails at its install step. After
-publishing, set the var to `"on"` and deploy. The checks that have nothing to read then get the new text at the next
-review of their pull request.
+It is `"on"` in `wrangler.toml` since 2026-11-10, when the first version of `@genclass/playwright` went to npm: the
+workflow installs that package from npm. After a change of the var and a deploy, the checks that have nothing to read
+get the new text at the next review of their pull request.
 
-What to know before turning it on:
+What to know about it:
 
 - The address is `https://github.com/OWNER/REPO/new/BRANCH?filename=.github/workflows/genclass.yml&value=TEXT`, with
   the text percent-encoded (checked on github.com on 2026-11-10, signed in). `BRANCH` must be a branch that exists:
@@ -217,10 +220,10 @@ What to know before turning it on:
   `genclass-races`, the name the file uploads under): the file would upload something the app does not read there.
 - The link is in the check and on `/github/setup` only, never in a comment, a reply or an issue.
 - On a GitHub Enterprise Server the address starts with `GITHUB_WEB_URL`.
-- Tested against a fake GitHub only (`test/github-workflow.test.ts`). The address was opened by hand on github.com; a
-  check that carries it has not been written to GitHub yet, and the form on `/github/setup` has not been used in a
-  browser. After turning it on, open the check on a pull request of a repository without race files, follow the
-  link, and see that the editor opens with the file filled in. Do the same once from `/github/setup`.
+- Tested against a fake GitHub (`test/github-workflow.test.ts`) and twice on the real one, on 2026-11-10: the address
+  opened by hand, and the form on `/github/setup` (section 6). A check that carries the link has not been written to
+  GitHub yet. Once one is, follow its link from a pull request of a repository without race files, and see that the
+  editor opens with the file filled in.
 
 Checked on github.com on 2026-11-10, signed in: the address the worker builds for this repository (4,035 characters)
 opens the new-file editor at `.github/workflows/genclass.yml` on `main` with the whole file filled in

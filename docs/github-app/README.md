@@ -12,7 +12,7 @@ private ones with a free genclass.dev account ([Plans](#plans)).
 - Code: [`telemetry-worker/src/github/`](../../telemetry-worker/src/github/)
 - For whoever runs the app: [SETUP.md](SETUP.md). How it is built and why: [DESIGN.md](DESIGN.md).
 
-> **Status (2026-11-10):** live. The app is GenClass.dev, anyone can install it, and `@genclass/playwright` 0.1.0 is
+> **Status (2026-11-10):** live. The app is GenClass.dev, anyone can install it, and `@genclass/playwright` is
 > on npm. Its first reviews were on this repository's own pull requests
 > ([177](https://github.com/genclass-dev/GenClass/pull/177)). [SETUP.md](SETUP.md) says what has been run against
 > GitHub and what has not yet.
@@ -47,6 +47,9 @@ private ones with a free genclass.dev account ([Plans](#plans)).
    ```bash
    npm i -D @genclass/playwright @genclass/runtime
    ```
+
+   If your app already has `@genclass/runtime`, run `npm install @genclass/runtime@latest` and then
+   `npm i -D @genclass/playwright` instead, so the runtime stays in `dependencies`.
 
    ```ts
    // playwright.config.ts
@@ -296,7 +299,7 @@ The app itself never writes code: it has no access to repository contents. What 
 - The brief's JSON block holds text recorded from a test run (test titles, operations). It says so, and the workflow's
   prompt tells the agent to treat it as data. Still, review what an agent pushes like any other change.
 - `claude-code-action` refuses comments from bots unless they are listed in `allowed_bots`. The workflow lists
-  `genclass` and checks the comment's author and marker.
+  `genclass-dev` and checks the comment's author and marker.
 
 ## What it may read and write
 

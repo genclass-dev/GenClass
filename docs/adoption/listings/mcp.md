@@ -6,10 +6,10 @@ submitted.
 
 ## What is true today (keep every entry to this)
 
-- **Released.** `@genclass/mcp` 0.2.4 is on npm as `latest`, and the official MCP Registry lists it as the latest
-  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.4 are there; both checked 2026-12-05 with
+- **Released.** `@genclass/mcp` 0.2.6 is on npm as `latest`, and the official MCP Registry lists it as the latest
+  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.6 are there; both checked 2026-12-24 with
   `npm view @genclass/mcp version` and `https://registry.modelcontextprotocol.io/v0/servers?search=genclass`). The
-  page side, `@genclass/runtime` 0.3.0 with the agent link (`@genclass/runtime/agent`), is on npm as `latest`. New
+  page side, `@genclass/runtime` with the agent link (`@genclass/runtime/agent`, from 0.3.0-beta.1), is on npm as `latest`. New
   versions go out only through `.github/workflows/release-mcp.yml` (AGENTS.md rule 9).
 - **Measured on one page.** In headless Chromium (`packages/mcp/test/e2e/race.e2e.mjs`, docs/runtime/AGENT.md
   section 7): a search page whose results are written by each response, on an in-order backend that answers in
@@ -369,7 +369,7 @@ Source: mxschmitt/awesome-playwright `README.md` (section "AI & Agents", alphabe
 - [GenClass MCP](https://github.com/genclass-dev/GenClass/tree/main/packages/mcp) - MCP server that lets coding agents find race conditions in a web app by re-running a page with responses delivered in different orders, replay one exact order, and generate a Playwright test that fails while the bug is there.
 ```
 
-  `@genclass/playwright` (the race-file reporter, 0.1.0 on npm) would go under `## Reporters` in the same format.
+  `@genclass/playwright` (the race-file reporter, on npm) would go under `## Reporters` in the same format.
 
 ## Skill and plugin directories (2026-10-28)
 

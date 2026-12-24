@@ -34,7 +34,7 @@ Enterprise offer ([genclass.dev/enterprise](https://genclass.dev/enterprise)).
  └──────────────────────────────┘   the schedule    └──────────────────────────┘
 ```
 
-Status: new in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22; in 0.3.0, npm's `latest` since 2026-12-05) and `@genclass/mcp` 0.1.0 (0.2.1 is on npm). Measured
+Status: new in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22) and `@genclass/mcp` 0.1.0; npm's `latest` of both has it. Measured
 results are in section 7 and in [RESULTS.md](RESULTS.md) section 18.
 
 ## 1. Setup

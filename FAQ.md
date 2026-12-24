@@ -1,7 +1,7 @@
 # GenClass Runtime: questions and answers
 
-Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3.0 (npm
-`latest` since 2026-12-05), with the model `@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
+Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3 (npm's
+`latest`), with the model `@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
 is from
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) (the compatibility
 details from [compat/RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)), which
@@ -186,7 +186,7 @@ Details: [How GenClass compares](https://github.com/genclass-dev/GenClass#how-ge
 
 ## Can it explain flaky Playwright tests?
 
-It can show what the page did while a test ran. `@genclass/playwright` (0.1.0 on npm) puts the runtime on every
+It can show what the page did while a test ran. `@genclass/playwright` (on npm) puts the runtime on every
 page your tests open, holds the app's API calls for a seeded time so that slow-network orders happen the same way
 every run, and writes what the runtime saw per test; its reporter turns that into one markdown report for the pull
 request. `npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run` does this for a suite as it is,

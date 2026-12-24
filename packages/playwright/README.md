@@ -37,7 +37,16 @@ outcome, and the fixture logs nothing to the page's console. No runtime dependen
 npm install -D @genclass/playwright @genclass/runtime
 ```
 
-Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later (0.3.0 is npm's `latest`; 0.2.x has no agent entry,
+If your app already has `@genclass/runtime`, use these two lines instead. The line above would move it from
+`dependencies` to `devDependencies`, and a 0.2.x that is in `devDependencies` would stay as it is, which makes the next
+`npm ci` fail:
+
+```bash
+npm install @genclass/runtime@latest
+npm install -D @genclass/playwright
+```
+
+Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later (npm's `latest` is; 0.2.x has no agent entry,
 so the fixture stops with an error naming it). The package is ESM only. A test
 project that is CommonJS (no `"type": "module"`) needs Node 20.19+ or 22.12+, where `require` loads ES modules, and,
 to type-check its specs, `module` and `moduleResolution` set to `nodenext` (or `bundler`).
@@ -89,7 +98,7 @@ Set in `use` in the config, or `test.use({ genclass: {...} })` in a spec or a `d
 | `model` | `"skip"` | `"skip"`: no model download; the file carries the runtime's witnesses, facts computed without the model, and no model confidences. `"load"`: the runtime loads its model (from `modelUrl`, else the package default on jsDelivr: 13 MB, cached by the browser) and the file also carries its detections with their confidence. |
 | `modelUrl` | package default | With `model: "load"`: a model directory URL (the runtime's `model.baseUrl`). |
 | `chaos` | off | Seeded network chaos (below): an object, or `true` for the defaults. Off unless given. |
-| `outDir` | `genclass` in the project's `outputDir` | Where the files go, relative to the config's directory. The default (test-results/genclass) is emptied by Playwright at the start of each run, so files of an earlier run are never read as more seeds. The reporter reads it by default. |
+| `outDir` | `genclass` in the project's `outputDir` | Where the files go, relative to the config's directory. The default (test-results/genclass) is emptied by Playwright at the start of each run, so files of an earlier run are never read as more seeds. The reporter reads it by default; when you name another folder here, name it in the reporter's `dir` too, and if it is outside `outputDir`, empty it before each run. |
 | `runtimeDir` | the installed package's `dist/` | `@genclass/runtime`'s `dist/` directory, when it is not resolvable from your project. |
 
 ### Chaos
@@ -189,11 +198,13 @@ Limits, as they are today:
 ## Without changing your tests
 
 For a suite that already exists: no import changes in a spec, nothing is added to `playwright.config`. One command
-runs your own Playwright with GenClass on the pages your tests open:
+runs your own Playwright with GenClass on the pages your tests open. Every argument you add goes to `playwright test`:
+`--project`, `--grep`, a file, ... If your app already has `@genclass/runtime`, use the two install lines of
+[Install](#install) instead of the first line here:
 
 ```bash
 npm install -D @genclass/playwright @genclass/runtime
-npx -p @genclass/playwright genclass-playwright-run   # every argument goes to "playwright test": --project, --grep, a file, ...
+npx -p @genclass/playwright genclass-playwright-run
 ```
 
 Keep the `-p @genclass/playwright`: it names the package the command is in. npx runs the copy installed in your
@@ -410,8 +421,8 @@ witnesses are the default.
 The same page under a suite nobody edited ([`test/e2e-unmodified`](test/e2e-unmodified), which imports only
 `@playwright/test`), run through `genclass-playwright-run`, is the second half of that check
 ([`test/e2e/unmodified.mjs`](test/e2e/unmodified.mjs)): it requires the witness on the buggy page in at least one of
-the command's two seeds, nothing on the fixed page and nothing in a latency-only run. It has no row in the table
-yet: it was written without a browser at hand, and its numbers are added after its first runs in CI.
+the command's two seeds, nothing on the fixed page and nothing in a latency-only run. It has no row in the table;
+it runs in CI on every change to this package and before every release, and fails when one of these does not hold.
 
 One page is not a benchmark: the numbers to expect on your app depend on what state the runtime can see (above).
 Wider measurements (the six demos, the real-app corpus) are the next step and will go to

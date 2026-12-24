@@ -188,7 +188,8 @@ describe("the printed npx commands, as text", () => {
     expect(USAGE).toContain("\nwith npx: npx -p @genclass/playwright genclass-playwright-report ...\n");
     // the second form is for a project with neither package only: see "with both packages named" above
     expect(RUN_USAGE).toContain("\nwith npx, both packages installed: npx -p @genclass/playwright genclass-playwright-run ...\nwith npx, neither installed:       npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run ...\n");
-    for (const command of Object.keys(pkg.bin)) expect(readme).toContain(`\nnpx -p @genclass/playwright ${command} `);
+    // no comment behind a command: zsh on a Mac hands its words to the command when the line is pasted
+    for (const command of Object.keys(pkg.bin)) expect(readme).toMatch(new RegExp(`\\nnpx -p @genclass/playwright ${command}(?=[ \\n])(?! +#)`));
     expect(readme).toContain("run: npx -p @genclass/playwright genclass-playwright-report --max-chars 300000 --out - >>");
   });
 

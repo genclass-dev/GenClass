@@ -452,7 +452,7 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
   plans: webgpu+fp16 (needs `shader-f16`) → webgpu+q8 → wasm+q8; warm-up pass.
 - `onnxruntime-web` is a dependency; the worker imports `onnxruntime-web/webgpu`; wasm files default to the
   ORT CDN path for the installed version (overridable `model.ortWasmPaths`).
-- CLI `npx genclass-runtime fetch-model <dir> [--from <url>]` downloads a model directory (Node fetch, follows
+- CLI `npx @genclass/runtime fetch-model <dir> [--from <url>]` downloads a model directory (Node fetch, follows
   redirects) so apps can self-host (`model: { baseUrl: "/genclass-model/" }`).
 - Preload modes (`eager` | `idle` via `requestIdleCallback` with a timeout fallback | `lazy` on the first
   `evaluate`/`ready`); a decision requested while the model is still loading fails open immediately (passive). In

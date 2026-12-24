@@ -13,6 +13,8 @@ Changes to `@genclass/playwright`, the Playwright reporter for
   (the root of a pnpm workspace, seen from one of its packages): npx fetches this package there.
   `pnpm exec genclass-playwright-run` uses the workspace's copy. In a project that has neither package,
   `genclass-playwright-run` takes `-p @genclass/runtime` too.
+- The install lines and messages say `@genclass/runtime` where they said `@genclass/runtime@beta`. In a project that
+  still has 0.2.x, run `npm install @genclass/runtime@latest` first: the plain name can leave that 0.2.x in place.
 - The npm description says "the GenClass runtime" and leaves out the implementation details, and `package.json`
   names the author, GenClass, Inc.
 - The package's `homepage` is https://genclass.dev/github (the GitHub App page, which reads this package's race
