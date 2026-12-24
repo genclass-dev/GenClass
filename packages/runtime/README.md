@@ -5,7 +5,7 @@
 [![CI](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml/badge.svg)](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/genclass-dev/GenClass/blob/main/LICENSE)
 
-### Reports race conditions, stale responses and double submits in your web app while they happen.
+### Finds bugs in your web app as they happen, and fixes what it is sure of live once you turn fixing on.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
@@ -53,7 +53,7 @@ import "@genclass/runtime/auto"; // first line of your entry file (Next.js 15.3+
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"></script>
 ```
 
 That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
@@ -61,7 +61,7 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
-**Versions:** this README describes `0.3.3` with model `@genclass/runtime-model@0.2.0`. `0.3.3` is the
+**Versions:** this README describes `0.3.4` with model `@genclass/runtime-model@0.2.0`. `0.3.4` is the
 stable release, npm's `latest` since 2026-12-23 (the line began with `0.3.0` on 2026-12-05, after `0.3.0-beta.0` to
 `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
 and ignores those options without a word (a TypeScript app gets a type error for `analytics` and `token`), and its CLI
@@ -505,10 +505,10 @@ on npm, with the command that runs it:
 
 ```
   ✔ Version    @genclass/runtime 0.3.0-beta.11 (npm dist-tag beta)
-  ▲ Newer      @genclass/runtime 0.3.3 is on npm (dist-tag latest): run npx @genclass/runtime init instead
+  ▲ Newer      @genclass/runtime 0.3.4 is on npm (dist-tag latest): run npx @genclass/runtime init instead
 ```
 
-It installs its own version (`@genclass/runtime@^0.3.3` today), and a project that already has an older one (a
+It installs its own version (`@genclass/runtime@^0.3.4` today), and a project that already has an older one (a
 `0.2.x`) is upgraded, after the same diff and question. While a version is a prerelease, every command it prints
 names its dist-tag (`@beta`).
 
@@ -537,7 +537,7 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 **3. One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` and loads the model worker and the overlay on demand from the same version; `data-mode`,
@@ -658,7 +658,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);

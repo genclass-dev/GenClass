@@ -1,8 +1,8 @@
 # GenClass Runtime
 
-GenClass is an open-source runtime for web apps that reports the bugs that raise no error, such as double submits,
-stale responses and race conditions, with the evidence, lets you watch what visitors did (Live Watch, beta), and fixes
-what it is sure of once you turn fixing on. This repository holds the GenClass runtime (`@genclass/runtime`), the
+GenClass is an open-source script for web apps that finds bugs as they happen and, once you turn fixing on, fixes the
+ones it is sure of, live in the visitor's browser. It adds session replay, heatmaps (Live Watch, beta) and bug tracking.
+This repository holds the GenClass runtime (`@genclass/runtime`), the
 browser library that GenClass adds to your app.
 
 [![npm](https://img.shields.io/npm/v/@genclass/runtime/latest?label=npm)](https://www.npmjs.com/package/@genclass/runtime)
@@ -23,7 +23,7 @@ Angular, Solid and plain-HTML apps (measured in Chromium with an unpublished 0.1
 2026-10-10, not re-run on 0.2.2 or 0.3.0:
 [compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
 
-**Status: `@genclass/runtime@0.3.3`, the stable release (npm `latest`, 2026-12-23: `npm install @genclass/runtime`),
+**Status: `@genclass/runtime@0.3.4`, the stable release (npm `latest`, 2026-12-23: `npm install @genclass/runtime`),
 with model `@genclass/runtime-model@0.2.0`.** The line began with `0.3.0` (2026-12-05), after `0.3.0-beta.0` to
 `beta.11` (2026-10-15 to 2026-12-03); the `beta` dist-tag points at `0.3.0`. `0.2.x` is the older line. Both lines load the same model. AI coding agents working on this repository: start at
 [AGENTS.md](AGENTS.md).
@@ -73,7 +73,7 @@ import "@genclass/runtime/auto";
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"></script>
 ```
 
 - **That covers network, user actions, errors and timing in the whole app, and its state where it can be found.**

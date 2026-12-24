@@ -297,7 +297,7 @@ try {
 
   // 5. the pages
   const page = await fetch(`${ORIGIN}/github`);
-  check("/github is served and may be indexed", page.status === 200 && page.headers.get("x-robots-tag") === "index, follow" && (await page.text()).includes("Runtime evidence on your pull requests"));
+  check("/github is served and may be indexed", page.status === 200 && page.headers.get("x-robots-tag") === "index, follow" && (await page.text()).includes("Catch timing bugs in your pull requests"));
   const install = await fetch(`${ORIGIN}/github/install`, { redirect: "manual" });
   check("/github/install goes to the app's install page", install.status === 302 && install.headers.get("location") === `${GH}/apps/genclass-dev/installations/new`, String(install.headers.get("location")));
   check("/github/setup is served", (await fetch(`${ORIGIN}/github/setup?installation_id=1`)).status === 200);
