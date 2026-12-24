@@ -146,7 +146,7 @@ export function githubLandingPage(nonce: string, o: { slug: string; privateRepos
   const body = `
 <style nonce="${nonce}">${GH_CSS}</style>
 <section class="stack mt-xl">
-  <h1 data-dev>Runtime evidence on your pull requests</h1><h1 data-vibe>Catch the bug before you merge it.</h1>
+  <h1 data-dev>Catch timing bugs in your pull requests</h1><h1 data-vibe>Catch the bug before you merge it.</h1>
   <p class="lead" data-vibe>GenClass watches your app while its tests run. If something goes wrong, it says so on the pull request. It never reads your code.</p>
   <p class="lead" data-dev>${bot} is GenClass's GitHub App. While your Playwright tests run, the GenClass runtime watches the page: which request was sent twice, which older response was applied over a newer one, which write was overwritten. The app puts that on the pull request, with the test, the seeds it happened in and the evidence line. It reads the race files your workflow uploads, never your source code. Free on public repositories.</p>
   <div class="gh-cta"><a class="btn green xl" href="/github/install">Install on GitHub</a><a class="btn ghost" href="${DOCS}">Read the guide</a></div>
@@ -191,7 +191,7 @@ export function githubLandingPage(nonce: string, o: { slug: string; privateRepos
   // what a search result and a link preview say about the page (the lead paragraph, shortened)
   const description = `The ${o.slug}[bot] GitHub App comments on pull requests with what your Playwright tests hit: requests sent twice, older responses applied over newer ones.`;
   // listed (the default) is false only for a copy of the page on a host that is not this server's own address
-  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: o.listed !== false, description, canonical: o.url, image: "https://genclass.dev/og-dark.jpg?v=3" });
+  return shell(nonce, "GenClass for GitHub: Catch Timing Bugs in Pull Requests", body, "", { index: o.listed !== false, description, canonical: o.url, image: "https://genclass.dev/og-dark.jpg?v=3" });
 }
 
 /**

@@ -1,7 +1,7 @@
 {
   "name": "@genclass/runtime",
   "version": "0.3.4",
-  "description": "GenClass runtime: a browser library that reports the bugs that raise no error in web apps (double submits, stale responses, race conditions), with the evidence, using a small on-device model. Reports only by default; guard mode is opt-in. Live Watch (beta) is off by default.",
+  "description": "Finds bugs in your web app as they happen, with the evidence: double submits, stale responses, race conditions and, with visual checks on, unreadable text. Turn fixing on and it fixes the ones it is sure of, live in the browser. Session replay and heatmaps in beta. Reports only by default.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -41,6 +41,9 @@
     "frontend-monitoring",
     "real-user-monitoring",
     "session-recording",
+    "session-replay",
+    "bug-tracker",
+    "error-tracking",
     "heatmap",
     "visual-bugs",
     "web-vitals"
