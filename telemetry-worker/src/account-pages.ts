@@ -12,6 +12,7 @@
 import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
 import { connectWays, WAYS_CSS, WAYS_JS, fixLive } from "./connect-ways.js";
 import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
+import { DISCORD_URL } from "./help.js";
 import { VIBE_FOOT } from "./vibe-ui.js";
 import type { Install } from "./installs.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
@@ -1450,7 +1451,8 @@ export function wizardStep(g: import("./auth.js").Glance): 1 | 2 | 3 {
  *      Continue, which makes the app (POST /api/account/projects) and reloads this page on step 2;
  *   2. the first app has no visit yet: three ways to add GenClass to it (a prompt for the coding agent, the setup
  *      command, the script tag), each with its Copy, and under them the wait for the first visit, which this page
- *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives;
+ *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives; the
+ *      wait says where to ask (src/help.ts), so the links under the page leave Discord out on this step;
  *   3. a visit arrived: the dashboard's button.
  * The genclass command's whole setup (`npx genclass onboard`, ONBOARD_JS: tests, the GitHub App, the coding agent's
  * tools) stays under it from step 2 on, folded until step 3. Every key, command and prompt sits under
@@ -1520,7 +1522,7 @@ ${fixLive(true)}`;
 ${rail}
 ${card}
 ${more}
-${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a><a href="https://discord.gg/KyKbg6HR76" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
+${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a>${step === 2 ? "" : `<a href="${DISCORD_URL}" target="_blank" rel="noopener">Ask on Discord</a>`}<a href="/account">All apps</a></p>
 </div>`;
   return studioPage(nonce, {
     title: "Get started | GenClass",

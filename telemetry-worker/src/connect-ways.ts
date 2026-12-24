@@ -6,7 +6,8 @@
 // Invariants:
 // - Every key, command and prompt sits under data-genclass-block (test/self.test.ts): genclass.dev records itself.
 // - The wait line says what init reported (src/installs.ts): "Installed. Now publish it" once the install command ran,
-//   because a page on localhost sends nothing and the card would otherwise wait with no word of why.
+//   because a page on localhost sends nothing and the card would otherwise wait with no word of why. Under it, where to
+//   ask when it does not connect (src/help.ts): Discord, then the support address.
 // - Every way turns Live Watch on (the owner, 2026-12-23), and the card says so, with the privacy page and the way off.
 // - Every way but Shopify's starts in observe (it reports and changes nothing), and the card says so; before 2026-12-23
 //   the prompt and the command started in heal without a word of it, and the script tag did not. fixLive() turns it on.
@@ -16,6 +17,7 @@
 //   design and are not the store's), then the script tag with what the Shopify app turns on (shopify-app's
 //   DEFAULT_SETTINGS: heal, visual fixes, recordings, analytics). ?via=shopify opens the card on it.
 
+import { helpLine } from "./help.js";
 import { installedText, INSTALLED_TITLE, waitLine, type Install } from "./installs.js";
 import { esc } from "./escape.js";
 import { agentPrompt, CDN_SCRIPT, FIX_COMMAND, RUNTIME_PKG, setupCommand } from "./pages.js";
@@ -155,7 +157,7 @@ ${shopifySteps(v.token, "wz-shop")}
 <p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden, and visits from the EU, the UK, Switzerland and Quebec, yours included, are never recorded. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
 <button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
-<section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p></div></section>${v.after ?? ""}`;
+<section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p><p>${helpLine("Not connecting?")}</p></div></section>${v.after ?? ""}`;
 }
 
 /** The card's look (Get started and the dashboard both have the studio frame's colours). */
