@@ -369,7 +369,7 @@ Source: mxschmitt/awesome-playwright `README.md` (section "AI & Agents", alphabe
 - [GenClass MCP](https://github.com/genclass-dev/GenClass/tree/main/packages/mcp) - MCP server that lets coding agents find race conditions in a web app by re-running a page with responses delivered in different orders, replay one exact order, and generate a Playwright test that fails while the bug is there.
 ```
 
-  `@genclass/playwright` (the race-file reporter, 0.1.0 on npm) would go under `## Reporters` in the same format.
+  `@genclass/playwright` (the race-file reporter, on npm) would go under `## Reporters` in the same format.
 
 ## Skill and plugin directories (2026-10-28)
 

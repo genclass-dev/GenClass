@@ -37,7 +37,7 @@ outcome, and the fixture logs nothing to the page's console. No runtime dependen
 npm install -D @genclass/playwright @genclass/runtime
 ```
 
-Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later (0.3.0 is npm's `latest`; 0.2.x has no agent entry,
+Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later (npm's `latest` is; 0.2.x has no agent entry,
 so the fixture stops with an error naming it). The package is ESM only. A test
 project that is CommonJS (no `"type": "module"`) needs Node 20.19+ or 22.12+, where `require` loads ES modules, and,
 to type-check its specs, `module` and `moduleResolution` set to `nodenext` (or `bundler`).
