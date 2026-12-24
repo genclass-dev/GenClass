@@ -256,7 +256,7 @@ function snippets(tok, ep){
      'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", watch: true' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
   ].concat(ep ? [] : [["Automatic setup", "Run in your project folder: it detects your setup and wires GenClass (and a token) in for you.",
      'npx ${RUNTIME_PKG} init'],
-    ["Fix problems live too", "GenClass starts by watching: it reports problems and changes nothing. When you want it to fix them in your visitors' browsers and you used the automatic setup, run this and publish. If you added GenClass by hand, set its mode to heal there instead.", '${FIX_COMMAND}']]);
+    ["Fix problems live too", "Used the automatic setup? Run this, then publish. Added GenClass by hand? Set its mode to heal instead.", '${FIX_COMMAND}']]);
 }
 function renderSnippets(host, tok, ep){
   host.textContent = "";
