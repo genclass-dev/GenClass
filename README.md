@@ -1,8 +1,8 @@
 # GenClass Runtime
 
-GenClass is an open-source runtime for web apps that reports the bugs that raise no error, such as double submits,
-stale responses and race conditions, with the evidence, lets you watch what visitors did (Live Watch, beta), and fixes
-what it is sure of once you turn fixing on. This repository holds the GenClass runtime (`@genclass/runtime`), the
+GenClass is an open-source script for web apps that finds bugs as they happen and, once you turn fixing on, fixes the
+ones it is sure of, live in the visitor's browser. It adds session replay, heatmaps (Live Watch, beta) and bug tracking.
+This repository holds the GenClass runtime (`@genclass/runtime`), the
 browser library that GenClass adds to your app.
 
 [![npm](https://img.shields.io/npm/v/@genclass/runtime/latest?label=npm)](https://www.npmjs.com/package/@genclass/runtime)
