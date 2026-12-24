@@ -1300,7 +1300,7 @@ export async function init(o, ctx = {}) {
       switches.splice(0, switches.length, ...[...byFile.values()].filter((ch) => ch.after !== ch.before));
     }
     // the options file, there already or added just now, in an app whose "sideEffects" drops it from production builds:
-    // a setup made by 0.3.3 or earlier runs without its key there, and this repairs it
+    // a setup made by 0.3.4 or earlier runs without its key there, and this repairs it
     const keeps = [...marked, ...switches.filter((ch) => ch.kind === "create").map((ch) => ch.file)].filter((f) => CONFIG_FILE_RE.test(f)).map((f) => [keepChange(f, cwd), posix(relative(cwd, f))]).filter(([ch]) => ch);
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
     switches.push(...keeps.map(([ch]) => ch));

@@ -119,7 +119,7 @@ describe("the options file survives a production build with sideEffects: false",
   it("repairs a setup an earlier init left without its key: init again adds the exception, once", async () => {
     const dir = app(false);
     init(dir);
-    writeFileSync(join(dir, "package.json"), pkgText(false)); // as 0.3.3 and earlier left it
+    writeFileSync(join(dir, "package.json"), pkgText(false)); // as 0.3.4 and earlier left it
     expect(await bundle(dir)).not.toContain(KEY);
     const out = cli(dir, "init", "--yes", "--no-install");
     expect(out).toContain("package.json");
