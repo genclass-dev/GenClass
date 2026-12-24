@@ -1,6 +1,10 @@
 # Listing `@genclass/astro` on astro.build/integrations
 
-Research and steps, written 2026-10-24. Nothing is submitted from this repository. Sources:
+Research and steps, written 2026-10-24. Nothing is submitted from this repository. State on 2026-12-08:
+`@genclass/astro` is 0.1.0 in `packages/astro` and not on npm (`npm view @genclass/astro` answers 404); its peer range
+is `@genclass/runtime` `>=0.3.0`, the stable release (npm's `latest` since 2026-12-05); the install lines are
+`npx astro add @genclass/astro`, or `npm install @genclass/astro @genclass/runtime` by hand; the repository is
+https://github.com/genclass-dev/GenClass. The Astro pages below were read on 2026-10-24 and not read again. Sources:
 [astro.build/integrations](https://astro.build/integrations/) (its "Submit integration" button links to the
 publishing guide) and the Astro docs,
 [Publish to npm, Integrations Library](https://docs.astro.build/en/guides/publish-to-npm/#integrations-library) and
@@ -40,9 +44,10 @@ it to `astro.config`).
 - `keywords`: `astro-integration`, `withastro` (either is enough for the catalog; both are the ones the guide
   recommends), plus `tooling`, which files it under **Utilities**. `devtools` was not used on purpose: the "Dev
   Toolbar" category is for dev toolbar apps, which this integration is not. `performance` would also be a stretch.
-- `name`, `description`, `repository` (with `directory: packages/astro`) and `homepage` (https://genclass.dev), the
-  fields the catalog reads. If the catalog entry should point at the package's README instead of the site, change
-  `homepage` before publishing, or file the override issue below.
+- `name`, `description`, `repository` (`genclass-dev/GenClass`, with `directory: packages/astro`) and `homepage`
+  (https://genclass.dev), the fields the catalog reads; `author` is GenClass, Inc., as on the other packages. If the
+  catalog entry should point at the package's README instead of the site, change `homepage` before publishing, or
+  file the override issue below.
 - A default export that is a function (`genclass(options)`), so `astro add` works.
 - `astro` is a peer dependency. The guide notes some package managers do not install peer dependencies for
   integrations and users then see `Cannot find package` warnings; the README's install line names
@@ -50,8 +55,10 @@ it to `astro.config`).
 
 ## Steps
 
-1. Publish `@genclass/astro` 0.1.0 to npm through a release workflow (AGENTS.md rule 9; a tag convention and
-   workflow like `release-mcp.yml` would be needed for this package).
+1. Publish `@genclass/astro` 0.1.0 to npm through its release workflow (AGENTS.md rule 9):
+   `.github/workflows/release-astro.yml`, on an `astro-v0.1.0` tag. The first version is the owner's one publish from
+   the run's `astro-tarball` artifact; the workflow's header has the steps. Until then `templates/astro`, which
+   depends on `@genclass/astro` `^0.1.0`, cannot be installed from npm.
 2. Wait for the weekly update. The entry appears at https://astro.build/integrations/ under Utilities, and in the
    "Recently Added" filter, with the npm description as its text. No action is needed.
 3. Optional, after the package is on npm: open an issue at

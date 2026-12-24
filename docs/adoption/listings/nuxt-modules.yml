@@ -1,9 +1,18 @@
 # The entry for nuxt.com/modules (the nuxt/modules repository, file modules/genclass.yml). Nothing is submitted from
 # this repository; this is the draft and the steps, written 2026-10-24 from https://github.com/nuxt/modules (README,
-# "Contribution" and "Schema") and its lib/categories.ts.
+# "Contribution" and "Schema") and its lib/categories.ts. Read again on 2026-12-08: the four steps, the schema fields
+# used below and the category name are the same (the schema also has optional `mcp` and `providers` fields now, for a
+# module's own MCP server address and for the third-party services a module wraps; neither applies), and the list has
+# no modules/genclass.yml yet.
 #
-# Prerequisite: @genclass/nuxt 0.1.0 published on npm (the release workflow; AGENTS.md rule 9). The list reads the
-# package's description, npm name and maintainers from npm, so the entry cannot be synced before that.
+# State on 2026-12-08: @genclass/nuxt is 0.1.0 in packages/nuxt and not on npm (`npm view @genclass/nuxt` answers
+# 404). Its peer range is @genclass/runtime >=0.3.0, the stable release (npm's `latest` since 2026-12-05). The install
+# line is `npm install @genclass/nuxt @genclass/runtime`. templates/nuxt depends on @genclass/nuxt ^0.1.0, so it
+# cannot be installed from npm until the package is there.
+#
+# Prerequisite: @genclass/nuxt 0.1.0 published on npm (.github/workflows/release-nuxt.yml on a `nuxt-v0.1.0` tag; the
+# first version is the owner's one publish from the run's `nuxt-tarball` artifact; AGENTS.md rule 9). The list reads
+# the package's description, npm name and maintainers from npm, so the entry cannot be synced before that.
 #
 # Steps (a pull request, no issue first):
 #   1. Fork https://github.com/nuxt/modules, clone it, `pnpm install`.
@@ -11,7 +20,9 @@
 #      This writes modules/genclass.yml from the package on npm and the repository. Compare it with the entry below.
 #   3. In the generated file set `category` (a value from lib/categories.ts; the choice below is "Monitoring &
 #      Logging", where Sentry's module is; "Devtools" is the other candidate), and `type: 3rd-party`. Optionally add
-#      icons/genclass.svg (an SVG of the logo) and reference it with `icon`.
+#      icons/genclass.svg and reference it with `icon` (the list takes an SVG; this repository holds the logo only
+#      as PNG, docs/github-app/media/logo-512.png, so the SVG has to come from the brand files). Without the file,
+#      leave the `icon` line out.
 #   4. Check `compatibility.nuxt` against what the module declares (packages/nuxt/src/module.ts: ">=3.17.0").
 #   5. Open the pull request. The description must say what the module does without mentioning Nuxt or its versions.
 #
