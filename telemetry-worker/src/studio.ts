@@ -321,6 +321,7 @@ body.sb{min-height:100vh}
 .sb-search{display:flex;align-items:center;gap:10px;width:100%;max-width:440px;height:36px;padding:0 8px 0 12px;border-radius:0;border:1px solid var(--cb);background:var(--ctl);color:var(--ink3);font:13.5px var(--sans);cursor:pointer;transition:border-color .15s,background .15s}
 .sb-search:hover{border-color:var(--cb-h);color:var(--ink)}
 .sb-search .ic{color:var(--ink3)}
+.sb-search span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb-search kbd{margin-left:auto;font:11px var(--mono);color:var(--ink3);padding:2px 6px;border:1px solid var(--cb);background:var(--paper)}
 .sb-lk{display:inline-flex;align-items:center;color:var(--accent)}
 .sb-lk .ic{width:13px;height:13px}
