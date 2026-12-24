@@ -338,11 +338,13 @@ function gcCancel(project){
 /** An AppSumo lifetime grant (src/plans.ts isLifetime): the plan for life, with its own limits, never billed. */
 const lifetime = (a: Access): boolean => a.source === "comp" && a.lifetime === true;
 
-/** What a lifetime plan holds, in words: "up to 3 apps and one developer". */
+/** What a lifetime plan holds, in words: "up to 10 apps, 20,000 recordings a month across them and one developer". */
 function lifetimeLimits(p: Plan): string {
   const apps = p.limits.apps ? `up to ${p.limits.apps} app${p.limits.apps === 1 ? "" : "s"}` : "every app";
   const seats = p.limits.seats === null || p.limits.seats === undefined ? "your whole team" : p.limits.seats === 1 ? "one developer" : `${p.limits.seats} people`;
-  return `${apps} and ${seats}`;
+  // one total for all its apps (src/watch.ts COUNTED_TOGETHER)
+  const rec = p.limits.recordings_per_month ? `, ${p.limits.recordings_per_month.toLocaleString("en-US")} recordings a month across them` : "";
+  return `${apps}${rec} and ${seats}`;
 }
 
 /** The status line of an AppSumo lifetime grant: the plan, its code, its limits, and that nothing is billed. */

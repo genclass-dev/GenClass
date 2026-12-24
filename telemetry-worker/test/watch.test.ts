@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { FREE, planById } from "../src/plans.js";
+import { WATCH_JS } from "../src/watch-ui.js";
+import { FREE, LIFETIME_UNTIL, planById } from "../src/plans.js";
 import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, recordingSweep, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
@@ -122,6 +123,36 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     resetWatchCaches();
     expect(await ok(e, p.token)).toEqual({ rec: true, live: false });
     expect((await chunk(e, p.token, { rec: REC(limit + 2) })).body).toMatchObject({ rec: true });
+  });
+
+  it("an AppSumo lifetime account's apps count their recordings together; every other plan's count per app", async () => {
+    const { env: e, sql } = env();
+    const { cookie, account } = await signedIn(e);
+    const one = await createApp(e, cookie), two = await createApp(e, cookie, "Second");
+    const limit = planById("team").limits.recordings_per_month!;
+    const ins = sql.db.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at) VALUES (?, ?, '2026-10', ?, ?)");
+    sql.db.exec("BEGIN");
+    for (let i = 1; i <= limit; i++) ins.run(one.token, REC(i), now().toISOString(), now().toISOString());
+    sql.db.exec("COMMIT");
+    const fresh = () => (resetOwnerCache(), resetWatchCaches());
+    // a subscription or a hand grant of the same plan: the second app has its own month
+    setPlan(sql, account.id, "free", { comp_until: "2027-06-01T00:00:00.000Z", comp_plan: "team" });
+    fresh();
+    expect((await ok(e, two.token)).rec).toBe(true);
+    expect((await ok(e, one.token)).rec).toBe(false);
+    // the lifetime grant: one month for all of them
+    setPlan(sql, account.id, "free", { comp_until: LIFETIME_UNTIL, comp_plan: "team" });
+    fresh();
+    expect((await ok(e, two.token)).rec).toBe(false);
+    expect((await chunk(e, two.token, { rec: REC(1) })).body).toEqual({ ok: true, rec: false, reason: "limit" });
+    // another account's app is not in the total
+    const other = await createProject(e.DB!, "Other", now());
+    expect((await ok(e, other.token)).rec).toBe(true);
+    const list = await (await call(e, "GET", `/api/account/projects/${two.id}/watch`, { cookie })).json() as any;
+    // the total for the limit, and the app's own part: an app with none of its own still shows how to turn recording on
+    expect(list.plan).toMatchObject({ id: "team", limit, used: limit, used_here: 0 });
+    const first = await (await call(e, "GET", `/api/account/projects/${one.id}/watch`, { cookie })).json() as any;
+    expect(first.plan).toMatchObject({ used: limit, used_here: limit });
   });
 
   it("the row follows the runtime's summary every few chunks; a chunk of an unknown recording at that point is refused", async () => {
@@ -1085,6 +1116,16 @@ describe("Live Watch: the city on a recording", () => {
 });
 
 describe("Live Watch: no recording where it needs the visitor's consent (the owner, 2026-11-30)", () => {
+  it("the sample visitors live where visits are recorded, never in Quebec or Europe", () => {
+    const lists = WATCH_JS.match(/country: \[[^\]]+\]|city: \[[^\]]+\]|place: \[[^\]]+\]/g) ?? [];
+    expect(lists.length).toBe(3);
+    const said = lists.join(" ");
+    const codes = [...said.matchAll(/"(?:[^"]+, )?([A-Z]{2})"/g)].map((m) => m[1]);
+    expect(codes.length).toBe(11);
+    for (const c of codes) expect(["CA", "US"]).toContain(c);
+    expect(said).not.toMatch(/Montr|Qu\u00e9bec|Quebec|Laval|Gatineau/);
+  });
+
   it("Quebec, the EU, the EEA, the UK, Switzerland and an unknown place: the check says no and a chunk is not stored", async () => {
     const { env: e, sql, r2: b } = env();
     const p = await createProject(e.DB!, "Shop", now());

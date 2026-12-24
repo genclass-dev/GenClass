@@ -87,7 +87,7 @@ export const VIBE_CSS = `
 :root[data-mode="vibe"] .wz-sub,:root[data-mode="vibe"] .wz-panel>p{font-size:19px;max-width:34ch;margin-inline:auto;text-wrap:balance}
 :root[data-mode="vibe"] .wz:not(.all) .wz-ways{display:none}
 :root[data-mode="vibe"] .wz-ways{text-align:left}
-:root[data-mode="vibe"] .wz-rec{margin-inline:auto}
+:root[data-mode="vibe"] :is(.wz-mode,.wz-rec){margin-inline:auto}
 :root[data-mode="vibe"] .wz.all .vb-ways{display:none}
 :root[data-mode="vibe"] .wz-code{text-align:left;font:16px/1.55 var(--sans);padding:22px 24px;background:#F4F4F2;border:0;max-height:220px}
 :root[data-mode="vibe"] .wz-go{background:var(--ink);color:var(--paper);min-height:58px;font-size:18px;font-weight:600;padding:0 34px}

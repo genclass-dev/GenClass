@@ -8,6 +8,8 @@
 // - The wait line says what init reported (src/installs.ts): "Installed. Now publish it" once the install command ran,
 //   because a page on localhost sends nothing and the card would otherwise wait with no word of why.
 // - Every way turns Live Watch on (the owner, 2026-12-23), and the card says so, with the privacy page and the way off.
+// - Every way but Shopify's starts in observe (it reports and changes nothing), and the card says so; before 2026-12-23
+//   the prompt and the command started in heal without a word of it, and the script tag did not. fixLive() turns it on.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
 // - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
 //   theme: requests.ignore for Shopify's own background calls (metrics, logs, analytics beacons, which are slow by
@@ -16,7 +18,7 @@
 
 import { installedText, INSTALLED_TITLE, waitLine, type Install } from "./installs.js";
 import { esc } from "./escape.js";
-import { agentPrompt, CDN_SCRIPT, RUNTIME_PKG, setupCommand } from "./pages.js";
+import { agentPrompt, CDN_SCRIPT, FIX_COMMAND, RUNTIME_PKG, setupCommand } from "./pages.js";
 
 /** Shopify's own background calls, which GenClass leaves alone on a store (they are slow by design, not the store's). */
 export const SHOPIFY_IGNORE = ["https://*.shopifysvc.com/*", "/.well-known/shopify/", "/api/collect"];
@@ -100,6 +102,21 @@ export interface WaysView {
   glass?: boolean;
 }
 
+/**
+ * Under "is connected": the one command that turns live fixing on (every way but Shopify's starts by watching only).
+ * It works in an app init set up. init does not know a tag or an init() call added by hand, and would add GenClass a
+ * second time, so the card says who the command is for and what the others change instead. The words claim nothing of the mode the app is
+ * in now, which this page does not know: an app set up before 2026-12-23 may be in heal already.
+ */
+export function fixLive(glass: boolean): string {
+  return `<section class="wz wz-fixlive${glass ? " gl" : ""}" aria-labelledby="wz-fh">
+<h2 id="wz-fh">Fix problems live too</h2>
+<p class="wz-sub">Want GenClass to fix problems in your visitors' browsers as they happen? If you added it with the command, run this in your app's folder, then publish. Every fix is reversible.</p>
+<div data-genclass-block><div class="wz-line"><code id="wz-fix">${esc(FIX_COMMAND)}</code><button class="wz-copy" type="button" data-copy="${esc(FIX_COMMAND)}" data-target="wz-fix" aria-label="Copy the command that turns live fixing on">Copy</button></div></div>
+<p class="wz-fine">Pasted the script tag? Add <code>data-mode=&#34;heal&#34;</code> to it instead. Added it in your code? Set <code>mode</code> to <code>heal</code> there. To only watch again, use <code>observe</code>.</p>
+</section>`;
+}
+
 /** The card and the wait card under it. */
 export function connectWays(v: WaysView): string {
   const prompt = agentPrompt(v.token);
@@ -134,7 +151,8 @@ ${line("wz-tag", tag, `the script tag for ${v.name}`)}
 ${shopifySteps(v.token, "wz-shop")}
 </div>
 </div>
-<p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
+<p class="wz-fine wz-mode">GenClass starts by watching: it reports problems and changes nothing until you turn live fixing on. (On Shopify it fixes from the start.)</p>
+<p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden, and visits from the EU, the UK, Switzerland and Quebec, yours included, are never recorded. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
 <button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
 <section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p></div></section>${v.after ?? ""}`;
@@ -165,7 +183,9 @@ export const WAYS_CSS = `
 .wz-copy{flex:none;min-width:84px;padding:0 16px;border:0;border-left:1px solid var(--rule2);background:var(--accent);color:var(--on-green);font:700 14px var(--sans);cursor:pointer}
 .wz-copy:hover{filter:brightness(1.1)}
 .wz-fine{color:var(--ink3);font-size:13.5px}
-.wz-rec{margin-top:18px;line-height:1.55;max-width:78ch}
+.wz-mode,.wz-rec{margin-top:18px;line-height:1.55;max-width:78ch}
+.wz-mode+.wz-rec{margin-top:8px}
+.wz-fixlive .wz-line{margin:16px 0 10px}
 .shp{--n:26px;color:var(--ink2);font-size:14.5px;line-height:1.55}
 .tabp .shp{margin-top:6px}
 .shp-steps{list-style:none;margin:0;padding:0}

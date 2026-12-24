@@ -1,7 +1,7 @@
 {
   "name": "genclass",
-  "version": "0.3.28",
-  "description": "The genclass command: sets GenClass up in your web app with one command, shows its problems, analytics and events in the terminal, and hands a problem to your coding agent.",
+  "version": "0.3.29",
+  "description": "The genclass command: sets up GenClass, which finds bugs in your web app as they happen and can fix them live once you turn fixing on. Shows problems and visitors in the terminal and hands bugs to your coding agent.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -24,6 +24,8 @@
     "playwright",
     "github-app",
     "frontend-monitoring",
+    "session-replay",
+    "bug-tracker",
     "coding-agent",
     "claude-code",
     "cursor",

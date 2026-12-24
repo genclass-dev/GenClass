@@ -33,11 +33,13 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
 /**
  * The runtime the snippets install: always the newest release on npm, prerelease or not (release.yml: set it with
  * RUNTIME_ON_NPM after each publish). The script tag pins it: the unversioned jsDelivr URL serves npm's `latest`
- * and may serve an older release from the CDN cache. 0.3.3 is `latest` (2026-12-23), so the npm and npx commands name
+ * and may serve an older release from the CDN cache. 0.3.4 is `latest` (2026-12-23), so the npm and npx commands name
  * no dist-tag; if a later line ships as prereleases first, RUNTIME_PKG names its tag (`@beta`) until its release.
  */
-export const SNIPPET_RUNTIME = "0.3.3";
+export const SNIPPET_RUNTIME = "0.3.4";
 export const RUNTIME_PKG = "@genclass/runtime";
+/** Turns live fixing on in an app that is set up: init again, which switches what it added to heal, in place. */
+export const FIX_COMMAND = `npx ${RUNTIME_PKG} init --mode heal`;
 export const CDN_SCRIPT = `https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`;
 /** What local and private hosts do, as the runtime behaves (src/telemetry/config.ts) and PRIVACY.md says. */
 const LOCAL_HOSTS =
@@ -72,7 +74,7 @@ export const LOGO =
   `<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`;
 
 /** The MCP server for coding agents, pinned as its own install blocks pin it (packages/mcp/src/clients.ts). */
-export const MCP_PKG = "@genclass/mcp@0.2.4";
+export const MCP_PKG = "@genclass/mcp@0.2.6";
 
 /** The package names and URLs installPrompt names; passed in, so the page script runs the same function. */
 export interface PromptNames {
@@ -245,15 +247,16 @@ const SNIPPETS_JS = `
 function snippets(tok, ep){
   var cfg = function(o){ return '<script>window.GENCLASS_CONFIG = { ' + o + 'telemetry: { endpoint: "' + ep + '" } };</' + 'script>'; };
   return [
-    ["Easy: one script tag", "Paste into your HTML. GenClass starts itself and protects the whole app.",
-     (ep ? cfg("") + "\\n" : "") + '<script src="${CDN_SCRIPT}" data-token="' + tok + '" data-mode="heal" data-watch="on"></' + 'script>'],
+    ["Easy: one script tag", "Paste into your HTML. GenClass starts itself and watches the whole app.",
+     (ep ? cfg("") + "\\n" : "") + '<script src="${CDN_SCRIPT}" data-token="' + tok + '" data-watch="on"></' + 'script>'],
     ["Easy: with a bundler", ep ? "One line in your HTML head plus one import (npm i ${RUNTIME_PKG})." : "A meta tag plus one import (npm i ${RUNTIME_PKG}).",
-     ep ? "<!-- in your HTML <head> -->\\n" + cfg('token: "' + tok + '", watch: true, ') + '\\n\\n// in your entry file\\nimport "@genclass/runtime/auto/heal";'
-        : '<meta name="genclass" content="token=' + tok + ', watch=on">\\n\\n// in your entry file\\nimport "@genclass/runtime/auto/heal";'],
-    ["Function-specific", "Protect only the functions you choose; the dashboard shows each by name.",
-     'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", mode: "heal", watch: true' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
+     ep ? "<!-- in your HTML <head> -->\\n" + cfg('token: "' + tok + '", watch: true, ') + '\\n\\n// in your entry file\\nimport "@genclass/runtime/auto";'
+        : '<meta name="genclass" content="token=' + tok + ', watch=on">\\n\\n// in your entry file\\nimport "@genclass/runtime/auto";'],
+    ["Function-specific", "Watch only the functions you choose; the dashboard shows each by name.",
+     'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", watch: true' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
   ].concat(ep ? [] : [["Automatic setup", "Run in your project folder: it detects your setup and wires GenClass (and a token) in for you.",
-     'npx ${RUNTIME_PKG} init --mode heal']]);
+     'npx ${RUNTIME_PKG} init'],
+    ["Fix problems live too", "GenClass starts by watching: it reports problems and changes nothing. When you want it to fix them in your visitors' browsers and you used the automatic setup, run this and publish. If you added GenClass by hand, set its mode to heal there instead.", '${FIX_COMMAND}']]);
 }
 function renderSnippets(host, tok, ep){
   host.textContent = "";
@@ -401,12 +404,16 @@ export const SIGNED_IN_NAV =
 // POST /start makes the app and its private link, protected by a passkey or a password (collector.ts, link-lock.ts), and
 // /start/<secret> says the one command that connects it.
 
-/** The command that connects an app: it finds the framework, installs the runtime and adds the import, asking once. */
+/**
+ * The command that connects an app: it finds the framework, installs the runtime and adds the import, asking once. It
+ * names no mode, so the app starts in observe like every other way in (DEFAULT_CHOICES, the script tags): GenClass
+ * reports and changes nothing. FIX_COMMAND turns the live fixing on.
+ */
 export function setupCommand(token: string): string {
-  return `npx ${RUNTIME_PKG} init --token ${token} --mode heal`;
+  return `npx ${RUNTIME_PKG} init --token ${token}`;
 }
 
-/** The setup command as HTML: each flag (--token, --mode) kept on one line, so a wrapped command still reads right. */
+/** The setup command as HTML: each flag (--token) kept on one line, so a wrapped command still reads right. */
 function cmdHtml(cmd: string): string {
   return cmd
     .split(" ")
@@ -1971,7 +1978,7 @@ const DASH_JS = `
     // the measured checks' runtime fixes (one reversible CSS change each), counted apart from the model's actions
     if (cf.applied) { list.push({ key: "check_fix", count: cf.applied }); list.sort(function(a, b){ return b.count - a.count; }); }
     if (!list.length) {
-      host.appendChild(el("p", "quiet", acting ? "Nothing to stop in this period." : "Observe mode: GenClass only reports."));
+      host.appendChild(el("p", "quiet", acting ? "Nothing to stop in this period." : "GenClass only watches here. To fix problems live too, change its mode from observe to heal."));
       return;
     }
     var max = list[0].count || 1, tb = el("table", "dt"), hd = el("thead"), hr = el("tr");
@@ -3111,7 +3118,7 @@ export function analyticsPrompt(token: string, where: string, endpoint: string |
   return [
     "Turn on GenClass visitor analytics in this web app: page views, visits, where visitors come from, devices and funnels, on the app's GenClass dashboard.",
     "",
-    `1. Install or upgrade the runtime to the newest beta with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init --mode heal first.`,
+    `1. Install or upgrade the runtime to the newest beta with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init first.`,
     `2. Turn analytics on where GenClass is configured, with this app's token ${token}:`,
     `   - GenClass.init({ ... }) in code: add analytics: true, for example GenClass.init({ token: "${token}", analytics: true }).`,
     "   - The config object in genclass.config.ts or genclass.config.js (which init writes): add analytics: true to it.",

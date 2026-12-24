@@ -428,7 +428,7 @@ New in `0.3.0-beta.2` (2026-10-25). A **visit** is a run of page views with no g
   `genclass.analytics.endpoint` with your own endpoint and no token), holding `{ "v": <visit id>, "t": <time of the
   last page view or event, ms>, "r": 1 }`. The visit id is 16 random hex characters (`crypto.getRandomValues`). A page
   view more than 30 minutes after `t`, or a page load that comes from another site or from a link with utm values,
-  starts a new visit with a new id. From the release after `0.3.3`, coming back from a payment or sign-in page (Stripe,
+  starts a new visit with a new id. From `0.3.4`, coming back from a payment or sign-in page (Stripe,
   PayPal, Google sign-in, GitHub and others in a fixed list, or an address that starts with `auth.`, `login.`,
   `checkout.` or the like) within those 30 minutes goes on with the visit, and so does reloading a page.
   `r` only says that this browser had a visit before, which is all "new or
@@ -437,8 +437,8 @@ New in `0.3.0-beta.2` (2026-10-25). A **visit** is a run of page views with no g
   the page load and `returning` is not sent.
 - **Where a visit came from**, on the view that opened it: the referring site's host only (`google.com`, never its
   path or query; your own site is not a source), and the `utm_source`, `utm_medium` and `utm_campaign` values of the
-  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). From the release
-  after `0.3.3`, a value with an `@` in it, an e-mail address, is not sent. No other query parameter is read.
+  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). From
+  `0.3.4`, a value with an `@` in it, an e-mail address, is not sent. No other query parameter is read.
 - **The device class, browser family and OS family**, from the user agent and its hints, as one of the buckets listed
   under the [`interactions` event](#interactions-event) above. The user agent string itself is never sent.
 - **The country** is the collector's own coarse `request.cf.country` (two letters), as for every batch, counted once

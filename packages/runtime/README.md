@@ -5,7 +5,7 @@
 [![CI](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml/badge.svg)](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/genclass-dev/GenClass/blob/main/LICENSE)
 
-### Reports race conditions, stale responses and double submits in your web app while they happen.
+### Finds bugs in your web app as they happen, and fixes what it is sure of live once you turn fixing on.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
@@ -53,7 +53,7 @@ import "@genclass/runtime/auto"; // first line of your entry file (Next.js 15.3+
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"></script>
 ```
 
 That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
@@ -61,7 +61,7 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
-**Versions:** this README describes `0.3.3` with model `@genclass/runtime-model@0.2.0`. `0.3.3` is the
+**Versions:** this README describes `0.3.4` with model `@genclass/runtime-model@0.2.0`. `0.3.4` is the
 stable release, npm's `latest` since 2026-12-23 (the line began with `0.3.0` on 2026-12-05, after `0.3.0-beta.0` to
 `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
 and ignores those options without a word (a TypeScript app gets a type error for `analytics` and `token`), and its CLI
@@ -505,10 +505,10 @@ on npm, with the command that runs it:
 
 ```
   ✔ Version    @genclass/runtime 0.3.0-beta.11 (npm dist-tag beta)
-  ▲ Newer      @genclass/runtime 0.3.3 is on npm (dist-tag latest): run npx @genclass/runtime init instead
+  ▲ Newer      @genclass/runtime 0.3.4 is on npm (dist-tag latest): run npx @genclass/runtime init instead
 ```
 
-It installs its own version (`@genclass/runtime@^0.3.3` today), and a project that already has an older one (a
+It installs its own version (`@genclass/runtime@^0.3.4` today), and a project that already has an older one (a
 `0.2.x`) is upgraded, after the same diff and question. While a version is a prerelease, every command it prints
 names its dist-tag (`@beta`).
 
@@ -537,7 +537,7 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 **3. One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` and loads the model worker and the overlay on demand from the same version; `data-mode`,
@@ -658,7 +658,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.3"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
@@ -717,20 +717,20 @@ neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
 
 ## For AI coding agents installing GenClass
 
-1. Run `npx @genclass/runtime init --dry-run --mode heal` (it shows the diff and sends nothing). Tell the user that
+1. Run `npx @genclass/runtime init --dry-run` (it shows the diff and sends nothing). Tell the user that
    anonymous diagnostics are on by default on public hosts, and that applying `init` creates the app's dashboard at
    genclass.dev from `package.json`'s `name` unless they pass `--no-token`.
 2. Apply it with `--yes` only once they agree. Telemetry is the user's decision: add `--no-telemetry` or
    `telemetry: false` only if they ask.
-3. Use `--mode heal`, the mode genclass.dev's docs and setup prompts recommend (the Modes table above still labels it
-   experimental): it reports, and fixes what the model is sure of (discards and
-   rollbacks can be undone; a breaker steps the mode down after repeated undos). Drop the flag only if the user asks
-   for observe, which only reports. In guard or heal keep payment and sign-in endpoints observe-only:
+3. It starts in observe, which only reports. If the user wants problems fixed in visitors' browsers too, run
+   `npx @genclass/runtime init --mode heal` in an app `init` set up (the Modes table above labels it experimental): it
+   also fixes what the model is sure of (discards and rollbacks can be undone; a breaker steps the mode down after
+   repeated undos). In guard or heal keep payment and sign-in endpoints observe-only:
    `requests: { protect: ["preset:payments", "preset:auth"] }` in `window.GENCLASS_CONFIG` (the `genclass.config.ts` that
    `init` writes), or `protect: protectPreset("payments", "auth")` with `GenClass.init()`.
 4. `.genclass.local` holds the private dashboard link and is gitignored: never paste it into code, docs, commits or
    pull requests. The token (`gc_...`) is public and belongs in the code.
-5. Check: the console shows `[GenClass] Model ready (...). Mode: heal.`; undo with
+5. Check: the console shows `[GenClass] Model ready (...). Mode: observe.`; undo with
    `npx @genclass/runtime remove`.
 6. Help the user publish the change (ask before you push or deploy) and open the live site once: pages on localhost
    send nothing, so the app's dashboard stays empty until the site is live.
@@ -793,7 +793,7 @@ Claude Code and other coding agents, and lets the agent:
 - **keep the proof:** a generated Playwright test that sets the same order and fails while the bug is there.
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.5
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.6
 ```
 
 ```ts

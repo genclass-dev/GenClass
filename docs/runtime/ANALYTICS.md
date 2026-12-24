@@ -131,7 +131,7 @@ without it.
   characters from `crypto.getRandomValues`), `t` the wall time of the visit's last page view or `interactions` event
   (`performance.timeOrigin` plus the runtime's Clock: only compared with the stored value, never sent), `r: 1` once
   the browser has had a visit. A view opens a new visit when `t` is more than 30 minutes away, or when its page load
-  came from another site or a utm link (a new campaign is a new visit). From the release after 0.3.3, a page load from a
+  came from another site or a utm link (a new campaign is a new visit). From 0.3.4, a page load from a
   payment or sign-in page (`PASS_THROUGH`: a fixed list of hosts, and any whose first label is `auth`, `login`,
   `checkout` or the like) goes on with the visit, also on a tagged address, and so does one from a site that is both a
   sign-in and a place people come from (`ALSO_SIGN_IN`: GitHub, Discord, Facebook and the like) while a visit is fresh. A
@@ -144,7 +144,7 @@ without it.
 | field | what it is |
 |---|---|
 | `ref` | `document.referrer`'s host, lower case, `www.` dropped, only when it is another host than the page's (`android-app://` package names count); at most 80 characters; `(other)` when it looks like data (telemetry's `DATA_LIKE`). Absent: direct, or this site |
-| `utm` | `{ source, medium, campaign }` from the page URL's `utm_source`, `utm_medium`, `utm_campaign`, each lower case, only letters, digits, `. _ + -` and spaces, words with 4+ digits, 8+ hex characters or 20+ characters dropped (ids), at most 40 characters, dropped when the rest still looks like data; from the release after 0.3.3 a value with an `@` is not sent at all |
+| `utm` | `{ source, medium, campaign }` from the page URL's `utm_source`, `utm_medium`, `utm_campaign`, each lower case, only letters, digits, `. _ + -` and spaces, words with 4+ digits, 8+ hex characters or 20+ characters dropped (ids), at most 40 characters, dropped when the rest still looks like data; from 0.3.4 a value with an `@` is not sent at all |
 | `device` | `desktop`, `mobile` or `tablet`, from the user agent and `navigator.userAgentData.mobile` (iPadOS's desktop-mode string with touch points counts as a tablet) |
 | `browser` | `Chrome`, `Safari`, `Firefox`, `Edge`, `Opera`, `Samsung Internet` or `Other` (bots and headless browsers: `Other`) |
 | `os` | `Windows`, `macOS`, `iOS`, `Android`, `Linux`, `ChromeOS` or `Other` |

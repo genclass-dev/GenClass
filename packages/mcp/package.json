@@ -1,6 +1,6 @@
 {
   "name": "@genclass/mcp",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "mcpName": "io.github.genclass-dev/genclass",
   "description": "GenClass MCP server: lets a coding agent see what happened in your web app's pages, re-run them with responses arriving in different orders to find race conditions, and replay one exact order to check a fix. Runs on your machine.",
   "type": "module",

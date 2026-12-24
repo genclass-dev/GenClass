@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.29
 
 - **`genclass dashboard` shows what goes well next to what to fix.** It opens on one sentence, "412 visits, up 38%. 3
   things to fix.", then "To fix": the three problems that matter most to a visitor, each with how often and the page.

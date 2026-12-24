@@ -90,7 +90,7 @@ describe("github app: its pages", () => {
     expect(desc).toContain("genclass-dev[bot] GitHub App comments on pull requests");
     expect(desc.length).toBeLessThanOrEqual(160);
     expect(html).toContain('<link rel="canonical" href="https://genclass.dev/github">');
-    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: genclass-dev[bot]">');
+    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: Catch Timing Bugs in Pull Requests">');
     expect(html).toContain('<meta property="og:image" content="https://genclass.dev/og-dark.jpg?v=3">');
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
     // the worker's other pages stay out of search: no description, no canonical
