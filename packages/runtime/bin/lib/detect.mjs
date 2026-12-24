@@ -210,7 +210,7 @@ export function htmlModuleEntry(html) {
 /**
  * {
  *   dir, pkg, deps, pm, ts, name,
- *   framework: "next" | "nuxt" | "sveltekit" | "astro" | "angular" | "remix" | "react-router" | "cra" | "vite" | "webpack" | "html" | null,
+ *   framework: "next" | "nuxt" | "sveltekit" | "astro" | "angular" | "remix" | "react-router" | "tanstack-start" | "cra" | "vite" | "webpack" | "html" | null,
  *   label, details: {...},
  *   refused?: why init will not edit this project (a bundler but no sign of a browser app)
  * }
@@ -245,6 +245,11 @@ export function detectProject(cwd) {
   if (has("astro")) return { ...p, framework: "astro", label: "Astro" };
   if (has("@angular/core")) return { ...p, framework: "angular", label: "Angular" };
   if (has("@react-router/dev")) return { ...p, framework: "react-router", label: "React Router (framework mode)", details: { vite: true } };
+  if (has("@tanstack/react-start")) {
+    // its source folder is src/ unless the app moved it (tanstackStart({ srcDirectory })): app/ is the other common one
+    const srcDir = ["src", "app"].map((d) => join(dir, d)).find((d) => isDir(join(d, "routes")) || firstFile(d, withExts("router"))) ?? join(dir, "src");
+    return { ...p, framework: "tanstack-start", label: "TanStack Start", details: { srcDir, vite: true, version: versionOf(dir, "@tanstack/react-start", deps["@tanstack/react-start"]) } };
+  }
   if (has("@remix-run/dev") || has("@remix-run/react")) {
     const vite = has("vite") || !!firstFile(dir, withExts("vite.config", ["ts", "js", "mts", "mjs"]));
     return { ...p, framework: "remix", label: `Remix${vite ? " (Vite)" : ""}`, details: { vite } };

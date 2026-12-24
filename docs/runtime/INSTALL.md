@@ -100,6 +100,15 @@ above the import in the same file). Any `GenClass.init()` option works in that f
 `data-telemetry="off"` (and `data-model`, `data-ort`, `data-sink`) on the script tag, Astro a `<meta name="genclass">`
 line.
 
+**`"sideEffects"` in your `package.json`.** With `"sideEffects": false`, or a list that does not name the file, a
+production build leaves `genclass.config.ts` out, and your app's key with it: GenClass runs, but your dashboard stays
+empty. From the release after `0.3.3`, `init` lists that one file in `"sideEffects"` (you see it in the diff), and
+running `init` again repairs an app that was set up before. By hand, the line is:
+
+```json
+"sideEffects": ["./src/genclass.config.ts"]
+```
+
 ## How does `init` create a token and a dashboard?
 
 New in `0.3.0`; `init` in `0.2.x` creates no token. On a new setup, once you approve the diff (or pass `--yes`),
@@ -266,6 +275,10 @@ the paths for Next < 15.3), Create React App 5, SvelteKit, Astro, Nuxt 4.6, Reac
   (plain HTML: wherever `data-devtools="local"` sees a local host, so also in its production run on `127.0.0.1`; the
   dev server of the Pages Router `--strategy pages` variant was not run);
 - `remove` left every file byte-identical to the scaffold (node_modules, lockfiles and build output excluded).
+
+TanStack Start (added after `0.3.3`) was checked on one shop app on 2026-12-23, `@tanstack/react-start` 1.170.3 with
+Vite: after `init`, the production build ran in Chromium with the app's key and no page errors, and `remove` put every
+file back.
 
 Remix, Solid, Preact and Next.js before 15.3 are detected but were not scaffolded with their own generators. Those
 scaffold runs predate the `init` / `remove` changes since (`--mode`, formatter handling, server and library
