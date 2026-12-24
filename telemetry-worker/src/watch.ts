@@ -289,9 +289,16 @@ const COUNTED_TOGETHER =
   "(SELECT ? UNION SELECT q.token FROM projects p JOIN accounts a ON a.id = p.account_id JOIN projects q ON q.account_id = a.id " +
   `WHERE p.token = ? AND a.comp_until = '${LIFETIME_UNTIL}')`;
 
+/** This month's recordings: `used` is what the plan's limit counts, `here` is this app's own part of it. */
+async function monthCount(db: D1Like, token: string, now: Date): Promise<{ used: number; here: number }> {
+  const r = await db
+    .prepare(`SELECT COUNT(*) AS n, SUM(token = ?) AS here FROM watch_recordings WHERE month = ? AND token IN ${COUNTED_TOGETHER}`)
+    .bind(token, monthOf(now).from.slice(0, 7), token, token)
+    .first<{ n: number; here: number | null }>();
+  return { used: Number(r?.n ?? 0) || 0, here: Number(r?.here ?? 0) || 0 };
+}
 export async function usedThisMonth(db: D1Like, token: string, now: Date): Promise<number> {
-  const r = await db.prepare(`SELECT COUNT(*) AS n FROM watch_recordings WHERE month = ? AND token IN ${COUNTED_TOGETHER}`).bind(monthOf(now).from.slice(0, 7), token, token).first<{ n: number }>();
-  return Number(r?.n ?? 0) || 0;
+  return (await monthCount(db, token, now)).used;
 }
 
 // ------------------------------------------------------------------------------------------ ingest
@@ -498,8 +505,8 @@ const COLS = "rec, started, last_at, device, w, h, country, city, entry, dur_ms,
 export async function watchList(db: D1Like, token: string, plan: Plan, now: Date, o: { upgradeUrl: string; bucket?: BucketLike; rec?: string | null }): Promise<Record<string, unknown>> {
   const limit = recordingsLimit(plan);
   const since = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
-  const [used, rows] = await Promise.all([
-    usedThisMonth(db, token, now),
+  const [{ used, here }, rows] = await Promise.all([
+    monthCount(db, token, now),
     db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND last_at >= ? ORDER BY last_at DESC LIMIT 200`).bind(token, since).all<RecordingRow>(),
   ]);
   // a link to one recording (?rec=) that is older than the list goes: its row comes last, so the player can open it
@@ -520,7 +527,7 @@ export async function watchList(db: D1Like, token: string, plan: Plan, now: Date
     schema: WATCH_SCHEMA,
     runtime: WATCH_RUNTIME,
     now: now.toISOString(),
-    plan: { id: plan.id, name: plan.name, live_watch: live, limit, used, resets: monthOf(now).resets },
+    plan: { id: plan.id, name: plan.name, live_watch: live, limit, used, used_here: here, resets: monthOf(now).resets },
     upgrade: live ? null : { plan: upsell?.name ?? null, trial_days: upsell?.trial_days ?? null, limit: upsell ? recordingsLimit(upsell) : null, url: o.upgradeUrl },
     recordings,
     ...(told ? { problems_pending: told.pending } : {}),

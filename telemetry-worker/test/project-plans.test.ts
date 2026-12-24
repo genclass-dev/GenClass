@@ -881,6 +881,9 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     // it starts by watching only; the next thing on the page is the one command that turns live fixing on (2026-12-23)
     expect(live).toContain("Fix problems live too");
     expect(live).toContain('data-copy="npx @genclass/runtime init --mode heal"');
+    // init would add GenClass a second time beside a pasted tag, so the card says who the command is for
+    expect(live).toContain("If you added it with the command, run this");
+    expect(live).toContain("Pasted the script tag? Add <code>data-mode=&#34;heal&#34;</code> to it instead.");
     expect(live).toContain(`<a class="wz-go gl-btn" href="/account/apps/${shop.id}">Open your dashboard</a>`);
     expect(live).not.toContain('id="wz-wait"');
     expect(live).toContain('<details class="gs-other gs-more gl" open data-dev><summary>');

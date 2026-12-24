@@ -256,7 +256,7 @@ function snippets(tok, ep){
      'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", watch: true' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
   ].concat(ep ? [] : [["Automatic setup", "Run in your project folder: it detects your setup and wires GenClass (and a token) in for you.",
      'npx ${RUNTIME_PKG} init'],
-    ["Fix problems live too", "GenClass starts by watching: it reports problems and changes nothing. When you want it to fix them in your visitors' browsers, run this and publish.", '${FIX_COMMAND}']]);
+    ["Fix problems live too", "GenClass starts by watching: it reports problems and changes nothing. When you want it to fix them in your visitors' browsers and you used the automatic setup, run this and publish. If you added GenClass by hand, set its mode to heal there instead.", '${FIX_COMMAND}']]);
 }
 function renderSnippets(host, tok, ep){
   host.textContent = "";
@@ -1978,7 +1978,7 @@ const DASH_JS = `
     // the measured checks' runtime fixes (one reversible CSS change each), counted apart from the model's actions
     if (cf.applied) { list.push({ key: "check_fix", count: cf.applied }); list.sort(function(a, b){ return b.count - a.count; }); }
     if (!list.length) {
-      host.appendChild(el("p", "quiet", acting ? "Nothing to stop in this period." : "GenClass only watches here. To fix problems live too, run ${FIX_COMMAND} in your app's folder and publish."));
+      host.appendChild(el("p", "quiet", acting ? "Nothing to stop in this period." : "GenClass only watches here. To fix problems live too, change its mode from observe to heal."));
       return;
     }
     var max = list[0].count || 1, tb = el("table", "dt"), hd = el("thead"), hr = el("tr");
@@ -3118,7 +3118,7 @@ export function analyticsPrompt(token: string, where: string, endpoint: string |
   return [
     "Turn on GenClass visitor analytics in this web app: page views, visits, where visitors come from, devices and funnels, on the app's GenClass dashboard.",
     "",
-    `1. Install or upgrade the runtime to the newest beta with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init --mode heal first.`,
+    `1. Install or upgrade the runtime to the newest beta with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init first.`,
     `2. Turn analytics on where GenClass is configured, with this app's token ${token}:`,
     `   - GenClass.init({ ... }) in code: add analytics: true, for example GenClass.init({ token: "${token}", analytics: true }).`,
     "   - The config object in genclass.config.ts or genclass.config.js (which init writes): add analytics: true to it.",

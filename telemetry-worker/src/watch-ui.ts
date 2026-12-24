@@ -1639,7 +1639,7 @@ function watchClient(): void {
       startSamples(9, "Sample visitors");
     } else if (!j || !j.plan || !j.plan.live_watch) lock(j);
     else {
-      if (!(j.recordings || []).length && !j.plan.used) {
+      if (!(j.recordings || []).length && !j.plan.used_here) {
         $("lw-emptyt").textContent = "No visits recorded yet";
         $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included.";
         $("lw-setup").classList.remove("hidden");
@@ -1682,7 +1682,7 @@ function watchClient(): void {
     if (j.sample) return renderSampleList();
     const plan = j.plan || {};
     const recs = j.recordings || [];
-    if (!recs.length && !plan.used) return renderSetup(j);
+    if (!recs.length && !plan.used_here) return renderSetup(j);
     if (j.upgrade) {
       const full = plan.limit !== null && plan.used >= plan.limit;
       const n = mk("div", "rc-note" + (full ? " warn" : ""));
@@ -1703,7 +1703,7 @@ function watchClient(): void {
       const fill = mk("i", plan.used >= plan.limit ? "full" : "");
       fill.style.width = Math.min(100, (plan.used / Math.max(1, plan.limit)) * 100) + "%";
       bar.appendChild(fill);
-      meter.appendChild(mk("span", "", Math.min(plan.used, plan.limit) + " of " + plan.limit.toLocaleString() + " this month"));
+      meter.appendChild(mk("span", "", Math.min(plan.used, plan.limit) + " of " + plan.limit.toLocaleString() + " this month" + (plan.used > plan.used_here ? ", all your apps" : "")));
       meter.appendChild(bar);
     } else meter.appendChild(mk("span", "", plan.used + (plan.used === 1 ? " recording" : " recordings") + " this month"));
     h.appendChild(meter);

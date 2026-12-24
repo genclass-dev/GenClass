@@ -104,15 +104,16 @@ export interface WaysView {
 
 /**
  * Under "is connected": the one command that turns live fixing on (every way but Shopify's starts by watching only).
- * It works in an app init set up; a script tag takes data-mode instead. The words claim nothing of the mode the app is
+ * It works in an app init set up. init does not know a tag or an init() call added by hand, and would add GenClass a
+ * second time, so the card says who the command is for and what the others change instead. The words claim nothing of the mode the app is
  * in now, which this page does not know: an app set up before 2026-12-23 may be in heal already.
  */
 export function fixLive(glass: boolean): string {
   return `<section class="wz wz-fixlive${glass ? " gl" : ""}" aria-labelledby="wz-fh">
 <h2 id="wz-fh">Fix problems live too</h2>
-<p class="wz-sub">Want GenClass to fix problems in your visitors' browsers as they happen? Run this in your app's folder, then publish. Every fix is reversible.</p>
+<p class="wz-sub">Want GenClass to fix problems in your visitors' browsers as they happen? If you added it with the command, run this in your app's folder, then publish. Every fix is reversible.</p>
 <div data-genclass-block><div class="wz-line"><code id="wz-fix">${esc(FIX_COMMAND)}</code><button class="wz-copy" type="button" data-copy="${esc(FIX_COMMAND)}" data-target="wz-fix" aria-label="Copy the command that turns live fixing on">Copy</button></div></div>
-<p class="wz-fine">On a script tag, add <code>data-mode=&#34;heal&#34;</code>. To only watch again, use <code>observe</code> in place of <code>heal</code>.</p>
+<p class="wz-fine">Pasted the script tag? Add <code>data-mode=&#34;heal&#34;</code> to it instead. Added it in your code? Set <code>mode</code> to <code>heal</code> there. To only watch again, use <code>observe</code>.</p>
 </section>`;
 }
 

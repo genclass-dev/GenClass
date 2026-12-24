@@ -148,7 +148,10 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     const other = await createProject(e.DB!, "Other", now());
     expect((await ok(e, other.token)).rec).toBe(true);
     const list = await (await call(e, "GET", `/api/account/projects/${two.id}/watch`, { cookie })).json() as any;
-    expect(list.plan).toMatchObject({ id: "team", limit, used: limit });
+    // the total for the limit, and the app's own part: an app with none of its own still shows how to turn recording on
+    expect(list.plan).toMatchObject({ id: "team", limit, used: limit, used_here: 0 });
+    const first = await (await call(e, "GET", `/api/account/projects/${one.id}/watch`, { cookie })).json() as any;
+    expect(first.plan).toMatchObject({ used: limit, used_here: limit });
   });
 
   it("the row follows the runtime's summary every few chunks; a chunk of an unknown recording at that point is refused", async () => {
