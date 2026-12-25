@@ -142,7 +142,7 @@ function story(): { subject: string; body: string[] } {
     subject: "How we taught GenClass what a bug is",
     body: [
       "It's Karan. I thought you might like to know how GenClass learned what a bug looks like.",
-      "We ran 158 web apps in a real browser and messed with their network on purpose, so answers came back late, or failed, or landed in the wrong order. Every time something looked off, we ran that same moment again with a different choice, and checked which one left the app right.",
+      "We built 144 web apps just for this and added 14 open source ones. Then we ran them all in a real browser and messed with their network on purpose, so answers came back late, or failed, or landed in the wrong order. Every time something looked off, we ran that same moment again with a different choice, and checked which one left the app right.",
       "A big part of it is learning when to do nothing, because two requests that look the same can be exactly what the app wanted.",
       "What was the last bug you had to chase down?",
     ],

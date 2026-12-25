@@ -39,6 +39,10 @@ const liveTold = (w: Partial<NonNullable<Told["week"]>>, over: Partial<Told> = {
 beforeEach(() => void resetClock());
 
 describe("the texts", () => {
+  it("the story says who made the apps: most were written for this, and none is somebody's product (realapps/README.md)", () => {
+    expect(founderEmail("story", told())!.text).toContain("We built 144 web apps just for this and added 14 open source ones.");
+  });
+
   it("a Shopify store is told of no command, folder or code: its owner has none of them", () => {
     const shop = { app: { id: "p1", name: "Fernly", live: true, installed: false, shop: true } };
     const t = liveTold({ any: true, top: { kind: "duplicate", count: 3 }, observing: true, recordings: 4 }, shop);
