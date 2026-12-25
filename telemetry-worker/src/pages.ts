@@ -38,8 +38,8 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
  */
 export const SNIPPET_RUNTIME = "0.3.4";
 export const RUNTIME_PKG = "@genclass/runtime";
-/** Turns live fixing on in an app that is set up: init again, which switches what it added to heal, in place. */
-export const FIX_COMMAND = `npx ${RUNTIME_PKG} init --mode heal`;
+/** Turns live fixing on in an app that is set up: init again, which switches what it added to guard, in place. Never heal, which is experimental. */
+export const FIX_COMMAND = `npx ${RUNTIME_PKG} init --mode guard`;
 export const CDN_SCRIPT = `https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}`;
 /** What local and private hosts do, as the runtime behaves (src/telemetry/config.ts) and PRIVACY.md says. */
 const LOCAL_HOSTS =
@@ -256,7 +256,7 @@ function snippets(tok, ep){
      'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", watch: true' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
   ].concat(ep ? [] : [["Automatic setup", "Run in your project folder: it detects your setup and wires GenClass (and a token) in for you.",
      'npx ${RUNTIME_PKG} init'],
-    ["Fix problems live too", "GenClass starts by watching: it reports problems and changes nothing. When you want it to fix them in your visitors' browsers and you used the automatic setup, run this and publish. If you added GenClass by hand, set its mode to heal there instead.", '${FIX_COMMAND}']]);
+    ["Fix problems live too", "GenClass starts by watching: it reports problems and changes nothing. When you want it to fix what it is sure of in your visitors' browsers and you used the automatic setup, run this and publish. If you added GenClass by hand, set its mode to guard there instead.", '${FIX_COMMAND}']]);
 }
 function renderSnippets(host, tok, ep){
   host.textContent = "";
@@ -1978,7 +1978,7 @@ const DASH_JS = `
     // the measured checks' runtime fixes (one reversible CSS change each), counted apart from the model's actions
     if (cf.applied) { list.push({ key: "check_fix", count: cf.applied }); list.sort(function(a, b){ return b.count - a.count; }); }
     if (!list.length) {
-      host.appendChild(el("p", "quiet", acting ? "Nothing to stop in this period." : "GenClass only watches here. To fix problems live too, change its mode from observe to heal."));
+      host.appendChild(el("p", "quiet", acting ? "Nothing to stop in this period." : "GenClass only watches here. To fix problems live too, change its mode from observe to guard."));
       return;
     }
     var max = list[0].count || 1, tb = el("table", "dt"), hd = el("thead"), hr = el("tr");
