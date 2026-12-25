@@ -98,6 +98,16 @@ export interface StoryProblem {
   d?: string;
 }
 
+/** A live fix of the visit: GenClass acted on a problem while the visitor was there. */
+export interface StoryFix {
+  /** ms from the recording's start; its page's address */
+  t: number;
+  r: string;
+  /** the problem's diagnosis and what GenClass did, as the runtime names them */
+  d: string;
+  a: string;
+}
+
 export interface StoryStep {
   t: number;
   /** open, go, click, type, pick, scroll, resize, rage, error, finding, away, back, leave */
@@ -115,6 +125,10 @@ export interface Story {
   clicks: StoryClick[];
   /** what went wrong during the visit: rage clicks, JavaScript errors, GenClass findings */
   problems: StoryProblem[];
+  /** live fixes; without `marks`, none here may only mean that the recorder did not say (runtime 0.3.4 and earlier) */
+  fixes?: StoryFix[];
+  /** every page of the visit was recorded by a runtime that marks its live fixes */
+  marks?: 1;
   cut?: 1;
 }
 
@@ -248,7 +262,8 @@ export function tidyStory(story: Story): Story {
     return { ...x, s: cut + (x.k === "error" ? plainText(rest, LINE) : x.k === "finding" ? (found.get(rest) ?? plainText(tidyFinding(rest, undefined), LINE)) : pageName(rest)) };
   });
   const clicks = (Array.isArray(story.clicks) ? story.clicks : []).map((c) => ({ ...c, g: c.g ? tagName(c.g) : "", l: unsure && !CONTROLS.has(c.g) ? "" : plainText(c.l, LABEL) }));
-  return { ...story, pages: story.pages.map((p) => ({ ...p, route: pageName(p.route) })), steps, clicks, problems };
+  const fixes = (Array.isArray(story.fixes) ? story.fixes : []).filter((x) => x && isKindKey(x.a)).map((x) => ({ t: num(x.t), r: pageName(x.r), d: isKindKey(x.d) ? x.d : "", a: x.a }));
+  return { ...story, pages: story.pages.map((p) => ({ ...p, route: pageName(p.route) })), steps, clicks, problems, ...(fixes.length ? { fixes } : {}) };
 }
 
 /** A step's sentence for a person, their agent or a model: what an error or a finding said stands in quotes. */
@@ -298,6 +313,8 @@ export class StoryBuilder {
   private readonly steps: StoryStep[] = [];
   private readonly clicks: StoryClick[] = [];
   private readonly probs = new Map<string, StoryProblem>();
+  private readonly fixes: StoryFix[] = [];
+  private marks: boolean | null = null;
   private sx = 0;
   private sy = 0;
   private w = 0;
@@ -335,7 +352,7 @@ export class StoryBuilder {
       const p = this.pages[i]!;
       p.ms = Math.max(0, (this.pages[i + 1]?.t ?? this.last) - p.t);
     }
-    return { v: STORY_VERSION, chunks, ms: this.last, pages: this.pages, steps: this.steps, clicks: this.clicks, problems: [...this.probs.values()], ...(this.cut ? { cut: 1 as const } : {}) };
+    return { v: STORY_VERSION, chunks, ms: this.last, pages: this.pages, steps: this.steps, clicks: this.clicks, problems: [...this.probs.values()], ...(this.fixes.length ? { fixes: this.fixes } : {}), ...(this.marks ? { marks: 1 as const } : {}), ...(this.cut ? { cut: 1 as const } : {}) };
   }
 
   // ---------------------------------------------------------------------------------------------- the page's nodes
@@ -539,6 +556,7 @@ export class StoryBuilder {
     switch (type) {
       case "S": {
         const meta = (e[2] && typeof e[2] === "object" ? e[2] : {}) as Record<string, unknown>;
+        this.marks = this.marks !== false && meta.g === 1;
         this.nodes.clear();
         if (Array.isArray(e[3])) for (const r of e[3]) this.put(r);
         this.copy = this.seq;
@@ -675,6 +693,11 @@ export class StoryBuilder {
           this.say(t, "finding", s ? `${SAID_FOUND}${s}` : "GenClass reported a problem on the page");
           this.problem(t, "finding", s, d);
         }
+        return;
+      }
+      case "G": {
+        const w = (e[2] && typeof e[2] === "object" && !Array.isArray(e[2]) ? e[2] : {}) as Record<string, unknown>;
+        if (isKindKey(w.a) && this.fixes.length < MAX_PROBLEMS) this.fixes.push({ t, r: this.page().route, d: isKindKey(w.d) ? (w.d as string) : "", a: w.a as string });
         return;
       }
       case "H":

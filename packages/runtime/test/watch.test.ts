@@ -190,7 +190,7 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     const a = await wrun();
     await started(a);
     const [, , meta, nodes] = snap(a.sent);
-    expect(meta).toMatchObject({ url: "http://localhost:3000/", route: "/", dev: "desktop", load: 1 });
+    expect(meta).toMatchObject({ url: "http://localhost:3000/", route: "/", dev: "desktop", load: 1, g: 1 });
     expect(byTag(nodes, "html")[0]![1]).toBe(0);
     expect(byTag(nodes, "script")).toEqual([]);
     expect(byTag(nodes, "link").map((n) => (n[4] as Record<string, string>).href)).toEqual(["/s.css"]);
@@ -410,6 +410,22 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     expect(recs[1]![3]).toBe("Rim");
     expect(m).toContainEqual(["a", ul, "data-count", "2"]);
     expect(m.some((op) => op[0] === "t" && op[2] === "2")).toBe(true);
+  });
+
+  it("a live fix that ran is one event with the problem's name and the action's name, no flag and no page text", async () => {
+    document.body.innerHTML = `<p>Shop</p>`;
+    const a = await wrun();
+    await started(a);
+    const real = a.rt.explain.bind(a.rt);
+    a.rt.explain = ((id: string) => (id === "a1" ? { decision: { diagnosis: "stale" } } : real(id))) as never;
+    const fire = (v: unknown) => (a.rt as unknown as { fire(t: string, v: unknown): void }).fire("act", v);
+    fire({ id: "a1", decisionId: "d1", action: "discard", ok: true, changed: "GET /api/search?q=winter was dropped" });
+    fire({ id: "a2", decisionId: "d2", action: "retry", ok: false });
+    await sentKind(a, "G");
+    const fixes = all(a.sent).filter((e) => e[0] === "G");
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]![2]).toEqual({ a: "discard", d: "stale" });
+    expect(all(a.sent).filter((e) => e[0] === "F")).toHaveLength(0);
   });
 
   it("an error and a finding say what they were: the error's name, message and place, the finding's diagnosis and subject, masked like page text", async () => {

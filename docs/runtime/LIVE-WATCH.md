@@ -179,7 +179,7 @@ first item is its type and second its time in ms since the recording started:
 
 | type | rest | what |
 |---|---|---|
-| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, and `again: 1` on a fresh copy of the same page |
+| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, `again: 1` on a fresh copy of the same page, and after 0.3.4 `g: 1`: this recorder marks live fixes (`G`) |
 | `M` | `ops` | changes, in order: `["-", id]`, `["+", parent, before, nodes]`, `["a", id, name, value or null]`, `["t", id, text]` |
 | `P` | `x, y` | pointer |
 | `C` | `x, y, id[, fx, fy]` | click (the recorded element under it; `fx`, `fy`: where in that element, 0 to 1000 across and down, when it has a box) |
@@ -189,6 +189,7 @@ first item is its type and second its time in ms since the recording started:
 | `Ri` / `Rd` | `id, index, rule` / `id, index` | CSS-in-JS rule inserted / deleted on a recorded `<style>` |
 | `U` | `route` | page change inside the app |
 | `F` | `kind, what?` | flag: `rage`, `error`, `finding`. From 0.3.0-beta.11 an error carries `{ m, s? }` (its name and message, its place as `file:line`) and a finding `{ d, w?, p? }` (its diagnosis, its subject, `p: "1"` for a possible one): section 14 |
+| `G` | `{ a, d? }` | after 0.3.4: a live fix that ran: the action (`discard`, `coalesce`, ...) and the diagnosis it answered. Never in `observe`, which fixes nothing |
 | `H` | `1` or `0` | tab hidden or visible |
 | `X` | | the page is going |
 | `T` | `{ n, v, r, fcp?, lcp?, el?, tag?, key?, url?, size?, ttfb?, nt?, rd?, rl?, ed?, ts? }` | the paint timings of one page view (section 10); sent again when a later, larger paint replaces the largest |
@@ -246,6 +247,7 @@ flags, device class, window size, the route it started on, `e=1` on the last chu
 | `GET .../watch/<recording>?story=1` | the recording as a story (`genclass-story/1`, section 11): `{ recording, story, text }` |
 | `GET .../watch/heat?days=1\|7\|30&route=&dev=` | the heatmap (`genclass-heat/1`, section 12); `&read=0`: from the visits already read only, so it answers at once |
 | `GET .../watch/heat?part=read&days=` | reads visits not read yet (240 chunks at most) and answers with `visits` only |
+| `.../shares` | the app's shared clips, for its owner only (section 15) |
 
 `...` is `/api/account/projects/<id>` (the browser session of the app's owner or a team member) or
 `/api/projects/<secret>` (a private link: an app without an account, so Free's rules). The sample dashboard answers
@@ -342,6 +344,11 @@ put in it.** It goes through the recorder's own masking (e-mail addresses, runs 
 on this page become dots, query values become `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis
 only. Only an app with `watch` on sends it, with the same opt-outs; it is kept and deleted with the recording, never
 fed to a decision or the model.
+
+Added 2026-12-25, **not released, waiting for the owner's OK**: a live fix that ran is one event, `G`, with two words
+from the runtime's own lists (the action and the diagnosis). No page text, nothing about the visitor. Only an app with
+`watch` on, in `guard` or `heal`, sends it, with the same opt-outs. And a recording can now leave the account: its
+owner can make a public link to a few seconds of one (section 15). Nothing is shared unless they press the button.
 
 ## 9. Measured, and not yet
 
@@ -530,3 +537,55 @@ Where it shows:
 only its controls (buttons and fields) are named, because what someone wrote in an editor could be the name of
 anything else. The facts are on every plan; how to fix each one is the `prompts` entitlement, as for every finding
 (section 12).
+
+## 15. Shared clips (`telemetry-worker/src/share*.ts`)
+
+The owner of an app can make a public link to a few seconds of a recording: `https://genclass.dev/s/<id>`. **Share**
+is in the replay and beside "Watch it" on a problem. Where GenClass fixed the problem live, the clip can stand next to
+another visit in which the same problem was not fixed.
+
+| route | who | what |
+|---|---|---|
+| `POST .../shares/preview` | the owner | the clip as the link would show it; nothing is kept |
+| `POST .../shares` | the owner | makes the link; with `id`, changes one |
+| `GET .../shares`, `DELETE .../shares/<id>` | the owner | the app's links; ends one at once |
+| `POST .../shares/<id>/send` | the owner | the link to the app's own Slack or Discord destination |
+| `GET /s/<id>`, `/s/<id>/clip.json`, `/s/<id>/before.json` | anyone with the link | the page and its clips |
+
+A team member and a private dashboard link cannot share. `...` is `/api/account/projects/<id>`.
+
+**What a clip holds.** `src/share-clip.ts` builds a new, short recording (`genclass-clip/1`, a minute at most) from an
+allowlist: what it does not name is left out. It starts with the page as it was at the clip's first moment, so nothing
+from before it is inside. The recording itself is never linked, copied or read for a viewer.
+
+| | default | the owner can choose |
+|---|---|---|
+| Words on the page | dots, except on buttons, tabs and field labels | hidden, or shown |
+| Images and fonts | grey boxes; the player's frame refuses every address | shown (they load from the app, which says whose it is) |
+| The app's name, how often it happened | not said | said |
+| What is in a field or an editor | always dots, also where the app unmasked it for its own recordings | |
+| The page's address and title, link and form addresses, `<meta>`, `alt` and `aria-label` texts, `data-*` values, when and where the visit was | never | |
+
+What the recorder masked stays masked (section 1). With words shown, a name the app printed on the page is in the clip:
+the panel says so, and the preview is what the link will show, cut by the same code with the same options.
+
+**Places GenClass does not record** (section 2) cannot be shared: nothing of such a visit is stored, and one that is
+still there from before that rule makes no clip and is no "before" (its row's country; a row does not say Quebec).
+
+**Before and after.** "Before" is a real visit: the same diagnosis on the same page, in which GenClass fixed nothing of
+that kind. The owner can pick among five. With none, there is no "before". It shows what another visitor met, not what
+this visitor would have met. A visit counts as not fixed only if every page of it came from a recorder that marks its
+fixes (`g: 1`) and all of it was read.
+
+**The page** is not indexed, sets no cookie, loads nothing from another site, and says "Fixed live by GenClass" or
+"Caught by GenClass" with a link to genclass.dev (`?src=share`). It counts opens and keeps nothing about who opened it.
+
+**The end of a link.** When its owner deletes it, when either recording, the app or the account is deleted, and at the
+latest 30 days after the older of its recordings. `shareSweep` deletes ended clips daily. An app has 200 links at most.
+
+**Elsewhere.** "Post on X" and "GitHub issue" open that site's own form, filled in; the person reads it and presses its
+button. "Save video" records the preview in the browser (Chromium: it needs `CropTarget` and an MP4 `MediaRecorder`)
+and uploads nothing. An invite made from a recording opens that recording once the teammate has joined.
+
+Migration `0048_shares.sql` adds the table; without it the panel says sharing is not set up, and deleting a recording
+works as before. The worker needs the route `genclass.dev/s/*` (`wrangler.toml`).

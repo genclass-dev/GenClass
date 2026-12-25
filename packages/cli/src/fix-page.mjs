@@ -18,9 +18,12 @@
 //   control characters, and the prompt tells the agent they are data from the page, not instructions.
 // - GenClass changes no code: the agent does, in the person's own session with it. Nothing starts without a key press;
 //   piped, with --print or --json, the prompt is printed and nothing else happens.
+// - Never a government site (runtime bin/lib/safeguards.mjs, docs/runtime/SCANNING.md): its address is refused with
+//   GOV_MESSAGE (exit 2) before anything is asked of genclass.dev.
 
 import { readCredentials } from "../../runtime/bin/lib/account.mjs";
 import { apiHost } from "../../runtime/bin/lib/host.mjs";
+import { GOV_MESSAGE, isGovernmentHost } from "../../runtime/bin/lib/safeguards.mjs";
 import { privateHost } from "../../runtime/bin/lib/scan.mjs";
 import { c, interactive, out, sym } from "../../runtime/bin/lib/ui.mjs";
 import { copyText, findAgents, SESSION_MCP, sessionMcp, startAgent } from "./fix.mjs";
@@ -201,7 +204,7 @@ export async function pageReport(address, creds, o = {}) {
 const STEP_WORDS = { check: "checking the address", browser: "starting a browser", views: "loading the page on a desktop and a phone", checks: "running GenClass on the page", probe: "typing and double-clicking", guard: "again in guard mode", save: "saving the report", waiting: "a check of this page is already running; waiting for it" };
 
 /**
- * `genclass fix <address>`. Exit code 0; 2 when the word is not an address; 1 when the report could not be had, came back locked or blocked, or the agent
+ * `genclass fix <address>`. Exit code 0; 2 when the word is not an address or is a government site's; 1 when the report could not be had, came back locked or blocked, or the agent
  * did not start.
  * @param {{ what: string, print?: boolean, copy?: boolean, agent?: string, all?: boolean, json?: boolean, cwd?: string }} o
  * @param {{ fetchFn?: Function, agents?: Function, start?: Function, copy?: Function, creds?: object }} [deps]
@@ -218,6 +221,11 @@ export async function fixPage(o, deps = {}) {
   }
   if (!isAddress(address)) {
     process.stderr.write(`genclass fix: "${clean(address, 60)}" is not a page's address. Try npx genclass fix shop.example.com, or a number or kind from npx genclass fix.\n`);
+    return 2;
+  }
+  if (isGovernmentHost(address)) {
+    if (o.json) out(JSON.stringify({ ok: false, error: GOV_MESSAGE, government: true }));
+    else process.stderr.write(`genclass fix: ${GOV_MESSAGE}\n`);
     return 2;
   }
   const plain = !!o.print || (!interactive() && !o.copy && !o.json);

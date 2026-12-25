@@ -95,7 +95,7 @@ export const VIBE_CSS = `
 .vb-ways{all:unset;cursor:pointer;display:block;margin:18px auto 0;font-size:16px;color:var(--ink2);text-decoration:underline;text-underline-offset:4px;text-align:center}
 .vb-ways:hover{color:var(--ink)}.vb-ways:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 :root[data-mode="vibe"] .wz+.wz:not(.gl){margin-top:44px}
-:root[data-mode="vibe"] .wz-wait{display:flex;justify-content:center;align-items:center;text-align:left}
+:root[data-mode="vibe"] .wz-wait{display:flex;justify-content:center;align-items:flex-start;text-align:left}
 :root[data-mode="vibe"] .wz-wait:not(.gl){border-top:1px solid #DEDEDA;padding-top:32px}
 :root[data-mode="vibe"] .wz-wait h2{font-size:22px;letter-spacing:-.025em;line-height:1.2}
 :root[data-mode="vibe"] .nd-also{display:none}

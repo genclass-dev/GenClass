@@ -376,7 +376,7 @@ export class RuntimeImpl implements Runtime {
    * storage observer must not record it. Internal.
    */
   selfStorage = false;
-  private reportMode: "console" | "interventions" | "silent" | "fn" = "console";
+  reportMode: "console" | "interventions" | "silent" | "fn" = "console";
   private uninstall: (() => void)[] = [];
   private teardowns: (() => void)[] = [];
   /** Telemetry observation points (src/telemetry). */

@@ -64,6 +64,8 @@ import { routeBilling } from "./billing.js";
 import { routeTeam } from "./team-routes.js";
 import { routeMove } from "./move.js";
 import { routeAppsumo } from "./appsumo.js";
+import { routeFounder } from "./founder-routes.js";
+import { routeEventCodes } from "./event-codes.js";
 import { routeReport } from "./report-routes.js";
 import { routeCyber } from "./cyber.js";
 import { routeInsights } from "./cluks-insights.js";
@@ -73,6 +75,7 @@ import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
 import { linkRanges } from "./shopify/billing.js";
+import { routeShare } from "./share.js";
 import { routeShopify, shopifyFrame } from "./shopify/routes.js";
 import type { ShopifyEnv } from "./shopify/session.js";
 import { routeCli } from "./cli.js";
@@ -172,6 +175,15 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   MODEL_CALLS_PER_DAY?: string;
   /** Export pages per account per minute (src/billing.ts); without it the export is not rate-limited. */
   EXPORT_LIMIT?: RateLimiterLike;
+  /** Cyber Safe's reads of one website a minute, across all users (src/cyber.ts; the key is a hash of the host).
+   * Without it only each check's own limits apply. */
+  CYBER_LIMIT?: RateLimiterLike;
+  /** Cyber Safe's limits on one check of a site (vars, src/cyber-detect.ts CYBER_LIMITS; unset: the defaults there):
+   * requests to the site, script reads at once, milliseconds between two starts, scripts read. */
+  CYBER_MAX_REQUESTS?: string;
+  CYBER_CONCURRENCY?: string;
+  CYBER_GAP_MS?: string;
+  CYBER_MAX_SCRIPTS?: string;
   /** 32 bytes, base64: encrypts forwarding settings at rest (src/forward.ts). Without it they cannot be saved. */
   INTEGRATIONS_KEY?: string;
   /** Cloudflare Email Sending (`[[send_email]]` in wrangler.toml): GenClass reports and alerts (src/report.ts). Without
@@ -179,6 +191,12 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   EMAIL?: EmailBinding;
   /** Where a short notice goes when someone unsubscribes on /unsubscribe (src/unsubscribe.ts); none when unset. */
   UNSUBSCRIBE_NOTIFY?: string;
+  /** The emails from Karan (src/founder.ts): the ISO date since when a new account gets them. Unset: none are sent. */
+  FOUNDER_EMAILS_FROM?: string;
+  /** The inbox mail to karan@genclass.dev goes on to (a secret; an address Email Routing has verified). */
+  FOUNDER_INBOX?: string;
+  /** The company's postal address, for the last lines of those emails; left out while unset. */
+  FOUNDER_ADDRESS?: string;
   /** Live Watch's rooms (src/watch.ts WatchRoom, a Durable Object; wrangler.toml `WATCH`). Without it recordings
    * still work and Live Watch says it is not set up. */
   WATCH?: RoomNamespace;
@@ -335,11 +353,17 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // AppSumo codes (src/appsumo.ts): the redeem page /account/appsumo and /api/account/appsumo, before the account routes
   const appsumo = await routeAppsumo(request, url, path, env, opts);
   if (appsumo) return appsumo;
+  // event codes (src/event-codes.ts): the redeem page /account/event and /api/account/event, before the account routes
+  const event = await routeEventCodes(request, url, path, env, opts);
+  if (event) return event;
+  // shared clips (src/share.ts): /s/<id> for anyone, /api/account/projects/<id>/shares for the app's owner
+  const share = await routeShare(request, url, path, env, opts);
+  if (share) return share;
   // Cyber Safe (src/cyber.ts): /api/account/projects/<id>/cyber (signed in) and /api/cyber/check (public), before the account routes
   if (path === "/api/cyber/check" || /^\/api\/account\/projects\/[^/]+\/cyber$/.test(path)) {
     const cc = path === "/api/cyber/check" ? null : accountContext(request, url, env, opts);
     // without a database the account routes below answer "accounts unavailable"
-    const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit)) : null;
+    const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit), { env, wait: opts.wait }) : null;
     if (cy) return cy;
   }
   // Cluks's suggestions from recordings and the problems they show (src/cluks-insights.ts), before the account routes
@@ -351,6 +375,9 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // email reports (src/report-routes.ts): /account/report*, /api/account/report*, /api/report/*, before the account routes
   const report = await routeReport(request, url, path, env, opts);
   if (report) return report;
+  // the page that stops the emails from Karan (src/founder-routes.ts): /account/from-karan, /api/founder/stop
+  const founder = await routeFounder(request, url, path, env, opts);
+  if (founder) return founder;
   // the unsubscribe page for email written by hand (src/unsubscribe.ts): /unsubscribe
   const unsubscribe = await routeUnsubscribe(request, path, env, opts);
   if (unsubscribe) return unsubscribe;
@@ -694,7 +721,7 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
   }
 
   // the empty, script-free document recordings are rebuilt in (src/watch.ts framePage)
-  if (path === "/dashboard-frame") return m === "GET" || m === "HEAD" ? framePage() : null;
+  if (path === "/dashboard-frame") return m === "GET" || m === "HEAD" ? framePage(url.searchParams.get("images") !== "0") : null;
 
   // whether the first page load has arrived (/start/<secret> asks every few seconds): one row, not the whole stats
   const statusApi = /^\/api\/projects\/([^/]+)\/status$/.exec(path);

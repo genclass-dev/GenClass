@@ -1206,7 +1206,9 @@ receives every report.
   runs the full runtime on any URL in headless Chromium at desktop and phone sizes (observe, telemetry off, no model,
   `visual: { on: true }`), with `rt.checkNow()`, four Tab presses and a scroll to the end, and prints `rt.checks()`
   merged across the sizes with a score; without Playwright it uses the genclass.dev page check (never for a local
-  address). `@genclass/mcp`'s `genclass_scan` tool runs it with `--local` unless asked for `hosted`.
+  address). `@genclass/mcp`'s `genclass_scan` tool runs it with `--local` unless asked for `hosted`. It never scans a
+  government website and keeps limits on a site this computer does not run (`--max-loads`, `--concurrency`,
+  `--delay`, a stop on strain, `GenClassScan` in its user agent unless `--plain-ua`): [SCANNING.md](SCANNING.md).
 
 ### 9.4 Summary, sinks, audit
 
@@ -1463,7 +1465,8 @@ an Android user agent that keeps the `HeadlessChrome` token, so sites that pick 
 measured in it; dark loads run where the site has a dark design (a `prefers-color-scheme` rule, a `color-scheme`
 value, or colours that change in the dark load); scripted interaction is hover over 8 controls, 8 Tab presses and
 scrolling to the end, with a pass at the top and one at the end; the compat apps run scenarios c, d and h (faults on
-h). The plan as written:
+h). From 2026-12-16 the five government sites are excluded and the public set is 35 (GenClass does not check
+government websites; `corpus.mjs` skips any government host); past numbers stay as measured. The plan as written:
 
 A workflow `visual-bench.yml` (manual dispatch and weekly, not on pull requests) with `bench/visual/` (like
 `bench/heal/`). It runs on GitHub runners only.

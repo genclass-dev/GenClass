@@ -293,7 +293,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     return { doc, words, links, close: () => win.happyDOM.close() };
   }
 
-  it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card and Documentation (no app list)", async () => {
+  it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card, Documentation and Help (no app list)", async () => {
     const { doc, words, links, close } = parse(accountPage("n", view));
     const side = doc.querySelector(".sb-shell > .sb-rail > .sb-side")!;
     expect([...side.children].map((c) => c.className)).toEqual(["sb-brand", "mode-t", "dd sb-org sb-ws", "sb-scroll", "sb-foot"]);
@@ -311,10 +311,10 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     // the page's own menu: Plans and billing, and Account settings at its end; no Projects item
     expect(links(".sb-scroll > nav.snav a")).toEqual([["Plans and billing", "/account/billing"], ["Account settings", "/account#settings"]]);
     expect(doc.querySelector('.snav a[href="/account#projects"]')).toBeNull();
-    // the foot: the plan card (its plan's name until /api/account/glance answers), and Documentation
+    // the foot: the plan card (its plan's name until /api/account/glance answers), Documentation and Help
     expect(words(doc.querySelector(".sb-foot #sb-plan #sbp-n"))).toBe("Free");
     expect(links("#sb-plan a")).toEqual([["Plans and billing", "/account/billing"]]);
-    expect(links(".sb-foot nav a")).toEqual([["Documentation", "https://genclass.dev/docs"]]);
+    expect(links(".sb-foot nav a")).toEqual([["Documentation", "https://genclass.dev/docs"], ["Help", "https://genclass.dev/help"]]);
     // the header: the page's name in place of a project
     expect(words(doc.querySelector(".sb-top .sb-crumbs"))).toBe("Apps");
     close();

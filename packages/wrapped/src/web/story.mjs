@@ -552,8 +552,6 @@ const RENDER = {
             } }, "Download this card"),
             h("button.ghost", { type: "button", onclick: () => ctx.restart() }, "Watch again"),
           ),
-          // the one way on from the recap to GenClass itself (2026-12-23: every link here led back to /wrapped)
-          h("p.next", "You built all that. See what breaks for the people using it: ", h("a", { href: "/scan?src=wrapped" }, "check your site free"), "."),
           h("details.allstats", h("summary", "All your numbers"), h("table", h("tbody", full.map(([k, v]) => h("tr", h("th", k), h("td", v)))))),
           view.funniest ? h("p.small", "Funniest roast: ", h("i", view.funniest.text)) : null,
         ), 0.3),

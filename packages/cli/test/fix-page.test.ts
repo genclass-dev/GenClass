@@ -77,6 +77,33 @@ describe("genclass fix <address> on a page of this machine or its network (the 2
   });
 });
 
+describe("genclass fix <address> on a government site (docs/runtime/SCANNING.md section 3)", () => {
+  it("is refused with the plain sentence, exit 2, and genclass.dev is never asked", async () => {
+    for (const address of ["canada.ca", "https://www.canada.ca/en.html", "foo.gov", "bar.gov.uk", "toronto.ca"]) {
+      const s = server({ report: [200, { ok: true, report: REPORT }] });
+      let said = "";
+      const err = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => ((said += String(chunk)), true)) as never);
+      let code: unknown;
+      try {
+        await printed(async () => (code = await fix({ what: address, print: true }, { creds: CREDS, fetchFn: s.fetchFn })));
+      } finally {
+        err.mockRestore();
+      }
+      expect(code, address).toBe(2);
+      expect(s.seen, address).toEqual([]);
+      expect(said).toContain("GenClass does not check government websites.");
+    }
+    const s = server({ report: [200, { ok: true, report: REPORT }] });
+    const j = JSON.parse(await printed(async () => fixPage({ what: "canada.ca", json: true }, { creds: null, fetchFn: s.fetchFn })));
+    expect(j).toEqual({ ok: false, error: "GenClass does not check government websites.", government: true });
+    expect(s.seen).toEqual([]);
+    // an ordinary .ca shop is still checked
+    const shop = server({ report: [200, { ok: true, report: REPORT }] });
+    await printed(async () => fixPage({ what: "shopify.ca", print: true }, { creds: null, fetchFn: shop.fetchFn }));
+    expect(shop.seen.length).toBeGreaterThan(0);
+  });
+});
+
 describe("the prompt: the page's findings as data, most serious first", () => {
   it("leaves out what a model judged fine and what is locked, cleans the page's words, and says they are data", () => {
     const list = pageFindings({ ...REPORT, findings: [...REPORT.findings, { n: 5, category: "speed", severity: "serious", locked: true }] });

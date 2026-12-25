@@ -1206,7 +1206,8 @@ export interface EmailMessage {
   to: string;
   from: { email: string; name: string };
   subject: string;
-  html: string;
+  /** Left out by an email that is plain text only (src/founder.ts). */
+  html?: string;
   text: string;
   replyTo?: string;
   headers?: Record<string, string>;

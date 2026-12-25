@@ -188,7 +188,10 @@ Azure, `git push`, `npm publish`.
    `appItems`; the model only writes the summary, from `appDigest` and the listed items, never an email, account id,
    app key or the key. It goes only to the account's email, with one-click unsubscribe, at most 30 a day, an alert at
    most once a day per app and rule. Sending more, to anyone else, or collecting anything for it needs the owner's OK
-   and a change to PRIVACY.md, like rule 8.
+   and a change to PRIVACY.md, like rule 8. The emails from Karan (`telemetry-worker/src/founder*.ts`, migration 0050;
+   owner request, 2026-12-25) are a person's: plain text, at most four per new account, ended by a reply or one click,
+   no price or plan in them, facts only from the account's own dashboards, off unless `FOUNDER_EMAILS_FROM` is set.
+   Their texts are in his name, so a changed text needs his OK before the deploy.
 
 14. **An app's errors are what its Sentry SDK sent, cut down before anything is stored**
    (`telemetry-worker/src/sentry.ts`, migration 0026, PRIVACY.md "Errors from apps with no web page"; owner request,

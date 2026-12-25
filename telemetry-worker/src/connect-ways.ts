@@ -6,20 +6,24 @@
 // Invariants:
 // - Every key, command and prompt sits under data-genclass-block (test/self.test.ts): genclass.dev records itself.
 // - The wait line says what init reported (src/installs.ts): "Installed. Now publish it" once the install command ran,
-//   because a page on localhost sends nothing and the card would otherwise wait with no word of why.
+//   because a page on localhost sends nothing and the card would otherwise wait with no word of why. Under it, where to
+//   ask when it does not connect (src/help.ts): Discord, then the support address.
 // - Every way turns Live Watch on (the owner, 2026-12-23), and the card says so, with the privacy page and the way off.
 // - Every way but Shopify's starts in observe (it reports and changes nothing), and the card says so; before 2026-12-23
-//   the prompt and the command started in heal without a word of it, and the script tag did not. fixLive() says how to
-//   turn fixing on later, in guard: heal is experimental and is never recommended here.
+//   the prompt and the command started in heal without a word of it, and the script tag did not. "is connected" says it
+//   only reports for now and leads to live fixing in one short line, which opens the app's Connect window. Short on
+//   purpose (the owner, 2026-12-23: too much text), and never a promise that a fix can be undone: a request that was
+//   held back or merged cannot be.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
 // - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
 //   theme: requests.ignore for Shopify's own background calls (metrics, logs, analytics beacons, which are slow by
 //   design and are not the store's), then the script tag with what the Shopify app turns on (shopify-app's
 //   DEFAULT_SETTINGS: heal, visual fixes, recordings, analytics). ?via=shopify opens the card on it.
 
+import { helpLine } from "./help.js";
 import { installedText, INSTALLED_TITLE, waitLine, type Install } from "./installs.js";
 import { esc } from "./escape.js";
-import { agentPrompt, CDN_SCRIPT, FIX_COMMAND, RUNTIME_PKG, setupCommand } from "./pages.js";
+import { agentPrompt, CDN_SCRIPT, RUNTIME_PKG, setupCommand } from "./pages.js";
 
 /** Shopify's own background calls, which GenClass leaves alone on a store (they are slow by design, not the store's). */
 export const SHOPIFY_IGNORE = ["https://*.shopifysvc.com/*", "/.well-known/shopify/", "/api/collect"];
@@ -103,21 +107,20 @@ export interface WaysView {
   glass?: boolean;
 }
 
+/** How long a person waits before the card says what may be in the way (Sentry's own waiting page takes as long). */
+export const WAIT_WHY_MS = 120_000;
+
 /**
- * Under "is connected": reporting first, then the one command that turns live fixing on, in guard (every way but
- * Shopify's starts by watching only). Never heal, which is experimental, and never a promise that a fix can be undone:
- * a request that was held back or merged cannot be. Payment pages stay on report only, as the site says.
- * It works in an app init set up. init does not know a tag or an init() call added by hand, and would add GenClass a
- * second time, so the card says who the command is for and what the others change instead. The words claim nothing of the mode the app is
- * in now, which this page does not know: an app set up before 2026-12-23 may be in heal already.
+ * What may be in the way when no visit arrives, hidden until WAYS_JS shows it two minutes into the wait. The Global
+ * Privacy Control line shows only in a browser that sends it: GenClass sends nothing from there, so its owner could
+ * open the live site all day and see no visit.
  */
-export function fixLive(glass: boolean): string {
-  return `<section class="wz wz-fixlive${glass ? " gl" : ""}" aria-labelledby="wz-fh">
-<h2 id="wz-fh">Start with reports. Turn on fixing later.</h2>
-<p class="wz-sub">A new setup only reports. It changes nothing for your visitors. When you trust what it finds, guard mode fixes what it is sure of, live. If you added GenClass with the command, run this in your app's folder, then publish. Every fix is logged with its reason.</p>
-<div data-genclass-block><div class="wz-line"><code id="wz-fix">${esc(FIX_COMMAND)}</code><button class="wz-copy" type="button" data-copy="${esc(FIX_COMMAND)}" data-target="wz-fix" aria-label="Copy the command that turns guard mode on">Copy</button></div></div>
-<p class="wz-fine">Pasted the script tag? Add <code>data-mode=&#34;guard&#34;</code> to it instead. Added it in your code? Set <code>mode</code> to <code>guard</code> there. To only report again, use <code>observe</code>. Keep payment pages on report only: <a href="https://genclass.dev/docs/api">one setting</a> does it.</p>
-</section>`;
+function waitWhy(appId: string | null): string {
+  return `<div class="wz-why" id="wz-why"${appId ? ` data-wait="${esc(appId)}"` : ""} hidden><b>Nothing yet? Check these:</b><ul>
+<li id="wz-gpc" hidden>This browser tells sites not to share your data (Global Privacy Control), so GenClass sends nothing from it. Open your site in another browser.</li>
+<li>Your change is published. Visits on localhost are not sent.</li>
+<li>No ad blocker is on when you open your live site. Your phone is a quick way to check.</li>
+</ul><p><a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a></p></div>`;
 }
 
 /** The card and the wait card under it. */
@@ -154,11 +157,11 @@ ${line("wz-tag", tag, `the script tag for ${v.name}`)}
 ${shopifySteps(v.token, "wz-shop")}
 </div>
 </div>
-<p class="wz-fine wz-mode">GenClass starts by watching: it reports problems and changes nothing until you turn live fixing on. (On Shopify it fixes from the start.)</p>
-<p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden, and visits from the EU, the UK, Switzerland and Quebec, yours included, are never recorded. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
+<p class="wz-fine wz-mode"><span class="wz-first">At first GenClass only watches.</span> Visits from the EU, the UK, Switzerland and Quebec are never recorded.</p>
+<p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
 <button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
-<section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p></div></section>${v.after ?? ""}`;
+<section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p>${waitWhy(v.appId)}<p>${helpLine("Not connecting?")}</p></div></section>${v.after ?? ""}`;
 }
 
 /** The card's look (Get started and the dashboard both have the studio frame's colours). */
@@ -188,7 +191,8 @@ export const WAYS_CSS = `
 .wz-fine{color:var(--ink3);font-size:13.5px}
 .wz-mode,.wz-rec{margin-top:18px;line-height:1.55;max-width:78ch}
 .wz-mode+.wz-rec{margin-top:8px}
-.wz-fixlive .wz-line{margin:16px 0 10px}
+/* a Shopify store fixes from the start, so the card does not say it only watches */
+.wz:has(#wz-t-shop[aria-selected="true"]) .wz-first{display:none}
 .shp{--n:26px;color:var(--ink2);font-size:14.5px;line-height:1.55}
 .tabp .shp{margin-top:6px}
 .shp-steps{list-style:none;margin:0;padding:0}
@@ -245,8 +249,13 @@ export const WAYS_CSS = `
 .wz-wait h2{font-size:17px}
 .wz-wait p{color:var(--ink2);font-size:14.5px;margin-top:4px;max-width:66ch}
 .wz-wait.inst{border-color:var(--accent)}
+.wz-why{margin:6px 0 14px;color:var(--ink2);font-size:14.5px;line-height:1.55}
+.wz-why[hidden]{display:none}
+.wz-why b{color:var(--ink);font-weight:600}
+.wz-why ul{margin:6px 0 0;padding-left:18px;list-style:disc}
+.wz-why li{margin-top:4px}
+.wz-why p{margin-top:10px}
 .wz-spin{flex:none;width:18px;height:18px;margin-top:3px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:wz-spin .8s linear infinite}
-.wz-wait.idle .wz-spin{animation:none;border-color:var(--rule3)}
 @keyframes wz-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.wz-spin{animation:none}}
 @media (max-width:640px){.wz{padding:20px 16px 22px}.wz-ways{grid-template-columns:minmax(0,1fr)}.wz-wait{padding:18px 16px}}
@@ -255,7 +264,7 @@ export const WAYS_CSS = `
 /**
  * The card in the browser: the tabs switch the way shown (arrow keys too), ?via=shopify opens it on the Shopify way;
  * gcWaitInstalled(install) rewrites the wait line once the page's poll sees what init reported (the same words as
- * waitLine).
+ * waitLine); two minutes into the wait it shows what may be in the way (waitWhy).
  */
 export const WAYS_JS = `
 (function(){
@@ -291,4 +300,14 @@ export const WAYS_JS = `
     document.getElementById("wz-wh").textContent = T;
     document.getElementById("wz-wt").textContent = PRE + (i.framework ? " (" + i.framework + ")" : "") + POST;
   };
+  // two minutes in, what may be in the way. This browser keeps when the wait for this app began, so a reload or a
+  // visit the next day does not start the two minutes again.
+  var why = document.getElementById("wz-why");
+  if (why) {
+    var app = why.getAttribute("data-wait"), key = "gc-wait-" + app, now = Date.now(), from = now;
+    try { from = app && Number(window.localStorage.getItem(key)) || now; if (app && from === now) window.localStorage.setItem(key, String(now)); } catch (e) {}
+    if (window.navigator.globalPrivacyControl === true) document.getElementById("wz-gpc").hidden = false;
+    // its first line says what the wait line says, so that one steps aside
+    window.setTimeout(function(){ why.hidden = false; document.getElementById("wz-wt").hidden = true; }, Math.max(0, ${WAIT_WHY_MS} - (now - from)));
+  }
 })();`;

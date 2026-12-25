@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- **`scan` never checks a government website, and keeps limits on a site you do not run.** A government address
+  (`.gov`, `.gc.ca`, `gov.uk`, a Canadian provincial or US locality namespace, or a name on the list in
+  `bin/lib/safeguards.mjs` such as canada.ca or toronto.ca) is refused before anything is loaded or sent to the hosted
+  check: "GenClass does not check government websites." A page whose redirects end on one is dropped. Ordinary `.ca`
+  and `.com` sites are checked as before. A local scan starts at most 4 page loads (`--max-loads`), one at a time
+  (`--concurrency`, at most 4), at least 1 second apart on one host (`--delay`), and stops early when the site answers
+  429 or 503, sends `Retry-After`, times out twice in a row or answers much slower than at first: it reports what it
+  measured, with the note "Stopped early: the site started to slow down or asked us to wait." The defaults scan a
+  healthy site as before. Its browser adds `GenClassScan/1.0 (+https://genclass.dev/scan)` to its user agent, as the
+  hosted check does; `--plain-ua` leaves it out for your own site. The rules are in one module the `genclass` command
+  and genclass.dev's Cyber Safe use too (`bin/lib/safeguards.mjs`), and
+  [docs/runtime/SCANNING.md](../../docs/runtime/SCANNING.md) says what each GenClass tool sends to a site, its limits,
+  what an active assessment needs, and what the operator and GenClass are each responsible for.
+- **`scan` follows a page's redirects itself before loading it, and your own dev server is measured as it is.**
+  Before the browser loads the page, a local scan of a site this computer does not run follows the address's
+  redirects itself (GET, one hop at a time, at most 20 like Chromium, with the browser's own user agent and the
+  cookies the site set on the way, within the scan's gap) and checks each hop before asking it, since Chromium follows
+  redirects without showing them. A redirect to a government site is never asked from there, and an address whose
+  redirects do not end on a page (more than 20, or a redirect to something that is not a web address) is not loaded.
+  When the walk cannot see where the browser ends (its request failed, or the site answers the browser differently), a
+  page that ends on a government site is dropped after its load, with nothing of it reported. A navigation of the
+  page, or of a popup it opens, to a government site is aborted and counted as "skipped: government site". A
+  redirect that carries `Retry-After` is followed as a browser follows it; a 429 or 503 stops the scan. A site on this
+  machine or its network (`localhost`, `*.localhost`, `*.test`, the private ranges) gets no walk, no gap and no strain
+  stop, so a dev server's 503 while it compiles is measured; `--max-loads` still holds. The strain watch times an
+  answer to its headers and takes its baseline from the page's first answer that is not a redirect, and a load whose
+  first byte time is unknown sets none. `--delay` now counts the walk's requests too.
+- **The government rule, the same in genclass.dev's scanner.** The short labels count only where governments use
+  them: `go` before jp, kr, th, id, ke, tz, ug, cr and ci; `gv` before at and ao; `gc` before ca (so `shop.go.co`,
+  `go.io` and `gc.ai` pass). Added: anything under `fed.us`, `gov.scot`, `gov.wales`, `gov.yt.ca` and `gouv.yt.ca`, and
+  london.ca, markham.ca, vaughan.ca, burnaby.ca, richmond.ca, oakville.ca, citywindsor.ca and longueuil.quebec. Both
+  repositories test it with one table of refused and passed hosts (`test/install/government-table.ts`).
+- **The `GenClassScan/1.0` token stays in the local scan's user agent by default**, so a site's owner can tell a
+  GenClass scan from a visitor and block it. A firewall rule that blocks "scan" user agents can block it too; on your
+  own site, `--plain-ua` leaves the token out.
+- **The visual bench no longer loads government sites.** The five in `bench/visual/sites.json` are gone (35 public
+  sites from 2026-12-16), and `corpus.mjs` skips and counts any that is added back. Past numbers in RESULTS.md stay as
+  measured.
 - **`init` no longer loses your app's key in projects with `"sideEffects": false`.** That line in `package.json` tells
   bundlers to drop files that are imported only for their effect, and `genclass.config.ts`, which holds the key and your
   options, is one. The app worked in development; its production build ran GenClass without the key, so the dashboard
@@ -13,6 +51,12 @@
 - **`init` knows TanStack Start.** It adds the import to `src/client.tsx`, or creates that file as the framework's own
   default client entry with GenClass first. If your version's default differs from the one `init` knows, it changes
   nothing and says what to create. Before, it took the app for Vite + React and stopped because it found no entry file.
+- **A recording marks each live fix.** With `watch` on and in `guard` or `heal`, a fix that ran is one event in the
+  recording: what GenClass did and the problem it answered, two words from its own lists, no page text
+  (TELEMETRY.md). The dashboard shows it on the replay's timeline, and its owner can share a clip of that moment.
+- **The console says who found the problems.** Once per page, after the diagnostics notice: `[GenClass] Finds bugs:
+  https://genclass.dev/?src=console`. Only where that notice is printed (so not on a local host by default, nor with
+  telemetry off), and only with `report` left at `"console"`. It sends nothing.
 
 ## 0.3.4 (2026-12-23)
 
