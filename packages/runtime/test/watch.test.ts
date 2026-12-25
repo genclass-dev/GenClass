@@ -190,7 +190,7 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     const a = await wrun();
     await started(a);
     const [, , meta, nodes] = snap(a.sent);
-    expect(meta).toMatchObject({ url: "http://localhost:3000/", route: "/", dev: "desktop", load: 1 });
+    expect(meta).toMatchObject({ url: "http://localhost:3000/", route: "/", dev: "desktop", load: 1, g: 1 });
     expect(byTag(nodes, "html")[0]![1]).toBe(0);
     expect(byTag(nodes, "script")).toEqual([]);
     expect(byTag(nodes, "link").map((n) => (n[4] as Record<string, string>).href)).toEqual(["/s.css"]);

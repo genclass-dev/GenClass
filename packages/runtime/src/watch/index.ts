@@ -1585,6 +1585,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       dev: device,
       dpr: g.devicePixelRatio ?? 1,
       load: st?.n ?? 1,
+      // this recorder marks live fixes (`G`): a visit without one had none
+      g: 1,
       // a fresh copy of the same page (COPY_AFTER), not a page load
       ...(fresh ? { again: 1 } : {}),
     };

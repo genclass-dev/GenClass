@@ -16,9 +16,9 @@
 - **A recording marks each live fix.** With `watch` on and in `guard` or `heal`, a fix that ran is one event in the
   recording: what GenClass did and the problem it answered, two words from its own lists, no page text
   (TELEMETRY.md). The dashboard shows it on the replay's timeline, and its owner can share a clip of that moment.
-- **The console says who found the problems.** Once per page, after the diagnostics notice: `GenClass finds this app's
-  bugs as they happen: https://genclass.dev/?src=console`. Not on local hosts, nor with telemetry off or `report` set to
-  anything but `"console"`. It sends nothing.
+- **The console says who found the problems.** Once per page, after the diagnostics notice: `[GenClass] Finds bugs:
+  https://genclass.dev/?src=console`. Only where that notice is printed (so not on a local host by default, nor with
+  telemetry off), and only with `report` left at `"console"`. It sends nothing.
 
 ## 0.3.4 (2026-12-23)
 

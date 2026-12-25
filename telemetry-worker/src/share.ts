@@ -18,8 +18,8 @@
 // - The page says nothing the owner did not switch on: the app's name and how often it happened are off by default, the
 //   page's address is never said. It is not indexed, sets no cookie, loads no script of ours but its own and counts
 //   opens without keeping who, where from or when.
-// - "Before" is another real visit in which the same problem happened on the same page and GenClass did not act. With
-//   none there is no "before".
+// - "Before" is another real visit in which the same problem happened on the same page and GenClass fixed none of that
+//   kind, known because its runtime marks its fixes and the whole visit was read. With none there is no "before".
 // - What the owner posts elsewhere (X, GitHub) goes through that site's own form: they read it and press its button.
 
 import { accountContext, fail, lockedJson, ownedProject, readJson, type C } from "./auth.js";
@@ -42,8 +42,6 @@ import { RECORDING_DAYS, REC_RE } from "./watch.js";
 const TITLE = 90;
 /** Other visits with the same problem the owner can choose the "before" from. */
 const MAX_BEFORES = 5;
-/** A fix this soon after a problem was a fix of it: that visit is no "before". */
-const FIXED_MS = 10_000;
 
 /** A problem as its page says it: what happened, never why. */
 const HAPPENED: Record<string, string> = {
@@ -155,12 +153,15 @@ const routeAt = (s: Story, t: number): string => {
   return r;
 };
 
-/** Visits where the same finding happened on the same page and GenClass did not act on it, the latest first. */
+/**
+ * Visits where the same finding happened on the same page and GenClass fixed none of its kind, the latest first. A visit
+ * of a runtime that does not mark its fixes, or one read in part, is left out: whether it was fixed is not known.
+ */
 export function beforesOf(list: readonly { rec: string; s: Story }[], rec: string, d: string, route: string): { rec: string; at: number }[] {
   const out: { rec: string; at: number }[] = [];
   for (const { rec: r, s } of list) {
-    if (r === rec || out.length >= MAX_BEFORES) continue;
-    const p = s.problems.find((x) => x.k === "finding" && x.d === d && x.r === route && !(s.fixes ?? []).some((f) => f.d === d && f.t >= x.t - 1000 && f.t - x.t < FIXED_MS));
+    if (r === rec || out.length >= MAX_BEFORES || !s.marks || s.cut || s.fixes?.some((f) => f.d === d)) continue;
+    const p = s.problems.find((x) => x.k === "finding" && x.d === d && x.r === route);
     if (p) out.push({ rec: r, at: p.t });
   }
   return out;

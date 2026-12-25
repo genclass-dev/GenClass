@@ -125,8 +125,10 @@ export interface Story {
   clicks: StoryClick[];
   /** what went wrong during the visit: rage clicks, JavaScript errors, GenClass findings */
   problems: StoryProblem[];
-  /** live fixes, for a recorder that marks them (runtime 0.3.5 and later); missing: none, or not known */
+  /** live fixes; without `marks`, none here may only mean that the recorder did not say (runtime 0.3.4 and earlier) */
   fixes?: StoryFix[];
+  /** every page of the visit was recorded by a runtime that marks its live fixes */
+  marks?: 1;
   cut?: 1;
 }
 
@@ -312,6 +314,7 @@ export class StoryBuilder {
   private readonly clicks: StoryClick[] = [];
   private readonly probs = new Map<string, StoryProblem>();
   private readonly fixes: StoryFix[] = [];
+  private marks: boolean | null = null;
   private sx = 0;
   private sy = 0;
   private w = 0;
@@ -349,7 +352,7 @@ export class StoryBuilder {
       const p = this.pages[i]!;
       p.ms = Math.max(0, (this.pages[i + 1]?.t ?? this.last) - p.t);
     }
-    return { v: STORY_VERSION, chunks, ms: this.last, pages: this.pages, steps: this.steps, clicks: this.clicks, problems: [...this.probs.values()], ...(this.fixes.length ? { fixes: this.fixes } : {}), ...(this.cut ? { cut: 1 as const } : {}) };
+    return { v: STORY_VERSION, chunks, ms: this.last, pages: this.pages, steps: this.steps, clicks: this.clicks, problems: [...this.probs.values()], ...(this.fixes.length ? { fixes: this.fixes } : {}), ...(this.marks ? { marks: 1 as const } : {}), ...(this.cut ? { cut: 1 as const } : {}) };
   }
 
   // ---------------------------------------------------------------------------------------------- the page's nodes
@@ -553,6 +556,7 @@ export class StoryBuilder {
     switch (type) {
       case "S": {
         const meta = (e[2] && typeof e[2] === "object" ? e[2] : {}) as Record<string, unknown>;
+        this.marks = this.marks !== false && meta.g === 1;
         this.nodes.clear();
         if (Array.isArray(e[3])) for (const r of e[3]) this.put(r);
         this.copy = this.seq;

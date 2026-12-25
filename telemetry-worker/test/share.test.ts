@@ -36,7 +36,7 @@ const DAY = 86_400_000;
 const page = (route = "/orders", o: { t?: number; again?: 1 } = {}): unknown[] => [
   "S",
   o.t ?? 0,
-  { w: 1280, h: 800, url: `https://shop.example${route}?token=SECRETQUERY`, route, dev: "desktop", load: 1, ...(o.again ? { again: 1 } : {}) },
+  { w: 1280, h: 800, url: `https://shop.example${route}?token=SECRETQUERY`, route, dev: "desktop", load: 1, g: 1, ...(o.again ? { again: 1 } : {}) },
   [
     [1, 0, 1, "html", { lang: "en", "data-user": "u_ada" }],
     [2, 1, 1, "head", {}],
@@ -143,12 +143,16 @@ describe("what a clip's page says (src/share.ts)", () => {
     expect(momentText({ t: 0, k: "finding", d: "toString" })).toBe("Bug.");
   });
   it("a \"before\" is another visit with the same problem on the same page that was not fixed", () => {
-    const s = (fixes: unknown[], d = "stale", r = "/orders") => ({ problems: [{ t: 5000, k: "finding", r, d, s: "" }], fixes }) as never;
+    const s = (fixes: unknown[], d = "stale", r = "/orders", over: object = { marks: 1 }) => ({ problems: [{ t: 5000, k: "finding", r, d, s: "" }], fixes, ...over }) as never;
     const list = [
       { rec: REC(1), s: s([]) },
       { rec: REC(2), s: s([{ t: 5010, r: "/orders", d: "stale", a: "discard" }]) },
       { rec: REC(3), s: s([], "duplicate") },
       { rec: REC(4), s: s([], "stale", "/cart") },
+      // fixed later in the same visit; a runtime that would not have said; a visit read in part
+      { rec: REC(6), s: s([{ t: 90_000, r: "/cart", d: "stale", a: "discard" }]) },
+      { rec: REC(7), s: s([], "stale", "/orders", {}) },
+      { rec: REC(8), s: s([], "stale", "/orders", { marks: 1, cut: 1 }) },
       { rec: REC(5), s: s([]) },
     ];
     expect(beforesOf(list, REC(1), "stale", "/orders")).toEqual([{ rec: REC(5), at: 5000 }]);
@@ -417,15 +421,23 @@ describe("the scripts in the page", () => {
     expect(doc.getElementById("rc-player")!.className).toContain("sharing");
     const first = asked.find((x) => x.u.endsWith("/preview"))!;
     expect(first.body).toMatchObject({ rec, at: 5010, words: "buttons", images: false, name: false, counts: false });
+    // a setting changed: no link can be made until its preview is there
+    const go = doc.querySelector(".shr .go") as any;
+    expect(go.disabled).toBe(false);
+    (doc.querySelector('.shr-seg [data-w="all"]') as any).click();
+    expect(go.disabled).toBe(true);
+    await wait(320);
+    expect(go.disabled).toBe(false);
+    expect(asked.at(-1)!.body.words).toBe("all");
     // nothing is public yet
     expect(asked.some((x) => x.body && !x.u.endsWith("/preview"))).toBe(false);
-    (doc.querySelector(".sh .go") as any).click();
+    (doc.querySelector(".shr .go") as any).click();
     await wait(60);
     const made = asked.find((x) => x.body && x.u.endsWith("/shares"))!;
     expect(made.body).toMatchObject({ rec, title: "Stale response" });
-    const labels = [...doc.querySelectorAll(".sh-acts > *")].map((x) => x.textContent);
+    const labels = [...doc.querySelectorAll(".shr-acts > *")].map((x) => x.textContent);
     expect(labels).toEqual(["Post on X", "Connect GitHub", "Send to Slack"]);
-    expect((doc.querySelector(".sh-l input") as any).value).toContain("/s/BBBB");
+    expect((doc.querySelector(".shr-l input") as any).value).toContain("/s/BBBB");
     await win.happyDOM.abort();
     win.close();
   });

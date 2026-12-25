@@ -106,7 +106,7 @@ describe("telemetry: defaults and opt-outs (TELEMETRY.md)", () => {
 
   it("says once per page who found the problems, on a public page only, and never under report: \"silent\"", async () => {
     const fake = vi.fn(() => Promise.resolve(new Response(null, { status: 202 })));
-    const line = "[GenClass] GenClass finds this app's bugs as they happen: https://genclass.dev/?src=console";
+    const line = "[GenClass] Finds bugs: https://genclass.dev/?src=console";
     const quietObserve = { fetch: false, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false };
     const printed = async (host: string, o: Record<string, unknown>[]) => {
       vi.resetModules();

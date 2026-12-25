@@ -179,7 +179,7 @@ first item is its type and second its time in ms since the recording started:
 
 | type | rest | what |
 |---|---|---|
-| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, and `again: 1` on a fresh copy of the same page |
+| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, `again: 1` on a fresh copy of the same page, and after 0.3.4 `g: 1`: this recorder marks live fixes (`G`) |
 | `M` | `ops` | changes, in order: `["-", id]`, `["+", parent, before, nodes]`, `["a", id, name, value or null]`, `["t", id, text]` |
 | `P` | `x, y` | pointer |
 | `C` | `x, y, id[, fx, fy]` | click (the recorded element under it; `fx`, `fy`: where in that element, 0 to 1000 across and down, when it has a box) |
@@ -568,9 +568,10 @@ from before it is inside. The recording itself is never linked, copied or read f
 What the recorder masked stays masked (section 1). With words shown, a name the app printed on the page is in the clip:
 the panel says so, and the preview is what the link will show, cut by the same code with the same options.
 
-**Before and after.** "Before" is a real visit: the same diagnosis on the same page, where no fix ran within 10 s of
-it. The owner can pick among five. With none, there is no "before". It shows what other visitors met, not what this
-visitor would have met. A visit is known to have a fix only from a recorder that sends `G`.
+**Before and after.** "Before" is a real visit: the same diagnosis on the same page, in which GenClass fixed nothing of
+that kind. The owner can pick among five. With none, there is no "before". It shows what another visitor met, not what
+this visitor would have met. A visit counts as not fixed only if every page of it came from a recorder that marks its
+fixes (`g: 1`) and all of it was read.
 
 **The page** is not indexed, sets no cookie, loads nothing from another site, and says "Fixed live by GenClass" or
 "Caught by GenClass" with a link to genclass.dev (`?src=share`). It counts opens and keeps nothing about who opened it.

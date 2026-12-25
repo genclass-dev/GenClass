@@ -75,7 +75,7 @@ ${og}${ICON_LINKS}
 </head>`;
   if (!s) return `${head}<body><main><div class="end"><h1>${esc(title)}</h1><p>Whoever made it deleted it, or its 30 days are over.</p></div>${footer(line)}</main></body></html>`;
   const p = s.page;
-  const sub = [p.app, p.counts ?? "A few seconds of a real visit."].filter(Boolean).join(" \u00b7 ");
+  const sub = [p.app, p.counts ?? (p.before ? "A few seconds of two real visits." : "A few seconds of a real visit.")].filter(Boolean).join(" \u00b7 ");
   const data = { share: true, id: s.id, clip: p.clip, before: p.before ?? null };
   return `${head}
 <body><main>
@@ -113,8 +113,8 @@ function sharePageClient(): void {
     if (before) list.push({ label: P.before.label, clip: before, says: P.before.says });
     list.push({ label: before ? P.clip.label : "", clip, says: P.clip.says });
     const top = $("clips");
-    // what is left of the window under the title, for the caption, the bar and the line at the end
-    const room = (): number => Math.max(260, window.innerHeight - top.getBoundingClientRect().top - window.scrollY - 210);
+    // what is left of the window under the title, for the bar and the line at the end
+    const room = (): number => Math.max(300, window.innerHeight - top.getBoundingClientRect().top - window.scrollY - 140);
     const show = new W.ClipShow(top, list, room);
     show.tick = (t: number, ms: number) => ($("at").style.width = Math.min(100, ms ? (t / ms) * 100 : 0) + "%");
     const set = (on: boolean): void => {
@@ -131,49 +131,49 @@ const SHARE_PAGE_JS = wrap(sharePageClient);
 // ------------------------------------------------------------------------------------------------- the dashboard
 
 export const SHARE_CSS = `
-.sh{position:absolute;top:0;right:0;bottom:0;width:348px;max-width:100%;display:none;flex-direction:column;background:#0E1116;border-left:1px solid #1C2028;color:#E9EBF1;overflow:auto;z-index:4;font-size:13.5px}
-.rc-player.sharing .sh{display:flex}
-.rc-player.sharing :is(.rc-ctl,#rc-share,#rc-del,#rc-skip){display:none!important}
+.shr{position:absolute;top:0;right:0;bottom:0;width:348px;max-width:100%;display:none;flex-direction:column;background:#0E1116;border-left:1px solid #1C2028;color:#E9EBF1;overflow:auto;z-index:4;font-size:13.5px}
+.rc-player.sharing .shr{display:flex}
+.rc-player.sharing :is(.rc-ctl,#rc-share,#rc-del,#rc-close){display:none!important}
 .rc-player.sharing .rc-stage>.lw-tile{display:none}
 .rc-player.sharing :is(.rc-top,.rc-stage){margin-right:348px}
-.sh-h{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 18px;border-bottom:1px solid #1C2028;font-weight:600;font-size:14px}
-.sh-b{padding:18px;display:grid;gap:18px}
-.sh label.t,.sh .t{display:block;font-size:12.5px;color:#8B92A2;margin-bottom:7px}
-.sh input[type=text]{width:100%;height:36px;padding:0 10px;border:1px solid #2C323D;border-radius:0;background:#0B0D11;color:#E9EBF1;font:14px var(--sans)}
-.sh :is(input,button,a):focus-visible{outline:2px solid #3DDC97;outline-offset:1px}
-.sh-seg{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid #2C323D}
-.sh-seg button{height:32px;border:0;background:transparent;color:#AEB4C2;font:13px var(--sans);cursor:pointer}
-.sh-seg button+button{border-left:1px solid #2C323D}
-.sh-seg button[aria-pressed="true"]{background:#232832;color:#E9EBF1}
-.sh-sw{display:grid;gap:2px}
-.sh-sw button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:34px;padding:0;border:0;background:transparent;color:#E9EBF1;font:13.5px var(--sans);text-align:left;cursor:pointer}
-.sh-sw i{width:28px;height:16px;border-radius:8px;background:#2C323D;position:relative;flex:none;transition:background .2s}
-.sh-sw i::after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#E9EBF1;transition:transform .2s}
-.sh-sw [aria-pressed="true"] i{background:#3DDC97}
-.sh-sw [aria-pressed="true"] i::after{transform:translateX(12px)}
-.sh-cut{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.sh-step{display:flex;align-items:center;border:1px solid #2C323D}
-.sh-step button{width:30px;height:32px;border:0;background:transparent;color:#AEB4C2;font:16px/1 var(--sans);cursor:pointer}
-.sh-step button:hover{color:#E9EBF1}
-.sh-step b{flex:1;text-align:center;font:12.5px var(--num)}
-.sh .go{height:40px;border:0;background:#3DDC97;color:#07130D;font:600 14px var(--sans);cursor:pointer;width:100%}
-.sh .go:disabled{opacity:.55;cursor:default}
-.sh .n{color:#8B92A2;font-size:12.5px;line-height:1.45}
-.sh .bad{color:#FF8E77;font-size:13px;line-height:1.45}
-.sh .bad a,.sh .n a{color:inherit;text-decoration:underline;text-underline-offset:3px}
-.sh-l{display:grid;grid-template-columns:1fr auto}
-.sh-l button{height:36px;padding:0 14px;border:0;background:#E9EBF1;color:#0B0D11;font:600 13px var(--sans);cursor:pointer}
-.sh-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.sh-acts :is(button,a){display:flex;align-items:center;justify-content:center;height:36px;padding:0 8px;border:1px solid #2C323D;background:transparent;color:#E9EBF1;font:13px var(--sans);text-decoration:none;cursor:pointer;text-align:center}
-.sh-acts :is(button,a):hover{border-color:#5E6576}
-.sh-acts :disabled{opacity:.55;cursor:default}
-.sh .txt{border:0;background:transparent;padding:0;color:#AEB4C2;font:13px var(--sans);text-decoration:underline;text-underline-offset:3px;cursor:pointer;justify-self:start}
-.sh .txt:hover{color:#E9EBF1}
-.sh hr{border:0;border-top:1px solid #1C2028;width:100%;margin:0}
-.sh-film{display:none;width:100%;max-width:1100px;padding:18px 18px 12px;background:#0B0D11}
-.rc-player.sharing .sh-film{display:block}
-.sh-by{margin:8px 0 0;text-align:center;font:13px var(--sans);color:#8B92A2}
-@media (max-width:860px){.rc-player.sharing :is(.rc-top,.rc-stage){margin-right:0}.rc-player.sharing .rc-stage{flex:0 0 42%;padding:8px}.sh{position:static;width:auto;flex:1;border-left:0;border-top:1px solid #1C2028}}
+.shr-h{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 18px;border-bottom:1px solid #1C2028;font-weight:600;font-size:14px}
+.shr-b{padding:18px;display:grid;gap:18px}
+.shr label.t,.shr .t{display:block;font-size:12.5px;color:#8B92A2;margin-bottom:7px}
+.shr input[type=text]{width:100%;height:36px;padding:0 10px;border:1px solid #2C323D;border-radius:0;background:#0B0D11;color:#E9EBF1;font:14px var(--sans)}
+.shr :is(input,button,a):focus-visible{outline:2px solid #3DDC97;outline-offset:1px}
+.shr-seg{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid #2C323D}
+.shr-seg button{height:32px;border:0;background:transparent;color:#AEB4C2;font:13px var(--sans);cursor:pointer}
+.shr-seg button+button{border-left:1px solid #2C323D}
+.shr-seg button[aria-pressed="true"]{background:#232832;color:#E9EBF1}
+.shr-sw{display:grid;gap:2px}
+.shr-sw button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:34px;padding:0;border:0;background:transparent;color:#E9EBF1;font:13.5px var(--sans);text-align:left;cursor:pointer}
+.shr-sw i{width:28px;height:16px;border-radius:8px;background:#2C323D;position:relative;flex:none;transition:background .2s}
+.shr-sw i::after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#E9EBF1;transition:transform .2s}
+.shr-sw [aria-pressed="true"] i{background:#3DDC97}
+.shr-sw [aria-pressed="true"] i::after{transform:translateX(12px)}
+.shr-cut{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.shr-step{display:flex;align-items:center;border:1px solid #2C323D}
+.shr-step button{width:30px;height:32px;border:0;background:transparent;color:#AEB4C2;font:16px/1 var(--sans);cursor:pointer}
+.shr-step button:hover{color:#E9EBF1}
+.shr-step b{flex:1;text-align:center;font:12.5px var(--num)}
+.shr .go{height:40px;border:0;background:#3DDC97;color:#07130D;font:600 14px var(--sans);cursor:pointer;width:100%}
+.shr .go:disabled{opacity:.55;cursor:default}
+.shr .n{color:#8B92A2;font-size:12.5px;line-height:1.45}
+.shr .bad{color:#FF8E77;font-size:13px;line-height:1.45}
+.shr .bad a,.shr .n a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.shr-l{display:grid;grid-template-columns:1fr auto}
+.shr-l button{height:36px;padding:0 14px;border:0;background:#E9EBF1;color:#0B0D11;font:600 13px var(--sans);cursor:pointer}
+.shr-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.shr-acts :is(button,a){display:flex;align-items:center;justify-content:center;height:36px;padding:0 8px;border:1px solid #2C323D;background:transparent;color:#E9EBF1;font:13px var(--sans);text-decoration:none;cursor:pointer;text-align:center}
+.shr-acts :is(button,a):hover{border-color:#5E6576}
+.shr-acts :disabled{opacity:.55;cursor:default}
+.shr .txt{border:0;background:transparent;padding:0;color:#AEB4C2;font:13px var(--sans);text-decoration:underline;text-underline-offset:3px;cursor:pointer;justify-self:start}
+.shr .txt:hover{color:#E9EBF1}
+.shr hr{border:0;border-top:1px solid #1C2028;width:100%;margin:0}
+.shr-film{display:none;width:100%;max-width:1100px;padding:18px 18px 12px;background:#0B0D11}
+.rc-player.sharing .shr-film{display:block}
+.shr-by{margin:8px 0 0;text-align:center;font:13px var(--sans);color:#8B92A2}
+@media (max-width:860px){.rc-player.sharing :is(.rc-top,.rc-stage){margin-right:0}.rc-player.sharing .rc-stage{flex:0 0 42%;padding:8px}.shr{position:static;width:auto;flex:1;border-left:0;border-top:1px solid #1C2028}}
 `;
 
 /** The Share panel and the preview it plays in; put inside the player's dialog by the client. */
@@ -199,13 +199,13 @@ function shareClient(): void {
   const say = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
 
   // ---- the preview, and the panel beside it
-  const film = mk("div", "sh-film");
+  const film = mk("div", "shr-film");
   const clips = mk("div");
-  const by = mk("p", "sh-by");
+  const by = mk("p", "shr-by");
   film.appendChild(clips);
   film.appendChild(by);
   stage.appendChild(film);
-  const panel = mk("aside", "sh");
+  const panel = mk("aside", "shr");
   panel.setAttribute("aria-label", "Share this moment");
   player.appendChild(panel);
 
@@ -229,9 +229,15 @@ function shareClient(): void {
   let show: any = null;
   let asked = 0;
   let wait: any = null;
+  // a link is made only from settings whose preview is on the screen, one press at a time
+  let seen = false;
+  let busy = false;
+  const gate = (): void => {
+    ui.go.disabled = !seen || busy;
+  };
   const ui: Record<string, any> = {};
 
-  const head = mk("div", "sh-h");
+  const head = mk("div", "shr-h");
   head.appendChild(mk("span", "", "Share this moment"));
   const x = mk("button", "rc-x", "\u00d7");
   x.type = "button";
@@ -239,7 +245,7 @@ function shareClient(): void {
   x.addEventListener("click", close);
   head.appendChild(x);
   panel.appendChild(head);
-  const body = mk("div", "sh-b");
+  const body = mk("div", "shr-b");
   panel.appendChild(body);
 
   const titleBox = mk("div");
@@ -262,7 +268,7 @@ function shareClient(): void {
 
   const wordsBox = mk("div");
   wordsBox.appendChild(mk("span", "t", "Words on the page"));
-  const seg = mk("div", "sh-seg");
+  const seg = mk("div", "shr-seg");
   seg.setAttribute("role", "group");
   seg.setAttribute("aria-label", "Words on the page");
   for (const [k, l] of [["none", "Hidden"], ["buttons", "Buttons only"], ["all", "Shown"]]) {
@@ -278,7 +284,7 @@ function shareClient(): void {
   wordsBox.appendChild(seg);
   body.appendChild(wordsBox);
 
-  const sw = mk("div", "sh-sw");
+  const sw = mk("div", "shr-sw");
   const toggle = (k: "images" | "name" | "counts" | "before", label: string): any => {
     const b = mk("button");
     b.type = "button";
@@ -306,11 +312,11 @@ function shareClient(): void {
   });
   body.appendChild(ui.other);
 
-  const cut = mk("div", "sh-cut");
+  const cut = mk("div", "shr-cut");
   const step = (k: "from" | "to", label: string): void => {
     const box = mk("div");
     box.appendChild(mk("span", "t", label));
-    const row = mk("div", "sh-step");
+    const row = mk("div", "shr-step");
     const less = mk("button", "", "\u2212"), at = mk("b"), more = mk("button", "", "+");
     less.type = more.type = "button";
     less.setAttribute("aria-label", label + " a second earlier");
@@ -349,7 +355,7 @@ function shareClient(): void {
   ui.err.setAttribute("role", "alert");
   body.appendChild(ui.err);
 
-  const after = mk("div", "sh-b");
+  const after = mk("div", "shr-b");
   after.style.padding = "0";
   after.style.gap = "12px";
   body.appendChild(after);
@@ -418,25 +424,29 @@ function shareClient(): void {
       ui.go.textContent = "Update link";
     }
     if (!cutAgain) return;
+    seen = false;
+    gate();
     clearTimeout(wait);
     wait = setTimeout(preview, 250);
   }
   function preview(): void {
     if (!st) return;
     const mine = ++asked;
-    ui.go.disabled = true;
+    seen = false;
+    gate();
     call("POST", API + "/preview", ask())
       .then((j) => {
         if (mine !== asked || !st) return;
         view = j;
         ui.err.textContent = "";
-        ui.go.disabled = false;
+        seen = true;
+        gate();
         by.textContent = (j.page.fix ? "Fixed live by GenClass" : "Caught by GenClass") + " \u00b7 genclass.dev";
         const list: any[] = [];
         if (j.before) list.push({ label: j.page.before.label, clip: j.before, says: j.page.before.says });
         list.push({ label: j.before ? j.page.clip.label : "", clip: j.clip, says: j.page.clip.says });
         if (show) show.close();
-        show = new W.ClipShow(clips, list, () => Math.max(160, stage.clientHeight - 170));
+        show = new W.ClipShow(clips, list, () => Math.max(200, stage.clientHeight - 72));
         paint();
       })
       .catch((e) => {
@@ -444,15 +454,20 @@ function shareClient(): void {
       });
   }
   function create(): void {
-    if (!st) return;
-    ui.go.disabled = true;
+    if (!st || !seen || busy) return;
+    busy = true;
+    gate();
+    const from = st;
     ui.err.textContent = "";
     call("POST", API, { ...ask(), title: ui.title.value, ...(link ? { id: link.id } : {}) })
       .then((j) => {
-        link = j;
-        ui.go.style.display = "none";
-        made();
         void links();
+        // the panel was closed, or opened on another moment, meanwhile
+        if (st !== from) return;
+        link = j;
+        if (seen) ui.go.style.display = "none";
+        else ui.go.textContent = "Update link";
+        made();
       })
       .catch((e) => {
         // the link was deleted elsewhere: the next press makes a new one
@@ -463,12 +478,15 @@ function shareClient(): void {
         }
         fail(ui.err, e);
       })
-      .then(() => (ui.go.disabled = false));
+      .then(() => {
+        busy = false;
+        gate();
+      });
   }
   /** What can be done with the link. */
   function made(): void {
     after.textContent = "";
-    const l = mk("div", "sh-l"), f = mk("input"), c = mk("button", "", "Copy link");
+    const l = mk("div", "shr-l"), f = mk("input"), c = mk("button", "", "Copy link");
     f.type = "text";
     f.readOnly = true;
     f.value = link.url;
@@ -479,7 +497,7 @@ function shareClient(): void {
     l.appendChild(f);
     l.appendChild(c);
     after.appendChild(l);
-    const acts = mk("div", "sh-acts");
+    const acts = mk("div", "shr-acts");
     const out = (label: string, href: string): void => {
       const a = mk("a", "", label);
       a.href = href;

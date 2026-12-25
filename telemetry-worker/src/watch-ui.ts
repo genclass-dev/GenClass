@@ -112,7 +112,9 @@ export const WATCH_CSS = `
 .cs-part .lw-tile{width:max-content;margin:0 auto}
 .cs-label{font:500 13px/1.3 var(--sans);color:#AEB4C2;text-align:center;margin:0 0 10px}
 .cs-cap{margin:12px auto 0;min-height:42px;max-width:52ch;font:500 15px/1.4 var(--sans);color:#E9EBF1;text-align:center;text-wrap:balance}
-.cs-side{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.cs-part+.cs-part{margin-top:24px}
+.cs-side{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start;align-content:start}
+.cs-side .cs-part+.cs-part{margin-top:0}
 .cs-part .lw-dev.cs-problem{border-color:#FF6A4D;box-shadow:0 0 0 2px #FF6A4D,var(--lw-shadow)}
 .cs-part .lw-dev.cs-fix{border-color:#3DDC97;box-shadow:0 0 0 2px #3DDC97,var(--lw-shadow)}
 /* Recordings */
@@ -768,12 +770,16 @@ function watchClient(): void {
     fit(): void {
       const n = this.parts.length;
       const W = this.box.clientWidth;
-      const phones = this.parts.every((x) => x.clip.dev === "mobile");
-      const side = n > 1 && W >= (phones ? 460 : 640);
-      this.box.classList.toggle("cs-side", side);
-      const w = (side ? (W - 24) / 2 : W) - 16;
-      const h = side || n === 1 ? this.room() : this.room() / 2;
-      for (const x of this.parts) x.screen.fit(Math.max(80, x.screen.w * Math.min(w / x.screen.w, h / x.screen.h, 1)));
+      const H = this.room();
+      // what a clip takes besides its screen: its label, frame and caption
+      const over = Math.max(...this.parts.map((x) => x.fig.offsetHeight - x.screen.wrap.offsetHeight));
+      const most = (w: number, h: number): number => Math.min(...this.parts.map((x) => Math.min((w - 16) / x.screen.w, (h - over) / x.screen.h, 1)));
+      // next to each other or one above the other: whichever shows them larger
+      const beside = n > 1 ? most((W - 24) / 2, H) : 0;
+      const above = most(W, (H - 24 * (n - 1)) / n);
+      this.box.classList.toggle("cs-side", beside >= above);
+      const k = Math.max(beside, above);
+      for (const x of this.parts) x.screen.fit(Math.max(80, x.screen.w * k));
     }
     restart(): void {
       this.t = 0;
