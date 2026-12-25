@@ -164,6 +164,9 @@ describe("Shopify stores by hand: genclass.dev/shopify and /account/new?via=shop
     expect(html).toContain(`<a class="btn prov green" href="/signup?next=${next}"><span>Set it up on your store</span></a>`);
     expect(html).toContain(`<a class="btn prov ghost" href="/login?next=${next}"><span>Sign in</span></a>`);
     expect(html).toContain("Set up in about two minutes.");
+    // orders are made in Shopify's checkout, where GenClass does not run: never claimed as found or fixed (2026-12-25)
+    expect(html).not.toMatch(/double orders?/i);
+    expect(html).toContain("Shopify's checkout pages are not covered.");
     expect(html).not.toContain("Two clicks to set up");
     expect(safeNext("/account/new?via=shopify")).toBe("/account/new?via=shopify");
   });

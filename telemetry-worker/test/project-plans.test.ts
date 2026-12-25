@@ -878,12 +878,15 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     const live = await page();
     expect(rail(live)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "done", "✔"], ["See your first visit", "done", "✔"]]);
     expect(live).toContain("<span>Shop is connected</span></h2>");
-    // it starts by watching only; the next thing on the page is the one command that turns live fixing on (2026-12-23)
-    expect(live).toContain("Fix problems live too");
-    expect(live).toContain('data-copy="npx @genclass/runtime init --mode heal"');
+    // it starts by watching only; the next thing on the page is the one command that turns guard mode on (2026-12-23)
+    expect(live).toContain("Start with reports. Turn on fixing later.");
+    expect(live).toContain("A new setup only reports.");
+    expect(live).toContain('data-copy="npx @genclass/runtime init --mode guard"');
     // init would add GenClass a second time beside a pasted tag, so the card says who the command is for
-    expect(live).toContain("If you added it with the command, run this");
-    expect(live).toContain("Pasted the script tag? Add <code>data-mode=&#34;heal&#34;</code> to it instead.");
+    expect(live).toContain("If you added GenClass with the command, run this");
+    expect(live).toContain("Pasted the script tag? Add <code>data-mode=&#34;guard&#34;</code> to it instead.");
+    // heal is experimental and never recommended, and a held or merged request cannot be undone (2026-12-25)
+    expect(live.split('id="wz-fh"')[1].split("</section>")[0]).not.toMatch(/heal|reversible|undone/);
     expect(live).toContain(`<a class="wz-go gl-btn" href="/account/apps/${shop.id}">Open your dashboard</a>`);
     expect(live).not.toContain('id="wz-wait"');
     expect(live).toContain('<details class="gs-other gs-more gl" open data-dev><summary>');

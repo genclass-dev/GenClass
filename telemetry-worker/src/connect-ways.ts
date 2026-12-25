@@ -9,7 +9,8 @@
 //   because a page on localhost sends nothing and the card would otherwise wait with no word of why.
 // - Every way turns Live Watch on (the owner, 2026-12-23), and the card says so, with the privacy page and the way off.
 // - Every way but Shopify's starts in observe (it reports and changes nothing), and the card says so; before 2026-12-23
-//   the prompt and the command started in heal without a word of it, and the script tag did not. fixLive() turns it on.
+//   the prompt and the command started in heal without a word of it, and the script tag did not. fixLive() says how to
+//   turn fixing on later, in guard: heal is experimental and is never recommended here.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
 // - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
 //   theme: requests.ignore for Shopify's own background calls (metrics, logs, analytics beacons, which are slow by
@@ -103,17 +104,19 @@ export interface WaysView {
 }
 
 /**
- * Under "is connected": the one command that turns live fixing on (every way but Shopify's starts by watching only).
+ * Under "is connected": reporting first, then the one command that turns live fixing on, in guard (every way but
+ * Shopify's starts by watching only). Never heal, which is experimental, and never a promise that a fix can be undone:
+ * a request that was held back or merged cannot be. Payment pages stay on report only, as the site says.
  * It works in an app init set up. init does not know a tag or an init() call added by hand, and would add GenClass a
  * second time, so the card says who the command is for and what the others change instead. The words claim nothing of the mode the app is
  * in now, which this page does not know: an app set up before 2026-12-23 may be in heal already.
  */
 export function fixLive(glass: boolean): string {
   return `<section class="wz wz-fixlive${glass ? " gl" : ""}" aria-labelledby="wz-fh">
-<h2 id="wz-fh">Fix problems live too</h2>
-<p class="wz-sub">Want GenClass to fix problems in your visitors' browsers as they happen? If you added it with the command, run this in your app's folder, then publish. Every fix is reversible.</p>
-<div data-genclass-block><div class="wz-line"><code id="wz-fix">${esc(FIX_COMMAND)}</code><button class="wz-copy" type="button" data-copy="${esc(FIX_COMMAND)}" data-target="wz-fix" aria-label="Copy the command that turns live fixing on">Copy</button></div></div>
-<p class="wz-fine">Pasted the script tag? Add <code>data-mode=&#34;heal&#34;</code> to it instead. Added it in your code? Set <code>mode</code> to <code>heal</code> there. To only watch again, use <code>observe</code>.</p>
+<h2 id="wz-fh">Start with reports. Turn on fixing later.</h2>
+<p class="wz-sub">A new setup only reports. It changes nothing for your visitors. When you trust what it finds, guard mode fixes what it is sure of, live. If you added GenClass with the command, run this in your app's folder, then publish. Every fix is logged with its reason.</p>
+<div data-genclass-block><div class="wz-line"><code id="wz-fix">${esc(FIX_COMMAND)}</code><button class="wz-copy" type="button" data-copy="${esc(FIX_COMMAND)}" data-target="wz-fix" aria-label="Copy the command that turns guard mode on">Copy</button></div></div>
+<p class="wz-fine">Pasted the script tag? Add <code>data-mode=&#34;guard&#34;</code> to it instead. Added it in your code? Set <code>mode</code> to <code>guard</code> there. To only report again, use <code>observe</code>. Keep payment pages on report only: <a href="https://genclass.dev/docs/api">one setting</a> does it.</p>
 </section>`;
 }
 

@@ -560,7 +560,7 @@ ${nav(q, v.plans)}
 <s-page heading="Settings">
 <s-section heading="What GenClass does">
 <div class="gc-modes" role="radiogroup" aria-label="What GenClass does">
-${mode("heal", "Fix live", "Stops double orders and stale prices, retries a failed request and rolls back a bad change.", true)}
+${mode("heal", "Fix live", "Stops double add to carts and stale prices, retries a failed request and rolls back a bad change.", true)}
 ${mode("guard", "Prevent", "Stops the problems it is sure of, like a double submit. Never retries.")}
 ${mode("observe", "Watch only", "Reports problems and changes nothing on your store.")}
 </div>
@@ -851,7 +851,7 @@ export function landingPage(nonce: string, v: { installUrl: string | null; ready
   const inner = `
 <div class="eb">GenClass for Shopify</div>
 <h1>Find what breaks for your shoppers. Fix it while they shop.</h1>
-<p class="lead">Failed add to carts, stale prices, double orders and pages that break on a phone, found and fixed live, with recordings, a heatmap and Live Watch. ${v.installUrl ? "Two clicks to set up, nothing to code." : "Set up in about two minutes."}</p>
+<p class="lead">Failed add to carts, stale prices and pages that break on a phone. GenClass finds them and fixes the ones it is sure of, live. You also get recordings, a heatmap and Live Watch. Shopify's checkout pages are not covered. ${v.installUrl ? "Two clicks to set up, nothing to code." : "Set up in about two minutes."}</p>
 ${
   !v.ready
     ? `<p class="opt">GenClass for Shopify is not set up on this server.</p>`
