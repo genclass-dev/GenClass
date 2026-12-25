@@ -224,6 +224,22 @@ describe("reports: one account's report", () => {
     expect(later.html).not.toContain("Ideas before the data");
   });
 
+  it("a reviewed pull request without an open finding is no good news: what is stored does not say whether its tests could be checked", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    const app = await createApp(env, cookie, "Shop");
+    grantPro(sql, app.id);
+    await sendBatch(env, app.token, [page("/cart")]);
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    const pr = (number: number, flagged: number, fresh: number) => ({ repo: "acme/shop", number, url: `https://github.com/acme/shop/pull/${number}`, flagged, fresh, closed: false, updated: now().toISOString() });
+    r.apps[0]!.prs = [pr(12, 0, 0), pr(13, 1, 1), pr(14, 2, 0)];
+    const { html, text } = renderReport(r);
+    expect(html).toMatch(/acme\/shop#12<\/a>.{1,40}<span class="gc-i3" style="[^"]*">no open finding<\/span>/);
+    expect(html).toContain("1 race flagged, 1 new</span>");
+    expect(text).toContain("- acme/shop#12: no open finding https://github.com/acme/shop/pull/12\n- acme/shop#13: 1 race flagged https://github.com/acme/shop/pull/13\n- acme/shop#14: 2 races flagged https://github.com/acme/shop/pull/14\n");
+    expect(html + text).not.toContain("nothing flagged");
+  });
+
   it("without signed links a short prompt is printed and a long one is left to the text part", async () => {
     const { env, sql } = world({ INTEGRATIONS_KEY: undefined });
     const { cookie, account } = await signedIn(env);

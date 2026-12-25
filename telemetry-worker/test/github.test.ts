@@ -2014,7 +2014,8 @@ describe("github app: commands in pull-request comments", () => {
     expect(gh.reactions).toEqual([{ comment: 9001, content: "eyes" }]);
     expect(gh.posted(12)[1]).toContain("@genclass-dev replay <n>");
     expect(await result(await deliver(env, "issue_comment", commentEvent(12, "@genclass-dev replay 1"), { fetch: gh.fetch }))).toBe("replay");
-    expect(gh.posted(12)[2]).toContain('`npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run checkout.spec.ts -g "places one order" --repeat-each 2`');
+    expect(gh.posted(12)[2]).toContain('`npx playwright test checkout.spec.ts --grep="places one order" --repeat-each 2`');
+    expect(gh.posted(12)[2]).toContain('`npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run checkout.spec.ts --grep="places one order" --repeat-each 2`');
     expect(await result(await deliver(env, "issue_comment", commentEvent(12, "@genclass-dev replay 9"), { fetch: gh.fetch }))).toBe("no such finding");
     expect(gh.posted(12)[3]).toContain("There is no finding 9 on this pull request. Its findings are numbered 1, 2");
     // none of the replies is the summary comment, which is still the first one

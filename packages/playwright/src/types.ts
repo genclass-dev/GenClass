@@ -83,13 +83,15 @@ export interface GenClassRacesFile {
   chaos?: { latencyMs?: [number, number]; reorder?: boolean; failRate?: number; routes?: unknown[] } | null;
   /**
    * Optional, written by the fixture: what it could and could not do on the page, so the report can tell a run it
-   * checked from one it could not. `model`: the fixture's model option. `agent`: null when the agent entry connected
-   * and could record the witnesses, else why not. `chaosApplied`: how many requests chaos held (null: chaos off).
-   * `serviceWorker`: a service worker controlled the page (page.route, and so chaos, does not see what it handles).
-   * `modeOverridden`: the mode a URL or localStorage switch had asked for, set back to observe. `entry`: which entry
-   * wrote the file, so that a command that runs the test again can be the right one: "fixture"
-   * (`@genclass/playwright/fixture`: `npx playwright test` does), "register" (the command `genclass-playwright-run`
-   * put GenClass on a suite nobody edited: `npx playwright test` alone would run it without GenClass).
+   * checked from one it could not. `model`: the fixture's model option. `agent`: null when the agent entry recorded
+   * the witnesses on every page of the app the test went through, else why it did not on one of them (loads.ts, AGENT,
+   * or an error message). `chaosApplied`: how many requests chaos held (null: chaos off). `serviceWorker`: a service
+   * worker controlled the page (page.route, and so chaos, does not see what it handles). `modeOverridden`: the mode a
+   * URL or localStorage switch had asked for, set back to observe. `recorded`: on how many page loads the agent entry
+   * ran (0 with an `agent` that is not null: nothing was recorded; in a file without it, `agent` speaks of the last
+   * page alone). `elsewhere`: the origin of another site's page that could not be recorded, when `agent` does not
+   * speak of it. `framed`: of the requests chaos held, how many an iframe of the app's own sent (nothing is recorded
+   * there).
    */
   fixture?: RacesFixtureInfo;
   /**
@@ -114,11 +116,10 @@ export interface RacesFixtureInfo {
   chaosApplied: number | null;
   serviceWorker: boolean;
   modeOverridden?: string;
-  entry?: RacesEntry;
+  recorded?: number;
+  elsewhere?: string;
+  framed?: number;
 }
-
-/** What put GenClass on the page of a race file: the fixture a test imports, or the register entry (the command). */
-export type RacesEntry = "fixture" | "register";
 
 /** One input of the summariser: a file's name (shown in the report) and its content (JSON text or parsed). */
 export interface RacesFileInput {

@@ -32,10 +32,11 @@ export interface GenClassFixtures {
 
 /**
  * Starts the fixture on a page for one test: installs the runtime (and chaos), and returns what to call when the
- * test ends. Exported for tests and for custom fixtures; `test` below does this on its `page`.
+ * test ends. `baseURL` is the test's, when it is not the project's: it says which pages are the app's. Exported for
+ * tests and for custom fixtures; `test` below does this on its `page`.
  */
-export async function startGenClass(page: Page | PageLike, options: GenClassOptions | undefined, info: TestInfoLike): Promise<{ finish(): Promise<GenClassRun> }> {
-  return start(page as unknown as PageLike, options, info);
+export async function startGenClass(page: Page | PageLike, options: GenClassOptions | undefined, info: TestInfoLike, baseURL?: string): Promise<{ finish(): Promise<GenClassRun> }> {
+  return start(page as unknown as PageLike, options, info, baseURL);
 }
 
 /**
@@ -45,8 +46,8 @@ export async function startGenClass(page: Page | PageLike, options: GenClassOpti
  */
 export const test: TestType<PlaywrightTestArgs & PlaywrightTestOptions & GenClassFixtures, PlaywrightWorkerArgs & PlaywrightWorkerOptions> = base.extend<GenClassFixtures>({
   genclass: [{}, { option: true }],
-  page: async ({ page, genclass }, use, testInfo) => {
-    const run = await startGenClass(page, genclass, testInfo);
+  page: async ({ page, genclass, baseURL }, use, testInfo) => {
+    const run = await startGenClass(page, genclass, testInfo, baseURL);
     try {
       await use(page);
     } finally {

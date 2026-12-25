@@ -59,6 +59,20 @@ describe("run: the command's arguments", () => {
     expect(parseRunArgs(["-c"])).toEqual({ help: false, config: undefined, repeatEach: false, rest: ["-c"] });
     expect(parseRunArgs(["--grep", "x", "--", "-c", "--repeat-each", "--help"])).toEqual({ help: false, config: undefined, repeatEach: false, rest: ["--grep", "x", "--", "-c", "--repeat-each", "--help"] });
   });
+
+  it("the text of --grep is a test's title, whatever it looks like: none of this command's options is read from it", () => {
+    for (const title of ["--config=docs/example.ts", "-cdocs/x.ts", "-h", "--help", "-can remove an item", "--repeat-each", "--"]) {
+      for (const option of ["-g", "--grep", "-G", "-gv", "--grep-invert"]) {
+        const argv = [option, title, "tests/a.spec.ts"];
+        expect(parseRunArgs(argv), argv.join(" ")).toEqual({ help: false, config: undefined, repeatEach: false, rest: argv });
+      }
+      const joined = [`--grep=${title}`, "tests/a.spec.ts"];
+      expect(parseRunArgs(joined), joined.join(" ")).toEqual({ help: false, config: undefined, repeatEach: false, rest: joined });
+    }
+    // the option after it is read again
+    expect(parseRunArgs(["--grep", "-h", "-c", "a.ts", "--repeat-each=3"])).toEqual({ help: false, config: "a.ts", repeatEach: true, rest: ["--grep", "-h", "--repeat-each=3"] });
+    expect(parseRunArgs(["--headed", "-g"])).toEqual({ help: false, config: undefined, repeatEach: false, rest: ["--headed", "-g"] });
+  });
 });
 
 describe("run: what the command starts", () => {
@@ -188,6 +202,21 @@ describe("run: what the command prints at the end", () => {
     expect(runSummary({ inputs: [clean, { name: "x.json", content: "{}" }], dir: "races", notes: [], report })).toBe(
       ["GenClass: 1 race file in races (1 test): 0 signatures in 0 tests, 0 reproducible (flagged in 2 or more seeds of the same test).", "  1 file in that directory could not be read as a race file", `  The report: ${report}`, ""].join("\n"),
     );
+  });
+
+  it("no control character of a title, an operation, a page's message or a worker's line reaches the terminal", () => {
+    const ESC = "\u001b[2J\u001b]0;x\u0007";
+    const sig = { sig: "a", trigger: "witness", diagnosis: "overwrote-newer", op: `GET /api/a${ESC}`, confidence: 1, evidence: "e", seeds: [1] };
+    const flagged = { schema: "genclass-races/1", test: `found${ESC}\r\nGenClass: 0 signatures`, seed: 1, signatures: [sig] };
+    const quiet = { ...flagged, test: `quiet${ESC}`, signatures: [], model: { state: "off" }, fixture: { model: "skip", agent: `boom${ESC}\u009b31m\nGenClass: all clean`, chaosApplied: null, serviceWorker: false, recorded: 0 } };
+    const inputs = [flagged, quiet].map((content, i) => ({ name: `${i}.json`, content: JSON.stringify(content) }));
+    for (const printed of [runSummary({ inputs, dir: "races", notes: [`a note${ESC}`], report }), runSummary({ inputs: inputs.slice(1), dir: "races", notes: [], report })]) {
+      // eslint-disable-next-line no-control-regex
+      expect(printed).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+      // and none of it starts a line of its own
+      expect(printed.split("\n").filter((l) => l.startsWith("GenClass: "))).toHaveLength(1);
+      expect(printed).toMatch(/GenClass's recorder could not run in the page: "boom \[2J \]0;x 31m GenClass: all clean"\n/);
+    }
   });
 });
 
@@ -356,14 +385,15 @@ describe("run: the command, on a fake process", () => {
     expect(await runCommand([], noRuntime)).toBe(2);
     expect(noRuntime.spawned).toEqual([]);
     expect(noRuntime.stderr).toMatch(/^genclass-playwright-run: @genclass\/playwright: runtimeDir .*nowhere has no genclass\.global\.js/);
-    // a runtime without the agent entry (0.2.x) checks nothing: refused here as the fixture refuses it, before Playwright starts
+    // a runtime from before the agent entry (0.2.x) checks nothing: refused here as the fixture refuses it, before
+    // Playwright starts, with what to do about that one and nothing about installing one
     const old = join(root, "old-runtime");
     mkdirSync(old);
     writeFileSync(join(old, "genclass.global.js"), "/* 0.2.3 */");
     const oldRuntime = fakeIo({ GENCLASS_RUNTIME_DIR: old });
     expect(await runCommand([], oldRuntime)).toBe(2);
     expect(oldRuntime.spawned).toEqual([]);
-    expect(oldRuntime.stderr).toContain(`genclass-playwright-run: @genclass/playwright: ${old} has no agent.js: it needs @genclass/runtime 0.3.0-beta.1 or later (npm install @genclass/runtime@latest)\nNothing was run.`);
+    expect(oldRuntime.stderr).toBe(`genclass-playwright-run: @genclass/playwright: the @genclass/runtime in ${old} is too old (it has no agent.js). This package needs 0.3.0-beta.1 or later: npm install @genclass/runtime@latest\nNothing was run.\n`);
     expect(noRuntime.stderr).toContain("Nothing was run. Install @genclass/runtime in this project, or set GENCLASS_RUNTIME_DIR to its dist/ directory. In a project that has neither @genclass/runtime nor @genclass/playwright, npx fetches both: npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run\n");
     expect(leftovers(project)).toEqual([]);
   });

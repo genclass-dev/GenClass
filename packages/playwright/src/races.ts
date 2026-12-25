@@ -183,8 +183,10 @@ export function buildRacesFile(i: RacesInput): GenClassRacesFile {
     if (i.chaos !== undefined) file.chaos = i.chaos;
     if (i.fixture) {
       file.fixture = { ...i.fixture };
-      if (typeof file.fixture.agent === "string") file.fixture.agent = cut(file.fixture.agent, RACES_LIMITS.text);
-      if (typeof file.fixture.modeOverridden === "string") file.fixture.modeOverridden = cut(file.fixture.modeOverridden, RACES_LIMITS.text);
+      for (const k of ["agent", "modeOverridden", "elsewhere"] as const) {
+        const v = file.fixture[k];
+        if (typeof v === "string") file.fixture[k] = cut(v, RACES_LIMITS.text);
+      }
     }
     if (i.location && isRepoPath(i.location.file) && Number.isInteger(i.location.line) && i.location.line >= 1) file.location = { file: i.location.file, line: i.location.line };
     return file;

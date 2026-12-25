@@ -563,6 +563,9 @@ function kindsLine(x: AppReport): string {
   return parts.length ? `${strong(x.name)}${GAP}${parts.join(" &nbsp;·&nbsp; ")}` : "";
 }
 
+/** A pull request with no open finding. What is stored holds the findings and not whether its tests could be checked, so it is no good news either: the check on GitHub says which. */
+const NO_FINDING = "no open finding";
+
 function prsSection(r: Report): string {
   const list = r.apps.flatMap((x) => x.prs.map((pr) => ({ x, pr })));
   if (!list.length) return "";
@@ -572,7 +575,7 @@ function prsSection(r: Report): string {
     rows(
       list.map(
         ({ x, pr }) =>
-          `<p style="margin:0;font-size:14px;line-height:21px">${a(pr.url, `${pr.repo}#${pr.number}`)}${GAP}${pr.flagged ? word(`${plural(pr.flagged, "race flagged", "races flagged")}${pr.fresh ? `, ${fmt(pr.fresh)} new` : ""}`, C.red, "gc-c0") : word("nothing flagged", C.green, "gc-a")}${pr.closed ? `<span class="gc-i3" style="color:${C.ink3}"> · closed</span>` : ""}</p>${note(`${esc(x.name)} · reviewed ${day(pr.updated)}`, "margin-top:2px")}`,
+          `<p style="margin:0;font-size:14px;line-height:21px">${a(pr.url, `${pr.repo}#${pr.number}`)}${GAP}${pr.flagged ? word(`${plural(pr.flagged, "race flagged", "races flagged")}${pr.fresh ? `, ${fmt(pr.fresh)} new` : ""}`, C.red, "gc-c0") : word(NO_FINDING, C.ink3, "gc-i3")}${pr.closed ? `<span class="gc-i3" style="color:${C.ink3}"> · closed</span>` : ""}</p>${note(`${esc(x.name)} · reviewed ${day(pr.updated)}`, "margin-top:2px")}`,
       ),
     ),
   );
@@ -854,7 +857,7 @@ export function textOf(r: Report): string {
       out.push("");
     }
     const prs = r.apps.flatMap((x) => x.prs);
-    if (prs.length) out.push("CODE CHANGES GENCLASS REVIEWED", ...prs.map((pr) => `- ${pr.repo}#${pr.number}: ${pr.flagged ? `${pr.flagged} races flagged` : "nothing flagged"} ${pr.url}`), "");
+    if (prs.length) out.push("CODE CHANGES GENCLASS REVIEWED", ...prs.map((pr) => `- ${pr.repo}#${pr.number}: ${pr.flagged ? plural(pr.flagged, "race flagged", "races flagged") : NO_FINDING} ${pr.url}`), "");
     const sec = r.items.filter((i) => i.section === "security");
     out.push("SECURITY", ...(sec.length ? sec.flatMap(textItem) : ["Nothing unusual.", ""]));
   }

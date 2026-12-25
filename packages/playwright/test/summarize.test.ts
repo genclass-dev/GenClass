@@ -50,20 +50,6 @@ describe("summarize: the fixture (two tests, two seeds)", () => {
     });
   });
 
-  it("entry: which entry ran a test, when its files say so; the one that needs the command wins", () => {
-    const fixture = { model: "skip" as const, agent: null, chaosApplied: 1, serviceWorker: false };
-    const s = buildSummary([
-      { name: "1.json", content: file("a", 1, [], { fixture: { ...fixture, entry: "fixture" } }) },
-      { name: "2.json", content: file("b", 1, [], { fixture: { ...fixture, entry: "fixture" } }) },
-      { name: "3.json", content: file("b", 2, [], { fixture: { ...fixture, entry: "register" } }) },
-      { name: "4.json", content: file("b", 3, [], { fixture: { ...fixture, entry: "fixture" } }) },
-      { name: "5.json", content: file("c", 1, [], { fixture }) },
-      { name: "6.json", content: file("d", 1, []) },
-    ]);
-    expect(s.tests.map((t) => [t.test, t.entry])).toEqual([["a", "fixture"], ["b", "register"], ["c", undefined], ["d", undefined]]);
-    expect("entry" in s.tests[2]).toBe(false);
-  });
-
   it("minSeeds changes what counts as reproducible", () => {
     expect(buildSummary(fixtureInputs(), { minSeeds: 3 }).totals.reproducible).toBe(0);
     expect(buildSummary(fixtureInputs(), { minSeeds: 1 }).totals.reproducible).toBe(2);
@@ -132,7 +118,7 @@ describe("summarize: groups, ordering and the other sections", () => {
     expect(md).toContain(" · 3 files read · mode observe\n");
     expect(md).toContain("2 seeds (1, 2) · 1 signature · chaos: latency 0–600 ms, reorder, fail rate 0.05\n");
     expect(md).toContain("Note: in 1 of 2 files for this test nothing was flagged and the model was not ready when the fixture collected (loading), so those runs may not have been checked.\n");
-    expect(md).toContain("- u (1 seed: 1; model not ready in 1 of 1 file (not started))");
+    expect(md).toContain("- u (1 seed: 1; not checked in 1 of 1 file (the model was not ready: `not started`))");
     expect(md).not.toContain("could not flag");
   });
 
@@ -248,8 +234,8 @@ describe("summarize: nothing in the comment links an issue or mentions anyone on
     expect(md).toContain(`### cart.spec.ts > regression https:${Z}//github.com/vercel/next.js/issues/1 www${Z}.evil.example\n`);
     expect(md).toContain(`  > (http:${Z}//evil.example/login) and \\[x\\](https:${Z}//evil.example) or www${Z}.evil.example/path\n`);
     expect(md).toContain(` · mode observe http:${Z}//evil.example\n`);
-    expect(md).toContain(`(witnesses not recorded: see https:${Z}//evil.example/agent)`);
-    // the operation is shown as code, as it was written: GitHub links nothing inside a code span
+    // what a page said, and the operation, are shown as code, as they were written: GitHub links nothing inside a code span
+    expect(md).toContain("- 1 file: GenClass's recorder could not run in the page the test ended on: `see https://evil.example/agent`\n");
     expect(md).toContain("`GET https://api.example/items`");
     // nowhere else in the report: a scheme followed by "://", or "www."
     expect(md.replace(/`[^`\n]*`/g, "")).not.toMatch(/:\/\/|www\./i);

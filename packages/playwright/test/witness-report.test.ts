@@ -91,8 +91,8 @@ describe("witnesses: the report", () => {
       { name: "e.json", content: file("flagged", 3, [], { fixture: { ...fixture, serviceWorker: true } }) },
     ]);
     expect(md).toContain("Note: in 1 of 3 files for this test a service worker controlled the page, and chaos does not hold the requests it handles.\n");
-    expect(md).toContain("- quiet (2 seeds: 1, 2; not checked in 1 of 2 files (witnesses not recorded: the page was gone before GenClass's recorder had loaded); a service worker controlled the page in 1 of 2 files; chaos held no request in 1 of 2 files)\n");
-    expect(md).toContain("Note: in 1 of 3 files for this test nothing was flagged and the fixture could not check the page (witnesses not recorded: the page was gone before GenClass's recorder had loaded), so those runs may not have been checked.\n");
+    expect(md).toContain("- quiet (2 seeds: 1, 2; not checked in full in 1 of 2 files; a service worker controlled the page in 1 of 2 files; chaos held no request in 1 of 2 files)\n");
+    expect(md).toContain("Note: in 1 of 3 files for this test nothing was flagged and the fixture could not check the page (the test ended before GenClass's recorder had loaded), so those runs may not have been checked.\n");
     expect(md).toContain("Note: in 1 of 3 files for this test chaos was on but held no request (nothing matched its filter, or a route of the test or a service worker answered first).\n");
   });
 

@@ -16,9 +16,11 @@
 //   - totals per group.
 //   - a note under a test whose files say the fixture left signatures out to stay within the format's limits
 //     (`dropped`): that test's list is not complete.
-//   - what GenClass could not check, before anything reads as clean: a file that flagged nothing in a page where it did
-//     not start, or could not record, is no result. "Nothing flagged" counts only tests with a file that was checked,
-//     the others have a list of their own, and a line under the first one says how many files and why.
+//   - what GenClass could not check, before anything reads as clean (Coverage): a file that flagged nothing in a page
+//     where it did not start, or could not record all it records, is no result. "Nothing flagged" counts only tests
+//     with a file that was checked, the others have lists of their own, and the lines under the first one say how many
+//     files and why. A test that opened no page GenClass could run on is counted apart from both: nothing went wrong
+//     there, and nothing was checked. What a page or a browser said is quoted, never put as this report's own words.
 //   - nothing about interventions or false interventions: the files do not carry what an action did to the app, so
 //     the report makes no claim either way.
 //
@@ -29,8 +31,9 @@
 // "mentioned this" entry there. The whole report is kept under `maxChars` (default 60000; GitHub rejects comment
 // bodies over 65,536 characters) by leaving out the least important lines, with a note.
 
+import { AGENT } from "./loads.js";
 import { parseRaces, validateRaces } from "./schema.js";
-import type { GenClassRacesFile, RacesEntry, RacesFileInput, RacesParseResult } from "./types.js";
+import type { GenClassRacesFile, RacesFileInput, RacesFixtureInfo, RacesParseResult } from "./types.js";
 
 /** The report groups, in report order. "witness" holds the fixture's model-less facts (trigger "witness"). */
 export type RaceCategory = "duplicate" | "stale" | "failing" | "other" | "witness";
@@ -58,6 +61,8 @@ export const DEFAULT_MAX_CHARS = 60000;
 export const MIN_MAX_CHARS = 1000;
 /** How many reasons for files that could not be checked are listed; the rest are counted. */
 export const MAX_REASONS = 3;
+/** The most of what a page or a browser said that a reason quotes, in characters. */
+const MAX_SAID = 300;
 
 /**
  * The group of a diagnosis label: "duplicate", "stale" and "failing" have their own; everything else (transient,
@@ -82,11 +87,37 @@ export interface SummarizeOptions {
   /**
    * The report is kept to at most this many characters (JavaScript string length), so that it fits in one GitHub
    * comment. Default 60000 (`DEFAULT_MAX_CHARS`); 0 or Infinity: no limit; other values below 1000 count as 1000.
-   * Left out first: entries of the "not checked", "nothing flagged" and "Files skipped" lists, then the least important signatures
-   * of each test (fewer seeds and lower confidence first), then whole tests from the end of the report. The counts
-   * always include everything, and a note under the first line says what was left out.
+   * Left out first: entries of the lists of tests without a signature and of "Files skipped", then the least important
+   * signatures of each test (fewer seeds and lower confidence first), then whole tests from the end of the report. The
+   * counts always include everything, and a note under the first line says what was left out.
    */
   maxChars?: number;
+}
+
+/**
+ * How much of a file, or of a test over its files, was checked when nothing was flagged in it.
+ * - "checked": GenClass recorded every page of the app the test went through.
+ * - "part": it recorded something, and something it records it could not.
+ * - "none": it recorded nothing.
+ * - "no-page": the test opened no page it could run on (it called an API, filled a blank page, opened a feed, turned
+ *   JavaScript off): there was nothing to check, and nothing went wrong.
+ */
+export type Coverage = "checked" | "part" | "none" | "no-page";
+
+/** Why a file was not checked, or not in full. */
+export interface Reason {
+  /** In this package's words. */
+  why: string;
+  /** What that means or what does it, for the one place each reason is explained. */
+  detail?: string;
+  /** What a browser, the page or the runtime said, as the file has it: anyone's text. */
+  said?: string;
+}
+
+/** How many files, and how many tests by the best of their files. */
+export interface CoverageCount {
+  files: number;
+  tests: number;
 }
 
 export interface SignatureSummary {
@@ -121,19 +152,23 @@ export interface TestSummary {
    * whose `fixture.model` is "skip" (no model by choice: `unchecked` covers those).
    */
   modelNotReady: { files: number; states: string[] };
-  /**
-   * Files the fixture wrote that flagged nothing although it could not check the page, and why: GenClass never
-   * started there, or the agent entry could not record the witnesses.
-   */
+  /** Files the fixture wrote that flagged nothing although a page of the test could not be recorded, or not in full, and why. */
   unchecked: { files: number; reasons: string[] };
-  /** Files in `modelNotReady` or `unchecked`, each once. When it is all of `files`, the test was not checked. */
-  notChecked: number;
+  /** How much was checked: by the best of its files (one checked seed is a check); "checked" also when anything was flagged. */
+  coverage: Coverage;
+  /** Files that flagged nothing and were not checked, or not in full, and why. */
+  none: { files: number; reasons: Reason[] };
+  part: { files: number; reasons: Reason[] };
+  /** Other sites whose pages could not be recorded, by origin: no part of the app went unrecorded there. */
+  elsewhere: string[];
+  /** Files that were checked although an iframe sent some of the requests chaos held: nothing is recorded in one. */
+  framed: number;
   /**
    * Files with chaos on that flagged nothing while a service worker controlled the page: chaos does not hold the
    * requests it handles. The page itself was watched as usual, so this alone does not make a file unchecked.
    */
   serviceWorker: number;
-  /** Files whose chaos was on but held no request (nothing matched, or a user route or service worker answered first). */
+  /** Files whose chaos was on but held no request (nothing matched, or a user route or service worker answered first); not those of a test without a page. */
   chaosIdle: number;
   /**
    * Files in which the fixture left out signatures to keep the file within the format's limits (`dropped`), and how
@@ -142,8 +177,6 @@ export interface TestSummary {
   dropped: { files: number; signatures: number };
   /** The chaos of the first file (by name) that carries one. */
   chaos?: GenClassRacesFile["chaos"];
-  /** Which entry wrote the test's files, when one says so: "register" when any of them needed the command. */
-  entry?: RacesEntry;
 }
 
 export interface CategoryTotals {
@@ -160,13 +193,11 @@ export interface RaceSummary {
   /** Valid files read. */
   files: number;
   /**
-   * What could not be checked. `files`: those that flagged nothing although something GenClass needs did not work in
-   * the page. `tests`: those none of whose files was checked (one checked seed is a check). `partly`: of `files`,
-   * those where something else was recorded all the same (a model that was not ready next to witnesses that were).
-   * `reasons`: why, the most frequent first; a file with two is in both.
+   * What was not checked, of what flagged nothing: files by their own coverage, tests by the best of their files.
+   * `reasons`: why, for "none" and "part" together, the most frequent first; a file with two is in both.
    */
-  notChecked: { files: number; tests: number; partly: number; reasons: { why: string; files: number }[] };
-  /** Chaos was on, and held no request in any file that was checked. */
+  notChecked: { none: CoverageCount; part: CoverageCount; noPage: CoverageCount; reasons: (Reason & { files: number })[] };
+  /** Chaos was on in files that were checked, and held no request in any file. */
   chaosIdle: boolean;
   sources: string[];
   totals: {
@@ -189,14 +220,42 @@ interface Acc {
   notReady: number;
   states: Set<string>;
   unchecked: number;
-  reasons: Set<string>;
-  notChecked: number;
+  uncheckedWhy: Set<string>;
+  /** Files that flagged nothing, by their coverage, and the reasons by their text. */
+  quiet: Record<Coverage, number>;
+  none: Map<string, Reason>;
+  part: Map<string, Reason>;
+  elsewhere: Set<string>;
+  framed: number;
   serviceWorker: number;
   chaosIdle: number;
   dropFiles: number;
   dropped: number;
   chaos?: GenClassRacesFile["chaos"];
-  entry?: RacesEntry;
+}
+
+function newAcc(test: string): Acc {
+  return {
+    test,
+    seeds: new Set(),
+    files: 0,
+    sigs: new Map(),
+    sigSeeds: new Map(),
+    modes: new Set(),
+    notReady: 0,
+    states: new Set(),
+    unchecked: 0,
+    uncheckedWhy: new Set(),
+    quiet: { checked: 0, part: 0, none: 0, "no-page": 0 },
+    none: new Map(),
+    part: new Map(),
+    elsewhere: new Set(),
+    framed: 0,
+    serviceWorker: 0,
+    chaosIdle: 0,
+    dropFiles: 0,
+    dropped: 0,
+  };
 }
 
 function byName(a: RacesFileInput, b: RacesFileInput): number {
@@ -207,36 +266,56 @@ function cmpStr(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** What the page script (page.ts) says when it cannot see which response wrote React's state. */
-const HOOKS_HELD = "holds React's hooks";
-
 /**
- * Why no witness could be recorded, from the file's `fixture.agent`. A browser's own message about the recorder's
+ * Why a page was not recorded, or not in full, from the file's `fixture`. A browser's own message about the recorder's
  * import holds the page's address (another port in each run) and is worded differently in each browser, so it is told
- * as what it means. A reason this version does not know stays as it is.
+ * as what it means; any other message stays a quote.
  */
-function agentWhy(agent: string): string {
-  if (agent === "not-loaded") return "witnesses not recorded: the page was gone before GenClass's recorder had loaded";
+function pageReason(fx: RacesFixtureInfo & { agent: string }, started: boolean): Reason {
+  // a file without the number is an earlier version's: there the last page's state stood for the whole test
+  const old = fx.recorded === undefined;
+  const where = old ? "the page the test ended on" : fx.recorded ? "one of the test's pages" : "the page";
+  const agent = fx.agent;
+  if (agent === AGENT.notLoaded) {
+    if (!started) return { why: "GenClass did not start in the page", detail: "it starts on http and https pages, not on a blank page the test fills" };
+    if (fx.recorded) return { why: "GenClass's recorder had not loaded in one of the test's pages when the test left it" };
+    return { why: "the test ended before GenClass's recorder had loaded" };
+  }
+  if (agent === AGENT.switchedOff) return { why: `GenClass is switched off in ${where}`, detail: '?genclass=off in its address, or localStorage.genclass = "off"' };
+  if (agent === AGENT.hooksHeld)
+    return { why: `something else in ${where} holds React's hooks, so GenClass cannot tell which response wrote React's state`, detail: "if the app starts GenClass itself, update the @genclass/runtime these tests use" };
+  if (agent === AGENT.notStarted) return { why: `GenClass could not start in ${where}` };
+  if (agent.startsWith(`${AGENT.notStarted}: `)) return { why: `GenClass could not start in ${where}`, said: agent.slice(AGENT.notStarted.length + 2) };
   if (/dynamically imported module|importing a module script/i.test(agent))
-    return "witnesses not recorded: GenClass's recorder could not load in the page (a Content-Security-Policy, a route of the test or a service worker kept /__genclass__/agent.js from it)";
-  // some witnesses were: two identical requests in flight need no state
-  if (agent.includes(HOOKS_HELD)) return agent;
-  return `witnesses not recorded: ${agent}`;
+    return {
+      why: `GenClass's recorder could not load in ${where}`,
+      detail: `a Content-Security-Policy, a route of the test or a service worker kept /__genclass__/agent.js from it${old ? ", or JavaScript is turned off there" : ""}`,
+    };
+  return { why: `GenClass's recorder could not run in ${where}`, said: agent };
 }
 
-/**
- * What did not work in a file that flagged nothing: the state of a model that was wanted and was not ready, and why
- * the page was not watched. Both null: it was checked. `partly`: something else was recorded there all the same.
- */
-function notCheckedIn(f: GenClassRacesFile): { model: string | null; page: string | null; partly: boolean } {
+/** How much of a file that flagged nothing was checked, and why not all of it: the state of a model that was wanted, and what kept a page from being recorded. */
+function coverageOf(f: GenClassRacesFile): { coverage: Coverage; model: string | null; page: Reason | null } {
   const m = f.model;
   const fx = f.fixture;
-  if (m === null) return { model: fx ? null : "not started", page: fx ? "GenClass did not start in the page (it starts on http and https pages only)" : null, partly: false };
-  const model = m && m.state !== undefined && m.state !== "ready" && fx?.model !== "skip" ? m.state : null;
-  const page = fx && fx.agent !== null ? agentWhy(fx.agent) : null;
-  const recorded = m?.state === "ready" || (fx !== undefined && (fx.agent === null || fx.agent.includes(HOOKS_HELD)));
-  return { model, page, partly: (model !== null || page !== null) && recorded };
+  const notReady = m === null ? "not started" : m && m.state !== undefined && m.state !== "ready" ? m.state : null;
+  // not the fixture's: the model's state is all there is to go by
+  if (!fx) return { coverage: notReady === null ? "checked" : "none", model: notReady, page: null };
+  const held = fx.chaosApplied ?? 0;
+  if (fx.agent === AGENT.notLoaded && m === null && held === 0) return { coverage: "no-page", model: null, page: null };
+  let page: Reason | null = null;
+  if (fx.agent !== null) page = pageReason({ ...fx, agent: fx.agent }, m !== null);
+  else if (held > 0 && fx.framed === held) page = { why: "every request chaos held came from an iframe, where GenClass does not record" };
+  // skipped by choice, or in a page where nothing started: the page says why
+  const model = fx.model === "skip" || (m === null && fx.agent !== null) ? null : notReady;
+  if (page === null && model === null) return { coverage: "checked", model, page };
+  // what an earlier version's file does not say it recorded, it may have
+  const some = m?.state === "ready" || fx.agent === null || (fx.recorded === undefined ? m !== null : fx.recorded > 0);
+  return { coverage: some ? "part" : "none", model, page };
 }
+
+const MODEL_NOT_READY = "the model was not ready";
+const NO_PAGE = "opened no page GenClass could run on";
 
 /** Validates the files and groups them by test and by signature. Pure; never throws. */
 export function buildSummary(inputs: readonly RacesFileInput[], options: SummarizeOptions = {}): RaceSummary {
@@ -245,8 +324,8 @@ export function buildSummary(inputs: readonly RacesFileInput[], options: Summari
   const skipped: RaceSummary["skipped"] = [];
   const tests = new Map<string, Acc>();
   let files = 0;
-  const notChecked = { files: 0, partly: 0 };
-  const whys = new Map<string, number>();
+  const quiet: Record<Coverage, number> = { checked: 0, part: 0, none: 0, "no-page": 0 };
+  const whys = new Map<string, Reason & { files: number }>();
   let chaosOn = 0;
   let chaosHeld = 0;
   for (const input of sorted) {
@@ -257,7 +336,7 @@ export function buildSummary(inputs: readonly RacesFileInput[], options: Summari
     }
     files++;
     const f = r.file;
-    const t: Acc = tests.get(f.test) ?? { test: f.test, seeds: new Set(), files: 0, sigs: new Map(), sigSeeds: new Map(), modes: new Set(), notReady: 0, states: new Set(), unchecked: 0, reasons: new Set(), notChecked: 0, serviceWorker: 0, chaosIdle: 0, dropFiles: 0, dropped: 0 };
+    const t: Acc = tests.get(f.test) ?? newAcc(f.test);
     tests.set(f.test, t);
     t.files++;
     t.seeds.add(f.seed);
@@ -270,33 +349,38 @@ export function buildSummary(inputs: readonly RacesFileInput[], options: Summari
     }
     // signatures the fixture left out were flagged too: such a file is never one where "nothing was flagged"
     const flaggedHere = left > 0 || f.signatures.some((x) => x.diagnosis !== "expected");
-    const not = flaggedHere ? null : notCheckedIn(f);
-    const why: string[] = [];
-    if (not && not.page !== null) {
+    const { coverage, model, page } = flaggedHere ? { coverage: "checked" as const, model: null, page: null } : coverageOf(f);
+    if (!flaggedHere) {
+      quiet[coverage]++;
+      t.quiet[coverage]++;
+    }
+    const why: Reason[] = [];
+    if (page !== null) {
       t.unchecked++;
-      t.reasons.add(not.page);
-      why.push(not.page);
+      t.uncheckedWhy.add(reasonText(page));
+      why.push(page);
     }
-    if (not && not.model !== null) {
+    if (model !== null) {
       t.notReady++;
-      t.states.add(not.model);
-      why.push(`the model was not ready (${not.model})`);
+      t.states.add(model);
+      why.push({ why: MODEL_NOT_READY, said: model });
     }
-    if (why.length) {
-      t.notChecked++;
-      notChecked.files++;
-      if (not!.partly) notChecked.partly++;
-      for (const w of why) whys.set(w, (whys.get(w) ?? 0) + 1);
+    for (const w of why) {
+      const key = reasonText(w);
+      const all = whys.get(key);
+      if (all) all.files++;
+      else whys.set(key, { ...w, files: 1 });
+      t[coverage === "part" ? "part" : "none"].set(key, w);
     }
     if (fx) {
-      if (fx.chaosApplied !== null) {
-        if (!why.length) chaosOn++;
+      if (fx.chaosApplied !== null && coverage !== "no-page") {
+        if (coverage === "checked") chaosOn++;
         if (fx.chaosApplied > 0) chaosHeld++;
         else t.chaosIdle++;
         if (fx.serviceWorker && !flaggedHere) t.serviceWorker++;
+        if (fx.framed && coverage === "checked" && !flaggedHere) t.framed++;
       }
-      // one file that needed the command is enough: the plain one would run that test without GenClass
-      if (fx.entry && t.entry !== "register") t.entry = fx.entry;
+      if (fx.elsewhere) t.elsewhere.add(fx.elsewhere);
     }
     if (f.chaos && t.chaos === undefined) t.chaos = f.chaos;
     for (const s of f.signatures) {
@@ -350,17 +434,21 @@ export function buildSummary(inputs: readonly RacesFileInput[], options: Summari
       signatures: sigs,
       modes: [...t.modes].sort(),
       modelNotReady: { files: t.notReady, states: [...t.states].sort() },
-      unchecked: { files: t.unchecked, reasons: [...t.reasons].sort() },
-      notChecked: t.notChecked,
+      unchecked: { files: t.unchecked, reasons: [...t.uncheckedWhy].sort() },
+      coverage: sigs.length || t.dropped || t.quiet.checked ? "checked" : t.quiet.part ? "part" : t.quiet.none ? "none" : "no-page",
+      none: { files: t.quiet.none, reasons: byKey(t.none) },
+      part: { files: t.quiet.part, reasons: byKey(t.part) },
+      elsewhere: [...t.elsewhere].sort(),
+      framed: t.framed,
       serviceWorker: t.serviceWorker,
       chaosIdle: t.chaosIdle,
       dropped: { files: t.dropFiles, signatures: t.dropped },
     };
     if (t.chaos !== undefined) ts.chaos = t.chaos;
-    if (t.entry !== undefined) ts.entry = t.entry;
     out.push(ts);
   }
   const rep = (t: TestSummary) => t.signatures.filter((s) => s.reproducible).length;
+  const covered = (c: Coverage): number => out.filter((t) => t.coverage === c).length;
   out.sort((a, b) => rep(b) - rep(a) || b.signatures.length - a.signatures.length || cmpStr(a.test, b.test));
   return {
     minSeeds,
@@ -368,10 +456,10 @@ export function buildSummary(inputs: readonly RacesFileInput[], options: Summari
     skipped,
     files,
     notChecked: {
-      files: notChecked.files,
-      tests: out.filter(neverChecked).length,
-      partly: notChecked.partly,
-      reasons: [...whys].map(([why, n]) => ({ why, files: n })).sort((a, b) => b.files - a.files || cmpStr(a.why, b.why)),
+      none: { files: quiet.none, tests: covered("none") },
+      part: { files: quiet.part, tests: covered("part") },
+      noPage: { files: quiet["no-page"], tests: covered("no-page") },
+      reasons: byKey(whys).sort((a, b) => b.files - a.files),
     },
     chaosIdle: chaosOn > 0 && chaosHeld === 0,
     sources: options.sources ? [...options.sources] : [],
@@ -379,9 +467,10 @@ export function buildSummary(inputs: readonly RacesFileInput[], options: Summari
   };
 }
 
-/** None of the test's files was checked, and none flagged anything: there is no result for it. */
-export function neverChecked(t: TestSummary): boolean {
-  return t.signatures.length === 0 && t.notChecked >= t.files;
+/** How many tests have a result: something was flagged, or a file of theirs was checked. */
+export function checkedTests(s: RaceSummary): number {
+  const { none, part, noPage } = s.notChecked;
+  return s.totals.tests - none.tests - part.tests - noPage.tests;
 }
 
 // ------------------------------------------------------------------------------------------------ rendering
@@ -390,25 +479,30 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** Text on one line: every run of whitespace and control characters is one space. */
+function oneLine(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+}
+
 /** U+200B ZERO WIDTH SPACE: invisible, and enough to stop GitHub's issue references, @mentions and address links. */
 export const ZERO_WIDTH_SPACE = "\u200B";
 
 /**
  * Escapes text for one line of markdown prose (GitHub flavoured): inline markup (\ ` * _ [ ] < | ~), entity
- * references, and what would start a block at the beginning of the line (# + - = > and "1." / "1)"). Whitespace runs
- * become one space. Then, so that a pull-request comment neither cross-links nor notifies anyone, a zero-width space
- * goes after "#" before a digit (the runtime's request ids, "#15", would link issue #15, and "owner/repo#15" another
- * repository's), after "GH-" before a digit, and after every "@" (a Playwright tag in a test title, "@smoke", would
- * mention a user or team, and "a@-b.example" or "a@_b.example" is an address GitHub links, the second after it has
- * resolved this function's own backslash before "_"). The same goes between ":" and "//" and between "www" and "."
- * (every one, whatever stands before it): GitHub's autolinks need "://" after a scheme or the letters "www.", so no
- * address in the text becomes a link, and the address of another repository's issue or pull request leaves no
- * reference there. The text reads the same; copied, it carries the invisible character.
+ * references, and what would start a block at the beginning of the line (# + - = > and "1." / "1)"). Runs of
+ * whitespace and control characters become one space. Then, so that a pull-request comment neither cross-links nor
+ * notifies anyone, a zero-width space goes after "#" before a digit (the runtime's request ids, "#15", would link
+ * issue #15, and "owner/repo#15" another repository's), after "GH-" before a digit, and after every "@" (a Playwright
+ * tag in a test title, "@smoke", would mention a user or team, and "a@-b.example" or "a@_b.example" is an address
+ * GitHub links, the second after it has resolved this function's own backslash before "_"). The same goes between ":"
+ * and "//" and between "www" and "." (every one, whatever stands before it): GitHub's autolinks need "://" after a
+ * scheme or the letters "www.", so no address in the text becomes a link, and the address of another repository's
+ * issue or pull request leaves no reference there. The text reads the same; copied, it carries the invisible
+ * character.
  */
 export function escapeMarkdown(s: string): string {
-  return s
-    .replace(/\s+/g, " ")
-    .trim()
+  return oneLine(s)
     .replace(/([\\`*_[\]<|~])/g, "\\$1")
     .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
     .replace(/^([#+\-=>])/, "\\$1")
@@ -422,7 +516,7 @@ export function escapeMarkdown(s: string): string {
 
 /** Inline code that survives backticks in the text. */
 function code(s: string): string {
-  const t = s.replace(/\s+/g, " ").trim() || " ";
+  const t = oneLine(s) || " ";
   const run = Math.max(0, ...(t.match(/`+/g) ?? []).map((m) => m.length));
   const fence = "`".repeat(run + 1);
   const pad = t.startsWith("`") || t.endsWith("`") ? " " : "";
@@ -430,39 +524,71 @@ function code(s: string): string {
 }
 
 function clip(s: string, n: number): string {
-  const t = s.replace(/\s+/g, " ").trim();
+  const t = oneLine(s);
   return t.length > n ? `${t.slice(0, Math.max(1, n - 1))}…` : t;
 }
 
-/** " in full" when something was recorded in a file that could not be checked, so that no line says more than is true. */
-export function inFull(s: RaceSummary): string {
-  return s.notChecked.partly > 0 ? " in full" : "";
+/** A reason as plain text, with its detail. What anyone said is quoted. */
+function reasonText(r: Reason): string {
+  return `${r.why}${r.detail ? ` (${r.detail})` : ""}${r.said === undefined ? "" : `: "${clip(r.said, MAX_SAID)}"`}`;
 }
 
-/**
- * Why files could not be checked, as plain lines ("4 files: GenClass did not start in the page ..."): the most
- * frequent reasons first, MAX_REASONS of them and then how many more (one more is listed: the line would not be
- * shorter). For markdown, escape them: a reason can hold text from the page.
- */
-export function notCheckedLines(s: RaceSummary): string[] {
+/** The same as markdown: the quote is inline code. */
+function reasonMarkdown(r: Reason, detail: boolean): string {
+  return `${escapeMarkdown(r.why)}${detail && r.detail ? ` (${escapeMarkdown(r.detail)})` : ""}${r.said === undefined ? "" : `: ${code(clip(r.said, MAX_SAID))}`}`;
+}
+
+/** The values of a map in the order of its keys. */
+function byKey<T>(map: ReadonlyMap<string, T>): T[] {
+  return [...map].sort((a, b) => cmpStr(a[0], b[0])).map(([, v]) => v);
+}
+
+/** The most frequent reasons, MAX_REASONS of them, and how many more there are (one more is listed: the line would not be shorter). */
+function shownReasons(s: RaceSummary): { shown: RaceSummary["notChecked"]["reasons"]; more: string[] } {
   const all = s.notChecked.reasons;
   const shown = all.length <= MAX_REASONS + 1 ? all : all.slice(0, MAX_REASONS);
-  const lines = shown.map((r) => `${plural(r.files, "file")}: ${clip(r.why, 300)}`);
-  if (all.length > shown.length) lines.push(`and ${all.length - shown.length} more reasons`);
-  return lines;
+  return { shown, more: all.length > shown.length ? [`and ${all.length - shown.length} more reasons`] : [] };
+}
+
+/** Why files could not be checked, as plain lines ("4 files: GenClass's recorder could not load in the page (...)"). */
+export function notCheckedLines(s: RaceSummary): string[] {
+  const { shown, more } = shownReasons(s);
+  return [...shown.map((r) => `${plural(r.files, "file")}: ${reasonText(r)}`), ...more];
+}
+
+/** The tests that went unchecked, as parts of a first line: "1 test not checked", "2 tests not checked in full". */
+export function uncheckedTests(s: RaceSummary): string[] {
+  const { none, part } = s.notChecked;
+  return [...(none.tests ? [`${plural(none.tests, "test")} not checked`] : []), ...(part.tests ? [`${plural(part.tests, "test")} not checked in full`] : [])];
+}
+
+/** The tests in which there was nothing to check, the same way: "3 tests opened no page GenClass could run on". */
+export function pagelessTests(s: RaceSummary): string[] {
+  const n = s.notChecked.noPage.tests;
+  return n ? [`${plural(n, "test")} ${NO_PAGE}`] : [];
+}
+
+/** What a first line says when no test has a result: "No test could be checked", "in full" where a part was. */
+export function noneChecked(s: RaceSummary): string {
+  return `No test could be checked${s.notChecked.part.tests ? " in full" : ""}`;
 }
 
 /**
  * What a report says when files could not be checked: how many, what that means for "nothing flagged", and why. Lines
- * of markdown, each paragraph and list followed by an empty one; none when every file was checked. The GitHub App
+ * of markdown, each paragraph and list followed by an empty one; none when nothing went unchecked. The GitHub App
  * shows the same lines above its folded report.
  */
 export function notCheckedMarkdown(s: RaceSummary): string[] {
-  const n = s.notChecked.files;
-  if (!n) return [];
-  const them = n === 1 ? "it" : "them";
-  const meaning = s.notChecked.partly ? `Nothing was flagged in ${them}, but part of the check did not run.` : `That nothing was flagged in ${them} says nothing about the app.`;
-  return [`Not checked${inFull(s)}: ${n} of ${plural(s.files, "file")}. ${meaning}`, "", ...notCheckedLines(s).map((line) => `- ${escapeMarkdown(line)}`), ""];
+  const { none, part } = s.notChecked;
+  const all = plural(s.files, "file");
+  const them = (n: number): string => (n === 1 ? "it" : "them");
+  const lines = [
+    ...(none.files ? [`Not checked: ${none.files} of ${all}. That nothing was flagged in ${them(none.files)} says nothing about the app.`] : []),
+    ...(part.files ? [`Not checked in full: ${part.files} of ${all}. Nothing was flagged in ${them(part.files)}, but a part of the check did not run.`] : []),
+  ];
+  if (!lines.length) return [];
+  const { shown, more } = shownReasons(s);
+  return [lines.join(" "), "", ...[...shown.map((r) => `${plural(r.files, "file")}: ${reasonMarkdown(r, true)}`), ...more].map((line) => `- ${line}`), ""];
 }
 
 function seedList(seeds: readonly number[]): string {
@@ -493,7 +619,7 @@ function fixtureNotes(t: TestSummary): string[] {
   const out: string[] = [];
   if (t.unchecked.files > 0)
     out.push(
-      `Note: in ${t.unchecked.files} of ${plural(t.files, "file")} for this test nothing was flagged and the fixture could not check the page (${t.unchecked.reasons.map(escapeMarkdown).join("; ")}), so those runs may not have been checked.`,
+      `Note: in ${t.unchecked.files} of ${plural(t.files, "file")} for this test nothing was flagged and the fixture could not check the page (${[...t.none.reasons, ...t.part.reasons].filter((r) => r.why !== MODEL_NOT_READY).map((r) => reasonMarkdown(r, true)).join("; ")}), so those runs may not have been checked.`,
     );
   if (t.serviceWorker > 0) out.push(`Note: in ${t.serviceWorker} of ${plural(t.files, "file")} for this test a service worker controlled the page, and chaos does not hold the requests it handles.`);
   if (t.chaosIdle > 0)
@@ -507,7 +633,7 @@ function fixtureNotes(t: TestSummary): string[] {
   return out;
 }
 
-/** How much of the report is shown: list entries (not checked, nothing flagged, files skipped), signatures per test, tests. */
+/** How much of the report is shown: entries of each list (tests without a signature by their coverage, files skipped), signatures per test, tests. */
 interface Limits {
   items: number;
   perTest: number;
@@ -545,17 +671,27 @@ function resolveMaxChars(v: unknown): number {
   return Math.max(MIN_MAX_CHARS, Math.floor(v));
 }
 
+/** The tests without a signature, each kind with a list of its own and what its heading says after the number. */
+function quietLists(s: RaceSummary): { tests: TestSummary[]; what: string }[] {
+  const of = (c: Coverage): TestSummary[] => s.tests.filter((t) => t.signatures.length === 0 && t.coverage === c);
+  return [
+    { tests: of("none"), what: "not checked" },
+    { tests: of("part"), what: "not checked in full" },
+    { tests: of("no-page"), what: NO_PAGE },
+    { tests: of("checked"), what: "with nothing flagged" },
+  ];
+}
+
 /** The note under the first line when `lim` leaves something out (null when nothing is left out). */
 function cutNote(s: RaceSummary, lim: Limits, maxChars: number): string | null {
   const flagged = s.tests.filter((t) => t.signatures.length > 0);
-  const quiet = s.tests.length - flagged.length - s.notChecked.tests;
   let signatures = 0;
   let tests = 0;
   flagged.forEach((t, i) => {
     if (i >= lim.tests) tests++;
     else signatures += Math.max(0, t.signatures.length - lim.perTest);
   });
-  const items = [s.notChecked.tests, quiet, s.skipped.length].reduce((sum, n) => sum + Math.max(0, n - lim.items), 0);
+  const items = [...quietLists(s).map((l) => l.tests.length), s.skipped.length].reduce((sum, n) => sum + Math.max(0, n - lim.items), 0);
   const parts: string[] = [];
   if (signatures) parts.push(`${plural(signatures, "signature")} of the tests below`);
   if (tests) parts.push(plural(tests, "more test") + " with signatures");
@@ -579,16 +715,14 @@ function render(s: RaceSummary, options: SummarizeOptions, lim: Limits, maxChars
   }
 
   const T = s.totals;
-  const N = s.notChecked;
+  const checked = checkedTests(s);
   const rule = s.minSeeds === 1 ? "at least 1 seed" : `${s.minSeeds} or more seeds`;
   let head: string;
   if (s.files === 0) head = "**No race file could be read**";
-  else if (T.signatures > 0)
-    head =
-      `**${plural(T.signatures, "signature")}** in ${plural(T.testsWithSignatures, "test")}, **${T.reproducible} reproducible** (flagged in ${rule} of the same test)` +
-      (N.tests ? ` · ${plural(N.tests, "test")} not checked${inFull(s)}` : "");
-  else if (N.tests === T.tests) head = `**No test could be checked${inFull(s)}**`;
-  else head = `**Nothing flagged** in ${plural(T.tests - N.tests, "test")}${N.tests ? `, ${N.tests} not checked${inFull(s)}` : ""}`;
+  else if (T.signatures > 0) head = `**${plural(T.signatures, "signature")}** in ${plural(T.testsWithSignatures, "test")}, **${T.reproducible} reproducible** (flagged in ${rule} of the same test)`;
+  else head = checked === 0 ? `**${noneChecked(s)}**` : `**Nothing flagged** in ${plural(checked, "test")}`;
+  // in the first line, before anything can read as clean
+  head = [head, ...uncheckedTests(s), ...pagelessTests(s)].join(" · ");
   const modes = [...new Set(s.tests.flatMap((t) => t.modes))].sort().map(escapeMarkdown);
   const skipped = s.skipped.length ? `, ${s.skipped.length} skipped` : "";
   L.push(`${head} · ${plural(s.files, "file")} read${where}${skipped}${modes.length ? ` · mode ${modes.join(", ")}` : ""}`);
@@ -596,7 +730,7 @@ function render(s: RaceSummary, options: SummarizeOptions, lim: Limits, maxChars
   const note = cutNote(s, lim, maxChars);
   if (note) L.push(note, "");
   L.push(...notCheckedMarkdown(s));
-  if (s.chaosIdle) L.push("Chaos was on but held no request in any file: nothing matched its filter, or a route of the test or a service worker answered first. Every test ran in the order its responses came.", "");
+  if (s.chaosIdle) L.push("Chaos was on but held no request in any file: nothing matched its filter, or a route of the test or a service worker answered first. So no answer was delayed, and no slow-network order was tried.", "");
 
   const witnesses = T.byCategory.witness.signatures > 0;
   if (T.signatures > 0) {
@@ -641,26 +775,29 @@ function render(s: RaceSummary, options: SummarizeOptions, lim: Limits, maxChars
     L.push("");
   }
 
-  const list = (tests: readonly TestSummary[], what: string): void => {
-    if (!tests.length) return;
+  for (const { tests, what } of quietLists(s)) {
+    if (!tests.length) continue;
     L.push(`<details><summary>${plural(tests.length, "test")} ${what}</summary>`);
     L.push("");
     for (const t of tests.slice(0, lim.items)) {
       const of = plural(t.files, "file");
-      const notReady = t.modelNotReady.files > 0 ? `; model not ready in ${t.modelNotReady.files} of ${of} (${t.modelNotReady.states.map(escapeMarkdown).join(", ")})` : "";
-      const unchecked = t.unchecked.files > 0 ? `; not checked in ${t.unchecked.files} of ${of} (${t.unchecked.reasons.map(escapeMarkdown).join("; ")})` : "";
-      const worker = t.serviceWorker > 0 ? `; a service worker controlled the page in ${t.serviceWorker} of ${of}` : "";
-      const idle = t.chaosIdle > 0 ? `; chaos held no request in ${t.chaosIdle} of ${of}` : "";
-      const left = t.dropped.files > 0 ? `; the fixture left out ${plural(t.dropped.signatures, "signature")} in ${t.dropped.files} of ${of}` : "";
-      L.push(`- ${escapeMarkdown(t.test)} (${plural(t.seeds.length, "seed")}: ${seedList(t.seeds)}${notReady}${unchecked}${worker}${idle}${left})`);
+      // which reason was this test's; when the run has only one, it stands above and is not said again
+      const why = (reasons: readonly Reason[]): string => (s.notChecked.reasons.length > 1 ? ` (${reasons.map((r) => reasonMarkdown(r, false)).join("; ")})` : "");
+      const facts = [`${plural(t.seeds.length, "seed")}: ${seedList(t.seeds)}`];
+      if (t.none.files) facts.push(`not checked in ${t.none.files} of ${of}${why(t.none.reasons)}`);
+      if (t.part.files) facts.push(`not checked in full in ${t.part.files} of ${of}${why(t.part.reasons)}`);
+      if (t.serviceWorker > 0) facts.push(`a service worker controlled the page in ${t.serviceWorker} of ${of}`);
+      if (t.chaosIdle > 0) facts.push(`chaos held no request in ${t.chaosIdle} of ${of}`);
+      if (t.framed > 0) facts.push(`an iframe, where GenClass does not record, sent some of the requests chaos held in ${t.framed} of ${of}`);
+      if (t.elsewhere.length) facts.push(`${t.elsewhere.length === 1 ? "a page of another site" : "pages of other sites"} not recorded: ${t.elsewhere.slice(0, MAX_REASONS).map(code).join(", ")}${t.elsewhere.length > MAX_REASONS ? ` and ${t.elsewhere.length - MAX_REASONS} more` : ""}`);
+      if (t.dropped.files > 0) facts.push(`the fixture left out ${plural(t.dropped.signatures, "signature")} in ${t.dropped.files} of ${of}`);
+      L.push(`- ${escapeMarkdown(t.test)} (${facts.join("; ")})`);
     }
     if (tests.length > lim.items) L.push(`- …and ${tests.length - lim.items} more`);
     L.push("");
     L.push("</details>");
     L.push("");
-  };
-  list(s.tests.filter(neverChecked), `not checked${inFull(s)}`);
-  list(s.tests.filter((t) => t.signatures.length === 0 && !neverChecked(t)), "with nothing flagged");
+  }
 
   if (s.skipped.length) {
     L.push(`### Files skipped (${s.skipped.length})`);
@@ -719,7 +856,7 @@ export function renderMarkdown(s: RaceSummary, options: SummarizeOptions = {}): 
   if (full.length <= max) return full;
   const fits = (lim: Limits) => render(s, options, lim, max).length <= max;
   const flagged = s.tests.filter((t) => t.signatures.length > 0);
-  const maxItems = Math.max(s.notChecked.tests, s.tests.length - flagged.length - s.notChecked.tests, s.skipped.length);
+  const maxItems = Math.max(...quietLists(s).map((l) => l.tests.length), s.skipped.length);
   const maxPerTest = flagged.reduce((m, t) => Math.max(m, t.signatures.length), 1);
 
   const items = largest(0, maxItems, (n) => fits({ ...NO_LIMITS, items: n }));
@@ -743,5 +880,5 @@ export function summarize(inputs: readonly RacesFileInput[], options: SummarizeO
 
 // The format and its validator, so this entry alone is enough for a CI script.
 export { RACES_LIMITS, RACES_SCHEMA } from "./types.js";
-export type { GenClassRacesFile, RaceSignature, RacesEntry, RacesFileInput, RacesLocation, RacesParseResult } from "./types.js";
+export type { GenClassRacesFile, RaceSignature, RacesFileInput, RacesLocation, RacesParseResult } from "./types.js";
 export { parseRaces, validateRaces, MAX_ERRORS } from "./schema.js";

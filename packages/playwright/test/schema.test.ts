@@ -47,15 +47,23 @@ describe("schema: accepted files", () => {
     expect(validateRaces({ ...ok, model: null, chaos: null })).toMatchObject({ ok: true, file: { model: null, chaos: null } });
   });
 
-  it("fixture.entry: which of the two entries wrote the file; a value it does not know is left out, not refused", () => {
+  it("fixture: on how many pages the recorder ran, another site's page and requests from an iframe, each optional; anything else in it is left out", () => {
     const fixture = { model: "skip", agent: null, chaosApplied: null, serviceWorker: false };
-    for (const entry of ["fixture", "register"]) expect(validateRaces({ ...ok, fixture: { ...fixture, entry } })).toMatchObject({ ok: true, file: { fixture: { ...fixture, entry } } });
-    for (const extra of [{}, { entry: "something newer" }]) {
-      const r = validateRaces({ ...ok, fixture: { ...fixture, ...extra } });
-      expect(r.ok && r.file.fixture).toEqual(fixture);
+    const whole = { ...fixture, modeOverridden: "heal", recorded: 2, elsewhere: "https://docs.other.test", framed: 1 };
+    for (const [given, kept] of [[fixture, fixture], [whole, whole], [{ ...fixture, recorded: 0, framed: 0 }, { ...fixture, recorded: 0, framed: 0 }], [{ ...whole, entry: "register", newer: { x: 1 } }, whole]] as const) {
+      const r = validateRaces({ ...ok, fixture: given });
+      expect(r.ok && r.file.fixture).toEqual(kept);
     }
-    expect(validateRaces({ ...ok, fixture: { ...fixture, entry: 1 } })).toEqual({ ok: false, errors: ["fixture.entry: expected a string when present, got 1"] });
-    expect(validateRaces({ ...ok, fixture: { ...fixture, entry: "x".repeat(601) } })).toEqual({ ok: false, errors: ["fixture.entry: expected at most 600 characters, got 601"] });
+    for (const [bad, error] of [
+      [{ recorded: "2" }, 'fixture.recorded: expected a whole number when present, got "2"'],
+      [{ recorded: -1 }, "fixture.recorded: expected a whole number when present, got -1"],
+      [{ recorded: 1.5 }, "fixture.recorded: expected a whole number when present, got 1.5"],
+      [{ framed: null }, "fixture.framed: expected a whole number when present, got null"],
+      [{ elsewhere: 1 }, "fixture.elsewhere: expected a string when present, got 1"],
+      [{ elsewhere: "x".repeat(601) }, "fixture.elsewhere: expected at most 600 characters, got 601"],
+    ] as const) {
+      expect(validateRaces({ ...ok, fixture: { ...fixture, ...bad } })).toEqual({ ok: false, errors: [error] });
+    }
   });
 
   it("an empty signature list and an empty seeds list are valid", () => {

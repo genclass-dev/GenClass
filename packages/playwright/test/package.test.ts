@@ -28,15 +28,15 @@ describe("package: dependencies and imports", () => {
   });
 
   it("imports only its own modules and Node built-ins (the pure entries not even those); only the fixture imports Playwright", () => {
-    for (const f of ["index.ts", "summarize.ts", "schema.ts", "types.ts", "chaos.ts", "page.ts"]) for (const i of imports(src(f))) expect(i, `${f}: ${i}`).toMatch(/^\.\/[a-z]+\.js$/);
+    for (const f of ["index.ts", "summarize.ts", "schema.ts", "types.ts", "chaos.ts", "loads.ts", "page.ts"]) for (const i of imports(src(f))) expect(i, `${f}: ${i}`).toMatch(/^\.\/[a-z]+\.js$/);
     expect(imports(src("page.ts"))).toEqual([]);
     const node = ["reporter.ts", "files.ts", "cli.ts", "install.ts", "races.ts", "session.ts", "env.ts", "wrap.ts", "worker.ts", "register.ts", "wrapper.ts", "run.ts"];
     for (const f of node) for (const i of imports(src(f))) expect(i, `${f}: ${i}`).toMatch(/^(\.\/[a-z]+\.js|node:[a-z_]+)$/);
     for (const i of imports(src("fixture.ts"))) expect(i, `fixture.ts: ${i}`).toMatch(/^(\.\/[a-z]+\.js|node:[a-z]+|@playwright\/test)$/);
     // every module of src/ is in one of the lists above
-    expect(readdirSync(join(pkgDir, "src")).sort()).toEqual([...node, "index.ts", "summarize.ts", "schema.ts", "types.ts", "chaos.ts", "page.ts", "fixture.ts"].sort());
+    expect(readdirSync(join(pkgDir, "src")).sort()).toEqual([...node, "index.ts", "summarize.ts", "schema.ts", "types.ts", "chaos.ts", "loads.ts", "page.ts", "fixture.ts"].sort());
     // the runtime is never imported: the fixture reads its dist/ from disk and the page loads it from there
-    for (const f of ["fixture.ts", "install.ts", "page.ts", "races.ts", "chaos.ts", "session.ts", "wrap.ts", "worker.ts", "register.ts", "run.ts"]) expect(src(f)).not.toMatch(/from "@genclass\/runtime/);
+    for (const f of ["fixture.ts", "install.ts", "loads.ts", "page.ts", "races.ts", "chaos.ts", "session.ts", "wrap.ts", "worker.ts", "register.ts", "run.ts"]) expect(src(f)).not.toMatch(/from "@genclass\/runtime/);
   });
 
   it("the register entry and the command never import Playwright, in the source or in the build's text: they find the project's own at run time", () => {

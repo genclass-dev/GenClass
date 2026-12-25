@@ -172,12 +172,19 @@ flag the evidence carries (`incomplete`), set where something goes unread; it is
 a note. One thing is listed without setting it: a `.json` file over 64 KB that is not named as the fixture names its
 race files, so that a repository that uploads a reporter's output next to them keeps its green check.
 
-**A test that could not be checked is not a clean one.** The fixture's record in each race file says whether GenClass
-started on the page and could record there. A test it could check in none of its seeds is left out of "Nothing flagged
-in N tests", counted next to it with the reasons, and keeps the check from being a success; an earlier finding of that
-test is "not checked in this run", not "not flagged now". Unlike an artifact that could not be read, it does not keep
-a check with `check.fail_on` in progress: reading the files again would say the same, and a suite with such a test
-would never get a result.
+**A test that could not be checked is not a clean one.** The fixture's record in each race file says on how many page
+loads GenClass recorded, and why it could not on another. A test that was checked in full in none of its seeds is left
+out of "Nothing flagged in N tests", counted next to it with the reasons, and keeps the check from being a success; an
+earlier finding of that test is "not checked in this run", not "not flagged now". Unlike an artifact that could not be
+read, it does not keep a check with `check.fail_on` in progress: reading the files again would say the same, and a
+suite with such a test would never get a result. A test that opened no page GenClass could run on is counted apart and
+decides nothing: no run will ever check it, and a suite with one test of an API would otherwise never be green.
+
+**The steps to replay a finding give two commands.** Which one puts GenClass on the page depends on how the suite was
+set up: `npx playwright test` where the tests import the fixture, with the options of the project's own config, and
+`genclass-playwright-run` where only the workflow file was added. The race files of released versions do not say which
+wrote them, and storing it would be one more thing kept about a repository, for a choice its developer makes at a glance.
+Both go into the reply, the fix brief and the issue, with whom each is for.
 
 **Which artifact is read does not depend on which event started the review.** Of two runs of one workflow that
 uploaded the same artifact name, the one that finished last is read. The run whose end started a review only makes

@@ -12,9 +12,10 @@
 
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DEFAULT_SEED, describeMatch, resolveChaos, type ChaosOptions, type ResolvedChaos } from "./chaos.js";
-import { install, type Collected, type PageLike } from "./install.js";
+import { install, nothingCollected, type Collected, type PageLike } from "./install.js";
+import { recorderOf } from "./loads.js";
 import { buildRacesFile, racesFileName, writeRacesFile } from "./races.js";
-import type { GenClassRacesFile, RacesEntry, RacesLocation } from "./types.js";
+import type { GenClassRacesFile, RacesLocation } from "./types.js";
 
 export interface GenClassOptions {
   /** false: the fixture does nothing (no runtime on the page, no file). Default true. */
@@ -54,7 +55,7 @@ export interface TestInfoLike {
   retry?: number;
   /** The test's status when the fixture finishes ("skipped": no file is written). */
   status?: string;
-  project: { name: string; testDir: string; outputDir?: string };
+  project: { name: string; testDir: string; outputDir?: string; use?: { baseURL?: string } };
   config: { configFile?: string; rootDir: string };
 }
 
@@ -99,6 +100,14 @@ export function locationOf(info: TestInfoLike, root: string | undefined = proces
   return { file: rel, line };
 }
 
+/**
+ * Playwright's baseURL for a test: the one `given` (the context's own option), else the project's, else the one
+ * Playwright makes of its web server's port and hands its workers in PLAYWRIGHT_TEST_BASE_URL.
+ */
+export function baseURLOf(info: TestInfoLike, given?: unknown): string | undefined {
+  return [given, info.project.use?.baseURL, process.env.PLAYWRIGHT_TEST_BASE_URL].find((u): u is string => typeof u === "string" && u !== "");
+}
+
 export interface GenClassRun {
   /** What the page reported and the file written for it (null while the test runs or when disabled). */
   readonly collected: Collected | null;
@@ -124,8 +133,8 @@ export function planRun(o: GenClassOptions, info: TestInfoLike): RunPlan {
   return { chaos, seed, model: o.model ?? "skip" };
 }
 
-/** The "genclass-races/1" file of one test: what was collected, under the plan it ran with, by which entry. */
-export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collected, entry: RacesEntry): GenClassRacesFile {
+/** The "genclass-races/1" file of one test: what was collected, under the plan it ran with. */
+export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collected): GenClassRacesFile {
   const { chaos, seed, model } = plan;
   return buildRacesFile({
     test: testName(info),
@@ -141,7 +150,9 @@ export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collec
       chaosApplied: chaos ? collected.plans.length : null,
       serviceWorker: collected.serviceWorker,
       ...(collected.modeOverridden ? { modeOverridden: collected.modeOverridden } : {}),
-      entry,
+      recorded: collected.recorded,
+      ...(collected.elsewhere ? { elsewhere: collected.elsewhere } : {}),
+      ...(collected.framed ? { framed: collected.framed } : {}),
     },
     location: locationOf(info),
   });
@@ -151,44 +162,29 @@ export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collec
  * Writes the file of one test (one per test, seed and retry) and returns it with its path. A test skipped in its body
  * was not run: nothing is written, so the report does not count it as unchecked.
  */
-export function writeRun(info: TestInfoLike, outDir: string | undefined, plan: RunPlan, collected: Collected, entry: RacesEntry): { file: GenClassRacesFile | null; path: string | null } {
+export function writeRun(info: TestInfoLike, outDir: string | undefined, plan: RunPlan, collected: Collected): { file: GenClassRacesFile | null; path: string | null } {
   if (info.status === "skipped") return { file: null, path: null };
-  const file = racesFileOf(info, plan, collected, entry);
+  const file = racesFileOf(info, plan, collected);
   const path = writeRacesFile(outDirOf(info, outDir), racesFileName(file.test, info.testId, plan.seed, info.retry ?? 0), file);
   return { file, path };
 }
 
 /**
- * What several pages or contexts of one test collected, as one: detections, witnesses and chaos plans in the order
- * given; the mode, model and mode switch of the first that reported one. The agent state is null (connected) only
- * when every part whose runtime started connected: one that did not gives its reason, so a test that was checked in
- * part is not reported as checked. A part whose runtime never started (a context that opened no http page) does not
- * count, unless none started.
+ * What several contexts of one test collected, as one: detections, witnesses and chaos plans in the order given, the
+ * mode switch of the first that reported one, and one answer worked out from the pages of all of them (loads.ts).
  */
-export function mergeCollected(parts: readonly Collected[]): Collected {
-  const out: Collected = { records: [], witnesses: [], mode: null, model: null, agent: "not-loaded", plans: [], serviceWorker: false, modeOverridden: null };
+export function mergeCollected(parts: readonly Collected[], baseURL?: string): Collected {
+  const out = nothingCollected();
   for (const c of parts) {
     out.records.push(...c.records);
     out.witnesses.push(...c.witnesses);
+    out.loads.push(...c.loads);
     out.plans.push(...c.plans);
-    if (out.mode === null) out.mode = c.mode;
-    if (out.model === null) out.model = c.model;
+    out.framed += c.framed;
     if (c.serviceWorker) out.serviceWorker = true;
     if (out.modeOverridden === null) out.modeOverridden = c.modeOverridden;
   }
-  const started = parts.filter((c) => c.mode !== null);
-  out.agent = mergeAgent((started.length ? started : parts).map((c) => c.agent));
-  return out;
-}
-
-/**
- * One agent state for several: null when every one connected; else the first specific reason, else "not-loaded"
- * (also for none at all: nothing started is nothing recorded).
- */
-export function mergeAgent(states: readonly (string | null)[]): string | null {
-  const failed = states.filter((s): s is string => s !== null);
-  if (states.length > 0 && failed.length === 0) return null;
-  return failed.find((s) => s !== "not-loaded") ?? "not-loaded";
+  return { ...out, ...recorderOf(out.loads, baseURL) };
 }
 
 /** The key under which the register entry (worker.ts) keeps its state on globalThis: one per process. */
@@ -212,19 +208,19 @@ function coveredByRegister(page: PageLike): boolean {
  * Starts GenClass on a page for one test: installs the runtime (and chaos), and returns what to call when the test
  * ends. Inert when `enabled` is false, and on a page whose browser context the register entry
  * (`@genclass/playwright/register`) already covers: that context has the runtime and its file is written there, with
- * the options the environment gave.
+ * the options the environment gave. `baseURL`: the test's, when it is not the project's.
  */
-export async function startGenClass(page: PageLike, options: GenClassOptions | undefined, info: TestInfoLike): Promise<{ finish(): Promise<GenClassRun> }> {
+export async function startGenClass(page: PageLike, options: GenClassOptions | undefined, info: TestInfoLike, baseURL?: string): Promise<{ finish(): Promise<GenClassRun> }> {
   const o = options ?? {};
   const empty: GenClassRun = { collected: null, file: null, path: null };
   if (o.enabled === false) return { finish: async () => empty };
   const plan = planRun(o, info);
   if (coveredByRegister(page)) return { finish: async () => empty };
-  const session = await install(page, { runtimeDir: o.runtimeDir, model: plan.model, modelUrl: o.modelUrl, chaos: plan.chaos });
+  const session = await install(page, { runtimeDir: o.runtimeDir, model: plan.model, modelUrl: o.modelUrl, chaos: plan.chaos, baseURL: baseURLOf(info, baseURL) });
   return {
     async finish(): Promise<GenClassRun> {
       const collected = await session.finish();
-      return { collected, ...writeRun(info, o.outDir, plan, collected, "fixture") };
+      return { collected, ...writeRun(info, o.outDir, plan, collected) };
     },
   };
 }
