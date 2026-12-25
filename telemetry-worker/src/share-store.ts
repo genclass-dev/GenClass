@@ -12,7 +12,7 @@
 import type { BucketLike } from "./collector.js";
 import type { D1Like } from "./dashboard.js";
 import { ClipBuilder, type Clip, type ClipOptions } from "./share-clip.js";
-import { gunzip, gzip, MAX_JSON, parseEvents, recPrefix } from "./watch.js";
+import { CONSENT_COUNTRIES, gunzip, gzip, MAX_JSON, parseEvents, recPrefix } from "./watch.js";
 
 /** A link's id: 22 base62 characters, 131 bits, so it cannot be guessed. */
 export const SHARE_ID_RE = /^[A-Za-z0-9]{22}$/;
@@ -94,11 +94,14 @@ export async function readClip(bucket: BucketLike, token: string, rec: string, f
 }
 const done = (b: ClipBuilder): Clip | string => b.clip() ?? (b.tooBig ? "this page is too big for a clip; pick a shorter one" : "nothing was recorded at that moment");
 
-/** The recordings of an app that still have their days, by name: the ones a clip can be made from. */
+/**
+ * The recordings of an app that a clip can be made from, by name: those that still have their days, and none from a
+ * place where GenClass records no visit (one made before that rule, 2026-11-30, can still be there).
+ */
 export async function liveRecordings(db: D1Like, token: string, recs: string[], since: string): Promise<Map<string, { last_at: string; dur_ms: number; device: string | null; started: string }>> {
   const r = await db
-    .prepare("SELECT rec, last_at, dur_ms, device, started FROM watch_recordings WHERE token = ? AND last_at >= ? AND rec IN (SELECT value FROM json_each(?))")
-    .bind(token, since, JSON.stringify(recs))
+    .prepare("SELECT rec, last_at, dur_ms, device, started FROM watch_recordings WHERE token = ?1 AND last_at >= ?2 AND rec IN (SELECT value FROM json_each(?3)) AND (country IS NULL OR country NOT IN (SELECT value FROM json_each(?4)))")
+    .bind(token, since, JSON.stringify(recs), JSON.stringify([...CONSENT_COUNTRIES]))
     .all<{ rec: string; last_at: string; dur_ms: number; device: string | null; started: string }>();
   return new Map((r.results ?? []).map((x) => [x.rec, x]));
 }

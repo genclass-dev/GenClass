@@ -563,10 +563,14 @@ from before it is inside. The recording itself is never linked, copied or read f
 | Words on the page | dots, except on buttons, tabs and field labels | hidden, or shown |
 | Images and fonts | grey boxes; the player's frame refuses every address | shown (they load from the app, which says whose it is) |
 | The app's name, how often it happened | not said | said |
+| What is in a field or an editor | always dots, also where the app unmasked it for its own recordings | |
 | The page's address and title, link and form addresses, `<meta>`, `alt` and `aria-label` texts, `data-*` values, when and where the visit was | never | |
 
 What the recorder masked stays masked (section 1). With words shown, a name the app printed on the page is in the clip:
 the panel says so, and the preview is what the link will show, cut by the same code with the same options.
+
+**Places GenClass does not record** (section 2) cannot be shared: nothing of such a visit is stored, and one that is
+still there from before that rule makes no clip and is no "before" (its row's country; a row does not say Quebec).
 
 **Before and after.** "Before" is a real visit: the same diagnosis on the same page, in which GenClass fixed nothing of
 that kind. The owner can pick among five. With none, there is no "before". It shows what another visitor met, not what

@@ -205,7 +205,7 @@ interface Made {
 async function make(c: C, p: Project, a: Ask): Promise<Made | string> {
   const since = new Date(c.now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
   const mine = (await liveRecordings(c.db, p.token, [a.rec], since)).get(a.rec);
-  if (!mine) return "this recording is not kept any more";
+  if (!mine) return "this recording is not kept any more, or its visitor was somewhere GenClass does not record";
   const w = clipWindow(a.at, Math.max(mine.dur_ms, a.at), a.from, a.to);
   const o: ClipOptions = { words: a.words, images: a.images };
   const clip = await readClip(c.env.BUCKET, p.token, a.rec, w.from, w.to, o);

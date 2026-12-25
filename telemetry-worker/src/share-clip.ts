@@ -10,10 +10,14 @@
 // - Never in a clip, whatever the options: the page's address and title, where a link or a form leads, <meta>, labels
 //   for screen readers, an id or a data attribute no style asks for, where the visitor was, when it happened.
 // - `words`: "none" and "buttons" turn every letter into a dot of the page's own length ("buttons" keeps what is written
-//   on buttons, tabs and field labels). What a visitor typed is dots unless `words` is "all" and the app itself showed
-//   it to the recorder (data-genclass-unmask).
+//   on buttons, tabs and field labels). What is in a field or an editor is dots whatever the options, also where the app
+//   shows it to the recorder (data-genclass-unmask): that was for its own team, not for a public page.
 // - `images: false`: no address of the app or of anyone else is in the clip, in styles either (the frame it plays in
 //   also refuses them: src/share.ts), so opening a link loads nothing from the app and does not say whose it is.
+
+/** Text in one of these is what somebody wrote there (the recorder's own list: packages/runtime/src/watch EDITOR). */
+const isEditor = (n: Node): boolean =>
+  !!n.a && (str(n.a.contenteditable ?? "false") !== "false" || /(?:^|\s)(?:textbox|searchbox)(?:\s|$)/.test(str(n.a.role)) || /(?:^|\s)(?:monaco-editor|CodeMirror|ace_editor|xterm)(?:\s|$)/.test(str(n.a.class)));
 
 /** The clip's format: genclass-watch/1 events (S, M, P, C, W, V, I, Ri, Rd, F, G), times from the clip's start. */
 export const CLIP_SCHEMA = "genclass-clip/1";
@@ -365,7 +369,7 @@ export class ClipBuilder {
         this.push(["V", t, num(e[2]), num(e[3])]);
         return;
       case "I":
-        if (this.out.has(num(e[2]))) this.push(["I", t, num(e[2]), typeof e[3] === "boolean" || typeof e[3] === "number" ? e[3] : this.typed(str(e[3]))]);
+        if (this.out.has(num(e[2]))) this.push(["I", t, num(e[2]), typeof e[3] === "boolean" || typeof e[3] === "number" ? e[3] : dotted(str(e[3]))]);
         return;
       case "Ri":
       case "Rd":
@@ -467,7 +471,7 @@ export class ClipBuilder {
     if (n.g === "img" && !("src" in out)) out.src = NO_IMAGE;
     if (n.g === "input" || n.g === "textarea") {
       if (typeof a[":checked"] === "boolean") out[":checked"] = a[":checked"];
-      if (":value" in a) out[":value"] = BUTTON_TYPE.test(str(a.type)) ? this.written(str(a[":value"]), this.o.words === "buttons") : this.typed(str(a[":value"]));
+      if (":value" in a) out[":value"] = BUTTON_TYPE.test(str(a.type)) ? this.written(str(a[":value"]), this.o.words === "buttons") : dotted(str(a[":value"]));
     }
     if (typeof a[":sel"] === "number") out[":sel"] = a[":sel"];
     if (a[":frame"]) out[":frame"] = 1;
@@ -496,21 +500,20 @@ export class ClipBuilder {
     if (n.g === "img" && k === "sizes" && this.o.images) return v;
     if (n.g === "video" && k === "poster") return this.o.images ? absolute(v, this.page.url) : null;
     if (k === "placeholder") return this.written(v, false);
-    if (k === "value") return n.g === "input" ? this.written(v, this.o.words === "buttons" && BUTTON_TYPE.test(str(n.a?.type))) : /^(?:li|progress|meter)$/.test(n.g) && /^[\d.]{1,12}$/.test(v) ? v : null;
+    if (k === "value") return n.g === "input" ? (BUTTON_TYPE.test(str(n.a?.type)) ? this.written(v, this.o.words === "buttons") : dotted(v)) : /^(?:li|progress|meter)$/.test(n.g) && /^[\d.]{1,12}$/.test(v) ? v : null;
     return null;
   }
 
-  private typed(v: string): string {
-    return this.o.words === "all" ? v : dotted(v);
-  }
   private written(v: string, button: boolean): string {
     return this.o.words === "all" || button ? v : dotted(v);
   }
   private text(n: Node): string {
     let up = this.page.nodes.get(n.p);
     if (up?.k === 1 && up.g === "style") return clipCss(n.g, this.page.url, this.o);
+    if (up?.g === "textarea") return dotted(n.g);
+    for (let q = up; q; q = this.page.nodes.get(q.p)) if (isEditor(q)) return dotted(n.g);
     if (this.o.words === "all") return n.g;
-    if (up?.g === "option" || up?.g === "textarea") return dotted(n.g);
+    if (up?.g === "option") return dotted(n.g);
     if (ICON.test(str(up?.a?.class))) return "";
     if (this.o.words === "buttons")
       for (let i = 0; up && i < 12; i++, up = this.page.nodes.get(up.p)) if (BUTTON.test(up.g) || BUTTON_ROLE.test(str(up.a?.role))) return n.g;

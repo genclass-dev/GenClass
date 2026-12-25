@@ -103,6 +103,18 @@ describe("a clip holds only what its owner chose to show (src/share-clip.ts)", (
     expect(all).toContain("Ada Lovelace, gold member");
     for (const s of ["SECRETQUERY", "shop.example", "Orders of Ada", "steal", "u_ada", "window.user", "'s orders", "ada-1"]) expect(all, s).not.toContain(s);
   });
+  it("what is in a field or an editor is dots, whatever the owner chose and even where the app unmasked it", () => {
+    const form = page();
+    (form[3] as unknown[][]).push([40, 10, 1, "textarea", { "data-genclass-unmask": "", ":value": "Leave it at the back door" }], [41, 40, 3, "Leave it at the back door"], [42, 10, 1, "input", { type: "text", value: "Prefilled Pat" }], [43, 10, 1, "div", { contenteditable: "true", "data-genclass-unmask": "" }], [44, 43, 1, "b", {}], [45, 44, 3, "Dear Grace"], [46, 10, 1, "div", { role: "textbox" }], [47, 46, 3, "Dear role"], [48, 10, 1, "div", { class: "x CodeMirror" }], [49, 48, 3, "Dear code"], [50, 10, 1, "div", { contenteditable: "false" }], [51, 50, 3, "Printed by the app"]);
+    const typed = [form, ["I", 2000, 18, "13 Elm Street"], ["I", 5000, 18, "14 Oak Avenue"], ["I", 5100, 40, "Ring twice"], ["M", 5200, [["t", 45, "Dear Grace Hopper"]]], ["C", 8000, 1, 1, 13, 0, 0]] as unknown[][];
+    for (const words of ["none", "buttons", "all"] as const) {
+      const clip = JSON.stringify(clipOf(typed, 4000, 9000, { words, images: true }));
+      expect(clip).toContain('"I"');
+      for (const s of ["13 Elm", "14 Oak", "back door", "Ring twice", "Prefilled", "Dear", "Grace"]) expect(clip, `${words}: ${s}`).not.toContain(s);
+      expect(clip.includes("Printed by the app")).toBe(words === "all");
+    }
+  });
+
   it("with images, their addresses are absolute; a link still leads nowhere", () => {
     const c = JSON.stringify(clipOf(visit, 4000, 9000, { images: true }));
     expect(c).toContain("https://shop.example/ada.jpg");
@@ -159,10 +171,13 @@ describe("what a clip's page says (src/share.ts)", () => {
   });
 });
 
-async function send(env: Env, token: string, rec: string, events: unknown[][], ms = 9000) {
+async function send(env: Env, token: string, rec: string, events: unknown[][], ms = 9000, cf?: Record<string, string>) {
   const q = new URLSearchParams({ t: token, r: rec, s: "0", z: "1", d: String(ms), n: "1", c: "0", g: "0", dev: "desktop", w: "1280", h: "800", u: "/orders" });
-  const r = await handle(new Request(`${ORIGIN}/api/v1/watch?${q}`, { method: "POST", body: gzipSync(JSON.stringify(events)), headers: { "content-type": "text/plain" } }), env, { now });
-  expect(r.status).toBe(202);
+  const req = new Request(`${ORIGIN}/api/v1/watch?${q}`, { method: "POST", body: gzipSync(JSON.stringify(events)), headers: { "content-type": "text/plain" } });
+  if (cf) Object.defineProperty(req, "cf", { value: cf });
+  const r = await handle(req, env, { now });
+  if (!cf) expect(r.status).toBe(202);
+  return r;
 }
 /** A visit in which the answer came late, and (fix) GenClass dropped it. */
 const late = (fix: boolean): unknown[][] => [page(), ["C", 4000, 60, 70, 13, 0.5, 0.5], ["F", 5000, "finding", { d: "stale", s: "Ada saw an old answer" }], ...(fix ? [["G", 5010, { a: "discard", d: "stale" }]] : []), ["P", 9000, 5, 5]];
@@ -246,6 +261,56 @@ describe("share links (src/share.ts)", () => {
     expect((await t.make({ rec: REC(7), at: 5010 })).status).toBe(409);
     expect((await t.make({ rec: REC(8), at: 5010 })).status).toBe(409);
     for (const bad of [{}, { rec: "../x", at: 1 }, { rec: REC(1), at: -1 }, { rec: REC(1), at: 1, words: "some" }]) expect((await t.make(bad)).status).toBe(400);
+  });
+
+  it("nothing is public before the owner makes the link, and nothing after it is turned off", async () => {
+    const t = await shop();
+    await send(t.env, t.app.token, REC(1), late(false));
+    advance(1000);
+    await send(t.env, t.app.token, REC(2), late(true));
+    advance(3_600_000);
+    await storySweep(t.env.DB!, t.env.BUCKET, now());
+    const paths = (id: string) => [`/s/${id}`, `/s/${id}/clip.json`, `/s/${id}/before.json`];
+    const open = async (id: string) => Promise.all(paths(id).map(async (p) => (await call(t.env, "GET", p, { origin: null })).status));
+    const ask = { rec: REC(2), at: 5010, before: true };
+    expect((await t.make(ask, "/preview")).status).toBe(200);
+    expect(files(t.r2)).toEqual([]);
+    expect(await open(REC(2))).toEqual([404, 404, 404]);
+    // the recording itself never opens for a stranger, before or after
+    const private_ = `/api/account/projects/${t.app.id}/watch/${REC(2)}`;
+    expect((await call(t.env, "GET", private_, { origin: null })).status).toBe(401);
+    const s = await j(await t.make(ask));
+    expect(await open(s.id)).toEqual([200, 200, 200]);
+    expect((await call(t.env, "GET", private_, { origin: null })).status).toBe(401);
+    // only its owner turns it off
+    const bob = await signedIn(t.env, "bob@example.com");
+    expect((await call(t.env, "DELETE", `${t.api}/${s.id}`, { origin: null })).status).toBeGreaterThanOrEqual(401);
+    expect((await call(t.env, "DELETE", `${t.api}/${s.id}`, { cookie: bob.cookie })).status).toBe(404);
+    expect(await open(s.id)).toEqual([200, 200, 200]);
+    expect((await call(t.env, "DELETE", `${t.api}/${s.id}`, { cookie: t.cookie })).status).toBe(204);
+    expect(await open(s.id)).toEqual([404, 404, 404]);
+    expect(files(t.r2)).toEqual([]);
+  });
+
+  it("a visit from a place GenClass never records cannot be shared, nor be the \"before\" of another", async () => {
+    const t = await shop();
+    const places = [{ country: "DE" }, { country: "GB" }, { country: "CH" }, { country: "CA", regionCode: "QC" }, { country: "T1" }];
+    for (const [i, cf] of places.entries()) {
+      expect(await j(await send(t.env, t.app.token, REC(i + 1), late(true), 9000, cf as never))).toMatchObject({ rec: false, reason: "region" });
+      for (const sub of ["", "/preview"]) expect((await t.make({ rec: REC(i + 1), at: 5010 }, sub)).status).toBe(409);
+    }
+    expect(t.sql.rows("SELECT * FROM watch_recordings")).toEqual([]);
+    // one kept from before that rule: France, not fixed; then a Canadian visit that was fixed
+    await send(t.env, t.app.token, REC(7), late(false), 9000, { country: "CA", regionCode: "ON" });
+    t.sql.db.prepare("UPDATE watch_recordings SET country = 'FR'").run();
+    advance(1000);
+    await send(t.env, t.app.token, REC(8), late(true), 9000, { country: "CA", regionCode: "ON" });
+    advance(3_600_000);
+    await storySweep(t.env.DB!, t.env.BUCKET, now());
+    for (const sub of ["", "/preview"]) expect((await t.make({ rec: REC(7), at: 5010 }, sub)).status).toBe(409);
+    const s = await j(await t.make({ rec: REC(8), at: 5010, before: true, before_rec: REC(7) }));
+    expect(files(t.r2)).toEqual([`share/${s.id}/clip.json.gz`]);
+    expect((await call(t.env, "GET", `/s/${s.id}/before.json`, { origin: null })).status).toBe(404);
   });
 
   it("before and after: a real visit where it was not fixed, both clips cut around the same moment", async () => {
