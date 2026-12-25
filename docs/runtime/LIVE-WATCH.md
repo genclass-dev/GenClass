@@ -179,7 +179,7 @@ first item is its type and second its time in ms since the recording started:
 
 | type | rest | what |
 |---|---|---|
-| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, `again: 1` on a fresh copy of the same page, and after 0.3.4 `g: 1`: this recorder marks live fixes (`G`) |
+| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, `again: 1` on a fresh copy of the same page, and from 0.3.5 `g: 1`: this recorder marks live fixes (`G`) |
 | `M` | `ops` | changes, in order: `["-", id]`, `["+", parent, before, nodes]`, `["a", id, name, value or null]`, `["t", id, text]` |
 | `P` | `x, y` | pointer |
 | `C` | `x, y, id[, fx, fy]` | click (the recorded element under it; `fx`, `fy`: where in that element, 0 to 1000 across and down, when it has a box) |
@@ -189,7 +189,7 @@ first item is its type and second its time in ms since the recording started:
 | `Ri` / `Rd` | `id, index, rule` / `id, index` | CSS-in-JS rule inserted / deleted on a recorded `<style>` |
 | `U` | `route` | page change inside the app |
 | `F` | `kind, what?` | flag: `rage`, `error`, `finding`. From 0.3.0-beta.11 an error carries `{ m, s? }` (its name and message, its place as `file:line`) and a finding `{ d, w?, p? }` (its diagnosis, its subject, `p: "1"` for a possible one): section 14 |
-| `G` | `{ a, d? }` | after 0.3.4: a live fix that ran: the action (`discard`, `coalesce`, ...) and the diagnosis it answered. Never in `observe`, which fixes nothing |
+| `G` | `{ a, d? }` | from 0.3.5: a live fix that ran: the action (`discard`, `coalesce`, ...) and the diagnosis it answered. Never in `observe`, which fixes nothing |
 | `H` | `1` or `0` | tab hidden or visible |
 | `X` | | the page is going |
 | `T` | `{ n, v, r, fcp?, lcp?, el?, tag?, key?, url?, size?, ttfb?, nt?, rd?, rl?, ed?, ts? }` | the paint timings of one page view (section 10); sent again when a later, larger paint replaces the largest |

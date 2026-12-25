@@ -157,7 +157,7 @@ describe("genclass_scan: the command (AGENT.md §4.2)", () => {
     const scans = (calls: { args: string[] }[]) => calls.filter((c) => c.args.includes("scan"));
     for (const cwd of [dir(), project(false)]) {
       const calls: { cmd: string; args: string[]; cwd: string }[] = [];
-      const run = fake({ code: 1, stdout: JSON.stringify(REPORT) }, calls);
+      const run = fake({ code: 1, stdout: JSON.stringify(REPORT) }, calls, fetched("0.3.4").bins);
       const pub = await runScan({ url: "https://example.com/" }, cwd, run, undefined, "0.3.4");
       expect(pub.isError).toBe(true);
       expect(pub.text).toContain("GenClass scans a site this machine does not run only with @genclass/runtime newer than 0.3.4");

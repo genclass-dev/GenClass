@@ -517,7 +517,7 @@ wrote**: it goes through the recorder's masking (e-mail addresses, runs of 9 or 
 was typed on this page are dots, what looks like a token or follows a secret's name is `•••`, query values are `…`),
 and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
 
-After `0.3.4`: **a live fix that ran is marked in the recording**, with two words from GenClass's own lists: what it did
+From `0.3.5`: **a live fix that ran is marked in the recording**, with two words from GenClass's own lists: what it did
 (`discard`, `coalesce`, ...) and the problem it answered (`stale`, `duplicate`, ...). No page text. `observe` fixes
 nothing, so it never sends one.
 
