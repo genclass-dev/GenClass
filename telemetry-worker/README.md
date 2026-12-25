@@ -1333,10 +1333,12 @@ Database check before the first Stripe key: Rows written by the code before thes
 
 0048 (`migrations/0048_shares.sql`) is additive: the table `shares`. 0049 (`migrations/0049_forward_discord.sql`) makes
 `integrations` again, because SQLite cannot change a `CHECK` in place: every row is copied into the new table, then the
-old one is dropped, in one transaction. Take a copy first, and apply both before deploying:
+old one is dropped, in one transaction. Take a copy first, outside the repository (it holds customers' settings,
+encrypted), and apply both before deploying:
 
 ```sh
-npx --yes wrangler@4 d1 export genclass-dashboard --remote --table integrations --output integrations-before-0049.sql
+npx --yes wrangler@4 d1 migrations list genclass-dashboard --remote   # apply runs every file listed here
+npx --yes wrangler@4 d1 export genclass-dashboard --remote --table integrations --output ~/integrations-before-0049.sql
 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote
 npx --yes wrangler@4 deploy
 ```

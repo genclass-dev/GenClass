@@ -110,6 +110,7 @@ export const WATCH_CSS = `
 /* Clips: the Share panel's preview and the public page */
 .cs-part{margin:0;min-width:0}
 .cs-part .lw-tile{width:max-content;margin:0 auto}
+.cs-part .lw-tile :is(.lw-dev,.lw-url,.lw-scr){border-radius:0}
 .cs-label{font:500 13px/1.3 var(--sans);color:#AEB4C2;text-align:center;margin:0 0 10px}
 .cs-cap{margin:12px auto 0;min-height:42px;max-width:52ch;font:500 15px/1.4 var(--sans);color:#E9EBF1;text-align:center;text-wrap:balance}
 .cs-part+.cs-part{margin-top:24px}
