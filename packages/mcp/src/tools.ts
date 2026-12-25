@@ -33,7 +33,7 @@ What to do first:
 - Production numbers (sessions affected, which pages, which diagnoses): genclass_analytics {source:"production"}.
 - What real visitors did, so you build around them instead of guessing: genclass_sessions lists the recorded visits and, with {id}, tells one as a story (pages, clicks, what did not answer); genclass_heatmap gives where they click and each page's FCP and LCP with what to fix. Both read the dashboard (GENCLASS_DASHBOARD).
 - No connected page in genclass_status: genclass_setup prints an install line and the dev-only lines; show them to the user and wait for a yes before you run or add them.
-- Before calling a page or UI change done, after CSS or layout changes, or to audit a site you do not own: genclass_scan {url} loads it headless and lists unreadable text, broken images and fonts, sideways scrolling, covered controls, each with its element and a suggested fix. Wait for a yes before npx playwright install chromium or npm i -D playwright, and before hosted: true, which sends the URL to the genclass.dev page check.
+- Before calling a page or UI change done, after CSS or layout changes, or to audit your own site or one you have permission to check (GenClass does not check government websites): genclass_scan {url} loads it headless and lists unreadable text, broken images and fonts, sideways scrolling, covered controls, each with its element and a suggested fix. Wait for a yes before npx playwright install chromium or npm i -D playwright, and before hosted: true, which sends the URL to the genclass.dev page check.
 
 The genclass skill holds the full procedure (the explore arguments, how to run the scenario, how to read a report, what to say when done): load it when this client has it.
 
@@ -177,13 +177,16 @@ export const TOOLS: ToolDef[] = [
     name: "genclass_scan",
     title: "Scan a page for visual bugs",
     description:
-      "Audit one page in one step with GenClass's 23 measured visual checks: text you cannot read against its background, images, fonts, stylesheets and media that failed to load, a page that scrolls sideways on a phone, controls stuck under fixed bars, layers that swallow clicks, covered dialogs, template leaks like {{name}} or [object Object]. It loads the URL headless at desktop and phone sizes in Playwright's Chromium on this machine (when that is missing it says how to install it); hosted: true runs it on the genclass.dev page check instead, which adds accessibility, speed and security audits, takes public pages only and is the one case where the URL leaves this machine and returns a score and each problem with its element, selector and a suggested CSS fix, worst first, plus the JSON report. Use it before you call a page or UI change done, after CSS or layout changes, and on a site you do not own. Works on any URL, including the dev server (http://localhost:5173/); no page needs GenClass installed.",
+      "Audit one page in one step with GenClass's 23 measured visual checks: text you cannot read against its background, images, fonts, stylesheets and media that failed to load, a page that scrolls sideways on a phone, controls stuck under fixed bars, layers that swallow clicks, covered dialogs, template leaks like {{name}} or [object Object]. It loads the URL headless at desktop and phone sizes in Playwright's Chromium on this machine (when that is missing it says how to install it); hosted: true runs it on the genclass.dev page check instead, which adds accessibility, speed and security audits, takes public pages only and is the one case where the URL leaves this machine and returns a score and each problem with its element, selector and a suggested CSS fix, worst first, plus the JSON report. Use it before you call a page or UI change done, after CSS or layout changes, and on your own site or one you have permission to check; GenClass does not check government websites. Works on any URL, including the dev server (http://localhost:5173/); no page needs GenClass installed.",
     inputSchema: {
       type: "object",
       properties: {
         url: { type: "string", description: "The page, e.g. http://localhost:5173/pricing or https://example.com." },
         phone: { type: "boolean", description: "The phone size only (default: desktop and phone)." },
         hosted: { type: "boolean", description: "Run on the genclass.dev page check instead of this machine (public pages only; adds accessibility, speed and security). It sends the URL there, so ask the user first." },
+        maxLoads: { type: "integer", minimum: 1, maximum: 20, description: "Local scan: page loads it may start (default 4). Passed as --max-loads; needs a runtime with the scan limit flags (newer than 0.3.4)." },
+        concurrency: { type: "integer", minimum: 1, maximum: 4, description: "Local scan: page loads at once (default 1). Passed as --concurrency; needs a runtime with the scan limit flags (newer than 0.3.4)." },
+        delay: { type: "number", minimum: 0, maximum: 60, description: "Local scan: least seconds between two requests to one host, page loads and the redirect walk's GETs (default 1). Passed as --delay; needs a runtime with the scan limit flags (newer than 0.3.4)." },
       },
       required: ["url"],
       additionalProperties: false,

@@ -1,6 +1,6 @@
 // Forwarding (on every plan since billing/plans.json version 10; a paid feature before): each new detection an owned app reports is sent, server-side from the collector, to
 // the destinations its owner turned on: Sentry (envelope API), PostHog (capture API), Datadog (logs intake), Slack
-// (incoming webhook) or any HTTPS endpoint (JSON signed with HMAC-SHA256).
+// or Discord (incoming webhooks) or any HTTPS endpoint (JSON signed with HMAC-SHA256).
 //
 // Invariants:
 // - Only for an app whose owner's plan has the `forwarding` entitlement (checked on every batch), and only for its
@@ -22,9 +22,9 @@ import type { D1Like } from "./dashboard.js";
 import { kindKey, pageName, plainText, shortPage } from "./names.mjs";
 import { b64url, fromB64url } from "./webauthn.js";
 
-export const KINDS = ["sentry", "posthog", "datadog", "slack", "webhook"] as const;
+export const KINDS = ["sentry", "posthog", "datadog", "slack", "discord", "webhook"] as const;
 export type Kind = (typeof KINDS)[number];
-export const KIND_NAMES: Record<Kind, string> = { sentry: "Sentry", posthog: "PostHog", datadog: "Datadog", slack: "Slack", webhook: "Webhook" };
+export const KIND_NAMES: Record<Kind, string> = { sentry: "Sentry", posthog: "PostHog", datadog: "Datadog", slack: "Slack", discord: "Discord", webhook: "Webhook" };
 export const isKind = (v: unknown): v is Kind => typeof v === "string" && (KINDS as readonly string[]).includes(v);
 
 /** Records forwarded per app per UTC hour, at most. */
@@ -173,6 +173,13 @@ export function checkConfig(kind: Kind, body: Record<string, unknown>, keep?: Re
       }
       return { config: { url: u.toString() } };
     }
+    case "discord": {
+      const u = publicHttpsUrl(body.url);
+      if (!u || !/^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/.test(u.hostname) || !/^\/api\/webhooks\/\d{5,25}\/[\w-]{20,120}\/?$/.test(u.pathname)) {
+        return { error: "paste a Discord webhook URL, like https://discord.com/api/webhooks/1234567890/XXXX (Channel settings, Integrations, Webhooks)" };
+      }
+      return { config: { url: `https://discord.com${u.pathname.replace(/\/$/, "")}` } };
+    }
     case "webhook": {
       const u = publicHttpsUrl(body.url, own);
       if (!u) return { error: "the webhook URL must be https on a public host name, on the default port, and not on genclass.dev" };
@@ -198,6 +205,8 @@ export function maskConfig(kind: Kind, c: Record<string, unknown> | null): strin
         return `${c.site}, key ${tail(c.api_key)}`;
       case "slack":
         return `hooks.slack.com, webhook ${tail(c.url, 6)}`;
+      case "discord":
+        return `discord.com, webhook ${tail(c.url, 6)}`;
       case "webhook": {
         const u = new URL(String(c.url));
         return `${u.host}${u.pathname.length > 1 ? "/..." : ""}`;
@@ -281,6 +290,8 @@ export async function webhookSignature(secret: string, body: string, nowSec: num
 }
 
 const slackEscape = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** Text in a Discord message as it is: no formatting, link or mention of its own. */
+const discordEscape = (s: string): string => s.replace(/[\\`*_~|<>[\]()#@:]/g, "\\$&");
 const hex32 = (): string => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 /** The request for one record to one destination (exported for tests). */
@@ -358,6 +369,20 @@ export async function buildRequest(kind: Kind, c: Record<string, unknown>, r: De
           }),
         },
       };
+    case "discord":
+      return {
+        url: String(c.url),
+        init: {
+          method: "POST",
+          headers: json,
+          // no mention in a name from the page can ring anyone: allowed_mentions names none
+          body: JSON.stringify({
+            username: "GenClass",
+            content: `${r.test ? "[test] " : ""}GenClass found **${discordEscape(r.diagnosis)}** on ${discordEscape(pageOf(r))} in ${discordEscape(r.app)}${r.confidence === null ? "" : ` (confidence ${r.confidence})`}. [Open the dashboard](<${r.dashboard}>)`,
+            allowed_mentions: { parse: [] },
+          }),
+        },
+      };
     case "webhook": {
       const body = JSON.stringify({ type: r.test ? "genclass.test" : "genclass.detection", ...r });
       return {
@@ -374,7 +399,27 @@ export async function buildRequest(kind: Kind, c: Record<string, unknown>, r: De
 
 /** Send one record. Resolves on a 2xx answer; otherwise throws an Error whose message is safe to show the owner. */
 export async function send(kind: Kind, c: Record<string, unknown>, r: DetectionRecord, now: Date, f: Fetch): Promise<void> {
-  const { url, init } = await buildRequest(kind, c, r, now);
+  return post(kind, await buildRequest(kind, c, r, now), f);
+}
+
+/** A link its owner sends to their own Slack or Discord channel (src/share.ts): what it shows, and where it is. */
+export async function sendLink(env: Env, projectId: string, row: Pick<IntegrationRow, "kind" | "config">, l: { title: string; app: string; url: string }, f: Fetch): Promise<string | null> {
+  if (row.kind !== "slack" && row.kind !== "discord") return `${KIND_NAMES[row.kind]} takes no links`;
+  const c = await openConfig(env, projectId, row.kind, row.config);
+  if (!c) return "the saved settings cannot be read on this server; save them again";
+  const body =
+    row.kind === "slack"
+      ? { text: `*${slackEscape(l.title)}* in ${slackEscape(l.app)}. <${l.url}|Watch it>` }
+      : { username: "GenClass", content: `**${discordEscape(l.title)}** in ${discordEscape(l.app)}. ${l.url}`, allowed_mentions: { parse: [] } };
+  try {
+    await post(row.kind, { url: String(c.url), init: { method: "POST", headers: { "content-type": "application/json", "user-agent": "genclass-forwarder/1 (+https://genclass.dev)" }, body: JSON.stringify(body) } }, f);
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : "sending failed";
+  }
+}
+
+async function post(kind: Kind, { url, init }: { url: string; init: RequestInit }, f: Fetch): Promise<void> {
   let res: Response;
   try {
     res = await f(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });

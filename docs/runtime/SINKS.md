@@ -32,7 +32,7 @@ npx @genclass/runtime init --sink webhook:/genclass   # or console-json; repeat 
 
 ```html
 <meta name="genclass" content="sink=webhook:/genclass+console-json">     <!-- + joins names: commas separate the meta keys -->
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-sink="webhook:/genclass,console-json"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5" data-sink="webhook:/genclass,console-json"></script>
 <script>window.GENCLASS_CONFIG = { sinks: ["webhook:https://collector.example/genclass"] };</script>
 ```
 
@@ -111,7 +111,7 @@ you).
 
 Not from the runtime: it has no adapter for them. For an app in a genclass.dev account, on any plan, Free included
 (the `forwarding` entitlement in [`billing/plans.json`](../../billing/plans.json)), the GenClass collector forwards
-each likely detection to them (or to Slack, or a signed webhook) once you turn it on in the dashboard
+each likely detection to them (or to Slack, Discord or a signed webhook) once you turn it on in the dashboard
 ([genclass.dev/pricing](https://genclass.dev/pricing), [DASHBOARD.md](DASHBOARD.md)). Possible detections are not
 forwarded. That path uses the anonymous diagnostics, so it needs telemetry on, a token and the app in a GenClass
 account: nothing is forwarded for apps without an account. A forwarded record holds the problem type, confidence,

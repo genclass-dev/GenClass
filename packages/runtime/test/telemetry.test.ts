@@ -104,6 +104,33 @@ describe("telemetry: defaults and opt-outs (TELEMETRY.md)", () => {
     m.GenClass.destroy();
   });
 
+  it("says once per page who found the problems, on a public page only, and never under report: \"silent\"", async () => {
+    const fake = vi.fn(() => Promise.resolve(new Response(null, { status: 202 })));
+    const line = "[GenClass] Finds bugs: https://genclass.dev/?src=console";
+    const quietObserve = { fetch: false, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false };
+    const printed = async (host: string, o: Record<string, unknown>[]) => {
+      vi.resetModules();
+      vi.stubGlobal("fetch", fake);
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("document", {});
+      vi.stubGlobal("location", { hostname: host, protocol: "https:", search: "" });
+      const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+      info.mockClear();
+      const m = await import("../src/index.js");
+      for (const x of o) {
+        m.GenClass.destroy();
+        m.GenClass.init({ model: false, observe: quietObserve, ...x });
+      }
+      m.GenClass.destroy();
+      return info.mock.calls.filter((c) => c[0] === line).length;
+    };
+    expect(await printed("shop.example.com", [{}, {}])).toBe(1);
+    expect(await printed("shop.example.com", [{ report: "silent" }])).toBe(0);
+    expect(await printed("shop.example.com", [{ report: "interventions" }])).toBe(0);
+    expect(await printed("shop.example.com", [{ telemetry: false }])).toBe(0);
+    expect(await printed("localhost", [{}])).toBe(0);
+  });
+
   it("every opt-out: option, ?genclass=no-telemetry / off, localStorage, GPC, sample, no crypto", () => {
     const base = { crypto: globalThis.crypto };
     const ls = (v: string | null) => ({ getItem: (k: string) => (k === "genclass.telemetry" ? v : null) });

@@ -53,7 +53,7 @@ import "@genclass/runtime/auto"; // first line of your entry file (Next.js 15.3+
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5"></script>
 ```
 
 That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
@@ -61,8 +61,8 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
-**Versions:** this README describes `0.3.4` with model `@genclass/runtime-model@0.2.0`. `0.3.4` is the
-stable release, npm's `latest` since 2026-12-23 (the line began with `0.3.0` on 2026-12-05, after `0.3.0-beta.0` to
+**Versions:** this README describes `0.3.5` with model `@genclass/runtime-model@0.2.0`. `0.3.5` is the
+stable release, npm's `latest` since 2026-12-25 (the line began with `0.3.0` on 2026-12-05, after `0.3.0-beta.0` to
 `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
 and ignores those options without a word (a TypeScript app gets a type error for `analytics` and `token`), and its CLI
 has no `login`, `dashboard`, `scan` or `--sink`: upgrade with `npx @genclass/runtime init`. Pin the script tag: the
@@ -505,10 +505,10 @@ on npm, with the command that runs it:
 
 ```
   ✔ Version    @genclass/runtime 0.3.0-beta.11 (npm dist-tag beta)
-  ▲ Newer      @genclass/runtime 0.3.4 is on npm (dist-tag latest): run npx @genclass/runtime init instead
+  ▲ Newer      @genclass/runtime 0.3.5 is on npm (dist-tag latest): run npx @genclass/runtime init instead
 ```
 
-It installs its own version (`@genclass/runtime@^0.3.4` today), and a project that already has an older one (a
+It installs its own version (`@genclass/runtime@^0.3.5` today), and a project that already has an older one (a
 `0.2.x`) is upgraded, after the same diff and question. While a version is a prerelease, every command it prints
 names its dist-tag (`@beta`).
 
@@ -537,7 +537,7 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 **3. One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` and loads the model worker and the overlay on demand from the same version; `data-mode`,
@@ -658,7 +658,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
@@ -739,9 +739,10 @@ To change GenClass itself, read [AGENTS.md](https://github.com/genclass-dev/GenC
 
 ## Audit a page
 
-One command checks any page, yours or not, with GenClass's 26 measured visual checks
+One command checks a page, your own or one you have permission to check, with GenClass's 26 measured visual checks
 ([below](#visual-and-css-checks-new-in-030)) and prints a score and each problem with the element, its selector and a
-suggested CSS fix, worst first. Nothing needs to be installed in the page:
+suggested CSS fix, worst first. Nothing needs to be installed in the page. GenClass does not check government
+websites:
 
 ```bash
 npx @genclass/runtime scan https://example.com          # also: audit; a dev server works too (localhost:5173)
@@ -777,6 +778,12 @@ accessibility, speed and security audits); a `localhost` or private address is n
 uses it. `--phone` checks the phone size only, `--timeout <s>` sets the page load timeout. Exit code 0 when nothing
 is found, 1 when the checks found something, 2 on an error. Coding agents get the same as the `genclass_scan` tool of
 [`@genclass/mcp`](https://github.com/genclass-dev/GenClass/tree/main/packages/mcp).
+
+A local scan starts at most 4 page loads (`--max-loads`), one at a time (`--concurrency`), at least 1 second apart on
+one host (`--delay`), and stops early when the site answers 429 or 503, asks to wait or slows down, reporting what it
+measured. It never clicks, types or submits. Its browser adds `GenClassScan/1.0` to its user agent, as the hosted check
+does; `--plain-ua` leaves it out for your own site. What each GenClass tool sends to a site, and what you are
+responsible for when you point one at a site: [docs/runtime/SCANNING.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/SCANNING.md).
 
 ## Your coding agent: replay and explore
 

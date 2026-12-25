@@ -101,8 +101,8 @@ function printItem(i, full) {
 }
 
 /**
- * @param {{ cwd?: string, url?: string | null, json?: boolean, yes?: boolean, noModel?: boolean, all?: boolean, fromSetup?: boolean }} o
- * @param {{ fetchFn?: typeof fetch, dns?: object, runGit?: Function }} [deps]
+ * @param {{ cwd?: string, url?: string | null, json?: boolean, yes?: boolean, noModel?: boolean, all?: boolean, fromSetup?: boolean, limits?: { maxRequests?: number, concurrency?: number, gapMs?: number } }} o
+ * @param {{ fetchFn?: typeof fetch, dns?: object, runGit?: Function, wait?: (ms: number) => Promise<unknown> }} [deps]
  * @returns {Promise<number>} the exit code: 0, or 1 when the site was named and could not be reached at all
  */
 /** "Nov 12" for an ISO time. */
@@ -229,8 +229,10 @@ export async function suggest(o = {}, deps = {}) {
   let site = null;
   if (url) {
     const sp = quiet ? null : spinner(`Reading ${url}`);
-    site = await collectSiteFacts(url, { fetchFn: deps.fetchFn, dns: deps.dns });
-    if (sp) site.reachable ? sp.stop("ok", `Read ${url} ${c.gray(`(${Math.round((site.elapsedMs ?? 0) / 100) / 10} s)`)}`) : sp.stop("warn", `Could not read ${url}: ${clean(site.error ?? "no answer", 120)}. Checking the repository only.`);
+    site = await collectSiteFacts(url, { fetchFn: deps.fetchFn, dns: deps.dns, ...(o.limits ? { limits: o.limits } : {}), ...(deps.wait ? { wait: deps.wait } : {}) });
+    if (sp) site.reachable ? sp.stop("ok", `Read ${url} ${c.gray(`(${Math.round((site.elapsedMs ?? 0) / 100) / 10} s)`)}`) : sp.stop("warn", `Could not read ${url}: ${clean(site.error ?? "no answer", 120).replace(/\.$/, "")}. Checking the repository only.`);
+    // the site slowed down or asked to wait (docs/runtime/SCANNING.md): what was read before that is checked
+    if (!quiet && site.reachable && site.stopped) warn(clean(site.stopped, 160));
   }
 
   // ---- the checks
@@ -282,6 +284,9 @@ export async function suggest(o = {}, deps = {}) {
       JSON.stringify(
         {
           site: site?.reachable ? url : null,
+          // the site read: why it stopped early (the site's strain or the request limit), and why it could not be read
+          site_stopped: site?.stopped ?? null,
+          site_error: site && !site.reachable ? (site.error ?? "no answer") : null,
           source: plan?.source ?? "checks",
           plan: plan?.plan ?? null,
           passed: passed.length,

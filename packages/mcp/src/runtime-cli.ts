@@ -125,13 +125,13 @@ export function npxCommand(args: string[], host: Host): Command | null {
   return { cmd: node, args: [cli, ...args], env: { PATH: [...(pathOf(host.env) ? [pathOf(host.env)] : []), win32.dirname(node)].join(win32.delimiter) } };
 }
 
-/** Step 1's command: npx fetches the pinned runtime and prints where it is. Null as in npxCommand. */
-export function locateCommand(host: Host): Command | null {
-  return npxCommand(["-y", `--package=${pinnedRuntime()}`, "--", "node", "-p", LOCATE], host);
+/** Step 1's command: npx fetches the pinned runtime (`version`, RUNTIME_VERSION unless a test passes another) and prints where it is. Null as in npxCommand. */
+export function locateCommand(host: Host, version: string = RUNTIME_VERSION): Command | null {
+  return npxCommand(["-y", `--package=${pinnedRuntime(version)}`, "--", "node", "-p", LOCATE], host);
 }
 
-/** The CLI step 1's output names, or null: the first folder on npx's PATH that holds the pinned version. */
-export function readLocated(stdout: string, host: Host): RuntimeCli | null {
+/** The CLI step 1's output names, or null: the first folder on npx's PATH that holds the pinned version (`version`, as in locateCommand). */
+export function readLocated(stdout: string, host: Host, version: string = RUNTIME_VERSION): RuntimeCli | null {
   const p = pathsOf(host);
   let said: unknown;
   try {
@@ -147,7 +147,7 @@ export function readLocated(stdout: string, host: Host): RuntimeCli | null {
     const pkg = p.join(dir, "..", "@genclass", "runtime");
     const bin = p.join(pkg, "bin", "genclass-runtime.mjs");
     try {
-      if ((JSON.parse(host.readText(p.join(pkg, "package.json")) ?? "null") as { version?: unknown } | null)?.version !== RUNTIME_VERSION) continue;
+      if ((JSON.parse(host.readText(p.join(pkg, "package.json")) ?? "null") as { version?: unknown } | null)?.version !== version) continue;
     } catch {
       continue;
     }

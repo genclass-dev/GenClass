@@ -55,6 +55,7 @@ const EXPRESSIONS: Record<string, string | null> = {
   "n.mcp": "@genclass/mcp",
   PKG: "@genclass/runtime",
   "pinnedRuntime()": "@genclass/runtime",
+  "pinnedRuntime(pinnedVersion)": "@genclass/runtime",
   "pinned(v)": "@genclass/mcp",
   "pinned(version)": "@genclass/mcp",
   "pinned(VERSION)": "@genclass/mcp",

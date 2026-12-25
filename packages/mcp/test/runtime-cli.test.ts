@@ -28,6 +28,13 @@ const NPX_CLI = "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js";
 const CACHE = "C:\\Users\\Jane Doe\\AppData\\Local\\npm-cache\\_npx\\0a1b2c";
 const PKG = `${CACHE}\\node_modules\\@genclass\\runtime`;
 const PKG_FILES = { [`${PKG}\\package.json`]: JSON.stringify({ name: "@genclass/runtime", version: RUNTIME_VERSION }), [`${PKG}\\bin\\genclass-runtime.mjs`]: "" };
+/**
+ * A pinned runtime with the scan's safeguards (src/scan.ts, SAFEGUARDS_AFTER), for genclass_scan of a public address:
+ * with a pinned one without them the address is refused before npx is asked for anything (test/scan.test.ts).
+ */
+const SAFE = "0.3.5";
+const SAFE_SPEC = `@genclass/runtime@${SAFE}`;
+const SAFE_FILES = { [`${PKG}\\package.json`]: JSON.stringify({ name: "@genclass/runtime", version: SAFE }), [`${PKG}\\bin\\genclass-runtime.mjs`]: "" };
 
 /** A Windows machine with these files. */
 const windows = (files: string[] | Record<string, string>, env: Host["env"] = { Path: "C:\\Windows\\system32;C:\\Program Files\\nodejs\\" }, execPath = NODE): Host => {
@@ -130,12 +137,12 @@ describe("genclass_scan on Windows: the address is one argument of Node's and no
 
   it.each(HOSTILE)("%s", async (raw) => {
     const calls: Call[] = [];
-    const r = await runScan({ url: raw }, project, runner(calls), windows({ ...PKG_FILES, [NPX_CLI]: "" }));
+    const r = await runScan({ url: raw }, project, runner(calls), windows({ ...SAFE_FILES, [NPX_CLI]: "" }), SAFE);
     expect(r.isError, r.text).toBeUndefined();
     const url = new URL(/^https?:/.test(raw) ? raw : `https://${raw}`).href;
     expect(calls).toHaveLength(2);
     // npx never sees it: npm would hand it to cmd.exe
-    expect(calls[0].args).toEqual([NPX_CLI, "-y", `--package=${SPEC}`, "--", "node", "-p", LOCATE]);
+    expect(calls[0].args).toEqual([NPX_CLI, "-y", `--package=${SAFE_SPEC}`, "--", "node", "-p", LOCATE]);
     expect(calls[1].cmd).toBe(NODE);
     expect(calls[1].args).toEqual([`${PKG}\\bin\\genclass-runtime.mjs`, "scan", url, "--json", "--local"]);
     expect(calls[1].env!.PATH).toBe(NPX_PATH);
@@ -145,7 +152,7 @@ describe("genclass_scan on Windows: the address is one argument of Node's and no
   it("an address with a line break or another control character in it is refused, and nothing runs", async () => {
     for (const raw of ["https://x.example/\ncalc.exe", "https://x.example/\r\n&calc.exe", "https://x.example/\u0000a", "https://x.\texample/", "https://x.example/\u001b[2J", "https://x.example/\u007f"]) {
       const calls: Call[] = [];
-      const r = await runScan({ url: raw }, project, runner(calls), windows({ ...PKG_FILES, [NPX_CLI]: "" }));
+      const r = await runScan({ url: raw }, project, runner(calls), windows({ ...SAFE_FILES, [NPX_CLI]: "" }), SAFE);
       expect(r.isError, JSON.stringify(raw)).toBe(true);
       expect(r.text).toContain("control character");
       expect(calls).toHaveLength(0);
@@ -156,22 +163,22 @@ describe("genclass_scan on Windows: the address is one argument of Node's and no
 
   it("npm cannot be found: says what to run, without the address in the command, and runs nothing", async () => {
     const calls: Call[] = [];
-    const r = await runScan({ url: "https://x.example/?a&calc.exe" }, project, runner(calls), windows(["C:\\Program Files\\nodejs\\npx.cmd"]));
+    const r = await runScan({ url: "https://x.example/?a&calc.exe" }, project, runner(calls), windows(["C:\\Program Files\\nodejs\\npx.cmd"]), SAFE);
     expect(calls).toHaveLength(0);
     expect(r.isError).toBe(true);
     expect(r.text).toContain(NO_NPX);
-    expect(/`([^`]+)`/.exec(r.text)![1]).toBe(`npm install -D ${SPEC}`);
+    expect(/`([^`]+)`/.exec(r.text)![1]).toBe(`npm install -D ${SAFE_SPEC}`);
   });
 
   it("npx fails, or its copy is not there: says so, and never what it printed (the environment is in there)", async () => {
     const host = windows([NPX_CLI]);
-    const down = await runScan({ url: "https://x.example/" }, project, async () => ({ code: 1, stdout: "SECRET", stderr: "npm error code ENOTFOUND\nnpm error network" }), host);
+    const down = await runScan({ url: "https://x.example/" }, project, async () => ({ code: 1, stdout: "SECRET", stderr: "npm error code ENOTFOUND\nnpm error network" }), host, SAFE);
     expect(down.isError).toBe(true);
     expect(down.text).toContain("npm error code ENOTFOUND");
-    const quiet = await runScan({ url: "https://x.example/" }, project, async () => ({ code: 7, stdout: "SECRET", stderr: "" }), host);
+    const quiet = await runScan({ url: "https://x.example/" }, project, async () => ({ code: 7, stdout: "SECRET", stderr: "" }), host, SAFE);
     expect(quiet.text).toContain("npx stopped with exit code 7");
-    const gone = await runScan({ url: "https://x.example/" }, project, async () => ({ code: 0, stdout: located(`C:\\SECRET;${NPX_PATH}`), stderr: "" }), host);
-    expect(gone.text).toContain(`its copy of ${SPEC} was not found`);
+    const gone = await runScan({ url: "https://x.example/" }, project, async () => ({ code: 0, stdout: located(`C:\\SECRET;${NPX_PATH}`), stderr: "" }), host, SAFE);
+    expect(gone.text).toContain(`its copy of ${SAFE_SPEC} was not found`);
     for (const r of [down, quiet, gone]) expect(r.text).not.toContain("SECRET");
   });
 });
@@ -206,6 +213,8 @@ describe("genclass-mcp init on Windows: the project's folder is one argument of 
 describe("for real: this machine's npx and Node, offline", () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "gc-mcp-npx-")));
   const pkg = join(root, "stand-in");
+  // the same at a version with the scan's safeguards, for genclass_scan of a public address (SAFE)
+  const pkgSafe = join(root, "stand-in-safe");
   const app = join(root, "Jane Doe R&D (x)");
   const got = join(root, "argv.json");
   const canary = join(app, "ran.txt");
@@ -221,21 +230,24 @@ describe("for real: this machine's npx and Node, offline", () => {
     npm_config_update_notifier: "false",
   };
   /** The stand-in in place of the registry's package, however npx is told its name. */
-  const local = (args: string[]) => args.map((a) => (a === SPEC ? pkg : a === `--package=${SPEC}` ? `--package=${pkg}` : a));
+  const local = (args: string[]) =>
+    args.map((a) => (a === SPEC ? pkg : a === `--package=${SPEC}` ? `--package=${pkg}` : a === SAFE_SPEC ? pkgSafe : a === `--package=${SAFE_SPEC}` ? `--package=${pkgSafe}` : a));
 
   beforeAll(() => {
-    mkdirSync(join(pkg, "bin"), { recursive: true });
     mkdirSync(app);
     writeFileSync(join(root, "npmrc"), "");
-    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@genclass/runtime", version: RUNTIME_VERSION, type: "module", bin: { "genclass-runtime": "bin/genclass-runtime.mjs" } }));
-    writeFileSync(
-      join(pkg, "bin", "genclass-runtime.mjs"),
-      `#!/usr/bin/env node
+    for (const [dir, version] of [[pkg, RUNTIME_VERSION], [pkgSafe, SAFE]] as const) {
+      mkdirSync(join(dir, "bin"), { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@genclass/runtime", version, type: "module", bin: { "genclass-runtime": "bin/genclass-runtime.mjs" } }));
+      writeFileSync(
+        join(dir, "bin", "genclass-runtime.mjs"),
+        `#!/usr/bin/env node
 import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(got)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));
 console.log(JSON.stringify({ format: "genclass-scan/1", url: process.argv[3], ranAt: "local", score: { value: 100, basis: "visual" }, summary: { total: 0 }, views: [], findings: [], notes: [] }));
 `,
-    );
+      );
+    }
     // in the project's folder, where cmd.exe looks first: a command an address could name
     writeFileSync(join(app, "gc-canary.cmd"), "@echo ran> ran.txt\r\n");
     if (!win) {
@@ -260,7 +272,7 @@ console.log(JSON.stringify({ format: "genclass-scan/1", url: process.argv[3], ra
     "https://x.example/?page=2&sort=asc",
   ])("genclass_scan %s", async (raw) => {
     rmSync(got, { force: true });
-    const r = await runScan({ url: raw }, app, real);
+    const r = await runScan({ url: raw }, app, real, undefined, SAFE);
     expect(r.isError, r.text).toBeUndefined();
     const { argv, cwd } = JSON.parse(readFileSync(got, "utf8")) as { argv: string[]; cwd: string };
     expect(argv).toEqual(["scan", new URL(raw).href, "--json", "--local"]);

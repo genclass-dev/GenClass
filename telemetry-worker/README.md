@@ -61,11 +61,13 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/self.ts` | GenClass on its own pages: `handle()` passes every response through `selfPage()`, which adds the runtime's script tag (heal mode, visual fixes, Live Watch, GenClass's own app key `SELF_TOKEN`) first in `<head>` and widens the page's Content-Security-Policy by the runtime's needs, on an allow-list of paths only (`WATCHED`: `/account`, `/account/get-started`, `/account/new`, `/account/apps/<id>`, `/account/github`, `/account/report`, `/dashboard/sample`). Never the sign-in pages, anything to do with paying, a page whose address is a secret (`/dashboard/<secret>`, `/start/<secret>`, move and invite links), `/unsubscribe` or the replay frame. What those pages show once or that works like a password is under `data-genclass-block` in the page's markup (`test/self.test.ts` renders the pages and reads them as the recorder does). Without `SELF_TOKEN` (every self-hosted collector) no page is changed. `SELF_ENDPOINT` names the ingest URL for a collector that is not genclass.dev (a local `wrangler dev` check). Whose visit: on the signed-in pages a second inline script (`selfPair`) posts the recording's id with the session cookie to `POST /api/account/self-watch`, which keeps it with the account (`watch_accounts`, migration 0030; `src/watch.ts` `pairRecording`), so genclass.dev's admin page can show how much each account uses the dashboard; deleted with the recording and with the account. |
 | `src/studio.ts` | the Supabase Studio frame the dashboards and the organization pages use: the 48px header (organization and project switchers, Connect, Feedback, search, help, the account menu), the icon rail that widens on hover, product menus, the dialog and tabs, the command menu (Ctrl/Cmd K), Studio's dark tokens and icons; the copy helpers every page shares |
 | `src/escape.ts` | `esc` and `embed`, for every page module |
+| `src/help.ts` | where a person gets help, in one place: genclass.dev/help (linked next to Docs in the frame's menus and the account header), Discord and support@genclass.dev; `helpLine()`, the one line shown where a person can get stuck (an app waiting for its first visit, billing) and on no other view. Tests: `test/help.test.ts` |
 | `src/names.mjs` | the one rule for names that came from an app's pages (a page's route, a kind's key, an element's or an error's words): cleaned and merged when read, cut and quoted for prompts, emails and notifications (THREAT-MODEL.md T5, forged names). Plain `.mjs`, because the `genclass` command bundles it (`packages/cli/src/kinds.mjs`); `shortPage` and `plainText` are also sent to the dashboard's page as their own source. Tests: `test/names.test.ts`, and `test/forged-names.test.ts` for every place such a name is shown |
 | `src/auth.ts` | accounts: Google, email and password, GitHub, passkeys (sign-in, the passkey step, fresh confirmations), sessions, CSRF, the device flow, owned apps, their routes and their retention |
 | `src/source.ts` | where a new account came from: the tag and the linking site's host (on an address as `?src=` and `?from=`, or the host of the Referer header), validated, kept by every redirect of a signed-out visitor to an entry page, carried through each way an account is made and written once with its row (`accounts.source`, `accounts.source_host`); nothing for a request with `Sec-GPC: 1`. `SOURCE_JS` is the browser side every page for a signed-out visitor runs |
 | `src/link-lock.ts` | a private link protected by a password or a passkey: /start asks for one, the dashboard, setup page and their APIs (stats, status, funnels, wins) open only in a browser that unlocked it (a 30-day cookie, its SHA-256 in `link_sessions`), the unlock page, and Protect for an open link (`migrations/0012_link_locks.sql`). The agent endpoint stays open |
 | `src/password.ts` | passwords: the PBKDF2 hash string, the rules for a new password, the schedule of the delay after wrong ones |
+| `src/founder.ts`, `src/founder-email.ts`, `src/founder-routes.ts`, `scripts/founder-numbers.sql` | the first emails to a new account, from Karan ([Emails from Karan](#emails-from-karan)): who gets which and when, the texts, the page that stops them, mail to karan@, and the query that counts what they did |
 | `scripts/password-hash.mjs` | for the owner: a hash string for a manual password reset ([Owner steps: a forgotten password](#owner-steps-a-forgotten-password)) |
 | `src/locked.ts` | the locked private-link page, for a plan file whose plan leaves the dashboard out (none today; the tests run it on a fixture) |
 | `src/webauthn.ts`, `src/cbor.ts` | WebAuthn verification with WebCrypto and a minimal CBOR decoder (no dependencies) |
@@ -75,7 +77,8 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/plans.ts` | plans from `plans.json`, what an account may use now (paid plan, grant or Free: `accountAccess`), the Free plan's limits, dashboard ranges per plan, the plan-aware retention sweep |
 | `src/stripe.ts` | Stripe over `fetch`: Checkout, Billing Portal, cancellation, webhook signature and events, plan from a subscription |
 | `src/billing.ts`, `src/billing-pages.ts` | the billing, forwarding, export and export-key routes; `/account/billing` and the app page's Forwarding and Export sections |
-| `src/forward.ts`, `src/paid.ts` | forwarding to Sentry, PostHog, Datadog, Slack and webhooks (encrypted settings, dedupe, hourly cap); what runs after each stored batch |
+| `src/forward.ts`, `src/paid.ts` | forwarding to Sentry, PostHog, Datadog, Slack, Discord and webhooks (encrypted settings, dedupe, hourly cap); what runs after each stored batch |
+| `src/share.ts`, `src/share-clip.ts`, `src/share-store.ts`, `src/share-ui.ts` | shared clips ([LIVE-WATCH.md](../docs/runtime/LIVE-WATCH.md) section 15): the routes and `/s/<id>`, what a clip leaves out, its rows and files, the Share panel and the public page |
 | `src/export.ts` | the batch index, export copies, JSONL/CSV export pages and their sweep |
 | `../scripts/stripe-setup.mjs` | for the owner: Stripe products, prices, webhook endpoint and Billing Portal from `plans.json` |
 | `src/github/*` | the GitHub App, genclass-dev[bot] ([The GitHub App](#the-github-app)): `config.ts` (its secrets; off without them), `jwt.ts` and `api.ts` (authentication and the REST client), `http.ts` (the webhooks, the pages, Connect GitHub, linking), `handlers.ts` (the events and the review of a pull request), `evidence.ts`, `zip.ts` (race files from an artifact; the linked app's findings), `settings.ts`, `yaml.ts` (`.github/genclass.yml`), `routes.ts` (changed files to page routes), `review.ts` (every sentence it writes), `commands.ts`, `entitlement.ts`, `store.ts`, `pages.ts` |
@@ -124,6 +127,18 @@ gives 429 and nothing is stored; a failing limiter lets the batch through. The I
 Rate limits on project creation: the Workers Rate Limiting binding `CREATE_LIMITER` (10 per 60 s per client, keyed by
 a SHA-256 of `cf-connecting-ip`; the IP is never stored; the binding is per location and eventually consistent, so it
 is approximate) plus a global ceiling of 60 new projects per minute checked in D1.
+
+Limits on the sites Cyber Safe reads (`src/cyber-detect.ts`, `src/cyber.ts`; [docs/runtime/SCANNING.md](../docs/runtime/SCANNING.md)):
+`CYBER_LIMIT`, 10 reads of one site per 60 s across all users (keyed by a SHA-256 of the host without a leading
+`www.`; over it the public check answers 429 with `retry-after: 60` and a project's check skips the site with a
+`note`; a missing or failing binding lets the read through); and per check, the vars `CYBER_MAX_REQUESTS` (16, redirect hops included), `CYBER_MAX_SCRIPTS` (6),
+`CYBER_CONCURRENCY` (3) and `CYBER_GAP_MS` (200), unset meaning those defaults. A check stops asking when the site
+answers 429 or 503, sends `Retry-After`, times out twice in a row or answers much slower than at first, and says so in
+`note` (answers are timed to their headers, against the home page's own answer). A project's check with a `note` is
+answered but never saved over the project's report: only the stack is saved, the report and `report_at` stay, and a
+report older than the stack is not served as fresh. A government site, typed or reached by a redirect, is never asked:
+the public check answers 400 "GenClass does not check government websites."; a script on one, or a redirect of a
+script to one, is not asked and is counted in `skipped` ("skipped: government site (n)").
 
 Page and stats responses send `cache-control: no-store`, `referrer-policy: no-referrer`, `x-robots-tag: noindex`,
 and the pages a strict CSP (`default-src 'none'`, scripts and styles only with the response's nonce,
@@ -606,6 +621,25 @@ story answers for a recording past its 30 days. Before or with the deploy that h
    sweep works without it, slower). The number 0045 belongs to another change.
 2. `npx --yes wrangler@4 deploy`. What is past its days is gone within hours: count it before and after with
    `SELECT COUNT(*) FROM watch_recordings WHERE last_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')`.
+
+### Event codes: migration 0051 (owner steps)
+
+One code per hackathon, used by everyone there: each account that redeems it at `/account/event` gets the event's plan
+(Solo Dev) for its days (90) with no card and no subscription, then is on Free again (`src/event-codes.ts`). A code
+ends by itself, on its `closes` day and after `max_uses` people, and `UPDATE event_codes SET off = 1 WHERE code = ?`
+stops it at once. An account that already pays is refused, a higher or longer grant is left as it is, and a grant from
+a code has the plan's own limits (`accounts.comp_own_limits`), where one given by hand has none.
+
+1. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`,
+   **before** the deploy: every plan check reads `accounts.comp_own_limits`, so without the column they all fail. The
+   numbers 0048 to 0050 belong to other changes.
+2. `npx --yes wrangler@4 deploy`.
+3. For each event, a line of a CSV (`name,event,closes,max_uses`) through `scripts/event-codes.mjs`, which prints the
+   INSERTs to run with `d1 execute --remote --file`. The codes are in that file and nowhere in this repository.
+
+How each code did (redeemed, connected an app, still sending data 30 days later, paying):
+`npx --yes wrangler@4 d1 execute genclass-dashboard --remote --file telemetry-worker/scripts/event-report.sql`. Daily
+counts are deleted after the plan's days of history, so read it within three months of the event.
 
 ### The Heatmap: migration 0029 (owner steps)
 
@@ -1295,13 +1329,27 @@ Database check before the first Stripe key: Rows written by the code before thes
    must print 0. If not, clear those ids first (still before any key):
    `npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "UPDATE accounts SET plan = 'free', stripe_customer_id = NULL, subscription_id = NULL, subscription_status = NULL, past_due_since = NULL, current_period_end = NULL, cancel_at_period_end = 0, stripe_mode = NULL"`.
 
+### Migrations 0048 and 0049 (shared clips, Discord)
+
+0048 (`migrations/0048_shares.sql`) is additive: the table `shares`. 0049 (`migrations/0049_forward_discord.sql`) makes
+`integrations` again, because SQLite cannot change a `CHECK` in place: every row is copied into the new table, then the
+old one is dropped, in one transaction. Take a copy first, outside the repository (it holds customers' settings,
+encrypted), and apply both before deploying:
+
+```sh
+npx --yes wrangler@4 d1 migrations list genclass-dashboard --remote   # apply runs every file listed here
+npx --yes wrangler@4 d1 export genclass-dashboard --remote --table integrations --output ~/integrations-before-0049.sql
+npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote
+npx --yes wrangler@4 deploy
+```
+
 ### Forwarding
 
 After a batch from an app in an account whose plan includes forwarding (every plan), each new likely detection (`detect` without
 `tier: "possible"`) goes to every enabled destination of that app: the diagnosis, confidence, trigger, page route,
 runtime and model versions, the time and a link to the app's dashboard. Never page text. Sentry gets an event through
 the envelope endpoint of the DSN, PostHog a `genclass detection` capture (no person profiles), Datadog a log through
-`http-intake.logs.<site>/api/v2/logs`, Slack one message, a webhook a JSON POST with
+`http-intake.logs.<site>/api/v2/logs`, Slack and Discord one message, a webhook a JSON POST with
 `x-genclass-signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`. The same diagnosis on the same route is sent once
 per UTC hour, at most 60 records per app per hour (test records included) and 20 per batch. It all runs in
 `waitUntil`; a failure is written to the destination's `last_error` and the collector still answers 202. Settings are
@@ -1658,7 +1706,7 @@ anyone sends: 1,000 times 24,000 tokens out and 96,000 in. If the model or its p
 | who | part of the day's calls | at the default |
 |---|---|---|
 | accounts and stores whose plan somebody pays for or GenClass gave | everything that is left, and always at least 20% | 200 to 1,000 |
-| accounts on Free with a verified email, Google or GitHub | at most 35% | 350 |
+| accounts on Free, or on an event code's days, with a verified email, Google or GitHub | at most 35% | 350 |
 | accounts on Free that have shown none of these | at most 15% | 150 |
 | Shopify stores on the free plan or a test charge | at most 10% | 100 |
 | the background: suggestions made ahead and report summaries | at most 20%, of which Free accounts and free stores at most 15%, and unverified accounts at most 10% | 200, 150 and 100 |
@@ -2038,6 +2086,8 @@ app names the stranger wrote. Now a typed address gets one kind of email until i
 | `POST /api/report/settings` | the email's token | `{ a, t, every, alerts }`, or `{ a, t, again }` for a new confirmation email; a form or JSON |
 | `POST /api/report/unsubscribe?a=&t=` | the email's token | one click: reports and alerts off (a GET opens the page) |
 | `GET /account/report/prompt?q=&s=` | the prompt's signature | the prompt, Copy, Open in Claude Code or Codex |
+| `GET /account/from-karan?a=&t=` | the token in Karan's emails | the page that stops them ([Emails from Karan](#emails-from-karan)): one button |
+| `POST /api/founder/stop?a=&t=` | that token | one click: no more of them; reports go on |
 
 A terminal's session is refused on all of them.
 
@@ -2058,6 +2108,50 @@ with a typed address get the confirmation email at their next slot in place of a
 the deploy, up to a day before that email. The migration can stay after a rollback of the worker, but the older code
 writes to unconfirmed addresses again, those of people who were told that nothing is sent before they confirm: fix
 forward instead.
+
+### Emails from Karan
+
+The first emails a new account gets are from a person: Karan, at karan@genclass.dev, plain text, written so that somebody
+answers (owner request, 2026-12-25). `src/founder-email.ts` has the texts, `src/founder.ts` who gets which and when,
+`src/founder-routes.ts` the page that stops them; `reportSweep` runs them last, once an hour.
+
+| email | when | what it says |
+|---|---|---|
+| welcome | 20 minutes to 8 days after signing up | who he is, why GenClass exists, what are you building |
+| stuck | 2 days later, no page has reported | the next step for that account: no app yet, an app, or an app whose code has GenClass in it |
+| live | 3 days after the first page reported | page loads, the problem that stands out, and one thing they have not used (`genclass fix`, live fixing, recordings) |
+| story | 7 days after "live" | how GenClass learned what a bug is |
+
+- **Who.** Accounts made at or after `FOUNDER_EMAILS_FROM`, with a confirmed address (GitHub accounts have none), reports
+  not off, not on genclass.dev/unsubscribe, and one account per mailbox. A Shopify store's owner gets no "stuck" and no
+  terminal command.
+- **How often.** Four at most, two days apart or more, 14:00 to 22:00 UTC, none in an hour that already sent the account a
+  report, none after 45 days. In exchange these accounts get no setup reminder from report@.
+- **What ends them.** A reply, the link in the last line (`List-Unsubscribe` one-click too), or reports turned off.
+- **Replies.** `email()` in `src/index.ts` forwards mail to karan@ to `FOUNDER_INBOX` first, then notes the time of the
+  reply. Its text is never stored. Out-of-office answers and list mail are not replies.
+- **Numbers.** `scripts/founder-numbers.sql`: welcomed, replied, stopped, apps added and first data within 14 days, and
+  paying, for the accounts since the emails and the 12 weeks before. The command is at its top.
+
+Turning them on (owner steps, in this order):
+
+1. Migration 0050, before the deploy: `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`. And
+   genclass.dev's own `/privacy` says what PRIVACY.md says, since names are kept from the start date on.
+2. `FOUNDER_EMAILS_FROM` in `wrangler.toml` (commented out): the day they begin. `FOUNDER_ADDRESS`, a var too, puts the
+   company's postal address in the last lines.
+3. The secret with his own inbox, which must be a verified Email Routing destination. It is not in this public repository:
+   `npx --yes wrangler@4 secret put FOUNDER_INBOX`.
+4. Deploy.
+5. Only then point the Email Routing rule for karan@genclass.dev at this worker (`genclass-telemetry`). Before the deploy
+   it would lose his mail. Until it is done replies reach him as before, but are not counted and do not end the emails.
+
+To stop them all, take `FOUNDER_EMAILS_FROM` out and deploy. The routing rule and the migration can stay.
+
+### Migration 0050 (`migrations/0050_founder_emails.sql`)
+
+`accounts.first_name` and the table `founder_emails` (one row per account and email, reply or stop; deleted with the
+account). Additive. Until it is applied no email is sent and no name is kept; everything else works. Applied while
+`FOUNDER_EMAILS_FROM` is unset, it stays empty: a first name is kept only for an account that gets the emails.
 
 ## Self-host the collector (private mode)
 
@@ -2096,7 +2190,7 @@ GenClass.init({ token: "gc_...", telemetry: { endpoint: "https://<your worker>/v
 
 ```html
 <script>window.GENCLASS_CONFIG = { telemetry: { endpoint: "https://<your worker>/v1/events" } };</script>
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-token="gc_..."></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5" data-token="gc_..."></script>
 ```
 
 Accounts work on it as on genclass.dev (an email and a password, and passkeys; Google and GitHub with your own OAuth
