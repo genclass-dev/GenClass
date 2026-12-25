@@ -184,6 +184,12 @@ describe("the hourly run", () => {
     expect(w.sql.rows("SELECT kind, ok FROM founder_emails")).toEqual([{ kind: "stuck", ok: 1 }, { kind: "welcome", ok: 1 }]);
   });
 
+  it("the last lines hold the postal address of the secret FOUNDER_ADDRESS, as `secret put` saves a piped one", async () => {
+    const w = await world({ FOUNDER_ADDRESS: "1 Main St, Toronto, Ontario\n" });
+    await w.sweep(1);
+    expect(w.karan()[0]!.text).toContain("\n--\nGenClass, Inc., 1 Main St, Toronto, Ontario\n");
+  });
+
   it("a new terminal on such an account is still told by report@", async () => {
     const w = await world();
     await cliToken(w.env, w.cookie);
