@@ -369,6 +369,7 @@ function statusLine(v: BillingView, plan: Plan): string {
   if (v.access.source === "open") return `This server gives every account everything in <b>${esc(v.access.plan.name)}</b>: it sells no plans (PLAN_GATES is open).`;
   if (lifetime(v.access)) return lifetimeLine(v);
   if (plan.id === "free") {
+    if (v.access.source === "comp" && v.access.capped && v.access.until) return `You have <b>${esc(v.access.plan.name)}</b> until ${esc(v.access.until.slice(0, 10))} from your event code, for ${lifetimeLimits(v.access.plan)}. There is no subscription: nothing renews, nothing is billed, and after that day you are on Free.`;
     if (v.access.source === "comp") return `You have <b>${esc(v.access.plan.name)}</b>, set up by GenClass. Questions: <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.`;
     const overdue = !!b.subscription_id && (b.subscription_status === "past_due" || b.subscription_status === "unpaid");
     // a subscription not ended while the account reads as Free, with nothing sold on the site (or a stored plan GenClass
@@ -545,7 +546,7 @@ function planState(v: BillingView, plan: Plan): string {
   const b = v.billing;
   if (v.access.source === "open") return "Everything, on this server";
   if (lifetime(v.access)) return "For life, from AppSumo";
-  if (v.access.source === "comp") return "Set up by GenClass";
+  if (v.access.source === "comp") return v.access.capped && v.access.until ? `From your event code, until ${esc(v.access.until.slice(0, 10))}` : "Set up by GenClass";
   if (plan.id === "free" || !b.subscription_id) return plan.id === "free" ? "No subscription" : "Set up by GenClass";
   if (b.subscription_status === "past_due" || b.subscription_status === "unpaid") return "Payment due: see Manage billing";
   if (b.cancel_at_period_end) return `Ends ${day(b.current_period_end)}`;

@@ -64,6 +64,7 @@ import { routeBilling } from "./billing.js";
 import { routeTeam } from "./team-routes.js";
 import { routeMove } from "./move.js";
 import { routeAppsumo } from "./appsumo.js";
+import { routeEventCodes } from "./event-codes.js";
 import { routeReport } from "./report-routes.js";
 import { routeCyber } from "./cyber.js";
 import { routeInsights } from "./cluks-insights.js";
@@ -335,6 +336,9 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // AppSumo codes (src/appsumo.ts): the redeem page /account/appsumo and /api/account/appsumo, before the account routes
   const appsumo = await routeAppsumo(request, url, path, env, opts);
   if (appsumo) return appsumo;
+  // event codes (src/event-codes.ts): the redeem page /account/event and /api/account/event, before the account routes
+  const event = await routeEventCodes(request, url, path, env, opts);
+  if (event) return event;
   // Cyber Safe (src/cyber.ts): /api/account/projects/<id>/cyber (signed in) and /api/cyber/check (public), before the account routes
   if (path === "/api/cyber/check" || /^\/api\/account\/projects\/[^/]+\/cyber$/.test(path)) {
     const cc = path === "/api/cyber/check" ? null : accountContext(request, url, env, opts);

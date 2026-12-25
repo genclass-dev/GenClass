@@ -283,11 +283,12 @@ export const RECORDINGS_MOST = 1_000_000;
 /**
  * The apps whose recordings count together, as SQL that takes the app's token twice: the app itself, and for an account
  * with an AppSumo lifetime grant (plans.ts isLifetime) every app of that account. A lifetime code is paid once, so its
- * month is one total; counted per app it was ten times the plan's number, every month, for life (2026-12-23).
+ * month is one total; counted per app it was ten times the plan's number, every month, for life (2026-12-23). A grant
+ * from an event code (plans.ts ownLimits) is counted the same way while it runs.
  */
 const COUNTED_TOGETHER =
   "(SELECT ? UNION SELECT q.token FROM projects p JOIN accounts a ON a.id = p.account_id JOIN projects q ON q.account_id = a.id " +
-  `WHERE p.token = ? AND a.comp_until = '${LIFETIME_UNTIL}')`;
+  `WHERE p.token = ? AND (a.comp_until = '${LIFETIME_UNTIL}' OR (a.comp_own_limits = a.comp_until AND a.comp_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))))`;
 
 /** This month's recordings: `used` is what the plan's limit counts, `here` is this app's own part of it. */
 async function monthCount(db: D1Like, token: string, now: Date): Promise<{ used: number; here: number }> {
