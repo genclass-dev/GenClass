@@ -29,6 +29,8 @@ routes = [
   # GenClass for Shopify (src/shopify/*, shopify-app/README.md): the embedded app, its API and webhooks, and the
   # runtime's files for storefronts. "Add to my GenClass account" is under /account and /api above.
   { pattern = "genclass.dev/shopify*", zone_name = "genclass.dev" },
+  # Shared clips (src/share.ts): the public page of one link.
+  { pattern = "genclass.dev/s/*", zone_name = "genclass.dev" },
 ]
 
 # Account settings. Production uses the defaults in src/auth.ts (AUTH_ORIGIN https://genclass.dev, AUTH_RP_ID

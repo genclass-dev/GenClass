@@ -13,6 +13,12 @@
 - **`init` knows TanStack Start.** It adds the import to `src/client.tsx`, or creates that file as the framework's own
   default client entry with GenClass first. If your version's default differs from the one `init` knows, it changes
   nothing and says what to create. Before, it took the app for Vite + React and stopped because it found no entry file.
+- **A recording marks each live fix.** With `watch` on and in `guard` or `heal`, a fix that ran is one event in the
+  recording: what GenClass did and the problem it answered, two words from its own lists, no page text
+  (TELEMETRY.md). The dashboard shows it on the replay's timeline, and its owner can share a clip of that moment.
+- **The console says who found the problems.** Once per page, after the diagnostics notice: `GenClass finds this app's
+  bugs as they happen: https://genclass.dev/?src=console`. Not on local hosts, nor with telemetry off or `report` set to
+  anything but `"console"`. It sends nothing.
 
 ## 0.3.4 (2026-12-23)
 

@@ -143,9 +143,11 @@ describe("dashboard: JavaScript errors from recordings, and what Cluks says of t
     expect(r.text(`${first} h3`)).toBe(`${MSG}JavaScript error`);
     expect(r.text(`${first} .top > .bdg`)).toBe("3 visits");
     expect(r.text(`${first} .mono`)).toBe("/checkout");
-    expect(r.text(`${first} .seen`)).toBe("Checked by Cluks: 9 of 377 visits in the last 30 days, 4 left right after. Watch it");
+    expect(r.text(`${first} .seen`)).toBe("Checked by Cluks: 9 of 377 visits in the last 30 days, 4 left right after. Watch it Share it");
     expect(r.text(first)).toContain("They pressed Pay and nothing happened.");
     const a = r.doc.querySelector(`${first} .seen a`)!;
+    // the owner can share it from here: the same moment, with the Share panel open (src/share-ui.ts)
+    expect(r.doc.querySelectorAll(`${first} .seen a`)[1]!.getAttribute("href")).toBe(`/account/apps/${ID}?rec=00000000000000aa&at=42000&share=1#recordings`);
     expect(a.getAttribute("href")).toBe(`/account/apps/${ID}?rec=00000000000000aa&at=42000#recordings`);
     // with the player on the page it opens there, at that moment
     const played: unknown[] = [];
@@ -174,7 +176,7 @@ describe("dashboard: JavaScript errors from recordings, and what Cluks says of t
     const r = await open(stats(KINDS_1, CHECKS_1), answer([rec({ kind: "duplicate", what: "", title: "", visits: 2, left: 0, again: 2, checked: { ...CHECKED, seen: "They paid twice." } })]));
     // Cluks saw it stop someone: before the check that is more frequent
     expect(r.text("#advisor article:first-of-type h3")).toBe("Double submits");
-    expect(r.text("#advisor article:first-of-type .seen")).toBe("Checked by Cluks: 9 of 377 visits in the last 30 days on /checkout, 4 left right after. Watch it");
+    expect(r.text("#advisor article:first-of-type .seen")).toBe("Checked by Cluks: 9 of 377 visits in the last 30 days on /checkout, 4 left right after. Watch it Share it");
     expect(r.text("#advisor article:first-of-type .top > .bdg")).toBe("4 times");
     expect(r.doc.querySelectorAll("#issues > .find")).toHaveLength(3);
     await r.close();

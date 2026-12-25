@@ -13,6 +13,7 @@ import { REPORT_CRON } from "./report.js";
 import { reportRetention, reportSweep } from "./report-sweep.js";
 import { recordingSweep, watchRetention } from "./watch.js";
 import { storySweep } from "./watch-heat.js";
+import { shareSweep } from "./share-store.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
 export { WatchRoom } from "./watch.js";
 
@@ -43,7 +44,8 @@ export default {
    * Daily, and for any other trigger (a collector whose configuration has only the daily one): delete dashboard rows,
    * export copies and their index past each plan's retention (src/plans.ts; R2's lifecycle rules expire events/ after
    * 90 days and export/ after a year), and expired sign-in challenges, device codes and sessions, what the GitHub
-   * App no longer needs (handled delivery ids, closed pull requests' rows) and installs of apps that are gone. Then the GitHub App's owed reviews, as
+   * App no longer needs (handled delivery ids, closed pull requests' rows), installs of apps that are gone and shared
+   * clips whose link ended (src/share-store.ts). Then the GitHub App's owed reviews, as
    * above.
    */
   async scheduled(event: { cron?: string } | null | undefined, env: Env, ctx: Ctx): Promise<void> {
@@ -66,6 +68,6 @@ export default {
     }
     const now = new Date();
     // each sweep on its own: the GitHub App's tables may not exist yet on a database whose migration 0013 is not applied
-    ctx.waitUntil(Promise.all([planRetention(db, now, env.BUCKET, stripeMode(env)), authRetention(db, now).catch(() => undefined), githubRetention(db, now).catch(() => undefined), suggestRetention(db, now).catch(() => undefined), reportRetention(db, now).catch(() => undefined), watchRetention(db, env.BUCKET, now).catch(() => undefined), githubSweep(env).catch(() => undefined), installRetention(db)]));
+    ctx.waitUntil(Promise.all([planRetention(db, now, env.BUCKET, stripeMode(env)), authRetention(db, now).catch(() => undefined), githubRetention(db, now).catch(() => undefined), suggestRetention(db, now).catch(() => undefined), reportRetention(db, now).catch(() => undefined), watchRetention(db, env.BUCKET, now).catch(() => undefined), shareSweep(db, env.BUCKET, now).catch(() => undefined), githubSweep(env).catch(() => undefined), installRetention(db)]));
   },
 };

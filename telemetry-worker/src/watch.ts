@@ -34,6 +34,7 @@ import { readCapped } from "./http.js";
 import { pageName } from "./names.mjs";
 import { ownerOf } from "./paid.js";
 import { FREE, firstPlanWith, GRANT_PLAN, hasLiveWatch, LIFETIME_UNTIL, planGatesOpen, recordingsLimit, stripeMode, type Plan } from "./plans.js";
+import { forgetShares } from "./share-store.js";
 import { monthOf } from "./usage.js";
 import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, readAnswer, recProblems, saveVitals, storyAnswer } from "./watch-heat.js";
 
@@ -200,7 +201,7 @@ const changesOf = (r: unknown): number => {
   return Number(x?.meta?.changes ?? x?.changes ?? 0) || 0;
 };
 
-async function gzip(text: string): Promise<Uint8Array> {
+export async function gzip(text: string): Promise<Uint8Array> {
   const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
@@ -632,6 +633,8 @@ export async function watchApi(
     const row = await db.prepare("SELECT rec FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).first();
     if (!row) return json(404, { ok: false, error: "not found" });
     await db.prepare(`${FORGET} token = ? AND rec = ?`).bind(FORGOTTEN, token, m[1]!).run();
+    // the links made from it end now, before anything that can fail
+    await forgetShares(db, env.BUCKET, { token, rec: m[1]! });
     await forgetHeat(db, token, m[1]!);
     if (!(await deleteChunks(env.BUCKET, recPrefix(token, m[1]!)).catch(() => false))) return json(503, { ok: false, error: "not all of the recording is deleted yet; try again" });
     await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(token, m[1]!).run();
@@ -681,6 +684,8 @@ const FORGOTTEN = new Date(0).toISOString();
 export async function forgetRecordings(db: D1Like, bucket: BucketLike, tokens: string[]): Promise<void> {
   for (const t of tokens) {
     await db.prepare(`${FORGET} token = ?`).bind(FORGOTTEN, t).run().catch(() => undefined);
+    // the links made from them end first: they are open to anyone
+    await forgetShares(db, bucket, { token: t });
     await forgetHeat(db, t);
     // on its own: the table comes with migration 0034
     await db.prepare("DELETE FROM cluks_insights WHERE token = ?").bind(t).run().catch(() => undefined);
@@ -868,6 +873,7 @@ export async function forgetAccountVisits(db: D1Like, bucket: BucketLike, accoun
   for (const table of ["watch_stories", "watch_vitals"]) await db.prepare(`DELETE FROM ${table} WHERE ${theirs}`).bind(accountId).run().catch(() => undefined);
   const mine = await db.prepare("SELECT token, rec FROM watch_accounts WHERE account_id = ? LIMIT ?").bind(accountId, max).all<{ token: string; rec: string }>();
   for (const r of mine.results) {
+    await forgetShares(db, bucket, { token: r.token, rec: r.rec });
     // chunks that are still there keep their row: the sweep finds them by it
     if (!(await deleteChunks(bucket, recPrefix(r.token, r.rec)).catch(() => false))) continue;
     await db.prepare("DELETE FROM watch_recordings WHERE token = ? AND rec = ?").bind(r.token, r.rec).run().catch(() => undefined);
@@ -880,9 +886,10 @@ export async function forgetAccountVisits(db: D1Like, bucket: BucketLike, accoun
 /**
  * GET /dashboard-frame: the empty document the dashboard rebuilds a recorded page in (src/watch-ui.ts). Its own policy:
  * the recorded page's styles, images and fonts load, nothing runs (no script source at all, and the frame is
- * sandboxed without allow-scripts), nothing is sent (no connect, form or frame source), no referrer.
+ * sandboxed without allow-scripts), nothing is sent (no connect, form or frame source), no referrer. `images: false`
+ * (?images=0, a shared clip without images: src/share-clip.ts): nothing is loaded from any address either.
  */
-export function framePage(): Response {
+export function framePage(images = true): Response {
   return new Response('<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"></head><body></body></html>', {
     status: 200,
     headers: {
@@ -891,7 +898,7 @@ export function framePage(): Response {
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "content-security-policy":
-        "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' https: http:; img-src https: http: data: blob:; font-src https: http: data:; media-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'self'",
+        `default-src 'none'; script-src 'none'; ${images ? "style-src 'unsafe-inline' https: http:; img-src https: http: data: blob:; font-src https: http: data:" : "style-src 'unsafe-inline'; img-src data:; font-src data:"}; media-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'self'`,
     },
   });
 }
