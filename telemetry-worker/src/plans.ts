@@ -472,8 +472,12 @@ export interface Access {
   test?: boolean;
 }
 
-/** Somebody pays for this plan, or GenClass gave it: not Free, and not a Shopify store's test charge. */
-export const pays = (a: Access): boolean => a.source !== null && a.test !== true;
+/**
+ * Somebody pays for this plan, or GenClass gave it by hand or for life: not Free, not a Shopify store's test charge, and
+ * not an event code's days (capped), which hundreds of people can have on one weekend. It decides the part of the day's
+ * model calls an account draws on (src/model-budget.ts), so an event never uses up what is kept for customers.
+ */
+export const pays = (a: Access): boolean => a.source !== null && a.test !== true && a.capped !== true;
 
 /**
  * The end date of an AppSumo lifetime grant (src/appsumo.ts): a grant with exactly this comp_until is the plan for

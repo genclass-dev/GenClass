@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { normaliseEventCode } from "../src/event-codes.js";
-import { accessOf, appsCovered, planById } from "../src/plans.js";
+import { personShare } from "../src/model-budget.js";
+import { accessOf, appsCovered, pays, planById, projectAccess } from "../src/plans.js";
 import { eventSql, makeEventCode } from "../scripts/event-codes.mjs";
 import { call, cliToken, now, resetClock, setup, signedIn } from "./account-helpers.js";
 
@@ -41,6 +42,23 @@ describe("event codes: redeeming", () => {
     sql.db.prepare("UPDATE accounts SET comp_until = ?, comp_own_limits = ? WHERE id = ?").run(later(-1), later(-1), me.account.id);
     expect((await redeem(env, me.cookie, code)).status).toBe(410);
     expect(accessOf(row(sql, me.account.id), null, now()).plan.id).toBe("free");
+  });
+
+  it("draws on Free's part of the day's model calls, never on what is kept for customers; a grant by hand still does", async () => {
+    const { env, sql } = setup({});
+    const me = await signedIn(env);
+    expect((await redeem(env, me.cookie, add(sql))).status).toBe(200);
+    const mine = accessOf(row(sql, me.account.id), null, now());
+    expect(mine.plan.id).toBe("team");
+    expect(pays(mine)).toBe(false);
+    expect(await personShare({ email_verified: 1 }, async () => pays(mine))).toBe("verified");
+    // an app of the account too, which is what the background's share asks about
+    sql.db.prepare("INSERT INTO projects (token, secret_hash, name, created, account_id) VALUES ('tok_event', 'h', 'Demo', ?, ?)").run(now().toISOString(), me.account.id);
+    const app = await projectAccess(sql.api, sql.rows("SELECT * FROM projects WHERE token = 'tok_event'")[0] as any, env, now());
+    expect(app.plan.id).toBe("team");
+    expect(pays(app)).toBe(false);
+    sql.db.prepare("UPDATE accounts SET comp_until = ? WHERE id = ?").run(later(400), me.account.id);
+    expect(pays(accessOf(row(sql, me.account.id), null, now()))).toBe(true);
   });
 
   it("a grant given by hand afterwards is an ordinary one: every app, no seat limit", async () => {

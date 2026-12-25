@@ -1677,7 +1677,7 @@ anyone sends: 1,000 times 24,000 tokens out and 96,000 in. If the model or its p
 | who | part of the day's calls | at the default |
 |---|---|---|
 | accounts and stores whose plan somebody pays for or GenClass gave | everything that is left, and always at least 20% | 200 to 1,000 |
-| accounts on Free with a verified email, Google or GitHub | at most 35% | 350 |
+| accounts on Free, or on an event code's days, with a verified email, Google or GitHub | at most 35% | 350 |
 | accounts on Free that have shown none of these | at most 15% | 150 |
 | Shopify stores on the free plan or a test charge | at most 10% | 100 |
 | the background: suggestions made ahead and report summaries | at most 20%, of which Free accounts and free stores at most 15%, and unverified accounts at most 10% | 200, 150 and 100 |
