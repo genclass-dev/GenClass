@@ -95,7 +95,7 @@ Don't want emails from me? This stops them: https://genclass.dev/account/from-ka
   it("live: the numbers, what stands out, and one thing they have not used", () => {
     expect(liveTold({ top: { kind: "failing", count: 12 }, any: true })).toContain("214 page loads on Fernly in the last week, and what I'd look at first is a request that keeps failing. It saw that 12 times.");
     expect(liveTold({ top: { kind: "failing", count: 12 }, any: true })).toContain("npx genclass fix");
-    expect(liveTold({ top: { kind: "failing", count: 1 }, any: true, observing: true }, { terminal: true })).toMatch(/It saw that once\.[^]*only watching Fernly right now[^]*init --mode heal/);
+    expect(liveTold({ top: { kind: "failing", count: 1 }, any: true, observing: true }, { terminal: true })).toMatch(/It saw that once\.[^]*only watching Fernly right now[^]*init --mode guard/);
     expect(liveTold({ loads: 1, recordings: 1 })).toMatch(/1 page load on Fernly in the last week, and it hasn't caught anything breaking\.[^]*There is 1 recording on/);
     expect(liveTold({ any: true })).toContain("so far it only found small things");
     expect(founderEmail("live", told())).toBeNull();
