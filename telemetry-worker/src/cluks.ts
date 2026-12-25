@@ -21,7 +21,9 @@
 // - GenClass only. The model is told to answer only about GenClass and the person's GenClass account; when it says a
 //   question is about something else (not_about_genclass), the answer is OFF_TOPIC and nothing else.
 // - Limits: AUTH_LIMIT's budget per account (overBudget "cluks"), CLUKS_PER_DAY questions per account and UTC day (the
-//   count suggest_usage keeps, under "cluks:<account id>": a number, nothing of what was asked), and the sizes below.
+//   count suggest_usage keeps, under "cluks:<account id>" and what else src/suggest.ts runKeys names: a number, nothing
+//   of what was asked), the server's ceiling on
+//   model calls a day (src/model-budget.ts: past it `why` is "busy" and the question is not counted), and the sizes below.
 //   Token counts and costs are never stored or shown (the owner's rule).
 // - Nothing asked or answered is stored or logged here. The key is read in src/suggest.ts (modelResponse) and nowhere
 //   else; without it the panel says Cluks is not set up on this server.
@@ -30,13 +32,17 @@
 import { appDigest } from "./ask.js";
 import { accountContext, accountProjects, fail, glance, readableProject, readJson, type Auth, type C } from "./auth.js";
 import { browserRead, browserWrite, overBudget, tooMany } from "./billing.js";
+import { workingAccess } from "./cli.js";
 import type { Env, HandleOptions } from "./collector.js";
 import { PROJECT_ID_RE, sanitizeName, stats, stripProblems, type Project } from "./dashboard.js";
 import { json } from "./http.js";
+import { personShare, type ModelCaller } from "./model-budget.js";
 import { ACCOUNT_ID_RE, maskEmail } from "./move.js";
 import { accountBilling, countryOf, hasAnalytics, hasDashboard, hasProblems, PAID_PLANS, pitchLines, priceText, problemsLock, projectAccess, type Access } from "./plans.js";
 import { EVERY, EVERY_WORDS, everyOf, type Every } from "./report.js";
-import { claimRun, hasModel, line, modelResponse, usedToday, type ModelToolCall } from "./suggest.js";
+import { mailOf, type MailState } from "./report-confirm.js";
+import { claimRun, giveBackRun, hasModel, line, modelResponse, runKeys, usedToday, type ModelToolCall } from "./suggest.js";
+import { SHOPIFY_GUIDE } from "./shopify/guide.js";
 import { membershipsOf, teamOf } from "./team.js";
 
 /** The largest request body read. */
@@ -120,7 +126,7 @@ export function readCluks(body: Record<string, unknown>): CluksQuestion | string
 
 // --------------------------------------------------------------------------------------------- the docs
 
-interface Docs {
+export interface Docs {
   sections: [string, string, string][];
   lengths: number[];
   index: Record<string, number[]>;
@@ -128,7 +134,7 @@ interface Docs {
 let docs: Docs | null | undefined;
 
 /** GenClass's docs as scripts/cluks-docs.mjs cut them (generated/cluks-docs.ts), once per isolate; null without them. */
-async function loadDocs(): Promise<Docs | null> {
+export async function loadDocs(): Promise<Docs | null> {
   if (docs !== undefined) return docs;
   try {
     docs = ((await import("../generated/cluks-docs.js")) as { DOCS: Docs }).DOCS;
@@ -194,14 +200,14 @@ export function searchDocs(d: Docs, text: string, maxSections = DOC_SECTIONS, ma
 
 /** The places Cluks can open: where each is, what it is called and what it shows (the dashboard's own words). */
 export const PLACES: Record<string, { label: string; app: boolean; owner?: boolean; at: (id: string) => string; about: string }> = {
-  overview: { label: "Project overview", app: true, at: (id) => `/account/apps/${id}#top`, about: "the status line (how the app is doing), the key numbers, problems over time, and Needs attention: the worst problems first, each with a prompt for a coding agent" },
+  overview: { label: "Project overview", app: true, at: (id) => `/account/apps/${id}#top`, about: "the status line (how the app is doing), the key numbers, problems over time, To fix: the worst problems first, each with a prompt for a coding agent, and Going well: purchases, sign-ups and where visits came from" },
   problems: { label: "Problems", app: true, at: (id) => `/account/apps/${id}#found`, about: "every kind of problem GenClass found, where it happened, how to fix it, and possible issues (lower confidence)" },
   pages: { label: "Pages", app: true, at: (id) => `/account/apps/${id}#where`, about: "which pages have problems, worst first" },
   actions: { label: "Actions", app: true, at: (id) => `/account/apps/${id}#did`, about: "where GenClass stepped in on a page, and what it did" },
   activity: { label: "Activity", app: true, at: (id) => `/account/apps/${id}#recent-s`, about: "the latest detections, newest first" },
   live_watch: { label: "Live Watch", app: true, at: (id) => `/account/apps/${id}#live`, about: "every visitor's screen as it happens (beta)" },
   recordings: { label: "Recordings", app: true, at: (id) => `/account/apps/${id}#recordings`, about: "replays of visits: every page, click and scroll, with typed text hidden" },
-  visitors: { label: "Visitors", app: true, at: (id) => `/account/apps/${id}#visits`, about: "visits, sessions, sources, devices, entry and exit pages, funnels, clicks, rage clicks, dead clicks and navigation" },
+  visitors: { label: "Visitors", app: true, at: (id) => `/account/apps/${id}#visits`, about: "visits, sessions, sources, devices, entry and exit pages, funnels, good events (the pages that mean a purchase, a sign-up or a form), clicks, rage clicks, dead clicks and navigation" },
   health: { label: "Health", app: true, at: (id) => `/account/apps/${id}#health-s`, about: "whether GenClass runs well on visitors' devices: model loading, latency, fail-opens" },
   mcp: { label: "MCP", app: true, at: (id) => `/account/apps/${id}#mcp`, about: "connecting a coding agent (Claude Code, Codex, Cursor) so it can read these problems and fix them; the agent link" },
   closed_loop: { label: "Closed loop", app: true, at: (id) => `/account/apps/${id}#loop`, about: "how the coding agent finds, fixes and proves each problem" },
@@ -236,7 +242,7 @@ interface AppFact {
 }
 
 /** What the model is told about the signed-in account, and the apps the actions may name. */
-export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): Promise<{ facts: Record<string, unknown>; apps: Map<string, AppFact>; current: AppFact | null; alerts: boolean; covered: { used: number; of: number | null } }> {
+export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): Promise<{ facts: Record<string, unknown>; apps: Map<string, AppFact>; current: AppFact | null; alerts: boolean; covered: { used: number; of: number | null }; shopify: boolean }> {
   const id = a.account.id;
   const g = await glance(c, a);
   const billing = await accountBilling(c.db, id, c.env);
@@ -245,19 +251,34 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
   for (const p of list) apps.set(p.id!, { p, mine: p.account_id === id, access: await projectAccess(c.db, p, c.env, c.now) });
 
   // every app's last 7 days in one read: the totals its dashboard shows first
-  const since = new Date(c.now.getTime() - 6 * 86_400_000).toISOString().slice(0, 10);
+  const days = Array.from({ length: 7 }, (_, i) => new Date(c.now.getTime() - i * 86_400_000).toISOString().slice(0, 10));
   const totals = new Map<string, Record<string, number>>();
   if (list.length) {
     try {
       const r = await c.db
         .prepare(
-          `SELECT token, metric, SUM(count) AS c FROM daily WHERE token IN (${list.map(() => "?").join(", ")}) AND day >= ? AND ((key = '' AND metric IN ('sessions', 'detections', 'possible', 'checks', 'ix_sessions')) OR (metric = 'intervention' AND key <> '')) GROUP BY token, metric`,
+          // by the primary key: these metrics' rows and no other counter of the apps
+          "SELECT d.token AS token, d.metric AS metric, SUM(d.count) AS c FROM json_each(?1) t CROSS JOIN json_each(?2) b CROSS JOIN json_each(?3) m CROSS JOIN daily d " +
+            "WHERE d.token = t.value AND d.day = b.value AND d.metric = m.value AND (d.key <> '') = (d.metric = 'intervention') GROUP BY d.token, d.metric",
         )
-        .bind(...list.map((p) => p.token), since)
+        .bind(JSON.stringify(list.map((p) => p.token)), JSON.stringify(days), JSON.stringify(["sessions", "detections", "possible", "checks", "ix_sessions", "intervention"]))
         .all<{ token: string; metric: string; c: number }>();
       for (const row of r.results ?? []) (totals.get(row.token) ?? totals.set(row.token, {}).get(row.token)!)[row.metric] = Number(row.c) || 0;
     } catch {
       /* no numbers: the apps are still listed */
+    }
+  }
+  // the apps that are Shopify stores (GenClass for Shopify, src/shopify/): Cluks says their fixes in Shopify's terms
+  const stores = new Map<string, { shop: string; domain: string | null }>();
+  if (list.length) {
+    try {
+      const r = await c.db
+        .prepare(`SELECT token, shop, domain FROM shopify_shops WHERE token IN (${list.map(() => "?").join(", ")}) AND uninstalled IS NULL`)
+        .bind(...list.map((p) => p.token))
+        .all<{ token: string; shop: string; domain: string | null }>();
+      for (const row of r.results ?? []) stores.set(row.token, { shop: row.shop, domain: row.domain });
+    } catch {
+      /* before migration 0042: no stores */
     }
   }
   const owners = new Map((await membershipsOf(c.db, c.env, id, c.now)).map((t) => [t.ownerId, t]));
@@ -271,7 +292,8 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
       owner: mine ? "you" : `a team you are in (${maskEmail(team?.email ?? null)}): you can read it, not change it`,
       plan: access.plan.name,
       ...(access.locked ? { locked: "this app's dashboard waits for a plan that covers it (its plan page says which)" } : {}),
-      connected: p.first_event ? "yes, it has sent pages" : "not yet: no page has arrived (Connect shows how to add GenClass)",
+      ...(stores.has(p.token) ? { shopify_store: { store: stores.get(p.token)!.shop, address: stores.get(p.token)!.domain, how_genclass_runs: "the GenClass app for Shopify: its theme app embed, turned on in the store's theme editor; its settings are on the app's Settings page in the Shopify admin" } } : {}),
+      connected: p.first_event ? "yes, it has sent pages" : stores.has(p.token) ? "not yet: no page has arrived (in Shopify: open the GenClass app and press Turn on GenClass, then Save in the theme editor)" : "not yet: no page has arrived (Connect shows how to add GenClass)",
       last_page_received: p.last_event,
       created: p.created,
       ...(hasDashboard(access)
@@ -330,7 +352,14 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
     const r = await c.db.prepare("SELECT report_every, report_alerts, report_next FROM accounts WHERE id = ?").bind(id).first<{ report_every: string | null; report_alerts: number | null; report_next: string | null }>();
     const every = everyOf(r?.report_every);
     alerts = (r?.report_alerts ?? 1) === 1;
-    reports = { how_often: REPORT_WORDS[every], every, alerts: alerts ? "on" : "off", next: every === "off" ? null : (r?.report_next ?? null), sent_to: a.account.email ? "the account's email address" : "nobody: the account has no email address" };
+    const mail = await mailOf(c.db, id, a.account.email);
+    // why nothing is sent although a schedule is set (src/report-confirm.ts); Cluks can say it, and only the mailbox can change it
+    const waits: Partial<Record<MailState, string>> = {
+      unconfirmed: "nobody yet: the account's email address is not confirmed. Open the confirmation email and press Confirm this address, or send it again from /account/report",
+      stopped: "nobody: the emails were stopped from a link in one of them. A new confirmation link from /account/report starts them again",
+      blocked: "nobody: somebody with that mailbox said that an account with this address was not theirs. Only a person at GenClass can undo that: write to mehar@genclass.dev from that address",
+    };
+    reports = { how_often: REPORT_WORDS[every], every, alerts: alerts ? "on" : "off", next: every === "off" || mail.state !== "ok" ? null : (r?.report_next ?? null), sent_to: a.account.email ? (waits[mail.state] ?? "the account's email address") : "nobody: the account has no email address" };
   } catch {
     reports = { available: false };
   }
@@ -381,7 +410,7 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
     email_reports: reports,
     move_requests: moves,
   };
-  return { facts, apps, current, alerts, covered: g.apps };
+  return { facts, apps, current, alerts, covered: g.apps, shopify: stores.size > 0 };
 }
 
 // --------------------------------------------------------------------------------------------- the model
@@ -559,9 +588,9 @@ async function ask(c: C, f: Fetch): Promise<Response> {
   if (!hasModel(c.env)) return json(200, { ok: true, ready: false, reply: null, actions: [], why: "not-set-up" });
   if (await overBudget(c.env.AUTH_LIMIT, "cluks", a.account.id)) return tooMany();
   // a count per account and UTC day, nothing of the question (suggest_usage, its own key)
-  const key = `cluks:${a.account.id}`;
-  if ((await claimRun(c.db, key, c.now, CLUKS_PER_DAY)) === null) {
-    const full = (await usedToday(c.db, key, c.now)) >= CLUKS_PER_DAY;
+  const runs = await runKeys(a.account, c.now, "cluks:");
+  if ((await claimRun(c.db, runs, c.now, CLUKS_PER_DAY)) === null) {
+    const full = (await usedToday(c.db, runs, c.now)) >= CLUKS_PER_DAY;
     return json(200, { ok: true, ready: true, reply: null, actions: [], why: full ? "limit" : "failed" });
   }
   const ctx = await accountFacts(c, a, q.page);
@@ -569,14 +598,16 @@ async function ask(c: C, f: Fetch): Promise<Response> {
   const lastUser = [...q.history].reverse().find((t) => t.role === "user")?.content ?? "";
   const excerpts = d ? searchDocs(d, `${q.question}\n${lastUser}`) : [];
   const docText = excerpts.length ? excerpts.map((x, i) => `[${i + 1}] ${x.source} > ${x.heading}\n${x.text}`).join("\n\n") : "(no excerpts matched)";
+  const who: ModelCaller = { db: c.db, now: c.now, share: await personShare(a.account, async () => (await workingAccess(c, a.account.id)).paying) };
   const msg = await modelResponse(
     c.env,
     f,
+    who,
     "cluks",
     (model) => ({
       model,
       input: [
-        { role: "system", content: `${SYSTEM}\n\nThe dashboard map (open_page places):\n${DASHBOARD_MAP}` },
+        { role: "system", content: `${SYSTEM}\n\nThe dashboard map (open_page places):\n${DASHBOARD_MAP}${ctx.shopify ? `\n\nSome of this account's apps are Shopify stores (shopify_store in the facts). For those apps:\n${SHOPIFY_GUIDE}` : ""}` },
         { role: "user", content: `The account's facts (data):\n${JSON.stringify(ctx.facts)}\n\nExcerpts from GenClass's docs (data):\n${docText}` },
         ...q.history.map((t) => ({ role: t.role, content: t.content })),
         { role: "user", content: q.question },
@@ -589,7 +620,10 @@ async function ask(c: C, f: Fetch): Promise<Response> {
     }),
     CLUKS_TIMEOUT_MS,
   );
-  if (!msg) return json(200, { ok: true, ready: true, reply: null, actions: [], why: "failed" });
+  if (!msg) {
+    if (who.busy) await giveBackRun(c.db, runs, c.now);
+    return json(200, { ok: true, ready: true, reply: null, actions: [], why: who.busy ? "busy" : "failed" });
+  }
   if (msg.tool_calls.some((t) => t.name === "not_about_genclass")) return json(200, { ok: true, ready: true, reply: OFF_TOPIC, actions: [], off_topic: true });
   const typed = [q.question, ...q.history.filter((t) => t.role === "user").map((t) => t.content)].join("\n");
   const actions = actionsFrom(msg.tool_calls, { apps: ctx.apps, current: ctx.current, accountId: a.account.id, typed, alerts: ctx.alerts, covered: ctx.covered });

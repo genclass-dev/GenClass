@@ -21,7 +21,7 @@ import { trialFor } from "../src/billing.js";
 import { resetStripeCache, trialCancelled } from "../src/stripe.js";
 import { resetUsageCache } from "../src/usage.js";
 import { esc, setupCommand, SNIPPET_RUNTIME } from "../src/pages.js";
-import { call, cliToken, createApp, deliver, fakeStripe, GENCLASS_PORTAL, now, price, resetClock, sendBatch, setPlan, setup, signedIn, stripeEvent, subscription, WEBHOOK_SECRET } from "./account-helpers.js";
+import { call, cliToken, confirmMailbox, createApp, deliver, fakeStripe, GENCLASS_PORTAL, now, price, resetClock, sendBatch, setPlan, setup, signedIn, stripeEvent, subscription, WEBHOOK_SECRET } from "./account-helpers.js";
 
 const LIVE = { STRIPE_SECRET_KEY: "sk_live_fake", STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET, STRIPE_PORTAL_CONFIGURATION: GENCLASS_PORTAL };
 const text = async (r: Promise<Response> | Response) => (await r).text();
@@ -832,7 +832,7 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(rail(fresh)).toEqual([["Name your app", "now", "1"], ["Add GenClass", "todo", "2"], ["See your first visit", "todo", "3"]]);
     expect(fresh).toContain("<h2 id=\"wz-h\">What's your app called?</h2>");
     expect(fresh).toMatch(/<input id="appname" type="text" maxlength="80"[^>]* required autofocus/);
-    expect(fresh).toContain('<button class="wz-go" type="submit" id="wz-go"><span>Continue</span></button>');
+    expect(fresh).toContain('<button class="wz-go gl-btn" type="submit" id="wz-go"><span>Continue</span></button>');
     expect(fresh).toContain('gcPost("/api/account/projects", { name: name.value })');
     expect(fresh).not.toContain('id="ob-make"');
     expect(rows(fresh)).toEqual([]);
@@ -841,17 +841,22 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await page();
     expect(rail(made)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "now", "2"], ["See your first visit", "todo", "3"]]);
-    expect(made).toContain('<h2 id="wz-h">Add GenClass to Shop</h2>');
+    expect(made).toContain('<h2 id="wz-h" data-dev>Add GenClass to Shop</h2>');
     expect(made).not.toContain('id="wz-name"');
     expect(made).toContain(`<code id="wz-cmd">${esc(setupCommand(shop.token))}</code>`);
     expect(made).toContain('aria-label="Copy the command that connects Shop"');
-    expect(made).toContain(`<code id="wz-tag">${esc(`<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}" data-token="${shop.token}"></script>`)}</code>`);
+    expect(made).toContain(`<code id="wz-tag">${esc(`<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}" data-token="${shop.token}" data-watch="on"></script>`)}</code>`);
+    // no way but Shopify's starts fixing, and the card says so
+    expect(made).toContain("GenClass starts by watching: it reports problems and changes nothing until you turn live fixing on.");
+    expect(made.split('id="wz-p-shop"')[0]).not.toMatch(/--mode heal|data-mode=(?:"|&#34;)heal/);
+    // what every way turns on is said on the card, with the privacy page and the way off
+    expect(made).toContain("Live Watch comes on, so you can watch and replay visits. What people type is hidden, and visits from the EU, the UK, Switzerland and Quebec, yours included, are never recorded. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
     expect(made).toContain('aria-label="Copy the prompt for your coding agent"');
     // waiting for the first visit, which the page follows; the command's whole setup folded under it
-    expect(made).toContain(`<section class="wz wz-wait" id="wz-wait" data-app="${shop.id}"`);
+    expect(made).toContain(`<section class="wz wz-wait gl" id="wz-wait" data-app="${shop.id}"`);
     expect(made).toContain(`<a href="/account/apps/${shop.id}">Skip for now and open the dashboard</a>`);
-    expect(made).toContain('<details class="gs-other gs-more"><summary>');
-    expect(made).toContain('<button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button>');
+    expect(made).toContain('<details class="gs-other gs-more gl" data-dev><summary>');
+    expect(made).toContain('<button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button>');
     expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>2</b> of 4 done</span>');
     expect(rows(made)).toEqual([
       ["account", "done", "✔", "Account"],
@@ -872,10 +877,16 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     await sendBatch(t.env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
     const live = await page();
     expect(rail(live)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "done", "✔"], ["See your first visit", "done", "✔"]]);
-    expect(live).toContain("Shop is connected</h2>");
-    expect(live).toContain(`<a class="wz-go" href="/account/apps/${shop.id}">Open your dashboard</a>`);
+    expect(live).toContain("<span>Shop is connected</span></h2>");
+    // it starts by watching only; the next thing on the page is the one command that turns live fixing on (2026-12-23)
+    expect(live).toContain("Fix problems live too");
+    expect(live).toContain('data-copy="npx @genclass/runtime init --mode heal"');
+    // init would add GenClass a second time beside a pasted tag, so the card says who the command is for
+    expect(live).toContain("If you added it with the command, run this");
+    expect(live).toContain("Pasted the script tag? Add <code>data-mode=&#34;heal&#34;</code> to it instead.");
+    expect(live).toContain(`<a class="wz-go gl-btn" href="/account/apps/${shop.id}">Open your dashboard</a>`);
     expect(live).not.toContain('id="wz-wait"');
-    expect(live).toContain('<details class="gs-other gs-more" open><summary>');
+    expect(live).toContain('<details class="gs-other gs-more gl" open data-dev><summary>');
     expect(rows(live).map((r) => r.slice(0, 2))).toEqual([["account", "done"], ["runtime", "done"], ["dashboard", "done"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
     expect(live).toContain('<span class="gs-prog" id="gs-prog"><b>4</b> of 4 done</span>');
     expect(live).toContain("signed in, here and in your terminal");
@@ -1204,6 +1215,7 @@ describe("a locked app's page: it can still be moved to another account or delet
     expect(locked).toContain('<button class="btn danger" type="button" id="delproj"><span>Delete Extra</span></button>');
     // the move and the delete answer for a locked app as for any other
     const other = await signedIn(t.env, "bea@daybot.ca");
+    confirmMailbox(t.sql, other.account.id);
     const ask = await call(t.env, "POST", `/api/account/projects/${t.apps[3]!.id}/move`, { body: { to: other.account.id }, cookie: t.cookie });
     expect(ask.status).toBe(201);
     expect(sent).toHaveLength(1);

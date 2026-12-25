@@ -36,17 +36,17 @@ import { width, wrap } from "./tui.mjs";
 const HELP = [
   [null, [
     ["npx genclass", "the command's prompt, for commands and questions (the first time in a folder, the setup first)"],
-    ["npx genclass setup", "the guided setup, any time, to add or change a part (--yes: no questions, for a coding agent; --no-analytics: add GenClass without visitor analytics, which are on otherwise)"],
+    ["npx genclass setup", "the guided setup, any time, to add or change a part (--yes: no questions, for a coding agent; --no-analytics, --no-watch: add GenClass without visitor analytics or without Live Watch, which are on otherwise)"],
     ["npx genclass onboard <code>", "the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs"],
     ["npx genclass status", "what is done, what is next (--all: every part; --json)"],
   ]],
   ["See", [
-    ["npx genclass dashboard", "your app, whole: problems found, checks, visitors, agent, GitHub App"],
+    ["npx genclass dashboard", "your app, whole: what to fix, what goes well, visitors, agent, GitHub App"],
     ["npx genclass problems", "every problem found, by kind and page, and what GenClass did about it"],
     ["npx genclass analytics", "visitors: visits, pages, time, where they come from, what they click (one part in full: analytics pages | sources | devices | clicks | paths | funnels; analytics on | off: count this app's visitors, or stop)"],
     ["npx genclass events", "the latest events, one per line (--all: each one's mode and trigger)"],
     ["npx genclass recordings", "recorded visits, newest first (recording <number or id>: one visit as a story, what they clicked and what did not answer)"],
-    ["npx genclass live", "who is on your site right now (Live Watch)"],
+    ["npx genclass live", "who is on your site right now (Live Watch; live on | off: record this app's visits for it, or stop)"],
     ["npx genclass heatmap", "where visitors click, and every page's FCP and LCP, with what to fix and the prompt for your coding agent (heatmap /page; --device phone; --range 24h | 7d | 30d; --print, --copy)"],
     ["npx genclass health", "how GenClass itself runs on your pages (--all: every breakdown)"],
     ["npx genclass report", "the period as Markdown (--out report.md)"],
@@ -111,14 +111,14 @@ export function usage(cols = width()) {
   lines.push("");
   text("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
   lines.push("");
-  text('Run it in your web app\'s folder. npx runs it without installing; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
+  text('Run it in your web app\'s folder. Setup keeps the command in your project (package.json), so npx genclass runs it for everyone who installs it; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
   return lines.join("\n");
 }
 
 /** The help at the default width (80 columns), for tests and anything that wants it as one string. */
 export const USAGE = usage(80);
 
-const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
+const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
 const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites" };
 /** Flags only one command takes: given to another, they are an unknown option there. */
 const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"] };
@@ -211,7 +211,7 @@ export async function run(argv, ctx = {}) {
       err(`genclass onboard: one code, from genclass.dev/account/get-started\n\n${usage()}`);
       return 2;
     }
-    return (await import("./setup.mjs")).onboard(words[0] ?? null, { cwd: po.cwd, noBrowser: po.noBrowser, noAnalytics: args.includes("--no-analytics") });
+    return (await import("./setup.mjs")).onboard(words[0] ?? null, { cwd: po.cwd, noBrowser: po.noBrowser, noAnalytics: args.includes("--no-analytics"), noWatch: args.includes("--no-watch") });
   }
   if (["connect", "init", "scan", "audit"].includes(cmd)) {
     // words the command does not take: its own usage error, before anything is asked of genclass.dev
@@ -240,7 +240,24 @@ export async function run(argv, ctx = {}) {
     }
   }
   if (cmd === "connect") return thenPlan(await (await import("../../runtime/bin/lib/login.mjs")).run(cmd, args));
-  if (cmd === "init") return thenPlan(await (await import("../../runtime/bin/lib/init.mjs")).run(cmd, args));
+  if (cmd === "init") {
+    const { inspectProject, run: init } = await import("../../runtime/bin/lib/init.mjs");
+    const here = () => {
+      try {
+        return inspectProject({ cwd: po.cwd });
+      } catch {
+        return null;
+      }
+    };
+    const fresh = !asksHelp && !!here()?.fresh;
+    const code = await init(cmd, args);
+    // a fresh app keeps the command, as with the setup (status names init for that step): asked, as init asks its own
+    if (code === 0 && fresh && !["--no-install", "--dry-run", "--no-network"].some((a) => args.includes(a))) {
+      const now = here();
+      if (now && !now.fresh) await (await import("./repo.mjs")).offerCommand(now.cwd, { yes: po.yes });
+    }
+    return thenPlan(code);
+  }
   if (cmd === "scan" || cmd === "audit") {
     // this command carries no copy of the runtime's script-tag build, so the page check runs on genclass.dev unless asked otherwise
     const withHost = args.includes("--local") || args.includes("--hosted") || args.includes("--help") ? args : [...args, "--hosted"];
@@ -316,7 +333,7 @@ export async function run(argv, ctx = {}) {
   // the commands that take words after their name: sections, picks, subcommands, a question
   const words = rest.filter((a) => !a.startsWith("-"));
   const flags = rest.filter((a) => a.startsWith("-"));
-  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "heatmap"];
+  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "live", "heatmap"];
   if (flags.length || (words.length && !WORDY.includes(cmd))) {
     const bad = flags[0] ?? words[0];
     err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}\n\n${usage()}`);
@@ -324,19 +341,24 @@ export async function run(argv, ctx = {}) {
   }
   // the words of the commands that take them, before anything is asked of genclass.dev
   const { ANALYTICS_SECTIONS } = cmd === "analytics" ? await import("./views.mjs") : { ANALYTICS_SECTIONS: [] };
-  // `analytics on` and `analytics off`: the switch for this folder's app (actions.mjs switchAnalytics)
-  const toggle = cmd === "analytics" && (words[0] === "on" || words[0] === "off") ? words[0] : null;
+  // `analytics on | off` and `live on | off`: the switches for this folder's app (actions.mjs switchOption)
+  const toggle = (cmd === "analytics" || cmd === "live") && (words[0] === "on" || words[0] === "off") ? words[0] : null;
   if (cmd === "analytics" && words[0] && !toggle && !ANALYTICS_SECTIONS.includes(words[0])) {
     err(`genclass analytics: there is no part ${c.bold(words[0])}. The parts: ${ANALYTICS_SECTIONS.join(", ")}; and ${c.cyan("analytics on")} or ${c.cyan("analytics off")}`);
     return 2;
   }
+  if (cmd === "live" && words.length && !toggle) {
+    err(`genclass live: there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass live")}, or ${c.cyan("live on")} and ${c.cyan("live off")} for this folder's app`);
+    return 2;
+  }
+  const flip = async (on) => (await import("./actions.mjs"))[cmd === "live" ? "switchWatch" : "switchAnalytics"](on, o);
   // off is an opt-out: like init --no-telemetry it works for everyone, with no sign-in and no Pro (AGENTS.md rule 8)
-  if (toggle === "off") return (await import("./actions.mjs")).switchAnalytics(false, o);
-  // on is the setup's switch (init --analytics): the sign-in, no Pro
+  if (toggle === "off") return flip(false);
+  // on is the setup's switch (init --analytics, --watch): the sign-in, no Pro
   if (toggle === "on") {
     const gate = await paid(true);
     if (gate !== 0) return gate;
-    return (await import("./actions.mjs")).switchAnalytics(true, o);
+    return flip(true);
   }
   if (cmd === "agent" && words[0] && words[0] !== "link") {
     err(`genclass agent: there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass agent")} or ${c.cyan("npx genclass agent link")}`);
@@ -481,7 +503,7 @@ const TOGGLE_WITH = new Set(["--yes", "-y", "--dry-run", "--no-install", "--no-n
 
 /**
  * Whether `init`'s arguments only turn the anonymous diagnostics off (--no-telemetry) or back on (--telemetry), or
- * visitor analytics off (--no-analytics): the opt-outs, which pass without Pro.
+ * visitor analytics or Live Watch off (--no-analytics, --no-watch): the opt-outs, which pass without Pro.
  */
 export function telemetryOnly(args) {
   let toggle = false;
@@ -489,7 +511,7 @@ export function telemetryOnly(args) {
     const a = args[i];
     if (a === "--cwd") i++;
     else if (a.startsWith("--cwd=")) continue;
-    else if (a === "--no-telemetry" || a === "--telemetry" || a === "--no-analytics") toggle = true;
+    else if (a === "--no-telemetry" || a === "--telemetry" || a === "--no-analytics" || a === "--no-watch") toggle = true;
     else if (!TOGGLE_WITH.has(a)) return false;
   }
   return toggle;
@@ -532,8 +554,8 @@ export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "p
 
 /**
  * The setup's commands: they need the sign-in, not Pro (the owner's call, 2026-11-24: set the app up first, start
- * the trial after). The walk itself (`genclass`, `setup`) signs in as its first step; `analytics on` is init's
- * --analytics and passes the same way.
+ * the trial after). The walk itself (`genclass`, `setup`) signs in as its first step; `analytics on` and `live on` are
+ * init's --analytics and --watch and pass the same way.
  */
 export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 

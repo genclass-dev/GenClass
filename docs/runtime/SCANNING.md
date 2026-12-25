@@ -84,7 +84,7 @@ What the local `scan` cannot fully control is its browser, which loads the page 
 - An iframe, a script or an image from a government host that the page itself embeds loads as it does for every
   visitor: it is the page's own request, not one the scan makes.
 - `genclass_scan` runs a local scan of a site this computer does not run only with a runtime that has these
-  safeguards (newer than 0.3.0, the project's own or the one the MCP server pins); with an older one it scans only the
+  safeguards (newer than 0.3.4, the project's own or the one the MCP server pins); with an older one it scans only the
   project's own dev server, and a public page only with `hosted: true`.
 
 One request goes to a government host and is not a check of a site: Cyber Safe reads CISA's list of known exploited

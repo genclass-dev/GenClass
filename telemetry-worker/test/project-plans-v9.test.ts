@@ -439,9 +439,9 @@ describe("the website on version 9's plans (Free without the command): set up fi
     // the app made: step 2, and the command's steps folded under it, with their marks
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await page();
-    expect(made).toContain('<h2 id="wz-h">Add GenClass to Shop</h2>');
+    expect(made).toContain('<h2 id="wz-h" data-dev>Add GenClass to Shop</h2>');
     expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>1</b> of 4 done</span>');
-    expect(made).toContain('<button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button>');
+    expect(made).toContain('<button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button>');
     expect(rows(made)).toEqual([
       ["account", "done", "✔", "Account"],
       ["runtime", "next", "●", "Runtime"],

@@ -2,7 +2,10 @@
 // public site) and the public page /cyber-safe (type a website, press Check; nothing stored). One script serves both:
 // the section's data-cyber attribute names the endpoint. Text from the network is set with textContent only.
 import { esc } from "./escape.js";
+import { markSvg } from "./mark.js";
+import { MODE_CSS, MODE_HEAD_JS, MODE_JS, modeSwitch } from "./mode.js";
 import { SOURCE_JS } from "./source.js";
+import { STUDIO_FONTS, THEME_COLOR_METAS, THEME_HEAD_JS, THEME_JS, themeButton } from "./studio.js";
 
 export const CYBER_CSS = `
 .cy-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 14px}.cy-verdict{font-size:22px;font-weight:700}
@@ -65,25 +68,44 @@ if(again)again.addEventListener('click',function(){go('GET',api+'?refresh=1');})
 var started=false;function start(){if(started)return;started=true;go('GET',api);}
 if(location.hash==='#cyber')start();window.addEventListener('hashchange',function(){if(location.hash==='#cyber')start();});})();`;
 
+/** The one address /cyber-safe is listed at: its canonical link, and the only host that serves it `index, follow`. */
+export const CYBER_SAFE_ORIGIN = "https://genclass.dev";
+
+/** The public page's own look: genclass.dev's palette and type, dark by default as on the site (src/studio.ts). */
+const CYBER_PAGE_CSS = `:root{color-scheme:dark;--paper:#0C0E12;--panel:#14171D;--ink:#E9EBF1;--ink2:#AEB4C2;--ink3:#8B92A2;--rule2:#2C323D;--line:#2C323D;--ok:#3DDC97;--accent:#3DDC97;--ctl:#101318;--ctl-b:#5E6576;--display:"Geist Mono",ui-monospace,Menlo,monospace;--sans:"Geist",ui-sans-serif,system-ui,sans-serif;--mono:"Geist Mono",ui-monospace,Menlo,monospace}
+:root[data-theme="light"]{color-scheme:light;--paper:#FAF8F4;--panel:#FFFFFF;--ink:#15171F;--ink2:#4A4E5C;--ink3:#5F6473;--rule2:#DCD7CC;--line:#E6E2D9;--ok:#0A6A49;--accent:#0A6A49;--ctl:#FFFFFF;--ctl-b:#8A8D99;--display:"Newsreader","Iowan Old Style",Georgia,serif}
+body{font:16px/1.55 var(--sans);margin:0;background:var(--paper);color:var(--ink);-webkit-font-smoothing:antialiased}
+.cp-top{display:flex;align-items:center;justify-content:space-between;max-width:1120px;margin:0 auto;padding:14px 20px}
+.cp-top .logo{display:inline-flex;align-items:center;gap:9px;font-weight:600;color:var(--ink);text-decoration:none}.cp-top span{display:inline-flex;gap:10px;align-items:center}
+.thm{display:inline-grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--rule2);background:var(--panel);color:var(--ink);cursor:pointer}.thm span{display:grid;place-items:center}:root[data-theme="light"] .thm .th-sun,:root:not([data-theme="light"]) .thm .th-moon{display:none}.thm svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+main{max-width:860px;margin:0 auto;padding:clamp(40px,8vh,96px) 20px 80px}h1{font:600 clamp(34px,5vw,56px)/1.06 var(--display);letter-spacing:-.035em;margin:0 0 14px;text-wrap:balance}.lead{color:var(--ink2);font-size:18px;margin:0 0 30px;max-width:640px}a{color:var(--ink)}
+form{display:flex;gap:10px;flex-wrap:wrap}input,textarea{font:inherit;padding:0 16px;border:1px solid var(--ctl-b);background:var(--ctl);color:var(--ink);box-sizing:border-box;border-radius:0}input{flex:1 1 320px;font-size:18px;min-height:54px}input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:0}
+textarea{width:100%;padding:12px 14px;font:13px/1.45 var(--mono);min-height:110px}.btn{font:600 16px var(--sans);padding:0 26px;min-height:54px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);cursor:pointer}.btn.sm{padding:0 14px;min-height:36px;font-size:14px}.btn.ghost{background:transparent;color:inherit}
+.hidden{display:none!important}.quiet{color:var(--ink3);font-size:14px}#cyber{margin-top:28px}.foot{margin-top:36px}
+${MODE_CSS}
+:root[data-mode="vibe"] main{text-align:center}:root[data-mode="vibe"] h1{font-size:clamp(44px,7vw,92px);line-height:.99;letter-spacing:-.05em}:root[data-mode="vibe"] .lead{font-size:22px;margin:20px auto 36px}:root[data-mode="vibe"] #cyber{text-align:left}:root[data-mode="vibe"] .quiet{font-size:16.5px}:root[data-mode="vibe"] input{min-height:64px;font-size:21px}:root[data-mode="vibe"] form .btn{min-height:64px;font-size:18px;padding:0 36px}
+@media (max-width:560px){form .btn{width:100%}}
+`;
+
 /** The public page at /cyber-safe: type a website, press Check. */
 export function cyberPublicPage(nonce: string): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cyber Safe: is your website safe from known attacks? | GenClass</title>
 <meta name="description" content="Free check: type your website and see which of its software has a known security flaw, which ones attackers are using right now, and what to fix first.">
-<link rel="canonical" href="https://genclass.dev/cyber-safe">
-<style nonce="${nonce}">:root{color-scheme:light dark;--line:#e3e3e3;--ok:#1a7f37}body{font:16px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#fafaf8;color:#111}
-main{max-width:860px;margin:0 auto;padding:48px 20px}h1{font-size:34px;line-height:1.15;margin:0 0 10px}.lead{color:#444;margin:0 0 26px;max-width:640px}a{color:#1a4fb5}
-form{display:flex;gap:10px;flex-wrap:wrap}input,textarea{font:inherit;padding:12px 14px;border:1px solid #bbb;background:#fff;color:#111;box-sizing:border-box}input{flex:1 1 320px;font-size:18px}
-textarea{width:100%;font:13px/1.45 ui-monospace,Menlo,monospace;min-height:110px}.btn{font:inherit;font-weight:600;padding:12px 22px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}.btn.sm{padding:6px 12px;font-size:14px}.btn.ghost{background:transparent;color:inherit}
-.hidden{display:none!important}.quiet{color:#666;font-size:14px}#cyber{margin-top:28px}.foot{margin-top:36px}
-@media (prefers-color-scheme:dark){body{background:#0e1013;color:#eee}.lead{color:#bbb}.quiet{color:#999}a{color:#8ab4ff}input,textarea{background:#16191d;color:#eee;border-color:#444}.btn{background:#eee;color:#111;border-color:#eee}:root{--line:#2a2e33;--ok:#4cc26f}}
-${CYBER_CSS}</style></head><body><main>
-<p><a href="https://genclass.dev">GenClass</a></p>
+<link rel="canonical" href="${CYBER_SAFE_ORIGIN}/cyber-safe">
+${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
+<script nonce="${nonce}">${THEME_HEAD_JS}${MODE_HEAD_JS}</script>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${STUDIO_FONTS}">
+<style nonce="${nonce}">${CYBER_PAGE_CSS}
+${CYBER_CSS}</style></head><body><header class="cp-top"><a class="logo" href="https://genclass.dev">${markSvg(24)}GenClass</a><span>${modeSwitch()}${themeButton("thm")}</span></header>
+<main>
 <h1>Is your website safe from known attacks?</h1>
-<p class="lead">Type your website. Cyber Safe reads its public files, finds the software it runs, and tells you what has a known flaw and what to fix first. Nothing is stored.</p>
+<p class="lead" data-vibe>Type your website. We tell you what to fix first.</p>
+<p class="lead" data-dev>Type your website. Cyber Safe reads its public files, finds the software it runs, and tells you what has a known flaw and what to fix first. Nothing is stored.</p>
 <form id="cy-form"><input id="cy-site" type="text" inputmode="url" autocomplete="url" placeholder="yourwebsite.com" aria-label="Your website"><button class="btn" type="submit">Check</button></form>
-<details class="cy-more"><summary class="quiet">Or paste a package.json, a lockfile or an SBOM</summary><textarea id="cy-stack" spellcheck="false" aria-label="Your stack"></textarea></details>
+<details class="cy-more" data-dev><summary class="quiet">Or paste a package.json, a lockfile or an SBOM</summary><textarea id="cy-stack" spellcheck="false" aria-label="Your stack"></textarea></details>
 <section id="cyber" data-cyber="/api/cyber/check" data-public>${CORE}</section>
-<p class="quiet foot">Sources: <a href="https://osv.dev">OSV</a> and <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">CISA's list of exploited flaws</a>. On <a href="https://genclass.dev">GenClass</a>, Cyber Safe also reads your code's lockfiles and checks again by itself.</p>
-</main><script nonce="${nonce}">${SOURCE_JS}${CYBER_JS}</script></body></html>`;
+<p class="quiet foot" data-vibe>Free. Nothing is stored.</p>
+<p class="quiet foot" data-dev>Sources: <a href="https://osv.dev">OSV</a> and <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">CISA's list of exploited flaws</a>. On <a href="https://genclass.dev">GenClass</a>, Cyber Safe also reads your code's lockfiles and checks again by itself.</p>
+</main><script nonce="${nonce}">${SOURCE_JS}${THEME_JS}${MODE_JS}${CYBER_JS}</script></body></html>`;
 }

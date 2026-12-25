@@ -343,7 +343,7 @@ describe("summarize: maxChars keeps the report within one GitHub comment", () =>
     expect(shownTests.length).toBeLessThan(300);
     expect(shownTests[0]).toBe("### t000");
     const hiddenTests = 300 - shownTests.length;
-    expect(md).toContain(`_Shortened to fit 60000 characters: ${2 * shownTests.length} signatures of the tests below and ${hiddenTests} more tests with signatures not shown. The counts include everything; \`npx genclass-playwright-report --max-chars 0\` prints the whole report from the same files._\n`);
+    expect(md).toContain(`_Shortened to fit 60000 characters: ${2 * shownTests.length} signatures of the tests below and ${hiddenTests} more tests with signatures not shown. The counts include everything; \`npx -p @genclass/playwright genclass-playwright-report --max-chars 0\` prints the whole report from the same files._\n`);
     expect(md).toContain(`_…and ${hiddenTests} more tests with signatures, not shown._`);
     expect((md.match(/^- \*\*Reproducible\*\*: /gm) ?? []).length).toBe(shownTests.length);
     expect(md).not.toContain("`delivery:stale`");

@@ -2,17 +2,17 @@
 
 How to add `@genclass/runtime` to a web app and take it out again: the `init` and `remove` commands with every
 flag, the app token and dashboard that `init` creates, the zero-code options, the import, the script tag and its
-attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.3.0 (npm
-`latest` since 2026-12-05). The short version is in the [package README](../../packages/runtime/README.md#install).
+attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.3.4 (npm
+`latest` since 2026-12-23). The short version is in the [package README](../../packages/runtime/README.md#install).
 
 ## Which version should I install?
 
-`0.3.0`, npm's `latest` since 2026-12-05: every npm and npx command here installs it (`0.3.0-beta.0` to `beta.11`
-came before it, and the `beta` dist-tag points at `0.3.0` too). The older `0.2.x` runtime ignores a token and its CLI
+`0.3.4`, npm's `latest` since 2026-12-23: every npm and npx command here installs it (the line began with `0.3.0` on
+2026-12-05, after `0.3.0-beta.0` to `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` runtime ignores a token and its CLI
 has no `login`, `connect`, `whoami`, `logout`, `dashboard`, `--token` or `--sink`: `npx @genclass/runtime init`
 upgrades it. Both lines load model `@genclass/runtime-model@0.2.0` by default.
 
-Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0`): the unversioned URL serves
+Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4`): the unversioned URL serves
 the `latest` dist-tag, and the CDN cache may serve an older release.
 
 **Older versions.** `0.1.0-beta.3` has these problems, fixed in `0.2.0`: app builds carried 41 MB of unused ONNX
@@ -56,6 +56,8 @@ Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta 
 | `--telemetry` | init | undo `--no-telemetry`: back to the default (on, but never from local hosts); init takes the opt-out out and writes no telemetry option of its own |
 | `--analytics` | init | turn on [interaction analytics](../../packages/runtime/TELEMETRY.md#interaction-analytics) for the app's dashboard (off by default; they need the app's token and telemetry on; from 0.3.0-beta.8). Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), leave them off and call `runtime.analytics.start()` once the visitor agrees |
 | `--no-analytics` | init | undo `--analytics`: init takes the option out again |
+| `--watch` | init | turn on [Live Watch](../../packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta) in an app that has a token (visits recorded for Live Watch, Recordings and the heatmap; what people type is dots). With an app's **first** token `init` does this by itself and says so first (from 0.3.2) |
+| `--no-watch` | init | leave Live Watch out, or take it out again |
 | `--model-url <url>` | init | use a self-hosted model directory (made with `fetch-model`), with ONNX Runtime from `<url>ort/` |
 | `--sink <name>` | init | also send findings to your own side: `console-json`, `console-json:noevidence` or `webhook:<url>`; repeat the flag or comma-separate ([SINKS.md](SINKS.md)) |
 | `--yes`, `-y` | both | apply without asking |
@@ -97,6 +99,15 @@ imported right before the `/auto` import (an ES module's imports run before its 
 above the import in the same file). Any `GenClass.init()` option works in that file. Plain HTML gets
 `data-telemetry="off"` (and `data-model`, `data-ort`, `data-sink`) on the script tag, Astro a `<meta name="genclass">`
 line.
+
+**`"sideEffects"` in your `package.json`.** With `"sideEffects": false`, or a list that does not name the file, a
+production build leaves `genclass.config.ts` out, and your app's key with it: GenClass runs, but your dashboard stays
+empty. From the release after `0.3.4`, `init` lists that one file in `"sideEffects"` (you see it in the diff), and
+running `init` again repairs an app that was set up before. By hand, the line is:
+
+```json
+"sideEffects": ["./src/genclass.config.ts"]
+```
 
 ## How does `init` create a token and a dashboard?
 
@@ -167,7 +178,7 @@ During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 **One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` (since `0.3.0` also `window.GenClass.protect`), discovers the app's state like the
@@ -238,6 +249,14 @@ A meta tag only takes same-origin URLs for `model`, `ort` and a `webhook:` sink,
 cross-origin URL in the script tag's attributes or `window.GENCLASS_CONFIG` instead. The source of this list is
 [`src/cdn/config.ts`](../../packages/runtime/src/cdn/config.ts).
 
+## pnpm
+
+pnpm 11 and later run no package's install script until you say yes or no, and until then every `pnpm install` ends with
+an error (`ERR_PNPM_IGNORED_BUILDS`), in a fresh clone and in a deploy too. GenClass brings one such package:
+`protobufjs`, through `onnxruntime-web`. Its script only prints a version warning and GenClass does not need it, so say
+no: run `pnpm approve-builds`, leave `protobufjs` off, press Enter, and commit `pnpm-workspace.yaml`. Without a terminal,
+`pnpm approve-builds '!protobufjs'` does the same. `init` says so when it applies and never answers for you.
+
 ## ESM only, and Jest
 
 The package ships ES modules (no `require`). Jest users need a `transformIgnorePatterns` entry that lets
@@ -256,6 +275,10 @@ the paths for Next < 15.3), Create React App 5, SvelteKit, Astro, Nuxt 4.6, Reac
   (plain HTML: wherever `data-devtools="local"` sees a local host, so also in its production run on `127.0.0.1`; the
   dev server of the Pages Router `--strategy pages` variant was not run);
 - `remove` left every file byte-identical to the scaffold (node_modules, lockfiles and build output excluded).
+
+TanStack Start (added after `0.3.4`) was checked on one shop app on 2026-12-23, `@tanstack/react-start` 1.170.3 with
+Vite: after `init`, the production build ran in Chromium with the app's key and no page errors, and `remove` put every
+file back.
 
 Remix, Solid, Preact and Next.js before 15.3 are detected but were not scaffolded with their own generators. Those
 scaffold runs predate the `init` / `remove` changes since (`--mode`, formatter handling, server and library

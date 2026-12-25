@@ -1,5 +1,5 @@
 // Live Watch and recordings in the terminal: `genclass recordings` (the recorded visits), `genclass recording
-// <number or id>` (one visit as a story), `genclass live` (who is on the site now) and `genclass heatmap` (where
+// <number or id>` (one visit as a story), `genclass live` (who is on the site now; `live on | off`, the switch in the app's code, is actions.mjs's) and `genclass heatmap` (where
 // visitors click, every page's first and largest contentful paint, what to fix, and the prompt for a coding agent).
 // What the dashboard's Live Watch, Recordings and Heatmap show, for a terminal that was approved for it
 // (telemetry-worker/src/cli.ts, the routes below CLI_WATCH_FROM).
@@ -126,12 +126,17 @@ export async function recordings(o = {}, deps = {}) {
   return 0;
 }
 
+/** Why there is no recorded visit, and before which command it goes. */
+const noVisits = (r) =>
+  `No recorded visit in the last 30 days. Visits show once your live site runs GenClass with Live Watch on (watch: true, @genclass/runtime ${clean(r.runtime ?? "", 20) || "0.3.0-beta.8"} or later). It never records what a visitor types. To turn it on in this folder's app:`;
+
 /** The list of `genclass recordings`: the month's count, then the visits (8, or all of them with --all). */
 function listVisits(r, o, deps) {
   const used = r.plan.limit !== null ? `${n(r.plan.used)} of ${n(r.plan.limit)} this month` : `${n(r.plan.used)} this month`;
   title("Recorded visits", used);
   if (!r.recordings.length) {
-    block(`No recorded visit in the last 30 days. Recording starts once your app runs GenClass with watch: true (@genclass/runtime ${clean(r.runtime ?? "", 20) || "0.3.0-beta.8"} or later). It never records what a visitor types.`, "    ", "    ", c.gray);
+    block(noVisits(r), "    ", "    ", c.gray);
+    out(`    ${c.cyan("npx genclass live on")}`);
     return;
   }
   const shown = o.all ? r.recordings.length : Math.min(8, r.recordings.length);
@@ -226,7 +231,7 @@ function storyLine(raw) {
   const step = /^(\d+:\d\d)\s+(.*)$/.exec(line);
   if (step) return block(step[2], `    ${c.gray(step[1].padStart(5))}  `, " ".repeat(11));
   if (/^Page \d+: /.test(line)) return block(line, "  ", "    ", c.bold);
-  return block(line, "  ", "  ", /^\(/.test(line) || /^Text in quotes/.test(line) ? c.gray : (x) => x);
+  return block(line, "  ", "  ", /^\(/.test(line) || /^(Text in quotes|Everything below was recorded)/.test(line) ? c.gray : (x) => x);
 }
 
 // ------------------------------------------------------------------------------------------------------ live
@@ -259,6 +264,10 @@ export async function live(o = {}, deps = {}) {
     const last = r.recordings[0];
     block(`Nobody is on your site right now.${last ? ` The latest visit ended ${ago(last.lastAt, deps.now) || "a while ago"}.` : ""}`, "    ", "    ", c.gray);
     if (last) out(`    ${c.cyan("npx genclass recordings")}`);
+    else {
+      block(noVisits(r), "    ", "    ", c.gray);
+      out(`    ${c.cyan("npx genclass live on")}`);
+    }
     out();
     return 0;
   }

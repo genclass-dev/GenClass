@@ -26,13 +26,15 @@ import {
 } from "../src/report.js";
 import { reportSweep } from "../src/report-sweep.js";
 import { MODEL_URL } from "../src/suggest.js";
-import { call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setup, signedIn } from "./account-helpers.js";
+import { fakeApp, fakeStats, NOW } from "./report-helpers.js";
+import { call, cliToken, confirmMailbox, createApp, detection, now, resetClock, sendBatch, setNow, setup, signedIn } from "./account-helpers.js";
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i + 1)));
 
+/** What was sent: the reports, and apart from them the "confirm your address" a sign-up sends (test/report-confirm.test.ts). */
 function mailbox() {
-  const sent: EmailMessage[] = [];
-  return { sent, binding: { async send(m: EmailMessage) { sent.push(m); return { messageId: `m${sent.length}` }; } } };
+  const sent: EmailMessage[] = [], asked: EmailMessage[] = [];
+  return { sent, asked, binding: { async send(m: EmailMessage) { (m.headers?.["X-GenClass-Report"] === "confirm" ? asked : sent).push(m); return { messageId: `m${sent.length}` }; } } };
 }
 
 /** An env with the EMAIL stand-in and a link key, over node:sqlite. */
@@ -51,72 +53,6 @@ const accountRow = (sql: ReturnType<typeof setup>["sql"], id: string): AccountRo
 const page = (route: string): Record<string, unknown> => ({ t: "session", seq: 0, at: 0, host: "shop.example", route, effectiveMode: "observe" });
 const noModel = (async () => new Response("{}", { status: 500 })) as typeof fetch;
 
-/** Stats as src/dashboard.ts stats() returns them, with only what a test sets. */
-function fakeStats(o: Partial<Stats> & { kinds?: [string, string, number][]; checks?: [string, string, number][]; hours?: { sessions?: number; detections?: number; checks?: number }[] } = {}): Stats {
-  const breakdowns: Stats["breakdowns"] = { ...(o.breakdowns ?? {}) };
-  if (o.kinds) {
-    const by = new Map<string, number>();
-    for (const [k, , c] of o.kinds) by.set(k, (by.get(k) ?? 0) + c);
-    breakdowns.detect_diagnosis = [...by].map(([key, count]) => ({ key, count }));
-    breakdowns.detect_issue = o.kinds.map(([k, p, c]) => ({ key: `${k}\t${p}`, count: c }));
-  }
-  if (o.checks) {
-    const by = new Map<string, number>();
-    for (const [k, , c] of o.checks) by.set(k, (by.get(k) ?? 0) + c);
-    breakdowns.check_kind = [...by].map(([key, count]) => ({ key, count }));
-    breakdowns.check_issue = o.checks.map(([k, p, c]) => ({ key: `${k}\t${p}`, count: c }));
-  }
-  const hours = o.hours ?? Array.from({ length: 24 }, () => ({}));
-  return {
-    name: "Shop",
-    token: "gc_AAAAAAAAAAAAAAAAAAAAAA",
-    created: "2026-10-01T00:00:00.000Z",
-    lastEvent: "2026-10-13T11:00:00.000Z",
-    range: "24h",
-    from: "2026-10-12T13:00:00.000Z",
-    generated: "2026-10-13T12:00:00.000Z",
-    totals: {},
-    distinct: {},
-    series: hours.map((h, i) => ({ bucket: String(i), sessions: h.sessions ?? 0, decisions: 0, detections: h.detections ?? 0, acted: 0, possible: 0, checks: h.checks ?? 0, ix_views: 0, ix_sessions: 0 })),
-    typeSeries: [],
-    checkSeries: [],
-    previous: { sessions: 0, detections: 0, acted: 0, checks: 0, ix_views: 0, ix_sessions: 0 },
-    recent: [],
-    visits: { sessions: 0, pages: 0, bounces: 0, entry: [], exit: [] },
-    funnels: [],
-    agent: { findings: [], log: [], stages: {} } as unknown as Stats["agent"],
-    ...o,
-    breakdowns,
-  } as Stats;
-}
-
-function fakeApp(s: Stats, over: Partial<AppReport> = {}): AppReport {
-  const b = s.breakdowns;
-  return {
-    id: "0123456789abcdef",
-    name: "Shop",
-    token: "gc_AAAAAAAAAAAAAAAAAAAAAA",
-    pro: true,
-    analytics: true,
-    locked: false,
-    demo: !!s.demo,
-    created: "2026-10-10T00:00:00.000Z",
-    range: s.range,
-    period: "the last 24 hours",
-    dashboard: "https://genclass.dev/account/apps/0123456789abcdef",
-    lastEvent: s.lastEvent,
-    totals: { loads: Number(s.totals.sessions ?? 0), problems: 0, possible: 0, checks: 0, fixed: 0, prevLoads: s.previous.sessions, prevProblems: 0, prevChecks: 0 },
-    lastHour: null,
-    kinds: (b.detect_diagnosis ?? []).map((x) => ({ kind: x.key, name: KINDS[x.key]?.name ?? x.key, count: x.count })),
-    checks: (b.check_kind ?? []).map((x) => ({ kind: x.key, name: CHECK_KINDS[x.key]?.name ?? x.key, count: x.count })),
-    pages: [],
-    visitors: null,
-    prs: [],
-    ...over,
-  };
-}
-
-const NOW = new Date("2026-10-13T12:00:00Z");
 const rules = (s: Stats, over: Partial<AppReport> = {}) => appItems(fakeApp(s, over), s, null, "https://genclass.dev", NOW).map((i) => `${i.p} ${i.rule}`);
 
 beforeEach(() => resetClock());
@@ -533,6 +469,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:07:00Z"));
     const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/"), ...detection("stale", "/search")]);
@@ -555,12 +492,13 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T15:00:00Z"));
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items")]);
     await reportSweep(env, new Date("2026-10-13T15:07:00Z"), noModel); // the slot (tomorrow 13:00), and the alert
     expect(box.sent).toHaveLength(1);
-    expect(box.sent[0]!.subject).toBe("[P0] Shop: Failing endpoints on /api/items");
+    expect(box.sent[0]!.subject).toBe("[P0] Shop: Failing endpoints");
     expect(box.sent[0]!.headers?.["X-GenClass-Report"]).toBe("alert");
     expect(accountRow(sql, account.id).report_next).toBe("2026-10-14T13:00:00.000Z");
     await reportSweep(env, new Date("2026-10-13T16:07:00Z"), noModel);
@@ -571,6 +509,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:00:00Z"));
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/")]);
@@ -587,6 +526,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:00:00Z"));
     const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel); // the slot (today 13:00), nothing sent
     const sentOn: number[] = [];
@@ -603,13 +543,14 @@ describe("reports: the hourly run", () => {
     await sendBatch(env, app.token, [page("/")]);
     await reportSweep(env, new Date("2026-11-01T13:07:00Z"), noModel);
     await reportSweep(env, new Date("2026-11-02T13:07:00Z"), noModel);
-    expect(box.sent.slice(3).map((m) => m.subject)).toEqual(["GenClass daily report, Shop: all clear", "GenClass daily report, Shop: all clear"]);
+    expect(box.sent.slice(3).map((m) => m.subject)).toEqual(["GenClass daily report, Shop: all clear", "GenClass daily report, Shop: nothing arrived"]);
   });
 
   it("an account with no app is reminded three times too, and a new app starts three more", async () => {
-    const { env, box } = world();
+    const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:00:00Z"));
-    const { cookie } = await signedIn(env, "ada@example.com");
+    const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
     await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel);
     for (let d = 13; d <= 31; d++) await reportSweep(env, new Date(`2026-10-${d}T13:07:00Z`), noModel);
     expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report: add your first app"));
@@ -668,6 +609,7 @@ describe("reports: the settings and the email's links", () => {
   it("the account's settings: saved with a new slot; a terminal and another site are refused; Send me one now sends", async () => {
     const { env, sql, box } = world();
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     await createApp(env, cookie, "Shop");
     let r = await call(env, "POST", "/api/account/report", { body: { every: "weekly", alerts: false }, cookie });
     expect(r.status).toBe(200);

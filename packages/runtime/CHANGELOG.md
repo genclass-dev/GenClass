@@ -40,6 +40,121 @@
 - **The visual bench no longer loads government sites.** The five in `bench/visual/sites.json` are gone (35 public
   sites from 2026-12-16), and `corpus.mjs` skips and counts any that is added back. Past numbers in RESULTS.md stay as
   measured.
+- **`init` no longer loses your app's key in projects with `"sideEffects": false`.** That line in `package.json` tells
+  bundlers to drop files that are imported only for their effect, and `genclass.config.ts`, which holds the key and your
+  options, is one. The app worked in development; its production build ran GenClass without the key, so the dashboard
+  stayed on "Waiting" with no error anywhere. Lovable's TanStack Start projects have that line. `init` now lists this
+  one file as the exception (`"sideEffects": ["./src/genclass.config.ts"]`, or one more entry in your list), shows it in
+  the diff and says why; every other file is treated as before, and `remove` puts the field back. **If you set GenClass
+  up in such a project with 0.3.4 or earlier, run `init` again**: it adds the missing line. Checked with esbuild and
+  Vite production builds; webpack documents the same field and was not run.
+- **`init` knows TanStack Start.** It adds the import to `src/client.tsx`, or creates that file as the framework's own
+  default client entry with GenClass first. If your version's default differs from the one `init` knows, it changes
+  nothing and says what to create. Before, it took the app for Vite + React and stopped because it found no entry file.
+
+## 0.3.4 (2026-12-23)
+
+- **Coming back from paying or signing in is the same visit.** With interaction analytics on, every page load that came
+  from another site opened a new visit, so someone back from Stripe or Google sign-in counted twice, the second time as
+  a visit from there. Within 30 minutes such a return now goes on with the visit it left (a fixed list of payment and
+  sign-in hosts, GitHub, Discord and Facebook among them, and addresses that start with `auth.`, `login.`, `checkout.` or
+  the like), so an app that sends people through one counts fewer visits than before. Reloading a page that was reached
+  from another site or a tagged link no longer opens a second visit either. Nothing new is sent.
+- **An e-mail address in a link's `utm_` value is not sent.** `?utm_source=jane.doe@example.com` was sent as
+  `jane.doeexample.com`. A value with an `@` is left out now.
+- **The dashboard says what goes well next to what to fix.** The runtime sends nothing more for it. For an app with
+  interaction analytics on, the collector now keeps with each visit where it came from, its country and whether the
+  browser had visited before (deleted after 90 days as the visit is), and counts the visits that reached a page the app's
+  owner named as a purchase, a sign-up, a form or a key page.
+
+## 0.3.3 (2026-12-23)
+
+- **Live Watch no longer sends text typed in an editor, nor the tokens a page holds.** Up to 0.3.2 only the value of an
+  `<input>` or `<textarea>` was dots. Text typed in a rich-text editor (`contenteditable`, `role="textbox"`: chat boxes,
+  comments, notes, documents) was recorded as page text, key by key; so were whole link, form and image addresses with
+  their query, the contents of every `<meta>` (a CSRF token), and `data-*` values. **If your app has recordings on,
+  update**; recordings made before keep what they hold until they are deleted (30 days, or from the player). Now:
+  - Typed text is dots in editors too, also when the app closes the editor, in the lines Monaco, CodeMirror, Ace and
+    xterm draw, in attributes that mirror a field (`data-replicated-value`), and where the app shows it again on the same
+    page: a live preview (also one drawn before the field says it changed), an `<output>`, a sent message, a review step,
+    a title, an error's message, a map image's address. It is known however much was typed, with one word in bold, with
+    two lines run together, and when it was typed before the recording began. `data-genclass-unmask` on the field or
+    around it shows it, as before.
+  - Page text that repeats what was typed is dots too: after a search for `wireless headphones` a product's name with
+    these words has dots in a replay. One typed word inside a longer text (`Results for tires`) and a piece of fewer
+    than 12 letters are still page text, and so is what is shown after the next page load: `data-genclass-mask` hides those.
+  - Links and forms are recorded without query and fragment, `mailto:`, `tel:` and `sms:` as the scheme only. Images,
+    stylesheets and `url()`s keep the query their service reads, without the parameters that look secret by name or by
+    value; an image that needs its signature no longer loads in a replay. Parts of a path that look like a token
+    (`/reset/<token>`) are `•••`, in links and in the page's own address.
+  - Of `<meta>` only `viewport`, `color-scheme` and `theme-color`; in other attributes, tokens, long texts and JSON are
+    dots. What styles select on (`class`, `data-state="open"`) stays, so a replay looks the same.
+  - `data-genclass-mask` and `watch: { maskText: true }` cover the attributes that hold text and the paths of links.
+
+  The recorder, a lazy chunk, is 16.3 KB gzip (9.4 KB before); the first load does not change.
+- **Live Watch masks phone numbers with a bracketed area code.** Recordings turn runs of 9 or more digits into dots, but
+  a bracket ended the run, so `(416) 555-1234` and `+1 (416) 555-1234` were recorded in clear text; so were numbers
+  written in pairs with no three digits in a row, as `01 23 45 67 89`. Both are dots now. Prices, amounts, dates, times
+  and short numbers next to a count or a year in brackets stay readable. Recordings made before the update keep what
+  they hold until they are deleted (30 days, or from the player).
+- **A very long text without a space no longer holds the page while it is recorded.** Looking for e-mail addresses read
+  such a text (base64, for one) again from each of its characters: 200,000 characters took more than 20 seconds on the
+  development Mac, and take about 35 ms now.
+- **`init` and `remove` on Windows give your package manager exactly what they say.** npm, pnpm, yarn and bun were
+  started through cmd.exe with nothing escaped: the `^` of `@genclass/runtime@^0.3.2` was lost, so pnpm, yarn and bun
+  could pin the exact version, and `--from` with a path that has a space in it (`C:\Users\Jane Doe\...`) failed.
+- **GenClass emails an address only once somebody with that mailbox confirmed it** (the collector on genclass.dev;
+  nothing changes in the package). Anyone could sign up with anyone's address, and that person then got the account's
+  reports and alerts. A typed address now gets one email, "Confirm your email address for GenClass", with nothing the
+  account's maker wrote in it, and no report, alert, reminder or test until its link is confirmed. An address Google
+  vouched for goes on as before, and an account made before we began to ask counts as confirmed. "This
+  wasn't me" on the link's page stops every GenClass email to that address for good, with a +tag or without, also when
+  the account that used it is gone; it names your own account first if that one's emails would stop too. Emails stopped
+  from a link in one of them start again only from that mailbox. An address on genclass.dev/unsubscribe is not asked.
+  Confirming is not a way to sign in. PRIVACY.md, "Reports and alerts by email", says which ways to write an address
+  count as one, and what is kept.
+- **What one app's key can add to genclass.dev's database is bounded** (the collector on genclass.dev, deployed
+  separately; nothing changes in the package). A project key is public, and a batch of made-up pages added hundreds of
+  rows to the database, without end. Now an app has a set number of different pages, elements, functions and errors a
+  day; new ones past it count under "(other)" on the dashboard, so sums and totals stay right, and one the day already
+  has always goes on counting. The limits are above what a site of 400 pages with 100,000 page views a day has (1,000
+  pages; 12,000 steps from page to page; 8,000 elements clicked), but for the tail of its paths of up to five pages.
+  Past 50,000 page loads a day an app's further ones share rows and are counted as before; past 40,000 visits a day the
+  further ones are counted, and entry and exit pages, bounces and funnels cover the first ones, which the page says.
+  The export lists an app's batches from storage instead of a database row for each, a coding agent's findings are kept
+  up to 1,000 per app, and the dashboard of an app that was flooded opens (telemetry-worker/README.md "What one key can
+  add").
+
+## 0.3.2 (2026-12-23)
+
+- **Setup turns Live Watch on.** `init` (and `connect`, when it adds an app's first token) now writes `watch: true` next
+  to the token, or `data-watch="on"` and `watch=on` in plain HTML, so visits show in Live Watch, Recordings and the
+  heatmap from the first one. It says so before it writes: the page's layout and text, clicks and scrolling are
+  recorded; what people type is dots; passwords and card fields are never read; visits from the EU, the EEA, the UK,
+  Switzerland and Quebec, and from localhost, are not recorded. Say in your privacy page that visits are recorded.
+  `--no-watch` leaves it out or takes it out again. **The library's own default is still off**: updating the package,
+  or running `init` again on an app that already has a token, changes nothing; `init --watch` turns it on there.
+- **`init` works with pnpm 11 and 12.** They end `pnpm add` with an error (`ERR_PNPM_IGNORED_BUILDS`) while a package's
+  install script waits for your yes or no, although the package is in. `init` read that as a failed install and stopped
+  before it changed your app, with the package left in `package.json`. Now `init` and `remove` go by what is in
+  `package.json` and `node_modules`, and say in one sentence what pnpm still wants: until you run
+  `pnpm approve-builds` and commit `pnpm-workspace.yaml`, every later `pnpm install` fails, in a fresh clone and in a
+  deploy too. The script is `protobufjs`'s (it comes with `onnxruntime-web`), it only prints a version warning, and
+  GenClass does not need it: leave it off. `init` never answers for you (docs/runtime/INSTALL.md, "pnpm").
+- **A failed install leaves every file as it was**, also when the package manager had already written some (pnpm 12
+  leaves a new `pnpm-workspace.yaml` when a download breaks).
+
+## 0.3.1 (2026-12-19)
+
+- **`init` tells genclass.dev the app is installed, and says to publish it.** A new user's recording (2026-12-10) showed
+  a developer add GenClass, open the app on localhost and wait 20 minutes on a dashboard that said only "Waiting":
+  pages on a local host send nothing, and nothing said so where they were looking. Now, once `init` has written its
+  changes into an app with a token, it sends `POST https://genclass.dev/api/v1/installed` with the token, the framework
+  it found, its version and the mode (nothing of the app's code, files or pages; TELEMETRY.md "App tokens and
+  dashboards", PRIVACY.md), and the app's Get started page and dashboard say "Installed. Now publish it". Its
+  "Next" steps end with "Publish the change and open your live site". `--no-network` (and `--dry-run`) sends no such
+  report, nor does a run with nothing to write; a failed request changes nothing about the run. `--token` no longer
+  says "(no network)" in `--help`: it still makes no new app.
 - **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
   says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
   says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.

@@ -10,16 +10,17 @@
 // (POST /api/account/projects) instead of getting a private dashboard link (POST /api/projects); without saved
 // credentials it behaves exactly as before. `connect` (login.mjs) runs this same flow with an app of the account.
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readText, walkSkipped, walkSources } from "./detect.mjs";
+import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readJson, readText, walkSkipped, walkSources } from "./detect.mjs";
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
 import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./plan.mjs";
+import { CONFIG_FILE_RE, keepChange, keepNote, unkeepChange } from "./side-effects.mjs";
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
-import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tokenInFiles } from "./token.mjs";
+import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tellInstalled, tokenInFiles } from "./token.mjs";
+import { runProgram } from "./run.mjs";
 import { banner, c, confirm, err, interactive, more, out, printChange, row, sym } from "./ui.mjs";
 import { CMD, HOST_CLI, PKG, PKG_DIR, VERSION, compareVersions, distTags, installedVersion, versionInSpec, versionStatus } from "./version.mjs";
 
@@ -47,7 +48,7 @@ export const FREE_LINES = HOST_CLI
 export const USAGE = `Usage:
   genclass-runtime init   [--mode observe|guard|heal] [--token <gc_...> | --no-token]
                           [--no-telemetry | --telemetry] [--analytics | --no-analytics]
-                          [--model-url <url>]
+                          [--no-watch | --watch] [--model-url <url>]
                           [--sink console-json|webhook:<url>]
                           [--yes] [--dry-run] [--no-install] [--devtools] [--agent-link] [--no-network]
                           [--cwd <dir>]
@@ -63,13 +64,17 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
          uninstalls the package if nothing else imports it.
 
   --mode <m>       observe (default: reports, never changes anything), guard or heal
-  --token <gc_...> use this app token (no network). By default, on a new setup and only once you
+  --token <gc_...> use this app token (no new app is made). By default, on a new setup and only once you
                    approve the changes (or pass --yes), init creates one at genclass.dev (sending
                    package.json's name), writes it into what it adds, and saves the token and your
                    private dashboard link in ${LOCAL_FILE} (the dashboard is free, and \`dashboard\`
                    prints the link again; what each plan shows: ${PRICING_URL}). Signed in
                    (\`login\`), init first asks whether the new app goes into your GenClass account
                    instead (--yes or --in-account: it does)
+                   Once its changes are written into an app with a token, init tells genclass.dev
+                   (POST /api/v1/installed: the token, the framework it found, this version and the mode;
+                   nothing of your code), so the app's Get started page and dashboard say it is
+                   installed and ask for the live site (pages on localhost send nothing)
   --no-token       no token, no network (no dashboard; you can add one later: ${START_URL})
   --no-telemetry   turn off GenClass's anonymous diagnostics (on by default; see TELEMETRY.md and
                    PRIVACY.md). Written as an option file (genclass.config.ts/js, imported right before
@@ -86,6 +91,15 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
                    meta line. Where the law asks for consent to analytics (the EU, EEA and UK), leave
                    them off and call runtime.analytics.start() once the visitor agrees (TELEMETRY.md)
   --no-analytics   undo --analytics: init takes the option out again (back to the default, off)
+  --no-watch       leave Live Watch out. With an app's first token, init turns it on (watch: true next to the
+                   token, data-watch="on" on a script tag, watch=on in the Astro meta line), says so and shows
+                   it in the diff before it writes: each visit to the live site can be watched and replayed on
+                   the app's dashboard. It sends the page's layout and text, clicks and scrolling; typed text is
+                   dots, passwords and card fields are never read. Never from localhost, and no visit from the
+                   EU, the EEA, the UK, Switzerland or Quebec is recorded. On an app that has it, --no-watch
+                   takes the option out again (TELEMETRY.md)
+  --watch          turn Live Watch on in an app init set up before; an app that has its token is never
+                   switched on without this flag
   --model-url <u>  use a self-hosted model directory (made with \`fetch-model\`), e.g. /genclass-model/,
                    with ONNX Runtime from <u>ort/ (for a Content-Security-Policy without cdn.jsdelivr.net)
   --sink <name>    also send every detection and intervention to your own side, with no new dependency:
@@ -106,8 +120,8 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
                    import { connectAgent } from "@genclass/runtime/agent" and a call to it under
                    import.meta.env.DEV (Next.js and webpack: process.env.NODE_ENV === "development"), so a
                    production build drops them. On an app that already has GenClass, only those lines
-  --no-network     do not ask npm for newer releases (--dry-run, --no-token and --no-telemetry do not
-                   ask either)
+  --no-network     do not ask npm for newer releases and do not tell genclass.dev the app is installed
+                   (--dry-run, --no-token and --no-telemetry do neither)
   --keep-package   remove: leave ${PKG} installed
   --cwd <dir>      the project directory (default: the current directory)
   --from <spec>    install ${PKG} from this spec (a version, tag or tarball path)
@@ -134,6 +148,8 @@ const BOOL = {
   telemetry: "telemetry",
   analytics: "analytics",
   "no-analytics": "noAnalytics",
+  watch: "watch",
+  "no-watch": "noWatch",
   "no-token": "noToken",
   "in-account": "inAccount",
   "agent-link": "agentLink",
@@ -183,6 +199,9 @@ export function parse(argv, spec = { bool: BOOL, value: VALUE }) {
   if (o.analytics && o.noAnalytics) throw new UsageError(`--analytics and --no-analytics contradict each other`);
   if (o.analytics && o.noTelemetry) throw new UsageError(`--analytics needs telemetry on (visitor analytics are sent with it): drop --no-telemetry`);
   if (o.analytics && o.noToken) throw new UsageError(`--analytics needs the app's token (visitor analytics only feed its dashboard): drop --no-token`);
+  if (o.watch && o.noWatch) throw new UsageError(`--watch and --no-watch contradict each other`);
+  if (o.watch && o.noTelemetry) throw new UsageError(`--watch needs telemetry on (recordings are sent with it): drop --no-telemetry`);
+  if (o.watch && o.noToken) throw new UsageError(`--watch needs the app's token (recordings only feed its dashboard): drop --no-token`);
   if (o.token !== undefined && o.noToken) throw new UsageError(`--token and --no-token contradict each other`);
   if (o.token !== undefined && o.noTelemetry) throw new UsageError(`--no-telemetry means no token (a dashboard only gets data while telemetry is on): drop --token`);
   if (o.token !== undefined && !TOKEN_RE.test(o.token)) throw new UsageError(`--token must be "gc_" followed by 22 letters or digits (get one: ${START_URL})`);
@@ -214,7 +233,7 @@ function spawn(cmd, args, cwd) {
   // give back the exact file.
   const pj = join(cwd, "package.json");
   const before = readText(pj);
-  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+  const r = runProgram(cmd, args, cwd);
   if (r.error) err(`  ${c.red(sym.cross)} ${r.error.message}`);
   const after = readText(pj);
   if (before !== null && after !== null && !before.endsWith("\n") && /\r?\n$/.test(after)) {
@@ -225,6 +244,80 @@ function spawn(cmd, args, cwd) {
     }
   }
   return r.status === 0;
+}
+
+const DEP_KEYS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+/** Whether the package.json in `cwd` names the package. */
+const namesPackage = (cwd) => {
+  const pkg = readJson(join(cwd, "package.json"));
+  return DEP_KEYS.some((k) => typeof pkg?.[k]?.[PKG] === "string");
+};
+/** The version the project in `cwd` really has: named in its package.json and there in node_modules. Else null. */
+const presentVersion = (cwd) => (namesPackage(cwd) ? installedVersion(cwd) : null);
+
+/** The folder pnpm keeps its files in for the project in `cwd`: this one, or the workspace's root above it. */
+function pnpmRoot(cwd) {
+  for (let d = resolve(cwd); ; d = dirname(d)) {
+    if (isFile(join(d, "pnpm-workspace.yaml")) || isFile(join(d, "pnpm-lock.yaml"))) return d;
+    if (isDir(join(d, ".git")) || dirname(d) === d) return cwd;
+  }
+}
+
+/** The packages whose install script pnpm left out and wants a yes or no for, by name (node_modules/.modules.yaml, which pnpm writes as JSON). */
+function pendingBuilds(cwd) {
+  const list = readJson(join(pnpmRoot(cwd), "node_modules", ".modules.yaml"))?.ignoredBuilds;
+  return Array.isArray(list) ? list.filter((x) => typeof x === "string").map((x) => x.replace(/(.)@.*$/, "$1")) : [];
+}
+
+/**
+ * The line under a package manager's error when the work was done all the same. pnpm 11 and later end every install
+ * with an error while a package's install script waits for a yes or no (ERR_PNPM_IGNORED_BUILDS), also in a fresh
+ * clone and in a deploy, until the answer is in pnpm-workspace.yaml. That answer is the person's: nothing is approved
+ * here. onnxruntime-web brings one such package, protobufjs; its script only prints a version warning, and the
+ * builds the runtime loads (onnxruntime-web/webgpu, /wasm) do not have the package in them, so it can stay off.
+ */
+function explainError(pm, cwd) {
+  const pending = pm === "pnpm" ? pendingBuilds(cwd) : [];
+  if (!pending.length) {
+    out(`  ${c.yellow(sym.warn)} ${pm} ended with an error, but the change was made.`);
+    return;
+  }
+  out(`  ${c.yellow(sym.warn)} pnpm install fails until you run ${c.cyan("pnpm approve-builds")}`);
+  out(`    ${pending.includes("protobufjs") ? "(leave protobufjs off) " : ""}and commit pnpm-workspace.yaml.`);
+}
+
+/**
+ * Installs (or upgrades) the package. True when the project has it afterwards: what counts is that it is there, not
+ * the exit code alone (explainError). After a real failure the files the package manager may have touched are as they
+ * were.
+ */
+function installPackage(project, spec, cwd) {
+  const had = presentVersion(cwd);
+  const root = pnpmRoot(cwd);
+  const files = [join(cwd, "package.json"), ...(project.pm === "pnpm" ? [join(root, "pnpm-lock.yaml"), join(root, "pnpm-workspace.yaml")] : [])].map((f) => ({ file: f, there: isFile(f), before: readText(f) }));
+  if (spawn(...installArgs(project.pm, spec), cwd)) return true;
+  const has = presentVersion(cwd);
+  if (has !== null && has !== had) {
+    explainError(project.pm, cwd);
+    return true;
+  }
+  for (const { file, there, before } of files) {
+    try {
+      if (!there) rmSync(file, { force: true });
+      else if (before !== null && readText(file) !== before) writeFileSync(file, before);
+    } catch {
+      /* the package manager's own message says what went wrong */
+    }
+  }
+  return false;
+}
+
+/** Uninstalls the package. True when it is gone afterwards, whatever the exit code (as installPackage). */
+function uninstallPackage(project, cwd) {
+  if (spawn(...uninstallArgs(project.pm), cwd)) return true;
+  if (namesPackage(cwd) || isDir(join(cwd, "node_modules", PKG))) return false;
+  explainError(project.pm, cwd);
+  return true;
 }
 
 function installSpec(o) {
@@ -271,8 +364,11 @@ function writeChange(ch) {
     rmSync(ch.file, { force: true });
     return;
   }
+  // package.json: the install that ran since the plan was made wrote to it too, so the edit is made on what is there now
+  const after = ch.edit ? ch.edit(readText(ch.file) ?? ch.before) : ch.after;
+  if (after === null) return;
   mkdirSync(dirname(ch.file), { recursive: true });
-  writeFileSync(ch.file, ch.after);
+  writeFileSync(ch.file, after);
 }
 
 /** Removes directories left empty by deleted files, up to (not including) root. */
@@ -400,7 +496,7 @@ function printRecommendations(recs) {
 
 // ----------------------------------------------------------------------------------------- options
 
-/** The options init writes: { token?, telemetry?, analytics?, model?, sinks? } (empty: none). */
+/** The options init writes: { token?, telemetry?, analytics?, watch?, model?, sinks? } (empty: none). init() adds `watch: true` with an app's first token. */
 export function configOf(o, token) {
   const c = {};
   if (token) c.token = token;
@@ -408,6 +504,8 @@ export function configOf(o, token) {
   else if (o.telemetry) c.telemetry = true;
   if (o.analytics) c.analytics = true;
   else if (o.noAnalytics) c.analytics = false;
+  if (o.watch) c.watch = true;
+  else if (o.noWatch) c.watch = false;
   if (o.modelUrl) {
     const u = o.modelUrl.endsWith("/") ? o.modelUrl : `${o.modelUrl}/`;
     c.model = { baseUrl: u, ortWasmPaths: `${u}ort/` };
@@ -486,6 +584,36 @@ function briefAnalytics(cfg) {
   briefLines(`Visitor analytics are on: ${ANALYTICS_WHAT}`);
   briefLines(ANALYTICS_CONSENT);
   out(`  ${c.gray(`Off: ${ANALYTICS_OFF}`)}`);
+}
+
+/** What Live Watch records and never reads, in a few words (TELEMETRY.md "Live Watch and recordings" is the full list). */
+const WATCH_WHAT = "you can watch and replay each visit to your live site on this app's dashboard. It sends the page's layout and text, clicks and scrolling. What people type is dots, and passwords and card fields are never read. Kept 30 days. Never from localhost.";
+/** What the developer owes the visitors, and where nothing is recorded (LIVE-WATCH.md section 2). */
+const WATCH_CONSENT = "Say in your privacy page that visits are recorded. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not. Where you ask visitors first, turn it off and call runtime.watch.start() once they agree.";
+export const WATCH_URL = `${TELEMETRY_URL}#live-watch-and-recordings-beta`;
+/** The command that turns it off again: the `genclass` command has a short name for init's own flag. */
+const WATCH_OFF = HOST_CLI ? `${CMD} live off` : `${CMD} init --no-watch`;
+
+/** Live Watch disclosure: that it is on, what it records and never reads, what to tell visitors, how to turn it off. */
+function watchNotice(cfg, where) {
+  if (cfg.watch === undefined) return;
+  if (cfg.watch === false) {
+    row("Live Watch", `off ${c.gray("(--no-watch)")}`);
+    return;
+  }
+  row("Live Watch", `${c.bold("on")}${where ? c.gray(` (written to ${where})`) : ""}`);
+  more(`Live Watch: ${WATCH_WHAT}`);
+  more(WATCH_CONSENT);
+  more(`Off: ${c.cyan(WATCH_OFF)}`);
+  more(`What is sent: ${WATCH_URL}`);
+}
+
+/** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that watchNotice says. */
+function briefWatch(cfg) {
+  if (cfg.watch !== true) return;
+  briefLines(`Live Watch is on: ${WATCH_WHAT}`);
+  briefLines(WATCH_CONSENT);
+  out(`  ${c.gray(`Off: ${WATCH_OFF}`)}`);
 }
 
 /**
@@ -632,6 +760,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
   let changes = planned;
   if (what.mode) row("Mode", `${o.mode} ${c.gray("(switching what init added)")}`);
   if (what.options) row("Options", `${what.options} ${c.gray(what.byHand ? "(in a file of its own, imported right before your GenClass import)" : "(changing what init added)")}`);
+  if (what.kept) row("Build", what.kept, c.yellow(sym.warn));
   out();
   out(`  ${c.bold("Changes")}`);
   out();
@@ -644,7 +773,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     return { code: 0, applied: false, tk };
   }
   if (!o.yes) {
-    const ok = await confirm(what.mode ? `Switch to ${o.mode} mode${what.options ? ` (${what.options})` : ""}?` : `Apply ${what.options}?`);
+    const ok = await confirm(what.mode ? `Switch to ${o.mode} mode${what.options ? ` (${what.options})` : ""}?` : what.options ? `Apply ${what.options}?` : "Change package.json?");
     if (ok === null) {
       out(`  Not a terminal, so nothing was written. Re-run with ${c.bold("--yes")} to apply.`);
       out();
@@ -657,7 +786,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     }
     out();
   }
-  if (install && !spawn(...installArgs(project.pm, spec), cwd)) {
+  if (install && !installPackage(project, spec, cwd)) {
     err(`  ${c.red(sym.cross)} Installing ${PKG} failed, so no files were changed.`);
     return { code: 1, applied: false, tk };
   }
@@ -672,7 +801,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     }
   }
   for (const ch of changes) writeChange(ch);
-  const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null].filter(Boolean).join("; ");
+  const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null, what.kept && !what.mode && !what.options ? "keeps its options in production builds" : null].filter(Boolean).join("; ");
   out(`  ${c.green(sym.ok)} ${c.bold(`GenClass Runtime ${done}.`)} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
   out();
   return { code: 0, applied: true, tk };
@@ -737,6 +866,7 @@ const describeConfig = (cfg) =>
     cfg.token ? (cfg.token === PENDING_TOKEN ? "the new app's token" : `token ${cfg.token}`) : null,
     cfg.telemetry === false ? "telemetry off" : cfg.telemetry ? "telemetry on" : null,
     cfg.analytics === true ? "visitor analytics on" : cfg.analytics === false ? "visitor analytics off" : null,
+    cfg.watch === true ? "Live Watch on" : cfg.watch === false ? "Live Watch off" : null,
     cfg.model ? `model ${cfg.model.baseUrl}` : null,
     cfg.sinks?.length ? `sinks ${cfg.sinks.join(", ")}` : null,
   ]
@@ -744,8 +874,8 @@ const describeConfig = (cfg) =>
     .join(", ");
 
 /**
- * Telemetry and visitor analytics as the marked files set them (an existing setup): `telemetry: false` when init
- * wrote the opt-out, `analytics: true` when it wrote the opt-in.
+ * Telemetry, visitor analytics and Live Watch as the marked files set them (an existing setup): `telemetry: false` when
+ * init wrote the opt-out, `analytics: true` and `watch: true` when it wrote those.
  */
 function currentConfig(files) {
   const cur = {};
@@ -753,6 +883,7 @@ function currentConfig(files) {
     const t = readText(f) ?? "";
     if (/GENCLASS_CONFIG\s*=\s*\{[^;]*\btelemetry\s*:\s*false/.test(t) || /data-telemetry=["']?off/.test(t) || /<meta[^>]*name=["']genclass["'][^>]*telemetry=off/.test(t)) cur.telemetry = false;
     if (analyticsIn(t)) cur.analytics = true;
+    if (watchIn(t)) cur.watch = true;
   }
   return cur;
 }
@@ -763,6 +894,13 @@ const analyticsIn = (t) =>
   /GenClass\.init\(\s*\{[^)]*\banalytics\s*:\s*true\b/.test(t) ||
   /data-analytics=["']?on\b/.test(t) ||
   /<meta[^>]*name=["']genclass["'][^>]*\banalytics=on\b/.test(t);
+
+/** Whether a file's text turns Live Watch on, the same way (`watch: true`, or options of its own: `watch: { sample: 0.25 }`). */
+const watchIn = (t) =>
+  /GENCLASS_CONFIG\s*=\s*\{[^;]*\bwatch\s*:\s*(?:true\b|\{)/.test(t) ||
+  /GenClass\.init\(\s*\{[^)]*\bwatch\s*:\s*(?:true\b|\{)/.test(t) ||
+  /data-watch=["']?on\b/.test(t) ||
+  /<meta[^>]*name=["']genclass["'][^>]*\bwatch=on\b/.test(t);
 
 /**
  * --model-url pointing into the app's public folder that `fetch-model --ort wasm` filled: no WebGPU ONNX Runtime
@@ -806,11 +944,11 @@ function planToken(o, project, cwd, marked, fresh) {
 }
 
 /**
- * cfg without its token (what init writes when no token could be created), and without the analytics opt-in: visitor
- * analytics only feed the app's dashboard, so without a token the runtime would warn on every page and record nothing.
+ * cfg without its token (what init writes when no token could be created), and without the opt-ins of analytics and Live
+ * Watch: both only feed the app's dashboard, so without a token the runtime would warn on every page and record nothing.
  */
 const withoutToken = (cfg) => {
-  const { token: _t, analytics: _a, ...rest } = cfg;
+  const { token: _t, analytics: _a, watch: _w, ...rest } = cfg;
   return rest;
 };
 
@@ -1010,9 +1148,11 @@ export function inspectProject(o) {
   // integrations' options), else in .genclass.local
   // visitor analytics: on when init's options, or a hand-written setup's own, turn them on
   const analytics = (marked.length ? marked : manual).some((f) => analyticsIn(readText(f) ?? ""));
+  // Live Watch (recordings and the live screens), the same way
+  const watch = (marked.length ? marked : manual).some((f) => watchIn(readText(f) ?? ""));
   const handWritten = !marked.length && manual.length > 0;
   // keyFits: a hand-written setup that connect can give its key without touching the person's code (keyFitsHandWritten)
-  return { cwd, project, files, marked, handWritten, keyFits: handWritten && keyFitsHandWritten(project, cwd, manual), fresh: !marked.length && !manual.length, token: tokenInFiles(marked) ?? tokenInFiles(manual) ?? local?.token ?? null, local, analytics };
+  return { cwd, project, files, marked, handWritten, keyFits: handWritten && keyFitsHandWritten(project, cwd, manual), fresh: !marked.length && !manual.length, token: tokenInFiles(marked) ?? tokenInFiles(manual) ?? local?.token ?? null, local, analytics, watch };
 }
 
 /**
@@ -1039,6 +1179,22 @@ async function offerAccount(o, tk) {
  * name } to create one once the changes are approved; banner: false when the caller printed its own). Returns the
  * exit code.
  */
+/**
+ * After a run that wrote GenClass into an app with a token: tell genclass.dev (token.mjs tellInstalled), so the app's
+ * Get started page and dashboard stop waiting with no word of why. Not with --dry-run or --no-network, and not on a run
+ * with nothing to write. Whether it was told (a failure says nothing: the dashboard still fills once the live site
+ * sends).
+ */
+async function reportInstalled(o, tk, project) {
+  if (!tk?.token || !TOKEN_RE.test(tk.token) || o.dryRun || o.noNetwork) return false;
+  const r = await tellInstalled(tk.token, { framework: project.label || project.framework || undefined, runtime: VERSION, ...(o.mode ? { mode: o.mode } : {}) });
+  return r.ok;
+}
+
+/** The line after a report that reached genclass.dev, and the step a person with a token takes next. */
+const INSTALLED_LINE = "Your GenClass dashboard now shows this app as installed.";
+const PUBLISH_STEP = "Publish the change and open your live site: visits from localhost are not sent, so your dashboard fills from the live site.";
+
 export async function init(o, ctx = {}) {
   actor = ctx.cmd ?? "init";
   const cwd = projectDir(o);
@@ -1101,6 +1257,17 @@ export async function init(o, ctx = {}) {
     cfg = rest;
     row("Analytics", `not turned on: visitor analytics need this app's token and telemetry on (${tk.why ?? "no token"}). ${HOST_CLI ? `${CMD} setup` : `${CMD} connect`} gives the app one.`, c.yellow(sym.warn));
   }
+  // --watch the same way
+  if (cfg.watch === true && !tk.token && !tk.pending && !tk.wouldCreate) {
+    const { watch: _w, ...rest } = cfg;
+    cfg = rest;
+    row("Live Watch", `not turned on: it needs this app's token and telemetry on (${tk.why ?? "no token"}). ${HOST_CLI ? `${CMD} setup` : `${CMD} connect`} gives the app one.`, c.yellow(sym.warn));
+  }
+  // Live Watch comes on with an app's first token (the owner, 2026-12-23: part of the onboarding, on by default), said
+  // and shown in the diff before anything is written; --no-watch leaves it out. An app that has its token is never
+  // switched on by a re-run: its owner may have turned it off, and its visitors' pages would be sent without a word
+  const firstToken = (tk.write || tk.pending || tk.wouldCreate) && !tokenInFiles(marked);
+  if (firstToken && cfg.watch === undefined && !currentConfig(marked).watch) cfg = { ...cfg, watch: true };
   // an older @genclass/runtime in the project (0.2.x from `npx @genclass/runtime init` without @beta) is upgraded:
   // without that, this init would write options and imports the installed runtime does not have
   const older = project.framework !== "html" ? olderRuntime(project, cwd) : null;
@@ -1132,10 +1299,15 @@ export async function init(o, ctx = {}) {
       }
       switches.splice(0, switches.length, ...[...byFile.values()].filter((ch) => ch.after !== ch.before));
     }
+    // the options file, there already or added just now, in an app whose "sideEffects" drops it from production builds:
+    // a setup made by 0.3.4 or earlier runs without its key there, and this repairs it
+    const keeps = [...marked, ...switches.filter((ch) => ch.kind === "create").map((ch) => ch.file)].filter((f) => CONFIG_FILE_RE.test(f)).map((f) => [keepChange(f, cwd), posix(relative(cwd, f))]).filter(([ch]) => ch);
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
+    switches.push(...keeps.map(([ch]) => ch));
     out();
     telemetryNotice(isEmptyConfig(cfg) ? currentConfig(marked) : { ...currentConfig(marked), ...cfg }, null);
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
+    watchNotice({ ...currentConfig(marked), ...cfg }, null);
     tokenRow(tk);
     const overlay = o.devtools && !HOST_CLI ? null : overlayHint(project, overlayFiles(marked).map((f) => posix(relative(cwd, f))));
     if (overlay) row("Overlay", overlay, c.yellow(sym.warn));
@@ -1144,7 +1316,7 @@ export async function init(o, ctx = {}) {
     cspAdvice(project, files, cfg);
     out();
     if (switches.length) {
-      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed }, tk);
+      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
       dashboardNotice(r.tk ?? tk, cwd, r.applied);
       return r.code;
     }
@@ -1166,7 +1338,7 @@ export async function init(o, ctx = {}) {
       }
       if (!ok) return 0;
     }
-    return spawn(...installArgs(project.pm, spec), cwd) ? 0 : 1;
+    return installPackage(project, spec, cwd) ? 0 : 1;
   }
 
   // nothing init sets up is drawn on a page unless asked for (--devtools; never through a host CLI such as genclass):
@@ -1190,7 +1362,7 @@ export async function init(o, ctx = {}) {
     row("Entry", posix(relative(cwd, plan.entry)));
     row("Mode", `${o.mode ?? "observe"}${o.mode ? "" : c.gray(" (default: reports only, never changes anything; --mode guard lets it act)")}`);
   }
-  const cfgAtOf = (changes, config) => changes.find((ch) => /genclass\.config\.[cm]?[jt]s$/.test(ch.file))?.rel ?? (config.telemetry === false || config.analytics === true || config.sinks?.length ? changes[0]?.rel : null);
+  const cfgAtOf = (changes, config) => changes.find((ch) => /genclass\.config\.[cm]?[jt]s$/.test(ch.file))?.rel ?? (config.telemetry === false || config.analytics === true || config.watch === true || config.sinks?.length ? changes[0]?.rel : null);
   let cfgAt = cfgAtOf(plan.changes, cfg);
   if (brief) {
     out();
@@ -1198,9 +1370,11 @@ export async function init(o, ctx = {}) {
     briefLines(`Adds ${PKG} ${VERSION} in ${o.mode ?? "observe"} mode${o.mode ? "" : ": it reports and never changes anything"}.`, (l) => l);
     briefTelemetry(cfg);
     briefAnalytics(cfg);
+    briefWatch(cfg);
   } else {
     telemetryNotice(cfg, cfgAt);
     analyticsNotice(cfg, cfgAt);
+    watchNotice(cfg, cfgAt);
   }
   if (!ctx.creds) tk = await offerAccount(o, tk);
   if (brief && tk.pending && tk.account) briefLines(`The app goes into ${accountWhere(tk.account.account)} as "${String(tk.name ?? "").slice(0, 80) || "unnamed"}".`);
@@ -1243,7 +1417,7 @@ export async function init(o, ctx = {}) {
     out();
   }
 
-  if (install && !spawn(...installArgs(project.pm, spec), cwd)) {
+  if (install && !installPackage(project, spec, cwd)) {
     err(`  ${c.red(sym.cross)} Installing ${PKG} failed, so no files were changed.`);
     return 1;
   }
@@ -1261,6 +1435,8 @@ export async function init(o, ctx = {}) {
   // no token could be made: the analytics opt-in was left out with it (withoutToken)
   const analyticsOn = cfg.analytics === true && !!tk.token;
   if (cfg.analytics === true && !tk.token) out(`  ${c.yellow(sym.warn)} Visitor analytics were left off: they need the app's token. Once the app has one: ${c.cyan(`${CMD} init --analytics`)}`);
+  const watchOn = cfg.watch === true && !!tk.token;
+  if (cfg.watch === true && !tk.token) out(`  ${c.yellow(sym.warn)} Live Watch was left off: it needs the app's token. It comes on when the app gets one: ${c.cyan(`${CMD} connect`)}`);
   // a project created just now: keep its private link before writing anything else (it is shown only once)
   const saved = tk.created ? persistCreated(tk, cwd) : null;
   for (const ch of changes) {
@@ -1275,11 +1451,14 @@ export async function init(o, ctx = {}) {
   }
 
   out();
+  // GenClass is in the app now: its Get started page and dashboard say so (before any line below, which may end the run)
+  const told = await reportInstalled(o, tk, project);
   // --brief, with the app in the person's account (no private link to show once): three lines, and the walk goes on
   if (brief && (tk.created?.account || tk.app)) {
     out(`  ${c.green(sym.ok)} ${c.bold("GenClass is in your app.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
     briefLines("What it finds shows in the browser console as [GenClass] lines, and on your dashboard once the site is deployed.");
     if (analyticsOn && HOST_CLI) briefLines(`Visitors are counted from then on too: ${CMD} analytics`);
+    if (watchOn && HOST_CLI) briefLines(`And you can watch them: ${CMD} live, ${CMD} recordings`);
     printMoneyAdvice(money, cfgAt);
     // the address part and the command each stay whole on a line of their own
     out(`  ${c.gray("Off for one page: ?genclass=off")}`);
@@ -1288,6 +1467,7 @@ export async function init(o, ctx = {}) {
     return 0;
   }
   out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is set up.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
+  if (told) out(`  ${c.green(sym.ok)} ${INSTALLED_LINE}`);
   out();
   dashboardNotice(tk, cwd, true, false, saved);
   out(`  ${c.bold("Next")}`);
@@ -1298,6 +1478,8 @@ export async function init(o, ctx = {}) {
   out(`    ${sym.dot} Findings also appear in the browser console as ${c.cyan("[GenClass] ...")} lines.`);
   if (cfg.sinks?.length) out(`    ${sym.dot} They also reach ${c.cyan(cfg.sinks.join(", "))}: ${cfg.sinks.map((s) => SINK_WHAT[sinkBase(s)] ?? s).join("; ")}.`);
   if (analyticsOn) out(`    ${sym.dot} Visitors are counted on your dashboard once the site is deployed (never from localhost).`);
+  if (watchOn) out(`    ${sym.dot} Live Watch shows who is on your live site, and Recordings replays each visit, on your dashboard.`);
+  if (tk.token) out(`    ${sym.dot} ${PUBLISH_STEP}`);
   out();
   printMoneyAdvice(money, cfgAt);
   printLittleToWatch(quiet);
@@ -1327,6 +1509,9 @@ async function remove(o) {
     const created = before.includes(`${MARK} start`) && next.trim() === "";
     changes.push(created ? { file: f, rel, kind: "delete", before, after: "" } : { file: f, rel, kind: "modify", before, after: next });
     after.set(f, created ? "" : next);
+    // the options file goes, and with it its entry in package.json's "sideEffects"
+    const unkept = created && CONFIG_FILE_RE.test(f) ? unkeepChange(f, cwd) : null;
+    if (unkept) changes.push(unkept);
   }
   if (problems.length) {
     out(`  ${c.yellow(sym.warn)} Not removing anything: these places carry init's marker but are not what init wrote, so`);
@@ -1385,7 +1570,7 @@ async function remove(o) {
     writeChange(ch);
     if (ch.kind === "delete") pruneEmptyDirs(ch.file, cwd);
   }
-  if (uninstall && !spawn(...uninstallArgs(project.pm), cwd)) {
+  if (uninstall && !uninstallPackage(project, cwd)) {
     err(`  ${c.red(sym.cross)} The files were restored, but uninstalling ${PKG} failed; run ${uninstallArgs(project.pm).flat().join(" ")} yourself.`);
     return 1;
   }

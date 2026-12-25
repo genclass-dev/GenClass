@@ -7,7 +7,9 @@
 //   enabled destinations. Nothing is forwarded for apps without an account.
 // - A record holds the diagnosis, confidence, trigger, page route, runtime and model versions, the time and a link
 //   to the app's dashboard. Never page text: the collector does not receive it unless an app opted in to situation
-//   text, and even then it is not forwarded.
+//   text, and even then it is not forwarded. The diagnosis, the trigger and the route are what a page posted, so anyone
+//   with the app's public key can post them: they go out as plain keys and paths only (src/names.mjs), and the line a
+//   person reads names the route cut to a few words.
 // - The same diagnosis on the same route is forwarded at most once per UTC hour, and at most HOURLY_CAP records per
 //   app per hour (forward_log). Sending runs after the collector answered (waitUntil); a failure is written to the
 //   destination's last_error and never changes the collector's response.
@@ -17,6 +19,7 @@
 
 import type { Env } from "./collector.js";
 import type { D1Like } from "./dashboard.js";
+import { kindKey, pageName, plainText, shortPage } from "./names.mjs";
 import { b64url, fromB64url } from "./webauthn.js";
 
 export const KINDS = ["sentry", "posthog", "datadog", "slack", "webhook"] as const;
@@ -241,13 +244,14 @@ export function detectionRecords(batch: BatchLike, app: { id: string; name: stri
     if (e.t !== "detect" || e.tier === "possible") continue;
     const d = typeof e.decision === "string" ? decisions.get(e.decision) : undefined;
     const p = typeof e.p === "number" && Number.isFinite(e.p) ? Math.round(e.p * 1000) / 1000 : null;
+    const trigger = short(e.trigger, 64), route = short(d?.route ?? e.route);
     out.push({
-      diagnosis: short(e.diagnosis, 64) ?? "(unknown)",
+      diagnosis: kindKey(short(e.diagnosis, 64)),
       confidence: p,
-      trigger: short(e.trigger, 64),
-      route: short(d?.route ?? e.route),
-      runtime: short(batch.runtime, 40) ?? "unknown",
-      model: short(batch.model, 80),
+      trigger: trigger && kindKey(trigger),
+      route: route && pageName(route),
+      runtime: plainText(short(batch.runtime, 40)) || "unknown",
+      model: plainText(short(batch.model, 80)) || null,
       time,
       app: app.name,
       app_id: app.id,
@@ -258,8 +262,10 @@ export function detectionRecords(batch: BatchLike, app: { id: string; name: stri
 }
 
 const signature = (r: DetectionRecord): string => `${r.diagnosis}\t${r.route ?? ""}`;
+/** The page as a person reads it in a message; the record's own field holds it whole. */
+const pageOf = (r: DetectionRecord): string => (r.route ? shortPage(r.route) : "an unknown page");
 const headline = (r: DetectionRecord): string =>
-  `GenClass found ${r.diagnosis} on ${r.route ?? "an unknown page"} in ${r.app}${r.confidence === null ? "" : ` (confidence ${r.confidence})`}`;
+  `GenClass found ${r.diagnosis} on ${pageOf(r)} in ${r.app}${r.confidence === null ? "" : ` (confidence ${r.confidence})`}`;
 
 // --------------------------------------------------------------------------------------------- senders
 
@@ -348,7 +354,7 @@ export async function buildRequest(kind: Kind, c: Record<string, unknown>, r: De
           method: "POST",
           headers: json,
           body: JSON.stringify({
-            text: `${r.test ? "[test] " : ""}GenClass found *${slackEscape(r.diagnosis)}* on \`${slackEscape(r.route ?? "an unknown page")}\` in ${slackEscape(r.app)}${r.confidence === null ? "" : ` (confidence ${r.confidence})`}. <${r.dashboard}|Open the dashboard>`,
+            text: `${r.test ? "[test] " : ""}GenClass found *${slackEscape(r.diagnosis)}* on \`${slackEscape(pageOf(r))}\` in ${slackEscape(r.app)}${r.confidence === null ? "" : ` (confidence ${r.confidence})`}. <${r.dashboard}|Open the dashboard>`,
           }),
         },
       };

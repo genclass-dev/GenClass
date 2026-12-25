@@ -4,13 +4,23 @@
 // the copy answers as the runtime's own rule does; and runScan refuses a government URL before it runs anything.
 // The limit arguments (maxLoads, concurrency, delay) reach the CLI as flags only when given.
 
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM module without types
 import { isGovernmentHost as runtimeRule, isPrivateHost as runtimePrivate } from "../../runtime/bin/lib/safeguards.mjs";
 import { PASSED, REFUSED } from "../../runtime/test/install/government-table.js";
 import { GOV_MESSAGE, GOV_DOMAINS, isGovernmentHost, isPrivateHost } from "../src/government.js";
-import { runScan, scanCommand, type Runner } from "../src/scan.js";
+import { runScan, scanArgs, type Runner } from "../src/scan.js";
 import { TOOLS } from "../src/tools.js";
+
+/** A project folder whose @genclass/runtime has `scan` and the scan's safeguards: its bin runs, without npx. */
+const root = mkdtempSync(join(tmpdir(), "gc-mcp-gov-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const lib = join(root, "node_modules", "@genclass", "runtime", "bin", "lib");
+mkdirSync(lib, { recursive: true });
+for (const f of [join(lib, "..", "genclass-runtime.mjs"), join(lib, "scan.mjs"), join(lib, "safeguards.mjs")]) writeFileSync(f, "");
 
 describe("genclass_scan: the government rule's copy (src/government.ts)", () => {
   it.each(REFUSED)("refuses %s", (h) => expect(isGovernmentHost(h)).toBe(true));
@@ -39,13 +49,13 @@ describe("genclass_scan: a government URL is refused before anything runs", () =
     };
     for (const url of ["https://www.canada.ca/en.html", "canada.ca", "foo.gov", "https://bar.gov.uk/x", "toronto.ca", "x.gouv.qc.ca"]) {
       for (const hosted of [false, true]) {
-        const r = await runScan({ url, hosted }, "/tmp", run);
+        const r = await runScan({ url, hosted }, root, run);
         expect(r, url).toEqual({ text: "GenClass does not check government websites.", isError: true });
       }
     }
     expect(calls).toBe(0);
     // an ordinary .ca site runs (with a runtime that has the scan's safeguards: src/scan.ts)
-    await runScan({ url: "https://shopify.ca/" }, "/tmp", run, "0.3.1");
+    await runScan({ url: "https://shopify.ca/" }, root, run);
     expect(calls).toBe(1);
   });
 
@@ -64,11 +74,11 @@ describe("genclass_scan: maxLoads, concurrency and delay (the runtime's scan lim
   });
 
   it("reach the CLI as flags only when given", async () => {
-    expect(scanCommand("/tmp", "https://shop.example/", {}).args).not.toEqual(expect.arrayContaining(["--max-loads"]));
+    expect(scanArgs("https://shop.example/", {})).not.toEqual(expect.arrayContaining(["--max-loads"]));
     const seen: string[][] = [];
     const run: Runner = async (_c, args) => (seen.push(args), { code: 2, stdout: "", stderr: "x" });
-    await runScan({ url: "https://shop.example/" }, "/tmp", run, "0.3.1");
-    await runScan({ url: "https://shop.example/", maxLoads: 2, concurrency: 2, delay: 0.5 }, "/tmp", run, "0.3.1");
+    await runScan({ url: "https://shop.example/" }, root, run);
+    await runScan({ url: "https://shop.example/", maxLoads: 2, concurrency: 2, delay: 0.5 }, root, run);
     expect(seen[0]!.some((a) => /^--(max-loads|concurrency|delay)$/.test(a))).toBe(false);
     const tail = seen[1]!.slice(seen[1]!.indexOf("--local"));
     expect(tail).toEqual(["--local", "--max-loads", "2", "--concurrency", "2", "--delay", "0.5"]);
@@ -78,7 +88,7 @@ describe("genclass_scan: maxLoads, concurrency and delay (the runtime's scan lim
     let calls = 0;
     const run: Runner = async () => (calls++, { code: 0, stdout: "", stderr: "" });
     for (const bad of [{ maxLoads: 0 }, { maxLoads: 2.5 }, { concurrency: 9 }, { delay: -1 }, { delay: "1" }]) {
-      const r = await runScan({ url: "https://shop.example/", ...bad }, "/tmp", run, "0.3.1");
+      const r = await runScan({ url: "https://shop.example/", ...bad }, root, run);
       expect(r.isError, JSON.stringify(bad)).toBe(true);
       expect(r.text).toMatch(/must be a (whole )?number from/);
     }

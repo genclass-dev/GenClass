@@ -45,6 +45,7 @@ export function devCondition(project) {
   switch (project?.framework) {
     case "vite":
     case "sveltekit":
+    case "tanstack-start":
       return VITE;
     case "react-router":
     case "remix":

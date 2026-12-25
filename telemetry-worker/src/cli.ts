@@ -63,15 +63,17 @@
 import { answer, appDigest, MAX_ASK_BYTES, readQuestion } from "./ask.js";
 import { accountContext, accountJson, accountProjects, authenticate, fail, lockedJson, makeLinkFor, ownedProject, projectJson, readableProject, readJson, upgradeJson, type Auth, type C } from "./auth.js";
 import { exportFor, integrationsFor, overBudget, tooMany, trialFor } from "./billing.js";
+import { recordedFor } from "./cluks-insights.js";
 import type { Env, HandleOptions } from "./collector.js";
-import { putFunnels, stats, stripAnalytics, lockPrompts, stripProblems } from "./dashboard.js";
+import { putFunnels, stats, stripAnalytics, lockPrompts, stripProblems, type Range } from "./dashboard.js";
 import { isKind, KINDS } from "./forward.js";
 import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
-import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pickRange, priceText, problemsLock, projectAccess, viewRanges, type Access } from "./plans.js";
+import { personShare, type ModelCaller } from "./model-budget.js";
+import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pays, pickRange, priceText, problemsLock, projectAccess, RANGE_DAYS, viewRanges, type Access } from "./plans.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
-import { appKey, askModel, byWeight, claimRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
+import { appKey, askModel, byWeight, claimRun, giveBackRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, runKeys, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
 import { ONBOARD_BODY_MAX, readReport, saveReport } from "./onboard.js";
 import { REC_RE, watchApi } from "./watch.js";
@@ -87,18 +89,20 @@ const FULL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]
  * genclass ask, the plan it names), so a paying team's member is never told to buy Pro again. `team`: the plan is a
  * team's, not the account's own.
  */
-export async function workingAccess(c: C, accountId: string): Promise<{ access: Access; team: boolean; owner: string | null }> {
+export async function workingAccess(c: C, accountId: string): Promise<{ access: Access; team: boolean; owner: string | null; paying: boolean }> {
   const own = await accountAccess(c.db, accountId, c.env, c.now);
+  let paying = pays(own);
   let best = own;
   let from: string | null = null;
   for (const owner of await activeOwners(c.db, c.env, accountId, c.now)) {
     const a = await accountAccess(c.db, owner, c.env, c.now);
+    paying ||= pays(a);
     if (a.source !== null && better(best, a) === a && a !== best) {
       best = a;
       from = owner;
     }
   }
-  return { access: best, team: best !== own, owner: best !== own ? from : null };
+  return { access: best, team: best !== own, owner: best !== own ? from : null, paying };
 }
 
 /**
@@ -169,7 +173,7 @@ async function overview(c: C): Promise<Response> {
   return json(200, {
     account: accountJson(a.account),
     plan: { id: access.plan.id, name: access.plan.name, source: access.source, ...(team ? { via: "team" } : {}) },
-    suggestions: { per_day: lim.per_day, shown: lim.shown, used_today: await usedToday(c.db, a.account.id, c.now), model: hasModel(c.env) },
+    suggestions: { per_day: lim.per_day, shown: lim.shown, used_today: await usedToday(c.db, await runKeys(a.account, c.now), c.now), model: hasModel(c.env) },
     projects: await withPlans(c, a.account.id),
     github: { app: gh !== null, install_url: gh ? `${c.cfg.origin}/github/install` : null, connect_url: gh?.clientId ? `${c.cfg.origin}/github/connect` : null },
     billing_url: `${c.cfg.origin}/account/billing`,
@@ -242,6 +246,18 @@ export const CLI_DASHBOARD_FROM = "2026-11-12T10:00:00.000Z";
 /** How many of the most recent findings the terminal gets: what the browser dashboard reads (`genclass events`). */
 const APP_RECENT = 50;
 
+/**
+ * How many problems only the app's recordings show in the period (JavaScript errors, clicks that do nothing), the
+ * cosmetic ones left out: what the browser dashboard adds to its things to fix. A number, never a recording. Null when
+ * they cannot be read.
+ */
+async function recordedCount(c: C, token: string, range: Range): Promise<{ n: number; rage: boolean } | null> {
+  const seen = await recordedFor(c.db, c.now, token, RANGE_DAYS[range] ?? 1, { fix: false }).catch(() => null);
+  if (!seen) return null;
+  // the dashboard's own rule for rage clicks (src/pages.ts rageOf): one that is listed, whatever its group, is not counted again
+  return { n: seen.problems.filter((r) => r.impact !== "cosmetic" && (r.kind === "js-error" || r.kind === "rage-click" || r.kind === "dead-click")).length, rage: seen.problems.some((r) => r.kind === "rage-click") };
+}
+
 async function app(c: C): Promise<Response> {
   const a = await authenticate(c);
   if (!a) return fail(401, "not signed in");
@@ -263,8 +279,8 @@ async function app(c: C): Promise<Response> {
   const listed = hasProblems(access) ? await limitProblems(c.db, seen, p.token, access.plan, c.now, lock) : stripProblems(seen, lock);
   // how to fix each problem comes with a paid plan (entitlement `prompts`): the command prints the problems without it
   const view = hasPrompts(access) ? listed : lockPrompts(listed, problemsLock(planUrl, countryOf(c.req), "prompts"));
-  const usage = await liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null);
-  return json(200, { ...view, recent: view.recent.slice(0, APP_RECENT), dashboard_url: projectJson(c, p).dashboard_url, usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
+  const [usage, recorded] = await Promise.all([liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null), hasProblems(access) && !s.demo ? recordedCount(c, p.token, range) : null]);
+  return json(200, { ...view, recent: view.recent.slice(0, APP_RECENT), ...(recorded === null ? {} : { recorded: recorded.n, ...(recorded.rage ? { recorded_rage: true } : {}) }), dashboard_url: projectJson(c, p).dashboard_url, usage, plan: { id: access.plan.id, name: access.plan.name, source: access.source }, plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
 }
 
 async function suggest(c: C): Promise<Response> {
@@ -276,8 +292,9 @@ async function suggest(c: C): Promise<Response> {
   const digest = readDigest(body);
   if (typeof digest === "string") return fail(400, digest);
   // a team's member gets its team's plan (workingAccess)
-  const { access } = await workingAccess(c, a.account.id);
+  const { access, paying } = await workingAccess(c, a.account.id);
   const lim = suggestionLimits(access.plan);
+  const runs = await runKeys(a.account, c.now);
   // Free (a plan that shows part of the answer) is shown the answer it got the first time for this app, again, until
   // the account pays (the owner's call, 2026-11-12): no new model run, the same first item and the same counts
   const partial = lim.shown !== null;
@@ -289,15 +306,21 @@ async function suggest(c: C): Promise<Response> {
   let used: number | null = null;
   let limited = false;
   if (!answer && hasModel(c.env) && (digest.checks.length || digest.app.site || digest.app.about)) {
-    used = await claimRun(c.db, a.account.id, c.now, lim.per_day);
+    used = await claimRun(c.db, runs, c.now, lim.per_day);
     if (used === null) {
-      limited = (await usedToday(c.db, a.account.id, c.now)) >= lim.per_day;
+      limited = (await usedToday(c.db, runs, c.now)) >= lim.per_day;
       // the day's runs are used up: the last answer kept for this app, if there is one
       answer = await lastAnswer(c.db, a.account.id, key);
       created = answer?.created ?? null;
     } else {
-      answer = await askModel(c.env, c.opts.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i)), digest);
+      const who: ModelCaller = { db: c.db, now: c.now, share: await personShare(a.account, async () => paying) };
+      answer = await askModel(c.env, c.opts.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i)), digest, who);
       if (answer) await keepAnswer(c.db, a.account.id, key, answer, c.now);
+      else if (who.busy) {
+        // this server's model calls for the day are used up (src/model-budget.ts): the checks' own order, and no run taken
+        await giveBackRun(c.db, runs, c.now);
+        used = null;
+      }
     }
   }
   const source = answer?.source ?? "checks";
@@ -325,7 +348,7 @@ async function suggest(c: C): Promise<Response> {
     cached_at: created,
     upgrade_url: locked.length || hidden || limited ? `${c.cfg.origin}/account/billing?plan=${planParam(pro ?? PAID_PLANS[0]!)}&from=cli` : null,
     upgrade_plan: pro ? { name: pro.name, price: priceText(pro, countryOf(c.req)), trial_days: pro.trial_days ?? null } : null,
-    remaining_today: used === null ? Math.max(0, lim.per_day - (await usedToday(c.db, a.account.id, c.now))) : Math.max(0, lim.per_day - used),
+    remaining_today: used === null ? Math.max(0, lim.per_day - (await usedToday(c.db, runs, c.now))) : Math.max(0, lim.per_day - used),
     limited,
   });
 }
@@ -374,7 +397,7 @@ async function account(c: C): Promise<Response> {
     team_plan: work.team ? await teamPlanJson(c, work) : null,
     // the apps the account's plan covers (coverage): no limit for a grant, Pro's 3 or the apps kept from before version 5
     limits: { apps: await appsCovered(c.db, a.account.id, c.env, c.now), history_days: access.plan.limits.history_days, seats: access.seats, suggestions_per_day: lim.per_day, suggestions_shown: lim.shown },
-    used: { apps: apps.filter((p) => p.account_id === a.account.id).length, suggestions_today: await usedToday(c.db, a.account.id, c.now), seats: t.used },
+    used: { apps: apps.filter((p) => p.account_id === a.account.id).length, suggestions_today: await usedToday(c.db, await runKeys(a.account, c.now), c.now), seats: t.used },
     includes: { analytics: entitled(access.plan, "analytics"), forwarding: entitled(access.plan, "forwarding"), export: entitled(access.plan, "export"), private_repositories: entitled(access.plan, "github_private") },
     subscription: { status: b.subscription_status, current_period_end: b.current_period_end, cancel_at_period_end: !!b.cancel_at_period_end },
     team: {
@@ -458,18 +481,24 @@ async function ask(c: C, f: Fetch): Promise<Response> {
     return json(403, { ok: false, error: `asking about your app comes with ${lock.plan ?? "a paid plan"}`, locked: true, needs_plan: true, plan: lock.plan, upgrade_url: lock.upgrade_url, trial_days: lock.trial_days, price: lock.price });
   }
   // the runs a day are the asker's, under the plan it works under (its team's for a member: workingAccess)
-  const mine = (await workingAccess(c, a.account.id)).access;
-  const lim = suggestionLimits(mine.plan);
-  const left = async (): Promise<number> => Math.max(0, lim.per_day - (await usedToday(c.db, a.account.id, c.now)));
-  const none = async (why: "no-model" | "limit" | "failed"): Promise<Response> =>
+  const mine = await workingAccess(c, a.account.id);
+  const lim = suggestionLimits(mine.access.plan);
+  const runs = await runKeys(a.account, c.now);
+  const left = async (): Promise<number> => Math.max(0, lim.per_day - (await usedToday(c.db, runs, c.now)));
+  const none = async (why: "no-model" | "limit" | "failed" | "busy"): Promise<Response> =>
     json(200, { ok: true, answer: null, why, remaining_today: await left(), per_day: lim.per_day, upgrade_url: why === "limit" ? `${c.cfg.origin}/account/billing` : null });
   if (!hasModel(c.env)) return none("no-model");
-  const used = await claimRun(c.db, a.account.id, c.now, lim.per_day);
-  if (used === null) return none((await usedToday(c.db, a.account.id, c.now)) >= lim.per_day ? "limit" : "no-model");
+  const used = await claimRun(c.db, runs, c.now, lim.per_day);
+  if (used === null) return none((await usedToday(c.db, runs, c.now)) >= lim.per_day ? "limit" : "no-model");
   const range = pickRange(typeof body.range === "string" ? body.range : null, viewRanges(access.plan));
   const s = await stats(c.db, p, range, c.now);
-  const text = await answer(c.env, f, appDigest(s, hasAnalytics(access)), q);
-  if (text === null) return none("failed");
+  const who: ModelCaller = { db: c.db, now: c.now, share: await personShare(a.account, async () => mine.paying) };
+  const text = await answer(c.env, f, appDigest(s, hasAnalytics(access)), q, who);
+  if (text === null) {
+    // the server's model calls for the day are used up (src/model-budget.ts): the run goes back, nothing was asked
+    if (who.busy) await giveBackRun(c.db, runs, c.now);
+    return none(who.busy ? "busy" : "failed");
+  }
   return json(200, { ok: true, answer: text, why: null, range: s.range, remaining_today: Math.max(0, lim.per_day - used), per_day: lim.per_day, upgrade_url: null });
 }
 

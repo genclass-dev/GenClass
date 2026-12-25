@@ -6,10 +6,10 @@ submitted.
 
 ## What is true today (keep every entry to this)
 
-- **Released.** `@genclass/mcp` 0.2.4 is on npm as `latest`, and the official MCP Registry lists it as the latest
-  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.4 are there; both checked 2026-12-05 with
+- **Released.** `@genclass/mcp` 0.2.6 is on npm as `latest`, and the official MCP Registry lists it as the latest
+  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.6 are there; both checked 2026-12-24 with
   `npm view @genclass/mcp version` and `https://registry.modelcontextprotocol.io/v0/servers?search=genclass`). The
-  page side, `@genclass/runtime` 0.3.0 with the agent link (`@genclass/runtime/agent`), is on npm as `latest`. New
+  page side, `@genclass/runtime` with the agent link (`@genclass/runtime/agent`, from 0.3.0-beta.1), is on npm as `latest`. New
   versions go out only through `.github/workflows/release-mcp.yml` (AGENTS.md rule 9).
 - **Measured on one page.** In headless Chromium (`packages/mcp/test/e2e/race.e2e.mjs`, docs/runtime/AGENT.md
   section 7): a search page whose results are written by each response, on an in-order backend that answers in
@@ -103,7 +103,7 @@ official registry); docs.github.com "Extend Copilot Chat with MCP" (VS Code adds
   > different orders to find race conditions, replays one exact order to prove a fix, and writes a Playwright
   > regression test. It needs no account or API key and sends nothing off the machine unless you turn that on. Measured so far on one page
   > (a stale-response race): it found the race in 5 of 6 reordered runs and reported nothing on the fixed page.
-  > Install in VS Code: `code --add-mcp '{"name":"genclass","command":"npx","args":["-y","@genclass/mcp@0.2.4"]}'`.
+  > Install in VS Code: `code --add-mcp '{"name":"genclass","command":"npx","args":["-y","@genclass/mcp@0.2.6"]}'`.
   > Thank you.
 
 ## 3. Anthropic directory (claude.ai/directory/manage)
@@ -132,7 +132,7 @@ support.claude.com "Anthropic Software Directory Policy".
   one warning, "Launcher lock missing" on `mcpServers.genclass` in `.mcp.json` (a `package-lock.json` or `uv.lock`
   next to the manifest that declares the server; exact versions, registry sources and hashes are required for the
   Verified badge), and held the pinned launchers for a reviewer, "Runs a pinned npx or uvx package" (2 findings:
-  `.mcp.json` and the hook ran `npx -y @genclass/mcp@0.2.4`). A lockfile at the plugin root (68507fa) turned the
+  `.mcp.json` and the hook ran `npx -y @genclass/mcp@0.2.6`). A lockfile at the plugin root (68507fa) turned the
   warning into the note "Launcher locked" and added a second hold, "Dependencies install from a lockfile" (the dated
   bullets below). The hold text names the way to avoid both: the package's built files inside the plugin, each under
   256 KiB, run from `${CLAUDE_PLUGIN_ROOT}`, with no `package.json` or lockfile. That is what the plugin repository
@@ -229,7 +229,7 @@ Source: glama.ai/mcp/faq; glama.ai/blog/2025-07-08-what-is-glamajson; schema gla
 ```dockerfile
 FROM node:22-alpine
 ENV GENCLASS_STATE_DIR=none
-ENTRYPOINT ["npx", "-y", "@genclass/mcp@0.2.4"]
+ENTRYPOINT ["npx", "-y", "@genclass/mcp@0.2.6"]
 ```
 
 - **Fields.** Display name `GenClass`; description: the 100-character text above. How Glama treats a server in a
@@ -278,7 +278,7 @@ Source: https://mcp.so/submit; chatmcp/mcpso issue 1 "Submit Your MCP Servers he
   > GenClass: https://github.com/genclass-dev/GenClass (server in `packages/mcp`). A local MCP server that shows a
   > coding agent what happened inside a web app's pages in causal order, finds race conditions by re-running a page
   > with responses delivered in different orders, replays one exact order to prove a fix, and writes a Playwright
-  > regression test. Install: `npx -y @genclass/mcp@0.2.4`. Category: developer tools.
+  > regression test. Install: `npx -y @genclass/mcp@0.2.6`. Category: developer tools.
 
 ## 9. cursor.directory
 
@@ -308,10 +308,10 @@ Source: google-gemini/gemini-cli `docs/extensions/releasing.md` and `docs/extens
 
 - **How.** No submission: a daily crawler lists public repositories with the GitHub topic `gemini-cli-extension`
   whose root holds `gemini-extension.json`. The topic is set on `genclass-dev/GenClass`. The
-  committed `gemini-extension.json` starts `npx -y @genclass/mcp@0.2.4` (kept equal to the package version by
+  committed `gemini-extension.json` starts `npx -y @genclass/mcp@0.2.6` (kept equal to the package version by
   `manifests.test.ts`).
 - **Install line for the entry.** `gemini extensions install https://github.com/genclass-dev/GenClass`. This
-  clones the whole repository, which is large; `gemini mcp add genclass npx -- -y @genclass/mcp@0.2.4` adds the server
+  clones the whole repository, which is large; `gemini mcp add genclass npx -- -y @genclass/mcp@0.2.6` adds the server
   alone.
 
 ## 12. Smithery (smithery.ai)
@@ -369,7 +369,7 @@ Source: mxschmitt/awesome-playwright `README.md` (section "AI & Agents", alphabe
 - [GenClass MCP](https://github.com/genclass-dev/GenClass/tree/main/packages/mcp) - MCP server that lets coding agents find race conditions in a web app by re-running a page with responses delivered in different orders, replay one exact order, and generate a Playwright test that fails while the bug is there.
 ```
 
-  `@genclass/playwright` (the race-file reporter, 0.1.0 on npm) would go under `## Reporters` in the same format.
+  `@genclass/playwright` (the race-file reporter, on npm) would go under `## Reporters` in the same format.
 
 ## Skill and plugin directories (2026-10-28)
 

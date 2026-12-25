@@ -79,7 +79,16 @@ November 2026 keep every app they cover. What the website's page check gives wit
 too: `scan <url>` and `fix <url>` need no sign-in, and show a page's score and its three worst problems in full,
 which `fix` hands to your coding agent; signed in, every finding.
 
-**Just `genclass`.** `npx` runs the command without installing it, so the first run on a terminal installs it
+**In your project.** Setup keeps the command in your app: `genclass` as a dev dependency and a `"genclass"` script in
+its `package.json`, added with your own package manager (npm, pnpm, yarn or bun). Commit both files it changes, and
+everyone who installs the project has the command: `npx genclass` runs the project's copy, and so does
+`npm run genclass` (with a command: `npm run genclass -- status`). An app you set up earlier is asked the next time you
+run `npx genclass setup`. A version or a script you wrote yourself is never replaced, an install that fails is a
+warning, and a page without a `package.json` is left as it is. The project's copy changes only when you update it:
+when a newer one is out it says so, at most once a day, with the line to run (`npm install -D genclass@latest`).
+`npx genclass remove` takes both out again, and `GENCLASS_NO_INSTALL=1` keeps setup from adding them.
+
+**Just `genclass`.** Outside a project that has it, `npx` runs the command without installing it, so the first run on a terminal installs it
 (`npm install -g genclass`, said on screen; `npm uninstall -g genclass` takes it out, `GENCLASS_NO_INSTALL=1` turns
 it off). After that you type `genclass`, and every screen says `genclass` instead of `npx genclass`. The installed
 command keeps itself current: after a command on a terminal it asks npm, at most once a day, and updates itself when a
@@ -91,7 +100,7 @@ newer `genclass` is out (or says how to by hand, when it cannot); never with `--
 | Part | What the step does | What it changes |
 |---|---|---|
 | Account | Opens genclass.dev in your browser; you approve a short code there. | A session file in your user config folder. Nothing is typed in the terminal. |
-| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. | Your entry file and `package.json`; you see the change first. `genclass remove` undoes it. |
+| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. Live Watch is on too (`watch: true`): you can watch and replay each visit to your live site. What people type is dots, passwords and card fields are never read, and visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. Say in your privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out, `npx genclass live off` turns it off later. | Your entry file and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script); you see the code change first. `genclass remove` undoes it. |
 | App plan | Only for an app past the apps your plan covers: it waits on its plan page in your browser until a plan covers it. An app your plan covers has nothing to choose here. | Nothing in your project. |
 | Dashboard | Waits for your live site to be opened once. GenClass sends nothing from localhost. | Nothing. |
 | Test workflow | Runs your Playwright tests once more per pull request with slow and reordered responses. | One new file, `.github/workflows/genclass.yml`, which you commit. |
@@ -140,33 +149,45 @@ line), `--login-page <url>`, `--json`, `--print`, `--out <file>`. Like every com
 npx genclass dashboard
 ```
 
-What GenClass found on your live site, in one screen: problems by kind and page, measured visual checks, what was
-handled, visitors, what your coding agent did with the findings, what the GitHub App is doing, and what the last
-suggestions run left to do.
+Your live site in one screen: how many visits and how many things to fix, the three that matter most to a visitor, what
+is going well (purchases, sign-ups, forms, where visits come from), then the numbers, what your coding agent did with
+the findings, what the GitHub App is doing, and what the last suggestions run left to do. An example, with made-up
+numbers:
 
 ```text
-  GenClass • shop                                                Vite + React
+  GenClass • shop                                                 Vite + React
   ada@example.com • Free plan
   ────────────────────────────────────────────────────────────────────────────
-  last 7 days · last page 3 hours ago
+  1,000 visits, up 11%. 7 things to fix.
+  last 7 days · last page 3 minutes ago
 
-  Visits watched 1,204      Problems found 17         ▁▃▂▇▅▁█
-  Handled        3          Visual checks  9
+  To fix
+    14  the same request went out twice  /checkout
+     3  a request keeps failing          /cart
+    11  old data replaced newer data     /search and 1 more
+    and 4 more: npx genclass dashboard --all
 
-  Problems
-    12  duplicate  /checkout    the same request went out twice
-     4  stale      /orders/:id  old data replaced newer data
-     1  failing    /cart        a request keeps failing
+  Going well
+    9 purchases, 3 more than the week before
+      Latest: a new visitor from ChatGPT, in Canada, 2 hours ago.
+    38 visits came from ChatGPT
+      4 of them made a purchase.
 
-  Visual checks
-    6  text-overflow  /pricing
-    3  image-broken   /
-
-  Visitors       312 visits · 1,020 page views · 41% left after one page
-  Coding agent   5 found · 3 reproduced · 2 fixed · 1 with a test
+  Page loads     1,204      Problems found 30
+  Handled        12         Visual checks  9
+  Problems       ▁▂▂▅▃▇█  over the period
+  Visitors       3,100 page views · 42% left after one page
+                 came in on / (700), /pricing (200)
+  Coding agent   3 found · 2 reproduced · 1 fixed · 1 with a test
   GitHub App     reviewing · 4 pull requests so far
   Suggestions    7 to do, 2 urgent · checked 2 days ago · npx genclass suggest
+
+  In the browser  https://genclass.dev/account/apps/proj000000000001
 ```
+
+Purchases, sign-ups and forms are counted once you say on the dashboard which page people land on after one. When a
+side has nothing to show, one line says so. Problems only your recordings show are counted too; the dashboard lists
+them.
 
 `--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `1y`) picks the period, `--all` shows every row,
 `--app <name>` another app of your account, `--open` the browser dashboard, `--json` the same as data. These are the
@@ -185,7 +206,8 @@ Each part of the browser dashboard has its own view, short first, `--all` for ev
 
 ## Recordings, Live Watch and the heatmap
 
-For an app that records visits (`watch: true` next to its token; never what a visitor types), the dashboard's Live
+The setup turns recording on (`watch: true` next to the app's token; never what a visitor types). An app set up before
+genclass 0.3.28 turns it on with `npx genclass live on`, and `npx genclass live off` stops it. The dashboard's Live
 Watch, Recordings and Heatmap are in the terminal too:
 
 ```bash
@@ -322,16 +344,17 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 
 ## Commands
 
-`npx` runs the command without installing it. The first run on a terminal installs it, so you can type just
-`genclass` (by hand: `npm install -g genclass`).
+Setup keeps the command in your project, so `npx genclass` and `npm run genclass` run it for everyone who installs it.
+The first run on a terminal also installs it on your machine, so you can type just `genclass` (by hand:
+`npm install -g genclass`).
 
 | | |
 |---|---|
 | `npx genclass` | where the project stands; on a terminal, the next step, then the home |
-| `npx genclass setup` | the guided setup (`--yes`: no questions; `--no-analytics`: without visitor analytics) |
+| `npx genclass setup` | the guided setup (`--yes`: no questions; `--no-analytics`: without visitor analytics; `--no-watch`: without Live Watch) |
 | `npx genclass onboard <code>` | the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs (no browser sign-in: the code is it) |
 | `npx genclass status` | what is done and what is next (`--all`: every part; `--json`) |
-| `npx genclass dashboard` | your app in the terminal (`--open` the browser dashboard) |
+| `npx genclass dashboard` | your app in the terminal: what to fix, what goes well (`--open` the browser dashboard) |
 | `npx genclass problems` | every problem found, by kind and page, and what GenClass did |
 | `npx genclass analytics [part]` | visitors; parts: `pages`, `sources`, `devices`, `clicks`, `paths`, `funnels` |
 | `npx genclass analytics on` \| `off` | count this app's visitors, or stop (changes one option in your code) |
@@ -339,6 +362,7 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 | `npx genclass recordings` | recorded visits, newest first (`--all`) |
 | `npx genclass recording [number, id or latest]` | one visit as a story: pages, clicks, what did not answer |
 | `npx genclass live` | who is on your site right now (Live Watch) |
+| `npx genclass live on` \| `off` | record this app's visits for Live Watch, or stop (changes one option in your code) |
 | `npx genclass heatmap [/page]` | where visitors click, every page's FCP and LCP, what to fix (`--device phone`, `--print`, `--copy`, `--agent <name>`) |
 | `npx genclass health` | how GenClass itself runs on your pages |
 | `npx genclass report` | the period as Markdown (`--out <file>`) |
@@ -354,7 +378,7 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 | `npx genclass apps`, `plan`, `team` | your apps, your plan, the people on it |
 | `npx genclass profile`, `upgrade` | your account and each app's plan; start a paid plan |
 | `npx genclass login`, `logout`, `whoami` | your account |
-| `npx genclass remove` | take GenClass out of the app again |
+| `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
 Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
@@ -364,10 +388,11 @@ Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd 
 `genclass` asks nothing when it is not run on a terminal, so an agent can drive it:
 
 ```bash
-npx genclass status --json     # where things stand, and "next": the command to run or what only a person can do
+npx genclass status --json     # where things stand, "next": the command to run or what only a person can do, and
+                               # "command": whether the project keeps genclass in its package.json
 npx genclass setup --yes       # does every step that needs no person; prints the links for the ones that do
 npx genclass suggest --json    # the checks that failed, with evidence, in order
-npx genclass dashboard --json  # what GenClass found on the live site
+npx genclass dashboard --json  # what GenClass found on the live site, and what goes well ("good")
 npx genclass problems --json   # the same by kind and page; also analytics, events, health, agent
 npx genclass fix --print       # the prompt to fix what was found (fix stale --print: one kind)
 npx genclass recordings --json # the recorded visits; recording <id> --json: one visit, what the visitor did

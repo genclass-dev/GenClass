@@ -13,7 +13,7 @@
 //   to an account with a passkey need a passkey assertion in this session within FRESH_MS; changing a password needs
 //   the current one or that assertion. The device flow rides on the web session, so it gets the same step.
 // - Passwords are stored only as PBKDF2-HMAC-SHA256 strings (src/password.ts), keyed by the email as the username
-//   (trimmed, lowercased, UNIQUE, never verified: there is no email sender yet). Wrong passwords for one account are
+//   (trimmed, lowercased, UNIQUE, never verified). Wrong passwords for one account are
 //   spaced out by a growing delay (src/password.ts delayAfter), never a lockout: a browser where that account's
 //   password was right before (the __Host-gc_device cookie, a hash in password_devices) skips the delay for a few
 //   tries, so a stranger guessing cannot keep the owner out. A sign-in for an email without a password does the same
@@ -23,6 +23,10 @@
 // - A Google or GitHub identity is attached to an existing account only through "Link" from a signed-in session,
 //   never because an email matches: emails typed at sign-up are unverified, so matching on them would let someone
 //   register a victim's address first and later receive the victim's sign-in.
+// - email_verified is 1 only when Google said so at the account's creation. An address typed here gets one "confirm your
+//   address" email (askToConfirm; src/report-confirm.ts), and confirming it decides only what GenClass may email. It
+//   never sets email_verified, and no sign-in or linking rule here reads it (mailView only shows it): whoever presses
+//   Confirm vouches for reports, not for the person who made the account.
 // - Every state-changing request authenticated by a cookie must carry an Origin equal to the expected origin (else
 //   403); so must sign-in and sign-up, with or without a session. The JSON endpoints the pages call also require
 //   Content-Type application/json. Bearer requests (the CLI) carry no ambient credentials and need no Origin.
@@ -42,6 +46,7 @@
 //   existing account. A signed-out visitor is sent to /login or /signup only through entryRedirect, which keeps them.
 // Routes: see telemetry-worker/README.md ("Accounts").
 
+import { publicHost } from "./cyber-detect.js";
 import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -95,6 +100,10 @@ import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
 import { cancelForDeletion } from "./stripe.js";
+import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
+import { forgetMilestones, lookAround } from "./milestones.js";
+import { putWins } from "./wins.js";
+import { askConfirm, mailOf } from "./report-confirm.js";
 import { bodySource, cleanSource, fromCli, gpc, NO_SOURCE, querySource, recordSource, withSource, type SignupSource } from "./source.js";
 import {
   b64url,
@@ -1187,6 +1196,16 @@ export async function oauthStartLimited(c: C): Promise<Response | null> {
   return (await overLimit(c, "oauth")) ? tooManyPage() : null;
 }
 
+/**
+ * An address nobody vouched for is now this account's: the one email that asks its mailbox (src/report-confirm.ts).
+ * After the answer when the runtime can (the sign-in never waits for it, and never fails with it).
+ */
+async function askToConfirm(c: C, id: string, email: string): Promise<void> {
+  const ask = askConfirm(c.env, { id, email }, c.now, "signup").then(() => undefined, () => undefined);
+  if (c.opts.waitUntil) c.opts.waitUntil(ask);
+  else await ask;
+}
+
 /** A new account for a Google or GitHub identity, and where it came from (`source`, and "cli" when `next` is the device page). */
 async function createProviderAccount(c: C, ident: Identity, source: SignupSource, next: string | null): Promise<string> {
   const id = randomBase62(22);
@@ -1204,6 +1223,7 @@ async function createProviderAccount(c: C, ident: Identity, source: SignupSource
     )
     .run();
   await recordSource(c.db, c.req, id, source, fromCli(next));
+  if (ident.email && !ident.emailVerified) await askToConfirm(c, id, ident.email);
   return id;
 }
 
@@ -1383,6 +1403,7 @@ async function passwordSignup(c: C): Promise<Response> {
     throw e;
   }
   await recordSource(c.db, c.req, id, bodySource(c.req, body), fromCli(next));
+  await askToConfirm(c, id, email);
   const s = await createSession(c, id, "web", null);
   const trust = await trustDevice(c, id);
   return withCookies(json(200, { ok: true, account: { id, email, github_login: null }, next: next ?? "/account?welcome=1" }), [sessionCookie(c, s.secret), trust]);
@@ -1480,6 +1501,7 @@ async function setPassword(c: C): Promise<Response> {
     if (await has()) return inUse();
     throw e;
   }
+  if (!a.account.email) await askToConfirm(c, a.account.id, email);
   return withCookies(json(200, { ok: true, added: true }), [await trustDevice(c, a.account.id)]);
 }
 
@@ -1690,7 +1712,7 @@ const tooManyApps = (): Response => fail(409, `an account can hold at most ${MAX
  * an app past the ones Free covers is created all the same and waits for a plan (src/plans.ts projectAccess), so
  * adding a project and choosing its plan is one flow.
  */
-async function overAppLimit(c: C, accountId: string): Promise<Response | null> {
+export async function overAppLimit(c: C, accountId: string): Promise<Response | null> {
   const n = await appCount(c, accountId);
   if (n >= MAX_APPS_PER_ACCOUNT) return tooManyApps();
   return null;
@@ -1848,6 +1870,10 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
   // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
+  // and what init reported of its install (migration 0043, src/installs.ts)
+  await forgetInstall(c.db, p.token);
+  // and its firsts and round numbers (migration 0047, src/milestones.ts)
+  await forgetMilestones(c.db, id);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
@@ -1956,18 +1982,23 @@ async function deleteAccount(c: C): Promise<Response> {
   const own = "SELECT token FROM projects WHERE account_id = ? AND private_link = 0";
   const owned = "SELECT id FROM projects WHERE account_id = ?";
   // `genclass suggest`'s count of model runs goes with the account (on its own: its table comes with migration 0015)
-  // and Cluks's count of questions (src/cluks.ts), kept in the same table under "cluks:<account id>"
-  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id = ? OR account_id = ?").bind(id, `cluks:${id}`).run().catch(() => undefined);
+  // and Cluks's counts, kept in the same table: its questions (src/cluks.ts) under "cluks:<account id>" and its runs of
+  // the suggestions from recordings (src/cluks-insights.ts) under "insights:<account id>". For an account that showed who
+  // it is, the same counts under a hash of that stay for the 3 days they are kept (src/suggest.ts runKeys): deleting the
+  // account and making it again must not start the day's limit again
+  await c.db.prepare("DELETE FROM suggest_usage WHERE account_id IN (?, ?, ?)").bind(id, `cluks:${id}`, `insights:${id}`).run().catch(() => undefined);
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
   await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
+  // and their firsts and round numbers (migration 0047, src/milestones.ts)
+  await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
   await c.db.batch([
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
     c.db.prepare(`DELETE FROM forward_log WHERE project_id IN (${owned})`).bind(id),
     c.db.prepare("DELETE FROM export_keys WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM custom_requests WHERE account_id = ?").bind(id),
-    ...["daily", "hourly", "recent", "sessions", "visits"].map((t) => c.db.prepare(`DELETE FROM ${t} WHERE token IN (${own})`).bind(id)),
+    ...["daily", "hourly", "recent", "sessions", "visits", "agent_reports", "agent_log"].map((t) => c.db.prepare(`DELETE FROM ${t} WHERE token IN (${own})`).bind(id)),
     c.db.prepare("DELETE FROM projects WHERE account_id = ? AND private_link = 0").bind(id),
     c.db.prepare("UPDATE projects SET account_id = NULL WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM credentials WHERE account_id = ?").bind(id),
@@ -1988,6 +2019,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await forgetAccountVisits(c.db, c.env.BUCKET, id).catch(() => undefined);
   // the GitHub App: the account's repository links go, and installations it managed are managed by nobody
   await forgetAccountGithub(c.db, id).catch(() => undefined);
+  // how many confirmation emails it asked for (migration 0045); the count and the block of the mailbox itself stay
+  await c.db.prepare("DELETE FROM report_confirm_sends WHERE key = ?").bind(`a:${id}`).run().catch(() => undefined);
   // requests to move a project from or to it (migration 0027, src/move.ts)
   await c.db.prepare("DELETE FROM project_moves WHERE from_account = ? OR to_account = ?").bind(id, id).run().catch(() => undefined);
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
@@ -2160,6 +2193,17 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   return { glance: g, apps: every };
 }
 
+/**
+ * What the account page and Get started say about the account's address (src/report-confirm.ts); null when there is
+ * nothing to say: no address, a server that sends no email, or a database without migration 0045.
+ */
+async function mailView(c: C, a: Auth): Promise<AccountView["mail"]> {
+  if (!a.account.email || !c.env.EMAIL) return null;
+  const m = await mailOf(c.db, a.account.id, a.account.email);
+  if (m.legacy || m.state === "none" || m.state === "unknown") return null;
+  return { state: m.state, asked: m.asked, off: m.every === "off" };
+}
+
 /** The signed-in account as the pages show it (no read: it came with the session). */
 function accountOf(a: Auth): AccountView["account"] {
   return {
@@ -2321,7 +2365,8 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (url.searchParams.get("welcome") === "1" && !url.searchParams.has("claim") && !url.searchParams.has("save") && !(await accountProjects(c, a.account.id)).length) {
         return redirect("/account/get-started");
       }
-      const view = await accountView(c, a);
+      const [view, mail] = await Promise.all([accountView(c, a), mailView(c, a)]);
+      view.mail = mail;
       view.notice = accountNotice(url);
       // a new account sets its app up first, then the trial (the owner, 2026-11-24: "it should let you set up your
       // entire app first before letting you put your credit card in"): with no app yet, the page sends the browser on
@@ -2336,8 +2381,10 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       const a = await webSession(c);
       if (!a) return entryRedirect(c, "/login?next=%2Faccount%2Fget-started");
       // the glance's own reads give the header's apps too (src/auth.ts glanceRead): no second read of the account
-      const { glance: g, apps } = await glanceRead(c, a);
-      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null }));
+      // and what init reported of the apps' installs (src/installs.ts), read alongside: it needs nothing read first
+      const [{ glance: g, apps }, inst, mail] = await Promise.all([glanceRead(c, a), installsOfAccount(c.db, a.account.id), mailView(c, a)]);
+      const install = g.first ? (inst.get(g.first.token) ?? null) : null;
+      return page(200, (n) => getStartedPage(n, { account: accountOf(a), projects: apps.map((p) => ({ id: p.id!, name: p.name })), glance: g, command: g.first ? setupCommand(g.first.token) : null, install, mail }));
     }
     case "/account/new": {
       // Studio's "Create a new project" (the form posts to /api/account/projects, as the CLI does)
@@ -2345,9 +2392,17 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       const a = await webSession(c);
       // ?name= fills in the project's name (the page check's "Fix it with GenClass" names the site it checked)
       const suggested = (url.searchParams.get("name") ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80);
-      if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/new${suggested ? `?name=${encodeURIComponent(suggested)}` : ""}`)}`);
+      // ?via=shopify (genclass.dev/shopify): the new app opens on its card's Shopify way (src/connect-ways.ts)
+      const shopify = url.searchParams.get("via") === "shopify";
+      // ?site= (genclass.dev's "Get Started": the address typed there): the app is named after it and its first page
+      // runs the page check on it (src/site-check.ts); someone signed out is most likely new, so they sign up first
+      const site = publicHost(url.searchParams.get("site") ?? "");
+      if (!a) {
+        const q = [suggested ? `name=${encodeURIComponent(suggested)}` : "", shopify ? "via=shopify" : "", site ? `site=${encodeURIComponent(site)}` : ""].filter(Boolean).join("&");
+        return entryRedirect(c, `/${site ? "signup" : "login"}?next=${encodeURIComponent(`/account/new${q ? `?${q}` : ""}`)}`);
+      }
       const view = await accountView(c, a);
-      return page(200, (n) => newProjectPage(n, { account: view.account, projects: view.projects.map((p) => ({ id: p.id, name: p.name })), plan: view.plan, suggested }));
+      return page(200, (n) => newProjectPage(n, { account: view.account, projects: view.projects.map((p) => ({ id: p.id, name: p.name })), plan: view.plan, suggested: suggested || (site ?? ""), shopify, site }));
     }
     case "/login/device": {
       if (!get) return method();
@@ -2444,7 +2499,10 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       if (get) {
         const a = await authenticate(c);
         if (!a) return signedOut();
-        return json(200, { projects: (await accountProjects(c, a.account.id)).map((p) => projectJson(c, p)) });
+        // with what init reported of each install (src/installs.ts): the pages waiting for a first visit read it
+        const list = await accountProjects(c, a.account.id);
+        const inst = await installsOf(c.db, list.filter((p) => !p.first_event).map((p) => p.token));
+        return json(200, { projects: list.map((p) => { const i = inst.get(p.token); return i ? { ...projectJson(c, p), installed: i } : projectJson(c, p); }) });
       }
       return post ? createAccountProject(c) : method();
     }
@@ -2492,17 +2550,18 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
     const canDelete = c.req.method === "DELETE" && p.account_id === a.account.id && originOk(c);
     return watchApi(c.req, url, watch[2] ?? "", env, c.db, p.token, access.plan, c.now, `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}`, canDelete);
   }
-  const fun = /^\/api\/account\/projects\/([^/]+)\/funnels$/.exec(path);
+  // its funnels, and the pages that mean a win (src/wins.ts): the owner's to change
+  const fun = /^\/api\/account\/projects\/([^/]+)\/(funnels|wins)$/.exec(path);
   if (fun) {
     if (m !== "PUT") return method();
-    const a = await browserWriter(c, "funnels can be changed");
+    const a = await browserWriter(c, `${fun[2]} can be changed`);
     if (a instanceof Response) return a;
     const p = await ownedProject(c, a.account.id, fun[1]!);
     if (!p) return fail(404, "not found");
     const access = await projectAccess(c.db, p, env, c.now);
     if (!hasDashboard(access)) return lockedJson(c, access, p.id);
-    if (!hasAnalytics(access)) return upgradeJson(c, "funnels are part of visitor analytics", "analytics");
-    return putFunnels(c.req, c.db, p.token);
+    if (!hasAnalytics(access)) return upgradeJson(c, `${fun[2]} are part of visitor analytics`, "analytics");
+    return fun[2] === "wins" ? putWins(c.req, c.db, p.token, lookAround(c.db, p.token, c.now)) : putFunnels(c.req, c.db, p.token);
   }
   const link = /^\/api\/account\/projects\/([^/]+)\/link$/.exec(path);
   if (link) return m === "DELETE" ? turnOffLink(c, link[1]!) : post ? makeLink(c, link[1]!) : method();
@@ -2517,12 +2576,19 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
   if (app) {
     if (!get) return method();
     const a = await webSession(c);
-    if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/apps/${PROJECT_ID_RE.test(app[1]!) ? app[1] : ""}`)}`);
+    if (!a) {
+      // a link to a moment of a recording (a report's "Watch it happen") still opens it after the sign-in
+      const rec = url.searchParams.get("rec") ?? "", at = url.searchParams.get("at") ?? "";
+      const moment = /^[0-9a-f]{16}$/.test(rec) ? `?rec=${rec}${/^\d{1,8}$/.test(at) ? `&at=${at}` : ""}` : "";
+      return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/apps/${PROJECT_ID_RE.test(app[1]!) ? `${app[1]}${moment}` : ""}`)}`);
+    }
     // the account's own app, or one of a team it is a member of: that one is shown with its owner's plan, read-only
     const p = await readableProject(c, a.account.id, app[1]!);
     if (!p) return page(404, (n) => appNotFoundPage(n));
     const mine = p.account_id === a.account.id;
-    const apps = (await accountProjects(c, a.account.id)).map((x) => ({ id: x.id!, name: x.name }));
+    // with what init reported of an app that waits for its first visit (src/installs.ts), read alongside
+    const [list, install] = await Promise.all([accountProjects(c, a.account.id), p.first_event ? null : installOf(c.db, p.token)]);
+    const apps = list.map((x) => ({ id: x.id!, name: x.name }));
     const access = await projectAccess(c.db, p, env, c.now);
     // plans per project: the account's own app on Free, where the paid plan is sold, opens its plan page until one is
     // chosen there, Team or Free with what stops the person from paying (the owner's call, 2026-11-12)
@@ -2541,6 +2607,9 @@ export async function routeAuth(request: Request, url: URL, path: string, env: E
       runtimeReady: runtimeHasTokens(env),
       endpoint: ownEndpoint(env),
       origin: c.cfg.origin,
+      install,
+      // the site check (src/site-check.ts): an app named after its website, or one just made from an address (?check=)
+      site: publicHost(p.name) ?? publicHost(url.searchParams.get("check") ?? ""),
     };
     const project = { name: p.name, token: p.token, created: p.created, lastEvent: p.last_event };
     // locked (a plan file without the dashboard): the app's key and Connect panel, and the plans; no stats

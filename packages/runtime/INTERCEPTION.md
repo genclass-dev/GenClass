@@ -7,9 +7,9 @@ browser global, compares what changed with the inventory at the end of this page
 and counts the patch sites in `src/` (a new `addEventListener`, `defineProperty` or global assignment fails the test
 until this page is updated).
 
-> **Version.** Written for `@genclass/runtime` 0.3.0 as it is on GitHub `main` (released 2026-12-05). The copy in an
-> npm package describes that package's version. `npm i @genclass/runtime` installs 0.3.0 (npm `latest` since
-> 2026-12-05; 0.3.0-beta.0 to beta.11 came before it). The older 0.2.x has no measured visual checks, no `protect()`,
+> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`. The copy in an
+> npm package describes that package's version. `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`;
+> 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11). The older 0.2.x has no measured visual checks, no `protect()`,
 > no webhook sink and no interaction analytics. Items marked 0.3.0 are not in 0.2.x; the interaction analytics rows
 > (`src/analytics/`) and the devtools overlay's `theme: "dark"` default are 0.3.0-beta.1, the `genclass.analytics.<token>`
 > entry 0.3.0-beta.2.

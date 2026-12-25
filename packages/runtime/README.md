@@ -5,7 +5,7 @@
 [![CI](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml/badge.svg)](https://github.com/genclass-dev/GenClass/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/genclass-dev/GenClass/blob/main/LICENSE)
 
-### Reports race conditions, stale responses and double submits in your web app while they happen.
+### Finds bugs in your web app as they happen, and fixes what it is sure of live once you turn fixing on.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
@@ -28,12 +28,15 @@ endpoint that starts failing at 2 a.m. Stale responses are reported for state it
 ## Quick start
 
 ```bash
-npx @genclass/runtime init   # finds your framework, shows the diff, then adds one import
+npx @genclass/runtime init
 ```
 
-Once you approve the diff, `init` also creates your app's free dashboard at genclass.dev and sends it your
-`package.json` `name`; `--no-token`, `--token`, `--no-telemetry` and `--dry-run` create no dashboard and never contact
-genclass.dev ([Your dashboard](#your-dashboard)).
+It finds your framework, shows the diff, then adds one import. Once you approve the diff, `init` also creates your
+app's free dashboard at genclass.dev and sends it your `package.json` `name`; `--no-token`, `--no-telemetry` and
+`--dry-run` create no dashboard and never contact genclass.dev, and `--token` uses the app you name ([Your
+dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev it is
+installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that app's
+dashboard asks for the live site: pages on localhost send nothing.
 
 Or by hand:
 
@@ -50,7 +53,7 @@ import "@genclass/runtime/auto"; // first line of your entry file (Next.js 15.3+
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"></script>
 ```
 
 That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
@@ -58,9 +61,9 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
-**Versions:** this README describes `0.3.0` with model `@genclass/runtime-model@0.2.0`. `0.3.0` is the
-stable release, npm's `latest` since 2026-12-05 (`0.3.0-beta.0` to `beta.11` came before it; the `beta` dist-tag
-points at `0.3.0` too). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
+**Versions:** this README describes `0.3.4` with model `@genclass/runtime-model@0.2.0`. `0.3.4` is the
+stable release, npm's `latest` since 2026-12-23 (the line began with `0.3.0` on 2026-12-05, after `0.3.0-beta.0` to
+`beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
 and ignores those options without a word (a TypeScript app gets a type error for `analytics` and `token`), and its CLI
 has no `login`, `dashboard`, `scan` or `--sink`: upgrade with `npx @genclass/runtime init`. Pin the script tag: the
 unversioned URL serves `latest`, and the CDN cache may serve an older release. A feature marked
@@ -377,9 +380,10 @@ observing with no download and no worker.
 - **With a token** (`0.3.0`), each batch also carries your app's public token, so the same diagnostics show on your
   app's private dashboard, and decisions about `protect()`ed functions carry the function's name. Without a token
   neither is sent; without telemetry, a token does nothing.
-- **Live Watch (beta) is off unless you turn it on** (`GenClass.init({ token, watch: true })`; from
-  0.3.0-beta.8): **it sends page text**, the page's layout, text and readable stylesheets, then its changes, the pointer, clicks and
-  scrolling, with typed text as dots and password, card and one-time-code fields never read, so your dashboard can
+- **Live Watch (beta) is off in the library, and the setup turns it on** (`GenClass.init({ token, watch: true })`; the
+  library has it from 0.3.0-beta.8). `init` says so before it writes; `--no-watch` leaves it out and
+  `npx genclass live off` turns it off. **It sends page text**: the page's layout, text and readable stylesheets, then its changes, the pointer, clicks and
+  scrolling, with typed text as dots (after 0.3.2 also in rich-text editors), links without their query and password, card and one-time-code fields never read, so your dashboard can
   replay visits and show every screen live, with each visit's city and country (never the IP address). From `0.3.0-beta.11`
   it also sends how fast each page painted (FCP and LCP, numbers from the browser) and where in an element a
   click landed, for the dashboard's Heatmap. A console line says so on each recorded page; every opt-out turns it off
@@ -486,7 +490,9 @@ npx @genclass/runtime remove             # undo exactly what init added
 Other flags: `--yes`, `--no-telemetry` (`--telemetry` undoes it on a later run and writes no telemetry option, so
 the default applies: on, but off on local hosts), `--analytics` (from `0.3.0-beta.8`: turns on
 [interaction analytics](TELEMETRY.md#interaction-analytics) for the app's dashboard, which are off by default and need
-the app's token; `--no-analytics` takes the option out again), `--no-token`, `--token gc_...`, `--sink`, `--model-url`, `--no-install`,
+the app's token; `--no-analytics` takes the option out again), `--no-watch` (leaves out
+[Live Watch](TELEMETRY.md#live-watch-and-recordings-beta), which `init` turns on with an app's first token, or takes it
+out again; `--watch` turns it on in an app that was set up before), `--no-token`, `--token gc_...`, `--sink`, `--model-url`, `--no-install`,
 `--devtools`, and from `0.3.0-beta.2` `--no-network` and `--sync` (plain HTML). `init` of 0.3.0-beta.6 and earlier
 added the overlay by default (`--no-devtools` left it out; it is still accepted and changes nothing); running `init`
 again on such a setup names the file, and deleting the one statement that imports `@genclass/runtime/devtools`
@@ -499,10 +505,10 @@ on npm, with the command that runs it:
 
 ```
   ✔ Version    @genclass/runtime 0.3.0-beta.11 (npm dist-tag beta)
-  ▲ Newer      @genclass/runtime 0.3.0 is on npm (dist-tag latest): run npx @genclass/runtime init instead
+  ▲ Newer      @genclass/runtime 0.3.4 is on npm (dist-tag latest): run npx @genclass/runtime init instead
 ```
 
-It installs its own version (`@genclass/runtime@^0.3.0` today), and a project that already has an older one (a
+It installs its own version (`@genclass/runtime@^0.3.4` today), and a project that already has an older one (a
 `0.2.x`) is upgraded, after the same diff and question. While a version is a prerelease, every command it prints
 names its dist-tag (`@beta`).
 
@@ -531,7 +537,7 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 **3. One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` and loads the model worker and the overlay on demand from the same version; `data-mode`,
@@ -652,7 +658,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
@@ -711,21 +717,23 @@ neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
 
 ## For AI coding agents installing GenClass
 
-1. Run `npx @genclass/runtime init --dry-run --mode heal` (it shows the diff and sends nothing). Tell the user that
+1. Run `npx @genclass/runtime init --dry-run` (it shows the diff and sends nothing). Tell the user that
    anonymous diagnostics are on by default on public hosts, and that applying `init` creates the app's dashboard at
    genclass.dev from `package.json`'s `name` unless they pass `--no-token`.
 2. Apply it with `--yes` only once they agree. Telemetry is the user's decision: add `--no-telemetry` or
    `telemetry: false` only if they ask.
-3. Use `--mode heal`, the mode genclass.dev's docs and setup prompts recommend (the Modes table above still labels it
-   experimental): it reports, and fixes what the model is sure of (discards and
-   rollbacks can be undone; a breaker steps the mode down after repeated undos). Drop the flag only if the user asks
-   for observe, which only reports. In guard or heal keep payment and sign-in endpoints observe-only:
+3. It starts in observe, which only reports. If the user wants problems fixed in visitors' browsers too, run
+   `npx @genclass/runtime init --mode heal` in an app `init` set up (the Modes table above labels it experimental): it
+   also fixes what the model is sure of (discards and rollbacks can be undone; a breaker steps the mode down after
+   repeated undos). In guard or heal keep payment and sign-in endpoints observe-only:
    `requests: { protect: ["preset:payments", "preset:auth"] }` in `window.GENCLASS_CONFIG` (the `genclass.config.ts` that
    `init` writes), or `protect: protectPreset("payments", "auth")` with `GenClass.init()`.
 4. `.genclass.local` holds the private dashboard link and is gitignored: never paste it into code, docs, commits or
    pull requests. The token (`gc_...`) is public and belongs in the code.
-5. Check: the console shows `[GenClass] Model ready (...). Mode: heal.`; undo with
+5. Check: the console shows `[GenClass] Model ready (...). Mode: observe.`; undo with
    `npx @genclass/runtime remove`.
+6. Help the user publish the change (ask before you push or deploy) and open the live site once: pages on localhost
+   send nothing, so the app's dashboard stays empty until the site is live.
 
 To change GenClass itself, read [AGENTS.md](https://github.com/genclass-dev/GenClass/blob/main/AGENTS.md).
 
@@ -792,7 +800,7 @@ Claude Code and other coding agents, and lets the agent:
 - **keep the proof:** a generated Playwright test that sets the same order and fails while the bug is there.
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.4
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.6
 ```
 
 ```ts

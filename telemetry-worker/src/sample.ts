@@ -8,6 +8,7 @@
 // as an app with `visual: { on: true, fix: true }` in guard mode sends them.
 
 import { dayKey, hourKey, RANGES, type Range, type Stats } from "./dashboard.js";
+import { goodNews, sourceName, whoOf, type WinStats, type WinVisit } from "./wins.js";
 
 export const SAMPLE_SECRET = "sample";
 export const SAMPLE_PROJECT = { name: "Sample storefront (simulated data)", token: "gc_SAMPLEsampleSAMPLE00", created: "2026-10-01T00:00:00.000Z" };
@@ -113,7 +114,7 @@ const IX_DEAD: [string, string, number][] = [
 
 /** Visits (simulated): shares of the visits that started in the period, per source, device, browser, OS and country. */
 const IX_SHARES: Record<string, [string, number][]> = {
-  ix_ref: [["(direct)", 0.41], ["google.com", 0.27], ["news.ycombinator.com", 0.09], ["t.co", 0.07], ["duckduckgo.com", 0.04], ["reddit.com", 0.04], ["bing.com", 0.03], ["(other)", 0.05]],
+  ix_ref: [["(direct)", 0.36], ["google.com", 0.27], ["news.ycombinator.com", 0.09], ["chatgpt.com", 0.04], ["perplexity.ai", 0.01], ["t.co", 0.07], ["duckduckgo.com", 0.04], ["reddit.com", 0.04], ["bing.com", 0.03], ["(other)", 0.05]],
   ix_utm_source: [["newsletter", 0.06], ["producthunt", 0.03]],
   ix_utm_medium: [["email", 0.06], ["social", 0.03]],
   ix_utm_campaign: [["autumn-sale", 0.06], ["launch", 0.03]],
@@ -315,7 +316,7 @@ export function sampleStats(rangeParam: string | null, now: Date): Stats {
     check_tier: [{ key: "full", count: Math.round(sessions * 0.93) }, { key: "light", count: Math.round(sessions * 0.07) }],
     visual_setting: [{ key: "on", count: sessions }],
   };
-  return {
+  const out: Stats = {
     name: SAMPLE_PROJECT.name,
     token: SAMPLE_PROJECT.token,
     created: SAMPLE_PROJECT.created,
@@ -341,6 +342,39 @@ export function sampleStats(rangeParam: string | null, now: Date): Stats {
     agent: sampleAgent(now),
     visits: { sessions: visitCount, pages: views, bounces: Math.round(visitCount * 0.41), entry: shareOf(ENTRY), exit: shareOf(EXIT) },
     funnels: FUNNELS.map(([name, steps, f]) => ({ name, steps, counts: f.map((x) => Math.round(visitCount * x)) })),
+    wins: sampleWins(visitCount, breakdowns.ix_ref!, now, buckets[0]!, hourly),
+  };
+  out.good = goodNews(out);
+  return out;
+}
+
+/** The sample app's good news (simulated): two pages its owner named, the visits that reached them, and named sources. */
+function sampleWins(visits: number, refs: { key: string; count: number }[], now: Date, from: string, hourly: boolean): WinStats {
+  const of = (f: number) => Math.max(1, Math.round(visits * f));
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString();
+  const seen = (v: Omit<WinVisit, "who">): WinVisit => ({ ...v, who: whoOf(v) });
+  const recent = [
+    seen({ kind: "purchase", name: null, step: "/orders/thank-you", at: ago(38), source: "chatgpt.com", country: "CA", again: false }),
+    seen({ kind: "signup", name: null, step: "/welcome", at: ago(64), source: "google.com", country: "DE", again: false }),
+    seen({ kind: "purchase", name: null, step: "/orders/thank-you", at: ago(171), source: "(direct)", country: "US", again: true }),
+  ];
+  return {
+    config: { pages: [{ kind: "purchase", step: "/orders/thank-you" }, { kind: "signup", step: "/welcome" }], no: [] },
+    guesses: [],
+    counts: [
+      { kind: "purchase", steps: ["/orders/thank-you"], name: null, count: of(0.031), previous: of(0.024), latest: recent[0]! },
+      { kind: "signup", steps: ["/welcome"], name: null, count: of(0.045), previous: of(0.041), latest: recent[1]! },
+    ],
+    recent,
+    sources: refs.flatMap(({ key, count }) => {
+      const s = sourceName(key);
+      return s ? [{ name: s.name, kind: s.kind, count, wins: Math.round(count * (s.kind === "ai" ? 0.06 : 0.03)) }] : [];
+    }).sort((a, b) => b.count - a.count),
+    first: new Date(Date.parse(hourly ? `${from}:00:00.000Z` : `${from}T00:00:00.000Z`) - 60 * 86_400_000).toISOString(),
+    comparable: true,
+    before: Math.round(visits * 0.88),
+    capped: false,
+    reached: [],
   };
 }
 

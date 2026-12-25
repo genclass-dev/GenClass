@@ -8,7 +8,8 @@
 // - Nothing from the request is logged (wrangler.toml disables observability).
 //
 // Routes: POST /v1/events (application/json or text/plain, so navigator.sendBeacon needs no CORS preflight),
-// OPTIONS /v1/events (CORS preflight), GET /v1/health.
+// OPTIONS /v1/events (CORS preflight), GET /v1/health, POST /api/v1/installed (what `init` reports,
+// src/installs.ts; also /v1/installed).
 //
 // Errors from apps with no web page (src/sentry.ts): POST /api/<number>/envelope/ and /api/<number>/store/ take what a
 // Sentry SDK sends when its DSN names an app's project key (https://<key>@genclass.dev/1). Only its errors and
@@ -32,6 +33,9 @@
 // the app's secrets are set (src/github/config.ts).
 
 import { routeSales } from "./sales.js";
+import { routeInstalled } from "./installs.js";
+import { lookAround } from "./milestones.js";
+import { putWins } from "./wins.js";
 import { framePage, routeWatch, watchApi, type RoomNamespace } from "./watch.js";
 import { limitProblems, OBSERVE_HEADER, OBSERVE_REASON, observeOnly } from "./usage.js";
 import { accountContext, authConfig, lockedError, routeAuth, runtimeHasTokens } from "./auth.js";
@@ -63,11 +67,14 @@ import { routeAppsumo } from "./appsumo.js";
 import { routeReport } from "./report-routes.js";
 import { routeCyber } from "./cyber.js";
 import { routeInsights } from "./cluks-insights.js";
-import { cyberPublicPage } from "./cyber-ui.js";
+import { CYBER_SAFE_ORIGIN, cyberPublicPage } from "./cyber-ui.js";
 import { routeUnsubscribe } from "./unsubscribe.js";
 import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
+import { linkRanges } from "./shopify/billing.js";
+import { routeShopify, shopifyFrame } from "./shopify/routes.js";
+import type { ShopifyEnv } from "./shopify/session.js";
 import { routeCli } from "./cli.js";
 import { routeCluks } from "./cluks.js";
 import { json, readCapped } from "./http.js";
@@ -99,7 +106,7 @@ export interface RateLimiterLike {
   limit(o: { key: string }): Promise<{ success: boolean }>;
 }
 
-export interface Env extends GithubEnv, SelfEnv {
+export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   BUCKET: BucketLike;
   /** D1 `genclass-dashboard` (projects and aggregates). Without it the worker is the plain R2 collector. */
   DB?: D1Like;
@@ -160,6 +167,9 @@ export interface Env extends GithubEnv, SelfEnv {
   APPSUMO_CODE_SECRET?: string;
   /** The model asked (a var in wrangler.toml; default src/suggest.ts DEFAULT_MODEL). */
   SUGGEST_MODEL?: string;
+  /** The most model calls this server makes a UTC day, for everyone together (a var in wrangler.toml; default
+   * src/model-budget.ts MODEL_CALLS_PER_DAY). 0 asks no model. */
+  MODEL_CALLS_PER_DAY?: string;
   /** Export pages per account per minute (src/billing.ts); without it the export is not rate-limited. */
   EXPORT_LIMIT?: RateLimiterLike;
   /** Cyber Safe's reads of one website a minute, across all users (src/cyber.ts; the key is a hash of the host).
@@ -182,7 +192,8 @@ export interface Env extends GithubEnv, SelfEnv {
    * still work and Live Watch says it is not set up. */
   WATCH?: RoomNamespace;
   /** Optional https URL that gets short JSON notices: a Custom purchase, a duplicate subscription, a plan switch
-   * that needs a refund by hand, a billing record holding something that is not GenClass's. */
+   * that needs a refund by hand, a billing record holding something that is not GenClass's, a day whose model calls
+   * are used up. */
   NOTIFY_WEBHOOK?: string;
 }
 
@@ -270,9 +281,12 @@ export interface HandleOptions {
   passthrough?: (request: Request) => Promise<Response>;
 }
 
-/** Every request. Its own dashboard and account pages go out with GenClass on them (src/self.ts); nothing else is changed. */
+/**
+ * Every request. Its own dashboard and account pages go out with GenClass on them (src/self.ts), and a store's own
+ * dashboard may be framed by that store's Shopify admin (src/shopify/routes.ts shopifyFrame); nothing else is changed.
+ */
 export async function handle(request: Request, env: Env, opts: HandleOptions = {}): Promise<Response> {
-  return selfPage(request, env, await serve(request, env, opts));
+  return shopifyFrame(request, env, await selfPage(request, env, await serve(request, env, opts)));
 }
 
 async function serve(request: Request, env: Env, opts: HandleOptions): Promise<Response> {
@@ -290,6 +304,9 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
     opts.waitUntil?.(res.catch(() => undefined));
     return res;
   }
+  // what `npx @genclass/runtime init` reports once GenClass is in an app (src/installs.ts): /v1/installed
+  const installed = await routeInstalled(request, path, env, opts);
+  if (installed) return installed;
   // what a Sentry SDK sends, for an app with no web page (src/sentry.ts): /api/<number>/envelope and /store
   const sentry = SENTRY_PATH.exec(path);
   if (sentry) {
@@ -306,6 +323,10 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // the GitHub App's routes first: /account/github and /api/account/github sit under the account routes' prefixes
   const github = await routeGithub(request, url, path, env, opts);
   if (github) return github;
+  // GenClass for Shopify (src/shopify/*): /shopify*, and /account/shopify/<code> + /api/account/shopify/<code>, before
+  // the account routes take those prefixes
+  const shopify = await routeShopify(request, url, path, env, opts);
+  if (shopify) return shopify;
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
   const cli = await routeCli(request, url, path, env, opts);
   if (cli) return cli;
@@ -330,8 +351,8 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
     const cy = path === "/api/cyber/check" || cc ? await routeCyber(cc, request, path, (u, i) => fetch(u, i as RequestInit), { env, wait: opts.wait }) : null;
     if (cy) return cy;
   }
-  // Cluks's suggestions from recordings (src/cluks-insights.ts), before the account routes
-  if (/^\/api\/account\/projects\/[^/]+\/cluks\/insights$/.test(path)) {
+  // Cluks's suggestions from recordings and the problems they show (src/cluks-insights.ts), before the account routes
+  if (/^\/api\/account\/projects\/[^/]+\/cluks\/(insights|problems)$/.test(path)) {
     const ic = accountContext(request, url, env, opts);
     const ins = ic ? await routeInsights(ic, request, path, (u, i) => fetch(u, i)) : null;
     if (ins) return ins;
@@ -650,18 +671,20 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     return "error" in r ? json(400, { ok: false, error: r.error }) : json(200, { ok: true, stored: r.stored });
   }
 
-  // The app's funnels (interaction analytics), the whole list at once, from its dashboard (src/pages.ts).
-  const funnelApi = /^\/api\/projects\/([^/]+)\/funnels$/.exec(path);
+  // The app's funnels, and the pages that mean a win (src/wins.ts): interaction analytics', each whole at once, from
+  // its dashboard (src/pages.ts).
+  const funnelApi = /^\/api\/projects\/([^/]+)\/(funnels|wins)$/.exec(path);
   if (funnelApi) {
     if (m !== "PUT") return json(405, { ok: false, error: "method not allowed" });
-    if (funnelApi[1] === SAMPLE_SECRET) return json(403, { ok: false, error: "the sample dashboard's funnels cannot be changed" });
+    if (funnelApi[1] === SAMPLE_SECRET) return json(403, { ok: false, error: `the sample dashboard's ${funnelApi[2]} cannot be changed` });
     const p = env.DB ? await projectBySecret(env.DB, funnelApi[1]!) : null;
     if (!p || !env.DB) return json(404, { ok: false, error: "not found" });
     if (!(await linkUnlocked(request, env, env.DB, p.token, now))) return lockedJson();
     const access = await projectAccess(env.DB, p, env, now);
     if (!hasDashboard(access)) return json(402, { ok: false, error: lockedError(env), locked: true });
     if (!hasAnalytics(access)) return json(403, { ok: false, error: analyticsError(env), upgrade_url: upgradeUrl(env) });
-    return putFunnels(request, env.DB, p.token);
+    const db = env.DB;
+    return funnelApi[2] === "wins" ? putWins(request, db, p.token, lookAround(db, p.token, now)) : putFunnels(request, db, p.token);
   }
 
   // Live Watch and recordings from a private link (src/watch.ts): the list, one recording, the live socket (a private
@@ -701,8 +724,9 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     if (!(await linkUnlocked(request, env, env.DB, p.token, now))) return lockedJson();
     const access = await projectAccess(env.DB, p, env, now);
     if (!hasDashboard(access)) return json(402, { ok: false, error: lockedError(env), locked: true });
-    // a private link shows the ranges of the app's plan (Free's for an app without an account), never past 30 days
-    const range = pickRange(url.searchParams.get("range"), viewRanges(access.plan).filter((x) => RANGES.includes(x)));
+    // a private link shows the ranges of the app's plan (Free's for an app without an account), never past 30 days,
+    // unless the app pays for itself with no account (a store's Shopify plan, src/shopify/billing.ts linkRanges)
+    const range = pickRange(url.searchParams.get("range"), linkRanges(access, !p.account_id));
     const s = await stats(env.DB, p, range, now);
     const seen = hasAnalytics(access) ? s : stripAnalytics(s, { plan: firstPlanWith("analytics")?.name ?? null, upgrade_url: upgradeUrl(env) });
     // a private link's app has no account, so Free's rules: its lists, up to the plan's problems a month (src/usage.ts
@@ -737,11 +761,14 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     );
   }
 
-  // Cyber Safe's public checker (src/cyber-ui.ts): no account, nothing stored
+  // Cyber Safe's public checker (src/cyber-ui.ts): no account, nothing stored. Meant to be found (genclass.dev's sitemap
+  // lists it), so it is `index, follow` at the address its canonical link names; through any other host (the worker's
+  // workers.dev name) it says noindex, so a search engine never holds two copies of it, as /github does
   if (path === "/cyber-safe") {
     if (m !== "GET" && m !== "HEAD") return null;
     const nonce = randomBase62(22);
-    return html(200, cyberPublicPage(nonce), nonce);
+    const listed = url.origin === CYBER_SAFE_ORIGIN;
+    return new Response(cyberPublicPage(nonce), { status: 200, headers: securityHeaders(nonce, { "x-robots-tag": listed ? "index, follow" : "noindex, nofollow" }) });
   }
 
   // the open-source parts with no account and no token (pages.ts openSourcePage): static, nothing stored
@@ -771,8 +798,9 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
     const access = await projectAccess(env.DB, p, env, now);
     if (!hasDashboard(access)) return lockedLink(request, url, env, opts, p);
     const link = { locked: !!lk };
-    // the range buttons are the ones the stats answer (the app's plan, never past 30 days on a private link)
-    const ranges = viewRanges(access.plan).filter((x) => RANGES.includes(x));
+    // the range buttons are the ones the stats answer (the app's plan, never past 30 days on a private link but for
+    // a store's Shopify plan)
+    const ranges = linkRanges(access, !p.account_id);
     return html(200, dashboardPage(nonce, { name: p.name, token: p.token, created: p.created, lastEvent: p.last_event }, { runtimeReady, endpoint: ownEndpoint(env), link, ranges }), nonce);
   }
 

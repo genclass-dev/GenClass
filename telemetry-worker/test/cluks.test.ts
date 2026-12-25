@@ -4,8 +4,8 @@
 // The model is a stand-in: the real API is never called.
 import { describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
-import { call, createApp, cliToken, detection, sendBatch, setup, signedIn, type Fetch } from "./account-helpers.js";
-import { CLUKS_PER_DAY, cleanReply, MAX_QUESTION, OFF_TOPIC, readCluks, searchDocs, terms, TOOLS } from "../src/cluks.js";
+import { call, confirmMailbox, createApp, cliToken, detection, sendBatch, setup, signedIn, type Fetch } from "./account-helpers.js";
+import { CLUKS_PER_DAY, cleanReply, MAX_QUESTION, OFF_TOPIC, PLACES, readCluks, searchDocs, terms, TOOLS } from "../src/cluks.js";
 import { RESPONSES_URL } from "../src/suggest.js";
 import { dashboardPage } from "../src/pages.js";
 import { sampleStats } from "../src/sample.js";
@@ -44,6 +44,7 @@ async function twoAccounts(over: Record<string, unknown> = KEY) {
   const s = setup({ ...over, EMAIL } as any);
   const ada = await signedIn(s.env, "ada@example.com");
   const bob = await signedIn(s.env, "bob@example.com");
+  for (const x of [ada, bob]) confirmMailbox(s.sql, x.account.id);
   const shop = await createApp(s.env, ada.cookie, "Ada Shop");
   const bakery = await createApp(s.env, bob.cookie, "Bob Bakery");
   await sendBatch(s.env, shop.token, detection("duplicate", "/checkout"));
@@ -144,6 +145,20 @@ describe("Cluks: what the model is given", () => {
     expect(m.sent[0].max_output_tokens).toBe(4000);
     expect(m.sent[0].messages).toBeUndefined();
     expect(TOOLS.map((t) => t.name).join(" ")).not.toMatch(/delete|plan|billing|checkout|pay|cancel|invite|remove/);
+  });
+});
+
+describe("Cluks: the map of the dashboard", () => {
+  it("names the overview's sections and Good events as the page does", () => {
+    const st = sampleStats("7d", new Date("2026-12-23T12:00:00Z"));
+    const html = dashboardPage("N", { name: st.name, token: st.token, created: st.created, lastEvent: st.lastEvent }, {});
+    const heads = [...html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]!);
+    for (const [place, name] of [["overview", "To fix"], ["overview", "Going well"], ["visitors", "Good events"]] as const) {
+      expect(heads).toContain(name);
+      expect(PLACES[place]!.about.toLowerCase()).toContain(name.toLowerCase());
+    }
+    // a status now, not a section
+    expect(PLACES.overview!.about).not.toContain("Needs attention");
   });
 });
 

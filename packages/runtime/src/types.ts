@@ -979,13 +979,17 @@ export interface InitOptions {
    * the text of each linked stylesheet it can read, once per recording, and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
    * tab is visible, and flags for rage clicks, errors and GenClass findings. The dashboard plays each recording
    * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, every plan).
-   * Never a script, an inline handler, the query string, a hidden input, a password, card or one-time-code field;
-   * typed values are dots of the same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`;
-   * e-mail addresses and runs of 9 or more digits in text are dots; `data-genclass-mask` turns an element's text into
-   * dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
+   * Never a script, an inline handler, the page's or a link's query string, a hidden input, a password, card or
+   * one-time-code field; typed text is dots of the same length (at most 24) unless a field or an ancestor has
+   * `data-genclass-unmask`: a field's value, the text in an editor (`contenteditable`, `role="textbox"`, code editors),
+   * and what the app shows again of it on the same page (LIVE-WATCH.md section 1 says what is found). Image and style addresses lose the parameters that look
+   * secret, `<meta>` contents stay in the page but for what a replay needs, tokens and long texts in attributes are dots;
+   * e-mail addresses and runs of 9 or more digits in text (a phone number's bracketed area code included) are dots;
+   * `data-genclass-mask` turns an element's text into dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
    * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)
    * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
-   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off.** Needs telemetry on and the app's `token` (or your own
+   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off** (`npx
+   * @genclass/runtime init` writes `watch: true` with an app's first token, since 0.3.2; `--no-watch` leaves it out). Needs telemetry on and the app's `token` (or your own
    * `telemetry.endpoint`); every telemetry opt-out and Global Privacy Control turn it off too. One `sessionStorage`
    * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording.
    * genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them).

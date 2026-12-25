@@ -4,9 +4,9 @@ GenClass Runtime (`@genclass/runtime`), an open-source browser library that repo
 sends anonymous diagnostics about its own decisions to its maintainers, by default on public websites; this page lists
 every event and field it sends, where they are stored and for how long, and every way to turn it off.
 
-> **Version.** Written for `@genclass/runtime` 0.3.0 (2026-12-05), the version on GitHub `main`, in `package.json`
+> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`; the exact version is in `package.json`
 > and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
-> `npm i @genclass/runtime` installs 0.3.0 (npm `latest` since 2026-12-05; 0.3.0-beta.0 to beta.11 came before it).
+> `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`; 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11).
 > Items
 > marked 0.3.0 are not in 0.2.x; interaction analytics are marked 0.3.0-beta.1, visits and navigation paths
 > 0.3.0-beta.2.
@@ -428,24 +428,36 @@ New in `0.3.0-beta.2` (2026-10-25). A **visit** is a run of page views with no g
   `genclass.analytics.endpoint` with your own endpoint and no token), holding `{ "v": <visit id>, "t": <time of the
   last page view or event, ms>, "r": 1 }`. The visit id is 16 random hex characters (`crypto.getRandomValues`). A page
   view more than 30 minutes after `t`, or a page load that comes from another site or from a link with utm values,
-  starts a new visit with a new id. `r` only says that this browser had a visit before, which is all "new or
+  starts a new visit with a new id. From `0.3.4`, coming back from a payment or sign-in page (Stripe,
+  PayPal, Google sign-in, GitHub and others in a fixed list, or an address that starts with `auth.`, `login.`,
+  `checkout.` or the like) within those 30 minutes goes on with the visit, and so does reloading a page.
+  `r` only says that this browser had a visit before, which is all "new or
   returning" means: there is no visitor id. It is written only while analytics run (so never with any opt-out below,
   GPC or on a local host by default) and `runtime.analytics.stop()` removes it. With storage blocked, a visit lasts
   the page load and `returning` is not sent.
 - **Where a visit came from**, on the view that opened it: the referring site's host only (`google.com`, never its
   path or query; your own site is not a source), and the `utm_source`, `utm_medium` and `utm_campaign` values of the
-  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). No other query
-  parameter is read.
+  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). From
+  `0.3.4`, a value with an `@` in it, an e-mail address, is not sent. No other query parameter is read.
 - **The device class, browser family and OS family**, from the user agent and its hints, as one of the buckets listed
   under the [`interactions` event](#interactions-event) above. The user agent string itself is never sent.
 - **The country** is the collector's own coarse `request.cf.country` (two letters), as for every batch, counted once
-  per visit.
+  per visit and kept with it (below).
 
-The collector keeps per visit only a hash of the app's token and the visit id (never the id itself), when it started
-and was last seen, its entry and exit page, its number of page views and the routes of its first 50 page views in
-order, and deletes it 90 days after the visit started. That is what the dashboard's entry and exit pages, pages per
+The collector's row for a visit holds only a hash of the app's token and the visit id (never the id itself), when it
+started and was last seen, its entry and exit page, its number of page views, the routes of its first 50 page views in
+order and of the pages it reached for the first time after those, whether the first of them was a reloaded tab, where it
+came from (the `utm_source` value, one with a dot only when it is a site GenClass knows, since it may be an e-mail
+address; else the referring host, else direct; or that it was a script, not a person), its country and whether the
+browser had visited before; never the visitor's e-mail address, IP address or city, and no name unless the app puts one
+in a page's path or a link. It is deleted 90 days after the visit started.
+That is what the dashboard's entry and exit pages, pages per
 visit and **funnels** come from: an app defines up to 5 funnels of 2 to 6 routes on its dashboard (stored with the
-app), and each step counts the visits that reached the steps before it in that order.
+app), and each step counts the visits that reached the steps before it in that order. The app's owner can also mark
+pages that mean a purchase, a sign-up, a sent form or a booking, or a key page: the visits that reached them are
+counted, and the latest are described ("a new visitor from ChatGPT, in Canada"). When exactly one recording
+([Live Watch](#live-watch-and-recordings-beta)) fits such a visit (the same page reached, the same country where both
+are known, started within 3 minutes) and no other such visit from that country was going on, the dashboard links it.
 
 **Never recorded:** element text, labels, `alt`, `title`, placeholders, input values or what was typed, mouse
 coordinates, the order or timing of clicks, the query string or fragment (beyond the three utm values), the
@@ -457,8 +469,8 @@ events inside `[data-genclass-ignore]` are not counted.
 
 They never reach the model or a decision: they are recorded by their own listeners (a separate file the runtime loads
 only when analytics are on), outside GenClass's event log, and change nothing on the page in any mode. The
-maintainers use `interactions` events only for the app's dashboard and its export, never for model training or
-evaluation.
+maintainers use `interactions` events only to show the app's owner their own app (the dashboard, the email reports, the
+`genclass` command and the export), never for model training or evaluation.
 
 **After consent:** `runtime.analytics.start()` turns them on later (for example once a visitor accepts analytics in
 your consent banner), `runtime.analytics.stop()` turns them off, drops the counts not sent yet and removes the visit
@@ -467,14 +479,19 @@ flag from `localStorage`.
 
 ### Live Watch and recordings (beta)
 
-New in `0.3.0-beta.8`. **Off by default.** An app turns it on for its own dashboard's Live Watch
-and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
+New in `0.3.0-beta.8`. **Off by default in the library; the setup turns it on**, for the app's own dashboard's Live
+Watch and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
 
 ```ts
 GenClass.init({ token: "gc_…", watch: true });
 ```
 
-(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). **Unlike the
+(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). From `0.3.2`,
+`npx @genclass/runtime init` (and `npx genclass`, from genclass 0.3.28) writes that option when it gives an app its
+first token, and says so before it writes anything. `--no-watch` leaves it out, and `npx genclass live off` (or
+`init --no-watch`) takes it out later. The prompts and script tags on genclass.dev have it too. An app that was set up
+before stays as it is, also when its package is updated, until its developer adds the option (`npx genclass live on`).
+Say in your privacy page that visits are recorded. **Unlike the
 rest of this page, it sends page text.** It records what the visitor's screen shows, as structure, not video: the
 page's elements, attributes, text and styles, image and stylesheet addresses, the text of each stylesheet the page
 can read (once per recording, so a replay never loads it from the app again) and the page's address without its query,
@@ -496,14 +513,34 @@ Also new in `0.3.0-beta.11`: **a flag says what it was**, so the dashboard can n
 counting them. An error's flag carries the error's name, the first 120 characters of its message and its place as
 `file:line`; a GenClass finding's flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime
 words it (`GET /api/search was answered.`) and whether it was a possible one. **An error's message is text your app
-wrote**: it goes through the recorder's masking (e-mail addresses and runs of 9 or more digits are dots, query values
-are `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
+wrote**: it goes through the recorder's masking (e-mail addresses, runs of 9 or more digits and, after `0.3.2`, what
+was typed on this page are dots, what looks like a token or follows a secret's name is `•••`, query values are `…`),
+and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
 
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
-value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
-same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or
-more digits in any text are dots; `data-genclass-mask` makes an element's text dots, `data-genclass-block` keeps only
-its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample: 0.25 }` records a share of visits.
+value, anything in a password, card or one-time-code field (with `data-genclass-unmask` too). **What someone types is
+dots** of the same length (at most 24) unless the field or an ancestor has `data-genclass-unmask`: a field's value,
+the text in an editor (`contenteditable`, `role="textbox"`, `designMode`, the lines Monaco, CodeMirror, Ace and xterm
+draw), and what the app shows again of a text typed on the same page, as text, in an attribute or in an error. One
+typed word inside a longer text, a short piece (under 12 letters) of a longer one, other capitals, what is typed in an
+iframe, and what is shown after the next page load are page text, and so is a password, a card or a code that your app
+shows outside its field (a card preview): put `data-genclass-mask` on them. E-mail addresses and runs of 9 or more
+digits in any text, a phone number with its area code in brackets included, are dots; `data-genclass-mask` makes an
+element's text dots, `data-genclass-block` keeps only its box, and `watch: { maskText: true }` makes every text dots.
+`watch: { sample: 0.25 }` records a share of visits.
+
+A link and a form keep where they lead, without query and fragment (of `mailto:`, `tel:` and `sms:` the scheme only).
+Images and styles keep the query their service reads, without the parameters that look like a secret or an e-mail
+address; one that needs its signature does not load in the replay. In links and in the page's own address the parts of
+a path that look like a token are `•••`; an image's or a style's path is sent, because the replay loads it. Of
+`<meta>`, only the contents a replay needs (`viewport`, `color-scheme`, `theme-color`); in other attributes tokens,
+long texts and JSON are hidden, but names and ids (`id`, `class`, `name`, `for`, `role`, `aria-controls`) are sent as
+they are. What looks like a token is a best effort: a short secret under a harmless name is sent. **Up to `0.3.2`**
+only a field's own value was dots: text typed in an editor, whole addresses with their query, `<meta>` contents and
+`data-*` values were sent as the page had them. Update to stop it; recordings made before keep what they hold until
+they are deleted (30 days, or by you on the dashboard).
+([LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md) section 1 has the
+whole list.)
 
 It needs telemetry on and the app's token (or your own `telemetry.endpoint`); every opt-out below and Global Privacy
 Control turn it off. One `sessionStorage` entry (`genclass.watch.<token>`) keeps the tab's recording id for 30 idle
@@ -532,7 +569,9 @@ or at https://genclass.dev/start.
   token is created) can see aggregated diagnostics for that token (decisions, detections by diagnosis, possible
   detections (the `detect` events with `tier: "possible"`, shown apart), actions, the app's hostnames, top routes and
   protected functions, model load, backend and latency, versions; with interaction analytics on, page views, visits,
-  their sources, devices, countries, entry and exit pages and the app's funnels) and its recent detections. Dashboard
+  their sources, devices, countries, entry and exit pages, the app's funnels, how many visits reached the pages its
+  owner marked, and for the latest of those visits when it was, its source, its country, whether the browser had
+  visited before and the recording that fits it) and its recent detections. Dashboard
   data is also deleted after 90 days (visits after 90 days on every plan). From runtime `0.3.0-beta.5` it also shows
   the measured visual checks' counts per check and page and their runtime fixes, as their own kind ("measured
   check"), never as model detections.
@@ -549,10 +588,21 @@ or at https://genclass.dev/start.
   approved its changes (or passed `--yes`): it sends one request, `POST https://genclass.dev/api/projects` with
   `{ "name": <package.json name, at most 80 characters> }`. The collector keeps one record per project: the token,
   that name, the creation time, the times of the first and the last batch, a SHA-256 hash of the dashboard secret
-  (never the secret itself) and, when the app belongs to a genclass.dev account, that account. Project records have
+  (never the secret itself) and, when the app belongs to a genclass.dev account, that account; with interaction
+  analytics on, also its funnels, the pages its owner marked, and the firsts and round numbers it reached (its first
+  purchase, 100 visits).
+  Project records have
   no automatic expiry; the aggregated dashboard data does (90 days). To delete a project and its dashboard data,
   write to the contact in [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) with the
   token.
+- Since `0.3.1`, once `init` has written its changes into an app with a token (any token: `--token`, one it created,
+  one already in `.genclass.local`), it sends one more request, `POST https://genclass.dev/api/v1/installed` with
+  `{ "token", "framework", "runtime", "mode" }`: the token, the framework it found (its label, at most 40
+  characters), this CLI's version and the `--mode` given, if any. Nothing of the app's code, files or pages. The app's
+  Get started page and dashboard then say "Installed. Now publish it" instead of waiting with no word of why: a page
+  on a local host sends nothing (above). The collector keeps one record per app (those fields, the first and newest
+  report's times and a count), deleted with the app. Not sent with `--dry-run`, `--no-network`, or on a run that had
+  nothing to write; a failed request changes nothing about the run.
 - An app can also belong to an optional **genclass.dev account** (a passkey, Google, an email and password, or GitHub
   sign-in), which opens its
   dashboard at `https://genclass.dev/account/apps/<id>` for the signed-in owner; an existing dashboard link can be
@@ -606,7 +656,8 @@ section 4.5.
   advertising.
 - **Retention:** 90 days. An R2 lifecycle rule (`expire-90d`, prefix `events/`) deletes every stored batch 90 days after it
   was written. For an app on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise), a copy of
-  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and
+  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days; for the
+  other apps in an account only its name, the time received and the versions, for the same 90 days), and
   its dashboard data for up to 1 year; both are deleted 30 days after a paid period ends (when a grant ends, for
   Enterprise), and at once when the app or its account is deleted. The maintainers may change this later; changes are
   recorded in the [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md).

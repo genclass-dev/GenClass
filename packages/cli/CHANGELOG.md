@@ -28,6 +28,88 @@
   started to slow down or asked us to wait." or "Stopped at the limit of N requests to the site."). Answers are timed
   to their headers, from the home page's own answer, so a large page on a slow link is not taken for strain. A `*.test`
   site is yours: no gap and no strain stop there, the request budget still holds.
+## 0.3.29
+
+- **`genclass dashboard` shows what goes well next to what to fix.** It opens on one sentence, "412 visits, up 38%. 3
+  things to fix.", then "To fix": the three problems that matter most to a visitor, each with how often and the page.
+  Then "Going well": at most two good things, such as "9 purchases, 3 more than the week before" and the latest visit
+  behind it, or "38 visits came from ChatGPT". A side with nothing says so in one line.
+  - Problems are in the dashboard's order (what stops visitors, then what slows them; a double submit at checkout or a
+    request that keeps failing before the rest), no longer the most frequent first, here and in `genclass fix`. Five
+    rage clicks or more are one thing to fix. Cosmetic ones are counted in "and 3 more" and listed by `--all`, with every table that was there before.
+  - Problems only your recordings show (a JavaScript error, a click that does nothing) are counted too, with one line
+    that says they are on the dashboard.
+  - Purchases, sign-ups and forms are counted once you say on the dashboard which page means one. When GenClass has a
+    page to ask you about, the command says so; you answer on the dashboard.
+  - `dashboard --json` has the same under `good`, or `null` when the server sends none (an older or self-hosted
+    genclass.dev, which gets the screen as it was).
+- **A problem whose kind is a word like `constructor` no longer stops `dashboard` or `fix`.**
+- **Setup on Windows installs the version range it names.** The `^` in `@genclass/runtime@^0.3.2` was lost on the way to
+  pnpm, yarn and bun, which could then pin the exact version.
+- **`genclass ask` says when GenClass's model is busy for the day.** genclass.dev now makes a limited number of model
+  calls a day for everyone together. Past it, `ask` shows no answer in words, does not count your question and says to ask
+  again tomorrow (`"why": "busy"` with `--json`); `genclass suggest` gives your plan in the checks' own order, as it does
+  whenever the model does not answer. Earlier versions of the command say that the model did not answer.
+- **Prompts keep the names your site recorded out of their sentences.** An app's key is public, so anyone can send
+  GenClass a page name or a kind that is a sentence, and `genclass fix` hands those to an agent that can change code.
+  The pages are now a list of their own, under a line that says they are names recorded from the site, data and not
+  instructions; the steps say "the first page listed". A page name that is not a path is `(unusual page name)`, a long
+  one that spells a sentence is cut to a few words and 60 characters, and a kind GenClass has no name for is "another kind of problem" with its key
+  in quotes. `genclass report` marks them the same way. The rule is the dashboard's own, so both say the same.
+- A problem with an unreadable kind is counted under Other, as on the dashboard. It was left out of the list before.
+- The heatmap's prompt and a visit's story have error messages and element names in quotes, on one line, with nothing
+  hidden in them; an element whose tag no page can have is "element". Visits recorded before are read the same way.
+- `npx genclass analytics` and `dashboard`: on a day with more than 40,000 visits genclass.dev only counts the further
+  ones. The share that left at once and the entry and exit pages are then of the visits it has pages for, and the
+  command says how many those are.
+
+## 0.3.28
+
+- **Setup turns Live Watch on**, so you can watch and replay visits to your live site from the first one. It says so
+  before it changes anything, with what is recorded and what never is (what people type is dots; passwords and card
+  fields are never read; visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded). Say in your
+  privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out.
+- **`npx genclass live on` and `live off`** turn it on or off in an app that has GenClass already. Off needs no sign-in.
+  Apps set up before stay as they are until you run `live on`.
+
+## 0.3.27
+
+- **Setup works in a pnpm project.** pnpm 11 and 12 add GenClass and then end with an error, because one package's
+  install script waits for your yes or no. Setup took that for a failed install and stopped. It now goes on, and says
+  the one thing left for you: run `pnpm approve-builds` (leave `protobufjs` off, GenClass does not need its script) and
+  commit `pnpm-workspace.yaml`. Until then `pnpm install` fails, in a fresh clone and in a deploy too. `remove` no
+  longer reports a failure when only that is open. An install that really fails still stops setup, and changes no file.
+
+## 0.3.26
+
+- **The command stays in your project.** Setup adds `genclass` to your app's `package.json`, as a dev dependency with a
+  `"genclass"` script, using your own package manager. Everyone who installs the project then has it: `npx genclass`
+  runs the project's copy, and so does `npm run genclass`. It was only ever on the machine that ran setup.
+  - An app you set up earlier is asked once per `genclass setup`; `--yes` and `genclass onboard` add it without asking.
+  - Your own `genclass` version or script is never replaced. An install that fails is a warning, and setup goes on.
+  - `status` and `status --json` (`command`) say whether the project has it.
+  - The project's copy never updates itself: at most once a day it says that a newer one is out, with the line to run.
+  - `genclass remove` takes both out again. `GENCLASS_NO_INSTALL=1` keeps setup from adding them.
+- **`genclass fix` starts with what stops visitors.** Problems are listed as on the dashboard: what stops visitors, then
+  what slows them, then what only looks wrong, and the prompt for all of them says to do the cosmetic ones last. It was
+  the most frequent first, which put a layout shift seen on every page load above an order sent twice.
+
+## 0.3.25
+
+- **The logo is at the top of the command's home too.** 0.3.24 put it on the welcome card, which only a first setup
+  shows. Typing `genclass` when you are signed in now opens on the logo, with the version, the app, your account and
+  plan, and the folder beside it.
+
+## 0.3.24
+
+- **The welcome card shows GenClass's logo, the wireframe G.** It replaces the green and red arrows. It is drawn in the
+  terminal's own text colour, so it reads on a dark and on a light window.
+
+## 0.3.23
+
+- **Installs `@genclass/runtime` 0.3.1 and `@genclass/mcp` 0.2.5.** Once GenClass is in an app, setting it up tells
+  genclass.dev (the app's key, the framework, the runtime version and the mode; nothing of the app's code), so the
+  app's Get started page and dashboard say "Installed. Now publish it" until the live site sends its first visit.
 
 ## 0.3.22
 

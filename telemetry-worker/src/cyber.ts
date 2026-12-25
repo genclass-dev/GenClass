@@ -14,8 +14,9 @@
 // project's report: only the stack is kept, so the saved report and its time stay, and the next read tries again.
 import { authenticate, fail, readJson, type C } from "./auth.js";
 import { browserWrite } from "./billing.js";
-import { PROJECT_ID_RE, sha256Hex, type D1Like } from "./dashboard.js";
+import { dayKey, PROJECT_ID_RE, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
+import { countKeys } from "./rows.js";
 import { cyberLimits, publicHost, scanRepo, siteScan, skippedWords, toComponents, type CyberLimitVars, type Found, type SiteScan } from "./cyber-detect.js";
 import { GOV_MESSAGE, isGovernmentHost } from "../../packages/runtime/bin/lib/safeguards.mjs";
 import { installationClient, repoPath, type Fetch as GhFetch } from "./github/api.js";
@@ -339,10 +340,12 @@ async function savedRow(db: D1Like, projectId: string): Promise<Row | null> {
 }
 
 /** The host most of the project's visits come from, when it is a public name and not a government's. */
-async function siteOf(db: D1Like, token: string): Promise<string | null> {
+async function siteOf(db: D1Like, token: string, now: Date): Promise<string | null> {
   try {
-    const rows = await db.prepare("SELECT key, SUM(count) AS c FROM daily WHERE token = ? AND metric = 'host' AND key != '' GROUP BY key ORDER BY c DESC LIMIT 8").bind(token).all<{ key: string }>();
-    for (const r of rows.results ?? []) {
+    // a year of days, each read by the primary key (src/rows.ts): never every counter the app has
+    const days = Array.from({ length: 366 }, (_, i) => dayKey(new Date(now.getTime() - i * 86_400_000)));
+    const rows = await countKeys(db, "daily", token, days, ["host"]);
+    for (const r of (rows.top.host ?? []).sort((a, b) => b.count - a.count).slice(0, 8)) {
       const h = publicHost(r.key);
       if (h && !isGovernmentHost(h)) return h;
     }
@@ -404,7 +407,7 @@ async function readSite(f: Fetch, host: string, d: CyberDeps): Promise<SiteScan 
 
 /** Everything Cyber Safe finds for a project, checked: the linked repository, the public site, and what the owner added. */
 async function projectReport(c: C, p: { id: string; token: string }, manual: string, f: Fetch, d: CyberDeps) {
-  const [repo, host] = await Promise.all([repoFound(c, p.id, f), siteOf(c.db, p.token)]);
+  const [repo, host] = await Promise.all([repoFound(c, p.id, f), siteOf(c.db, p.token, c.now)]);
   const read = host ? await readSite(f, host, d) : null;
   // a site whose home page ends on a government site is not named as the project's
   const site = read?.government ? null : host;

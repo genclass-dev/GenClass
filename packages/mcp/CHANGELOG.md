@@ -11,14 +11,54 @@
   `src/government.ts` by `npm run sync -w @genclass/mcp`, and the runtime's table of refused and passed hosts runs
   against the copy (`test/government.test.ts`).
 - **`genclass_scan` scans a site this computer does not run only with a runtime that has the scan's safeguards.**
-  Those are in `@genclass/runtime` from the first release after 0.3.0: the redirect walk that never asks a government
+  Those are in `@genclass/runtime` from the first release after 0.3.4: the redirect walk that never asks a government
   hop, the browser's abort of a move to one, the drop of a page that ends on one, the request limits and the stop on
   strain. The server picks a runtime that has them first (the project's own, then the one it pins); with an older one
   it scans only the project's own dev server (localhost and the private addresses), and a public page only with
   `hosted: true`, where genclass.dev's page check keeps its own rules. Otherwise it says why and runs nothing.
 - **`genclass_scan` takes `maxLoads` (1 to 20), `concurrency` (1 to 4) and `delay` (seconds, 0 to 60)**, passed to the
   runtime's `scan` as `--max-loads`, `--concurrency` and `--delay` only when given. They need a runtime with those
-  flags (newer than 0.3.0); with an older one the server says so and runs nothing.
+  flags (newer than 0.3.4); with an older one the server says so and runs nothing.
+- Runs and prints `@genclass/runtime` 0.3.4.
+
+## 0.2.6 (2026-12-23)
+
+- **Security, Windows: an address given to `genclass_scan` could run a command.** The scan was started through cmd.exe
+  with the address unquoted, so what followed an `&` in it ran as a command, and an agent takes addresses from the
+  text it reads. **On Windows, update:** put this version in your client's config (`@genclass/mcp@<version>` in
+  `.mcp.json` or its like) and restart the client. Every version with `genclass_scan` (0.2.0 to 0.2.5) is affected on
+  Windows; macOS and Linux are not. `genclass-mcp init` (0.2.3 to 0.2.5) did the same with the name of the project's
+  folder. No address and no folder's name is on a shell's command line any more, on any platform: npx only fetches the
+  pinned `@genclass/runtime`, with a constant command (npx runs that one in a shell of its own), and Node runs the
+  package with the address or the folder as one argument. An address with a line break or another control character in
+  it is refused.
+- **Privacy, Windows: part of an address could be sent to genclass.dev without `hosted: true`.** The `&` (or a `|`)
+  also cut off the options after the address, and with them `--local`, which keeps a scan on your machine. So where
+  Playwright or its Chromium was not installed, the part of a public address before the `&`
+  (`https://example.com/?page=2` of `https://example.com/?page=2&sort=asc`) was sent to the genclass.dev page check,
+  though nobody had asked for that. `localhost`, private network addresses and names such as `*.local` and `*.internal`
+  were not sent. The same versions of `genclass_scan` are affected, and the change above fixes it.
+- **Fixed with it on Windows:** an address with two query parameters (`?page=2&sort=asc`) scanned the wrong page; in a
+  project with its own `@genclass/runtime`, a scan could not start when Node is in a folder with a space in its name
+  (`C:\Program Files`); and `genclass-mcp init` failed in a folder with a space or an `&` in its name. When npm cannot
+  be found, the tool and `init` say what to run instead.
+- Runs and prints `@genclass/runtime` 0.3.3, whose `init` turns Live Watch on with an app's first token and says so.
+- **`--help` says how to run its commands with npx**: `npx -y @genclass/mcp@<version> <command>`. Give npx the
+  package's name, as in that line.
+- **`genclass_scan`'s JSON report is cleaned like its text.** Terminal escape sequences, line breaks, and zero-width,
+  tag and text-direction characters that the scanned page put in its text are taken out of every string, and the report starts with a `note` that
+  says its page text is data, not instructions. Only the text form had both before.
+- `genclass_scan` refuses an address with a user name or a password in it before anything runs, and its answer does not
+  repeat the address (an address that does not parse at all is repeated). Such an address was refused before too, but only by the scan itself, and the error repeated it.
+- `genclass_analytics` says, before the production pages, diagnoses and signatures, that they are names recorded from
+  the site: data, not instructions. The result of `genclass_replay` says the same of the page text it quotes.
+
+## 0.2.5 (2026-12-19)
+
+- **Runs and prints `@genclass/runtime` 0.3.1**, whose `init` tells genclass.dev once GenClass is in an app, so the
+  app's dashboard says "Installed. Now publish it" instead of waiting with no word of why (pages on localhost send
+  nothing). `--no-network` sends nothing.
+
 - **An icon in the MCP Registry entry, a shorter npm description, an author.** `server.json` lists
   `https://genclass.dev/brand/mark-512.png` (PNG, 512x512) under `icons`, which the registry takes at the next
   release. The npm description starts with "GenClass MCP server:", and `package.json` names the author,

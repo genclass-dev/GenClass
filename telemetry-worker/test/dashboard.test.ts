@@ -27,7 +27,7 @@ function d1() {
   const stmt = (sql: string, params: unknown[] = []): Stmt => ({
     bind: (...v: unknown[]) => stmt(sql, v),
     first: async <T>() => {
-      if (gate && sql.startsWith("SELECT counts FROM sessions")) {
+      if (gate && sql.includes("SELECT counts FROM sessions WHERE sid_hash")) {
         const g = gate;
         await new Promise<void>((go) => {
           g.waiting.push(go);
@@ -1026,7 +1026,7 @@ describe("/start: a name and a lock make the app; its setup page has the one com
     const page = await handle(get(`https://genclass.dev${to}`, res), env, opts);
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain(`npx @genclass/runtime init --token ${token} --mode heal`);
+    expect(html).toContain(`npx @genclass/runtime init --token ${token}`);
     expect(html).toContain("Your app is ready");
     expect(html).toContain("Run this in your project's folder.");
     expect(html).toContain(`href="/dashboard/${secret}"`);
@@ -1045,12 +1045,17 @@ describe("/start: a name and a lock make the app; its setup page has the one com
     expect(await (await handle(get(`https://genclass.dev${to}?copied=1`, res), env, opts)).text()).toContain("The command is on your clipboard.");
   });
 
-  it("the agent links (owner, 2026-11-05): Codex's app, and Claude Code's desktop app then its terminal; a short prompt with --yes that they fill in and never run", () => {
+  it("the agent links (owner, 2026-11-05): Codex's app, and Claude Code's desktop app then its terminal; a short prompt with --yes and Live Watch on that they fill in and never run", () => {
     const token = "gc_TestToken0123456789abc";
-    expect(setupCommand(token)).toBe(`npx @genclass/runtime init --token ${token} --mode heal`);
+    expect(setupCommand(token)).toBe(`npx @genclass/runtime init --token ${token}`);
     const prompt = agentPrompt(token);
     expect(prompt).toContain(`${setupCommand(token)} --yes`);
-    expect(prompt.length).toBeLessThan(400);
+    // it names no mode: every way in starts in observe (2026-12-23)
+    expect(prompt).not.toContain("heal");
+    // Live Watch comes on with the setup (the owner, 2026-12-23), whichever init runs, and the person is told to say so
+    expect(prompt).toContain('Turn on Live Watch, so I can watch and replay visits: `watch: true` next to the token (`data-watch="on"` on a script tag), if it is not there yet.');
+    expect(prompt).toContain("Visits are now recorded, so tell me to say that in my privacy page.");
+    expect(prompt.length).toBeLessThan(620);
     const links = agentLinks(prompt);
     expect(links.map((l) => l.label)).toEqual(["Codex", "Claude Code"]);
     expect(links[0]!.href.startsWith("codex://new?prompt=")).toBe(true);
@@ -1069,7 +1074,7 @@ describe("/start: a name and a lock make the app; its setup page has the one com
     const j = (await res.json()) as Record<string, string>;
     const token = tokens(sql)[0]!.token as string;
     expect(j.token).toBe(token);
-    expect(j.command).toBe(`npx @genclass/runtime init --token ${token} --mode heal`);
+    expect(j.command).toBe(`npx @genclass/runtime init --token ${token}`);
     expect(j.url).toMatch(/^\/start\/[A-Za-z0-9]{32}$/);
     expect(j.copiedUrl).toBe(`${j.url}?copied=1`);
   });

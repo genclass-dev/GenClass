@@ -156,6 +156,32 @@ const LINE_RE = new RegExp(
     ].join("|") +
     ")$",
 );
+/**
+ * TanStack Start's own client entry, which an app without a src/client.* uses (its package's default-entry/client.tsx):
+ * init writes the same into src/client.tsx, after its imports (plan.mjs planTanStackStart).
+ */
+export const START_CLIENT = [
+  'import { StrictMode, startTransition } from "react";',
+  'import { hydrateRoot } from "react-dom/client";',
+  'import { StartClient } from "@tanstack/react-start/client";',
+  "",
+  "startTransition(() => {",
+  "  hydrateRoot(",
+  "    document,",
+  "    <StrictMode>",
+  "      <StartClient />",
+  "    </StrictMode>,",
+  "  );",
+  "});",
+];
+const START_CLIENT_RE = [
+  String.raw`import\{StrictMode,startTransition\}from"react";?`,
+  String.raw`import\{hydrateRoot\}from"react-dom/client";?`,
+  String.raw`import\{StartClient\}from"@tanstack/react-start/client";?`,
+  String.raw`startTransition\(\(\)=>\{hydrateRoot\(document,<StrictMode><StartClient/></StrictMode>\);?\}\);?`,
+];
+/** Whether a client entry is that one, apart from formatting. */
+export const isStartClient = (text) => new RegExp(`^${START_CLIENT_RE.join("")}$`).test(norm(text ?? ""));
 /** What the files init creates hold between their start and end markers (normalised, comment lines dropped). */
 const BLOCK_RE = new RegExp(
   "^(?:" +
@@ -170,6 +196,7 @@ const BLOCK_RE = new RegExp(
       AGENT_IMPORT,
       AGENT_LINE,
       AGENT_BLOCK,
+      ...START_CLIENT_RE,
       String.raw`importtype\{AppProps\}from"next/app";?`,
       String.raw`exportfunctionGenClassInit\(\)\{returnnull;?\}`,
       String.raw`exportdefaultdefineNuxtPlugin\(\(\)=>\{(?:${DEV_LINE}|${DEV_BLOCK})?\}\);?`,
@@ -448,7 +475,7 @@ export function bodyTagEnd(text) {
 
 // ------------------------------------------------------------------------------------------- options
 //
-// init --no-telemetry / --telemetry / --analytics / --model-url write options without hand-editing. An ES module's imports run
+// init --no-telemetry / --telemetry / --analytics / --watch / --model-url write options without hand-editing. An ES module's imports run
 // before its own code, so options cannot be set in the entry file above the /auto import: init writes them to a
 // file of their own, genclass.config.(ts|js), which sets window.GENCLASS_CONFIG (read by /auto), and imports it
 // right before the /auto import. A plain HTML page gets data attributes on the script tag instead, an Astro layout
@@ -456,17 +483,18 @@ export function bodyTagEnd(text) {
 
 export const CONFIG_COMMENT = "// Read by @genclass/runtime/auto, imported right after this file: any GenClass.init() option works here (see the README).";
 
-const isEmptyConfig = (cfg) => !cfg || (cfg.telemetry === undefined && cfg.analytics === undefined && !cfg.model && !cfg.token && !(cfg.sinks && cfg.sinks.length));
+const isEmptyConfig = (cfg) => !cfg || (cfg.telemetry === undefined && cfg.analytics === undefined && cfg.watch === undefined && !cfg.model && !cfg.token && !(cfg.sinks && cfg.sinks.length));
 export { isEmptyConfig };
 
 /**
  * What init writes for cfg on a new setup: `telemetry: true` (--telemetry) is the default, so it is left out. Written
  * explicitly it would be an opt-in that also sends from local hosts (TELEMETRY.md), which --telemetry does not mean.
- * `analytics: false` (--no-analytics) is the runtime's default too, so it is left out the same way.
+ * `analytics: false` (--no-analytics) and `watch: false` (--no-watch) are the runtime's defaults too, so they are left
+ * out the same way.
  */
 export const writtenConfig = (cfg) => {
-  if (!cfg || (cfg.telemetry !== true && cfg.analytics !== false)) return cfg;
-  return { ...cfg, ...(cfg.telemetry === true ? { telemetry: undefined } : {}), ...(cfg.analytics === false ? { analytics: undefined } : {}) };
+  if (!cfg || (cfg.telemetry !== true && cfg.analytics !== false && cfg.watch !== false)) return cfg;
+  return { ...cfg, ...(cfg.telemetry === true ? { telemetry: undefined } : {}), ...(cfg.analytics === false ? { analytics: undefined } : {}), ...(cfg.watch === false ? { watch: undefined } : {}) };
 };
 
 const modelLiteral = (m) => `model: { baseUrl: ${JSON.stringify(m.baseUrl)}, ortWasmPaths: ${JSON.stringify(m.ortWasmPaths)}${m.device ? `, device: ${JSON.stringify(m.device)}` : ""} }`;
@@ -482,17 +510,21 @@ export const sinkNoEvidence = (s) => /^[^:=]+[:=]\s*no[-_\s]?evidence\s*$/i.test
 const sinksLiteral = (cfg) => `sinks: [${cfg.sinks.map((s) => JSON.stringify(s)).join(", ")}]`;
 const SINKS_RE = /\bsinks\s*:\s*\[[^\]]*\]/;
 const ANALYTICS_RE = /\banalytics\s*:\s*(?:true|false)/;
+// Live Watch, also with options of the person's own (`watch: { maskText: true }`)
+const WATCH_RE = /\bwatch\s*:\s*(?:true|false|\{[^}]*\})/;
 
 /**
- * The object init writes: `{ token: "gc_...", telemetry: false, analytics: true, model: { baseUrl: "/genclass-model/", ortWasmPaths: "..." }, sinks: ["webhook:/genclass"] }`.
- * Only the telemetry opt-out is ever written: `telemetry: true` would also send from local hosts. Only the analytics
- * opt-in is ever written (--analytics): off is the runtime's default.
+ * The object init writes: `{ token: "gc_...", telemetry: false, analytics: true, watch: true, model: { baseUrl: "/genclass-model/", ortWasmPaths: "..." }, sinks: ["webhook:/genclass"] }`.
+ * Only the telemetry opt-out is ever written: `telemetry: true` would also send from local hosts. Only the opt-ins of
+ * analytics (--analytics) and Live Watch (with an app's first key, or --watch) are ever written: off is the runtime's
+ * default for both.
  */
 export function configLiteral(cfg) {
   const parts = [];
   if (cfg.token) parts.push(`token: ${JSON.stringify(cfg.token)}`);
   if (cfg.telemetry === false) parts.push("telemetry: false");
   if (cfg.analytics === true) parts.push("analytics: true");
+  if (cfg.watch === true) parts.push("watch: true");
   if (cfg.model) parts.push(modelLiteral(cfg.model));
   if (cfg.sinks?.length) parts.push(sinksLiteral(cfg));
   return parts.length ? `{ ${parts.join(", ")} }` : "{}";
@@ -502,10 +534,11 @@ export function configLiteral(cfg) {
 export const configStatement = (cfg, ts) => `${ts ? "(globalThis as { GENCLASS_CONFIG?: object })" : "globalThis"}.GENCLASS_CONFIG = ${configLiteral(cfg)};`;
 
 /**
- * Sets token / telemetry / analytics / model / sinks in an existing GENCLASS_CONFIG statement (other keys a user
+ * Sets token / telemetry / analytics / watch / model / sinks in an existing GENCLASS_CONFIG statement (other keys a user
  * added stay). `telemetry: false` writes the opt-out; `telemetry: true` (--telemetry) takes the telemetry key out,
  * back to the default (an explicit `true` would also send from local hosts). `analytics: true` (--analytics) writes
- * the opt-in; `analytics: false` (--no-analytics) takes the key out, back to the default (off).
+ * the opt-in; `analytics: false` (--no-analytics) takes the key out, back to the default (off). `watch` the same way
+ * (--watch, --no-watch); options of the person's own (`watch: { maskText: true }`) are on already and stay as they are.
  */
 export function updateConfigText(text, cfg) {
   return text.replace(/(GENCLASS_CONFIG\s*=\s*\{)([^;]*)(\}\s*;?)/, (_m, open, body, close) => {
@@ -526,6 +559,12 @@ export function updateConfigText(text, cfg) {
     } else if (cfg.analytics === false) {
       b = b.replace(/\banalytics\s*:\s*(?:true|false)\s*,?/, "").replace(/,\s*,/, ",");
     }
+    if (cfg.watch === true) {
+      const v = "watch: true";
+      b = !WATCH_RE.test(b) ? `${b.trim().replace(/,\s*$/, "")}${b.trim() ? ", " : ""}${v}` : b.replace(/\bwatch\s*:\s*(?:true|false)/, v);
+    } else if (cfg.watch === false) {
+      b = b.replace(new RegExp(`${WATCH_RE.source}\\s*,?\\s*`), "").replace(/,\s*,/, ",");
+    }
     if (cfg.model) b = /\bmodel\s*:\s*\{[^}]*\}/.test(b) ? b.replace(/\bmodel\s*:\s*\{[^}]*\}/, modelLiteral(cfg.model)) : `${b.trim().replace(/,\s*$/, "")}, ${modelLiteral(cfg.model)}`;
     if (cfg.sinks?.length) b = SINKS_RE.test(b) ? b.replace(SINKS_RE, sinksLiteral(cfg)) : `${b.trim().replace(/,\s*$/, "")}, ${sinksLiteral(cfg)}`;
     b = b.trim().replace(/^,\s*/, "").replace(/,\s*$/, "");
@@ -533,21 +572,22 @@ export function updateConfigText(text, cfg) {
   });
 }
 
-/** `telemetry=off, analytics=on, model=/genclass-model/, ort=/genclass-model/ort/, sink=console-json+webhook:/g` (meta content; `+` joins sink names since commas separate keys), "" when nothing to say. */
+/** `telemetry=off, analytics=on, watch=on, model=/genclass-model/, ort=/genclass-model/ort/, sink=console-json+webhook:/g` (meta content; `+` joins sink names since commas separate keys), "" when nothing to say. */
 export function metaContent(cfg) {
   const parts = [];
   if (cfg.token) parts.push(`token=${cfg.token}`);
   if (cfg.telemetry === false) parts.push("telemetry=off");
   if (cfg.analytics === true) parts.push("analytics=on");
+  if (cfg.watch === true) parts.push("watch=on");
   if (cfg.model) parts.push(`model=${cfg.model.baseUrl}`, `ort=${cfg.model.ortWasmPaths}`, ...(cfg.model.device ? [`device=${cfg.model.device}`] : []));
   if (cfg.sinks?.length) parts.push(`sink=${cfg.sinks.join("+")}`);
   return parts.join(", ");
 }
 
-const TAG_ATTRS = { token: "data-token", telemetry: "data-telemetry", analytics: "data-analytics", model: "data-model", ort: "data-ort", device: "data-device", sink: "data-sink" };
+const TAG_ATTRS = { token: "data-token", telemetry: "data-telemetry", analytics: "data-analytics", watch: "data-watch", model: "data-model", ort: "data-ort", device: "data-device", sink: "data-sink" };
 const attrRe = (name) => new RegExp(String.raw`\s+${name}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`, "i");
 
-/** A script tag with data-token / data-telemetry / data-analytics / data-model / data-ort / data-sink set for cfg (telemetry true removes the opt-out, analytics false the opt-in). */
+/** A script tag with data-token / data-telemetry / data-analytics / data-watch / data-model / data-ort / data-sink set for cfg (telemetry true removes the opt-out, analytics false and watch false the opt-in). */
 export function tagWithConfig(tag, cfg) {
   const set = (t, name, value) => {
     const re = attrRe(name);
@@ -561,6 +601,7 @@ export function tagWithConfig(tag, cfg) {
   if (cfg.token) t = set(t, TAG_ATTRS.token, cfg.token);
   if (cfg.telemetry !== undefined) t = set(t, TAG_ATTRS.telemetry, cfg.telemetry ? null : "off");
   if (cfg.analytics !== undefined) t = set(t, TAG_ATTRS.analytics, cfg.analytics ? "on" : null);
+  if (cfg.watch !== undefined) t = set(t, TAG_ATTRS.watch, cfg.watch ? "on" : null);
   if (cfg.model) {
     t = set(t, TAG_ATTRS.model, cfg.model.baseUrl);
     t = set(t, TAG_ATTRS.ort, cfg.model.ortWasmPaths);
@@ -600,6 +641,8 @@ export function switchMetaConfig(text, cfg) {
     if (cfg.telemetry === true) delete pairs.telemetry;
     if (cfg.analytics === true) pairs.analytics = "on";
     if (cfg.analytics === false) delete pairs.analytics;
+    if (cfg.watch === true) pairs.watch = "on";
+    if (cfg.watch === false) delete pairs.watch;
     if (cfg.model) Object.assign(pairs, { model: cfg.model.baseUrl, ort: cfg.model.ortWasmPaths, ...(cfg.model.device ? { device: cfg.model.device } : {}) });
     if (cfg.sinks?.length) pairs.sink = cfg.sinks.join("+");
     const content = Object.entries(pairs).map(([k, v]) => `${k}=${v}`).join(", ");

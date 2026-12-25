@@ -415,6 +415,23 @@ describe("Heatmap: the dashboard client (LIVE-WATCH.md section 12)", () => {
     await p.close();
   });
 
+  it("a finding about an error opens the visit it happened in, found by the error and not by its title's words", async () => {
+    const list = { recordings: [{ rec: "00000000000000aa", started: "2026-12-02T11:00:00.000Z", last_at: "2026-12-02T11:05:00.000Z", device: "desktop", entry: "/checkout", dur_ms: 60000, pages: 1, clicks: 3, flags: 2, chunks: 1, ended: 1 }], live: null };
+    const what = 'Error: "x" said “y” (app.js:120)';
+    // as src/watch-heat.ts writes them: the title has the words in quotes they cannot close, `what` is the problem's own
+    const finding = (over: Record<string, unknown>) => ({ kind: "error", route: "/checkout", severity: "poor", title: `/checkout: JavaScript error "Error: 'x' said 'y' (app.js:120)"`, what, detail: [], fix: [], ...over });
+    const problems = [{ ...PROBLEMS[0]!, rec: "00000000000000ff", what: "Error: another (app.js:1)" }, { ...PROBLEMS[0]!, what }];
+    const p = await page(APP, ACCOUNT, answer({ problems, findings: [finding({}), finding({ route: "/other" }), finding({ what: "Error: a third" })] }), 120, { list });
+    const items = [...p.heatEl.querySelectorAll(".hm-f")];
+    expect(items.map((li) => [...li.querySelectorAll("button")].map((b) => b.textContent))).toEqual([["Watch the visit"], [], []]);
+    (items[0]!.querySelector("button") as any).click();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(p.asked.some((u) => u.includes("/watch/00000000000000aa"))).toBe(true);
+    expect(p.asked.some((u) => u.includes("00000000000000ff"))).toBe(false);
+    expect(p.errors).toEqual([]);
+    await p.close();
+  });
+
   it("Overview and Health show the same problems of the last 7 days, read without the clicks; nothing recorded, no block", async () => {
     const part = { schema: "genclass-heat/1", part: "problems", days: 7, runtime: "0.3.0-beta.11", visits: { total: 40, flagged: 12, read: 12, pending: 0 }, problems: PROBLEMS };
     const p = await page("https://genclass.dev/account/apps/0123456789abcdef", ACCOUNT, (u: string) => (u.includes("part=problems") ? part : answer()), 120, { more: HOSTS });
