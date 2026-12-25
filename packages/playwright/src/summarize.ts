@@ -219,6 +219,8 @@ function agentWhy(agent: string): string {
   if (agent === "not-loaded") return "witnesses not recorded: the page was gone before GenClass's recorder had loaded";
   if (/dynamically imported module|importing a module script/i.test(agent))
     return "witnesses not recorded: GenClass's recorder could not load in the page (a Content-Security-Policy, a route of the test or a service worker kept /__genclass__/agent.js from it)";
+  // some witnesses were: two identical requests in flight need no state
+  if (agent.includes(HOOKS_HELD)) return agent;
   return `witnesses not recorded: ${agent}`;
 }
 

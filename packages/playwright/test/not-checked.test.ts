@@ -50,8 +50,8 @@ describe("not checked: which files, and why", () => {
       reasons: [
         { why: NOT_LET_IN, files: 4 },
         { why: NOT_STARTED, files: 1 },
+        { why: HOOKS, files: 1 },
         { why: "witnesses not recorded: no-connectAgent", files: 1 },
-        { why: `witnesses not recorded: ${HOOKS}`, files: 1 },
         { why: GONE, files: 1 },
       ],
     });

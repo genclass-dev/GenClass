@@ -605,9 +605,9 @@ What it does so the comment is safe to post:
   adds a "mentioned this" entry there. An address in a test name or an evidence line is therefore shown as text, not
   as a link;
 - the report is kept under `maxChars` (default 60000 characters). Left out first: entries of the "not checked",
-  "nothing flagged" and "Files skipped" lists, then the least important signatures of each test (fewer seeds and lower confidence
-  first), then whole tests from the end. The counts always include everything, and a note under the first line says
-  what was left out.
+  "nothing flagged" and "Files skipped" lists, then the least important signatures of each test (fewer seeds and lower
+  confidence first), then whole tests from the end. The counts always include everything, and a note under the first
+  line says what was left out.
 
 ### What the comment looks like
 
