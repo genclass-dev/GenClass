@@ -103,6 +103,8 @@ import { cancelForDeletion } from "./stripe.js";
 import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
 import { forgetMilestones, lookAround } from "./milestones.js";
 import { putWins } from "./wins.js";
+import { firstNameOf } from "./founder-email.js";
+import { founderFrom } from "./founder.js";
 import { askConfirm, mailOf } from "./report-confirm.js";
 import { bodySource, cleanSource, fromCli, gpc, NO_SOURCE, querySource, recordSource, withSource, type SignupSource } from "./source.js";
 import {
@@ -882,6 +884,8 @@ interface Identity {
   login: string | null;
   /** Google's picture address (googlePicture), null for GitHub and when Google gave none */
   picture: string | null;
+  /** Google's first name for the person (src/founder-email.ts firstNameOf), when it gave one */
+  firstName?: string | null;
 }
 
 /**
@@ -1075,6 +1079,7 @@ async function googleCallback(c: C): Promise<Response> {
     emailVerified: !!email && (claims.email_verified === true || claims.email_verified === "true"),
     login: null,
     picture: googlePicture(claims.picture),
+    firstName: firstNameOf(claims.given_name),
   };
   return done(await finishProvider(c, ident, st));
 }
@@ -1149,6 +1154,7 @@ async function finishProvider(c: C, ident: Identity, st: OAuthState): Promise<Re
     if (owner && owner.id !== session.account.id) return redirect(`/account?error=${ident.provider}_taken`);
     if (ident.provider === "google") {
       await c.db.prepare("UPDATE accounts SET google_sub = ?, google_picture = ? WHERE id = ?").bind(ident.sub, ident.picture, session.account.id).run();
+      await keepName(c, session.account.id, ident);
     } else {
       await c.db.prepare("UPDATE accounts SET github_id = ?, github_login = ? WHERE id = ?").bind(ident.sub, ident.login, session.account.id).run();
     }
@@ -1206,6 +1212,16 @@ async function askToConfirm(c: C, id: string, email: string): Promise<void> {
   else await ask;
 }
 
+/**
+ * The first name Google gave, for "Hey Alex," (src/founder.ts): only for an account that gets those emails, so none is
+ * kept while they are off. On its own: without migration 0050 none is kept either.
+ */
+async function keepName(c: C, id: string, ident: Identity): Promise<void> {
+  const from = founderFrom(c.env);
+  if (!ident.firstName || from === null) return;
+  await c.db.prepare("UPDATE accounts SET first_name = ? WHERE id = ? AND created >= ?").bind(ident.firstName, id, new Date(from).toISOString()).run().catch(() => undefined);
+}
+
 /** A new account for a Google or GitHub identity, and where it came from (`source`, and "cli" when `next` is the device page). */
 async function createProviderAccount(c: C, ident: Identity, source: SignupSource, next: string | null): Promise<string> {
   const id = randomBase62(22);
@@ -1223,6 +1239,7 @@ async function createProviderAccount(c: C, ident: Identity, source: SignupSource
     )
     .run();
   await recordSource(c.db, c.req, id, source, fromCli(next));
+  await keepName(c, id, ident);
   if (ident.email && !ident.emailVerified) await askToConfirm(c, id, ident.email);
   return id;
 }
@@ -1237,7 +1254,7 @@ async function confirmPending(c: C): Promise<Response> {
   if (!ch) return withCookies(fail(400, "this sign-in expired; start again"), [clear]);
   const d = ch.data;
   if ((d.provider !== "google" && d.provider !== "github") || typeof d.sub !== "string") return withCookies(fail(400, "this sign-in expired; start again"), [clear]);
-  const ident: Identity = { provider: d.provider, sub: d.sub, email: cleanEmail(d.email), emailVerified: d.emailVerified === true, login: typeof d.login === "string" ? d.login : null, picture: d.provider === "google" ? googlePicture(d.picture) : null };
+  const ident: Identity = { provider: d.provider, sub: d.sub, email: cleanEmail(d.email), emailVerified: d.emailVerified === true, login: typeof d.login === "string" ? d.login : null, picture: d.provider === "google" ? googlePicture(d.picture) : null, firstName: d.provider === "google" ? firstNameOf(d.firstName) : null };
   const col = ident.provider === "google" ? "google_sub" : "github_id";
   const owner = await c.db.prepare(`SELECT id FROM accounts WHERE ${col} = ?`).bind(ident.sub).first<{ id: string }>();
   const next = safeNext(typeof d.next === "string" ? d.next : null);
@@ -1990,6 +2007,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await c.db.prepare("DELETE FROM suggest_results WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // the errors its apps reported through a Sentry SDK (on its own: migration 0026), before the apps' rows go
   await c.db.prepare(`DELETE FROM errors WHERE token IN (${own})`).bind(id).run().catch(() => undefined);
+  // the emails Karan sent it (migration 0050, src/founder.ts)
+  await c.db.prepare("DELETE FROM founder_emails WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // and their firsts and round numbers (migration 0047, src/milestones.ts)
   await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
   await c.db.batch([
@@ -2007,6 +2026,7 @@ async function deleteAccount(c: C): Promise<Response> {
     c.db.prepare("DELETE FROM auth_sessions WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM device_codes WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM challenges WHERE account_id = ?").bind(id),
+    c.db.prepare("DELETE FROM event_redemptions WHERE account_id = ?").bind(id),
     // its team, its invite links and its memberships of other teams (src/team.ts)
     ...forgetTeam(c.db, id),
     c.db.prepare("DELETE FROM accounts WHERE id = ?").bind(id),
@@ -2175,7 +2195,7 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const g: Glance = {
     ok: true,
     plan: team ?? (access.source === null ? "Free" : trialing ? `${access.plan.name} trial` : access.plan.name),
-    status: team ? "with your team" : left !== null ? `${left} day${left === 1 ? "" : "s"} left` : access.source === "comp" ? (access.lifetime ? "for life" : "from GenClass") : "plan",
+    status: team ? "with your team" : left !== null ? `${left} day${left === 1 ? "" : "s"} left` : access.source === "comp" ? (access.lifetime ? "for life" : access.capped && access.until ? `until ${access.until.slice(0, 10)}` : "from GenClass") : "plan",
     trial: trialing,
     apps: { used: own.length, of },
     note: access.source === "open" || team ? null : apps,

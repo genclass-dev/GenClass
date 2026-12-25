@@ -13,6 +13,7 @@ import { CLIENT_JS, ORG_CSS, orgRail, pitchList, time } from "./account-pages.js
 import type { Env } from "./collector.js";
 import type { D1Like, Project, Range } from "./dashboard.js";
 import { integrationRows, integrationsKey, KIND_NAMES, KINDS, maskConfig, openConfig, DATADOG_SITES, POSTHOG_HOSTS, type Kind } from "./forward.js";
+import { helpLine } from "./help.js";
 import { DASH_CSS, embed, esc, orgName } from "./pages.js";
 import { studioPage } from "./studio.js";
 import { suggestionLimits } from "./suggest.js";
@@ -369,6 +370,7 @@ function statusLine(v: BillingView, plan: Plan): string {
   if (v.access.source === "open") return `This server gives every account everything in <b>${esc(v.access.plan.name)}</b>: it sells no plans (PLAN_GATES is open).`;
   if (lifetime(v.access)) return lifetimeLine(v);
   if (plan.id === "free") {
+    if (v.access.source === "comp" && v.access.capped && v.access.until) return `You have <b>${esc(v.access.plan.name)}</b> until ${esc(v.access.until.slice(0, 10))} from your event code, for ${lifetimeLimits(v.access.plan)}. There is no subscription: nothing renews, nothing is billed, and after that day you are on Free.`;
     if (v.access.source === "comp") return `You have <b>${esc(v.access.plan.name)}</b>, set up by GenClass. Questions: <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.`;
     const overdue = !!b.subscription_id && (b.subscription_status === "past_due" || b.subscription_status === "unpaid");
     // a subscription not ended while the account reads as Free, with nothing sold on the site (or a stored plan GenClass
@@ -545,7 +547,7 @@ function planState(v: BillingView, plan: Plan): string {
   const b = v.billing;
   if (v.access.source === "open") return "Everything, on this server";
   if (lifetime(v.access)) return "For life, from AppSumo";
-  if (v.access.source === "comp") return "Set up by GenClass";
+  if (v.access.source === "comp") return v.access.capped && v.access.until ? `From your event code, until ${esc(v.access.until.slice(0, 10))}` : "Set up by GenClass";
   if (plan.id === "free" || !b.subscription_id) return plan.id === "free" ? "No subscription" : "Set up by GenClass";
   if (b.subscription_status === "past_due" || b.subscription_status === "unpaid") return "Payment due: see Manage billing";
   if (b.cancel_at_period_end) return `Ends ${day(b.current_period_end)}`;
@@ -1020,6 +1022,8 @@ export function billingPage(nonce: string, v: BillingView): string {
     v.testMode && v.live
       ? '<p class="notice" role="note"><b>Stripe test mode.</b> Only accounts listed in STRIPE_TEST_ACCOUNTS can buy, and no real money moves. Pay with card 4242 4242 4242 4242, any future date and any CVC.</p>'
       : "";
+  // one line on where to ask (src/help.ts): beside Manage billing and Cancel plan for who has them, else under the plans
+  const help = `<p class="intro" id="billhelp">${helpLine("Billing problem?")}</p>`;
   // an AppSumo lifetime grant sees its own plan, for life, and no plan on sale (no prices, no trial)
   const life = lifetime(v.access);
   const plansBlock = life
@@ -1027,6 +1031,7 @@ export function billingPage(nonce: string, v: BillingView): string {
   <div class="blk-h"><h2>Your plan</h2></div>
   ${lifetimeCard(v)}
   <p class="intro">Need more apps or a team? Write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>
+  ${manage ? "" : help}
 </section>`
     : `<section class="blk" id="plans">
   <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly${PAID_PLANS.some(hasYearly) ? ` (${PAID_PLANS.filter(hasYearly).map((p) => esc(p.name)).join(" and ")} also yearly)` : ""}</span>` : ""}</div>
@@ -1035,6 +1040,7 @@ export function billingPage(nonce: string, v: BillingView): string {
   <p class="err" id="planerr" role="alert"></p>
   ${switchNote}${managed}
   <p class="intro">${esc(PLANS_FILE.footer).replace(esc(CONTACT), `<a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>`).replace("Contact sales", '<a href="https://genclass.dev/enterprise#contact">Contact sales</a>')}</p>
+  ${manage ? "" : help}
 </section>`;
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
@@ -1053,6 +1059,7 @@ ${
   <p class="intro">Card${PAID_PLANS.some((p) => p.per_seat === true) ? ", invoices and seats" : " and invoices"}.${holds ? (v.billing.cancel_at_period_end ? " Your plan is set to end: resume it here." : " Cancel your plan here.") : ""}</p>
   <div class="acct-form"><button class="btn ghost" type="button" id="portal"><span>Manage billing</span></button>${cancelBtn}</div>
   <p class="err" id="portalerr" role="alert"></p><p class="err" id="cancelerr" role="alert"></p>
+  ${help}
   ${holds && !v.billing.cancel_at_period_end ? cancelDialogs() : ""}
 </section>`
     : ""
@@ -1261,6 +1268,9 @@ function destinationForm(kind: Kind, set: boolean, disabled: boolean): string {
       break;
     case "slack":
       fields = f("fw-slack-url", "Incoming webhook URL", `<input id="fw-slack-url" name="url" type="password" autocomplete="off" spellcheck="false" placeholder="https://hooks.slack.com/services/..."${dis}>`);
+      break;
+    case "discord":
+      fields = f("fw-discord-url", "Webhook URL", `<input id="fw-discord-url" name="url" type="password" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/..."${dis}>`);
       break;
     case "webhook":
       fields = f("fw-webhook-url", "URL", `<input id="fw-webhook-url" name="url" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/hooks/genclass"${dis}>`);

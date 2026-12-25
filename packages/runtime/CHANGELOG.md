@@ -14,14 +14,14 @@
   judges responses in these apps as it does in any other. A `forwardRef` component is still recorded in a production
   build only if it has a `displayName`.
 - **A page no longer hangs or crashes when React state holds objects that point at each other and functions.** TanStack
-  Table 9 and Ant Design's `Tree` with elements as titles keep such state. Each time the page came to rest, GenClass
-  copied the state of every store for a possible rollback, and made a new copy of an object for each way that led to it:
-  by calculation, 29 trillion for a table of two rows. An object is now copied once, a copy is limited to 100,000
-  objects, and state GenClass cannot write back (React's) is not copied at all. **If you use TanStack Table 9 with an earlier version, update, or set
-  `autoState: false` until you do.**
+  Table 9 and Ant Design's `Tree` and `TreeSelect` with elements as titles keep such state. Each time the page came to
+  rest, GenClass copied the state of every store for a possible rollback, and made a new copy of an object for each way
+  that led to it: by calculation, 29 trillion for a table of two rows. An object is now copied once, a copy is limited
+  to 100,000 objects, and state GenClass cannot write back (React's) is not copied at all. **If you use one of these
+  with an earlier version, update, or set `autoState: false` until you do.**
 - **Two copies of GenClass on one page both see which response wrote React's state.** That is an app that starts
   GenClass from npm, open in a test run by `@genclass/playwright` or on a page that has the script tag as well: until
-  now only the copy that started last could tell, so tests of such an app missed late responses. A copy at 0.3.4 or
+  now only the copy that started last could tell, so tests of such an app missed late responses. A copy at 0.3.5 or
   older still cannot when it started first: update the one your tests use.
 - GenClass started after React's first render (a dynamic import) leaves React's setters alone, also when a second
   renderer such as react-three-fiber is loaded after it. They changed once then, so an effect that depends on a setter
@@ -29,6 +29,47 @@
 - A React component gets its store when one of its values really changes, not when an object is made anew with the same
   content, and one without a name gets one store instead of three. Parts of UI kits no longer take the places (48 in
   all) of your app's own components. React Router's `data-discover` attribute no longer names a store.
+
+## 0.3.5 (2026-12-25)
+
+- **`scan` never checks a government website, and keeps limits on a site you do not run.** A government address
+  (`.gov`, `.gc.ca`, `gov.uk`, a Canadian provincial or US locality namespace, or a name on the list in
+  `bin/lib/safeguards.mjs` such as canada.ca or toronto.ca) is refused before anything is loaded or sent to the hosted
+  check: "GenClass does not check government websites." A page whose redirects end on one is dropped. Ordinary `.ca`
+  and `.com` sites are checked as before. A local scan starts at most 4 page loads (`--max-loads`), one at a time
+  (`--concurrency`, at most 4), at least 1 second apart on one host (`--delay`), and stops early when the site answers
+  429 or 503, sends `Retry-After`, times out twice in a row or answers much slower than at first: it reports what it
+  measured, with the note "Stopped early: the site started to slow down or asked us to wait." The defaults scan a
+  healthy site as before. Its browser adds `GenClassScan/1.0 (+https://genclass.dev/scan)` to its user agent, as the
+  hosted check does; `--plain-ua` leaves it out for your own site. The rules are in one module the `genclass` command
+  and genclass.dev's Cyber Safe use too (`bin/lib/safeguards.mjs`), and
+  [docs/runtime/SCANNING.md](../../docs/runtime/SCANNING.md) says what each GenClass tool sends to a site, its limits,
+  what an active assessment needs, and what the operator and GenClass are each responsible for.
+- **`scan` follows a page's redirects itself before loading it, and your own dev server is measured as it is.**
+  Before the browser loads the page, a local scan of a site this computer does not run follows the address's
+  redirects itself (GET, one hop at a time, at most 20 like Chromium, with the browser's own user agent and the
+  cookies the site set on the way, within the scan's gap) and checks each hop before asking it, since Chromium follows
+  redirects without showing them. A redirect to a government site is never asked from there, and an address whose
+  redirects do not end on a page (more than 20, or a redirect to something that is not a web address) is not loaded.
+  When the walk cannot see where the browser ends (its request failed, or the site answers the browser differently), a
+  page that ends on a government site is dropped after its load, with nothing of it reported. A navigation of the
+  page, or of a popup it opens, to a government site is aborted and counted as "skipped: government site". A
+  redirect that carries `Retry-After` is followed as a browser follows it; a 429 or 503 stops the scan. A site on this
+  machine or its network (`localhost`, `*.localhost`, `*.test`, the private ranges) gets no walk, no gap and no strain
+  stop, so a dev server's 503 while it compiles is measured; `--max-loads` still holds. The strain watch times an
+  answer to its headers and takes its baseline from the page's first answer that is not a redirect, and a load whose
+  first byte time is unknown sets none. `--delay` now counts the walk's requests too.
+- **The government rule, the same in genclass.dev's scanner.** The short labels count only where governments use
+  them: `go` before jp, kr, th, id, ke, tz, ug, cr and ci; `gv` before at and ao; `gc` before ca (so `shop.go.co`,
+  `go.io` and `gc.ai` pass). Added: anything under `fed.us`, `gov.scot`, `gov.wales`, `gov.yt.ca` and `gouv.yt.ca`, and
+  london.ca, markham.ca, vaughan.ca, burnaby.ca, richmond.ca, oakville.ca, citywindsor.ca and longueuil.quebec. Both
+  repositories test it with one table of refused and passed hosts (`test/install/government-table.ts`).
+- **The `GenClassScan/1.0` token stays in the local scan's user agent by default**, so a site's owner can tell a
+  GenClass scan from a visitor and block it. A firewall rule that blocks "scan" user agents can block it too; on your
+  own site, `--plain-ua` leaves the token out.
+- **The visual bench no longer loads government sites.** The five in `bench/visual/sites.json` are gone (35 public
+  sites from 2026-12-16), and `corpus.mjs` skips and counts any that is added back. Past numbers in RESULTS.md stay as
+  measured.
 - **`init` no longer loses your app's key in projects with `"sideEffects": false`.** That line in `package.json` tells
   bundlers to drop files that are imported only for their effect, and `genclass.config.ts`, which holds the key and your
   options, is one. The app worked in development; its production build ran GenClass without the key, so the dashboard
@@ -40,6 +81,12 @@
 - **`init` knows TanStack Start.** It adds the import to `src/client.tsx`, or creates that file as the framework's own
   default client entry with GenClass first. If your version's default differs from the one `init` knows, it changes
   nothing and says what to create. Before, it took the app for Vite + React and stopped because it found no entry file.
+- **A recording marks each live fix.** With `watch` on and in `guard` or `heal`, a fix that ran is one event in the
+  recording: what GenClass did and the problem it answered, two words from its own lists, no page text
+  (TELEMETRY.md). The dashboard shows it on the replay's timeline, and its owner can share a clip of that moment.
+- **The console says who found the problems.** Once per page, after the diagnostics notice: `[GenClass] Finds bugs:
+  https://genclass.dev/?src=console`. Only where that notice is printed (so not on a local host by default, nor with
+  telemetry off), and only with `report` left at `"console"`. It sends nothing.
 
 ## 0.3.4 (2026-12-23)
 

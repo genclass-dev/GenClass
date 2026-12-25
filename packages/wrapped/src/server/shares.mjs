@@ -275,7 +275,6 @@ export function sharePage(id, rec, origin, v = "") {
     <div id="gw-tools"></div>
     ${insightsHtml(pub)}
     ${est ? `<p class="small">Water, electricity and carbon are estimates with ranges. <a href="/wrapped#method">How they are calculated</a>.</p>` : ""}
-    <p class="next">Made by GenClass, which shows you what breaks for the people using your app. <a href="/scan?src=wrapped">Check your site free</a>.</p>
     <p class="small">The owner chose exactly what is on this card. Nothing else about their year was sent to GenClass.</p>
   </div>
 </main>

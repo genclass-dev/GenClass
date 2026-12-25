@@ -25,6 +25,8 @@
 //   alerts on that got no report and no alert in this run. Each is claimed before its email is sent and stays claimed
 //   when the send fails or the day's cap is used up: late good news is not worth a second try. Nothing of an app that is
 //   locked or whose plan has no visitor analytics is told. What a report showed is told: no email of its own follows.
+// - The emails from Karan to new accounts (src/founder.ts) go last, to nobody this run already emailed. Those accounts
+//   get no setup reminder.
 // - The look at what apps reached also runs without the EMAIL binding, and its failure stops nothing.
 // - Nothing here throws: each account runs in its own try/catch, and a failure leaves its slot moved on (the next
 //   slot tries again) rather than retrying every hour.
@@ -42,6 +44,7 @@ import {
   emailLinks,
   everyOf,
   hourlyWorthSending,
+  measuredApps,
   MODEL_EVERY_MS,
   nextSlot,
   originOf,
@@ -53,6 +56,7 @@ import {
   type AccountRow,
   type Item,
 } from "./report.js";
+import { founderRetention, founderSweep, inFounderSeries } from "./founder.js";
 import { accountProjectsAccess, hasAnalytics } from "./plans.js";
 import { askConfirm, confirmedSql, confirmRetention, fillMailboxes, mailOf, notMigrated } from "./report-confirm.js";
 
@@ -122,6 +126,9 @@ export async function runReport(env: Env, a: AccountRow, now: Date, f: Fetch): P
   if (!built) return false;
   const r = built.report;
   if (every === "hourly" && !hourlyWorthSending(r)) return false;
+  // an account Karan writes to hears about its setup from him (src/founder.ts), not from a reminder too: nor from one
+  // that is a report only because signing up was itself a new browser sign-in. A new terminal, passkey or password is told
+  if (inFounderSeries(env, a.created) && !measuredApps(r).length && r.items.every((i) => i.section === "setup" || i.rule === "account:web")) return false;
   if (setupOnly(r) && !setupReminderDue(r, a, now)) return false;
   if (r.summary) await db.prepare("UPDATE accounts SET report_model = ? WHERE id = ?").bind(now.toISOString(), a.id).run().catch(() => undefined);
   const sent = await sendReport(env, r, renderReport(r), now);
@@ -209,11 +216,11 @@ async function runGood(env: Env, accountId: string, due: Moment[], now: Date): P
 
 /**
  * The hourly run. Returns what it sent, for the tests and the log (`good`, the emails about good news alone, only when
- * there was one). Without the database or the EMAIL binding it sends nothing.
+ * there was one; `founder`, the emails from Karan, the same). Without the database or the EMAIL binding it sends nothing.
  */
-export async function reportSweep(env: Env, now: Date, f: Fetch = fetch): Promise<{ reports: number; alerts: number; good?: number }> {
+export async function reportSweep(env: Env, now: Date, f: Fetch = fetch): Promise<{ reports: number; alerts: number; good?: number; founder?: number }> {
   const db = env.DB;
-  const done: { reports: number; alerts: number; good?: number } = { reports: 0, alerts: 0 };
+  const done: { reports: number; alerts: number; good?: number; founder?: number } = { reports: 0, alerts: 0 };
   // before the reports, so that a first reached this hour is in them
   if (db) await milestoneSweep(db, now).catch(() => undefined);
   if (!db || !env.EMAIL) return done;
@@ -244,9 +251,13 @@ export async function reportSweep(env: Env, now: Date, f: Fetch = fetch): Promis
   });
   let good = 0;
   await inGroups([...(await dueMoments(db, now, mailed)).entries()], PARALLEL, async ([id, list]) => {
-    if (await runGood(env, id, list, now)) good++;
+    if (!(await runGood(env, id, list, now))) return;
+    good++;
+    mailed.add(id);
   });
   if (good) done.good = good;
+  const founder = await founderSweep(env, now, mailed);
+  if (founder) done.founder = founder;
   if (done.reports || done.alerts || good) console.log(`report: ${done.reports} reports, ${done.alerts} alerts and ${good} good-news emails sent`);
   return done;
 }
@@ -259,4 +270,5 @@ export async function reportRetention(db: D1Like, now: Date): Promise<void> {
     db.prepare("DELETE FROM report_alerts WHERE sent < ?").bind(new Date(now.getTime() - 7 * 86_400_000).toISOString()),
   ]);
   await milestoneRetention(db);
+  await founderRetention(db);
 }

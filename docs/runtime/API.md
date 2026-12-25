@@ -767,6 +767,20 @@ model finding: the model is not involved, the checks never feed a situation, a f
 decision, and they never fire `detect`. For any URL from a terminal or a coding agent, without code:
 `npx @genclass/runtime scan <url> [--json]` (the package README's "Audit a page"; `@genclass/mcp`'s `genclass_scan`).
 
+`scan`'s limits on a site you do not run ([SCANNING.md](SCANNING.md) has what each GenClass tool sends):
+
+| flag | default | what |
+|---|---|---|
+| `--max-loads <n>` | 4 | page loads it may start, 1 to 20 (two sizes, each once more when the page's CSP refused the checks) |
+| `--concurrency <n>` | 1 | page loads at once, 1 to 4 |
+| `--delay <s>` | 1 | least seconds between two requests to one host, 0 to 60 (the redirect walk's included) |
+| `--plain-ua` | off | leaves `GenClassScan/1.0 (+https://genclass.dev/scan)` out of the browser's user agent (for your own site) |
+
+A government website is refused; a site on your own machine or network gets no gap and no strain stop. The
+`genclass` command's `suggest` reads the app's site within its own limits: `--max-requests <n>` (default 30, 1 to
+200), `--concurrency <n>` (4, 1 to 16) and `--gap-ms <ms>` (100, 0 to 60000), whole numbers; `--json` adds
+`site_stopped` (why it stopped early, or `null`) and `site_error` (why the site could not be read, or `null`).
+
 ```ts
 GenClass.init({ visual: true });                                       // on everywhere, report-only
 GenClass.init({ mode: "guard", visual: { on: true, fix: true } });     // with the three runtime fixes

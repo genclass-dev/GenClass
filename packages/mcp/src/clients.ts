@@ -15,16 +15,16 @@ export const NAME = "genclass";
  * skill, llms-install.md, the READMEs) names this version, the way a script tag does, so whoever reads a commit knows what
  * runs. It is the newest runtime line at release; only the runtime's own docs, for people, keep that line's npm tag.
  */
-export const RUNTIME_VERSION = "0.3.4";
+export const RUNTIME_VERSION = "0.3.5";
 
 /** `@genclass/mcp@<version>`: what npx runs. */
 export function pinned(version: string): string {
   return `${PACKAGE}@${version}`;
 }
 
-/** `@genclass/runtime@<RUNTIME_VERSION>`: what the server runs and prints. */
-export function pinnedRuntime(): string {
-  return `@genclass/runtime@${RUNTIME_VERSION}`;
+/** `@genclass/runtime@<RUNTIME_VERSION>`: what the server runs and prints (another exact version when given: tests). */
+export function pinnedRuntime(version: string = RUNTIME_VERSION): string {
+  return `@genclass/runtime@${version}`;
 }
 
 /** The stdio server entry most clients take (`mcpServers.genclass`). */

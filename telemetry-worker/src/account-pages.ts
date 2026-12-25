@@ -10,8 +10,9 @@
 // Copy buttons use gcCopy (pages.ts): the Clipboard API, else the text is selected for the person to copy.
 
 import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
-import { connectWays, WAYS_CSS, WAYS_JS, fixLive } from "./connect-ways.js";
+import { connectWays, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
 import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
+import { DISCORD_URL } from "./help.js";
 import { VIBE_FOOT } from "./vibe-ui.js";
 import type { Install } from "./installs.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
@@ -508,7 +509,7 @@ export function messagePage(nonce: string, o: { title: string; text: string; lin
  * /account/join/<code>, a team invite link (src/team-routes.ts). `ask`: the signed-in visitor is asked to join the
  * team of `owner` as `me`; `own`: the link is the visitor's own team's; `gone`: unknown, used, revoked or expired.
  */
-export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } | { state: "ask"; code: string; owner: string; me: string }): string {
+export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } | { state: "ask"; code: string; owner: string; me: string; next?: string }): string {
   if (o.state === "gone") {
     return messagePage(nonce, { title: "This invite link does not work", text: "It was used, revoked, or is older than 7 days. Ask the person who sent it for a new one.", links: [["Your apps", "/account"]] });
   }
@@ -520,13 +521,13 @@ export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } 
 <p class="lead">You are signed in as <b>${esc(o.me)}</b>. Joining lets you open the dashboards of that team's apps. Your own apps, plan and billing stay as they are, and you can leave from your account page.</p>
 <div class="acts"><button class="btn green" id="join" type="button"><span>Join the team</span></button> <a class="btn ghost" href="/account">Not now</a></div>
 <p class="err" id="err" role="alert"></p>
-<script type="application/json" id="cfg">${JSON.stringify({ code: o.code }).replace(/</g, "\\u003c")}</script>`;
+<script type="application/json" id="cfg">${JSON.stringify({ code: o.code, next: o.next }).replace(/</g, "\\u003c")}</script>`;
   const script = `
 (function(){
   var b = document.getElementById("join"), err = document.getElementById("err"), cfg = JSON.parse(document.getElementById("cfg").textContent);
   b.addEventListener("click", function(){
     err.textContent = ""; gcBusy(b, true, "Joining...");
-    gcPost("/api/team/join", { code: cfg.code }).then(function(j){ location.href = j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    gcPost("/api/team/join", { code: cfg.code }).then(function(j){ location.href = cfg.next || j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
 })();`;
   return authPage(nonce, "Join a team | GenClass", inner, script);
@@ -616,6 +617,30 @@ ${form}
   });
 })();`;
   return authPage(nonce, "Redeem your AppSumo code | GenClass", inner, script);
+}
+
+/** /account/event, where somebody at a hackathon redeems the event's code (src/event-codes.ts), filled in from ?code=. */
+export function eventPage(nonce: string, o: { me: string; code: string }): string {
+  const plan = planById("team");
+  const inner = `
+<h1>Redeem your event code</h1>
+<p class="lead">Signed in as <b>${esc(o.me)}</b>. The code from your hackathon gives you ${esc(plan.name)}. No card, and nothing renews: when it ends you are on Free, and your apps stay.</p>
+<form id="f" novalidate><label for="code">Your event code</label><input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="YOURHACK-XXXXXX" value="${esc(o.code)}" required><div class="acts"><button class="btn green" id="go" type="submit"><span>Redeem</span></button> <a class="btn ghost" href="/account">Not now</a></div></form>
+<p class="err" id="err" role="alert"></p>
+<p class="notice n-ok" id="ok" role="status" hidden></p>`;
+  const script = `
+(function(){
+  var f = document.getElementById("f"), b = document.getElementById("go"), err = document.getElementById("err"), ok = document.getElementById("ok"), input = document.getElementById("code");
+  f.addEventListener("submit", function(e){
+    e.preventDefault(); err.textContent = ""; ok.hidden = true; gcBusy(b, true, "Redeeming...");
+    gcPost("/api/account/event", { code: input.value }).then(function(j){
+      ok.textContent = (j.already ? "This code is on your account already. " : "Done. ") + "You have " + j.plan + " until " + new Date(j.ends).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) + ".";
+      ok.hidden = false;
+      setTimeout(function(){ location.href = j.next || "/account"; }, 1800);
+    }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+  });
+})();`;
+  return authPage(nonce, "Redeem your event code | GenClass", inner, script);
 }
 
 export function appNotFoundPage(nonce: string): string {
@@ -1349,9 +1374,9 @@ export const GS_CSS = `
 .gs .wz-done .wz-sub{grid-column:2;margin:0;align-self:start}
 .gs .wz-done .gl-btn{grid-column:3;grid-row:1/3}
 .gs .wz-done{padding-block:22px}
-.gs .wz-wait{display:flex;gap:14px;align-items:center;padding:16px 22px}
+.gs .wz-wait{display:flex;gap:14px;align-items:flex-start;padding:16px 22px}
 .gs .wz-wait h2{font-size:16px;letter-spacing:-.012em}
-.gs .wz-wait p{color:var(--gl-ink2);font-size:14px}
+.gs .wz-wait :is(p,li){color:var(--gl-ink2);font-size:14px}
 .gs .wz-spin{margin:0;width:20px;height:20px;border-width:2px;border-color:var(--gl-ok);border-right-color:transparent}
 /* the rest of the setup: one pane, a row a thing, with the command that does them all on top */
 .gs-more{margin-top:12px;padding:0}
@@ -1450,7 +1475,8 @@ export function wizardStep(g: import("./auth.js").Glance): 1 | 2 | 3 {
  *      Continue, which makes the app (POST /api/account/projects) and reloads this page on step 2;
  *   2. the first app has no visit yet: three ways to add GenClass to it (a prompt for the coding agent, the setup
  *      command, the script tag), each with its Copy, and under them the wait for the first visit, which this page
- *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives;
+ *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives; the
+ *      wait says where to ask (src/help.ts), so the links under the page leave Discord out on this step;
  *   3. a visit arrived: the dashboard's button.
  * The genclass command's whole setup (`npx genclass onboard`, ONBOARD_JS: tests, the GitHub App, the coding agent's
  * tools) stays under it from step 2 on, folded until step 3. Every key, command and prompt sits under
@@ -1496,7 +1522,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
 <p class="wz-sub">Your dashboard fills in as people use your app.</p>
 <a class="wz-go gl-btn" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
 </section>
-${fixLive(true)}`;
+<p class="wz-skip">For now it only reports, and changes nothing for your visitors. Want it to fix problems live too? <a href="/account/apps/${esc(f.id)}#connect">See how</a></p>`;
   }
   // the genclass command's whole setup: from step 2 on, folded until the app is connected
   const more = !f
@@ -1520,7 +1546,7 @@ ${fixLive(true)}`;
 ${rail}
 ${card}
 ${more}
-${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a><a href="https://discord.gg/KyKbg6HR76" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
+${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a>${step === 2 ? "" : `<a href="${DISCORD_URL}" target="_blank" rel="noopener">Ask on Discord</a>`}<a href="/account">All apps</a></p>
 </div>`;
   return studioPage(nonce, {
     title: "Get started | GenClass",
@@ -1541,8 +1567,8 @@ ${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `
 
 /**
  * Get started's steps in the browser: step 1's form makes the app and reloads on step 2; on step 2 (its tabs are
- * WAYS_JS's) the page asks GET /api/account/projects every 4 s while the tab is shown (at once when it comes back), for
- * half an hour, says so once init reported the install, and reloads on step 3 once the app has its first visit.
+ * WAYS_JS's) the page asks GET /api/account/projects every 4 s while the tab is shown (at once when it comes back), every
+ * 30 s after half an hour, says so once init reported the install, and reloads on step 3 once the app has its first visit.
  */
 export const WIZARD_JS = `
 (function(){
@@ -1563,14 +1589,13 @@ export const WIZARD_JS = `
   var id = wait.getAttribute("data-app"), began = Date.now(), timer = null;
   function check(){
     clearTimeout(timer);
-    if (Date.now() - began > 1800000) { $("wz-wt").textContent = "Still waiting. Open your live site, then reload this page."; wait.classList.add("idle"); return; }
     if (document.hidden) return;
     fetch("/api/account/projects", { credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
       var p = j && (j.projects || []).filter(function(x){ return x.id === id; })[0];
       if (p && (p.first_event || p.last_event)) { location.replace("/account/get-started"); return; }
       // init reported the install (src/installs.ts): the wait card says so and asks for the live site
       if (p && p.installed && window.gcWaitInstalled) window.gcWaitInstalled(p.installed);
-      timer = setTimeout(check, 4000);
+      timer = setTimeout(check, Date.now() - began > 1800000 ? 30000 : 4000);
     }, function(){ timer = setTimeout(check, 8000); });
   }
   document.addEventListener("visibilitychange", function(){ if (!document.hidden) check(); });

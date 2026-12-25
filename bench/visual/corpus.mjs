@@ -7,7 +7,8 @@
 //   templates  each starter copied, @genclass/runtime pointed at the packed tarball, npm install, npm run dev
 //   compat     the packed runtime installed in each app, its production build served through compat/harness/front.mjs
 //              with the shared mock backend (clean traffic, scenario h latencies)
-//   sites      bench/visual/sites.json, one public home page per entry
+//   sites      bench/visual/sites.json, one public home page per entry; never a government site (an entry whose host
+//              is one, by packages/runtime/bin/lib/safeguards.mjs isGovernmentHost, is skipped and counted)
 //
 //   node bench/visual/corpus.mjs prepare <demos|templates|compat>     (CI: before run.mjs)
 
@@ -16,6 +17,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, r
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isGovernmentHost, SKIPPED_GOV } from "../../packages/runtime/bin/lib/safeguards.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO = resolve(HERE, "../..");
@@ -211,12 +213,19 @@ export async function start(group, { shard = null } = {}) {
     return { pages, stop: async () => Promise.all(stops.map((f) => f())) };
   }
   if (group === "sites") {
-    const list = JSON.parse(readFileSync(join(HERE, "sites.json"), "utf8")).sites;
+    const list = publicSites(JSON.parse(readFileSync(join(HERE, "sites.json"), "utf8")).sites);
     const [i, n] = shard ? shard.split("/").map(Number) : [0, 1];
     const pages = list.filter((_, k) => k % n === i).map((s) => ({ group, id: s.id, url: s.url, category: s.category, local: false, timeoutMs: 30_000, faults: false }));
     return { pages, stop: async () => undefined };
   }
   throw new Error(`unknown group ${group}`);
+}
+
+/** The public sites the bench may load: every entry but a government site's, whose count is logged as skipped. */
+export function publicSites(list, say = log) {
+  const kept = list.filter((s) => !isGovernmentHost(s.url));
+  if (kept.length < list.length) say(`${SKIPPED_GOV}: ${list.length - kept.length}`);
+  return kept;
 }
 
 /** The context route for a page served locally: other hosts are blocked, the CDN script is served from the tarball. */
