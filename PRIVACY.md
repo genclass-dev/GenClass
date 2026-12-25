@@ -177,8 +177,11 @@ later) can keep their apps in one place. An account stores:
   it is verified (only Google can mark it verified). A typed address is also your username. Until somebody with that
   mailbox confirms it, the only email we send to it by ourselves asks for that confirmation (see "Reports and alerts
   by email"). Confirming is about email only: it is not a way to sign in, and it does not join the address to another
-  account. We use the address for notices about your account and for the reports about your apps described below
-  (which you can change or stop). A GitHub sign-in stores no email.
+  account. We use the address for notices about your account, for the reports about your apps described below
+  (which you can change or stop) and, for a new account, for a few emails from one of our founders ("Emails from Karan"
+  below). A GitHub sign-in stores no email.
+- **Your first name,** if you sign in with Google and Google gives us one, only to begin those emails with it. Saved when
+  the account is made or linked to Google, and deleted with the account.
 - **Your password, if you set one,** only as a salted one-way hash (PBKDF2-HMAC-SHA256, 600,000 iterations; the
   password itself is never stored or logged), with when it was set and last used, and how many wrong passwords were
   entered for the account in a row and when (to slow down guessing).
@@ -570,6 +573,20 @@ mailbox and per domain (up to 33 days; the mailbox and the domain as hashes); an
 that hash and the date, with no end, because without it we would write to it again. The link in the email holds the hash
 too, so the button works without the account. The hash is not the address, but somebody who already has an address could
 check whether it is on the list.
+
+### Emails from Karan
+
+A new account with a confirmed address gets up to four emails in its first weeks from Karan, a co-founder of GenClass, at
+karan@genclass.dev: a welcome, help when no app reports yet, what GenClass saw in the first days on an app that does, and
+how GenClass was made. They are sent automatically, and a reply goes to Karan's own inbox. To write them we use your first
+name (above), your app's name, whether it reports yet, and numbers its dashboard already shows you: page loads, one kind
+of problem and how often it was seen, and how many recordings there are. Nothing is collected for them, they hold no
+tracking pixel, and no page name or anything a visitor typed is in them. Accounts made before these emails began get none.
+
+The link at the end of each one, or your mail app's Unsubscribe, stops them with no sign-in; so does a reply, turning
+email reports off, or genclass.dev/unsubscribe. Reports about your apps have their own switch. We keep, per account,
+which of these emails were sent and when, and when you replied or stopped them, until the account is deleted. We do not
+store what a reply says with your account: it is in Karan's mailbox, like any email. Cloudflare carries the mail both ways.
 
 ## Where it goes and how long we keep it
 

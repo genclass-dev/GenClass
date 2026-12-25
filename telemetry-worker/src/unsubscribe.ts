@@ -11,6 +11,7 @@
 // - An address on the list is not asked to confirm an account's email either (src/report-confirm.ts askConfirm), whoever
 //   signs up with it, unless somebody signed in to that account asks for the email: at most one in 30 days. What the form does not stop, the page says: the reports of an account whose address is
 //   confirmed, because nobody proves here that the address they type is theirs.
+// - It does get none of the emails Karan sends new accounts (src/founder.ts): those are a person's mail too.
 // - The answer is the same for an address that was already on the list and one that was not.
 // - The request does nothing else: no account, report setting or app is read or changed.
 // - A new address sends one short notice to UNSUBSCRIBE_NOTIFY (when that and the EMAIL binding are set), at most
