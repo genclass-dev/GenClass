@@ -888,10 +888,11 @@ change with the operation that caused it (the response, timer or user action who
 | Redux / Redux Toolkit (`configureStore` with `devTools` on, its default; `createStore` with the Redux DevTools enhancer) | the Redux DevTools globals (forwarded to the real extension) | **controllable**: as with GenClass's Redux enhancer: `discard`, late revert, `rollback`, `resync` |
 | Zustand with the `devtools` middleware | the Redux DevTools `connect` API; off in production builds unless you pass `enabled: true` (or wrap the store with `genclass` from `@genclass/runtime/zustand`) | **observed only** |
 
-- **Names.** A component's store is named after the component (`SearchPage.state0`); in production builds, after the
-  element it renders (`id`, `data-testid`, `aria-label`). At most 3 instances per component and 48 component stores;
-  a store appears on its first state change. Framework internals and values that are not app data (functions,
-  promises, DOM nodes, class instances) are skipped.
+- **Names.** A component's store is named after the component (`SearchPage.state0`); in production builds, where
+  bundlers shorten or drop that name, after the element it renders (`id`, `data-testid`, `aria-label`), else `Component`.
+  There, a `forwardRef` component is recorded only if it has a `displayName`. At most 3 instances per component (1 when
+  the bundler dropped its name) and 48 component stores; a store appears on its first state change. Framework internals
+  and values that are not app data (functions, promises, DOM nodes, class instances) are skipped.
 - **Secrets.** Field names are redacted as usual, and a `useState` whose string equals what a password, card-number
   or one-time-code input holds is redacted from then on. Discovered state reaches telemetry only if you opt into
   sending situation text.

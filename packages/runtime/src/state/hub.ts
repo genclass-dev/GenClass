@@ -852,12 +852,14 @@ export class StoreHub {
   }
 
   /**
-   * Current values of every store, deep-cloned. A store unchanged since the last snapshot reuses its clone; for a
-   * plain-object store, top-level keys whose fields did not change reuse their previous clone.
+   * Current values of the stores GenClass can write back, deep-cloned: what a rollback restores (never observed state,
+   * React's for one). A store unchanged since the last snapshot reuses its clone; for a plain-object store, top-level
+   * keys whose fields did not change reuse their previous clone.
    */
   snapshot(): Map<string, unknown> {
     const m = new Map<string, unknown>();
     for (const s of this.stores.values()) {
+      if (!s.writable) continue;
       const ref = this.read(s);
       const c = this.snapCache.get(s.name);
       if (c && c.version === s.version && c.ref === ref) {

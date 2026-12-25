@@ -18,18 +18,19 @@
 //   state change, with the previous values as its initial state) and stops at a per-commit time budget (1 ms).
 // - Stores: one observed-only store per component instance, named after the component (displayName or function
 //   name; in production builds, where names are minified or gone, after the first element it renders, else
-//   `Component`), at most 3 instances per component type (`Name`, `Name_2`, `Name_3`) and 48 component stores in all.
+//   `Component`), made when a recorded value first changes, at most 3 instances per component type (`Name`, `Name_2`,
+//   `Name_3`; 1 when the build left the type no name) and 48 component stores in all.
 //   Fields: `Name.state0`, `Name.state1`, ... (useState/useReducer in hook order), `Name.external0`, ...
 //   (useSyncExternalStore snapshots); a class component's state object is the store value.
 // - Skipped: anonymous components in development builds (in production ones a component that has a name in the source
 //   can be anonymous too: bundlers inline one that is used once) and unnamed `forwardRef` ones in both (UI kits),
-//   known framework internals (development names), values that are functions, promises, React elements, DOM nodes,
-//   class instances or objects holding them (router caches, query clients).
+//   known framework internals (development names and displayNames), values that are functions, promises, React
+//   elements, DOM nodes, class instances or objects holding them (router caches, query clients).
 // - Secrets: a hook whose string value equals what a password, card or one-time-code input holds (or a field named
 //   like a secret) is redacted from then on; field names are redacted by the default redactor as usual.
 
 import { isSensitiveField } from "../observe/dom-user.js";
-import { REDACTED, isPlainObject } from "../util.js";
+import { REDACTED, hashValue, isPlainObject } from "../util.js";
 import type { Captured, DiscoveryHost, ObservedStore, WalkStats } from "./types.js";
 import { storeBase } from "./types.js";
 
@@ -112,8 +113,8 @@ export function isMinified(name: string): boolean {
   return name.length <= 2 || (name.length === 3 && /[0-9$_]/.test(name));
 }
 
-/** Generic data attributes of UI kits (state, layout), not names. */
-const GENERIC_DATA = /^data-(state|slot|side|align|orientation|disabled|highlighted|selected|active|open|placeholder|theme|size|variant|testid-skip|radix-.*|headlessui-.*|rk|reactroot|nextjs-.*|sentry-.*)$/;
+/** Generic data attributes of UI kits (state, layout) and routers (`data-discover`: every React Router link), not names. */
+const GENERIC_DATA = /^data-(discover|state|slot|side|align|orientation|disabled|highlighted|selected|active|open|placeholder|theme|size|variant|testid-skip|radix-.*|headlessui-.*|rk|reactroot|nextjs-.*|sentry-.*)$/;
 
 /** camelCase of a label: "order-chip" -> "orderChip", "Add to order" -> "addToOrder". */
 function camel(s: string): string {
@@ -180,7 +181,9 @@ interface Hook {
 
 interface TypeRec {
   base: string;
-  /** The name looks minified or is gone (production build): stores are named after the instance's first element instead. */
+  /** The build left it no name: an app's component used in one place, or a library's. It gets one store, not three. */
+  unnamed: boolean;
+  /** The name is not the component's own (production build): stores are named after the instance's first element instead. */
   minified: boolean;
   /** Store of each instance slot (kept when its instance unmounts, so a remount writes to the same store). */
   stores: (ObservedStore | null)[];
@@ -314,23 +317,25 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     const { get, set } = desc;
     if (get ? !set : set) return;
     let cur: unknown = get ? get.call(ref) : desc.value;
-    let curW: unknown = get ? cur : wrapDispatcher(cur);
+    // set by this React's first render (another renderer of it was there before us): the setters are handed out
+    if (cur) return;
+    let curW: unknown = cur;
     let copy = false;
     /**
      * React's dispatcher `o` through the accessor that was here first. Another copy of GenClass hands out an object
      * that inherits from the one it was given: it is given one that keeps React's own setter (what a commit is
-     * looked up by), and ours goes around what it hands out. Any other accessor gets its place back.
+     * looked up by), and ours goes around what it hands out. Any other accessor has its place back from its first
+     * dispatcher on, before it is asked: its setter may call a hook, which reads the property (signals-react 1.x, 2.x).
      */
     const around = (o: unknown): unknown => {
       const known = o && wrappedDispatchers.get(o);
       if (known) return known;
+      if (!copy) Object.defineProperty(ref, key, desc);
       set!.call(ref, o);
       const t = get!.call(ref);
+      if (o && !Object.prototype.isPrototypeOf.call(o, t)) return t;
+      if (!copy) Object.defineProperty(ref, key, ours);
       if (!o) return t;
-      if (!Object.prototype.isPrototypeOf.call(o, t)) {
-        if (!copy) Object.defineProperty(ref, key, desc);
-        return t;
-      }
       set!.call(ref, hooked(o as AnyObj, keepRaw));
       const w = wrapDispatcher(get!.call(ref)) as object;
       wrappedDispatchers.set(o, w);
@@ -339,7 +344,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       copy = true;
       return w;
     };
-    Object.defineProperty(ref, key, {
+    const ours: PropertyDescriptor = {
       configurable: true,
       enumerable: desc.enumerable ?? true,
       // the wrapped copy even after uninstall: its setters stay the same functions (they pass through when inactive)
@@ -356,7 +361,8 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
           curW = o;
         }
       },
-    });
+    };
+    Object.defineProperty(ref, key, ours);
     if (!get) tapped++;
   };
 
@@ -392,18 +398,13 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
 
   // ----------------------------------------------------------------------------------------------- naming
 
-  const nameOf = (f: Fiber): string => {
-    const t = f.type as AnyObj | ((...a: unknown[]) => unknown) | null;
-    let n: unknown;
-    if (f.tag === FORWARD_REF) {
-      const o = t as AnyObj | null;
-      const r = o?.render as AnyObj | undefined;
-      n = o?.displayName || r?.displayName || r?.name;
-    } else if (f.tag === SIMPLE_MEMO) {
-      const e = f.elementType as AnyObj | null;
-      n = e?.displayName || (t as AnyObj | null)?.displayName || (t as AnyObj | null)?.name;
-    } else n = (t as AnyObj | null)?.displayName || (t as AnyObj | null)?.name;
-    return typeof n === "string" ? n : "";
+  /** A component's name, and whether it is a `displayName`: a build keeps that one as it was written. */
+  const nameOf = (f: Fiber): [name: string, display: boolean] => {
+    const t = f.type as AnyObj | null;
+    const fn = f.tag === FORWARD_REF ? (t?.render as AnyObj | undefined) : t;
+    const display = (f.tag === SIMPLE_MEMO ? (f.elementType as AnyObj | null) : t)?.displayName || fn?.displayName;
+    const n = display || fn?.name;
+    return [typeof n === "string" ? n : "", !!display];
   };
 
   const typeRecOf = (f: Fiber): TypeRec | null => {
@@ -411,18 +412,20 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (!key || (typeof key !== "object" && typeof key !== "function")) return null;
     let tr = typeRecs.get(key);
     if (tr !== undefined) return tr.base ? tr : null;
-    const name = nameOf(f);
+    const [name, display] = nameOf(f);
     // error boundaries hold errors, not app data (Next.js and React Router boundaries are classes like this)
     const t = f.type as AnyObj | null;
     const boundary = f.tag === CLASS && !!t && (typeof t.getDerivedStateFromError === "function" || typeof (t.prototype as AnyObj | undefined)?.componentDidCatch === "function");
-    // Only development fibers have _debugOwner. A production build drops the name of a component it inlines (used
-    // once), or leaves it the name of the property it is in (`{ Component: Page }` in a route table): both are treated
-    // like a minified name. Unnamed forwardRef components stay out: a UI kit's lose their names in every minified
-    // build and would fill the store cap.
+    // Only development fibers have _debugOwner. A production build shortens a function's name, drops it when it
+    // inlines the component (used once), or leaves it the name of the property it is in: `Component` or `component` in
+    // a route table, `Image` in a map of content blocks. None of these is the component's own name, nor a framework's.
+    // Unnamed forwardRef components stay out: a UI kit's lose their names in every minified build and would fill the
+    // store cap.
     const prod = !("_debugOwner" in f);
+    const left = prod && !display;
     const named = name === "default" || name === "Anonymous" ? "" : storeBase(name);
-    const base = boundary || INTERNAL.has(name) ? "" : named || (prod && f.tag !== FORWARD_REF ? "Component" : "");
-    tr = { base, minified: isMinified(base) || (prod && base === "Component"), stores: [], owners: [] };
+    const base = boundary || (INTERNAL.has(name) && !left) ? "" : named || (prod && f.tag !== FORWARD_REF ? "Component" : "");
+    tr = { base, unnamed: !named, minified: isMinified(base) || (left && (base === "Component" || INTERNAL.has(base) || /^[a-z]/.test(base))), stores: [], owners: [] };
     typeRecs.set(key, tr);
     return base ? tr : null;
   };
@@ -553,7 +556,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (!tr) return null;
     let slot = tr.owners.indexOf(null);
     if (slot < 0) {
-      if (tr.owners.length >= MAX_INSTANCES) return null;
+      if (tr.owners.length >= (tr.unnamed ? 1 : MAX_INSTANCES)) return null;
       slot = tr.owners.length;
       tr.owners.push(null);
       tr.stores.push(null);
@@ -564,6 +567,14 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (!cls) insts.set(p, rec);
     else tapClassInstance(f.stateNode);
     return rec;
+  };
+
+  /** The instance's slot is free again: it unmounted, or nothing of it changed yet. */
+  const release = (rec: InstRec, f: Fiber): void => {
+    if (rec.type.owners[rec.slot] === rec) rec.type.owners[rec.slot] = null;
+    insts.delete(f);
+    if (f.alternate) insts.delete(f.alternate);
+    if (rec.cls) insts.delete(f.stateNode as object);
   };
 
   const storeOf = (rec: InstRec, initial: AnyObj, f: Fiber): ObservedStore | null => {
@@ -680,6 +691,13 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
         rec.started = true;
         rec.values = prevF;
       }
+      // An object made anew with the same content is no change (a UI kit's cells do that at every render): no store for
+      // it, and its slot goes to an instance that changes. Except when a part was redacted: a store starts from these
+      // values then, taken while an input held the secret.
+      if (!rec.type.stores[rec.slot] && componentStores < MAX_COMPONENT_STORES && [...groups.values()].flat().every((k) => hashValue(nextF[k]) === hashValue(rec.values[k]))) {
+        if (Object.keys(rec.values).every((k) => Object.is(rec.values[k], u.prev[k]))) release(rec, u.fiber);
+        continue;
+      }
       const st = storeOf(rec, rec.values, u.fiber);
       if (!st) continue;
       const ordered = [...groups.entries()].sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0));
@@ -747,9 +765,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       const f = fiber as Fiber;
       const rec = insts.get(f) ?? (f.alternate ? insts.get(f.alternate) : undefined) ?? (f.tag === CLASS && f.stateNode && typeof f.stateNode === "object" ? insts.get(f.stateNode) : undefined);
       if (!rec) return;
-      if (rec.type.owners[rec.slot] === rec) rec.type.owners[rec.slot] = null;
-      insts.delete(f);
-      if (f.alternate) insts.delete(f.alternate);
+      release(rec, f);
     } catch (e) {
       fail("an unmount", e);
     }

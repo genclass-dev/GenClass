@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **GenClass sees the state of React apps again in the production builds of today's bundlers.** Vite 8.4.4 and later,
+  webpack 5.114, Rsbuild, Parcel and Next.js 16.2 and later with Turbopack leave a component that is used in one place
+  without a name: the root `App` of a small app, a route page written `element: <Page/>`. React Router's framework mode
+  does it to every page, and every bundler to a component passed straight to `memo()`. GenClass skipped components
+  without a name, so on the live site it saw nothing of their state, and an old response that landed over newer React
+  state was neither reported nor deferred. Nothing said so, and development builds were fine. In production builds such
+  a component is now treated like one whose name was minified: its state is named after the first labelled element it
+  renders, else `Component`. So is one that the build names after the key it is under (`component`, `Image`, `Link`).
+  **If you build with one of these, update**, and expect more reports than before, right and wrong ones: GenClass now
+  judges responses in these apps as it does in any other. A `forwardRef` component is still recorded in a production
+  build only if it has a `displayName`.
+- **A page no longer hangs or crashes when React state holds objects that point at each other and functions.** TanStack
+  Table 9 and Ant Design's `Tree` with elements as titles keep such state. Each time the page came to rest, GenClass
+  copied the state of every store for a possible rollback, and made a new copy of an object for each way that led to it:
+  by calculation, 29 trillion for a table of two rows. An object is now copied once, a copy is limited to 100,000
+  objects, and state GenClass cannot write back (React's) is not copied at all. **If you use TanStack Table 9 with an earlier version, update, or set
+  `autoState: false` until you do.**
+- **Two copies of GenClass on one page both see which response wrote React's state.** That is an app that starts
+  GenClass from npm, open in a test run by `@genclass/playwright` or on a page that has the script tag as well: until
+  now only the copy that started last could tell, so tests of such an app missed late responses. A copy at 0.3.4 or
+  older still cannot when it started first: update the one your tests use.
+- GenClass started after React's first render (a dynamic import) leaves React's setters alone, also when a second
+  renderer such as react-three-fiber is loaded after it. They changed once then, so an effect that depends on a setter
+  ran again.
+- A React component gets its store when one of its values really changes, not when an object is made anew with the same
+  content, and one without a name gets one store instead of three. Parts of UI kits no longer take the places (48 in
+  all) of your app's own components. React Router's `data-discover` attribute no longer names a store.
 - **`init` no longer loses your app's key in projects with `"sideEffects": false`.** That line in `package.json` tells
   bundlers to drop files that are imported only for their effect, and `genclass.config.ts`, which holds the key and your
   options, is one. The app worked in development; its production build ran GenClass without the key, so the dashboard

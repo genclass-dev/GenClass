@@ -459,18 +459,22 @@ export function cloneValue<T>(v: T): T {
       /* fall through */
     }
   }
-  return manualClone(v, 0) as T;
+  return manualClone(v, 0, new Map()) as T;
 }
 
-function manualClone(v: unknown, depth: number): unknown {
+/** Objects one manual clone copies at most; the rest keep their reference (a getter or a proxy may hand out new ones without end). */
+const MAX_CLONED = 100_000;
+
+/** `seen`: the copy of every object met so far. Objects that point at each other are copied once, not once per way to them. */
+function manualClone(v: unknown, depth: number, seen: Map<unknown, unknown>): unknown {
   if (depth > 32 || v === null || typeof v !== "object") return v;
-  if (Array.isArray(v)) return v.map((x) => manualClone(x, depth + 1));
-  if (v instanceof Date) return new Date(v.getTime());
-  if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, manualClone(x, depth + 1)]));
-  if (v instanceof Set) return new Set([...v].map((x) => manualClone(x, depth + 1)));
-  if (!isPlainObject(v)) return v;
-  const o: Record<string, unknown> = {};
-  for (const k of Object.keys(v)) o[k] = manualClone((v as Record<string, unknown>)[k], depth + 1);
+  if (seen.has(v) || seen.size >= MAX_CLONED) return seen.get(v) ?? v;
+  const o = (Array.isArray(v) ? new Array(v.length) : v instanceof Date ? new Date(v.getTime()) : v instanceof Map ? new Map() : v instanceof Set ? new Set() : isPlainObject(v) ? {} : v) as Record<string, unknown> & Map<unknown, unknown> & Set<unknown>;
+  seen.set(v, o);
+  const copy = (x: unknown) => manualClone(x, depth + 1, seen);
+  if (v instanceof Map) v.forEach((x, k) => o.set(k, copy(x)));
+  else if (v instanceof Set) v.forEach((x) => o.add(copy(x)));
+  else if (o !== v) for (const k of Object.keys(v)) o[k] = copy((v as Record<string, unknown>)[k]);
   return o;
 }
 

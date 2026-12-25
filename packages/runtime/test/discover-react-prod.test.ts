@@ -50,8 +50,8 @@ describe("autoState React, production build (CONTRACT §4)", () => {
   });
 
   it("records components whose names the build dropped, named after what they render", async () => {
-    // a function used once is inlined where it is used and has no name then: Vite 8.4.4 and later do this to the root
-    // component and to pages in a route table, and every minifier does it to memo(function Name() {})
+    // a function used once is inlined where it is used and has no name then: today's bundlers do this to the root
+    // component and to route pages written `element: <Page/>`, and every minifier does it to memo(function Name() {})
     delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
     const R = loadReact(true);
@@ -69,6 +69,9 @@ describe("autoState React, production build (CONTRACT §4)", () => {
       other: part("other", null),
       route: part("route", { id: "account-page" }),
       ref: forwardRef(part("ref", { id: "ui-kit-button" })),
+      tanstack: part("tanstack", { "data-discover": "true", "aria-label": "Orders page" }),
+      block: part("block", { id: "hero-image" }),
+      framework: Object.assign(part("framework", { id: "next-link" }), { displayName: "Link" }),
       wizard: class extends Component {
         state = { step: 1 };
         render() {
@@ -89,8 +92,8 @@ describe("autoState React, production build (CONTRACT §4)", () => {
     };
     // `types.x = class {...}` gives the class the property's name: dropped here as the build does
     for (const k of ["wizard", "boundary"]) Object.defineProperty(types[k], "name", { value: "" });
-    // a function inlined into a route table is named after its property
-    Object.defineProperty(types.route, "name", { value: "Component" });
+    // a component in an object is named after its key: a page written `Component: Page`, a map of content blocks
+    for (const [k, value] of [["route", "Component"], ["tanstack", "component"], ["block", "Image"]]) Object.defineProperty(types[k], "name", { value });
     expect([(types.page as { name: string }).name, (types.plain as { name: string }).name]).toEqual(["", ""]);
     const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
     root.render(h("main", null, ...Object.keys(types).map((k) => h(types[k], { key: k }))));
@@ -99,9 +102,38 @@ describe("autoState React, production build (CONTRACT §4)", () => {
     rt.internals.ctx.run(op, () => Object.values(set).forEach((s, i) => s(i + 1)));
     rt.internals.ctx.clear();
     await drain(8);
-    expect(rt.stores().map((s) => s.name).sort()).toEqual(["Component", "Component_2", "accountPage", "liveCart", "searchResults", "wizard"]);
+    expect(rt.stores().map((s) => s.name).sort()).toEqual(["Component", "Component_2", "accountPage", "heroImage", "liveCart", "ordersPage", "searchResults", "wizard"]);
     expect(rt.internals.hub.valueAt("searchResults.state0")).toBe(1);
     expect(rt.internals.hub.field("searchResults.state0")?.writer).toBe(op.id);
+    root.unmount();
+  });
+
+  it("a component without a name gets one store, and none while its state only looks new", async () => {
+    // nodes of a graph library, cells of a table: with three stores each they took the places of the app's components
+    delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
+    const R = loadReact(true);
+    const { createElement: h, useState, memo } = R.React;
+    const set: Record<string, ((v: unknown) => void)[]> = { node: [], cell: [], Row: [] };
+    const list = (kind: string) => (props: object) => {
+      const { i } = props as { i: number };
+      const [v, s] = useState({ at: 0 });
+      set[kind][i] = s;
+      return h("i", null, (v as { at: number }).at);
+    };
+    const types = { node: memo(list("node")), cell: memo(list("cell")), Row: Object.defineProperty(list("Row"), "name", { value: "Row" }) };
+    const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
+    root.render(h("main", null, ...Object.entries(types).flatMap(([k, T]) => [0, 1, 2, 3].map((i) => h(T, { key: k + i, i })))));
+    await drain(8);
+    for (const at of [1, 2]) {
+      for (const s of [...set.node, ...set.Row]) s({ at });
+      for (const s of set.cell) s({ at: 0 });
+      await drain(8);
+    }
+    expect(rt.stores().map((s) => `${s.name} ${s.version}`).sort()).toEqual(["Component 2", "Row 2", "Row_2 2", "Row_3 2"]);
+    set.cell[0]({ at: 5 });
+    await drain(8);
+    expect(rt.internals.hub.valueAt("Component_2.state0.at")).toBe(5);
     root.unmount();
   });
 
@@ -191,6 +223,66 @@ describe("autoState React, two copies of GenClass on one page (CONTRACT §4)", (
     }
     expect(c.textContent).toBe("r1,r22");
     expect(setters.size).toBe(2); // the app is handed the same two setters at every render
+    root.unmount();
+  });
+
+  // `@preact/signals-react/auto` (1.x and 2.x, React 18 and older) is there before React's renderer and does this
+  it.each([1, 2, 3])("another library's accessor whose setter calls a hook works as without us (%i copies)", (n) => {
+    delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const rts = Array.from({ length: n }, copy);
+    const idle = { useState: () => ["no component renders"], useReducer: () => ["no component renders"] };
+    const renders = { useState: () => ["of the component"], useReducer: () => ["of the component"] };
+    const used: unknown[] = [];
+    let cur: unknown = null;
+    const theirs = {
+      configurable: true,
+      enumerable: true,
+      get: () => cur,
+      set(d: unknown) {
+        cur = d;
+        if (d === renders) used.push(...ref.current!.useReducer());
+      },
+    };
+    const ref = Object.defineProperty({}, "current", theirs) as { current: typeof idle | null };
+    (G.__REACT_DEVTOOLS_GLOBAL_HOOK__ as { inject(x: unknown): number }).inject({ currentDispatcherRef: ref });
+    for (const d of [idle, renders, idle, renders]) {
+      ref.current = d;
+      expect(ref.current).toBe(d);
+    }
+    expect(used).toEqual(["of the component", "of the component"]);
+    expect(Object.getOwnPropertyDescriptor(ref, "current")).toEqual(theirs);
+    for (const r of rts) expect(r.discoveryStats()?.react?.tapped).toBe(0);
+  });
+
+  it.each([0, 1])("a copy that starts after React rendered leaves its setters alone, also when a second renderer comes (%i copies before)", async (before) => {
+    const renderers: { currentDispatcherRef: unknown }[] = [];
+    G.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { renderers: new Map(), supportsFiber: true, inject: (r: { currentDispatcherRef: unknown }) => renderers.push(r), onCommitFiberRoot() {}, onCommitFiberUnmount() {} };
+    const first = Array.from({ length: before }, copy);
+    const R = loadReact(true);
+    const setters = new Set<unknown>();
+    let set!: (v: unknown) => void;
+    let effects = 0;
+    function Page() {
+      const [v, s] = R.React.useState(0);
+      setters.add((set = s));
+      R.React.useEffect(() => void effects++, [s]);
+      return R.React.createElement("p", null, v);
+    }
+    const c = document.createElement("div");
+    const root = R.client.createRoot(c);
+    root.render(R.React.createElement(Page));
+    await drain(8);
+    const late = copy();
+    // react-three-fiber, a PDF renderer: it shares the hooks of the React that is there
+    (G.__REACT_DEVTOOLS_GLOBAL_HOOK__ as { inject(x: unknown): number }).inject({ currentDispatcherRef: renderers[0].currentDispatcherRef });
+    for (const v of [1, 2]) {
+      set(v);
+      await drain(8);
+    }
+    expect(c.textContent).toBe("2");
+    expect([setters.size, effects]).toEqual([1, 1]);
+    expect(late.internals.hub.valueAt("Page.state0")).toBe(2);
+    expect([...first, late].map((r) => r.discoveryStats()?.react?.tapped)).toEqual([...first.map(() => 1), 0]);
     root.unmount();
   });
 

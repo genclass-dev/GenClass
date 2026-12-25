@@ -276,10 +276,12 @@ DevTools hook), Redux / Redux Toolkit stores (through the Redux DevTools compose
 Discovered Redux stores get the Redux adapter (controllable, kind `adapter`). Discovered React and Zustand state is
 **observed only** (kind `observed`): it feeds facts, triage, detections and delivery decisions (`deliver` / `defer`),
 but GenClass never holds, drops, reverts or rolls back its writes, so `discard` and `rollback` are not offered for it.
-React stores are named after the component (`SearchPage.state0`, `SearchPage.external0`, class state keys; in
-production builds after the element the component renders). Opt out with `autoState: false` or
-`<meta name="genclass" content="autostate=off">`; `?genclass=off` installs nothing. With `GenClass.init`, import
-`@genclass/runtime/discover` before React / Redux / Zustand and pass `autoState: true`.
+React stores are named after the component (`SearchPage.state0`, `SearchPage.external0`, class state keys). In
+production builds, where a bundler shortens a component's name or drops it, they are named after the first element the
+component renders that has a name of its own (`id`, `data-testid`, `aria-label`), else after what is left of the
+component's name, else `Component`. A `forwardRef` component is recorded there only if it has a `displayName`. Opt out
+with `autoState: false` or `<meta name="genclass" content="autostate=off">`; `?genclass=off` installs nothing. With
+`GenClass.init`, import `@genclass/runtime/discover` before React / Redux / Zustand and pass `autoState: true`.
 
 ```ts
 rt.atom<T>(name: string, initial: T, opts?: StoreOptions<T>): Atom<T>

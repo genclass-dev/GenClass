@@ -248,6 +248,32 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     expect(vals).toContain(7);
   });
 
+  it("a table whose state points at itself and holds functions (TanStack Table 9) is watched, and the page goes on", async () => {
+    const { rt, clock, R, container, root } = start();
+    const { createElement: h, useState } = R.React;
+    const table = (sorted: number) => {
+      const t: Record<string, unknown> = { sorted, getRows: () => t.rows };
+      t.columns = Array.from({ length: 4 }, (_, i) => ({ id: i, table: t, sort() {} }));
+      t.rows = Array.from({ length: 4 }, (_, i) => ({ id: i, table: t, columns: t.columns }));
+      return { table: t, source: { table: t, options: { columns: t.columns } } };
+    };
+    let set!: (v: unknown) => void;
+    function Grid() {
+      const [g, s] = useState(() => table(0));
+      set = s;
+      return h("p", null, (g as ReturnType<typeof table>).table.sorted);
+    }
+    root.render(h(Grid));
+    await settle();
+    for (const n of [1, 2]) {
+      set(table(n));
+      await settle();
+      await clock.advance(5000);
+    }
+    expect(container.textContent).toBe("2");
+    expect(rt.internals.hub.valueAt("Grid.state0.table.sorted")).toBe(2);
+  });
+
   it("redacts a state that holds what a password input holds", async () => {
     const e = start();
     const { createElement: h, useState } = e.R.React;
@@ -267,6 +293,29 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     await settle();
     expect(hub.valueAt("Login.state0")).toBe("[redacted]");
     expect(JSON.stringify(e.rt.history())).not.toContain("hunter2");
+  });
+
+  it("remembers what held a secret before the first change it records", async () => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    let set!: (v: unknown) => void;
+    function SavedLogin() {
+      const [form, s] = useState({ code: "hunter2" });
+      set = s as never;
+      return h("input", { type: "password", value: (form as { code: string }).code, onChange: () => {} });
+    }
+    e.root.render(h(SavedLogin));
+    await settle();
+    set({ code: "hunter2" }); // a new object, nothing to record
+    await settle();
+    (e.container.firstChild as HTMLInputElement).value = ""; // from here on no input holds it
+    set({ code: "hunter2" });
+    await settle();
+    expect(e.rt.stores()).toEqual([]);
+    set({ code: "" });
+    await settle();
+    expect(e.rt.stores().map((s) => s.name)).toEqual(["SavedLogin"]);
+    expect(JSON.stringify([e.rt.history(), [...e.rt.internals.hub.stores.values()].map((s) => [...s.leaves.values()].map((l) => l.value))])).not.toContain("hunter2");
   });
 
   it("is off by default with createRuntime and with autoState: { react: false }", async () => {
