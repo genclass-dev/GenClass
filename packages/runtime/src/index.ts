@@ -10,6 +10,7 @@ import { createModelHost } from "./model/host.js";
 import { deviceEnv, evalLoadIf } from "./model/device.js";
 import { startTelemetry } from "./telemetry/index.js";
 import { telemetryOff } from "./telemetry/client.js";
+import { SIGNATURE } from "./telemetry/config.js";
 import { resolveToken } from "./token.js";
 import { protect, setProtectResolver } from "./protect.js";
 import { devHost } from "./devhost.js";
@@ -178,6 +179,8 @@ export function createRuntime(options: CreateOptions = {}): Runtime {
 
 /** The valid token each runtime started with (GenClass.init's "already running" warning compares against it). */
 const tokenOf = new WeakMap<Runtime, string>();
+/** The console's signature line was printed on this page. */
+let signed = false;
 
 /**
  * createRuntime, with `telemetryDefaultOn` for GenClass.init in a browser: an unset `telemetry` option then means
@@ -213,6 +216,16 @@ function buildRuntime(options: CreateOptions, telemetryDefaultOn: boolean): Runt
       },
       token,
     );
+  }
+  // who found it, for whoever opens the console of a public site: once per page, only where telemetry says it is on
+  // (never on a local host) and the app left the console reports as they are
+  if (telemetryDefaultOn && !signed && rt.telemetry.enabled && (options.report ?? "console") === "console") {
+    signed = true;
+    try {
+      con()?.info?.(SIGNATURE);
+    } catch {
+      /* ignore */
+    }
   }
   // interaction analytics (docs/runtime/ANALYTICS.md): off unless the app turns them on; they need telemetry and a token
   rt.analytics = startAnalytics(rt, options.analytics);

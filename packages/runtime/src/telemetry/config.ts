@@ -30,6 +30,8 @@ export const DEFAULT_MAX_DECISIONS = 200;
 const MAX_DECISIONS_CEILING = 1_000_000;
 export const TELEMETRY_NOTICE =
   "[GenClass] Sends anonymous diagnostics (decisions and counts, no page text) to improve the model. Opt out: GenClass.init({ telemetry: false }) or ?genclass=no-telemetry.";
+/** One line per page for whoever opens the console of a public site: what GenClass is. Off with `report: "silent"`. */
+export const SIGNATURE = "[GenClass] GenClass finds this app's bugs as they happen: https://genclass.dev/?src=console";
 /** Appended to TELEMETRY_NOTICE when the app set a token (InitOptions.token). */
 export const TELEMETRY_TOKEN_NOTICE = "With this app's token they also feed its private GenClass dashboard.";
 
