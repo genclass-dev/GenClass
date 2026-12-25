@@ -2137,13 +2137,13 @@ Turning them on (owner steps, in this order):
 
 1. Migration 0050, before the deploy: `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`. And
    genclass.dev's own `/privacy` says what PRIVACY.md says, since names are kept from the start date on.
-2. `FOUNDER_EMAILS_FROM` in `wrangler.toml` (commented out): the day they begin. `FOUNDER_ADDRESS`, a var too, puts the
-   company's postal address in the last lines.
-3. The secret with his own inbox, which must be a verified Email Routing destination. It is not in this public repository:
-   `npx --yes wrangler@4 secret put FOUNDER_INBOX`.
-4. Deploy.
-5. Only then point the Email Routing rule for karan@genclass.dev at this worker (`genclass-telemetry`). Before the deploy
-   it would lose his mail. Until it is done replies reach him as before, but are not counted and do not end the emails.
+2. Two secrets, never lines in this public repository: `npx --yes wrangler@4 secret put FOUNDER_ADDRESS`, the company's
+   postal address on one line, for the last lines of every email (without it they would go out with no address), and
+   `npx --yes wrangler@4 secret put FOUNDER_INBOX`, his own inbox, which must be a verified Email Routing destination.
+3. With a deploy that has `email()` live and `FOUNDER_INBOX` set, point the Email Routing rule for karan@genclass.dev at
+   this worker (`genclass-telemetry`), and send it a test. Earlier it would lose or refuse his mail. Until it is done
+   replies reach him as before, but are not counted and do not end the emails.
+4. Last, `FOUNDER_EMAILS_FROM` in `wrangler.toml` (commented out), the moment they begin, and deploy. That turns them on.
 
 To stop them all, take `FOUNDER_EMAILS_FROM` out and deploy. The routing rule and the migration can stay.
 
