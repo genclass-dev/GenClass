@@ -9,6 +9,7 @@ import { githubSweep, SWEEP_CRON } from "./github/handlers.js";
 import { githubRetention } from "./github/store.js";
 import { suggestRetention } from "./suggest.js";
 import { planRetention, stripeMode } from "./plans.js";
+import { founderInbox, type IncomingEmail } from "./founder.js";
 import { REPORT_CRON } from "./report.js";
 import { reportRetention, reportSweep } from "./report-sweep.js";
 import { recordingSweep, watchRetention } from "./watch.js";
@@ -29,6 +30,10 @@ export default {
     return handle(request, env, { waitUntil: (p) => ctx.waitUntil(p), passthrough }).catch(() =>
       reply(500, { ok: false, error: "internal error" }),
     );
+  },
+  /** Mail to karan@genclass.dev, once its Email Routing rule names this worker: on to his inbox (src/founder.ts). */
+  email(message: IncomingEmail, env: Env): Promise<void> {
+    return founderInbox(message, env, new Date());
   },
   /**
    * Three cron triggers (wrangler.toml `crons`), told apart by the trigger's own expression (`event.cron`).

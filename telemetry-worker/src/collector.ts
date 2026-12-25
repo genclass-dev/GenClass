@@ -64,6 +64,7 @@ import { routeBilling } from "./billing.js";
 import { routeTeam } from "./team-routes.js";
 import { routeMove } from "./move.js";
 import { routeAppsumo } from "./appsumo.js";
+import { routeFounder } from "./founder-routes.js";
 import { routeReport } from "./report-routes.js";
 import { routeCyber } from "./cyber.js";
 import { routeInsights } from "./cluks-insights.js";
@@ -188,6 +189,12 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   EMAIL?: EmailBinding;
   /** Where a short notice goes when someone unsubscribes on /unsubscribe (src/unsubscribe.ts); none when unset. */
   UNSUBSCRIBE_NOTIFY?: string;
+  /** The emails from Karan (src/founder.ts): the ISO date since when a new account gets them. Unset: none are sent. */
+  FOUNDER_EMAILS_FROM?: string;
+  /** The inbox mail to karan@genclass.dev goes on to (a secret; an address Email Routing has verified). */
+  FOUNDER_INBOX?: string;
+  /** The company's postal address, for the last lines of those emails; left out while unset. */
+  FOUNDER_ADDRESS?: string;
   /** Live Watch's rooms (src/watch.ts WatchRoom, a Durable Object; wrangler.toml `WATCH`). Without it recordings
    * still work and Live Watch says it is not set up. */
   WATCH?: RoomNamespace;
@@ -360,6 +367,9 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // email reports (src/report-routes.ts): /account/report*, /api/account/report*, /api/report/*, before the account routes
   const report = await routeReport(request, url, path, env, opts);
   if (report) return report;
+  // the page that stops the emails from Karan (src/founder-routes.ts): /account/from-karan, /api/founder/stop
+  const founder = await routeFounder(request, url, path, env, opts);
+  if (founder) return founder;
   // the unsubscribe page for email written by hand (src/unsubscribe.ts): /unsubscribe
   const unsubscribe = await routeUnsubscribe(request, path, env, opts);
   if (unsubscribe) return unsubscribe;

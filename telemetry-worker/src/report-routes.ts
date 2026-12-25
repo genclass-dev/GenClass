@@ -146,7 +146,7 @@ function choices(every: Every, alerts: boolean): string {
 }
 
 /** A page outside the account frame (the email's links): the sign-in pages' column. */
-function barePage(nonce: string, title: string, inner: string, script: string): string {
+export function barePage(nonce: string, title: string, inner: string, script: string): string {
   return shell(nonce, `${title} | GenClass`, `<style nonce="${nonce}">${ACCOUNT_CSS}${PAGE_CSS}</style><div class="auth">${LOGO}${inner}</div>`, COPY_JS + script, { bare: true, account: true });
 }
 

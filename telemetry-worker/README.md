@@ -67,6 +67,7 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/source.ts` | where a new account came from: the tag and the linking site's host (on an address as `?src=` and `?from=`, or the host of the Referer header), validated, kept by every redirect of a signed-out visitor to an entry page, carried through each way an account is made and written once with its row (`accounts.source`, `accounts.source_host`); nothing for a request with `Sec-GPC: 1`. `SOURCE_JS` is the browser side every page for a signed-out visitor runs |
 | `src/link-lock.ts` | a private link protected by a password or a passkey: /start asks for one, the dashboard, setup page and their APIs (stats, status, funnels, wins) open only in a browser that unlocked it (a 30-day cookie, its SHA-256 in `link_sessions`), the unlock page, and Protect for an open link (`migrations/0012_link_locks.sql`). The agent endpoint stays open |
 | `src/password.ts` | passwords: the PBKDF2 hash string, the rules for a new password, the schedule of the delay after wrong ones |
+| `src/founder.ts`, `src/founder-email.ts`, `src/founder-routes.ts`, `scripts/founder-numbers.sql` | the first emails to a new account, from Karan ([Emails from Karan](#emails-from-karan)): who gets which and when, the texts, the page that stops them, mail to karan@, and the query that counts what they did |
 | `scripts/password-hash.mjs` | for the owner: a hash string for a manual password reset ([Owner steps: a forgotten password](#owner-steps-a-forgotten-password)) |
 | `src/locked.ts` | the locked private-link page, for a plan file whose plan leaves the dashboard out (none today; the tests run it on a fixture) |
 | `src/webauthn.ts`, `src/cbor.ts` | WebAuthn verification with WebCrypto and a minimal CBOR decoder (no dependencies) |
@@ -2051,6 +2052,8 @@ app names the stranger wrote. Now a typed address gets one kind of email until i
 | `POST /api/report/settings` | the email's token | `{ a, t, every, alerts }`, or `{ a, t, again }` for a new confirmation email; a form or JSON |
 | `POST /api/report/unsubscribe?a=&t=` | the email's token | one click: reports and alerts off (a GET opens the page) |
 | `GET /account/report/prompt?q=&s=` | the prompt's signature | the prompt, Copy, Open in Claude Code or Codex |
+| `GET /account/from-karan?a=&t=` | the token in Karan's emails | the page that stops them ([Emails from Karan](#emails-from-karan)): one button |
+| `POST /api/founder/stop?a=&t=` | that token | one click: no more of them; reports go on |
 
 A terminal's session is refused on all of them.
 
@@ -2071,6 +2074,49 @@ with a typed address get the confirmation email at their next slot in place of a
 the deploy, up to a day before that email. The migration can stay after a rollback of the worker, but the older code
 writes to unconfirmed addresses again, those of people who were told that nothing is sent before they confirm: fix
 forward instead.
+
+### Emails from Karan
+
+The first emails a new account gets are from a person: Karan, at karan@genclass.dev, plain text, written so that somebody
+answers (owner request, 2026-12-25). `src/founder-email.ts` has the texts, `src/founder.ts` who gets which and when,
+`src/founder-routes.ts` the page that stops them; `reportSweep` runs them last, once an hour.
+
+| email | when | what it says |
+|---|---|---|
+| welcome | 20 minutes to 8 days after signing up | who he is, why GenClass exists, what are you building |
+| stuck | 2 days later, no page has reported | the next step for that account: no app yet, an app, or an app whose code has GenClass in it |
+| live | 3 days after the first page reported | page loads, the problem that stands out, and one thing they have not used (`genclass fix`, live fixing, recordings) |
+| story | 7 days after "live" | how GenClass learned what a bug is |
+
+- **Who.** Accounts made at or after `FOUNDER_EMAILS_FROM`, with a confirmed address (GitHub accounts have none), reports
+  not off, not on genclass.dev/unsubscribe, and one account per mailbox. A Shopify store's owner gets no "stuck" and no
+  terminal command.
+- **How often.** Four at most, two days apart or more, 14:00 to 22:00 UTC, none in an hour that already sent the account a
+  report, none after 45 days. In exchange these accounts get no setup reminder from report@.
+- **What ends them.** A reply, the link in the last line (`List-Unsubscribe` one-click too), or reports turned off.
+- **Replies.** `email()` in `src/index.ts` forwards mail to karan@ to `FOUNDER_INBOX` first, then notes the time of the
+  reply. Its text is never stored. Out-of-office answers and list mail are not replies.
+- **Numbers.** `scripts/founder-numbers.sql`: welcomed, replied, stopped, apps added and first data within 14 days, and
+  paying, for the accounts since the emails and the 12 weeks before. The command is at its top.
+
+Turning them on (owner steps, in this order):
+
+1. Migration 0050, before the deploy: `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`.
+2. `FOUNDER_EMAILS_FROM` in `wrangler.toml` (commented out): the day they begin. `FOUNDER_ADDRESS`, a var too, puts the
+   company's postal address in the last lines.
+3. The secret with his own inbox, which must be a verified Email Routing destination. It is not in this public repository:
+   `npx --yes wrangler@4 secret put FOUNDER_INBOX`.
+4. Deploy.
+5. Only then point the Email Routing rule for karan@genclass.dev at this worker (`genclass-telemetry`). Before the deploy
+   it would lose his mail. Until it is done replies reach him as before, but are not counted and do not end the emails.
+6. genclass.dev's own `/privacy` says what PRIVACY.md says.
+
+To stop them all, take `FOUNDER_EMAILS_FROM` out and deploy. The routing rule and the migration can stay.
+
+### Migration 0050 (`migrations/0050_founder_emails.sql`)
+
+`accounts.first_name` and the table `founder_emails` (one row per account and email, reply or stop; deleted with the
+account). Additive. Until it is applied no email is sent and no name is kept; everything else works.
 
 ## Self-host the collector (private mode)
 
