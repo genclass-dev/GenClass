@@ -1585,6 +1585,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       dev: device,
       dpr: g.devicePixelRatio ?? 1,
       load: st?.n ?? 1,
+      // this recorder marks live fixes (`G`): a visit without one had none
+      g: 1,
       // a fresh copy of the same page (COPY_AFTER), not a page load
       ...(fresh ? { again: 1 } : {}),
     };
@@ -2210,6 +2212,18 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }
   });
 
+  // a live fix that ran ("G"): what was wrong and what GenClass did, by name, so the dashboard can show the moment. Not
+  // a flag: it is no problem of the visit, and a player that does not know it passes over it.
+  const offAct = rt.on("act", (a) => {
+    try {
+      if (!a?.ok || typeof a.action !== "string") return;
+      const d = rt.explain(a.id)?.decision.diagnosis;
+      push(["G", at(), { a: cap(a.action, 40), ...(typeof d === "string" ? { d: cap(d, 40) } : {}) }]);
+    } catch {
+      /* ignore */
+    }
+  });
+
   // ------------------------------------------------------------------ lifecycle
   const finish = (reason: string): void => {
     if (stopped) return;
@@ -2243,6 +2257,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     unpatchSheets();
     offEvent();
     offDetect();
+    offAct();
   };
 
   const begin = (): void => {
@@ -2349,6 +2364,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     try {
       offEvent();
       offDetect();
+      offAct();
     } catch {
       /* ignore */
     }

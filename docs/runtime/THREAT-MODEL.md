@@ -237,7 +237,7 @@ these numbers (the report's summary, Cluks) is the model's own text. Read a prom
 
 Forwarding (on every genclass.dev plan, Free included; `billing/plans.json`): once the owner of an app in a
 genclass.dev account turns it on, the collector sends each new likely detection that app reports (never a possible
-one) to the destinations the owner configured: Sentry, PostHog, Datadog, Slack or an HTTPS webhook signed with
+one) to the destinations the owner configured: Sentry, PostHog, Datadog, Slack, Discord or an HTTPS webhook signed with
 HMAC-SHA256. A forwarded record carries the diagnosis, confidence, trigger, route, runtime and model versions, the
 time and a dashboard link, never page text, even when the app opted in to situation text. The diagnosis, the trigger
 and the route go through the rule for forged names above. The same diagnosis on the

@@ -517,6 +517,15 @@ wrote**: it goes through the recorder's masking (e-mail addresses, runs of 9 or 
 was typed on this page are dots, what looks like a token or follows a secret's name is `•••`, query values are `…`),
 and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
 
+After `0.3.4`: **a live fix that ran is marked in the recording**, with two words from GenClass's own lists: what it did
+(`discard`, `coalesce`, ...) and the problem it answered (`stale`, `duplicate`, ...). No page text. `observe` fixes
+nothing, so it never sends one.
+
+The app's owner can make **a public link to a few seconds of a recording**. By default its words are dots except on
+buttons, its images are grey boxes, and nothing says whose app it is; the owner sees exactly that clip before the link
+exists. A link ends when they delete it or its recording, and after 30 days at most
+([LIVE-WATCH.md, section 15](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)).
+
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
 value, anything in a password, card or one-time-code field (with `data-genclass-unmask` too). **What someone types is
 dots** of the same length (at most 24) unless the field or an ancestor has `data-genclass-unmask`: a field's value,

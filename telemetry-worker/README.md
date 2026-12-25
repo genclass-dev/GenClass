@@ -77,7 +77,8 @@ genclass.dev/dashboard/<secret> --> dashboard page --GET /api/projects/<secret>?
 | `src/plans.ts` | plans from `plans.json`, what an account may use now (paid plan, grant or Free: `accountAccess`), the Free plan's limits, dashboard ranges per plan, the plan-aware retention sweep |
 | `src/stripe.ts` | Stripe over `fetch`: Checkout, Billing Portal, cancellation, webhook signature and events, plan from a subscription |
 | `src/billing.ts`, `src/billing-pages.ts` | the billing, forwarding, export and export-key routes; `/account/billing` and the app page's Forwarding and Export sections |
-| `src/forward.ts`, `src/paid.ts` | forwarding to Sentry, PostHog, Datadog, Slack and webhooks (encrypted settings, dedupe, hourly cap); what runs after each stored batch |
+| `src/forward.ts`, `src/paid.ts` | forwarding to Sentry, PostHog, Datadog, Slack, Discord and webhooks (encrypted settings, dedupe, hourly cap); what runs after each stored batch |
+| `src/share.ts`, `src/share-clip.ts`, `src/share-store.ts`, `src/share-ui.ts` | shared clips ([LIVE-WATCH.md](../docs/runtime/LIVE-WATCH.md) section 15): the routes and `/s/<id>`, what a clip leaves out, its rows and files, the Share panel and the public page |
 | `src/export.ts` | the batch index, export copies, JSONL/CSV export pages and their sweep |
 | `../scripts/stripe-setup.mjs` | for the owner: Stripe products, prices, webhook endpoint and Billing Portal from `plans.json` |
 | `src/github/*` | the GitHub App, genclass-dev[bot] ([The GitHub App](#the-github-app)): `config.ts` (its secrets; off without them), `jwt.ts` and `api.ts` (authentication and the REST client), `http.ts` (the webhooks, the pages, Connect GitHub, linking), `handlers.ts` (the events and the review of a pull request), `evidence.ts`, `zip.ts` (race files from an artifact; the linked app's findings), `settings.ts`, `yaml.ts` (`.github/genclass.yml`), `routes.ts` (changed files to page routes), `review.ts` (every sentence it writes), `commands.ts`, `entitlement.ts`, `store.ts`, `pages.ts` |
@@ -1328,13 +1329,25 @@ Database check before the first Stripe key: Rows written by the code before thes
    must print 0. If not, clear those ids first (still before any key):
    `npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "UPDATE accounts SET plan = 'free', stripe_customer_id = NULL, subscription_id = NULL, subscription_status = NULL, past_due_since = NULL, current_period_end = NULL, cancel_at_period_end = 0, stripe_mode = NULL"`.
 
+### Migrations 0048 and 0049 (shared clips, Discord)
+
+0048 (`migrations/0048_shares.sql`) is additive: the table `shares`. 0049 (`migrations/0049_forward_discord.sql`) makes
+`integrations` again, because SQLite cannot change a `CHECK` in place: every row is copied into the new table, then the
+old one is dropped, in one transaction. Take a copy first, and apply both before deploying:
+
+```sh
+npx --yes wrangler@4 d1 export genclass-dashboard --remote --table integrations --output integrations-before-0049.sql
+npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote
+npx --yes wrangler@4 deploy
+```
+
 ### Forwarding
 
 After a batch from an app in an account whose plan includes forwarding (every plan), each new likely detection (`detect` without
 `tier: "possible"`) goes to every enabled destination of that app: the diagnosis, confidence, trigger, page route,
 runtime and model versions, the time and a link to the app's dashboard. Never page text. Sentry gets an event through
 the envelope endpoint of the DSN, PostHog a `genclass detection` capture (no person profiles), Datadog a log through
-`http-intake.logs.<site>/api/v2/logs`, Slack one message, a webhook a JSON POST with
+`http-intake.logs.<site>/api/v2/logs`, Slack and Discord one message, a webhook a JSON POST with
 `x-genclass-signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`. The same diagnosis on the same route is sent once
 per UTC hour, at most 60 records per app per hour (test records included) and 20 per batch. It all runs in
 `waitUntil`; a failure is written to the destination's `last_error` and the collector still answers 202. Settings are

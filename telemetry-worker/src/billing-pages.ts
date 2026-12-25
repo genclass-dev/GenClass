@@ -1269,6 +1269,9 @@ function destinationForm(kind: Kind, set: boolean, disabled: boolean): string {
     case "slack":
       fields = f("fw-slack-url", "Incoming webhook URL", `<input id="fw-slack-url" name="url" type="password" autocomplete="off" spellcheck="false" placeholder="https://hooks.slack.com/services/..."${dis}>`);
       break;
+    case "discord":
+      fields = f("fw-discord-url", "Webhook URL", `<input id="fw-discord-url" name="url" type="password" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/..."${dis}>`);
+      break;
     case "webhook":
       fields = f("fw-webhook-url", "URL", `<input id="fw-webhook-url" name="url" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/hooks/genclass"${dis}>`);
       break;

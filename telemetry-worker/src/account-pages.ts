@@ -509,7 +509,7 @@ export function messagePage(nonce: string, o: { title: string; text: string; lin
  * /account/join/<code>, a team invite link (src/team-routes.ts). `ask`: the signed-in visitor is asked to join the
  * team of `owner` as `me`; `own`: the link is the visitor's own team's; `gone`: unknown, used, revoked or expired.
  */
-export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } | { state: "ask"; code: string; owner: string; me: string }): string {
+export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } | { state: "ask"; code: string; owner: string; me: string; next?: string }): string {
   if (o.state === "gone") {
     return messagePage(nonce, { title: "This invite link does not work", text: "It was used, revoked, or is older than 7 days. Ask the person who sent it for a new one.", links: [["Your apps", "/account"]] });
   }
@@ -521,13 +521,13 @@ export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } 
 <p class="lead">You are signed in as <b>${esc(o.me)}</b>. Joining lets you open the dashboards of that team's apps. Your own apps, plan and billing stay as they are, and you can leave from your account page.</p>
 <div class="acts"><button class="btn green" id="join" type="button"><span>Join the team</span></button> <a class="btn ghost" href="/account">Not now</a></div>
 <p class="err" id="err" role="alert"></p>
-<script type="application/json" id="cfg">${JSON.stringify({ code: o.code }).replace(/</g, "\\u003c")}</script>`;
+<script type="application/json" id="cfg">${JSON.stringify({ code: o.code, next: o.next }).replace(/</g, "\\u003c")}</script>`;
   const script = `
 (function(){
   var b = document.getElementById("join"), err = document.getElementById("err"), cfg = JSON.parse(document.getElementById("cfg").textContent);
   b.addEventListener("click", function(){
     err.textContent = ""; gcBusy(b, true, "Joining...");
-    gcPost("/api/team/join", { code: cfg.code }).then(function(j){ location.href = j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    gcPost("/api/team/join", { code: cfg.code }).then(function(j){ location.href = cfg.next || j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
 })();`;
   return authPage(nonce, "Join a team | GenClass", inner, script);

@@ -11,6 +11,7 @@
 import { HEAT_CSS, HEAT_JS, heatSections } from "./heat-ui.js";
 import { CYBER_CSS, CYBER_JS, cyberSection } from "./cyber-ui.js";
 import { GOOD_CSS, GOOD_EVENTS, GOOD_JS, goodSections } from "./good-ui.js";
+import { SHARE_CSS, SHARE_JS } from "./share-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
@@ -1752,14 +1753,15 @@ const DASH_JS = `
     b.setAttribute("data-copy", errPrompt(p)); b.setAttribute("aria-label", "Copy a prompt to fix " + p.title);
     return b;
   }
-  // opens the visit at the moment it happens: in place where the player is on the page, else by its link
-  function watchLink(p){
+  // opens the visit at the moment it happens: in place where the player is on the page, else by its link. share: with
+  // the Share panel open (src/share-ui.ts), for the app's owner
+  function watchLink(p, share){
     var v = p.recs[0]; if (!v) return null;
-    var a = el("a", "lnk", "Watch it"); a.href = location.pathname + "?rec=" + encodeURIComponent(v.rec) + "&at=" + v.at + "#recordings";
-    a.setAttribute("aria-label", "Watch a visit it happened in");
+    var a = el("a", "lnk", share ? "Share it" : "Watch it"); a.href = location.pathname + "?rec=" + encodeURIComponent(v.rec) + "&at=" + v.at + (share ? "&share=1" : "") + "#recordings";
+    a.setAttribute("aria-label", share ? "Share a clip of it" : "Watch a visit it happened in");
     a.addEventListener("click", function(e){
       var W = window.__gcWatch; if (!W || !W.play || e.metaKey || e.ctrlKey || e.shiftKey) return;
-      e.preventDefault(); W.play(v.rec, v.at);
+      e.preventDefault(); if (share) W.play(v.rec, v.at, true); else W.play(v.rec, v.at);
     });
     return a;
   }
@@ -1771,6 +1773,7 @@ const DASH_JS = `
     if (c) line.appendChild(el("b", null, "Checked by Cluks: "));
     line.appendChild(document.createTextNode(visitsOf(n, c ? "" : "recorded") + (c ? " in the last 30 days" : "") + (x.err ? "" : " on " + p.page) + (n.left ? ", " + fmt(n.left) + " left right after" : n.again ? ", " + fmt(n.again) + " tried again" : "") + ". "));
     var w = watchLink(p); if (w) line.appendChild(w);
+    if (w && P.account && !P.member) { line.appendChild(document.createTextNode(" ")); line.appendChild(watchLink(p, true)); }
     out.push(line);
     if (c && c.seen) out.push(el("p", null, c.seen + (all && c.cost ? " " + c.cost : "")));
     else if (p.checked && p.checked.verdict === "cosmetic") out.push(el("p", null, "Cluks watched it happen: visitors carried on."));
@@ -3718,9 +3721,9 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WAYS_CSS + ND_CSS + WATCH_CSS + HEAT_CSS + CYBER_CSS + (acct && opts.site ? SITE_CHECK_CSS : ""),
+    css: DASH_CSS + WAYS_CSS + ND_CSS + WATCH_CSS + SHARE_CSS + HEAT_CSS + CYBER_CSS + (acct && opts.site ? SITE_CHECK_CSS : ""),
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS + (opts.site ? SITE_CHECK_JS : "") : DASH_JS) + WAYS_JS + WATCH_JS + HEAT_JS,
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS + (opts.site ? SITE_CHECK_JS : "") : DASH_JS) + WAYS_JS + WATCH_JS + (acct && !member ? SHARE_JS : "") + HEAT_JS,
     tour: "dashboard",
     ...(acct?.current ? { cluksInsights: `/api/account/projects/${acct.current}/cluks/insights` } : {}),
     link: acct ? null : (opts.link ?? null),

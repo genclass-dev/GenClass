@@ -75,6 +75,7 @@ import type { EmailBinding } from "./report.js";
 import type { GithubEnv } from "./github/config.js";
 import { routeGithub } from "./github/http.js";
 import { linkRanges } from "./shopify/billing.js";
+import { routeShare } from "./share.js";
 import { routeShopify, shopifyFrame } from "./shopify/routes.js";
 import type { ShopifyEnv } from "./shopify/session.js";
 import { routeCli } from "./cli.js";
@@ -355,6 +356,9 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // event codes (src/event-codes.ts): the redeem page /account/event and /api/account/event, before the account routes
   const event = await routeEventCodes(request, url, path, env, opts);
   if (event) return event;
+  // shared clips (src/share.ts): /s/<id> for anyone, /api/account/projects/<id>/shares for the app's owner
+  const share = await routeShare(request, url, path, env, opts);
+  if (share) return share;
   // Cyber Safe (src/cyber.ts): /api/account/projects/<id>/cyber (signed in) and /api/cyber/check (public), before the account routes
   if (path === "/api/cyber/check" || /^\/api\/account\/projects\/[^/]+\/cyber$/.test(path)) {
     const cc = path === "/api/cyber/check" ? null : accountContext(request, url, env, opts);
@@ -717,7 +721,7 @@ async function routeSite(request: Request, url: URL, path: string, env: Env, opt
   }
 
   // the empty, script-free document recordings are rebuilt in (src/watch.ts framePage)
-  if (path === "/dashboard-frame") return m === "GET" || m === "HEAD" ? framePage() : null;
+  if (path === "/dashboard-frame") return m === "GET" || m === "HEAD" ? framePage(url.searchParams.get("images") !== "0") : null;
 
   // whether the first page load has arrived (/start/<secret> asks every few seconds): one row, not the whole stats
   const statusApi = /^\/api\/projects\/([^/]+)\/status$/.exec(path);
