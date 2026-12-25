@@ -104,6 +104,7 @@ import { forgetInstall, installOf, installsOf, installsOfAccount } from "./insta
 import { forgetMilestones, lookAround } from "./milestones.js";
 import { putWins } from "./wins.js";
 import { firstNameOf } from "./founder-email.js";
+import { founderFrom } from "./founder.js";
 import { askConfirm, mailOf } from "./report-confirm.js";
 import { bodySource, cleanSource, fromCli, gpc, NO_SOURCE, querySource, recordSource, withSource, type SignupSource } from "./source.js";
 import {
@@ -1211,9 +1212,14 @@ async function askToConfirm(c: C, id: string, email: string): Promise<void> {
   else await ask;
 }
 
-/** The first name Google gave, for "Hey Alex," (src/founder.ts). On its own: without migration 0050 none is kept. */
+/**
+ * The first name Google gave, for "Hey Alex," (src/founder.ts): only for an account that gets those emails, so none is
+ * kept while they are off. On its own: without migration 0050 none is kept either.
+ */
 async function keepName(c: C, id: string, ident: Identity): Promise<void> {
-  if (ident.firstName) await c.db.prepare("UPDATE accounts SET first_name = ? WHERE id = ?").bind(ident.firstName, id).run().catch(() => undefined);
+  const from = founderFrom(c.env);
+  if (!ident.firstName || from === null) return;
+  await c.db.prepare("UPDATE accounts SET first_name = ? WHERE id = ? AND created >= ?").bind(ident.firstName, id, new Date(from).toISOString()).run().catch(() => undefined);
 }
 
 /** A new account for a Google or GitHub identity, and where it came from (`source`, and "cli" when `next` is the device page). */
