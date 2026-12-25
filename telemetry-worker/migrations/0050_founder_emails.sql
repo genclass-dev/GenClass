@@ -3,7 +3,8 @@
 --
 -- accounts.first_name: the first name Google gives with a sign-in (the `given_name` claim of its checked id_token; the
 --   sign-in already asks for the `profile` scope), for "Hey Alex,". NULL for every other account: a name is never
---   guessed from an address. Written when the account is made or linked to Google. Deleted with the account.
+--   guessed from an address. Written when an account that gets these emails is made or linked to Google, so not while
+--   they are off. Deleted with the account.
 -- founder_emails: one row per account and step, so each email goes out at most once.
 --   kind 'welcome' | 'stuck' | 'live' | 'story': claimed before the email is sent; ok = 1 once it was accepted.
 --   kind 'reply': the account's mailbox wrote back to karan@genclass.dev. 'stop': it asked for no more of these.

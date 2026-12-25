@@ -181,7 +181,7 @@ later) can keep their apps in one place. An account stores:
   (which you can change or stop) and, for a new account, for a few emails from one of our founders ("Emails from Karan"
   below). A GitHub sign-in stores no email.
 - **Your first name,** if you sign in with Google and Google gives us one, only to begin those emails with it. Saved when
-  the account is made or linked to Google, and deleted with the account.
+  an account that gets them is made or linked to Google, and deleted with the account.
 - **Your password, if you set one,** only as a salted one-way hash (PBKDF2-HMAC-SHA256, 600,000 iterations; the
   password itself is never stored or logged), with when it was set and last used, and how many wrong passwords were
   entered for the account in a row and when (to slow down guessing).

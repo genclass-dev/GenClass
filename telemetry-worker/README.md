@@ -2133,7 +2133,8 @@ answers (owner request, 2026-12-25). `src/founder-email.ts` has the texts, `src/
 
 Turning them on (owner steps, in this order):
 
-1. Migration 0050, before the deploy: `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`.
+1. Migration 0050, before the deploy: `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`. And
+   genclass.dev's own `/privacy` says what PRIVACY.md says, since names are kept from the start date on.
 2. `FOUNDER_EMAILS_FROM` in `wrangler.toml` (commented out): the day they begin. `FOUNDER_ADDRESS`, a var too, puts the
    company's postal address in the last lines.
 3. The secret with his own inbox, which must be a verified Email Routing destination. It is not in this public repository:
@@ -2141,14 +2142,14 @@ Turning them on (owner steps, in this order):
 4. Deploy.
 5. Only then point the Email Routing rule for karan@genclass.dev at this worker (`genclass-telemetry`). Before the deploy
    it would lose his mail. Until it is done replies reach him as before, but are not counted and do not end the emails.
-6. genclass.dev's own `/privacy` says what PRIVACY.md says.
 
 To stop them all, take `FOUNDER_EMAILS_FROM` out and deploy. The routing rule and the migration can stay.
 
 ### Migration 0050 (`migrations/0050_founder_emails.sql`)
 
 `accounts.first_name` and the table `founder_emails` (one row per account and email, reply or stop; deleted with the
-account). Additive. Until it is applied no email is sent and no name is kept; everything else works.
+account). Additive. Until it is applied no email is sent and no name is kept; everything else works. Applied while
+`FOUNDER_EMAILS_FROM` is unset, it stays empty: a first name is kept only for an account that gets the emails.
 
 ## Self-host the collector (private mode)
 

@@ -139,6 +139,34 @@ describe("which one is due", () => {
   });
 });
 
+describe("the first name", () => {
+  const GOOGLE = { GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "shh" };
+  /** Signs up with Google, or links it to the account of `cookie`; the names kept afterwards. */
+  async function names(over: Partial<Env>, link = false) {
+    const w = await world({ ...GOOGLE, ...over });
+    const start = await call(w.env, "GET", link ? "/auth/google?link=1" : "/auth/google", { origin: null, cookie: link ? w.cookie : undefined });
+    const state = new URL(start.headers.get("location")!).searchParams;
+    const jar = [start.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), ...(link ? [w.cookie] : [])].join("; ");
+    const b64 = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const claims = { iss: "https://accounts.google.com", aud: GOOGLE.GOOGLE_CLIENT_ID, exp: Math.floor(T.getTime() / 1000) + 3600, nonce: state.get("nonce"), sub: "g-1", email: "grace@example.com", email_verified: true, given_name: "Grace" };
+    const token = (async () => new Response(JSON.stringify({ id_token: `${b64({ alg: "RS256" })}.${b64(claims)}.sig` }))) as never;
+    const res = await call(w.env, "GET", `/auth/google/callback?state=${state.get("state")}&code=4%2Fabc`, { cookie: jar, origin: null, fetch: token });
+    expect(res.status).toBeLessThan(400);
+    expect(w.sql.rows("SELECT id FROM accounts WHERE google_sub = 'g-1'").map((r) => r.id === w.account.id)).toEqual([link]);
+    return w.sql.rows("SELECT first_name FROM accounts WHERE google_sub = 'g-1'").map((r) => r.first_name);
+  }
+
+  it("is kept for an account that gets these emails, made with Google or linked to it", async () => {
+    expect(await names({})).toEqual(["Grace"]);
+    expect(await names({}, true)).toEqual(["Grace"]);
+  });
+  it("is not kept while the emails are off, nor for an account from before they began", async () => {
+    expect(await names({ FOUNDER_EMAILS_FROM: undefined })).toEqual([null]);
+    expect(await names({ FOUNDER_EMAILS_FROM: undefined }, true)).toEqual([null]);
+    expect(await names({ FOUNDER_EMAILS_FROM: "2026-10-14T00:00:00Z" }, true)).toEqual([null]);
+  });
+});
+
 describe("the hourly run", () => {
   it("someone who never sets up: a welcome, one more, and no setup reminder from report@", async () => {
     const w = await world();
