@@ -11,15 +11,20 @@
 //   first notes the ambient op. Class components: the instance's `updater` is wrapped the same way. A commit that
 //   happens in a later task (React's scheduler) is thereby still attributed to the op that called setState (a fetch
 //   callback, a timer, a user handler). Writes without a captured writer use the op ambient at commit time.
+//   A page may hold two copies of GenClass (a test runner's next to the app's own): the copy whose tap comes second
+//   goes around the first one's, so both know the writer. Any other accessor found there is left as it was.
 // - Commits: onCommitFiberRoot walks only fibers that re-rendered (a child whose `child` pointer is unchanged was not
 //   re-rendered, as in React DevTools), skips newly mounted subtrees (a component's store is created on its first
 //   state change, with the previous values as its initial state) and stops at a per-commit time budget (1 ms).
 // - Stores: one observed-only store per component instance, named after the component (displayName or function
-//   name, so minified in production builds), at most 3 instances per component type (`Name`, `Name_2`, `Name_3`) and
-//   48 component stores in all. Fields: `Name.state0`, `Name.state1`, ... (useState/useReducer in hook order),
-//   `Name.external0`, ... (useSyncExternalStore snapshots); a class component's state object is the store value.
-// - Skipped: anonymous components, known framework internals (development names), values that are functions,
-//   promises, React elements, DOM nodes, class instances or objects holding them (router caches, query clients).
+//   name; in production builds, where names are minified or gone, after the first element it renders, else
+//   `Component`), at most 3 instances per component type (`Name`, `Name_2`, `Name_3`) and 48 component stores in all.
+//   Fields: `Name.state0`, `Name.state1`, ... (useState/useReducer in hook order), `Name.external0`, ...
+//   (useSyncExternalStore snapshots); a class component's state object is the store value.
+// - Skipped: anonymous components in development builds (in production ones a component that has a name in the source
+//   can be anonymous too: bundlers inline one that is used once) and unnamed `forwardRef` ones in both (UI kits),
+//   known framework internals (development names), values that are functions, promises, React elements, DOM nodes,
+//   class instances or objects holding them (router caches, query clients).
 // - Secrets: a hook whose string value equals what a password, card or one-time-code input holds (or a field named
 //   like a secret) is redacted from then on; field names are redacted by the default redactor as usual.
 
@@ -175,7 +180,7 @@ interface Hook {
 
 interface TypeRec {
   base: string;
-  /** The name looks minified (production build): stores are named after the instance's first element instead. */
+  /** The name looks minified or is gone (production build): stores are named after the instance's first element instead. */
   minified: boolean;
   /** Store of each instance slot (kept when its instance unmounts, so a remount writes to the same store). */
   stores: (ObservedStore | null)[];
@@ -231,13 +236,16 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const isWrapped = new WeakSet<object>();
   const tappedRefs = new WeakSet<object>();
 
-  const wrapSetter = (d: (...a: unknown[]) => unknown): unknown => {
+  /** The setter React made, kept by `keepRaw` while another copy of GenClass wraps it on its way to us. */
+  let raw: object | null = null;
+
+  const wrapSetter = (d: (...a: unknown[]) => unknown, key: object): unknown => {
     let w = dispatchWraps.get(d);
     if (w === undefined) {
       w = function (this: unknown, ...a: unknown[]) {
         if (active) {
           try {
-            pending.set(d, host.capture());
+            pending.set(key, host.capture());
           } catch {
             /* never break a setState */
           }
@@ -251,11 +259,32 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
 
   const tapResult = (r: unknown): unknown => {
     try {
-      if (Array.isArray(r) && typeof r[1] === "function") r[1] = wrapSetter(r[1] as (...a: unknown[]) => unknown);
+      if (Array.isArray(r) && typeof r[1] === "function") r[1] = wrapSetter(r[1] as (...a: unknown[]) => unknown, raw ?? (r[1] as object));
     } catch {
       /* the result goes back to React unchanged */
     }
+    raw = null;
     return r;
+  };
+
+  const keepRaw = (r: unknown): unknown => {
+    raw = Array.isArray(r) && typeof r[1] === "function" ? (r[1] as object) : null;
+    return r;
+  };
+
+  /**
+   * A dispatcher whose useState/useReducer results pass through `seen`. It inherits every other hook from React's
+   * (also when that is React DevTools' inspection Proxy, whose traps then still see each lookup).
+   */
+  const hooked = (o: AnyObj, seen: (r: unknown) => unknown): AnyObj => {
+    const w = Object.create(o) as AnyObj;
+    for (const k of ["useState", "useReducer"]) {
+      const f = o[k] as (...a: unknown[]) => unknown;
+      w[k] = function (this: unknown, ...a: unknown[]) {
+        return seen(f.apply(this, a));
+      };
+    }
+    return w;
   };
 
   const wrapDispatcher = (d: unknown): unknown => {
@@ -267,17 +296,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       wrappedDispatchers.set(d, d);
       return d;
     }
-    // inherits every other hook from React's dispatcher (also when it is React DevTools' inspection Proxy, whose
-    // traps then still see each lookup); only useState/useReducer are own properties
-    const w = Object.create(o) as AnyObj;
-    const us = o.useState as (...a: unknown[]) => unknown;
-    const ur = o.useReducer as (...a: unknown[]) => unknown;
-    w.useState = function (this: unknown, ...a: unknown[]) {
-      return tapResult(us.apply(this, a));
-    };
-    w.useReducer = function (this: unknown, ...a: unknown[]) {
-      return tapResult(ur.apply(this, a));
-    };
+    const w = hooked(o, tapResult);
     isWrapped.add(w);
     wrappedDispatchers.set(d, w);
     unwrapped.set(w, d);
@@ -291,9 +310,35 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     const key = "H" in ref ? "H" : "current" in ref ? "current" : null;
     if (!key) return;
     const desc = Object.getOwnPropertyDescriptor(ref, key);
-    if (!desc || !desc.configurable || !("value" in desc)) return;
-    let cur: unknown = desc.value;
-    let curW: unknown = wrapDispatcher(cur);
+    if (!desc || !desc.configurable) return;
+    const { get, set } = desc;
+    if (get ? !set : set) return;
+    let cur: unknown = get ? get.call(ref) : desc.value;
+    let curW: unknown = get ? cur : wrapDispatcher(cur);
+    let copy = false;
+    /**
+     * React's dispatcher `o` through the accessor that was here first. Another copy of GenClass hands out an object
+     * that inherits from the one it was given: it is given one that keeps React's own setter (what a commit is
+     * looked up by), and ours goes around what it hands out. Any other accessor gets its place back.
+     */
+    const around = (o: unknown): unknown => {
+      const known = o && wrappedDispatchers.get(o);
+      if (known) return known;
+      set!.call(ref, o);
+      const t = get!.call(ref);
+      if (!o) return t;
+      if (!Object.prototype.isPrototypeOf.call(o, t)) {
+        if (!copy) Object.defineProperty(ref, key, desc);
+        return t;
+      }
+      set!.call(ref, hooked(o as AnyObj, keepRaw));
+      const w = wrapDispatcher(get!.call(ref)) as object;
+      wrappedDispatchers.set(o, w);
+      unwrapped.set(w, o);
+      if (!copy) tapped++;
+      copy = true;
+      return w;
+    };
     Object.defineProperty(ref, key, {
       configurable: true,
       enumerable: desc.enumerable ?? true,
@@ -306,13 +351,13 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
         if (o === cur) return;
         cur = o;
         try {
-          curW = wrapDispatcher(o);
+          curW = get ? around(o) : wrapDispatcher(o);
         } catch {
           curW = o;
         }
       },
     });
-    tapped++;
+    if (!get) tapped++;
   };
 
   const tapClassInstance = (inst: unknown): void => {
@@ -370,8 +415,14 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     // error boundaries hold errors, not app data (Next.js and React Router boundaries are classes like this)
     const t = f.type as AnyObj | null;
     const boundary = f.tag === CLASS && !!t && (typeof t.getDerivedStateFromError === "function" || typeof (t.prototype as AnyObj | undefined)?.componentDidCatch === "function");
-    const base = boundary || INTERNAL.has(name) || name === "default" || name === "Anonymous" ? "" : storeBase(name);
-    tr = { base, minified: isMinified(base), stores: [], owners: [] };
+    // Only development fibers have _debugOwner. A production build drops the name of a component it inlines (used
+    // once), or leaves it the name of the property it is in (`{ Component: Page }` in a route table): both are treated
+    // like a minified name. Unnamed forwardRef components stay out: a UI kit's lose their names in every minified
+    // build and would fill the store cap.
+    const prod = !("_debugOwner" in f);
+    const named = name === "default" || name === "Anonymous" ? "" : storeBase(name);
+    const base = boundary || INTERNAL.has(name) ? "" : named || (prod && f.tag !== FORWARD_REF ? "Component" : "");
+    tr = { base, minified: isMinified(base) || (prod && base === "Component"), stores: [], owners: [] };
     typeRecs.set(key, tr);
     return base ? tr : null;
   };
@@ -520,7 +571,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     const have = tr.stores[rec.slot];
     if (have) return have;
     if (componentStores >= MAX_COMPONENT_STORES) return null;
-    // a minified name ("e", "Xt") says nothing: name the store after what the instance renders (data-*, id, aria-label)
+    // a minified name ("e", "Xt") or none says nothing: name the store after what the instance renders (data-*, id, aria-label)
     let b = tr.base;
     if (tr.minified) {
       const l = storeBase(hostLabel(f));
