@@ -161,6 +161,8 @@ receive them. GenClass is pre-1.0.
   each mode may change, the preconditions and undo of every action, and how `disable()` and `?genclass=off` restore
   the page. A unit test keeps it in sync with the code.
 - [packages/runtime/TELEMETRY.md](packages/runtime/TELEMETRY.md) and [PRIVACY.md](PRIVACY.md): what leaves the page.
+- [docs/runtime/SCANNING.md](docs/runtime/SCANNING.md): what Cyber Safe, `scan` and `genclass suggest` send to a site,
+  their limits, the government exclusion, what an active assessment needs, and who is responsible for what.
 - [docs/github-app/DESIGN.md](docs/github-app/DESIGN.md): the GitHub App's permissions (no repository contents), how
   it treats uploaded race files as untrusted, and what stops each threat it was built against.
 - [Verifying a published tarball](#verifying-a-published-tarball) (below): how to check that a published tarball was

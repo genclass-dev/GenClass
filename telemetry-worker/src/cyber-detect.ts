@@ -6,9 +6,35 @@
 // Invariants: only public pages and the repository the owner linked are read; a site address must be a public https
 // host name (no IP address, no port, no local names); every fetch has a time and size cap; a source that fails adds
 // nothing and never throws. Fingerprints are pure functions of the text they are given.
+// Limits on a site (docs/runtime/SCANNING.md; the shared rules are packages/runtime/bin/lib/safeguards.mjs): never a
+// government site, typed or reached by a redirect (redirects are followed here hop by hop, so none is ever asked; a
+// home page that ends on one is dropped); only GET; at most CYBER_LIMITS.maxRequests requests a check,
+// CYBER_LIMITS.concurrency at once, CYBER_LIMITS.gapMs between two starts; nothing more once the site shows strain
+// (HTTP 429 or 503, Retry-After, two timeouts in a row, an answer much slower than the first), keeping what was read
+// and saying so (`note`). Each limit is a Worker var (cyberLimits, defaults in CYBER_LIMITS below). A request the
+// check would make to a government host (a script, or a redirect hop of one) is never asked and is counted as
+// "skipped: government site" (`skipped.government`). The strain watch times each answer to its headers and takes its
+// baseline from the home page's answer (script reads never set it). How often one site is read across all users is
+// the CYBER_LIMIT binding's (src/cyber.ts).
 import type { Component } from "./cyber.js";
+import { boundedInt, GOV_MESSAGE, isGovernmentHost, limiter, pacer, SKIPPED_GOV, STOP_MESSAGE, strainWatch } from "../../packages/runtime/bin/lib/safeguards.mjs";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Cyber Safe's own requests to one site; each is a Worker var of the same name in capitals (cyberLimits). */
+export const CYBER_LIMITS = {
+  /** CYBER_MAX_REQUESTS: requests a check sends to the site, redirect hops included (a healthy site takes 2 to 9). */
+  maxRequests: 16,
+  /** CYBER_CONCURRENCY: script reads at once. */
+  concurrency: 3,
+  /** CYBER_GAP_MS: the least time between two starts on the site. */
+  gapMs: 200,
+  /** CYBER_MAX_SCRIPTS: the site's own scripts read for version strings. */
+  scripts: 6,
+};
+export type CyberLimits = typeof CYBER_LIMITS;
+/** The Worker vars that change CYBER_LIMITS (wrangler.toml [vars]; strings). */
+export type CyberLimitVars = Partial<Record<"CYBER_MAX_REQUESTS" | "CYBER_CONCURRENCY" | "CYBER_GAP_MS" | "CYBER_MAX_SCRIPTS", string>>;
 
 /** One thing found, for the "what we checked" list. */
 export interface Found {
@@ -176,22 +202,123 @@ async function capped(r: Response, max: number): Promise<string> {
   return new TextDecoder().decode(all);
 }
 
-const get = async (f: Fetch, url: string, max: number, ms: number): Promise<{ r: Response; text: string } | null> => {
-  try {
-    const r = await f(url, { headers: { "user-agent": "GenClass Cyber Safe (+https://genclass.dev/cyber-safe)", accept: "text/html,application/javascript,*/*" }, redirect: "follow", signal: AbortSignal.timeout(ms) });
-    if (!r.ok) return null;
-    return { r, text: await capped(r, max) };
-  } catch {
-    return null;
-  }
-};
+const MAX_HOPS = 5;
+const UA = "GenClass Cyber Safe (+https://genclass.dev/cyber-safe)";
 
-/** Reads a public site's home page and up to six of its own scripts. */
-export async function scanSite(f: Fetch, host: string): Promise<Found[]> {
-  const home = await get(f, `https://${host}/`, 1_500_000, 8000);
-  if (!home) return [];
+/** CYBER_LIMITS with the Worker vars that are set, each kept within bounds. */
+export function cyberLimits(env: CyberLimitVars = {}): CyberLimits {
+  return {
+    maxRequests: boundedInt(env.CYBER_MAX_REQUESTS, CYBER_LIMITS.maxRequests, 1, 60),
+    concurrency: boundedInt(env.CYBER_CONCURRENCY, CYBER_LIMITS.concurrency, 1, 6),
+    gapMs: boundedInt(env.CYBER_GAP_MS, CYBER_LIMITS.gapMs, 0, 10_000),
+    scripts: boundedInt(env.CYBER_MAX_SCRIPTS, CYBER_LIMITS.scripts, 0, 20),
+  };
+}
+
+/** What reading a site gave: what was found, and what stopped or refused it, in plain words. */
+export interface SiteScan {
+  found: Found[];
+  /** The address typed, or where the home page's redirects ended, is a government site's: nothing was kept. */
+  government: boolean;
+  /** Why the check read less than usual (the site's strain, the request budget, a government site), or null. */
+  note: string | null;
+  /** Requests sent to the site. */
+  requests: number;
+  /** Requests not sent because their host (a script's, or a redirect hop's) is a government site's: SKIPPED_GOV. */
+  skipped: { government: number };
+}
+
+/** How SiteScan.skipped reads in a reply: "skipped: government site (2)", or null when nothing was skipped. */
+export const skippedWords = (s: { government: number } | undefined): string | null => (s && s.government > 0 ? `${SKIPPED_GOV} (${s.government})` : null);
+
+export interface SiteScanOptions {
+  limits?: CyberLimits;
+  /** The pause between two starts on the site (a timer in production; tests pass one that does not wait). */
+  wait?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+}
+
+type Got = { r: Response; text: string; url: string } | { refused: "government" | "stopped" | "budget" } | null;
+
+/** One check's reader of one site: every request goes through its budget, pace and strain watch. */
+function reader(f: Fetch, o: SiteScanOptions) {
+  const lim = o.limits ?? CYBER_LIMITS;
+  const now = o.now ?? (() => Date.now());
+  const pace = pacer({ budget: lim.maxRequests, gapMs: lim.gapMs, now, wait: o.wait ?? ((ms: number) => new Promise((done) => setTimeout(done, ms))) });
+  const strain = strainWatch();
+  let spent = false;
+  const skipped = { government: 0 };
+  /**
+   * One GET, never to a government host (counted in `skipped`); a redirect is followed by hand so its next hop is
+   * checked before it is asked. `doc`: the home page's chain, whose answer is the strain watch's baseline.
+   */
+  const get = async (url: string, max: number, ms: number, doc = false): Promise<Got> => {
+    let at = url;
+    for (let hop = 0; hop <= MAX_HOPS; hop++) {
+      let u: URL;
+      try {
+        u = new URL(at);
+      } catch {
+        return null;
+      }
+      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+      if (isGovernmentHost(u.hostname)) {
+        skipped.government++;
+        return { refused: "government" };
+      }
+      if (strain.stopped) return { refused: "stopped" };
+      if (!pace.take()) {
+        spent = true;
+        return { refused: "budget" };
+      }
+      await pace.turn(u.hostname);
+      if (strain.stopped) return { refused: "stopped" };
+      const t0 = now();
+      let r: Response;
+      try {
+        r = await f(at, { headers: { "user-agent": UA, accept: "text/html,application/javascript,*/*" }, redirect: "manual", signal: AbortSignal.timeout(ms) });
+      } catch (e) {
+        const name = (e as { name?: string } | null)?.name;
+        strain.record({ timedOut: name === "TimeoutError" || name === "AbortError" });
+        return null;
+      }
+      // timed to the headers: the body is read below, after this
+      strain.record({ status: r.status, retryAfter: r.headers.get("retry-after"), ms: now() - t0, doc });
+      const next = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
+      if (next) {
+        await r.body?.cancel().catch(() => undefined);
+        try {
+          at = new URL(next, at).href;
+        } catch {
+          return null;
+        }
+        continue;
+      }
+      if (!r.ok) {
+        await r.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      try {
+        return { r, text: await capped(r, max), url: at };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+  const note = (): string | null => (strain.stopped ? STOP_MESSAGE : spent ? `Read less than usual: Cyber Safe sends at most ${lim.maxRequests} requests to a site in one check.` : null);
+  return { get, note, used: () => pace.used, lim, skipped };
+}
+
+/** Reads a public site's home page and up to `scripts` of its own scripts, within the limits above. */
+export async function siteScan(f: Fetch, host: string, o: SiteScanOptions = {}): Promise<SiteScan> {
+  if (isGovernmentHost(host)) return { found: [], government: true, note: GOV_MESSAGE, requests: 0, skipped: { government: 0 } };
+  const rd = reader(f, o);
+  const home = await rd.get(`https://${host}/`, 1_500_000, 8000, true);
+  if (home && "refused" in home && home.refused === "government") return { found: [], government: true, note: GOV_MESSAGE, requests: rd.used(), skipped: rd.skipped };
+  if (!home || "refused" in home) return { found: [], government: false, note: rd.note(), requests: rd.used(), skipped: rd.skipped };
   const from = host;
-  const base = new URL(home.r.url || `https://${host}/`);
+  const base = new URL(home.url);
   const urls = [...home.text.matchAll(/<(?:script|link)\b[^>]*?(?:src|href)=["']([^"']+)["']/gi)].map((m) => {
     try {
       return new URL(m[1]!.replace(/&amp;/g, "&"), base).href;
@@ -202,10 +329,16 @@ export async function scanSite(f: Fetch, host: string): Promise<Found[]> {
   const out = [...fromHeadersAndHtml(home.r.headers, home.text, from), ...fromUrls(urls, from), ...fromScriptText(home.text, from)];
   const own = urls.filter((u) => u.startsWith(base.origin) && /\.js(?:[?#]|$)/.test(u));
   const rank = (u: string) => (/main|framework|app|vendor|webpack|index|jquery|bootstrap/i.test(u) ? 0 : 1);
-  const pick = own.sort((a, b) => rank(a) - rank(b)).slice(0, 6);
-  const texts = await Promise.all(pick.map((u) => get(f, u, 2_000_000, 6000)));
-  for (const t of texts) if (t) for (const x of fromScriptText(t.text, from)) add(out, x.from, x.eco, x.name, x.version);
-  return out;
+  const pick = own.sort((a, b) => rank(a) - rank(b)).slice(0, rd.lim.scripts);
+  const slot = limiter(rd.lim.concurrency);
+  const texts = await Promise.all(pick.map((u) => slot(() => rd.get(u, 2_000_000, 6000))));
+  for (const t of texts) if (t && !("refused" in t)) for (const x of fromScriptText(t.text, from)) add(out, x.from, x.eco, x.name, x.version);
+  return { found: out, government: false, note: rd.note(), requests: rd.used(), skipped: rd.skipped };
+}
+
+/** What siteScan found on a site (its home page and up to six of its own scripts). */
+export async function scanSite(f: Fetch, host: string, o: SiteScanOptions = {}): Promise<Found[]> {
+  return (await siteScan(f, host, o)).found;
 }
 
 /** Found items as components for the check; products found on a site are marked so only recent exploits are shown. */

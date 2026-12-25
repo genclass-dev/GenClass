@@ -9,12 +9,20 @@
 // the server still sends nothing off the machine); only `hosted: true` sends the URL to the genclass.dev page check,
 // never for a local address. Page text is cleaned in both forms of the result, the text and the JSON report, and both say
 // it is data; the text quotes it too. (npx itself downloads that version of @genclass/runtime from npm when the project
-// does not have it.)
+// does not have it.) A government site is refused here, before anything runs (government.ts, the runtime's own rule
+// copied at sync; docs/runtime/SCANNING.md), whichever runtime would run. The scan's other safeguards (the redirect walk
+// that never asks a government hop, the browser's abort of a move to one, the drop of a page that ends on one, the
+// request limits and the stop on strain) are in the runtime's `scan` from the first release after 0.3.4
+// (bin/lib/safeguards.mjs is their sign): a runtime that has them is chosen first, the project's then the pinned one,
+// and a runtime without them is never run on a site this machine does not run (only on its own dev server, or with
+// hosted: true, where genclass.dev's page check keeps its own). maxLoads, concurrency and delay pass to the CLI as
+// --max-loads, --concurrency and --delay only when given, and only to a runtime that has those flags.
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pinnedRuntime } from "./clients.js";
+import { pinnedRuntime, RUNTIME_VERSION } from "./clients.js";
+import { GOV_MESSAGE, isGovernmentHost, isPrivateHost } from "./government.js";
 import { NO_NPX, locateCommand, readLocated, thisHost, type Host, type RuntimeCli } from "./runtime-cli.js";
 import { clean, q } from "./text.js";
 
@@ -28,6 +36,28 @@ export interface RunResult {
 /** Runs a program with these exact arguments, without a shell (tests pass a fake). `env` adds to this process's environment. */
 export type Runner = (cmd: string, args: string[], o: { cwd: string; timeoutMs: number; env?: Record<string, string> }) => Promise<RunResult>;
 
+/** The newest @genclass/runtime whose `scan` has no safeguards (0.3.1 to 0.3.4 were released without them); every later version has them. */
+export const SAFEGUARDS_AFTER = "0.3.4";
+
+/** Whether a runtime version is later than SAFEGUARDS_AFTER (semver order: 0.3.5-beta.0 is, 0.3.4 and 0.3.4-beta.1 are not). */
+export function runtimeHasSafeguards(version: string): boolean {
+  const parse = (v: string) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(v.trim());
+    return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ?? null } : null;
+  };
+  const a = parse(version);
+  const b = parse(SAFEGUARDS_AFTER);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) return a.core[i]! > b.core[i]!;
+  // the same x.y.z: only the release itself, never its prereleases, and the release is SAFEGUARDS_AFTER
+  return false;
+}
+
+/** Whether the runtime bin a project has carries the scan's safeguards (its bin/lib/safeguards.mjs). */
+export function binHasSafeguards(bin: string): boolean {
+  return existsSync(join(dirname(bin), "lib", "safeguards.mjs"));
+}
+
 /** The project's @genclass/runtime bin when that version has `scan` (bin/lib/scan.mjs), searching up from `cwd`. */
 export function localScanBin(cwd: string): string | null {
   let dir = cwd;
@@ -40,9 +70,39 @@ export function localScanBin(cwd: string): string | null {
   }
 }
 
+/** A scan's limits on a site it does not run (the runtime's --max-loads, --concurrency and --delay), each only when given. */
+export interface ScanLimits {
+  maxLoads?: number;
+  concurrency?: number;
+  delay?: number;
+}
+
 /** The CLI's arguments for a scan. `url` is a normalised address (normalUrl), so it starts with http and is never read as an option. */
-export function scanArgs(url: string, o: { phone?: boolean; hosted?: boolean }): string[] {
-  return ["scan", url, "--json", ...(o.phone ? ["--phone"] : []), o.hosted ? "--hosted" : "--local"];
+export function scanArgs(url: string, o: { phone?: boolean; hosted?: boolean } & ScanLimits): string[] {
+  return [
+    "scan",
+    url,
+    "--json",
+    ...(o.phone ? ["--phone"] : []),
+    o.hosted ? "--hosted" : "--local",
+    ...(o.maxLoads !== undefined ? ["--max-loads", String(o.maxLoads)] : []),
+    ...(o.concurrency !== undefined ? ["--concurrency", String(o.concurrency)] : []),
+    ...(o.delay !== undefined ? ["--delay", String(o.delay)] : []),
+  ];
+}
+
+/**
+ * Which runtime a scan runs: the project's bin (`local`, run with this Node) or, when `local` is null, the pinned
+ * version npx fetches; whether it has the scan's safeguards; and how the answer names it. A runtime with the safeguards
+ * first (the project's, then the pinned one), else the project's (it is on disk), else the pinned one. `pinnedVersion`
+ * is RUNTIME_VERSION (tests pass another).
+ */
+export function scanRuntime(cwd: string, pinnedVersion: string = RUNTIME_VERSION): { local: string | null; safeguards: boolean; via: string } {
+  const own = localScanBin(cwd);
+  const ownSafe = own !== null && binHasSafeguards(own);
+  const pinnedSafe = runtimeHasSafeguards(pinnedVersion);
+  if (own !== null && (ownSafe || !pinnedSafe)) return { local: own, safeguards: ownSafe, via: "the project's @genclass/runtime" };
+  return { local: null, safeguards: pinnedSafe, via: `npx ${pinnedRuntime(pinnedVersion)}` };
 }
 
 /** The default runner: spawn without a shell on every platform, stdout and stderr collected, killed at the deadline. */
@@ -180,28 +240,55 @@ export function normalUrl(input: unknown): { url: string } | { why: string } {
 /** The deadline for one scan, npx's download included. */
 const SCAN_MS = 240_000;
 
-/** genclass_scan's result: the text and the JSON report, or an error. */
-export async function runScan(args: Record<string, unknown>, cwd: string, run: Runner = spawnRunner, host: Host = thisHost()): Promise<{ text: string; json?: ScanReport; isError?: boolean }> {
+/** The limit arguments, with the bounds the runtime's scan takes (bin/lib/scan.mjs parseArgs). */
+const LIMIT_ARGS: [keyof ScanLimits, number, number, boolean][] = [
+  ["maxLoads", 1, 20, true],
+  ["concurrency", 1, 4, true],
+  ["delay", 0, 60, false],
+];
+
+/** genclass_scan's result: the text and the JSON report, or an error. `pinnedVersion` is RUNTIME_VERSION (tests pass another). */
+export async function runScan(args: Record<string, unknown>, cwd: string, run: Runner = spawnRunner, host: Host = thisHost(), pinnedVersion: string = RUNTIME_VERSION): Promise<{ text: string; json?: ScanReport; isError?: boolean }> {
   const target = normalUrl(args.url);
   if ("why" in target) return { text: target.why, isError: true };
   const { url } = target;
+  // before anything runs, local or hosted
+  if (isGovernmentHost(new URL(url).hostname)) return { text: GOV_MESSAGE, isError: true };
+  const limits: ScanLimits = {};
+  for (const [key, min, max, whole] of LIMIT_ARGS) {
+    const v = args[key];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max || (whole && !Number.isInteger(v))) return { text: `${key} must be ${whole ? "a whole number" : "a number"} from ${min} to ${max}`, isError: true };
+    limits[key] = v;
+  }
   const end = Date.now() + SCAN_MS;
-  const local = localScanBin(cwd);
-  const via = local ? "the project's @genclass/runtime" : `npx ${pinnedRuntime()}`;
+  const { local, safeguards, via } = scanRuntime(cwd, pinnedVersion);
+  if (!safeguards) {
+    // the runtime that would run has no redirect walk, no limits and no stop on strain: it may scan only the
+    // project's own dev server here, and a public page only through hosted: true (genclass.dev keeps its own)
+    const newer = `@genclass/runtime newer than ${SAFEGUARDS_AFTER}`;
+    if (Object.keys(limits).length) return { text: `maxLoads, concurrency and delay need ${newer}, and this scan would run ${via}. Leave them out.`, isError: true };
+    if (args.hosted !== true && !isPrivateHost(url))
+      return {
+        text: `GenClass scans a site this machine does not run only with ${newer}, which never asks a redirect to a government site and keeps request limits; this scan would run ${via}. Scan the app's own dev server instead (for example http://localhost:5173/), or ask the user whether to call genclass_scan again with hosted: true (public pages only; the URL is sent to the genclass.dev page check).`,
+        isError: true,
+      };
+  }
+  const spec = pinnedRuntime(pinnedVersion);
   const failed = (why: string) => ({ text: `GenClass scan of ${q(url, 200)} failed (via ${via}): ${why}`, isError: true });
   // what the project can do about an npx that does not work here. The address is not in the command: whoever copies it
   // into a terminal would hand it to a shell
-  const byHand = `Ask the user to run \`npm install -D ${pinnedRuntime()}\` in the project's folder, then call genclass_scan again: it uses the project's copy.`;
+  const byHand = `Ask the user to run \`npm install -D ${spec}\` in the project's folder, then call genclass_scan again: it uses the project's copy.`;
   let cli: RuntimeCli | null = local ? { node: host.execPath, bin: local, env: {} } : null;
   if (!cli) {
-    const locate = locateCommand(host);
+    const locate = locateCommand(host, pinnedVersion);
     if (!locate) return failed(`${NO_NPX}. ${byHand}`);
     const got = await run(locate.cmd, locate.args, { cwd, timeoutMs: SCAN_MS, env: locate.env });
     if (got.code !== 0) return failed(clean(got.stderr.trim() || `npx stopped with exit code ${got.code}`, 1200));
-    cli = readLocated(got.stdout, host);
-    if (!cli) return failed(`npx ran, but its copy of ${pinnedRuntime()} was not found. ${byHand}`);
+    cli = readLocated(got.stdout, host, pinnedVersion);
+    if (!cli) return failed(`npx ran, but its copy of ${spec} was not found. ${byHand}`);
   }
-  const r = await run(cli.node, [cli.bin, ...scanArgs(url, { phone: args.phone === true, hosted: args.hosted === true })], { cwd, timeoutMs: Math.max(1000, end - Date.now()), env: cli.env });
+  const r = await run(cli.node, [cli.bin, ...scanArgs(url, { phone: args.phone === true, hosted: args.hosted === true, ...limits })], { cwd, timeoutMs: Math.max(1000, end - Date.now()), env: cli.env });
   let report: ScanReport | null = null;
   if (r.code === 0 || r.code === 1) {
     try {

@@ -739,9 +739,10 @@ To change GenClass itself, read [AGENTS.md](https://github.com/genclass-dev/GenC
 
 ## Audit a page
 
-One command checks any page, yours or not, with GenClass's 26 measured visual checks
+One command checks a page, your own or one you have permission to check, with GenClass's 26 measured visual checks
 ([below](#visual-and-css-checks-new-in-030)) and prints a score and each problem with the element, its selector and a
-suggested CSS fix, worst first. Nothing needs to be installed in the page:
+suggested CSS fix, worst first. Nothing needs to be installed in the page. GenClass does not check government
+websites:
 
 ```bash
 npx @genclass/runtime scan https://example.com          # also: audit; a dev server works too (localhost:5173)
@@ -777,6 +778,12 @@ accessibility, speed and security audits); a `localhost` or private address is n
 uses it. `--phone` checks the phone size only, `--timeout <s>` sets the page load timeout. Exit code 0 when nothing
 is found, 1 when the checks found something, 2 on an error. Coding agents get the same as the `genclass_scan` tool of
 [`@genclass/mcp`](https://github.com/genclass-dev/GenClass/tree/main/packages/mcp).
+
+A local scan starts at most 4 page loads (`--max-loads`), one at a time (`--concurrency`), at least 1 second apart on
+one host (`--delay`), and stops early when the site answers 429 or 503, asks to wait or slows down, reporting what it
+measured. It never clicks, types or submits. Its browser adds `GenClassScan/1.0` to its user agent, as the hosted check
+does; `--plain-ua` leaves it out for your own site. What each GenClass tool sends to a site, and what you are
+responsible for when you point one at a site: [docs/runtime/SCANNING.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/SCANNING.md).
 
 ## Your coding agent: replay and explore
 
