@@ -626,7 +626,7 @@ export class Wrapper {
   private write(run: TestRun): void {
     try {
       const collected = mergeCollected(run.sessions.map((s) => s.collected ?? withSticky(s.install.snapshot(), s.sticky)));
-      run.path = writeRun(run.info, this.deps.options.outDir, run.plan, collected).path ?? run.path;
+      run.path = writeRun(run.info, this.deps.options.outDir, run.plan, collected, "register").path ?? run.path;
     } catch (e) {
       this.note(`could not write the race file: ${message(e)}`);
     }

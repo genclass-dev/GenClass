@@ -340,7 +340,7 @@ describe("wrap: one file per test, written before the context closes", () => {
       mode: "observe",
       model: { state: "off" },
       chaos: null,
-      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false },
+      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false, entry: "register" },
       location: { file: "tests/checkout.spec.ts", line: 7 },
     });
     expect(notes).toEqual([]);
@@ -367,7 +367,7 @@ describe("wrap: one file per test, written before the context closes", () => {
     await b.close();
     expect(files()).toEqual([FILE]);
     expect((read(FILE).signatures as { sig: string }[]).map((s) => s.sig)).toEqual(["request|duplicate|POST /api/orders", "witness|identical-in-flight|POST /api/orders", "witness|overwrote-newer|GET /api/search"]);
-    expect(read(FILE).fixture).toEqual({ model: "skip", agent: null, chaosApplied: null, serviceWorker: true });
+    expect(read(FILE).fixture).toEqual({ model: "skip", agent: null, chaosApplied: null, serviceWorker: true, entry: "register" });
     expect(pw.log.filter((l) => l === "page.evaluate")).toHaveLength(3);
   });
 

@@ -84,9 +84,12 @@ export interface GenClassRacesFile {
   /**
    * Optional, written by the fixture: what it could and could not do on the page, so the report can tell a run it
    * checked from one it could not. `model`: the fixture's model option. `agent`: null when the agent entry connected
-   * (witnesses recorded), else why not. `chaosApplied`: how many requests chaos held (null: chaos off). `serviceWorker`:
-   * a service worker controlled the page (page.route, and so chaos, does not see what it handles).
-   * `modeOverridden`: the mode a URL or localStorage switch had asked for, set back to observe.
+   * and could record the witnesses, else why not. `chaosApplied`: how many requests chaos held (null: chaos off).
+   * `serviceWorker`: a service worker controlled the page (page.route, and so chaos, does not see what it handles).
+   * `modeOverridden`: the mode a URL or localStorage switch had asked for, set back to observe. `entry`: which entry
+   * wrote the file, so that a command that runs the test again can be the right one: "fixture"
+   * (`@genclass/playwright/fixture`: `npx playwright test` does), "register" (the command `genclass-playwright-run`
+   * put GenClass on a suite nobody edited: `npx playwright test` alone would run it without GenClass).
    */
   fixture?: RacesFixtureInfo;
   /**
@@ -111,7 +114,11 @@ export interface RacesFixtureInfo {
   chaosApplied: number | null;
   serviceWorker: boolean;
   modeOverridden?: string;
+  entry?: RacesEntry;
 }
+
+/** What put GenClass on the page of a race file: the fixture a test imports, or the register entry (the command). */
+export type RacesEntry = "fixture" | "register";
 
 /** One input of the summariser: a file's name (shown in the report) and its content (JSON text or parsed). */
 export interface RacesFileInput {

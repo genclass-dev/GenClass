@@ -47,6 +47,17 @@ describe("schema: accepted files", () => {
     expect(validateRaces({ ...ok, model: null, chaos: null })).toMatchObject({ ok: true, file: { model: null, chaos: null } });
   });
 
+  it("fixture.entry: which of the two entries wrote the file; a value it does not know is left out, not refused", () => {
+    const fixture = { model: "skip", agent: null, chaosApplied: null, serviceWorker: false };
+    for (const entry of ["fixture", "register"]) expect(validateRaces({ ...ok, fixture: { ...fixture, entry } })).toMatchObject({ ok: true, file: { fixture: { ...fixture, entry } } });
+    for (const extra of [{}, { entry: "something newer" }]) {
+      const r = validateRaces({ ...ok, fixture: { ...fixture, ...extra } });
+      expect(r.ok && r.file.fixture).toEqual(fixture);
+    }
+    expect(validateRaces({ ...ok, fixture: { ...fixture, entry: 1 } })).toEqual({ ok: false, errors: ["fixture.entry: expected a string when present, got 1"] });
+    expect(validateRaces({ ...ok, fixture: { ...fixture, entry: "x".repeat(601) } })).toEqual({ ok: false, errors: ["fixture.entry: expected at most 600 characters, got 601"] });
+  });
+
   it("an empty signature list and an empty seeds list are valid", () => {
     expect(validateRaces({ ...ok, signatures: [] }).ok).toBe(true);
     expect(validateRaces({ ...ok, signatures: [{ ...okSig, seeds: [] }] }).ok).toBe(true);

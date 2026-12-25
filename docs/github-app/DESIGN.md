@@ -172,6 +172,13 @@ flag the evidence carries (`incomplete`), set where something goes unread; it is
 a note. One thing is listed without setting it: a `.json` file over 64 KB that is not named as the fixture names its
 race files, so that a repository that uploads a reporter's output next to them keeps its green check.
 
+**A test that could not be checked is not a clean one.** The fixture's record in each race file says whether GenClass
+started on the page and could record there. A test it could check in none of its seeds is left out of "Nothing flagged
+in N tests", counted next to it with the reasons, and keeps the check from being a success; an earlier finding of that
+test is "not checked in this run", not "not flagged now". Unlike an artifact that could not be read, it does not keep
+a check with `check.fail_on` in progress: reading the files again would say the same, and a suite with such a test
+would never get a result.
+
 **Which artifact is read does not depend on which event started the review.** Of two runs of one workflow that
 uploaded the same artifact name, the one that finished last is read. The run whose end started a review only makes
 sure that its workflow is asked first; it does not win over a later run of that workflow. When GitHub's list of a

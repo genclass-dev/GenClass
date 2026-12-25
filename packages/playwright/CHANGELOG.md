@@ -3,6 +3,34 @@
 Changes to `@genclass/playwright`, the Playwright reporter for
 [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime) race files.
 
+## Unreleased
+
+- **A run that could not check anything no longer reads as clean.** Until now a page GenClass did not start on
+  (`page.setContent`, a test that fails before its first page) or could not record on (a Content-Security-Policy with
+  nonces only) ended as "Nothing flagged" and "0 signatures in 0 tests", with at most a note in a folded list. Now a
+  test that could be checked in none of its seeds is counted apart: `**Nothing flagged** in 39 tests, 1 not checked`,
+  or `**No test could be checked**`, in the report and in what `genclass-playwright-run` prints, each with how many
+  files and why. A report of files that were all checked is the same, byte for byte, and no exit code changes.
+  `buildSummary` returns `notChecked` and `chaosIdle` for the run and `notChecked` and `serviceWorker` for each test.
+- A service worker in control no longer makes a file "not checked": GenClass runs and records on such a page, and
+  only requests the worker answers itself escape the chaos. It is a note of its own.
+- Chaos that was on and held no request in the whole run is said once, in the report and by the command.
+- **`genclass-playwright-run` stops when the runtime it found is older than 0.3.0-beta.1** (exit code 2, nothing is
+  run, and the message names the directory and the version it needs), like the fixture. It ran the suite, recorded
+  nothing, and said "0 signatures in 0 tests".
+- **`GENCLASS_CHAOS` with a value that is not on or off keeps chaos on**, the command's default, and says so. It turned
+  chaos off.
+- **An app that starts GenClass itself from npm** (`import "@genclass/runtime/auto"`) hid which response wrote React's
+  state from the fixture's runtime, so a stale response over newer React state was not reported there. The fix is in
+  the runtime (the release after 0.3.4); with an older one the race file and the report now say it could not be
+  checked in full, and what to update.
+- A test that ends right after its page loads waits for GenClass's recorder before its file is written (as long as it
+  takes to load, two seconds at most in all): 40 of 40 runs of `goto(..., { waitUntil: "commit" })` and nothing else
+  used to end with "not-loaded".
+- The race file says which entry wrote it, `fixture.entry`: `"fixture"` or `"register"` (the command, on tests nobody
+  edited). genclass-dev[bot] uses it to name a command that runs a finding's test again with GenClass on the page. The
+  format is still `genclass-races/1`, and a reader that does not know the field ignores it.
+
 ## 0.1.1 (2026-12-23)
 
 - **Every command we print names the package it comes from**: `npx -p @genclass/playwright genclass-playwright-report`

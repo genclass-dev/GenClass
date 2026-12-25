@@ -80,7 +80,7 @@ describe("session: the file of a test", () => {
     const info = fakeTestInfo(root, { line: undefined });
     const plan = planRun({ chaos: { seed: 3, delayMs: [10, 20] } }, info);
     const one = collected({ witnesses: [{ kind: "identical-in-flight", by: "POST /api/orders#2", over: "POST /api/orders#1", gapMs: 30 }], plans: [{ key: "POST /api/orders#1", delayMs: 12 }] });
-    expect(racesFileOf(info, plan, one)).toEqual({
+    expect(racesFileOf(info, plan, one, "register")).toEqual({
       schema: "genclass-races/1",
       test: "[chromium] checkout.spec.ts > checkout > places one order",
       seed: 3,
@@ -88,13 +88,14 @@ describe("session: the file of a test", () => {
       mode: "observe",
       model: { state: "off" },
       chaos: { latencyMs: [10, 20], reorder: true, routes: ["same-origin /api* or Accept: json"] },
-      fixture: { model: "skip", agent: null, chaosApplied: 1, serviceWorker: false },
+      fixture: { model: "skip", agent: null, chaosApplied: 1, serviceWorker: false, entry: "register" },
     });
-    const written = writeRun(info, join(root, "races"), plan, one);
+    expect(racesFileOf(info, plan, one, "fixture").fixture).toMatchObject({ entry: "fixture" });
+    const written = writeRun(info, join(root, "races"), plan, one, "fixture");
     expect(written.path).toBe(join(root, "races", "chromium-checkout-spec-ts-checkout-places-one-order-a1b2c3-d4e5f6-s3.json"));
     const parsed = parseRaces(readFileSync(written.path!, "utf8"));
     expect(parsed.ok && parsed.file).toEqual(written.file);
-    expect(writeRun(fakeTestInfo(root, { status: "skipped", testId: "skipped" }), join(root, "races"), plan, one)).toEqual({ file: null, path: null });
+    expect(writeRun(fakeTestInfo(root, { status: "skipped", testId: "skipped" }), join(root, "races"), plan, one, "fixture")).toEqual({ file: null, path: null });
     expect(readdirSync(join(root, "races"))).toHaveLength(1);
   });
 });

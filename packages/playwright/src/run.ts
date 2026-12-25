@@ -32,7 +32,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_OUT_DIR, ENV, flagOf, isOff, type Env } from "./env.js";
 import { displayPath, readRacesDirs } from "./files.js";
 import { findRuntimeDir } from "./install.js";
-import { buildSummary } from "./summarize.js";
+import { buildSummary, inFull, notCheckedLines } from "./summarize.js";
 import { RACES_SCHEMA, type RacesFileInput } from "./types.js";
 import { isModuleFile, resolveConfig, wrapperConfigName, wrapperConfigSource, type ConfigLocation } from "./wrapper.js";
 
@@ -156,6 +156,8 @@ export interface CommandPlan {
   wrapper: { path: string; source: string };
   /** Where the race files go (absolute). */
   outDir: string;
+  /** What the summary says about the environment: a value that could not be read, and what was used instead. */
+  notes: string[];
 }
 
 /** What the command runs, without running it. */
@@ -164,12 +166,17 @@ export function planCommand(i: CommandInput): CommandPlan {
   const given = i.env[ENV.outDir]?.trim();
   const outDir = given ? (isAbsolute(given) ? given : resolve(i.cwd, given)) : resolve(i.cwd, DEFAULT_OUT_DIR);
   const env: Record<string, string> = { [ENV.outDir]: outDir, [ENV.runtimeDir]: i.runtimeDir, [ENV.notesFile]: i.notesFile };
-  if (flagOf(i.env[ENV.chaos]) === undefined) env[ENV.chaos] = "on";
+  // on unless it is turned off: a value that is neither must not turn it off, or a mistyped "on" looks like a clean run
+  const notes: string[] = [];
+  const chaos = flagOf(i.env[ENV.chaos]);
+  if (chaos === null) notes.push(`${ENV.chaos}=${JSON.stringify(i.env[ENV.chaos])} is not on or off; using on`);
+  if (typeof chaos !== "boolean") env[ENV.chaos] = "on";
   return {
     argv: [i.cli, "test", "--config", wrapperPath, ...(i.args.repeatEach ? [] : ["--repeat-each", String(DEFAULT_REPEAT_EACH)]), ...i.args.rest],
     env,
     wrapper: { path: wrapperPath, source: wrapperConfigSource({ registerUrl: pathToFileURL(i.registerPath).href, config: i.location.file, module: i.module }) },
     outDir,
+    notes,
   };
 }
 
@@ -216,7 +223,10 @@ export interface RunSummaryInput {
   report: string;
 }
 
-/** What the command prints when the run ends: where the race files are, what they hold, and what went wrong. */
+/**
+ * What the command prints when the run ends: where the race files are, what they hold, what could not be checked and
+ * why (first when that is every test: "0 signatures" would read as a clean run), and what went wrong.
+ */
 export function runSummary(i: RunSummaryInput): string {
   const s = buildSummary(i.inputs);
   const lines: string[] = [];
@@ -224,7 +234,12 @@ export function runSummary(i: RunSummaryInput): string {
     lines.push(`GenClass: no race file in ${i.dir}. One is written for each test that opens a browser context while GenClass is on.`);
   } else {
     const t = s.totals;
-    lines.push(`GenClass: ${count(s.files, "race file")} in ${i.dir} (${count(t.tests, "test")}): ${count(t.signatures, "signature")} in ${count(t.testsWithSignatures, "test")}, ${t.reproducible} reproducible (flagged in ${s.minSeeds} or more seeds of the same test).`);
+    const not = s.notChecked;
+    const none = s.files > 0 && not.tests === t.tests;
+    const why = notCheckedLines(s).map((line) => `${none ? "  " : "    "}- ${line}`);
+    const where = `GenClass: ${count(s.files, "race file")} in ${i.dir} (${count(t.tests, "test")})`;
+    if (none) lines.push(`${where}, but no test could be checked${inFull(s)}:`, ...why);
+    else lines.push(`${where}: ${count(t.signatures, "signature")} in ${count(t.testsWithSignatures, "test")}, ${t.reproducible} reproducible (flagged in ${s.minSeeds} or more seeds of the same test).`);
     let shown = 0;
     for (const test of s.tests) {
       if (test.signatures.length === 0 || shown >= MAX_SUMMARY_SIGNATURES) continue;
@@ -236,6 +251,8 @@ export function runSummary(i: RunSummaryInput): string {
       }
     }
     if (t.signatures > shown) lines.push(`  and ${count(t.signatures - shown, "more signature")}`);
+    if (not.files && !none) lines.push(`  Not checked${inFull(s)}: ${not.files} of ${count(s.files, "file")}${not.tests ? `, ${count(not.tests, "test")} in none of ${not.tests === 1 ? "its" : "their"} seeds` : ""}:`, ...why);
+    if (s.chaosIdle) lines.push(`  Chaos was on but held no request: nothing matched its filter (${ENV.match}), or a route of the tests or a service worker answered first.`);
     if (s.skipped.length) lines.push(`  ${count(s.skipped.length, "file")} in that directory could not be read as a race file`);
     lines.push(`  The report: ${i.report}`);
   }
@@ -355,7 +372,7 @@ export async function runCommand(argv: readonly string[], io: RunIo): Promise<nu
     }
     const dir = displayPath(plan.outDir, io.cwd);
     const report = `node ${quoted(displayPath(join(dirname(io.registerPath), "..", "bin", "genclass-playwright-report.mjs"), io.cwd))} ${quoted(dir)} --out -`;
-    io.err(`\n${runSummary({ inputs: readRacesDirs([plan.outDir], io.cwd).files, dir, notes, report })}`);
+    io.err(`\n${runSummary({ inputs: readRacesDirs([plan.outDir], io.cwd).files, dir, notes: [...plan.notes, ...notes], report })}`);
     return exitCodeOf(result);
   } catch (e) {
     io.err(`genclass-playwright-run: ${message(e)}\n`);

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AGENT_URL, BINDING, initScriptContent, install, isAgentUrl, resolveRuntimeDir, runtimeFile, type PageLike, type RequestLike, type RouteLike } from "../src/install.js";
+import { AGENT_URL, BINDING, findRuntimeDir, initScriptContent, install, isAgentUrl, resolveRuntimeDir, runtimeFile, type PageLike, type RequestLike, type RouteLike } from "../src/install.js";
 import { RUNTIME_PATH, resolveChaos } from "../src/chaos.js";
 import { here } from "./helpers.js";
 
@@ -87,6 +87,30 @@ describe("install: the runtime directory", () => {
     const empty = mkdtempSync(join(tmpdir(), "genclass-empty-"));
     expect(() => resolveRuntimeDir(empty)).toThrow(/no genclass\.global\.js/);
     rmSync(empty, { recursive: true, force: true });
+  });
+
+  it("refuses a runtime without the agent entry (0.2.x) wherever it comes from: given, or the project's own", () => {
+    const project = mkdtempSync(join(tmpdir(), "genclass-old-"));
+    try {
+      const own = join(project, "node_modules", "@genclass", "runtime");
+      mkdirSync(join(own, "dist"), { recursive: true });
+      writeFileSync(join(own, "package.json"), JSON.stringify({ name: "@genclass/runtime", version: "0.2.3" }));
+      writeFileSync(join(own, "dist", "genclass.global.js"), "/* 0.2.3 */");
+      const why = /dist has no agent\.js: it needs @genclass\/runtime 0\.3\.0-beta\.1 or later \(npm install @genclass\/runtime@latest\)$/;
+      expect(() => resolveRuntimeDir(join(own, "dist"))).toThrow(why);
+      expect(() => findRuntimeDir(join(own, "dist"), project)).toThrow(why);
+      // the project's own, found from its directory when none is next to this package: its own fault is named, not "not installed"
+      expect(() => findRuntimeDir(undefined, project, () => { throw new Error("@genclass/runtime is not installed"); })).toThrow(why);
+      writeFileSync(join(own, "dist", "agent.js"), "export function connectAgent() {}\n");
+      expect(findRuntimeDir(undefined, project, () => { throw new Error("not installed"); }).endsWith(join("@genclass", "runtime", "dist"))).toBe(true);
+      // none anywhere: what is said is that there is none
+      const empty = join(project, "elsewhere");
+      mkdirSync(empty);
+      rmSync(join(project, "node_modules"), { recursive: true, force: true });
+      expect(() => findRuntimeDir(undefined, empty, () => { throw new Error("@genclass/runtime is not installed"); })).toThrow(/is not installed$/);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 
   const built = existsSync(join(here, "..", "..", "runtime", "dist", "genclass.global.js"));
@@ -272,6 +296,44 @@ describe("install: collecting", () => {
     page.push({ t: "agent", ok: false, reason: "Failed to fetch dynamically imported module" });
     page.evaluateResult = { mode: "observe", model: { state: "off" }, agent: "not-loaded" };
     expect((await session.finish()).agent).toBe("Failed to fetch dynamically imported module");
+  });
+
+  it("a test that ends while its page is still loading the agent entry: asked once more, when it has loaded or failed to", async () => {
+    const page = new FakePage();
+    const session = await install(page, { runtimeDir, model: "skip", chaos: null });
+    page.push({ t: "status", mode: "observe", model: { state: "off" } });
+    page.evaluate = async (expression) => {
+      page.evaluated.push(expression);
+      return { mode: "observe", model: { state: "off" }, agent: expression.includes(".settled()") ? null : "not-loaded", serviceWorker: false };
+    };
+    expect(await session.finish()).toMatchObject({ mode: "observe", agent: null });
+    expect(page.evaluated).toHaveLength(2);
+    expect(page.evaluated[0]).toContain("a.collect()");
+
+    // the page goes away meanwhile: the first answer stands
+    const gone = new FakePage();
+    const s2 = await install(gone, { runtimeDir, model: "skip", chaos: null });
+    gone.evaluate = async (expression) => {
+      if (expression.includes(".settled()")) throw new Error("Execution context was destroyed");
+      return { mode: "observe", model: { state: "off" }, agent: "not-loaded", serviceWorker: true };
+    };
+    expect(await s2.finish()).toMatchObject({ mode: "observe", agent: "not-loaded", serviceWorker: true });
+
+    // GenClass never started there: nothing to wait for
+    const none = new FakePage();
+    const s3 = await install(none, { runtimeDir, model: "skip", chaos: null });
+    none.evaluateResult = { mode: null, model: null, agent: "not-loaded", serviceWorker: false };
+    expect(await s3.finish()).toMatchObject({ mode: null, agent: "not-loaded" });
+    expect(none.evaluated).toHaveLength(1);
+  });
+
+  it("a page that never answers is waited for 2 seconds in all, not 2 per question", async () => {
+    const page = new FakePage();
+    const session = await install(page, { runtimeDir, model: "skip", chaos: null });
+    page.evaluate = async (expression) => (expression.includes(".settled()") ? new Promise<unknown>(() => undefined) : { mode: "observe", model: { state: "off" }, agent: "not-loaded", serviceWorker: false });
+    const t = performance.now();
+    expect(await session.finish()).toMatchObject({ mode: "observe", agent: "not-loaded" });
+    expect(performance.now() - t).toBeLessThan(3000);
   });
 
   it("a page that never started GenClass, or that is closed, or whose agent failed", async () => {

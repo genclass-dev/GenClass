@@ -135,8 +135,10 @@ export function validateRaces(value: unknown): RacesParseResult {
       if (x.chaosApplied !== null && !(isInt(x.chaosApplied) && x.chaosApplied >= 0)) errors.push(`fixture.chaosApplied: expected a whole number or null, got ${describe(x.chaosApplied)}`);
       if (typeof x.serviceWorker !== "boolean") errors.push(`fixture.serviceWorker: expected true or false, got ${describe(x.serviceWorker)}`);
       if (x.modeOverridden !== undefined && typeof x.modeOverridden !== "string") errors.push(`fixture.modeOverridden: expected a string when present, got ${describe(x.modeOverridden)}`);
+      if (x.entry !== undefined && typeof x.entry !== "string") errors.push(`fixture.entry: expected a string when present, got ${describe(x.entry)}`);
       within(x.agent, RACES_LIMITS.text, "fixture.agent", errors);
       within(x.modeOverridden, RACES_LIMITS.text, "fixture.modeOverridden", errors);
+      within(x.entry, RACES_LIMITS.text, "fixture.entry", errors);
     }
   }
   if (value.location !== undefined) {
@@ -174,6 +176,8 @@ export function validateRaces(value: unknown): RacesParseResult {
     const x = value.fixture;
     file.fixture = { model: x.model as "skip" | "load", agent: x.agent as string | null, chaosApplied: x.chaosApplied as number | null, serviceWorker: x.serviceWorker as boolean };
     if (typeof x.modeOverridden === "string") file.fixture.modeOverridden = x.modeOverridden;
+    // an entry a later version may add is not this reader's to refuse: the file is as good without it
+    if (x.entry === "fixture" || x.entry === "register") file.fixture.entry = x.entry;
   }
   if (isObject(value.location)) file.location = { file: value.location.file as string, line: value.location.line as number };
   return { ok: true, file };

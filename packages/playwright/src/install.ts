@@ -89,7 +89,7 @@ export interface Collected {
   mode: string | null;
   /** Its model status (null: it never started). */
   model: ModelInfo | null;
-  /** The agent entry's state: null when connected, else why not ("not-loaded", an error message). */
+  /** The agent entry's state: null when connected and able to record the witnesses, else why not ("not-loaded", an error message). */
   agent: string | null;
   /** The chaos plans applied, in request order. */
   plans: { key: string; delayMs: number }[];
@@ -126,6 +126,8 @@ export const BINDING = "__genclassPlaywright";
 export const CONTEXT_BINDING = "__genclassPlaywrightContext";
 /** The loopback URL the page's agent link is pointed at; the fixture aborts every request to it. */
 export const AGENT_URL = "http://127.0.0.1:9";
+/** The longest a page is asked at the end of a test, in ms, all questions together. */
+const ASK_CAP_MS = 2000;
 
 const require = createRequire(import.meta.url);
 const CONTENT_TYPES: Record<string, string> = {
@@ -137,12 +139,21 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 const fileCache = new Map<string, Buffer>();
 
-/** The installed @genclass/runtime's dist/ directory (its package.json export), or `given`. Throws when neither exists. */
+/** `dir` when it is the dist/ of a runtime this package can use. Throws with what is wrong with it, `noBuild` when it has no script-tag build. */
+function usable(dir: string, noBuild: string): string {
+  if (!existsSync(join(dir, "genclass.global.js"))) throw new Error(`@genclass/playwright: ${noBuild}`);
+  // a runtime without the agent entry (0.2.x) would run in the page and record nothing: every test would look clean
+  if (!existsSync(join(dir, "agent.js"))) throw new Error(`@genclass/playwright: ${dir} has no agent.js: it needs @genclass/runtime 0.3.0-beta.1 or later (npm install @genclass/runtime@latest)`);
+  return dir;
+}
+
+const noBuildIn = (dir: string): string => `${dir} has no genclass.global.js: the installed @genclass/runtime has no build`;
+
+/** The installed @genclass/runtime's dist/ directory (its package.json export), or `given`. Throws when neither exists or it is a runtime this package cannot use. */
 export function resolveRuntimeDir(given?: string): string {
   if (given) {
     const dir = resolve(given);
-    if (!existsSync(join(dir, "genclass.global.js"))) throw new Error(`@genclass/playwright: runtimeDir ${dir} has no genclass.global.js (point it at @genclass/runtime's dist/)`);
-    return dir;
+    return usable(dir, `runtimeDir ${dir} has no genclass.global.js (point it at @genclass/runtime's dist/)`);
   }
   let pkg: string;
   try {
@@ -151,27 +162,29 @@ export function resolveRuntimeDir(given?: string): string {
     throw new Error("@genclass/playwright: @genclass/runtime is not installed (npm install -D @genclass/runtime), or pass genclass.runtimeDir");
   }
   const dir = join(dirname(pkg), "dist");
-  if (!existsSync(join(dir, "genclass.global.js"))) throw new Error(`@genclass/playwright: ${dir} has no genclass.global.js: the installed @genclass/runtime has no build`);
-  if (!existsSync(join(dir, "agent.js"))) throw new Error(`@genclass/playwright: ${dir} has no agent.js: the fixture needs @genclass/runtime 0.3.0-beta.1 or later`);
-  return dir;
+  return usable(dir, noBuildIn(dir));
 }
 
 /**
  * The same for a suite that was not written for GenClass (the register entry and its command): the directory given,
- * else the package installed next to this one, else the project's own, resolved from `cwd`. Throws
- * resolveRuntimeDir's error when there is none.
+ * else the package installed next to this one (`installed`), else the project's own, resolved from `cwd`. Throws
+ * what is wrong with the one it ends at, or that there is none.
  */
-export function findRuntimeDir(given: string | undefined, cwd: string): string {
+export function findRuntimeDir(given: string | undefined, cwd: string, installed: () => string = () => resolveRuntimeDir()): string {
+  if (given) return resolveRuntimeDir(given);
+  let none: unknown;
   try {
-    return resolveRuntimeDir(given);
+    return installed();
   } catch (e) {
-    if (given) throw e;
-    try {
-      return resolveRuntimeDir(join(dirname(createRequire(join(cwd, "noop.js")).resolve("@genclass/runtime/package.json")), "dist"));
-    } catch {
-      throw e;
-    }
+    none = e;
   }
+  let own: string;
+  try {
+    own = join(dirname(createRequire(join(cwd, "noop.js")).resolve("@genclass/runtime/package.json")), "dist");
+  } catch {
+    throw none;
+  }
+  return usable(own, noBuildIn(own));
 }
 
 function readCached(path: string): Buffer {
@@ -309,21 +322,24 @@ export async function install(page: PageLike, o: InstallOptions): Promise<Sessio
 
   return {
     async finish(): Promise<Collected> {
+      const read = (r: unknown): void => {
+        if (!r || typeof r !== "object") return;
+        const x = r as Record<string, unknown>;
+        if (typeof x.mode === "string") collected.mode = x.mode;
+        if (x.model && typeof x.model === "object") collected.model = x.model as ModelInfo;
+        // a specific reason the page already pushed (an import error) beats collect()'s generic "not-loaded"
+        if (x.agent === null) collected.agent = null;
+        else if (typeof x.agent === "string" && (collected.agent === null || collected.agent === "not-loaded")) collected.agent = x.agent;
+        if (x.serviceWorker === true) collected.serviceWorker = true;
+      };
       try {
         if (!released && !page.isClosed?.()) {
-          const r = await Promise.race([
-            page.evaluate(`(function () { var a = window.__GENCLASS_PLAYWRIGHT__; return a ? a.collect() : null; })()`),
-            new Promise<null>((res) => setTimeout(() => res(null), 2000).unref?.()),
-          ]);
-          if (r && typeof r === "object") {
-            const x = r as Record<string, unknown>;
-            if (typeof x.mode === "string") collected.mode = x.mode;
-            if (x.model && typeof x.model === "object") collected.model = x.model as ModelInfo;
-            // a specific reason the page already pushed (an import error) beats collect()'s generic "not-loaded"
-            if (x.agent === null) collected.agent = null;
-            else if (typeof x.agent === "string" && (collected.agent === null || collected.agent === "not-loaded")) collected.agent = x.agent;
-            if (x.serviceWorker === true) collected.serviceWorker = true;
-          }
+          const late = new Promise<null>((res) => setTimeout(() => res(null), ASK_CAP_MS).unref?.());
+          const ask = (what: string): Promise<unknown> => Promise.race([page.evaluate(`(function () { var a = window.__GENCLASS_PLAYWRIGHT__; return a ? ${what} : null; })()`), late]);
+          read(await ask("a.collect()"));
+          // a test that ends as soon as its page has answered: GenClass runs there and its agent entry is on its way.
+          // Asked once more when that has loaded or failed to, so the file does not say "not loaded" of a page it checked
+          if (collected.mode !== null && collected.agent === "not-loaded" && !page.isClosed?.()) read(await ask("a.settled()"));
         }
       } catch {
         /* the page is gone: what it pushed so far is what there is */

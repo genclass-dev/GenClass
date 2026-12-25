@@ -50,6 +50,20 @@ describe("summarize: the fixture (two tests, two seeds)", () => {
     });
   });
 
+  it("entry: which entry ran a test, when its files say so; the one that needs the command wins", () => {
+    const fixture = { model: "skip" as const, agent: null, chaosApplied: 1, serviceWorker: false };
+    const s = buildSummary([
+      { name: "1.json", content: file("a", 1, [], { fixture: { ...fixture, entry: "fixture" } }) },
+      { name: "2.json", content: file("b", 1, [], { fixture: { ...fixture, entry: "fixture" } }) },
+      { name: "3.json", content: file("b", 2, [], { fixture: { ...fixture, entry: "register" } }) },
+      { name: "4.json", content: file("b", 3, [], { fixture: { ...fixture, entry: "fixture" } }) },
+      { name: "5.json", content: file("c", 1, [], { fixture }) },
+      { name: "6.json", content: file("d", 1, []) },
+    ]);
+    expect(s.tests.map((t) => [t.test, t.entry])).toEqual([["a", "fixture"], ["b", "register"], ["c", undefined], ["d", undefined]]);
+    expect("entry" in s.tests[2]).toBe(false);
+  });
+
   it("minSeeds changes what counts as reproducible", () => {
     expect(buildSummary(fixtureInputs(), { minSeeds: 3 }).totals.reproducible).toBe(0);
     expect(buildSummary(fixtureInputs(), { minSeeds: 1 }).totals.reproducible).toBe(2);

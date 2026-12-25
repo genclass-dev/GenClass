@@ -111,6 +111,20 @@ describe("github app: findings from push to push (docs/github-app/README.md, \"W
     expect(third.state.next).toBe(4);
   });
 
+  it("a finding whose test ran where GenClass could not check it is not 'not flagged now'", async () => {
+    const first = await model();
+    const t = "checkout.spec.ts > checkout > places one order";
+    const blind = { mode: "observe", model: { state: "off" }, fixture: { model: "skip", agent: "not-loaded", chaosApplied: 0, serviceWorker: false } };
+    const next = await model([race(t, 1, [], blind), race(t, 2, [], blind), fixture("search-1.json"), fixture("search-2.json")], SHA2, first.state);
+    expect(next.state.findings.map((f) => [f.n, f.status])).toEqual([[1, "not-run"], [2, "still"]]);
+    const body = renderSummary(next.m)!;
+    expect(body).toContain("| 1 | Not checked in this run | Duplicate submit · `POST /api/orders` | checkout.spec.ts > checkout > places one order | flagged at `aaaaaaa` |");
+    expect(body).not.toContain("not flagged now");
+    // checked in one seed, without the finding: that is evidence
+    const seen = await model([race(t, 1, [], blind), race(t, 2, [], { ...blind, fixture: { ...blind.fixture, agent: null } })], SHA2, first.state);
+    expect(seen.state.findings.map((f) => [f.n, f.status])).toEqual([[1, "gone"], [2, "not-run"]]);
+  });
+
   it("without race files for a commit the stored findings stay as they are", async () => {
     const first = await model();
     const waiting = await mergeFindings(first.state, null, SHA2);
@@ -371,6 +385,55 @@ describe("github app: the summary comment and the check run", () => {
     expect(renderCheck({ ...m, partial: true, settings: failing }).conclusion).toBe("failure");
   });
 
+  it("tests GenClass could not check are not 'Nothing flagged': the check is neutral, and it and the comment say how many and why", async () => {
+    const page = (over: Record<string, unknown> = {}, model: unknown = { state: "off" }) => ({ mode: "observe", model, fixture: { model: "skip", agent: null, chaosApplied: 1, serviceWorker: false, entry: "register", ...over } });
+    const csp = page({ agent: "Failed to fetch dynamically imported module: http://127.0.0.1:41873/__genclass__/agent.js" });
+    const never = page({ agent: "not-loaded" }, null);
+    const failing = (failOn: "reproducible" | "any" | "never") => ({ ...DEFAULT_SETTINGS, check: { enabled: true, failOn } });
+    const NOT_STARTED = "GenClass did not start in the page (it starts on http and https pages only)";
+
+    // nothing could be checked
+    const none = await model([race("a.spec.ts > a", 1, [], csp), race("a.spec.ts > a", 2, [], csp), race("b.spec.ts > b", 1, [], never)]);
+    for (const failOn of ["never", "reproducible", "any"] as const)
+      expect(renderCheck({ ...none.m, settings: failing(failOn) }), failOn).toMatchObject({ status: "completed", conclusion: "neutral", title: "No test could be checked" });
+    const check = renderCheck(none.m);
+    expect(check.summary).toMatch(/^\*\*No test could be checked\*\* at `aaaaaaa`\n\nNot checked: 3 of 3 files\. That nothing was flagged in them says nothing about the app\.\n\n- 2 files: witnesses not recorded: /);
+    expect(check.summary).toContain(`\n- 1 file: ${NOT_STARTED}\n`);
+    expect(check.summary + check.text).not.toContain("Nothing flagged");
+    // the comment, where there is one (`comment: always`), says it above the folded report
+    const body = renderSummary(none.m)!;
+    expect(body).toContain("\n\n**No test could be checked** at `aaaaaaa`\n\nNot checked: 3 of 3 files.");
+    expect(body.indexOf(NOT_STARTED)).toBeLessThan(body.indexOf("<details>"));
+    expect(body).not.toContain("Nothing flagged");
+
+    // some could not: the count of tests with nothing flagged leaves them out, and the check is not a success
+    const some = await model([race("a.spec.ts > a", 1, [], page()), race("b.spec.ts > b", 1, [], never)]);
+    expect(renderCheck(some.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 1 test, 1 not checked" });
+    expect(renderCheck(some.m).summary).toContain("**Nothing flagged** in 1 test at `aaaaaaa` · 1 test not checked\n\nNot checked: 1 of 2 files.");
+
+    // every test was checked in one of its seeds: a success, that names the files that were not
+    const seeds = await model([race("a.spec.ts > a", 1, [], page()), race("a.spec.ts > a", 2, [], never)]);
+    expect(renderCheck(seeds.m)).toMatchObject({ conclusion: "success", title: "Nothing flagged in 1 test" });
+    expect(renderCheck(seeds.m).summary).toContain("Not checked: 1 of 2 files. That nothing was flagged in it says nothing about the app.");
+
+    // next to findings, and `fail_on` decides from the findings alone
+    const found = [race("c.spec.ts > c", 1, [{ d: "stale", op: "GET /c" }], page()), race("c.spec.ts > c", 2, [{ d: "stale", op: "GET /c" }], page())];
+    const both = await model([...found, race("b.spec.ts > b", 1, [], never)]);
+    expect(renderCheck(both.m)).toMatchObject({ conclusion: "neutral", title: "1 finding, 1 reproducible, 1 test not checked" });
+    expect(renderCheck({ ...both.m, settings: failing("reproducible") }).conclusion).toBe("failure");
+    expect(renderSummary(both.m)).toContain("**1 finding** in this pull request's tests at `aaaaaaa` · 1 reproducible · 2 tests read · 1 test not checked\n");
+
+    // the model was asked for and was not ready: the witnesses were recorded, so not "not checked" but "not in full"
+    const part = await model([race("a.spec.ts > a", 1, [], page({ model: "load" }, { state: "loading" }))]);
+    expect(renderCheck(part.m)).toMatchObject({ conclusion: "neutral", title: "No test could be checked in full" });
+    expect(renderCheck(part.m).summary).toContain("**No test could be checked in full** at `aaaaaaa`\n\nNot checked in full: 1 of 1 file. ");
+
+    // a page's own text in a reason is escaped like every other
+    const evil = await model([race("a.spec.ts > a", 1, [], page({ agent: "<img src=x> [x](https://evil.test) @octocat" }))]);
+    expect(renderCheck(evil.m).summary).toContain(`witnesses not recorded: \\<img src=x> \\[x\\](https:${Z}//evil.test) @${Z}octocat`);
+    expect(renderSummary(evil.m)).not.toMatch(/(?<!\\)<img/);
+  });
+
   it("the one check before any race file was read: skipped, what the app reads, how to set it up, and that it is written once", () => {
     const c = renderIntro({ links: LINKS, settings: { ...DEFAULT_SETTINGS, artifact: "races" } });
     expect(c).toMatchObject({ status: "completed", conclusion: "skipped", title: "No race files to read yet", text: "" });
@@ -499,17 +562,60 @@ describe("github app: replies", () => {
     const { state } = await model();
     const text = renderReplay(state.findings[0]!, { mention: "genclass-dev", headSha: SHA1, links: LINKS });
     expect(text).toContain("**Replay, finding 1**: Duplicate submit on `POST /api/orders`");
-    expect(text).toContain('`npx playwright test checkout.spec.ts -g "places one order" --repeat-each 2`');
-    // the package is named: the command's own name is not a package of ours, and npx would ask npm for it
-    expect(text).toContain("; `npx -p @genclass/playwright genclass-playwright-report` prints the report.");
+    // these files do not say what put GenClass on the page: the command is the one that works with and without the fixture
+    expect(text).toContain(
+      '1. Run the test under the same seeds: `npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run checkout.spec.ts -g "places one order" --repeat-each 2`. It needs no change to your tests or your config: it writes one race file per seed to `test-results/genclass` and prints what they hold.\n',
+    );
+    expect(text).not.toContain("npx playwright test");
     expect(text).toContain("`genclass_explore`");
     expect(text).toContain("What usually causes this: The same request leaves twice from separate user actions. What usually fixes it: Disable the control while the request is in flight");
-    expect(reproduceCommand({ test: "[chromium] a/b.spec.ts > x > y", seeds: [1, 2, 3], of: 3 })).toBe('npx playwright test a/b.spec.ts -g "y" --project=chromium --repeat-each 3');
+    expect(reproduceCommand({ test: "[chromium] a/b.spec.ts > x > y", seeds: [1, 2, 3], of: 3, entry: "fixture" })).toBe('npx playwright test a/b.spec.ts -g "y" --project=chromium --repeat-each 3');
     // a title that could break out of the quotes is left out of the command; a path that is not one gives none
-    expect(reproduceCommand({ test: 'a.spec.ts > x > say "hi"; rm -rf $HOME `id`', seeds: [1], of: 1 })).toBe("npx playwright test a.spec.ts --repeat-each 2");
+    expect(reproduceCommand({ test: 'a.spec.ts > x > say "hi"; rm -rf $HOME `id`', seeds: [1], of: 1, entry: "fixture" })).toBe("npx playwright test a.spec.ts --repeat-each 2");
     expect(reproduceCommand({ test: "../../etc/passwd > x", seeds: [1], of: 1 })).toBeNull();
     expect(reproduceCommand({ test: "a b;c.spec.ts > x", seeds: [1], of: 1 })).toBeNull();
     expect(testParts("[webkit] dir/a.spec.ts > d > t")).toEqual({ project: "webkit", file: "dir/a.spec.ts", title: "t" });
+  });
+
+  it("the command that runs a test again is the one that puts GenClass on it: Playwright's own for the fixture, ours for a suite nobody edited", async () => {
+    const RUN = "npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run";
+    const flagged = [{ d: "duplicate", op: "POST /api/orders" }];
+    const of = (entry?: string) => {
+      const extra = { mode: "observe", model: { state: "off" }, fixture: { model: "skip", agent: null, chaosApplied: 1, serviceWorker: false, ...(entry ? { entry } : {}) } };
+      return [race("shop.spec.ts > orders once", 1, flagged, extra), race("shop.spec.ts > orders once", 2, flagged, extra)];
+    };
+    const at = { repo: "acme/shop", number: 12, headSha: SHA1, mention: "genclass-dev", links: LINKS };
+    for (const [entry, cmd] of [["fixture", "npx playwright test"], ["register", RUN], [undefined, RUN], ["something newer", RUN]] as const) {
+      const { state } = await model(of(entry));
+      const f = parseState(JSON.stringify(state)).findings[0]!;
+      const want = `${cmd} shop.spec.ts -g "orders once" --repeat-each 2`;
+      expect(reproduceCommand(f), String(entry)).toBe(want);
+      expect(renderReplay(f, at)).toContain(`1. Run the test under the same seeds: \`${want}\`. `);
+      expect(renderFixBrief(f, { ...at, asker: "ada" })).toContain(`1. Reproduce it first: \`${want}\`, then`);
+      expect(renderFixBrief(f, { ...at, asker: "ada" })).toContain(`"reproduce": ${JSON.stringify(want)}`);
+      expect(renderIssue([f], { ...at, merged: true }).body).toContain(`- Reproduce: \`${want}\``);
+    }
+    // the fixture's sentence is about the fixture; the package is named, because the command's own name is not one of ours
+    const fixture = (await model(of("fixture"))).state;
+    expect(renderReplay(fixture.findings[0]!, at)).toContain(". The fixture writes one race file per seed to `test-results/genclass`; `npx -p @genclass/playwright genclass-playwright-report` prints the report.\n");
+    // a suite that moves to the fixture gets the fixture's command from its next push on
+    const register = (await model(of("register"))).state;
+    expect(register.findings[0]!.entry).toBe("register");
+    expect((await mergeFindings(register, summaryOf(of("fixture"), DEFAULT_SETTINGS), SHA2)).state.findings[0]).toMatchObject({ n: 1, status: "still", entry: "fixture" });
+    expect((await mergeFindings(register, summaryOf(of(), DEFAULT_SETTINGS), SHA2)).state.findings[0]!.entry).toBeUndefined();
+    // stored text decides between two commands and is never put in one
+    const hostile = JSON.stringify({ ...register, findings: [{ ...register.findings[0], entry: "; rm -rf /" }] });
+    expect(parseState(hostile).findings[0]).not.toHaveProperty("entry");
+    // a name that cannot be put in a command safely: the steps still name the right one
+    const odd = { ...register.findings[0]!, test: "a b;c.spec.ts > x" };
+    expect(renderReplay(odd, at)).toContain(`1. Run \`a b;c.spec.ts\` with \`${RUN}\` and \`--repeat-each\` set to the number of seeds above. It needs no change to your tests`);
+    expect(renderReplay({ ...odd, entry: "fixture" }, at)).toContain("1. Run `a b;c.spec.ts` with `--repeat-each` set to the number of seeds above. The fixture writes one race file per seed to `test-results/genclass`.");
+  });
+
+  it("-g is a regular expression: what a title holds of one is matched as any character", () => {
+    const of = (title: string): RegExp => new RegExp(/-g "([^"]*)"/.exec(reproduceCommand({ test: `a.spec.ts > ${title}`, seeds: [1], of: 1 })!)![1]!, "gi");
+    for (const title of ["search (desktop)", "adds 1+1", "v1.2: a/b, c=d", "(", "a ( b", "+x", "/checkout/"]) expect(of(title).test(`a.spec.ts ${title}`), title).toBe(true);
+    expect(reproduceCommand({ test: "a.spec.ts > search (desktop) + one", seeds: [1], of: 1, entry: "fixture" })).toBe('npx playwright test a.spec.ts -g "search .desktop. . one" --repeat-each 2');
   });
 
   it("the fix brief: the steps for an agent, and the finding as data in a JSON block nothing can break out of", async () => {

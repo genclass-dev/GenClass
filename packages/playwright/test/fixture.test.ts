@@ -156,7 +156,7 @@ describe("fixture: startGenClass", () => {
       mode: "observe",
       model: { state: "off", name: "none" },
       chaos: null,
-      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false },
+      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false, entry: "fixture" },
     });
     expect(r.file).toEqual(parsed.ok && parsed.file);
   });

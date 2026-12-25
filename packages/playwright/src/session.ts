@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DEFAULT_SEED, describeMatch, resolveChaos, type ChaosOptions, type ResolvedChaos } from "./chaos.js";
 import { install, type Collected, type PageLike } from "./install.js";
 import { buildRacesFile, racesFileName, writeRacesFile } from "./races.js";
-import type { GenClassRacesFile, RacesLocation } from "./types.js";
+import type { GenClassRacesFile, RacesEntry, RacesLocation } from "./types.js";
 
 export interface GenClassOptions {
   /** false: the fixture does nothing (no runtime on the page, no file). Default true. */
@@ -124,8 +124,8 @@ export function planRun(o: GenClassOptions, info: TestInfoLike): RunPlan {
   return { chaos, seed, model: o.model ?? "skip" };
 }
 
-/** The "genclass-races/1" file of one test: what was collected, under the plan it ran with. */
-export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collected): GenClassRacesFile {
+/** The "genclass-races/1" file of one test: what was collected, under the plan it ran with, by which entry. */
+export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collected, entry: RacesEntry): GenClassRacesFile {
   const { chaos, seed, model } = plan;
   return buildRacesFile({
     test: testName(info),
@@ -141,6 +141,7 @@ export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collec
       chaosApplied: chaos ? collected.plans.length : null,
       serviceWorker: collected.serviceWorker,
       ...(collected.modeOverridden ? { modeOverridden: collected.modeOverridden } : {}),
+      entry,
     },
     location: locationOf(info),
   });
@@ -150,9 +151,9 @@ export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collec
  * Writes the file of one test (one per test, seed and retry) and returns it with its path. A test skipped in its body
  * was not run: nothing is written, so the report does not count it as unchecked.
  */
-export function writeRun(info: TestInfoLike, outDir: string | undefined, plan: RunPlan, collected: Collected): { file: GenClassRacesFile | null; path: string | null } {
+export function writeRun(info: TestInfoLike, outDir: string | undefined, plan: RunPlan, collected: Collected, entry: RacesEntry): { file: GenClassRacesFile | null; path: string | null } {
   if (info.status === "skipped") return { file: null, path: null };
-  const file = racesFileOf(info, plan, collected);
+  const file = racesFileOf(info, plan, collected, entry);
   const path = writeRacesFile(outDirOf(info, outDir), racesFileName(file.test, info.testId, plan.seed, info.retry ?? 0), file);
   return { file, path };
 }
@@ -223,7 +224,7 @@ export async function startGenClass(page: PageLike, options: GenClassOptions | u
   return {
     async finish(): Promise<GenClassRun> {
       const collected = await session.finish();
-      return { collected, ...writeRun(info, o.outDir, plan, collected) };
+      return { collected, ...writeRun(info, o.outDir, plan, collected, "fixture") };
     },
   };
 }

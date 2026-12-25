@@ -17,8 +17,12 @@
 //      a stand-in that answers the agent's own URL with "null" without a request (so the link stays unconnected and
 //      sends nothing, no console error, no failed request, no CSP report) and passes every other call to the real one;
 //   6. reports the runtime's mode and model status, at start, on every status change, when the page goes away, and
-//      on request (window.__GENCLASS_PLAYWRIGHT__.collect(), which the fixture calls at the end of the test), with
-//      whether a service worker controls the page (page.route does not see what it handles).
+//      on request (window.__GENCLASS_PLAYWRIGHT__.collect(), which the fixture calls at the end of the test; settled()
+//      gives the same once the agent entry has loaded or failed to), with whether a service worker controls the page
+//      (page.route does not see what it handles);
+//   7. says so when it cannot see which response wrote React's state, because something that was on the page first
+//      holds the property React's hooks go through (an app that starts its own copy of GenClass, next to a runtime
+//      here that cannot share it). No witness can come from such a page, so it must not read as a clean one.
 //
 // Observe only: nothing here holds, delays or changes anything in the page; the agent link is connected with
 // `hold: false` and never reaches a bridge. Top frame only, and only on http(s) pages (about:blank and
@@ -106,8 +110,31 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void)
     }
   };
 
+  // 7. the runtime found React and none of its renderers let it at their hooks, and one has an accessor there
+  const held = (): string | null => {
+    try {
+      const stats = rt && (rt.discoveryStats as (() => { react?: { renderers?: number; tapped?: number } | null } | null) | undefined);
+      const react = stats ? stats.call(rt)?.react : null;
+      if (!react || !react.renderers || react.tapped) return null;
+      const hook = w.__REACT_DEVTOOLS_GLOBAL_HOOK__ as { renderers: Map<unknown, { currentDispatcherRef?: object } | null> };
+      for (const renderer of Array.from(hook.renderers.values())) {
+        const ref = renderer ? renderer.currentDispatcherRef : null;
+        // React 19 keeps them in H, 16.8 to 18 in current
+        for (const key of ["H", "current"]) {
+          if (ref && Object.getOwnPropertyDescriptor(ref, key)?.get)
+            return "something else on the page holds React's hooks, so this runtime cannot tell which response wrote React's state (if the app starts GenClass itself, update the @genclass/runtime these tests use)";
+        }
+      }
+    } catch {
+      /* an older runtime, or a hook of another shape */
+    }
+    return null;
+  };
+
   // 5. witnesses through the agent entry (hands each new one over as it appears)
   let conn: AgentConnection | null = null;
+  let loaded: () => void = () => undefined;
+  const entry = new Promise<void>((done) => (loaded = done));
   let handed = 0;
   let queued = false;
   const drain = (): void => {
@@ -122,11 +149,15 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void)
   const api = {
     collect(): Record<string, unknown> {
       drain();
-      return { mode: rt ? String(rt.mode) : null, model: status(), agent: conn ? conn.reason : "not-loaded", serviceWorker: serviceWorker() };
+      return { mode: rt ? String(rt.mode) : null, model: status(), agent: conn ? (conn.reason ?? held()) : "not-loaded", serviceWorker: serviceWorker() };
+    },
+    settled(): Promise<Record<string, unknown>> {
+      return entry.then(() => api.collect());
     },
   };
   w.__GENCLASS_PLAYWRIGHT__ = api;
   if (!rt) {
+    loaded();
     report();
     return;
   }
@@ -177,7 +208,7 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void)
     /* an older runtime without these events */
   }
   try {
-    import(/* @vite-ignore */ /* webpackIgnore: true */ `${cfg.base}agent.js`).then(
+    void import(/* @vite-ignore */ /* webpackIgnore: true */ `${cfg.base}agent.js`).then(
       (m: { connectAgent?: (r: unknown, o: Record<string, unknown>) => AgentConnection }) => {
         // connectAgent binds the page's fetch now: a stand-in for this call answers the agent URL without a request
         const realFetch = w.fetch as ((u: unknown, i?: unknown) => Promise<unknown>) | undefined;
@@ -205,9 +236,10 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void)
         }
       },
       (e: unknown) => push({ t: "agent", ok: false, reason: String((e as Error)?.message ?? e) }),
-    );
+    ).then(loaded, loaded);
   } catch (e) {
     push({ t: "agent", ok: false, reason: String((e as Error)?.message ?? e) });
+    loaded();
   }
 
   // 6. when the page goes away
@@ -215,6 +247,8 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void)
     addEventListener("pagehide", () => {
       drain();
       report();
+      const why = conn && conn.reason === null ? held() : null;
+      if (why) push({ t: "agent", ok: false, reason: why });
     });
   } catch {
     /* ignore */

@@ -84,6 +84,19 @@ describe("run: what the command starts", () => {
     expect(plan.wrapper.source).toContain('createRequire(import.meta.url)("./pw.staging.cjs")');
   });
 
+  it("a GENCLASS_CHAOS that is neither on nor off is the command's default, on, and one line says so; on and off are kept", () => {
+    const location = { file: join("/project", "playwright.config.ts"), dir: "/project" };
+    const plan = (chaos: string | undefined) => planCommand({ ...base, args: parseRunArgs([]), env: { GENCLASS_CHAOS: chaos }, location, module: true });
+    expect(plan("maybe").env.GENCLASS_CHAOS).toBe("on");
+    expect(plan("maybe").notes).toEqual(['GENCLASS_CHAOS="maybe" is not on or off; using on']);
+    for (const kept of ["on", "off", "1", "0", "TRUE", "No"]) {
+      expect(plan(kept).env, kept).not.toHaveProperty("GENCLASS_CHAOS");
+      expect(plan(kept).notes, kept).toEqual([]);
+    }
+    expect(plan(undefined).env.GENCLASS_CHAOS).toBe("on");
+    expect(plan(undefined).notes).toEqual([]);
+  });
+
   it("no config file: a generated one in the directory Playwright would have used, on Playwright's defaults", () => {
     const plan = planCommand({ ...base, args: parseRunArgs([]), env: { GENCLASS_CHAOS: " ", GENCLASS_OUT_DIR: "/elsewhere/races" }, location: { file: null, dir: "/project" }, module: true });
     expect(plan.argv).toEqual([CLI, "test", "--config", join("/project", "playwright.config.genclass-4242.mjs"), "--repeat-each", "2"]);
@@ -270,6 +283,17 @@ describe("run: the command, on a fake process", () => {
     expect(io.stderr).toBe("\nGenClass: no race file in out/races. One is written for each test that opens a browser context while GenClass is on.\n");
   });
 
+  it("a mistyped GENCLASS_CHAOS: the workers get on, and the summary has the one line that says so, whatever they say", async () => {
+    const io = fakeIo({ GENCLASS_CHAOS: "yess" });
+    io.during = (_argv, env) => {
+      writeFileSync(env.GENCLASS_NOTES_FILE!, "one worker's line\n");
+      return { code: 0, signal: null };
+    };
+    expect(await runCommand([], io)).toBe(0);
+    expect(io.spawned[0].env.GENCLASS_CHAOS).toBe("on");
+    expect(io.stderr).toContain('\nGenClass notes:\n  - GENCLASS_CHAOS="yess" is not on or off; using on\n  - one worker\'s line\n');
+  });
+
   it("the generated config is removed whatever ends the run: a failed start, a signal, the process's own exit", async () => {
     const failing = fakeIo();
     failing.during = () => {
@@ -332,6 +356,14 @@ describe("run: the command, on a fake process", () => {
     expect(await runCommand([], noRuntime)).toBe(2);
     expect(noRuntime.spawned).toEqual([]);
     expect(noRuntime.stderr).toMatch(/^genclass-playwright-run: @genclass\/playwright: runtimeDir .*nowhere has no genclass\.global\.js/);
+    // a runtime without the agent entry (0.2.x) checks nothing: refused here as the fixture refuses it, before Playwright starts
+    const old = join(root, "old-runtime");
+    mkdirSync(old);
+    writeFileSync(join(old, "genclass.global.js"), "/* 0.2.3 */");
+    const oldRuntime = fakeIo({ GENCLASS_RUNTIME_DIR: old });
+    expect(await runCommand([], oldRuntime)).toBe(2);
+    expect(oldRuntime.spawned).toEqual([]);
+    expect(oldRuntime.stderr).toContain(`genclass-playwright-run: @genclass/playwright: ${old} has no agent.js: it needs @genclass/runtime 0.3.0-beta.1 or later (npm install @genclass/runtime@latest)\nNothing was run.`);
     expect(noRuntime.stderr).toContain("Nothing was run. Install @genclass/runtime in this project, or set GENCLASS_RUNTIME_DIR to its dist/ directory. In a project that has neither @genclass/runtime nor @genclass/playwright, npx fetches both: npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run\n");
     expect(leftovers(project)).toEqual([]);
   });

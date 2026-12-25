@@ -1411,7 +1411,7 @@ describe("github app: evidence that cannot be read (src/github/review.ts header)
     expect(gh.checksAt(SHA1)[0].output.title).toBe("2 findings, 1 reproducible");
     expect(gh.checksAt(SHA1)[0].output.summary).toContain('Note: The artifact "genclass-1" could not be downloaded.');
     expect(gh.summary(12)).toContain("| 1 | New | Duplicate submit · `POST /api/orders` |");
-    expect(gh.summary(12)).not.toContain("Test not in this run");
+    expect(gh.summary(12)).not.toContain("Not checked in this run");
   });
 
   it("fail_on: a first read in which an artifact could not be downloaded gives no result: the check stays in progress with the note, nothing of the read is kept, and the review is owed", async () => {
@@ -1566,12 +1566,12 @@ describe("github app: evidence that cannot be read (src/github/review.ts header)
     expect(g2.checksAt(SHA1)[0]).toMatchObject({ conclusion: "failure" });
     r2.expired = ["genclass-2"];
     expect(await result(await deliver(again.env, "check_run", rerun(SHA1), { fetch: g2.fetch }))).toBe("findings");
-    // the expired shard's finding is not "Test not in this run", and the check that failed still fails
+    // the expired shard's finding is not "Not checked in this run", and the check that failed still fails
     expect(g2.checksAt(SHA1)).toHaveLength(1);
     expect(g2.checksAt(SHA1)[0]).toMatchObject({ status: "completed", conclusion: "failure" });
     expect(g2.checksAt(SHA1)[0].output.title).toBe("2 findings, 1 reproducible");
     expect(g2.summary(12)).toContain("| New | Duplicate submit · `POST /api/orders` |");
-    expect(g2.summary(12)).not.toContain("Test not in this run");
+    expect(g2.summary(12)).not.toContain("Not checked in this run");
   });
 
   it("a commit whose artifacts could be read only in part is never a success", async () => {
@@ -1625,7 +1625,7 @@ describe("github app: evidence that cannot be read (src/github/review.ts header)
     expect(gh.checksAt(SHA2)[0]).toMatchObject({ conclusion: "neutral" });
     expect(gh.summary(12)).toContain("No race file could be read for `2222222`: 2 files skipped.");
     expect(gh.summary(12)).toContain("| 1 | New | Duplicate submit");
-    expect(gh.summary(12)).not.toContain("Test not in this run");
+    expect(gh.summary(12)).not.toContain("Not checked in this run");
     expect(parseState(String(sql.rows("SELECT state FROM github_prs")[0]!.state)).evidence).toBe(SHA1);
   });
 });
@@ -2014,7 +2014,7 @@ describe("github app: commands in pull-request comments", () => {
     expect(gh.reactions).toEqual([{ comment: 9001, content: "eyes" }]);
     expect(gh.posted(12)[1]).toContain("@genclass-dev replay <n>");
     expect(await result(await deliver(env, "issue_comment", commentEvent(12, "@genclass-dev replay 1"), { fetch: gh.fetch }))).toBe("replay");
-    expect(gh.posted(12)[2]).toContain('`npx playwright test checkout.spec.ts -g "places one order" --repeat-each 2`');
+    expect(gh.posted(12)[2]).toContain('`npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run checkout.spec.ts -g "places one order" --repeat-each 2`');
     expect(await result(await deliver(env, "issue_comment", commentEvent(12, "@genclass-dev replay 9"), { fetch: gh.fetch }))).toBe("no such finding");
     expect(gh.posted(12)[3]).toContain("There is no finding 9 on this pull request. Its findings are numbered 1, 2");
     // none of the replies is the summary comment, which is still the first one
@@ -2646,7 +2646,7 @@ describe("github app: `issues: merge` (docs/github-app/README.md, \"Settings\")"
     expect(await merge(env, gh, 12, SHA2)).toBe("issue opened");
     expect(gh.issues).toHaveLength(1);
     expect(gh.issues[0]!.title).toBe("Duplicate submit on POST /api/orders (GenClass, from #12)");
-    expect(gh.issues[0]!.body).toContain("Pull request #12 was merged with 1 finding that GenClass's Playwright fixture flagged in its tests at `2222222`.");
+    expect(gh.issues[0]!.body).toContain("Pull request #12 was merged with 1 finding that GenClass flagged in its tests at `2222222`.");
     expect(gh.issues[0]!.body).toContain("last at `2222222`");
     expect(sql.rows("SELECT issue, closed IS NOT NULL AS closed, due FROM github_prs")).toEqual([{ issue: 301, closed: 1, due: null }]);
     // a closed pull request's comment and check are not rewritten for it
