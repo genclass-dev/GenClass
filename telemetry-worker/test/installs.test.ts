@@ -2,10 +2,10 @@
 // show (src/connect-ways.ts): Get started's step 2 and an app's dashboard with no data yet. The Dec 10 recording that
 // led to it: a new user sat 18 minutes on Get started's spinner and 20 on the dashboard's Connect block, which led
 // with the bare command and never said that a page on localhost sends nothing.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Window } from "happy-dom";
 import worker from "../src/index.js";
-import { connectWays, WAYS_JS } from "../src/connect-ways.js";
+import { connectWays, WAIT_WHY_MS, WAYS_JS } from "../src/connect-ways.js";
 import { agentPrompt, dashboardPage } from "../src/pages.js";
 import { waitLine } from "../src/installs.js";
 import { advance, call, createApp, detection, ORIGIN, refusingLimiter, resetClock, sendBatch, setup, signedIn } from "./account-helpers.js";
@@ -135,6 +135,39 @@ describe("the waiting pages say what init reported", () => {
     expect(doc.getElementById("wz-wt")!.textContent).toBe(w.text);
     expect(doc.getElementById("wz-wait")!.classList.contains("inst")).toBe(true);
     await win.happyDOM.close();
+  });
+
+  it("two minutes into the wait the card says what may be in the way, and a reload does not start the wait again", async () => {
+    vi.useFakeTimers();
+    try {
+      const open = (o: { gpc?: boolean; since?: number } = {}) => {
+        const win = new Window({ url: `${ORIGIN}/account/get-started` });
+        const doc = win.document;
+        // the page's own clock: happy-dom keeps timers of its own
+        Object.assign(win, { setTimeout: (f: () => void, ms: number) => setTimeout(f, ms) });
+        if (o.gpc) Object.defineProperty(win.navigator, "globalPrivacyControl", { value: true });
+        if (o.since) win.localStorage.setItem("gc-wait-0123456789abcdef", String(o.since));
+        doc.body.innerHTML = connectWays({ token: "gc_TestToken0123456789abc", name: "Shop", appId: "0123456789abcdef", install: null });
+        new Function("window", "document", WAYS_JS)(win, doc);
+        return { win, why: doc.getElementById("wz-why")!, gpc: doc.getElementById("wz-gpc")! };
+      };
+      const first = open();
+      expect(first.why.hidden).toBe(true);
+      vi.advanceTimersByTime(WAIT_WHY_MS - 1);
+      expect(first.why.hidden).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(first.why.hidden).toBe(false);
+      expect(first.win.document.getElementById("wz-wt")!.hidden).toBe(true); // the list says the same in its own words
+      expect(first.gpc.hidden).toBe(true); // this browser sends no Global Privacy Control
+      expect(first.win.localStorage.getItem("gc-wait-0123456789abcdef")).toBe(String(Date.now() - WAIT_WHY_MS));
+      // back the next day, in a browser that sends it: the reasons are there at once, that one among them
+      const back = open({ gpc: true, since: Date.now() - 86_400_000 });
+      vi.advanceTimersByTime(0);
+      expect(back.why.hidden).toBe(false);
+      expect(back.gpc.hidden).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the prompt asks the agent to help publish (localhost sends nothing), asking before it pushes or deploys", () => {

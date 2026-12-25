@@ -14,12 +14,13 @@
 // fonts from Google Fonts only; no style attributes (the CSP allows styles by nonce only). Server-rendered text goes
 // through esc(); the frame's script inserts text with textContent and never throws into the page (every lookup is
 // null-checked, so the page scripts run the same in tests that render only <main>).
-// Imports only escape.ts, cluks-ui.ts (which imports nothing) and source.ts (whose one import is a type), so pages.ts,
-// account-pages.ts and billing-pages.ts can all use it without an import cycle. Every signed-in page (an organization and a person) gets Cluks, the helper:
+// Imports only escape.ts, cluks-ui.ts and help.ts (which import nothing) and source.ts (whose one import is a type), so
+// pages.ts, account-pages.ts and billing-pages.ts can all use it without an import cycle. Every signed-in page (an organization and a person) gets Cluks, the helper:
 // its button at the bottom right and its panel (src/cluks-ui.ts).
 
 import { CLUKS_CSS, CLUKS_JS, cluksHtml } from "./cluks-ui.js";
 import { esc } from "./escape.js";
+import { DISCORD_URL, HELP_URL } from "./help.js";
 import { markSvg } from "./mark.js";
 import { modeSwitch, MODE_CSS, MODE_HEAD_JS, MODE_JS } from "./mode.js";
 import { SOURCE_JS } from "./source.js";
@@ -402,7 +403,7 @@ body.sb{min-height:100vh}
 .sb-rail a.sb-app .dot{width:7px;height:7px;border-radius:50%;background:var(--ink3);flex:none;margin:0 5px}
 .sb-rail a.sb-app .dot.live{background:var(--accent)}
 .sb-rail a.sb-add{color:var(--ink3);font-size:13.5px}
-/* the foot: the plan card (filled from /api/account/glance) and Documentation */
+/* the foot: the plan card (filled from /api/account/glance), Documentation and Help */
 .sb-foot{flex:none;padding:10px 12px 14px;border-top:1px solid var(--rule);display:grid;gap:6px}
 .sb-plan{border:1px solid var(--cb);background:var(--ctl);padding:12px;display:grid;gap:8px}
 .sb-plan-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
@@ -972,7 +973,7 @@ function header(o: StudioOptions): string {
   const help = `<div class="dd sb-help"><button class="sb-ib" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Help">${icon("help", 15)}</button><div class="dd-m end" role="menu" hidden><button type="button" data-tour-start>${icon(
     "compass",
     14,
-  )}Take the tour</button><a href="https://genclass.dev/docs">${icon("book", 14)}Docs</a><a href="https://discord.gg/KyKbg6HR76">${icon("message", 14)}Discord</a><a href="https://github.com/genclass-dev/GenClass/issues/new">${icon(
+  )}Take the tour</button><a href="https://genclass.dev/docs">${icon("book", 14)}Docs</a><a href="${HELP_URL}">${icon("help", 14)}Help</a><a href="${DISCORD_URL}">${icon("message", 14)}Discord</a><a href="https://github.com/genclass-dev/GenClass/issues/new">${icon(
     "sparkles",
     14,
   )}Send feedback</a><a href="https://github.com/genclass-dev/GenClass/issues/new?title=False%20detection%3A%20">${icon("alert", 14)}Report a false detection</a>${
@@ -984,7 +985,7 @@ function header(o: StudioOptions): string {
       )}${o.user.sub ? `<small>${esc(o.user.sub)}</small>` : ""}</div><hr><a href="/account">${icon("box", 14)}All apps</a><a href="${WRAPPED_URL}">${icon("sparkles", 14)}AI Wrapped 2026</a><a href="/account#settings">${icon("settings", 14)}Account settings</a><a href="/account/billing">${icon(
         "receipt",
         14,
-      )}Billing</a><hr><form method="post" action="/logout"><button type="submit">${icon("logout", 14)}Sign out</button></form></div></div>`
+      )}Billing</a><a href="${HELP_URL}" data-vibe>${icon("help", 14)}Help</a><hr><form method="post" action="/logout"><button type="submit">${icon("logout", 14)}Sign out</button></form></div></div>`
     : `<a class="btn sm ghost sb-in" href="/login" aria-label="Sign in">${icon("user", 14)}<span>Sign in</span></a>`;
   return `<header class="sb-top">
 <button class="sb-ib sb-burger" type="button" data-burger aria-label="Menu" aria-expanded="false">${icon("menu", 15)}</button>
@@ -1102,7 +1103,7 @@ export function studioPage(nonce: string, o: StudioOptions): string {
 ${o.noMode ? "" : modeSwitch()}
 ${workspace(o)}
 <div class="sb-scroll">${work}${o.project ? `<span class="sb-gl">${esc(o.project.name)}</span>` : ""}<nav class="snav" id="snav" aria-label="${esc(o.railLabel)}">${rail}${end}</nav></div>
-<div class="sb-foot">${plan}<nav aria-label="Help"><a class="sb-doc" href="https://genclass.dev/docs" target="_blank" rel="noopener">${icon("book", 18)}<span class="lbl">Documentation</span><span class="ext">${icon("external", 13)}</span></a></nav></div>
+<div class="sb-foot">${plan}<nav aria-label="Help"><a class="sb-doc" href="https://genclass.dev/docs" target="_blank" rel="noopener">${icon("book", 18)}<span class="lbl">Documentation</span><span class="ext">${icon("external", 13)}</span></a><a class="sb-doc" href="${HELP_URL}" target="_blank" rel="noopener">${icon("help", 18)}<span class="lbl">Help</span><span class="ext">${icon("external", 13)}</span></a></nav></div>
 </div>`;
   const menus = o.menus?.length ? `<aside class="sb-menu">${o.menus.map(productMenu).join("")}</aside>` : "";
   // Cluks, on a signed-in page only: it answers about the account, so a private link (no account) has none

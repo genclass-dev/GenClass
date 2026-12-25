@@ -14,6 +14,7 @@ import { GOOD_CSS, GOOD_EVENTS, GOOD_JS, goodSections } from "./good-ui.js";
 import { WATCH_CSS, WATCH_JS, watchSections } from "./watch-ui.js";
 import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
+import { HELP_URL, helpLine } from "./help.js";
 import { IMPACT, RAGE_FEW, URGENT } from "./impact.js";
 import { connectWays, shopifySteps, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
 import { siteCheckCard, SITE_CHECK_CSS, SITE_CHECK_JS } from "./site-check.js";
@@ -256,7 +257,7 @@ function snippets(tok, ep){
      'import { GenClass, protect } from "@genclass/runtime";\\n\\nGenClass.init({ token: "' + tok + '", scope: "functions", watch: true' + (ep ? ', telemetry: { endpoint: "' + ep + '" }' : "") + ' });\\nconst save = protect("saveCart", saveCartImpl);']
   ].concat(ep ? [] : [["Automatic setup", "Run in your project folder: it detects your setup and wires GenClass (and a token) in for you.",
      'npx ${RUNTIME_PKG} init'],
-    ["Fix problems live too", "GenClass starts by watching: it reports problems and changes nothing. When you want it to fix what it is sure of in your visitors' browsers and you used the automatic setup, run this and publish. If you added GenClass by hand, set its mode to guard there instead.", '${FIX_COMMAND}']]);
+    ["Fix problems live too", "Used the automatic setup? Run this, then publish. Added GenClass by hand? Set its mode to guard instead.", '${FIX_COMMAND}']]);
 }
 function renderSnippets(host, tok, ep){
   host.textContent = "";
@@ -396,9 +397,9 @@ const SHELL_MODE_CSS = `
 .lnk.ul{text-decoration:underline;text-underline-offset:4px;color:inherit}
 `;
 
-/** Header links for a signed-in page: the apps, the docs, and a sign-out form (POST /logout, same-origin). */
+/** Header links for a signed-in page: the apps, the docs, help, and a sign-out form (POST /logout, same-origin). */
 export const SIGNED_IN_NAV =
-  '<a href="/account">Apps</a><a href="https://genclass.dev/docs">Docs</a><form method="post" action="/logout" class="so"><button type="submit">Sign out</button></form>';
+  `<a href="/account">Apps</a><a href="https://genclass.dev/docs">Docs</a><a href="${HELP_URL}">Help</a><form method="post" action="/logout" class="so"><button type="submit">Sign out</button></form>`;
 
 // ------------------------------------------------------------------------------------------------- /start
 // POST /start makes the app and its private link, protected by a passkey or a password (collector.ts, link-lock.ts), and
@@ -576,6 +577,7 @@ ${connect}
   </ol>
   <div class="row"><a class="btn green" href="/dashboard/${esc(v.secret)}">Open my dashboard</a><a class="btn ghost" id="save" href="/signup?next=${encodeURIComponent("/account?save=1")}${sourceQuery(v.source, "&amp;")}">Save to an account</a></div>
   <p class="muted small">Bookmark this page to get back here.</p>
+  <p class="muted small">${helpLine("Not connecting?")}</p>
 </section>
 <details class="mt-l"${v.endpoint ? " open" : ""}><summary>Other ways to add it</summary><div class="stack mt-s"><div id="snips" class="stack"></div></div></details>
 </div>
@@ -3441,6 +3443,7 @@ export function dashboardPage(
     <li><span class="no">4</span><div><b>Turn on analytics</b></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="ana">Copy prompt</button></li>
   </ol>
   ${sentryLine}
+  <p class="fine">${helpLine("Not connecting?")}</p>
 </section>`
     : `<section id="nodata" class="nd first hidden" data-v="overview problems pages activity visitors health loop">
 ${acct && opts.site ? siteCheckCard(opts.site) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null })}

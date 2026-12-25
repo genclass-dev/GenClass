@@ -847,10 +847,10 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(made).toContain('aria-label="Copy the command that connects Shop"');
     expect(made).toContain(`<code id="wz-tag">${esc(`<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}" data-token="${shop.token}" data-watch="on"></script>`)}</code>`);
     // no way but Shopify's starts fixing, and the card says so
-    expect(made).toContain("GenClass starts by watching: it reports problems and changes nothing until you turn live fixing on.");
+    expect(made).toContain('<span class="wz-first">At first GenClass only watches.</span> Visits from the EU, the UK, Switzerland and Quebec are never recorded.</p>');
     expect(made.split('id="wz-p-shop"')[0]).not.toMatch(/--mode heal|data-mode=(?:"|&#34;)heal/);
     // what every way turns on is said on the card, with the privacy page and the way off
-    expect(made).toContain("Live Watch comes on, so you can watch and replay visits. What people type is hidden, and visits from the EU, the UK, Switzerland and Quebec, yours included, are never recorded. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
+    expect(made).toContain("Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
     expect(made).toContain('aria-label="Copy the prompt for your coding agent"');
     // waiting for the first visit, which the page follows; the command's whole setup folded under it
     expect(made).toContain(`<section class="wz wz-wait gl" id="wz-wait" data-app="${shop.id}"`);
@@ -878,15 +878,10 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     const live = await page();
     expect(rail(live)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "done", "✔"], ["See your first visit", "done", "✔"]]);
     expect(live).toContain("<span>Shop is connected</span></h2>");
-    // it starts by watching only; the next thing on the page is the one command that turns guard mode on (2026-12-23)
-    expect(live).toContain("Start with reports. Turn on fixing later.");
-    expect(live).toContain("A new setup only reports.");
-    expect(live).toContain('data-copy="npx @genclass/runtime init --mode guard"');
-    // init would add GenClass a second time beside a pasted tag, so the card says who the command is for
-    expect(live).toContain("If you added GenClass with the command, run this");
-    expect(live).toContain("Pasted the script tag? Add <code>data-mode=&#34;guard&#34;</code> to it instead.");
-    // heal is experimental and never recommended, and a held or merged request cannot be undone (2026-12-25)
-    expect(live.split('id="wz-fh"')[1].split("</section>")[0]).not.toMatch(/heal|reversible|undone/);
+    // it starts by watching only, and one short line leads to live fixing, in the app's Connect window (2026-12-23)
+    expect(live).toContain(`For now it only reports, and changes nothing for your visitors. Want it to fix problems live too? <a href="/account/apps/${shop.id}#connect">See how</a>`);
+    // heal is never recommended there, and a held or merged request cannot be undone (2026-12-25)
+    expect(live).not.toMatch(/--mode heal|reversible|undone/);
     expect(live).toContain(`<a class="wz-go gl-btn" href="/account/apps/${shop.id}">Open your dashboard</a>`);
     expect(live).not.toContain('id="wz-wait"');
     expect(live).toContain('<details class="gs-other gs-more gl" open data-dev><summary>');
