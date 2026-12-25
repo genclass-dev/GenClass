@@ -619,6 +619,30 @@ ${form}
   return authPage(nonce, "Redeem your AppSumo code | GenClass", inner, script);
 }
 
+/** /account/event, where somebody at a hackathon redeems the event's code (src/event-codes.ts), filled in from ?code=. */
+export function eventPage(nonce: string, o: { me: string; code: string }): string {
+  const plan = planById("team");
+  const inner = `
+<h1>Redeem your event code</h1>
+<p class="lead">Signed in as <b>${esc(o.me)}</b>. The code from your hackathon gives you ${esc(plan.name)}. No card, and nothing renews: when it ends you are on Free, and your apps stay.</p>
+<form id="f" novalidate><label for="code">Your event code</label><input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="YOURHACK-XXXXXX" value="${esc(o.code)}" required><div class="acts"><button class="btn green" id="go" type="submit"><span>Redeem</span></button> <a class="btn ghost" href="/account">Not now</a></div></form>
+<p class="err" id="err" role="alert"></p>
+<p class="notice n-ok" id="ok" role="status" hidden></p>`;
+  const script = `
+(function(){
+  var f = document.getElementById("f"), b = document.getElementById("go"), err = document.getElementById("err"), ok = document.getElementById("ok"), input = document.getElementById("code");
+  f.addEventListener("submit", function(e){
+    e.preventDefault(); err.textContent = ""; ok.hidden = true; gcBusy(b, true, "Redeeming...");
+    gcPost("/api/account/event", { code: input.value }).then(function(j){
+      ok.textContent = (j.already ? "This code is on your account already. " : "Done. ") + "You have " + j.plan + " until " + new Date(j.ends).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) + ".";
+      ok.hidden = false;
+      setTimeout(function(){ location.href = j.next || "/account"; }, 1800);
+    }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+  });
+})();`;
+  return authPage(nonce, "Redeem your event code | GenClass", inner, script);
+}
+
 export function appNotFoundPage(nonce: string): string {
   return messagePage(nonce, { title: "App not found", text: "This app does not exist, or it belongs to another account.", links: [["Your apps", "/account"]] });
 }

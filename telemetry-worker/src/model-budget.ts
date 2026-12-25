@@ -55,7 +55,8 @@ export function fitting<T>(list: T[], body: (some: T[]) => unknown): T[] {
  * Who a call is for, which decides the parts of the day's ceiling it may use:
  * - "paid": an account or a store whose plan somebody pays for, or GenClass gave (src/plans.ts pays). No share of its
  *   own: it may use everything that is left, and the shares below always leave it a fifth.
- * - "verified": a person on Free whose account shows who it is: a verified email, Google or GitHub.
+ * - "verified": a person on Free, or on an event code's days (src/event-codes.ts), whose account shows who it is: a
+ *   verified email, Google or GitHub.
  * - "unverified": a person on Free whose address nobody checked (one POST makes such an account).
  * - "store": a Shopify store on the free plan, or on a test charge, where no money moves. Shopify vouches for the store,
  *   but a store costs nothing to make either.

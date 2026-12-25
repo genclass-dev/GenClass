@@ -2020,6 +2020,7 @@ async function deleteAccount(c: C): Promise<Response> {
     c.db.prepare("DELETE FROM auth_sessions WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM device_codes WHERE account_id = ?").bind(id),
     c.db.prepare("DELETE FROM challenges WHERE account_id = ?").bind(id),
+    c.db.prepare("DELETE FROM event_redemptions WHERE account_id = ?").bind(id),
     // its team, its invite links and its memberships of other teams (src/team.ts)
     ...forgetTeam(c.db, id),
     c.db.prepare("DELETE FROM accounts WHERE id = ?").bind(id),
@@ -2188,7 +2189,7 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const g: Glance = {
     ok: true,
     plan: team ?? (access.source === null ? "Free" : trialing ? `${access.plan.name} trial` : access.plan.name),
-    status: team ? "with your team" : left !== null ? `${left} day${left === 1 ? "" : "s"} left` : access.source === "comp" ? (access.lifetime ? "for life" : "from GenClass") : "plan",
+    status: team ? "with your team" : left !== null ? `${left} day${left === 1 ? "" : "s"} left` : access.source === "comp" ? (access.lifetime ? "for life" : access.capped && access.until ? `until ${access.until.slice(0, 10)}` : "from GenClass") : "plan",
     trial: trialing,
     apps: { used: own.length, of },
     note: access.source === "open" || team ? null : apps,

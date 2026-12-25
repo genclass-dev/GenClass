@@ -621,6 +621,25 @@ story answers for a recording past its 30 days. Before or with the deploy that h
 2. `npx --yes wrangler@4 deploy`. What is past its days is gone within hours: count it before and after with
    `SELECT COUNT(*) FROM watch_recordings WHERE last_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')`.
 
+### Event codes: migration 0051 (owner steps)
+
+One code per hackathon, used by everyone there: each account that redeems it at `/account/event` gets the event's plan
+(Solo Dev) for its days (90) with no card and no subscription, then is on Free again (`src/event-codes.ts`). A code
+ends by itself, on its `closes` day and after `max_uses` people, and `UPDATE event_codes SET off = 1 WHERE code = ?`
+stops it at once. An account that already pays is refused, a higher or longer grant is left as it is, and a grant from
+a code has the plan's own limits (`accounts.comp_own_limits`), where one given by hand has none.
+
+1. `CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`,
+   **before** the deploy: every plan check reads `accounts.comp_own_limits`, so without the column they all fail. The
+   numbers 0048 to 0050 belong to other changes.
+2. `npx --yes wrangler@4 deploy`.
+3. For each event, a line of a CSV (`name,event,closes,max_uses`) through `scripts/event-codes.mjs`, which prints the
+   INSERTs to run with `d1 execute --remote --file`. The codes are in that file and nowhere in this repository.
+
+How each code did (redeemed, connected an app, still sending data 30 days later, paying):
+`npx --yes wrangler@4 d1 execute genclass-dashboard --remote --file telemetry-worker/scripts/event-report.sql`. Daily
+counts are deleted after the plan's days of history, so read it within three months of the event.
+
 ### The Heatmap: migration 0029 (owner steps)
 
 The Heatmap (docs/runtime/LIVE-WATCH.md sections 10 to 13) needs, before or with the collector deploy that has it:
@@ -1672,7 +1691,7 @@ anyone sends: 1,000 times 24,000 tokens out and 96,000 in. If the model or its p
 | who | part of the day's calls | at the default |
 |---|---|---|
 | accounts and stores whose plan somebody pays for or GenClass gave | everything that is left, and always at least 20% | 200 to 1,000 |
-| accounts on Free with a verified email, Google or GitHub | at most 35% | 350 |
+| accounts on Free, or on an event code's days, with a verified email, Google or GitHub | at most 35% | 350 |
 | accounts on Free that have shown none of these | at most 15% | 150 |
 | Shopify stores on the free plan or a test charge | at most 10% | 100 |
 | the background: suggestions made ahead and report summaries | at most 20%, of which Free accounts and free stores at most 15%, and unverified accounts at most 10% | 200, 150 and 100 |
