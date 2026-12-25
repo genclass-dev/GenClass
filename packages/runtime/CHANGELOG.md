@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5 (2026-12-25)
 
 - **`scan` never checks a government website, and keeps limits on a site you do not run.** A government address
   (`.gov`, `.gc.ca`, `gov.uk`, a Canadian provincial or US locality namespace, or a name on the list in

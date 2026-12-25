@@ -19,7 +19,7 @@
 - **`genclass_scan` takes `maxLoads` (1 to 20), `concurrency` (1 to 4) and `delay` (seconds, 0 to 60)**, passed to the
   runtime's `scan` as `--max-loads`, `--concurrency` and `--delay` only when given. They need a runtime with those
   flags (newer than 0.3.4); with an older one the server says so and runs nothing.
-- Runs and prints `@genclass/runtime` 0.3.4.
+- Runs and prints `@genclass/runtime` 0.3.5.
 
 ## 0.2.6 (2026-12-23)
 
