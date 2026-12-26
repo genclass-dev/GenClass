@@ -3,10 +3,10 @@
 // images, shadows, translucent groups, dark canvases), the text patterns, the asset and layout verdicts, and the
 // finding format (labelled as measured, never a probability).
 import { describe, expect, it } from "vitest";
-import { cssVarJudgeable, emojiOnly, judgeContrast, undefinedVarRefs, type ContrastInput } from "../src/visual/checks/text.js";
-import { brokenImageVerdict, cspReportable, familyStatus, firstFamily, iconBroken, mediaVerdict } from "../src/visual/checks/assets.js";
+import { cssVarJudgeable, emojiOnly, judgeContrast, onlyMarks, undefinedVarRefs, type ContrastInput } from "../src/visual/checks/text.js";
+import { brokenImageVerdict, cspReportable, familyStatus, firstFamily, iconBroken, keepsAddress, mediaVerdict } from "../src/visual/checks/assets.js";
 import { overflowReportable, poorWindows, pruneShifts, shiftVerdict, viewportMetaMissing } from "../src/visual/checks/layout.js";
-import { canScroll, coverJudgeable, dialogReportable, intersect, paintsAt, triggerOpens } from "../src/visual/checks/interact.js";
+import { canScroll, coverJudgeable, dialogReportable, intersect, layerHolds, paintsAt, triggerOpens } from "../src/visual/checks/interact.js";
 import { excerpt, placeholderHost, SCAN_CHARS, scanText } from "../src/visual/patterns.js";
 import { fold, toFinding } from "../src/visual/report.js";
 import { hash32, KINDS, LIGHT, resolveCfg, transitionMs } from "../src/visual/engine.js";
@@ -430,5 +430,42 @@ describe("bench regressions: exclusions measured on real pages (VISUAL.md 15, 19
     expect(shiftVerdict({ moved: 3, afterScroll: true, imageCause: false })).toBe("after-scroll");
     // an image without reserved space is a bug whenever it loads
     expect(shiftVerdict({ moved: 3, afterScroll: true, imageCause: true })).toBe("report");
+  });
+});
+
+// Exclusions from the hand check of 2026-12-25 (docs/runtime/VISUAL.md section 19): findings on public home pages where
+// the measurement was right and the conclusion was not. Each has a real problem next to it that is still reported;
+// test/browser/visual/fixtures/regress-marks.html, -files.html, -layer-lock.html and -empty-main.html are the pages.
+describe("hand-check regressions: right measurements, wrong conclusions (VISUAL.md 19)", () => {
+  it("text-invisible: marks are text without a letter, a digit or a currency sign, in any script", () => {
+    for (const s of ["/", "|", " · ", "→", "★★★", "×", "—"]) expect(onlyMarks(s), s).toBe(true);
+    for (const s of ["", "  ", "a", "7", "$", "€", "№ 5", "ñ", "日", "/ or"]) expect(onlyMarks(s), s).toBe(false);
+  });
+
+  it("text-invisible: white on amber is told apart by colour; grey on white and yellow on white are not", () => {
+    const on = (fg: string, bg: string) => judgeContrast(input({ fg, chains: [layers(bg)] }));
+    expect(on("rgb(255, 255, 255)", "rgb(255, 207, 90)")).toMatchObject({ verdict: "ok", ratio: 1.46 });
+    // the same ratio without a colour of its own, and a colour too light for the hue to help
+    expect(on("rgb(210, 214, 220)", "rgb(255, 255, 255)")).toMatchObject({ verdict: "low", ratio: 1.45 });
+    expect(on("rgb(238, 238, 238)", "rgb(255, 255, 255)")).toMatchObject({ verdict: "low" });
+    expect(on("rgb(255, 255, 0)", "rgb(255, 255, 255)")).toMatchObject({ verdict: "low", ratio: 1.07 });
+    // transparent text shows no colour at all
+    expect(on("rgba(0, 0, 0, 0)", "rgb(255, 207, 90)")).toMatchObject({ verdict: "low", ratio: 1 });
+  });
+
+  it("image-broken and media-failed: a data- attribute that keeps a file's address", () => {
+    for (const [n, v] of [["data-src", "/a"], ["data-lazy-src", "x"], ["data-srcset", "/a.jpg 1x"], ["data-original", "/a"], ["data-media-pc", "/x/photo-h.jpg"], ["data-poster", "/p.webp?w=2"]]) expect(keepsAddress(n, v), n).toBe(true);
+    for (const [n, v] of [["src", "/a.jpg"], ["alt", "a.jpg"], ["data-src", " "], ["data-id", "12"], ["data-alt", "a photo of a cat.jpg on a sofa"], ["data-source-id", "hero"]]) expect(keepsAddress(n, v), n).toBe(false);
+  });
+
+  it("scroll-lock-stuck: a layer with something to answer holds the lock when it speaks of consent or covers the middle", () => {
+    const layer = { answers: true, words: "", paintedMiddle: false };
+    expect(layerHolds({ ...layer, words: "We value your privacy. Accept" })).toBe(true);
+    expect(layerHolds({ ...layer, words: "DIV cmp-banner Wir verwenden Cookies" })).toBe(true);
+    expect(layerHolds({ ...layer, words: "Join the list", paintedMiddle: true })).toBe(true);
+    // a chat button in a corner; a leftover backdrop with nothing to press, whatever it is called
+    expect(layerHolds({ ...layer, words: "Chat with us" })).toBe(false);
+    expect(layerHolds({ answers: false, words: "", paintedMiddle: true })).toBe(false);
+    expect(layerHolds({ answers: false, words: "DIV cookie-backdrop", paintedMiddle: true })).toBe(false);
   });
 });

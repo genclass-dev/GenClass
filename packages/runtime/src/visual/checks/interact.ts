@@ -113,6 +113,92 @@ export function openDrawer(r: Reader): boolean {
   return false;
 }
 
+/** Words a consent layer uses about itself, in its text or its names. */
+export const CONSENT_RE = /cookie|consent|gdpr|ccpa|privacy|datenschutz|einwilligung|confidentialit|privacidad|privacitat|informativa|同意|隐私|個人情報/i;
+const ANSWER_SEL = "button, input, select, a[href], [role=button], iframe";
+/** Where a layer is looked for, as shares of the viewport: the middle, then a bar or a card at the bottom or the top. */
+const LAYER_Y = [0.5, 0.92, 0.75, 0.25, 0.08];
+const LAYER_X = [0.5, 0.2, 0.8];
+
+/**
+ * A fixed layer holds the page's scroll lock on purpose (VISUAL.md 3.20): it has something to answer with (a button, a
+ * link, a field, or a frame, which the page cannot look into), and it talks about cookies or privacy or is painted over
+ * the middle of the screen. A leftover backdrop has nothing to press; a chat button in a corner says neither.
+ */
+export function layerHolds(o: { answers: boolean; words: string; paintedMiddle: boolean }): boolean {
+  return o.answers && (o.paintedMiddle || CONSENT_RE.test(o.words));
+}
+
+/** The element under a point, inside open shadow roots too. */
+function deepAt(r: Reader, x: number, y: number): Element | null {
+  let el = r.at(x, y);
+  for (let i = 0; el?.shadowRoot && i < 8; i++) {
+    const inner: Element | null = el.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === el) break;
+    el = inner;
+  }
+  return el;
+}
+
+/** Painted for people, whatever ARIA says about it: a layer hidden from screen readers still holds the page's lock. */
+function shown(r: Reader, el: Element): boolean {
+  const cv = (el as Element & { checkVisibility?: (o: Record<string, boolean>) => boolean }).checkVisibility;
+  return typeof cv === "function" ? cv.call(el, { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) : r.visible(el);
+}
+
+/** What a layer says about itself (its text and names, its frames' names) and whether it can be answered, open shadow roots included. */
+function layerRead(layer: Element): { answers: boolean; words: string } {
+  const words: string[] = [];
+  const names = (el: Element) => words.push(el.tagName, ...["id", "class", "aria-label", "title", "name", "src"].map((a) => el.getAttribute(a) ?? ""));
+  let answers = safeMatches(layer, ANSWER_SEL);
+  const scopes: (Element | ShadowRoot)[] = [layer];
+  for (let i = 0; i < scopes.length; i++) {
+    const s = scopes[i];
+    if (s.nodeType === 1) names(s as Element);
+    words.push((s.textContent ?? "").slice(0, 1500));
+    answers ||= !!s.querySelector(ANSWER_SEL);
+    for (const f of [...s.querySelectorAll("iframe")].slice(0, 5)) names(f);
+    const own = (s as Element).shadowRoot;
+    if (own) scopes.push(own);
+    let n = 0;
+    for (const el of s.querySelectorAll("*")) {
+      if (++n > 1000 || scopes.length >= 20) break;
+      if (el.shadowRoot) scopes.push(el.shadowRoot);
+    }
+  }
+  return { answers, words: words.join(" ").slice(0, 6000) };
+}
+
+/**
+ * A layer a visitor can see and answer is open over the page without being marked up as a dialog or a menu, which is
+ * all openOverlay knows: many consent windows are plain fixed boxes. Read only while the page is locked.
+ */
+export function openLayer(r: Reader): boolean {
+  const seen = new Map<Element, { answers: boolean; words: string }>();
+  for (const fy of LAYER_Y)
+    for (const fx of LAYER_X) {
+      const x = Math.floor(r.win.innerWidth * fx);
+      const y = Math.floor(r.win.innerHeight * fy);
+      const hit = deepAt(r, x, y);
+      // display: contents: a host without a box of its own, whose layer is painted all the same
+      if (!hit || hit === r.doc.body || hit === r.doc.documentElement || (!shown(r, hit) && r.cs(hit).display !== "contents")) continue;
+      let layer: Element | null = hit;
+      while (layer && r.cs(layer).position !== "fixed") layer = parentOf(layer);
+      if (hit.tagName.includes("-") && !hit.shadowRoot) {
+        // a closed shadow root hides the layer inside it: its host is all the page shows, and the host's own box does
+        // not reach the point (a plain custom element in the page's flow does)
+        const b = r.rect(hit);
+        const outside = x < b.left || x >= b.right || y < b.top || y >= b.bottom;
+        if ((outside || layer === hit) && CONSENT_RE.test(layerRead(hit).words)) return true;
+      }
+      if (!layer || layer.tagName === "GENCLASS-DEVTOOLS") continue;
+      let l = seen.get(layer);
+      if (!l) seen.set(layer, (l = layerRead(layer)));
+      if (layerHolds({ ...l, paintedMiddle: fx === 0.5 && fy === 0.5 && coverPaints(r, hit, layer) })) return true;
+    }
+  return false;
+}
+
 export interface LockRead {
   /** html or body with pointer-events: none, and whether it is an inline declaration. */
   pointer: { el: HTMLElement; inline: boolean } | null;
@@ -206,7 +292,7 @@ export function scrollLockDraft(ctx: Ctx, l: NonNullable<LockRead["scroll"]>, at
       innerHeight: ctx.r.win.innerHeight,
       attempts,
     },
-    threshold: { value: 100, unit: "px of page below the viewport that cannot be scrolled", source: "overflow-y hidden or clip on html or body for 1 s, no open overlay, a scroll attempt without effect" },
+    threshold: { value: 100, unit: "px of page below the viewport that cannot be scrolled", source: "overflow-y hidden or clip on html or body for 1 s, no open overlay or consent layer, a scroll attempt without effect" },
     text: `the page cannot scroll: ${sel} has ${l.value}${cls.length ? ` (class ${cls.join(" ")})` : ""} with no dialog or menu open, ${ctx.r.doc.documentElement.scrollHeight - ctx.r.win.innerHeight} px of content is below the viewport, and ${attempts} scroll attempt${attempts === 1 ? "" : "s"} had no effect.`,
     fixText: cls.length
       ? `remove the ${cls[0]} class in every close path (including an unmount mid-animation and route changes)`

@@ -1,6 +1,7 @@
 // Asset checks (docs/runtime/VISUAL.md 3.1 to 3.7): image-broken, image-css-broken, media-failed,
 // stylesheet-failed, font-failed, icon-font-failed, csp-blocked. Mostly browser-reported facts (error events,
 // FontFace.status, resource timing, securitypolicyviolation); each has a pure verdict function the unit tests drive.
+// A file off screen whose address still waits in a data- attribute is not a failure (waiting).
 
 import type { Ctx, Draft } from "../draft.js";
 import { named, px } from "../draft.js";
@@ -45,6 +46,27 @@ export function shortUrl(url: string, ctx: Ctx): string {
   } catch {
     return url.slice(0, 80);
   }
+}
+
+// ------------------------------------------------------------------------------------- files still to load
+
+/** An attribute that keeps a file's address for a script to use later: data-src, data-lazy-srcset, data-poster, ... */
+export function keepsAddress(name: string, value: string): boolean {
+  if (!name.startsWith("data-")) return false;
+  if (/^data-(?:[\w-]+-)?(?:src|srcset|original|url)$/.test(name)) return !!value.trim();
+  return /^\S+\.(?:avif|gif|jpe?g|png|svg|webp|mp4|m4v|webm|m3u8)(?:[?#]\S*)?$/i.test(value.trim());
+}
+
+/**
+ * Not loaded yet, on purpose: outside the viewport, with an address kept in a data- attribute that is not the one in
+ * use. In the viewport the script had its chance, so a file still missing there is missing for the visitor.
+ */
+function waiting(r: Reader, el: Element): boolean {
+  if (r.inViewport(el)) return false;
+  const picture = el.parentElement?.tagName === "PICTURE" ? el.parentElement : el;
+  const all = [el, ...picture.querySelectorAll("source")];
+  const used = new Set(all.flatMap((x) => [x.getAttribute("src"), x.getAttribute("srcset")]));
+  return all.some((x) => [...x.attributes].some((a) => keepsAddress(a.name, a.value) && !used.has(a.value)));
 }
 
 // ----------------------------------------------------------------------------------------------- image-broken
@@ -103,7 +125,13 @@ async function confirmBroken(ctx: Ctx, env: AssetEnv, r: Reader, img: HTMLImageE
   if (rc.width < 16 || rc.height < 16) return null;
   const url = abs(src, ctx);
   const e = env.entry(url);
-  const v = brokenImageVerdict({ sameSite: sameSite(url, ctx.win.location), hasEntry: !!e, status: statusOf(e), statusSupported: env.statusSupported });
+  const status = statusOf(e);
+  // the placeholder's address answered, but not with a picture (the page's own, an empty file); an HTTP error is a fault
+  if (!(typeof status === "number" && status >= 400) && waiting(r, img)) {
+    ctx.abstain("image-broken:lazy");
+    return null;
+  }
+  const v = brokenImageVerdict({ sameSite: sameSite(url, ctx.win.location), hasEntry: !!e, status, statusSupported: env.statusSupported });
   if (!v.report) {
     ctx.abstain("image-broken:cross-origin");
     return null;
@@ -204,6 +232,10 @@ export function* failedMedia(ctx: Ctx, roots: Element[], out: Draft[]): Generato
       const rc = ctx.r.rect(m);
       const code = m.error?.code;
       if (!mediaVerdict({ code, networkState: m.networkState, hasSource, preloadNone: m.preload === "none", video, w: rc.width, h: rc.height, controls: m.controls })) continue;
+      if (![m, ...sources].some((x) => x.getAttribute("src")) && waiting(ctx.r, m)) {
+        ctx.abstain("media-failed:lazy");
+        continue;
+      }
       const types = sources.map((s) => {
         const t = s.getAttribute("type") ?? "";
         return t ? `${t}: ${JSON.stringify(m.canPlayType(t))}` : `${shortUrl(s.src, ctx)} (no type)`;
