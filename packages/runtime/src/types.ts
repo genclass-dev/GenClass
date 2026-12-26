@@ -982,8 +982,11 @@ export interface InitOptions {
    * function only when `detect: "possible"` is set explicitly (by default those get the likely ones, as in 0.2.x).
    * What happens while the model loads is decided once it is there and reported at the same gates, in every mode
    * (OPTIONS-SPEC §5.3). Where the possible tier is in force in observe, situations raised while the tab is hidden are
-   * kept and decided later too, reported at the possible tier at most; "likely" skips those, as 0.2.x did. Reporting
-   * only: no action gate changes.
+   * kept and decided later too, reported at the possible tier at most; "likely" skips those, as 0.2.x did. There, too, a
+   * detection about a delivered response is reported (and its "decide" event fired) once the page wrote state from it or
+   * showed it in place of a newer answer, or, if it did neither within about a second of reading it, at the possible
+   * tier with `Decision.wroteNothing`; when that cannot be told (the page is left, say), as decided. Reporting only: no
+   * action gate changes.
    */
   detect?: "likely" | "possible";
   policy?: PolicyOptions;
@@ -1698,7 +1701,9 @@ export interface Decision {
   /**
    * Set when this decision is a detection: "likely" (top diagnosis not `expected`, probability ≥ the report gate) or
    * "possible" (≥ the possible gate, below the report gate; InitOptions.detect; also any detection decided late because
-   * the tab was hidden, OPTIONS-SPEC §5.3). `explain()`, the console line, the devtools and telemetry read it.
+   * the tab was hidden, OPTIONS-SPEC §5.3, and one with `wroteNothing`). Unset while its report waits for what the page
+   * does with the response (CONTRACT §8); the "decide" event fires with it set. `explain()`, the console line, the
+   * devtools and telemetry read it.
    */
   detection?: "likely" | "possible";
   /**
@@ -1706,6 +1711,13 @@ export interface Decision {
    * action, `at` the time it happened).
    */
   loading?: true;
+  /**
+   * Observe: the page wrote no state from the delivered response this is about, for a second after its body was read
+   * (and after the answer to a request it started from it), nor was it seen to show it in place of a newer one, as a
+   * correct page does with an old answer (or one that writes it into the page's HTML unseen). Such a detection is
+   * "possible" at most. Unset when it wrote something, or when that could not be told.
+   */
+  wroteNothing?: true;
 }
 
 export type Detection = Decision;
@@ -1819,6 +1831,7 @@ export interface ActionDef {
 }
 
 export interface StandingQuestionContext {
+  /** Observe: `detection` is not set yet while a report about a delivered response waits (CONTRACT §8); "decide" has it. */
   decision: Decision;
   situation: SituationDraft;
   runtime: Runtime;

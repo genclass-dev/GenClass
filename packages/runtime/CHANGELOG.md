@@ -122,7 +122,7 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   and were gone, in every mode.
 - **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with Reflex instead of with
   your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
-  turns them on: `/auto` 109.8 to 108.2 KB, the main entry 101.1 to 98.3 KB, the script-tag file about 129 to 111.3 KB (0.3.6
+  turns them on: `/auto` 109.8 to 108.7 KB, the main entry 101.1 to 98.9 KB, the script-tag file about 129 to 111.9 KB (0.3.6
   against this version, minified and gzipped). What changes: a decider of your own given to `GenClass.init()` or to the script tag is
   asked once `await rt.ready` resolves; `rt.situation()` answers with a note until the code is there. `createRuntime()` from
   the package is as before. If you host `dist/` yourself, serve all of it: `dist/situation/index.js`, `dist/reflex/`, `dist/learn/` and `dist/text-model.js` are new.
@@ -143,6 +143,21 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   ([what is never skipped](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)).
 - **A slow device gets the same decisions as a fast one.** A page that is busy hears of a press late. How far apart two
   presses are is now told to Reflex by when the visitor pressed, without the time the app's own code took.
+- **An old answer that the page itself ignores is no longer reported as a likely problem.** In observe, a report about
+  a response now waits for what the page does with it. If the page writes state from it, the report is what it was. If
+  it wrote nothing a second after the body was read (two seconds when a request it started because of it was answered meanwhile), as a
+  correct page does with an old answer, and was not seen to show it in place of a newer one, the report is a possible one that says "The page wrote nothing from this
+  response." (`Decision.wroteNothing`): by default it is hidden in the console and does not reach `rt.on("detect")` or
+  your `report` function. If the page writes the old answer later still, that write is judged on its own. The response
+  is not delayed; only the report, and the `decide` and `shadow` events with it, come later, and until then
+  `Decision.detection` is unset, also for a standing question's `onAnswer`. Reflex by itself names an old answer only
+  once the page shows it, so this is mostly about its other findings, the text model and your own decider. A page that
+  writes an old answer straight into its HTML gets a possible report where GenClass could not see that on the page. Where GenClass cannot tell, nothing
+  changes. `detect: "likely"`, or `policy.thresholds.report` without `detect: "possible"`, turns the wait off. Numbers
+  in RESULTS.md section 34.
+- The coding-agent link's `whenSettled()` waits for such a report too (at most about two seconds), so a run closed there
+  does not lose it. It sends `wroteNothing` with the detection, and the devtools card of one says so.
+- A report made while the page is being left reaches a sink also when the tab had been hidden once before.
 - **Fewer false reports.** Each name has a limit of its own in the kinds of moments that may be healthy (`reportOwn`), fitted on
   how many false names a visit gets, not on how many moments. A request that is told as failing is told once a minute for
   its address, not once a try.

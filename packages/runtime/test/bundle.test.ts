@@ -122,6 +122,8 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // Round 2 of the model (limits back at those of 0.3.5): what writes a situation down (facts, texts, questions) comes with the model
   // or as a file of its own (src/situation/index.ts): 109.26 -> 94.8 KB and 101.50 -> 87.0 KB before the new senses' hooks,
   // 106.0 / 96.6 KB with them. The script tag's file: 134.7 -> 109.1 KB without the text model's code and the flow expectations.
+  // Reports about a delivered response that wait for what the page does with it (observe; CONTRACT §8) added 0.59 KB to both
+  // over 0.3.6; its raised limits (110.42 / 101.72 KB) are not needed here: with it 0.4.0 has 108.74 / 98.87 KB.
   const LIMIT_KB: Record<string, number> = { "auto.js": 109.2, "index.js": 100.95 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");

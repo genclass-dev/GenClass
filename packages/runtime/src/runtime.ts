@@ -150,6 +150,11 @@ const PRESS_REPORT_MS = 1000;
 const PRESSES_UNTOLD = 10;
 const PRESSES_KEPT = 100;
 /**
+ * Observe: a report about a delivered response waits this long after its body was read for what the page does with it
+ * (CONTRACT §8). The last first write measured came 416 ms after the answer (docs/runtime/STALE-REPORT-WAIT.md).
+ */
+export const ANSWER_WAIT_MS = 1000;
+/**
  * What happened while the model loads (or reloads after model.unloadAfterIdleMs) or, in observe, while the tab is
  * hidden, kept to be decided once the model is ready and the tab visible (oldest dropped beyond this many).
  */
@@ -442,7 +447,7 @@ export class RuntimeImpl implements Runtime {
   /** The latest deliveries whose writes are filtered (`discard`): only their answers are kept to compare with. */
   private marked: NonNullable<OpRec["discardMark"]>[] = [];
   /** The last few answers that were weighed against newer data, for the writes that follow them. */
-  private answers: { op: OpRec; body: unknown }[] = [];
+  private weighed: { op: OpRec; body: unknown }[] = [];
   private decisionsBuf: Decision[] = [];
   /** What the model found in uncaught errors, and when it was told. */
   private errorsFound = new Map<string, number>();
@@ -488,6 +493,10 @@ export class RuntimeImpl implements Runtime {
   private readonly detectOpt: "likely" | "possible" | undefined;
   /** Situations waiting for the model (loading, reloading) or, in observe, a visible tab, oldest first (DEFERRED_MAX). */
   private deferred: Deferred[] = [];
+  /** Reports about delivered responses that wait for what the page does with them (observe), oldest first. */
+  private readonly answers = new Set<(now?: boolean) => void>();
+  /** A look at them on the next task is due. */
+  private looking: unknown = null;
   /** A deferred situation is being decided (they are submitted one at a time). */
   private deferring = false;
   /** A `ready` subscription that drains the deferred situations is pending. */
@@ -714,7 +723,9 @@ export class RuntimeImpl implements Runtime {
     if (typeof g.addEventListener === "function") {
       let sent = false;
       const end = (e?: Event) => {
-        this.tellPresses(); // before the counts go out
+        // before the counts go out
+        this.tellPresses();
+        for (const look of this.answers) look(true);
         this.flushLearn();
         // left: what the model did not come for in time is not decided any more
         if (e?.type === "pagehide")
@@ -722,7 +733,8 @@ export class RuntimeImpl implements Runtime {
             if (x.loading && x.delivery) this.deliveryPending.delete(x.delivery);
             return !x.loading;
           });
-        if (sent) return;
+        // a report made just now leaves with the page (the summary drains the sinks too)
+        if (sent) return this.sinks.drain();
         sent = true;
         this.emitSummary();
       };
@@ -1605,6 +1617,7 @@ export class RuntimeImpl implements Runtime {
     if ((op.kind === "fetch" || op.kind === "xhr") && !o.synthetic && !op.genclass) {
       const outcome = status === "aborted" ? "aborted" : o.code !== undefined ? String(o.code) : status;
       const ok = status === "ok" && (typeof o.code !== "number" || o.code < 400);
+      for (const a of this.ops.ancestors(op)) if (a.delivery) a.delivery.more = true;
       this.base.end(op.name, t, t - op.start, ok, outcome, !!o.failure);
       if (op.part) this.parts.end(op.part, t, t - op.start, ok, outcome, !!o.failure);
       // breaker: a failed request (≥ 500 or a network error) on a recently acted-on subject
@@ -2433,7 +2446,14 @@ export class RuntimeImpl implements Runtime {
     // A loop that asks without end is one finding, not one a round
     const before = diagnosis === "failing" ? "failure" : diagnosis === "overload" ? trigger : undefined;
     if (trigger === "request" && before && !run && this.decisionsBuf.some((x) => x.trigger === before && (before !== trigger || x.diagnosis === diagnosis) && x.detection === "likely" && now - x.at < SAME_MS && this.opOfDecision(x)?.name === subjectOp?.name)) detection = undefined;
-    if (detection) decision.detection = detection;
+    // observe: a report about a delivered response waits for what the page does with it (CONTRACT §8). A correct page
+    // that ignores an old answer and a page that puts it over newer data look the same until the answer is used, and the
+    // decision can come before that. Whatever the diagnosis; not when no field it writes can be seen or the page is being
+    // left, and only where the possible tier is in force, since that is what a report about an ignored answer becomes.
+    // Until then the decision is recorded without a tier; "decide" is fired once, with the final one
+    const sp = built.spec as DeliverySpec; // no other spec has a channel
+    const wait = detection && !run && sp.channel === "response" && sp.matched.length && this.defers(effMode) && !this.hidden();
+    if (detection && !wait) decision.detection = detection;
     this.decisionsBuf.push(decision);
     if (this.decisionsBuf.length > DECISIONS_KEPT) this.decisionsBuf.shift();
     const auditAggr = gates.aggressiveness;
@@ -2479,24 +2499,39 @@ export class RuntimeImpl implements Runtime {
       compact: built.situation.compact,
       autoState: this.discoveredWrites(),
     };
-    if (st.route !== undefined) rec.route = st.route;
+    // a report that waits is about the page it was decided on, not the one the user has moved to meanwhile
+    rec.route = st.route ?? (wait ? this.currentRoute() : undefined);
     this.explainMap.set(decision.id, rec);
     // (one that acted is there twice)
     while (this.explainMap.size > DECISIONS_KEPT * 2) this.explainMap.delete(this.explainMap.keys().next().value!);
     this.events.push(now, "decision", trigger, { data: { id: decision.id, diagnosis, action, executed: decision.executed } });
     if (this.debug) this.log(`decision ${decision.id}`, decision);
-    // a second press that the app hears: whether it is a finding is known once what it sends was judged (`extra`)
-    const press2 = !run && detection && built.spec.trigger === "press" ? built.spec.press2 : null;
-    if (!press2) this.fire("decide", decision);
-    if (shadow) {
+    const report = () => this.emitReport({ kind: "detect", message: detectionLine(decision), decision });
+    const shadowed = () => {
+      if (!shadow) return;
       this.fire("shadow", { decisionId: decision.id, ...shadow });
       if (this.debug) this.log(`shadow ${this.shadowMode}: ${shadow.wouldPass ? `would run ${shadow.action}` : `would not act (${shadow.reason ?? "gate"})`}`);
-    }
+    };
     // a possible one only with detect: "possible" asked for (the devtools and telemetry read Decision.detection on "decide")
     const detected = () => {
       if (this.loud(decision)) this.fire("detect", decision);
     };
-    if (!press2) detected();
+    const announce = () => {
+      this.fire("decide", decision);
+      shadowed();
+      detected();
+    };
+    // a second press that the app hears: whether it is a finding is known once what it sends was judged (`extra`)
+    const press2 = !run && detection && built.spec.trigger === "press" ? built.spec.press2 : null;
+    if (press2) shadowed();
+    else if (wait)
+      this.lookAtAnswer(sp, (ignored) => {
+        decision.detection = ignored ? "possible" : detection!;
+        if (ignored) decision.wroteNothing = true;
+        announce();
+        report();
+      });
+    else announce();
     // standing questions
     const tell = (all: Record<string, Answer>) => {
       for (const q of built.standing) {
@@ -2514,8 +2549,7 @@ export class RuntimeImpl implements Runtime {
     if (st.own) void st.own.then((r) => r && !this.destroyed && tell(r.answers));
     if (!run) {
       passive();
-      const report = () => detection && this.emitReport({ kind: "detect", message: detectionLine(decision), decision });
-      if (!press2) return void report();
+      if (!press2) return void (detection && !wait && report());
       const x: RuntimeImpl["extra"][number] = {
         ids: press2.ids,
         d: decision,
@@ -2606,6 +2640,54 @@ export class RuntimeImpl implements Runtime {
       passive();
       finish(null, e);
     }
+  }
+
+  // ------------------------------------------------------------------------- what the page did with an answer
+
+  /**
+   * Make a report about a delivered response once its causal chain wrote state, or the page was seen to show it in
+   * place of the newer one (late.ts looks within 120 ms, and says so in a question of its own); at the latest
+   * ANSWER_WAIT_MS after the body was read (twice that when a request the chain started was answered meanwhile), or when
+   * the page is left. It is then told that the page ignored the answer (`ignored`), but only where that is known: the
+   * body was read, no request of its chain is still on its way, and since the answer came none of the fields it writes
+   * was written by nothing known, by a request sent together with it (Promise.all), or with the value it carried (through
+   * a throttle or a queue that something else started).
+   */
+  private lookAtAnswer({ op, matched, content, late }: DeliverySpec, report: (ignored: unknown) => void): void {
+    const d = op.delivery!;
+    let timer: unknown;
+    const look = (now?: boolean) => {
+      this.clock.clearTimeout(timer);
+      const open = !now && !d.wrote && !late?.flipped;
+      const left = (d.readAt ?? d.at) + ANSWER_WAIT_MS * (d.more ? 2 : 1) - this.clock.now();
+      if (open && left > 0) timer = this.clock.setTimeout(look, left);
+      else if (this.answers.delete(look)) {
+        const ignored =
+          open &&
+          d.readAt &&
+          ![...this.ops.inFlight].some((o) => this.ops.isAncestorOrSelf(op, o)) &&
+          !matched.some(
+            (p) =>
+              this.hub.get(p.split(".")[0])?.unknownAt! >= d.at ||
+              this.hub
+                .field(p)
+                ?.hist.some(
+                  (h) =>
+                    h.t >= d.at &&
+                    (fanOutSibling(op, this.ops.get(h.writer)) || content?.cmps.some((c) => c.path === p && vhash(c.incoming) === vhash(h.after))),
+                ),
+          );
+        // a write that comes later still is decided on its own (covered)
+        if (ignored) d.known = false;
+        try {
+          report(ignored);
+        } catch {
+          /* a console that throws must not reach the app, or stop destroy() */
+        }
+      }
+    };
+    this.answers.add(look);
+    look();
   }
 
   private runCustom(def: ActionDef, decision: Decision, built: BuiltSituation, ctl: Controller): Promise<ActionEffect> {
@@ -2957,7 +3039,7 @@ export class RuntimeImpl implements Runtime {
     // delivery is decided for another reason, its situation still lists every conflict.
     const newer = conflicts.filter((c) => c.kind === "newer" && !fanOutSibling(op, c.writer));
     const pending = conflicts.filter((c) => c.kind === "pending");
-    op.delivery = { patterns: new Set(predicted.patterns), known: predicted.source !== "unknown", salient: newer.length > 0, decided: false };
+    op.delivery = { patterns: new Set(predicted.patterns), known: predicted.source !== "unknown", salient: newer.length > 0, decided: false, at: now };
     const spec: DeliverySpec = { trigger: "delivery", op, channel: o.channel, predicted, matched, conflicts, defers, queuedAhead: o.queuedAhead ?? 0 };
     if (o.req) spec.req = o.req;
     if (o.status !== undefined) spec.status = o.status;
@@ -3098,6 +3180,7 @@ export class RuntimeImpl implements Runtime {
     let done = false;
     let timer: unknown = null;
     const finish = (body: unknown) => {
+      if (body !== undefined) op.delivery!.readAt = this.clock.now(); // also a body that came too late to be decided with
       if (done) return;
       done = true;
       if (timer !== null) this.clock.clearTimeout(timer);
@@ -3105,8 +3188,8 @@ export class RuntimeImpl implements Runtime {
       if (body === undefined || this.destroyed) return settle(newer.length > 0);
       try {
         spec.body = body;
-        this.answers.push({ op, body });
-        if (this.answers.length > 8) this.answers.shift();
+        this.weighed.push({ op, body });
+        if (this.weighed.length > 8) this.weighed.shift();
         spec.content = analyzeBody(this.env, op, body, matched);
         const by = new Map(spec.content.cmps.map((c) => [c.path, c]));
         // newer data: unless the response already equals it (F3); not located → assume it would change it
@@ -3352,7 +3435,7 @@ export class RuntimeImpl implements Runtime {
     const out = { over: 0, own: new Set<string>() };
     const x = answerOf(this.env, m.cause);
     if (!x || x.kind === "ws") return out;
-    const body = this.answers.find((a) => a.op === x)?.body;
+    const body = this.weighed.find((a) => a.op === x)?.body;
     for (const c of changes) {
       if (!this.newerWriter(x, c.path)) continue;
       out.over++;
@@ -3445,13 +3528,26 @@ export class RuntimeImpl implements Runtime {
   }
 
   private onApplied(m: MutationRec | null, s: StoreRec, changes: FieldChange[], writer: OpRec | null): void {
+    // what the page does with a delivered response (lookAtAnswer); a timer alone does not say where a value came from
+    let known = false;
+    const chain = writer ? [writer, ...this.ops.ancestors(writer, 16)] : [];
+    for (const o of chain) {
+      if (o.kind !== "timer" && o.kind !== "task") known = true;
+      if (o.delivery) o.delivery.wrote = true;
+    }
+    if (!known) s.unknownAt = this.clock.now();
+    // on the next task, never inside the app's own write
+    if (this.answers.size)
+      this.looking ??= this.clock.setTimeout(() => {
+        this.looking = null;
+        for (const look of this.answers) look();
+      }, 0);
     if (writer) {
       writer.wrote++;
       (writer.storesWritten ??= new Set()).add(s.name);
       // learned associations: which op signatures' chains write which stores; transition-profile accumulators
-      const chain: OpRec[] = [writer, ...this.ops.ancestors(writer, 8)];
       const sigs = new Set<string>();
-      for (const op of chain) {
+      for (const op of chain.slice(0, 9)) {
         if (op.genclass) continue;
         if (!sigs.has(op.name)) {
           sigs.add(op.name);
@@ -4610,6 +4706,7 @@ export class RuntimeImpl implements Runtime {
 
   destroy(): void {
     if (this.destroyed) return;
+    for (const look of this.answers) look(true);
     this.flushLearn(); // a pending save is written, not lost (an SPA that re-inits)
     this.paused = true; // (what the app does when it hears of what was held is not held any more)
     this.hub.gating = false;

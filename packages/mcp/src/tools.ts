@@ -566,6 +566,7 @@ function evidenceLines(f: Finding, ev: Record<string, unknown>): string[] {
     case "detection": {
       const d = (ev.decision ?? {}) as Record<string, unknown>;
       out.push(`- The model's diagnosis: ${clean(d.diagnosis, 30)} (${Math.round(Number(d.diagnosisConfidence ?? 0) * 100)}%), action ${clean(d.action, 30)}${d.executed ? " (it ran)" : " (not run)"}${d.reason ? `: ${clean(d.reason, 120)}` : ""}. A model opinion, not a measurement.`);
+      if (d.wroteNothing) out.push("- Measured: the page wrote no state from this response.");
       for (const fct of ((d.facts as string[]) ?? []).slice(0, 12)) out.push(`- fact: ${q(fct, 300)}`);
       break;
     }

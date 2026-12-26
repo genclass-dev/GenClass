@@ -858,7 +858,18 @@ in `rt.explain(id)`; it reaches the devtools as a dimmed card left out of the co
 `decision.detection: "possible"`. It reaches `rt.on("detect")`, `rt.on("report")` and a `report` function only when
 `detect: "possible"` is set explicitly (so an app wired to them gets what it got in 0.2.x), and sinks only with
 `possible: true`. A situation decided late because the tab was hidden (OPTIONS-SPEC §5.3) is reported at the possible
-tier at most; one that happened while the model loaded has the tier it would have had then (0.4.0). `explain()`, the console, the devtools and telemetry all read the tier
+tier at most; one that happened while the model loaded has the tier it would have had then (0.4.0).
+In observe (0.4.0), a detection about a delivered response waits for what the page does with it (the response itself never waits):
+when the page writes state from it, or was seen to show it in place of a newer answer, it is reported as decided; when it did neither a second after the body was read
+(two when a request it started because of the response was answered meanwhile), as a correct page does with an old
+answer, it is a possible one with `decision.wroteNothing: true` and "The page wrote nothing from this response." in its
+line. When that cannot be told (such a request is still unanswered, the body is not JSON or was not read, the page is
+hidden or left, CONTRACT §8), it is reported as decided.
+`rt.on("decide")` and `rt.on("shadow")` fire then, once; until then `decision.detection` is unset in `rt.decisions()`
+and in a standing question's `onAnswer`. A page that writes an answer straight into its HTML looks the same, so look at
+the possible ones if yours does. `detect: "likely"`, or `policy.thresholds.report` without `detect: "possible"`, turns
+the wait off. Reflex by itself names an old answer only once the page shows it, so mostly
+other findings and the text model's wait. `explain()`, the console, the devtools and telemetry all read the tier
 recorded with the decision. The tiers are reporting only: no action gate reads them.
 
 An intervention line in guard mode (captured with model 0.1.0):
@@ -1386,6 +1397,7 @@ interface Decision {
   gateKind?: "mass" | "gain"; threshold?: number /* mass gate: what mass was compared with */;
   gain?: number; margin?: number /* gain gate: ĝ of the candidate and its tier margin */; thresholdSource?: "policy" | "model" | "default";
   detection?: "likely" | "possible" /* 0.3.0: set on detections (see "Reports, explain and undo") */;
+  wroteNothing?: true /* 0.4.0, observe: the page wrote no state from the delivered response, nor was seen to show it; "possible" at most */;
 }
 type Detection = Decision;
 interface ActionRecord { id: string; decisionId: string; action: string; tier; trigger; subject: string; at: number; ok: boolean; error?: string; changed: string; undo?: () => void; late?: boolean; dropped?: string[] /* delivery discard: fields dropped */ }

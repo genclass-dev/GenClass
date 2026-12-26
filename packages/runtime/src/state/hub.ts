@@ -159,6 +159,8 @@ export interface StoreRec {
   source?: string;
   /** The state as the app holds it, for a store whose `value` is a copy without the app's functions (devtools). */
   raw?: unknown;
+  /** When it was last written with no known cause (no operation, or only timers and tasks): lookAtAnswer. */
+  unknownAt?: number;
 }
 
 export interface HubHooks {

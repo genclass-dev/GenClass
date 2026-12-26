@@ -130,7 +130,7 @@ newer data (search.results). (stale, 0.97; discard 0.98)
 | Detects and acts, Reflex (default from `0.4.0`, `balanced`, held-out moments of apps built with real libraries) | names 53% of the problems rightly, right 88% of the time, 1.2 false names in 100 visits; takes 32% of the possible improvement in `guard` and 55% in `heal`; false interventions 0.08% and 0.47% |
 | Detects, text model (observe, `balanced`, held-out real apps, scored offline) | 75% of duplicate submits, 30% of stale overwrites (`situation-v2.3` slice; 21% on `situation-v2`), 6% of broken state, with the right diagnosis; report gate fitted to keep false detections at or below 2% (real apps) / 3% (simulated) of clean decisions, met on held-out test (exact rate not published) |
 | Acts, text model (guard, `balanced`) | on 7.8% of clear simulated and 7.5% of actionable real-app cases where acting would help; false interventions 0.13% (held-out simulated), 0.00% (held-out real apps) |
-| First-load JavaScript | 108.2 KB gzip with `/auto`, 98.3 KB with `GenClass.init()` ([Performance](#performance)) |
+| First-load JavaScript | 108.7 KB gzip with `/auto`, 98.9 KB with `GenClass.init()` ([Performance](#performance)) |
 | Model (Reflex, `0.4.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, in about 0.2 ms; no worker, no WebAssembly, no download from another host |
 | Text model (only when needed from `0.4.0`: [Costs](#costs)) | 10.2 MB (q8: WASM, and WebGPU without `shader-f16`) or 13.6 MB (fp16: WebGPU with `shader-f16`), downloaded once (at idle up to `0.3.6`, on demand from `0.4.0`) and cached; about 180 ms per decision on one WASM thread (estimated in Node, not in a browser); not loaded on devices reporting 2 GB of memory or less, or on Save-Data |
 | Memory | text model: +190 to 280 MB in the renderer while it is loaded (one pilot app, `0.1.0-beta.3`); Reflex: +16 MB (the text model +138 MB on the same empty page) |
@@ -165,6 +165,9 @@ reported once the model is there, in every mode (`0.4.0`; at most 32 wait, and n
 the text model, situations of a hidden tab are decided when it is visible again, at the possible tier at most; Reflex
 decides them at once (`0.4.0`)
 ([RESULTS.md §11](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#11-observe-mode-detection-in-030-the-possible-tier-and-deferred-situations)).
+In `0.4.0`, a report about a response waits for what your page does with it: when the page writes nothing from it, as
+a correct page does with an old answer, and is not seen to show it, it is a possible one that says so (`decision.wroteNothing`), whatever its
+probability.
 
 **Uncaught errors (`0.4.0`).** An error nobody caught, a promise rejection nobody handles and what you give to
 `rt.reportError()` are reported as the facts they are, in every mode and also before the model is there: what, where,
@@ -323,7 +326,8 @@ FIR is on simulated apps; on held-out real apps it was 0.00% for every profile. 
   stale-typeahead runs (none in 7 of those 11 layers), with 49 false findings in 880 correct-app runs. The 0.2.0
   report gate was fitted on dev data to keep false detections at or below 2% (real apps) / 3% (simulated) of clean
   decisions, and met that on held-out test; the exact rate is not published (RESULTS.md §11; model 0.1.0's exact rates:
-  §1). One recurring pattern in your app can produce many more; `policy.thresholds.report` raises the bar. With the
+  §1). One recurring pattern in your app can produce many more; `policy.thresholds.report` raises the bar (set
+  `detect: "possible"` with it, or old answers your page ignores are reported as likely again). With the
   possible tier, the fit held false detections to at most 5% / 6%; the share of possible ones that are false is not
   measured. Three 0.3.0 runtime fixes (overwritten writes decided in observe on slow devices, the body wait, the idle
   unload) can add likely reports, false ones included, at a rate not measured yet; `detect: "likely"` does not turn them
@@ -1224,8 +1228,8 @@ retraining, which has not been measured
   model's worker, ONNX Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm`
   (3.1 MB brotli; 5.5 MB
   with WebGPU, per the install tests) is never part of your build. In `0.4.0` the code that writes a situation down moved
-  into Reflex's file, and the text model's code and the flow expectations out of the script-tag file: 108.2 KB for
-  `/auto`, 98.3 KB for the main entry and 111.3 KB for the script-tag file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured
+  into Reflex's file, and the text model's code and the flow expectations out of the script-tag file: 108.7 KB for
+  `/auto`, 98.9 KB for the main entry and 111.9 KB for the script-tag file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured
   with Node 22 on the development Mac.
 - **Reflex** (`0.4.0`) answers in the same task, so nothing is held while it thinks, and it has
   no per-minute limit. Measured in Chromium on that laptop: median 0.2 ms, longest 2.1 ms (the text model: 81 and 122 ms); the first ones on a page of a real app take a few milliseconds.

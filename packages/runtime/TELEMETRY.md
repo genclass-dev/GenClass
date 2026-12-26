@@ -245,7 +245,8 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 
 **When:** a decision reported as a detection: never sampled, at most 30 a minute, with its `decision` record; since
 0.3.0 also observe's "possible" ones (`InitOptions.detect`: below the report gate, at or above the eager profile's
-report value).
+report value). In observe (0.4.0), one about a delivered response is sent, with its `decision` record, once the page
+wrote state from the response, or a second or two later (CONTRACT.md section 8).
 
 **Fields:**
 
@@ -257,7 +258,10 @@ report value).
   derived from the decision record: a possible detection is one whose `p` is below `gates.report` and at least the eager
   profile's report value (`gates().possible`, 0.70 with model 0.2.0), which the record does not carry, so `tier` says
   which side of that threshold a near-miss fell on. A decision deferred until the model loaded or the tab was visible
-  again is `"possible"` whatever its `p`. (What the app itself is told about the time the model was loading is more since
+  again is `"possible"` whatever its `p`. In observe, so is one about a delivered response that the page wrote no state
+  from and was not seen to show (0.4.0), whatever its `p`. The event does not say which
+  of the three it is, but a `"possible"` one whose `p` is at or above `gates.report` was either decided late or about a
+  response the page ignored. (What the app itself is told about the time the model was loading is more since
   0.4.0, in every mode and at its own tier: none of that is sent, nor are uncaught errors, their text or their count.) Nothing about
   the page)
 
