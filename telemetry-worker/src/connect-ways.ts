@@ -24,14 +24,15 @@ import { helpLine } from "./help.js";
 import { installedText, INSTALLED_TITLE, waitLine, type Install } from "./installs.js";
 import { esc } from "./escape.js";
 import { agentPrompt, CDN_SCRIPT, RUNTIME_PKG, setupCommand } from "./pages.js";
+import { SHOPIFY_RUNTIME } from "./shopify/store.js";
 
 /** Shopify's own background calls, which GenClass leaves alone on a store (they are slow by design, not the store's). */
 export const SHOPIFY_IGNORE = ["https://*.shopifysvc.com/*", "/.well-known/shopify/", "/api/collect"];
 
-/** The two lines a Shopify store pastes into layout/theme.liquid, above </head>. */
+/** The two lines a Shopify store pastes into layout/theme.liquid, above </head>: the runtime every store runs, not the newest one. */
 export function shopifyLines(token: string): string {
   return `<script>window.GENCLASS_CONFIG=Object.assign(window.GENCLASS_CONFIG||{},{requests:{ignore:${JSON.stringify(SHOPIFY_IGNORE)}}});</script>
-<script src="${CDN_SCRIPT}" data-token="${token}" data-mode="heal" data-visual="fix" data-watch="on" data-analytics="on" defer></script>`;
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SHOPIFY_RUNTIME}" data-token="${token}" data-mode="heal" data-visual="fix" data-watch="on" data-analytics="on" defer></script>`;
 }
 
 /**
