@@ -84,14 +84,13 @@ export interface GenClassRacesFile {
   /**
    * Optional, written by the fixture: what it could and could not do on the page, so the report can tell a run it
    * checked from one it could not. `model`: the fixture's model option. `agent`: null when the agent entry recorded
-   * the witnesses on every page of the app the test went through, else why it did not on one of them (loads.ts, AGENT,
-   * or an error message). `chaosApplied`: how many requests chaos held (null: chaos off). `serviceWorker`: a service
-   * worker controlled the page (page.route, and so chaos, does not see what it handles). `modeOverridden`: the mode a
-   * URL or localStorage switch had asked for, set back to observe. `recorded`: on how many page loads the agent entry
-   * ran (0 with an `agent` that is not null: nothing was recorded; in a file without it, `agent` speaks of the last
-   * page alone). `elsewhere`: the origin of another site's page that could not be recorded, when `agent` does not
-   * speak of it. `framed`: of the requests chaos held, how many an iframe of the app's own sent (nothing is recorded
-   * there).
+   * the witnesses on every page the test went through, else why not on one of them, or what it could not see (loads.ts,
+   * AGENT, or an error message). `chaosApplied`: how many requests chaos held (null: chaos off). `serviceWorker`: a
+   * service worker controlled the page (page.route, and so chaos, does not see what it handles). `modeOverridden`: the
+   * mode a URL or localStorage switch had asked for, set back to observe. `recorded`: on how many page loads the agent
+   * entry ran (0 with an `agent` that is not null: nothing was recorded; in a file without it, `agent` speaks of the
+   * last page alone). `framed`: of the requests chaos held, how many an iframe of the app's own sent (nothing is
+   * recorded there).
    */
   fixture?: RacesFixtureInfo;
   /**
@@ -117,7 +116,6 @@ export interface RacesFixtureInfo {
   serviceWorker: boolean;
   modeOverridden?: string;
   recorded?: number;
-  elsewhere?: string;
   framed?: number;
 }
 

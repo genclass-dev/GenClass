@@ -1,6 +1,6 @@
 // What the fixture and the register entry share (src/session.ts): the plan of a run from the options, the one file
-// per test, which baseURL a test has, and how several contexts of a test become one record. The names, the places and
-// the location are tested through the fixture (fixture.test.ts), which re-exports them.
+// per test, and how several contexts of a test become one record. The names, the places and the location are tested
+// through the fixture (fixture.test.ts), which re-exports them.
 
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nothingCollected, type Collected } from "../src/install.js";
 import { recorderOf, type PageLoad } from "../src/loads.js";
 import { parseRaces } from "../src/schema.js";
-import { baseURLOf, mergeCollected, planRun, racesFileOf, writeRun } from "../src/session.js";
+import { mergeCollected, planRun, racesFileOf, writeRun } from "../src/session.js";
 import { APP, fakeTestInfo } from "./helpers.js";
 
 let root = "";
@@ -20,11 +20,10 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-let clock = 0;
-/** A page that was recorded; the next one came later. */
-const load = (over: Partial<PageLoad> = {}): PageLoad => ({ origin: APP, mode: "observe", model: { state: "off" }, agent: null, recorded: true, from: ++clock, to: clock, ...over });
+/** A page that was recorded and sent requests. */
+const load = (over: Partial<PageLoad> = {}): PageLoad => ({ origin: APP, mode: "observe", model: { state: "off" }, agent: null, recorded: true, sent: true, ...over });
 /** What a context with these pages collected (one recorded page when none are given). */
-const collected = (over: Partial<Collected> = {}, loads: PageLoad[] = [load()]): Collected => ({ ...nothingCollected(), loads, ...recorderOf(loads), ...over });
+const collected = (over: Partial<Collected> = {}, loads: PageLoad[] = [load()]): Collected => ({ ...nothingCollected(), loads, ...recorderOf(loads, over.plans?.length ?? 0), ...over });
 
 describe("session: the plan of a run", () => {
   it("no chaos: seed 1 plus the repeat index, the model skipped", () => {
@@ -43,27 +42,6 @@ describe("session: the plan of a run", () => {
   });
 });
 
-describe("session: a test's baseURL", () => {
-  it("the context's own, else the project's, else the one Playwright makes of its web server's port; none for anything else", () => {
-    const before = process.env.PLAYWRIGHT_TEST_BASE_URL;
-    try {
-      delete process.env.PLAYWRIGHT_TEST_BASE_URL;
-      const info = fakeTestInfo(root);
-      expect(baseURLOf(info)).toBeUndefined();
-      expect(baseURLOf(info, "")).toBeUndefined();
-      expect(baseURLOf(info, 7)).toBeUndefined();
-      process.env.PLAYWRIGHT_TEST_BASE_URL = "http://localhost:3000";
-      expect(baseURLOf(info)).toBe("http://localhost:3000");
-      const own = fakeTestInfo(root, { project: { ...info.project, use: { baseURL: "http://project.test" } } });
-      expect(baseURLOf(own)).toBe("http://project.test");
-      expect(baseURLOf(own, "http://context.test")).toBe("http://context.test");
-    } finally {
-      if (before === undefined) delete process.env.PLAYWRIGHT_TEST_BASE_URL;
-      else process.env.PLAYWRIGHT_TEST_BASE_URL = before;
-    }
-  });
-});
-
 describe("session: several contexts of one test, as one", () => {
   it("detections, witnesses, pages and chaos plans are kept in order; a service worker on any counts, iframe requests are added up", () => {
     const [one, two] = [load(), load()];
@@ -77,7 +55,6 @@ describe("session: several contexts of one test, as one", () => {
       model: { state: "off" },
       agent: null,
       recorded: 2,
-      elsewhere: null,
       plans: [
         { key: "GET /api/a#1", delayMs: 10 },
         { key: "GET /api/a#1", delayMs: 10 },
@@ -98,9 +75,11 @@ describe("session: several contexts of one test, as one", () => {
     expect(mergeCollected([never, collected()])).toMatchObject({ mode: "observe", model: { state: "off" }, agent: null, recorded: 1 });
     const refused = collected({}, [load({ agent: "not-dev-host", recorded: false })]);
     for (const parts of [[collected(), refused], [refused, collected()]]) expect(mergeCollected(parts)).toMatchObject({ agent: "not-dev-host", recorded: 1 });
-    // another site in a context of its own: the baseURL says which is the app
-    const pay = collected({}, [load({ origin: "https://pay.other.test", agent: "blocked", recorded: false })]);
-    expect(mergeCollected([pay, collected()], APP)).toMatchObject({ agent: null, recorded: 1, elsewhere: "https://pay.other.test" });
+    // requests held in one context, and none recorded in any
+    const silent = collected({}, [load({ sent: false })]);
+    const held = collected({ plans: [{ key: "GET /api/a#1", delayMs: 10 }] }, [load({ sent: false })]);
+    expect(mergeCollected([silent, held])).toMatchObject({ agent: "requests-unseen", recorded: 2 });
+    expect(mergeCollected([collected(), held])).toMatchObject({ agent: null, recorded: 2 });
   });
 });
 
@@ -128,14 +107,14 @@ describe("session: the file of a test", () => {
     expect(readdirSync(join(root, "races"))).toHaveLength(1);
   });
 
-  it("carries what could not be recorded: why, on how many pages it could, another site's page and requests from an iframe, each only when there is one", () => {
+  it("carries what could not be recorded: why, on how many pages it could, and requests from an iframe when there were some", () => {
     const info = fakeTestInfo(root);
     const plan = planRun({ chaos: true }, info);
-    const long = `https://${"x".repeat(700)}.test`;
-    const some = collected({ framed: 2, serviceWorker: true, modeOverridden: "guard" }, [load(), load({ agent: "hooks-held" }), load({ origin: long, agent: "blocked", recorded: false })]);
+    const some = collected({ framed: 2, serviceWorker: true, modeOverridden: "guard" }, [load(), load({ agent: "hooks-held" }), load({ agent: "blocked", recorded: false })]);
     const { fixture } = racesFileOf(info, plan, some);
-    expect(fixture).toEqual({ model: "skip", agent: "hooks-held", chaosApplied: 0, serviceWorker: true, modeOverridden: "guard", recorded: 2, elsewhere: expect.stringMatching(/^https:\/\/x+…$/), framed: 2 });
-    // cut to what the format takes, so the file is read again
+    expect(fixture).toEqual({ model: "skip", agent: "hooks-held", chaosApplied: 0, serviceWorker: true, modeOverridden: "guard", recorded: 2, framed: 2 });
+    // a message is cut to what the format takes, so the file is read again
+    expect(racesFileOf(info, plan, collected({}, [load({ agent: "x".repeat(700), recorded: false })])).fixture?.agent).toMatch(/^x{599}…$/);
     expect(parseRaces(JSON.stringify(racesFileOf(info, plan, some)))).toMatchObject({ ok: true, file: { fixture } });
     expect(racesFileOf(info, plan, collected({}, [])).fixture).toEqual({ model: "skip", agent: "not-loaded", chaosApplied: 0, serviceWorker: false, recorded: 0 });
   });

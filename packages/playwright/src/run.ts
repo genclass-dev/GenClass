@@ -31,8 +31,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_OUT_DIR, ENV, flagOf, isOff, type Env } from "./env.js";
 import { displayPath, readRacesDirs } from "./files.js";
-import { findRuntimeDir, OldRuntimeError } from "./install.js";
-import { buildSummary, checkedTests, noneChecked, notCheckedLines, pagelessTests } from "./summarize.js";
+import { findRuntimeDir, RuntimeVersionError } from "./install.js";
+import { buildSummary, checkedTests, filesOf, noneChecked, notCheckedLines } from "./summarize.js";
 import { RACES_SCHEMA, type RacesFileInput } from "./types.js";
 import { isModuleFile, resolveConfig, wrapperConfigName, wrapperConfigSource, type ConfigLocation } from "./wrapper.js";
 
@@ -241,11 +241,9 @@ export function runSummary(i: RunSummaryInput): string {
     lines.push(`GenClass: no race file in ${i.dir}. One is written for each test that opens a browser context while GenClass is on.`);
   } else {
     const t = s.totals;
-    const { none, part } = s.notChecked;
-    const noResult = s.files > 0 && checkedTests(s) === 0;
-    const why = notCheckedLines(s);
+    const { none, part, noPage } = s.notChecked;
     const where = `GenClass: ${count(s.files, "race file")} in ${i.dir} (${count(t.tests, "test")})`;
-    if (noResult) lines.push(`${where}, but ${lower(noneChecked(s))}:`, ...[...why, ...pagelessTests(s)].map((line) => `  - ${line}`));
+    if (s.files > 0 && checkedTests(s) === 0) lines.push(`${where}, but ${lower(noneChecked(s))}.`);
     else lines.push(`${where}: ${count(t.signatures, "signature")} in ${count(t.testsWithSignatures, "test")}, ${t.reproducible} reproducible (flagged in ${s.minSeeds} or more seeds of the same test).`);
     let shown = 0;
     for (const test of s.tests) {
@@ -258,12 +256,9 @@ export function runSummary(i: RunSummaryInput): string {
       }
     }
     if (t.signatures > shown) lines.push(`  and ${count(t.signatures - shown, "more signature")}`);
-    if (!noResult) {
-      const files = (c: typeof none): string => `${c.files} of ${count(s.files, "file")}${c.tests ? ` (${count(c.tests, "test")} in every seed)` : ""}`;
-      if (none.files) lines.push(`  Not checked: ${files(none)}`);
-      if (part.files) lines.push(`  Not checked in full: ${files(part)}`);
-      lines.push(...why.map((line) => `    - ${line}`), ...pagelessTests(s).map((line) => `  ${line}`));
-    }
+    if (none.files) lines.push(`  Not checked: ${filesOf(none, s)}`, ...notCheckedLines(none).map((line) => `    - ${line}`));
+    if (part.files) lines.push(`  Not checked in full: ${filesOf(part, s)}`, ...notCheckedLines(part).map((line) => `    - ${line}`));
+    if (noPage.files) lines.push(`  No page GenClass could run on: ${filesOf(noPage, s)}`);
     if (s.chaosIdle) lines.push(`  Chaos was on but held no request: nothing matched its filter (${ENV.match}), or a route of the tests or a service worker answered first.`);
     if (s.skipped.length) lines.push(`  ${count(s.skipped.length, "file")} in that directory could not be read as a race file`);
     lines.push(`  The report: ${i.report}`);
@@ -347,8 +342,8 @@ export async function runCommand(argv: readonly string[], io: RunIo): Promise<nu
       runtimeDir = findRuntimeDir(given ? resolve(io.cwd, given) : undefined, io.cwd);
     } catch (e) {
       const none = ` Install @genclass/runtime in this project, or set ${ENV.runtimeDir} to its dist/ directory. In a project that has neither @genclass/runtime nor @genclass/playwright, npx fetches both: npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run`;
-      // one that is too old is there: its own message says what to do
-      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run.${e instanceof OldRuntimeError ? "" : none}\n`);
+      // one that cannot be used is there: its own message says what to do
+      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run.${e instanceof RuntimeVersionError ? "" : none}\n`);
       return 2;
     }
     const notesFile = join(io.tmpdir, `genclass-playwright-${io.id}.notes`);

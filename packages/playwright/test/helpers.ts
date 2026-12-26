@@ -73,7 +73,7 @@ export const FIXTURE_REPORT = [
 export function fakeRuntimeDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "genclass-rt-"));
   writeFileSync(join(dir, "genclass.global.js"), "/* the script-tag build */\n");
-  writeFileSync(join(dir, "agent.js"), "export function connectAgent() {}\n");
+  writeFileSync(join(dir, "agent.js"), "function connectAgent() {}\nexport { connectAgent };\n");
   return dir;
 }
 
@@ -95,8 +95,8 @@ export function fakeTestInfo(root: string, over: Partial<TestInfoLike> = {}): Te
 
 type RouteHandler = (route: RouteLike, request: RequestLike) => Promise<void> | void;
 
-/** What the page script's collect() answers on a page whose runtime started and whose agent entry connected (without its `doc` and `origin`). */
-export const PAGE_OK = { mode: "observe", model: { state: "off" }, agent: null, recorded: true, serviceWorker: false };
+/** What the page script's collect() answers on a page that was recorded and sent requests (without its `doc` and `origin`). */
+export const PAGE_OK = { mode: "observe", model: { state: "off" }, agent: null, recorded: true, sent: true, serviceWorker: false };
 /** The origin of a fake page that is given none. */
 export const APP = "http://app.test";
 
@@ -144,9 +144,9 @@ export interface FakeContext {
   browser(): FakeBrowser | null;
   close(...args: unknown[]): Promise<void>;
   /**
-   * A page of the context hands an item to Node through the context's binding, as the page script does, which adds its
-   * document and origin to what it says about itself: `page` when given, else the context's first page (a context that
-   * has none yet calls without one).
+   * A page of the context hands an item to Node through the context's binding, as the page script does, which says
+   * which document it is about when it speaks of itself (`{ t: "page" }`): `page` when given, else the context's first
+   * page (a context that has none yet calls without one).
    */
   push(item: unknown, page?: FakePage): void;
   /** Anything of GenClass is on it. */
@@ -284,8 +284,7 @@ export function fakePlaywright(): FakePlaywright {
       this.owner?.open.delete(this);
     }
     push(item: unknown, page: FakePage | undefined = this.opened[0]): void {
-      const t = (item as { t?: unknown } | null)?.t;
-      const own = page && (t === "status" || t === "agent") ? { doc: page.doc, origin: page.origin, ...(item as object) } : item;
+      const own = page && (item as { t?: unknown } | null)?.t === "page" ? { doc: page.doc, origin: page.origin, ...(item as object) } : item;
       this.exposed.get(CONTEXT_BINDING)?.({ context: this, page, frame: undefined }, own);
     }
     instrumented(): boolean {

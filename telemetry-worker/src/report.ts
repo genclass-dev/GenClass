@@ -283,6 +283,8 @@ export interface PullRequest {
   url: string;
   flagged: number;
   fresh: number;
+  /** Earlier findings the last commit's tests say nothing about. */
+  unchecked: number;
   closed: boolean;
   updated: string;
 }
@@ -738,6 +740,7 @@ export async function pullRequests(db: D1Like, projectIds: string[], from: strin
       url: `https://github.com/${name}/pull/${r.number}`,
       flagged: findings.filter((f) => f.status === "new" || f.status === "still").length,
       fresh: findings.filter((f) => f.status === "new").length,
+      unchecked: findings.filter((f) => f.status === "not-run").length,
       closed: !!r.closed,
       updated: r.updated,
     });

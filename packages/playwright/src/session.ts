@@ -55,7 +55,7 @@ export interface TestInfoLike {
   retry?: number;
   /** The test's status when the fixture finishes ("skipped": no file is written). */
   status?: string;
-  project: { name: string; testDir: string; outputDir?: string; use?: { baseURL?: string } };
+  project: { name: string; testDir: string; outputDir?: string };
   config: { configFile?: string; rootDir: string };
 }
 
@@ -98,14 +98,6 @@ export function locationOf(info: TestInfoLike, root: string | undefined = proces
   const rel = relative(base, info.file).split(sep).join("/");
   if (!rel || rel === ".." || rel.startsWith("../") || isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return undefined;
   return { file: rel, line };
-}
-
-/**
- * Playwright's baseURL for a test: the one `given` (the context's own option), else the project's, else the one
- * Playwright makes of its web server's port and hands its workers in PLAYWRIGHT_TEST_BASE_URL.
- */
-export function baseURLOf(info: TestInfoLike, given?: unknown): string | undefined {
-  return [given, info.project.use?.baseURL, process.env.PLAYWRIGHT_TEST_BASE_URL].find((u): u is string => typeof u === "string" && u !== "");
 }
 
 export interface GenClassRun {
@@ -151,7 +143,6 @@ export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collec
       serviceWorker: collected.serviceWorker,
       ...(collected.modeOverridden ? { modeOverridden: collected.modeOverridden } : {}),
       recorded: collected.recorded,
-      ...(collected.elsewhere ? { elsewhere: collected.elsewhere } : {}),
       ...(collected.framed ? { framed: collected.framed } : {}),
     },
     location: locationOf(info),
@@ -173,7 +164,7 @@ export function writeRun(info: TestInfoLike, outDir: string | undefined, plan: R
  * What several contexts of one test collected, as one: detections, witnesses and chaos plans in the order given, the
  * mode switch of the first that reported one, and one answer worked out from the pages of all of them (loads.ts).
  */
-export function mergeCollected(parts: readonly Collected[], baseURL?: string): Collected {
+export function mergeCollected(parts: readonly Collected[]): Collected {
   const out = nothingCollected();
   for (const c of parts) {
     out.records.push(...c.records);
@@ -184,7 +175,7 @@ export function mergeCollected(parts: readonly Collected[], baseURL?: string): C
     if (c.serviceWorker) out.serviceWorker = true;
     if (out.modeOverridden === null) out.modeOverridden = c.modeOverridden;
   }
-  return { ...out, ...recorderOf(out.loads, baseURL) };
+  return { ...out, ...recorderOf(out.loads, out.plans.length) };
 }
 
 /** The key under which the register entry (worker.ts) keeps its state on globalThis: one per process. */
@@ -208,15 +199,15 @@ function coveredByRegister(page: PageLike): boolean {
  * Starts GenClass on a page for one test: installs the runtime (and chaos), and returns what to call when the test
  * ends. Inert when `enabled` is false, and on a page whose browser context the register entry
  * (`@genclass/playwright/register`) already covers: that context has the runtime and its file is written there, with
- * the options the environment gave. `baseURL`: the test's, when it is not the project's.
+ * the options the environment gave.
  */
-export async function startGenClass(page: PageLike, options: GenClassOptions | undefined, info: TestInfoLike, baseURL?: string): Promise<{ finish(): Promise<GenClassRun> }> {
+export async function startGenClass(page: PageLike, options: GenClassOptions | undefined, info: TestInfoLike): Promise<{ finish(): Promise<GenClassRun> }> {
   const o = options ?? {};
   const empty: GenClassRun = { collected: null, file: null, path: null };
   if (o.enabled === false) return { finish: async () => empty };
   const plan = planRun(o, info);
   if (coveredByRegister(page)) return { finish: async () => empty };
-  const session = await install(page, { runtimeDir: o.runtimeDir, model: plan.model, modelUrl: o.modelUrl, chaos: plan.chaos, baseURL: baseURLOf(info, baseURL) });
+  const session = await install(page, { runtimeDir: o.runtimeDir, model: plan.model, modelUrl: o.modelUrl, chaos: plan.chaos });
   return {
     async finish(): Promise<GenClassRun> {
       const collected = await session.finish();

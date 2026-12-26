@@ -47,9 +47,9 @@ describe("schema: accepted files", () => {
     expect(validateRaces({ ...ok, model: null, chaos: null })).toMatchObject({ ok: true, file: { model: null, chaos: null } });
   });
 
-  it("fixture: on how many pages the recorder ran, another site's page and requests from an iframe, each optional; anything else in it is left out", () => {
+  it("fixture: on how many pages the recorder ran and requests from an iframe, each optional; anything else in it is left out", () => {
     const fixture = { model: "skip", agent: null, chaosApplied: null, serviceWorker: false };
-    const whole = { ...fixture, modeOverridden: "heal", recorded: 2, elsewhere: "https://docs.other.test", framed: 1 };
+    const whole = { ...fixture, modeOverridden: "heal", recorded: 2, framed: 1 };
     for (const [given, kept] of [[fixture, fixture], [whole, whole], [{ ...fixture, recorded: 0, framed: 0 }, { ...fixture, recorded: 0, framed: 0 }], [{ ...whole, entry: "register", newer: { x: 1 } }, whole]] as const) {
       const r = validateRaces({ ...ok, fixture: given });
       expect(r.ok && r.file.fixture).toEqual(kept);
@@ -59,8 +59,6 @@ describe("schema: accepted files", () => {
       [{ recorded: -1 }, "fixture.recorded: expected a whole number when present, got -1"],
       [{ recorded: 1.5 }, "fixture.recorded: expected a whole number when present, got 1.5"],
       [{ framed: null }, "fixture.framed: expected a whole number when present, got null"],
-      [{ elsewhere: 1 }, "fixture.elsewhere: expected a string when present, got 1"],
-      [{ elsewhere: "x".repeat(601) }, "fixture.elsewhere: expected at most 600 characters, got 601"],
     ] as const) {
       expect(validateRaces({ ...ok, fixture: { ...fixture, ...bad } })).toEqual({ ok: false, errors: [error] });
     }

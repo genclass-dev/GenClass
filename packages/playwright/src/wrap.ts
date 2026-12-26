@@ -42,8 +42,8 @@
 //   - only public Playwright API, by shape: no import of Playwright, and no private member apart from the one
 //     shape-checked read of rule 1, which nothing depends on.
 
-import { ASK_CAP_MS, CONTEXT_BINDING, install, nothingCollected, type Collected, type OpenPageLike, type PagesLike, type Patience, type RequestLike, type RouteLike, type Session } from "./install.js";
-import { baseURLOf, mergeCollected, planRun, writeRun, type GenClassOptions, type RunPlan, type TestInfoLike } from "./session.js";
+import { CONTEXT_BINDING, install, nothingCollected, type Collected, type OpenPageLike, type PagesLike, type RequestLike, type RouteLike, type Session } from "./install.js";
+import { mergeCollected, planRun, writeRun, type GenClassOptions, type RunPlan, type TestInfoLike } from "./session.js";
 
 /** Marks a function this module put on a prototype (a registered symbol: the same in every copy of the module). */
 export const WRAPPED = Symbol.for("@genclass/playwright/wrapped");
@@ -96,10 +96,6 @@ interface TestRun {
   sessions: ContextSession[];
   /** Contexts being instrumented right now (a run is kept while one is). */
   attaching: number;
-  /** Playwright's baseURL: that of its first context that has one. */
-  baseURL: string | undefined;
-  /** How long its pages may still be waited for, all contexts together. */
-  patience: Patience;
   /** Where its file was written last (null: not yet, or the test was skipped). */
   path: string | null;
 }
@@ -118,8 +114,8 @@ interface ContextMethods {
   close(...args: unknown[]): unknown;
 }
 
-/** Runs after a wrapped call resolved, with its value and the options it was given. Never rejects. */
-type After = (value: unknown, options?: unknown) => Promise<void>;
+/** Runs after a wrapped call resolved, with its value. Never rejects. */
+type After = (value: unknown) => Promise<void>;
 /** Runs before a wrapped close, with the object being closed: a promise to wait for, or null for nothing to do. Never rejects. */
 type Before = (target: unknown) => Promise<void> | null;
 
@@ -155,11 +151,11 @@ export function hookOf(info: TestInfoLike): string | undefined {
 }
 
 /** The result as it was; when it is a promise, `hook` runs on its value before the caller gets it. */
-function after(result: unknown, hook: After, options?: unknown): unknown {
+function after(result: unknown, hook: After): unknown {
   if (!isThenable(result)) return result;
   return result.then(async (value) => {
     try {
-      await hook(value, options);
+      await hook(value);
     } catch {
       /* never the caller's problem */
     }
@@ -179,7 +175,7 @@ function browserTypeMethods(originals: Partial<BrowserTypeMethods>, browser: Aft
       return after(super.launch(...args), browser);
     }
     override launchPersistentContext(...args: unknown[]): unknown {
-      return after(super.launchPersistentContext(...args), context, args[1]);
+      return after(super.launchPersistentContext(...args), context);
     }
     override connect(...args: unknown[]): unknown {
       return after(super.connect(...args), browser);
@@ -196,7 +192,7 @@ function browserMethods(originals: Partial<BrowserMethods>, context: After, clos
   Originals.prototype = originals;
   class Browser extends Originals {
     override newContext(...args: unknown[]): unknown {
-      return after(super.newContext(...args), context, args[0]);
+      return after(super.newContext(...args), context);
     }
     override close(...args: unknown[]): unknown {
       const pending = closing(this);
@@ -295,9 +291,9 @@ export class Wrapper {
   /**
    * Puts GenClass on a context for the test running now. False (and the context untouched) when no test is running,
    * when a beforeAll or afterAll hook is (the context is then shared by several tests), when the context already has
-   * it, or when it could not be done. `options`: what the context was made with.
+   * it, or when it could not be done.
    */
-  async attach(context: unknown, options?: unknown): Promise<boolean> {
+  async attach(context: unknown): Promise<boolean> {
     try {
       if (!isContext(context) || this.sessions.has(context) || this.deps.contexts?.has(context)) return false;
       let info: TestInfoLike;
@@ -314,8 +310,6 @@ export class Wrapper {
       }
       const run = this.runOf(info);
       const o = this.deps.options;
-      const baseURL = baseURLOf(info, isObject(options) ? (options as { baseURL?: unknown }).baseURL : undefined);
-      run.baseURL ??= baseURL;
       // from here on the context is this wrapper's, even if the next step fails: the fixture must not install on its
       // pages over a half-installed context
       this.deps.contexts?.add(context);
@@ -329,7 +323,7 @@ export class Wrapper {
           if (session) this.outlive(session);
           return false;
         };
-        const installed = await install(pagesOf(context), { runtimeDir: o.runtimeDir, model: run.plan.model, modelUrl: o.modelUrl, chaos: run.plan.chaos, binding: CONTEXT_BINDING, live, baseURL, patience: run.patience });
+        const installed = await install(pagesOf(context), { runtimeDir: o.runtimeDir, model: run.plan.model, modelUrl: o.modelUrl, chaos: run.plan.chaos, binding: CONTEXT_BINDING, live });
         session = { run, install: installed, collected: null, done: null };
         this.sessions.set(context, session);
         run.sessions.push(session);
@@ -428,18 +422,18 @@ export class Wrapper {
     this.wrapBrowser(browser);
   };
 
-  private readonly afterNewContext: After = (context, options) =>
+  private readonly afterNewContext: After = (context) =>
     this.settled("putting GenClass on a browser context", async () => {
       this.wrapContext(context);
-      await this.attach(context, options);
+      await this.attach(context);
     });
 
-  private readonly afterPersistentContext: After = (context, options) =>
+  private readonly afterPersistentContext: After = (context) =>
     this.settled("putting GenClass on a persistent context", async () => {
       this.wrapContext(context);
       const browser = isObject(context) && typeof (context as { browser?: unknown }).browser === "function" ? (context as { browser(): unknown }).browser() : null;
       if (browser) this.wrapBrowser(browser);
-      await this.attach(context, options);
+      await this.attach(context);
     });
 
   // A context that was collected already closes at once; one that is being collected right now (a second close, or
@@ -518,7 +512,7 @@ export class Wrapper {
         for (const s of r.sessions) this.outlive(s);
         if (r.sessions.every((s) => s.collected !== null)) this.runs.delete(k);
       }
-      run = { key, info, plan: planRun(this.deps.options, info), sessions: [], attaching: 0, baseURL: undefined, patience: { ms: ASK_CAP_MS }, path: null };
+      run = { key, info, plan: planRun(this.deps.options, info), sessions: [], attaching: 0, path: null };
       this.runs.set(key, run);
     }
     return run;
@@ -540,7 +534,7 @@ export class Wrapper {
   /** One file per test: its contexts merged (one still open gives what it handed over so far). Never throws. */
   private write(run: TestRun): void {
     try {
-      const collected = mergeCollected(run.sessions.map((s) => s.collected ?? s.install.snapshot()), run.baseURL);
+      const collected = mergeCollected(run.sessions.map((s) => s.collected ?? s.install.snapshot()));
       run.path = writeRun(run.info, this.deps.options.outDir, run.plan, collected).path ?? run.path;
     } catch (e) {
       this.note(`could not write the race file: ${message(e)}`);

@@ -721,8 +721,8 @@ describe("github app: no address in a race file's text reaches GitHub as a link 
     expect(body).toContain(`Detection, odd www${Z}.evil.example`);
     expect(body).toContain(`Note: The artifacts of the workflow run "e2e https:${Z}//evil.example www${Z}.evil.example" could not be listed.`);
     expect(check.summary).toContain(`Note: The artifacts of the workflow run "e2e https:${Z}//evil.example www${Z}.evil.example" could not be listed.`);
-    expect(check.text).toContain(`mode observe http:${Z}//evil.example`);
-    // an operation is shown as code, where GitHub links nothing, as it was written
+    // a mode that is none, and an operation, are shown as code, where GitHub links nothing, as they were written
+    expect(check.text).toContain("mode `observe http://evil.example`");
     expect(body).toContain("`POST https://api.evil.example/orders`");
     // the links the app writes itself are still links
     expect(body).toContain("[What the lines mean](https://example.test/docs)");

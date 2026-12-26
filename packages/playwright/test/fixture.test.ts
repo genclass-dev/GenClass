@@ -42,7 +42,7 @@ beforeEach(() => {
   runtimeDir = join(root, "rt");
   mkdirSync(runtimeDir, { recursive: true });
   writeFileSync(join(runtimeDir, "genclass.global.js"), "/* build */\n");
-  writeFileSync(join(runtimeDir, "agent.js"), "export function connectAgent() {}\n");
+  writeFileSync(join(runtimeDir, "agent.js"), "function connectAgent() {}\nexport { connectAgent };\n");
 });
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });

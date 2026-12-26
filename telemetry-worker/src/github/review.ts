@@ -28,9 +28,12 @@
 //   check may fail a pull request (`check.fail_on`), a first read that is not whole and does not fail gives no result
 //   at all: the check stays in progress and says what could not be read (renderUnsettled).
 // - "Nothing flagged" counts the tests GenClass checked. One it could not check in full in any seed (it did not start
-//   on a page, or could not record there) is counted apart, with why, in the summariser's words; the check is then
-//   neutral, never a success, and an earlier finding of that test is "not checked in this run", never "not flagged".
-//   A test that opened no page GenClass could run on is counted apart too; it does not keep the check from passing.
+//   on a page, or could not record there) is counted apart, with why, in the summariser's words, and the check is then
+//   neutral, never a success. A test that opened no page GenClass could run on is counted apart too; that alone does
+//   not keep the check from passing.
+// - An earlier finding is "not flagged now" only where GenClass looked again: its test was checked in full under a seed
+//   it was seen with, or in every file. Else it is "not checked in this run", also next to a new finding of the same
+//   test, and while its test is in the run the check is neutral and says so.
 // - There are two commands that run a finding's test again with GenClass on its pages, and which one does depends on
 //   how the suite was set up, which nothing here knows: both are given, each with whom it is for (reproduceCommands).
 // - A check says it waits only while its commit's test run can still report. When nothing more will be read for a
@@ -217,11 +220,13 @@ export interface Unlisted {
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** GenClass checked the finding's test in full under a seed the finding was seen with, or in every file it has. */
+const lookedAgain = (f: StoredFinding, t: TestSummary | undefined): boolean => !!t && (f.seeds.some((n) => t.checkedSeeds.includes(n)) || !(t.none.files || t.part.files || t.noPage));
+
 /**
  * Fold a commit's race summary into the pull request's findings. `summary` null (no race files for this commit yet)
  * changes nothing. A finding in the files is "new" the first time and "still" on a later commit; one that is absent
- * is "gone" when its test was checked in these files, and "not-run" when it is not in them or GenClass could check it
- * in full in none of its seeds. Numbers are never reused.
+ * is "gone" when GenClass looked again (lookedAgain), and "not-run" when it did not. Numbers are never reused.
  * `partial`: some of the commit's race files could not be read this time. A finding that was flagged in this same
  * commit's files before, and whose test is not in what was read now, then stays as it was: an unread file is not a
  * run without the finding.
@@ -239,7 +244,7 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
 
   const sameCommit = prev.evidence === headSha;
   const short = shortSha(headSha);
-  const checked = new Set(summary.tests.filter((t) => t.coverage === "checked").map((t) => plain(t.test, 240)));
+  const tests = new Map(summary.tests.map((t) => [plain(t.test, 240), t]));
   for (const t of summary.tests) for (const s of t.signatures) live.set(await fingerprint(t.test, s.sig), { sig: s, test: t });
 
   for (const f of state.findings) {
@@ -250,7 +255,7 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
       f.seeds = hit.sig.seeds.slice(0, 20);
       f.of = hit.test.seeds.length;
       f.last = short;
-    } else if (checked.has(f.test)) f.status = "gone";
+    } else if (lookedAgain(f, tests.get(f.test))) f.status = "gone";
     else if (!(o.partial && sameCommit && (f.status === "new" || f.status === "still"))) f.status = "not-run";
   }
   const known = new Set(state.findings.map((f) => f.fp));
@@ -426,6 +431,13 @@ function seenText(f: StoredFinding): string {
 /** The sentence for findings over MAX_FINDINGS: flagged in this commit's files, counted, and not numbered or listed. */
 const unlistedLine = (u: Unlisted): string => `${plural(u.n, "more finding")} flagged at this commit ${u.n === 1 ? "is" : "are"} not listed: at most ${MAX_FINDINGS} are kept for a pull request.`;
 
+/** How many earlier findings this run says nothing about although their test is in it, as part of a first line. */
+function unsettled(m: Pick<ReviewModel, "findings" | "summary">): string[] {
+  const ran = new Set(m.summary?.tests.map((t) => plain(t.test, 240)));
+  const n = m.findings.filter((f) => f.status === "not-run" && ran.has(f.test)).length;
+  return n ? [`${plural(n, "earlier finding")} not checked`] : [];
+}
+
 /** The first line of a review: counts, in the summariser's words. */
 export function headline(m: Pick<ReviewModel, "findings" | "summary" | "ci" | "headSha" | "unlisted">): string {
   const at = code(shortSha(m.headSha));
@@ -438,7 +450,7 @@ export function headline(m: Pick<ReviewModel, "findings" | "summary" | "ci" | "h
   }
   if (unread(m.summary)) return `No race file could be read for ${at}: ${plural(m.summary.skipped.length, "file")} skipped. The report lists each with why.`;
   const checked = checkedTests(m.summary);
-  const rest = [...uncheckedTests(m.summary), ...pagelessTests(m.summary)];
+  const rest = [...unsettled(m), ...uncheckedTests(m.summary), ...pagelessTests(m.summary)];
   if (!now.length && !more) {
     const parts = [checked ? `**Nothing flagged** in ${plural(checked, "test")} at ${at}` : `**${noneChecked(m.summary)}** at ${at}`, ...rest];
     if (gone) parts.push(`${plural(gone, "earlier finding")} not flagged now`);
@@ -590,12 +602,12 @@ export function renderCheck(m: ReviewModel, o: CheckOptions = { entitled: true }
   const read = m.summary !== null && !unread(m.summary);
   // a test GenClass could check in full in no seed is no result either: nothing flagged there is not a success
   const checked = m.summary ? checkedTests(m.summary) : 0;
-  const off = m.summary ? uncheckedTests(m.summary) : [];
+  const off = m.summary ? [...unsettled(m), ...uncheckedTests(m.summary)] : [];
   let title: string;
   if (!m.summary) title = m.ci.state === "pending" ? "Waiting for this commit's test run" : "No race files for this commit";
   else if (!read) title = "No race file could be read";
   else if (flagged) title = [plural(flagged, "finding"), `${rep} reproducible`, ...off].join(", ");
-  else title = checked ? [`Nothing flagged in ${plural(checked, "test")}`, ...off].join(", ") : noneChecked(m.summary);
+  else title = checked ? [`Nothing flagged in ${plural(checked, "test")}`, ...off].join(", ") : [noneChecked(m.summary), ...unsettled(m)].join(", ");
   const fail = read && ((m.settings.check.failOn === "any" && flagged > 0) || (m.settings.check.failOn === "reproducible" && rep > 0));
   const conclusion: CheckOutput["conclusion"] = waiting ? null : fail ? "failure" : read && !m.partial && !flagged && checked > 0 && !off.length ? "success" : "neutral";
 

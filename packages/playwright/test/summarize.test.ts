@@ -134,9 +134,9 @@ describe("summarize: groups, ordering and the other sections", () => {
     expect(only).not.toContain("not ready");
   });
 
-  it("escapes mode values like any other text from the files", () => {
+  it("a mode that is none is shown as code: it is what a file says", () => {
     const md = summarize([{ name: "a.json", content: file("t", 1, [], { mode: "observe *x* @team" }) }]);
-    expect(md).toContain(` · mode observe \\*x\\* @${Z}team\n`);
+    expect(md).toContain(" · mode `observe *x* @team`\n");
   });
 
   it("escapes markdown in test names and evidence, and keeps backticks inside code spans", () => {
@@ -233,8 +233,8 @@ describe("summarize: nothing in the comment links an issue or mentions anyone on
     expect(md).toContain(`## Races https:${Z}//evil.example\n`);
     expect(md).toContain(`### cart.spec.ts > regression https:${Z}//github.com/vercel/next.js/issues/1 www${Z}.evil.example\n`);
     expect(md).toContain(`  > (http:${Z}//evil.example/login) and \\[x\\](https:${Z}//evil.example) or www${Z}.evil.example/path\n`);
-    expect(md).toContain(` · mode observe http:${Z}//evil.example\n`);
-    // what a page said, and the operation, are shown as code, as they were written: GitHub links nothing inside a code span
+    // what a page or a file said, and the operation, are shown as code, as they were written: GitHub links nothing inside a code span
+    expect(md).toContain(" · mode `observe http://evil.example`\n");
     expect(md).toContain("- 1 file: GenClass's recorder could not run in the page the test ended on: `see https://evil.example/agent`\n");
     expect(md).toContain("`GET https://api.example/items`");
     // nowhere else in the report: a scheme followed by "://", or "www."

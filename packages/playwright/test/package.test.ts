@@ -120,7 +120,7 @@ describe("package: how Playwright finds the reporter and the fixture", () => {
       expect(text, f).not.toMatch(/\bimport\s*\(\s*["'`](?:@playwright|playwright)/);
     }
     const register = readFileSync(join(pkgDir, "dist", "register.js"), "utf8");
-    expect(register).toContain("function genclassPageScript(cfg, runGlobal)");
+    expect(register).toContain("function genclassPageScript(cfg, runGlobal, runRecorder)");
     // each wrapped method calls the original through super, under its own name (see src/wrap.ts)
     for (const m of ["launch", "launchPersistentContext", "connect", "connectOverCDP", "newContext", "close"]) expect(register, m).toContain(`super.${m}(...args)`);
     expect(readFileSync(join(pkgDir, "dist", "run.js"), "utf8")).toContain('new URL("./register.js", import.meta.url)');
@@ -133,7 +133,7 @@ describe("package: how Playwright finds the reporter and the fixture", () => {
     expect(typeof mod.startGenClass).toBe("function");
     const text = readFileSync(join(pkgDir, "dist", "fixture.js"), "utf8");
     // the page script is serialised with toString() at run time: the bundle must keep it a plain function
-    expect(text).toContain("function genclassPageScript(cfg, runGlobal)");
+    expect(text).toContain("function genclassPageScript(cfg, runGlobal, runRecorder)");
     expect(text).toContain("__GENCLASS_PLAYWRIGHT__");
   });
 });

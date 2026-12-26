@@ -1,63 +1,68 @@
 // The part of the fixture that runs in the page (src/page.ts), run here in Node with stand-ins for the few globals it
-// reads: what it hands over about the page it is in and its recorder (the agent entry), when it does, where it leaves
-// without a word, and when it says that it cannot see React's state. The real thing in a real page is test/e2e.
+// reads: what it hands over about the page it is in and when it does, how it connects its recorder (the agent entry),
+// where it leaves without a word, what it cannot see and says so, and how it starts in a window the app opened. The
+// real thing in a real page is test/e2e.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT } from "../src/loads.js";
-import { genclassPageScript, type PageScriptConfig } from "../src/page.js";
+import { genclassPageScript, type PageScriptConfig, type RecorderExports } from "../src/page.js";
 
 type Item = Record<string, unknown>;
 interface Api {
-  collect(): Item;
-  settled(): Promise<Item>;
+  collect(): Item | null;
 }
 
 const g = globalThis as unknown as Record<string, unknown>;
-const NAMES = ["window", "document", "location", "navigator", "addEventListener", "EventTarget", "GENCLASS_CONFIG", "GenClass", "__GENCLASS_PLAYWRIGHT__", "__REACT_DEVTOOLS_GLOBAL_HOOK__", "__take"];
+const NAMES = ["window", "top", "document", "location", "navigator", "opener", "performance", "fetch", "addEventListener", "dispatchEvent", "EventTarget", "GENCLASS_CONFIG", "GenClass", "__GENCLASS_PLAYWRIGHT__", "__REACT_DEVTOOLS_GLOBAL_HOOK__", "__take"];
+const AGENT_URL = "http://127.0.0.1:9";
+const cfg: PageScriptConfig = { base: "/__genclass__/", model: false, agentUrl: AGENT_URL, binding: "__take" };
 let saved: Record<string, PropertyDescriptor | undefined> = {};
-let dir = "";
 let items: Item[] = [];
-let leave: (() => void)[] = [];
+/** The page's listeners, by event. A document written anew has none left. */
+let heard = new Map<string, ((e: unknown) => void)[]>();
 /** The runtime's listeners, by event: what the page script subscribed to. */
 let listeners: Record<string, ((v?: unknown) => void)[]> = {};
+/** What the recorder saw so far. */
+let witnesses: unknown[] = [];
 const put = (name: string, value: unknown): void => void Object.defineProperty(g, name, { configurable: true, writable: true, value });
 
-/** A directory with an agent entry of its own, as the base the page script loads it from. */
-function entryAt(name: string, source: string): string {
-  mkdirSync(join(dir, name));
-  writeFileSync(join(dir, name, "agent.js"), source);
-  return `${pathToFileURL(join(dir, name)).href}/`;
-}
-
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "genclass-page-"));
-  writeFileSync(join(dir, "agent.js"), "export function connectAgent() { return { reason: null, witnesses: () => [] }; }\n");
   saved = Object.fromEntries(NAMES.map((n) => [n, Object.getOwnPropertyDescriptor(g, n)]));
-  items = [];
-  leave = [];
-  g.window = g;
-  g.top = g;
-  g.document = { createElement: () => ({ dataset: {} }) };
-  g.location = { protocol: "http:", origin: "http://app.test" };
-  g.addEventListener = (type: string, fn: () => void) => void (type === "pagehide" && leave.push(fn));
-  g.__take = (item: Item) => void items.push(item);
+  put("window", g);
+  put("top", g);
+  put("location", { protocol: "http:", origin: "http://app.test" });
+  put("addEventListener", (type: string, fn: () => void) => void heard.set(type, [...(heard.get(type) ?? []), fn]));
+  put("dispatchEvent", (e: Event) => {
+    for (const fn of heard.get(e.type) ?? []) fn(e);
+    return true;
+  });
+  put("__take", (item: Item) => void items.push(item));
+  navigate();
 });
 afterEach(() => {
-  delete g.top;
+  vi.useRealTimers();
   for (const n of NAMES) {
     const d = saved[n];
     if (d) Object.defineProperty(g, n, d);
     else delete g[n];
   }
-  rmSync(dir, { recursive: true, force: true });
 });
 
-/** The runtime's React discovery as `discoveryStats()` reports it, and the runtime around it. */
-function runtime(react: { renderers: number; tapped: number } | null | undefined, over: Record<string, unknown> = {}): Record<string, unknown> {
+/** Another document: what the browser gives anew at a navigation. */
+function navigate(): void {
+  delete g.__GENCLASS_PLAYWRIGHT__;
+  delete g.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+  delete g.GENCLASS_CONFIG;
+  put("document", { readyState: "loading", scripts: [], createElement: () => ({ dataset: {} }) });
+  put("performance", { timeOrigin: 1000 });
+  items = [];
+  witnesses = [];
+  heard = new Map();
+}
+const fire = (type: string): void => void (g.dispatchEvent as (e: Event) => boolean)(new Event(type));
+
+/** The runtime, with its React discovery as `discoveryStats()` reports it. */
+function runtime(react: { renderers: number; tapped: number } | null | undefined = null, over: Record<string, unknown> = {}): Record<string, unknown> {
   listeners = {};
   const rt: Record<string, unknown> = {
     mode: "observe",
@@ -71,19 +76,14 @@ function runtime(react: { renderers: number; tapped: number } | null | undefined
   if (react !== undefined) rt.discoveryStats = () => ({ react, redux: null });
   return rt;
 }
+const emit = (type: string, v?: unknown): void => {
+  for (const fn of listeners[type] ?? []) fn(v);
+};
 
-function start(rt: Record<string, unknown> | null, base = `${pathToFileURL(dir).href}/`): Api {
-  const cfg: PageScriptConfig = { base, model: false, agentUrl: "http://127.0.0.1:9", binding: "__take" };
-  genclassPageScript(cfg, () => void (g.GenClass = { runtime: rt }));
+const connected: RecorderExports["connectAgent"] = () => ({ reason: null, witnesses: () => witnesses });
+function start(rt: Record<string, unknown> | null, connectAgent = connected): Api {
+  genclassPageScript(cfg, () => void (g.GenClass = { runtime: rt }), () => ({ connectAgent }));
   return g.__GENCLASS_PLAYWRIGHT__ as Api;
-}
-
-/** Another document: what the browser gives anew at a navigation. */
-function navigate(): void {
-  delete g.__GENCLASS_PLAYWRIGHT__;
-  delete g.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-  items = [];
-  leave = [];
 }
 
 /** React's renderer as it reports itself to the DevTools hook: the property its hooks go through is `held` by an accessor or not. */
@@ -92,35 +92,51 @@ function hook(held: boolean, key: "H" | "current" = "H"): void {
   g.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { renderers: new Map([[1, { currentDispatcherRef: ref }]]) };
 }
 
-/** What was said about the recorder, without the document it is about. */
-const said = (): Item[] => items.filter((x) => x.t === "agent").map(({ reason, recorded }) => ({ reason, recorded }));
+const pages = (): Item[] => items.filter((x) => x.t === "page");
+/** What was said about the recording, without the document it is about. */
+const said = (): Item[] => pages().map(({ agent, recorded }) => ({ agent, recorded }));
 const microtasks = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
 describe("page: what a page says about itself", () => {
-  it("carries its document and its origin, the same in every item and other than the next document's", async () => {
-    const api = start(runtime(null));
-    const end = await api.settled();
-    const own = items.filter((x) => x.t === "status" || x.t === "agent");
-    expect(own.length).toBeGreaterThanOrEqual(2);
-    expect(end.doc).toMatch(/^\d+\.\d+\.\d+$/);
-    for (const x of own) expect(x).toMatchObject({ doc: end.doc, origin: "http://app.test" });
-    expect(end).toMatchObject({ origin: "http://app.test", mode: "observe", model: { state: "off" }, agent: null, recorded: true, serviceWorker: false });
+  it("at the start, before a script of the app runs: its document and origin, the runtime and that everything is recorded", () => {
+    const api = start(runtime());
+    const state = { doc: "1000", origin: "http://app.test", mode: "observe", model: { state: "off" }, agent: null, recorded: true, sent: false, serviceWorker: false };
+    expect(items).toEqual([{ t: "page", first: true, ...state }]);
+    expect(api.collect()).toEqual(state);
+    // the same document from then on, and only the first word is the first
+    fire("pagehide");
+    expect(items.slice(1)).toEqual([{ t: "page", first: false, ...state }]);
     navigate();
-    expect((await start(runtime(null)).settled()).doc).not.toBe(end.doc);
+    put("performance", { timeOrigin: 2000 });
+    expect(start(runtime()).collect()).toMatchObject({ doc: "2000" });
+    // a test can take the clock away
+    navigate();
+    put("performance", undefined);
+    expect(start(runtime()).collect()).toMatchObject({ doc: "", agent: null });
   });
 
-  it("the mode, the model's state and whether a service worker controls it: at the start, on every change and when it goes away", async () => {
-    const status = (): Item[] => items.filter((x) => x.t === "status");
+  it("the runtime's configuration: observe, nothing sent, nothing shown, the model as chosen", () => {
+    start(runtime());
+    expect(g.GENCLASS_CONFIG).toEqual({ mode: "observe", telemetry: false, visual: false, analytics: false, devtools: false, report: "silent", model: false });
+  });
+
+  it("the runtime reads where its files are from a tag of its own, and the document has none afterwards", () => {
+    let base: string | undefined;
+    genclassPageScript(cfg, () => void ((base = (document.currentScript as HTMLScriptElement).dataset.base), (g.GenClass = { runtime: runtime() })), () => ({ connectAgent: connected }));
+    expect(base).toBe("/__genclass__/");
+    expect("currentScript" in document).toBe(false);
+  });
+
+  it("the model's state and whether a service worker controls it, on every change and when it goes away", () => {
     put("navigator", { serviceWorker: { controller: {} } });
     const rt = runtime(null, { status: { state: "loading", model: "rt", version: "2", device: "wasm", other: 1 } });
-    const api = start(rt);
-    expect(status()).toEqual([expect.objectContaining({ mode: "observe", model: { state: "loading", name: "rt", version: "2", device: "wasm" }, serviceWorker: true })]);
-    await api.settled();
+    start(rt);
+    expect(pages()).toEqual([expect.objectContaining({ model: { state: "loading", name: "rt", version: "2", device: "wasm" }, serviceWorker: true })]);
     rt.status = { state: "ready" };
-    for (const fn of listeners.status) fn();
-    for (const fn of leave) fn();
-    const ready = expect.objectContaining({ model: { state: "ready" }, serviceWorker: true });
-    expect(status().slice(1)).toEqual([ready, ready]);
+    emit("status");
+    fire("pagehide");
+    const ready = expect.objectContaining({ first: false, model: { state: "ready" }, serviceWorker: true });
+    expect(pages().slice(1)).toEqual([ready, ready]);
     // a page that may not even be asked about its workers says there is none
     navigate();
     put("navigator", {
@@ -128,43 +144,83 @@ describe("page: what a page says about itself", () => {
         throw new Error("The operation is insecure.");
       },
     });
-    expect(await start(runtime(null)).settled()).toMatchObject({ serviceWorker: false });
-    expect(status()[0]).toMatchObject({ serviceWorker: false });
+    expect(start(runtime()).collect()).toMatchObject({ serviceWorker: false });
+  });
+
+  it("the first request the runtime recorded, once: what else it records is none", () => {
+    const api = start(runtime());
+    for (const e of [{ kind: "op.end", data: { kind: "fetch" } }, { kind: "op.start", data: { kind: "ws" } }, { kind: "op.start" }, { kind: "action" }, null]) emit("event", e);
+    expect(api.collect()).toMatchObject({ sent: false });
+    expect(pages()).toHaveLength(1);
+    emit("event", { kind: "op.start", data: { kind: "xhr" } });
+    emit("event", { kind: "op.start", data: { kind: "fetch" } });
+    expect(pages().slice(1)).toEqual([expect.objectContaining({ first: false, sent: true })]);
+    navigate();
+    start(runtime());
+    emit("event", { kind: "op.start", data: { kind: "fetch" } });
+    expect(pages()[1]).toMatchObject({ sent: true });
+  });
+
+  it("a mode the page's address asked for is set back to observe, and said", () => {
+    const set: string[] = [];
+    const rt = runtime(null, { mode: "heal", setMode: (m: string) => void (set.push(m), (rt.mode = m)) });
+    start(rt);
+    expect(set).toEqual(["observe"]);
+    expect(pages()[0]).toMatchObject({ mode: "observe", overridden: "heal" });
+    navigate();
+    start(runtime(null, { setMode: () => expect.unreachable() }));
+    expect(pages()[0]).not.toHaveProperty("overridden");
   });
 });
 
 describe("page: where it leaves without a word", () => {
-  const quiet = (name: string): void => {
-    expect(start(runtime(null)), name).toBeUndefined();
+  /** Nothing is started and nothing said. `answers`: it answers null when asked, so that nobody takes the page for one of the app's. */
+  const quiet = (name: string, answers: boolean): void => {
+    navigateKeepingDocument();
+    const api = start(runtime());
+    expect(api?.collect() ?? null, name).toBeNull();
+    expect(api === undefined, name).toBe(!answers);
     expect(items, name).toEqual([]);
     expect(g.GENCLASS_CONFIG, name).toBeUndefined();
   };
+  const navigateKeepingDocument = (): void => {
+    const doc = g.document;
+    navigate();
+    put("document", doc);
+  };
 
   it("in an iframe, on a page that is not http(s), and where another install already is", () => {
-    g.top = {};
-    quiet("iframe");
-    g.top = g;
+    put("top", {});
+    quiet("iframe", false);
+    Object.defineProperty(g, "top", {
+      configurable: true,
+      get() {
+        throw new Error("Blocked a frame");
+      },
+    });
+    quiet("a frame that may not look up", false);
+    put("top", g);
     for (const protocol of ["about:", "data:", "file:", "chrome-extension:"]) {
-      g.location = { protocol, origin: "null" };
-      quiet(protocol);
+      put("location", { protocol, origin: "null" });
+      quiet(protocol, false);
     }
-    g.location = { protocol: "https:", origin: "https://app.test" };
+    put("location", { protocol: "https:", origin: "https://app.test" });
     const there = {};
     g.__GENCLASS_PLAYWRIGHT__ = there;
-    start(runtime(null));
+    start(runtime());
     expect(g.__GENCLASS_PLAYWRIGHT__).toBe(there);
     expect(items).toEqual([]);
   });
 
   it("in a document that is not HTML: no element of an XML feed or an SVG image has a dataset, and some cannot be made at all", () => {
-    g.document = { createElement: () => ({}) };
-    quiet("an element without a dataset");
-    g.document = {
+    put("document", { createElement: () => ({}) });
+    quiet("an element without a dataset", true);
+    put("document", {
       createElement: () => {
         throw new Error("InvalidCharacterError");
       },
-    };
-    quiet("no element");
+    });
+    quiet("no element", true);
   });
 
   it("with JavaScript turned off: this script still runs, and no listener is ever called", () => {
@@ -177,98 +233,144 @@ describe("page: where it leaves without a word", () => {
         }
       },
     );
-    quiet("no listener is called");
+    quiet("no listener is called", true);
   });
 });
 
-describe("page: the agent entry", () => {
-  it("collect() answers at once, settled() when the entry has loaded", async () => {
-    const api = start(runtime(null));
-    expect(api.collect()).toMatchObject({ mode: "observe", agent: AGENT.notLoaded, recorded: false });
-    expect(await api.settled()).toMatchObject({ mode: "observe", agent: null, recorded: true });
-    expect(said()).toEqual([{ reason: null, recorded: true }]);
+describe("page: the recorder", () => {
+  it("is connected with every hold off, and only its own address is answered in the page's place, for that call alone", async () => {
+    const real = vi.fn(async (_u: unknown) => "the page's");
+    put("fetch", real);
+    let answers: Promise<unknown>[] = [];
+    let options: unknown;
+    const rt = runtime();
+    start(rt, (given, o) => {
+      expect(given).toBe(rt);
+      options = o;
+      const fetch = g.fetch as (u: unknown) => Promise<unknown>;
+      answers = [fetch(`${AGENT_URL}/hello`), fetch(new URL(AGENT_URL)), fetch({ url: `${AGENT_URL}/x` }), fetch("/api"), fetch(`${AGENT_URL}99/other-port`)];
+      return { reason: null, witnesses: () => [] };
+    });
+    expect(options).toEqual({ url: AGENT_URL, hold: false, anyHost: true, dom: false });
+    expect(g.fetch).toBe(real);
+    const [a, b, c, d, e] = await Promise.all(answers);
+    for (const own of [a, b, c]) expect(await (own as Response).json()).toBeNull();
+    expect([d, e]).toEqual(["the page's", "the page's"]);
+    expect(real.mock.calls.map(([u]) => u)).toEqual(["/api", `${AGENT_URL}99/other-port`]);
   });
 
-  it("settled() answers when the entry could not be loaded, could not connect or threw, with the reason", async () => {
-    const cases: [string, string, unknown][] = [
-      ["nowhere", `${pathToFileURL(dir).href}/nowhere/`, expect.stringContaining("agent.js")],
-      ["another file", entryAt("other", "export const nothing = 1;\n"), "no-connectAgent"],
-      ["refused", entryAt("refused", "export function connectAgent() { return { reason: 'not-dev-host', witnesses: () => [] }; }\n"), "not-dev-host"],
-      ["thrown", entryAt("thrown", "export function connectAgent() { throw new Error('boom'); }\n"), "boom"],
+  it("one that could not run or connect: why, and that nothing was recorded; the page's fetch is its own again", () => {
+    const real = (): void => undefined;
+    put("fetch", real);
+    const cases: [string, RecorderExports["connectAgent"], string][] = [
+      ["refused", () => ({ reason: "not-dev-host", witnesses: () => [] }), "not-dev-host"],
+      [
+        "thrown",
+        () => {
+          throw new Error("boom");
+        },
+        "boom",
+      ],
     ];
-    for (const [name, base, reason] of cases) {
+    for (const [name, connectAgent, agent] of cases) {
       navigate();
-      expect(await start(runtime(null), base).settled(), name).toMatchObject({ mode: "observe", agent: reason, recorded: false });
-      expect(said(), name).toEqual([{ reason, recorded: false }]);
+      const api = start(runtime(), connectAgent);
+      expect(said(), name).toEqual([{ agent, recorded: false }]);
+      hook(true);
+      emit("event", null);
+      fire("pagehide");
+      expect(api.collect(), name).toMatchObject({ mode: "observe", agent, recorded: false });
+      expect(g.fetch, name).toBe(real);
     }
   });
 
-  it("a runtime that never started, or threw: said at once, with its message", async () => {
-    expect(await start(null).settled()).toMatchObject({ mode: null, model: null, agent: AGENT.notStarted, recorded: false });
-    expect(said()).toEqual([{ reason: AGENT.notStarted, recorded: false }]);
+  it("a runtime that never started, or threw: said at once, with its message", () => {
+    expect(start(null).collect()).toMatchObject({ mode: null, model: null, agent: AGENT.notStarted, recorded: false });
+    expect(said()).toEqual([{ agent: AGENT.notStarted, recorded: false }]);
     navigate();
-    genclassPageScript({ base: "/x/", model: false, agentUrl: "http://127.0.0.1:9", binding: "__take" }, () => {
-      throw new Error("Unexpected token");
-    });
-    expect(g.__GENCLASS_PLAYWRIGHT__).toBeUndefined();
-    expect(said()).toEqual([{ reason: `${AGENT.notStarted}: Unexpected token`, recorded: false }]);
+    delete g.GenClass;
+    genclassPageScript(
+      cfg,
+      () => {
+        throw new Error("Unexpected token");
+      },
+      () => expect.unreachable(),
+    );
+    expect(said()).toEqual([{ agent: `${AGENT.notStarted}: Unexpected token`, recorded: false }]);
+    expect((g.__GENCLASS_PLAYWRIGHT__ as Api).collect()).toMatchObject({ mode: null, agent: `${AGENT.notStarted}: Unexpected token` });
   });
 
-  it("the page's own off switch: the runtime is there and watches nothing", async () => {
-    const api = start(runtime(null, { telemetry: { reason: "kill-switch" } }));
-    expect(await api.settled()).toMatchObject({ mode: "observe", model: { state: "off" }, agent: AGENT.switchedOff, recorded: false });
-    expect(items.map((x) => x.t)).toEqual(["status", "agent"]);
-    expect(said()).toEqual([{ reason: AGENT.switchedOff, recorded: false }]);
+  it("the page's own off switch: the runtime is there and watches nothing", () => {
+    const api = start(runtime(null, { telemetry: { reason: "kill-switch" } }), () => expect.unreachable());
+    expect(api.collect()).toMatchObject({ mode: "observe", model: { state: "off" }, agent: AGENT.switchedOff, recorded: false });
+    expect(said()).toEqual([{ agent: AGENT.switchedOff, recorded: false }]);
     // telemetry that is off for another reason (the fixture always turns it off) is no off switch
     navigate();
-    expect(await start(runtime(null, { telemetry: { reason: "option" } })).settled()).toMatchObject({ agent: null, recorded: true });
+    expect(start(runtime(null, { telemetry: { reason: "option" } })).collect()).toMatchObject({ agent: null, recorded: true });
+  });
+
+  it("hands each witness over once: after the runtime's next event, when it is asked and when the page goes away", async () => {
+    const api = start(runtime());
+    const handed = (): unknown[] => items.filter((x) => x.t === "witness").map((x) => x.witness);
+    witnesses.push("a");
+    for (let i = 0; i < 3; i++) emit("event", null);
+    expect(handed()).toEqual([]);
+    await microtasks();
+    expect(handed()).toEqual(["a"]);
+    witnesses.push("b");
+    api.collect();
+    witnesses.push("c");
+    fire("pagehide");
+    api.collect();
+    expect(handed()).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("page: detections", () => {
+  it("each likely one, with the diagnosis's confidence and the line the runtime printed", () => {
+    start(runtime(null, { explain: (id: string) => (id === "s2" ? null : { message: `why ${id}` }) }));
+    const d = { id: "s1", trigger: "delivery", diagnosis: "stale", diagnosisConfidence: 0.9, detection: "likely", subject: "GET /api" };
+    for (const v of [d, { ...d, detection: "possible" }, { ...d, id: "s2" }, null]) emit("decide", v);
+    const record = { kind: "detection", trigger: "delivery", diagnosis: "stale", p: 0.9, detection: "likely" };
+    expect(items.filter((x) => x.t === "record").map((x) => x.record)).toEqual([
+      { ...record, evidence: { message: "why s1", subject: "GET /api" } },
+      { ...record, evidence: { message: "", subject: "GET /api" } },
+    ]);
   });
 });
 
 describe("page: React's hooks held by something else", () => {
-  it("a renderer this runtime could not tap, behind an accessor: said as soon as it is seen, once", async () => {
+  it("a renderer this runtime could not tap, behind an accessor: said as soon as it is seen, once", () => {
     for (const key of ["H", "current"] as const) {
       navigate();
       hook(true, key);
       const api = start(runtime({ renderers: 1, tapped: 0 }));
-      expect(await api.settled(), key).toMatchObject({ agent: AGENT.hooksHeld, recorded: true });
-      for (const fn of leave) fn();
       api.collect();
-      expect(said(), key).toEqual([{ reason: AGENT.hooksHeld, recorded: true }]);
+      expect(said(), key).toEqual([{ agent: AGENT.hooksHeld, recorded: true }]);
     }
   });
 
   it("React comes later than the recorder: said after the runtime's next event, so a page the test closes itself has said it", async () => {
     const react = { renderers: 0, tapped: 0 };
     const api = start(runtime(react));
-    await api.settled();
-    expect(said()).toEqual([{ reason: null, recorded: true }]);
+    expect(said()).toEqual([{ agent: null, recorded: true }]);
     react.renderers = 1;
     hook(true);
     // a burst of events is one look
-    for (let i = 0; i < 3; i++) for (const fn of listeners.event) fn();
+    for (let i = 0; i < 3; i++) emit("event");
     await microtasks();
     // nobody asked the page, and it is not going away
-    expect(said()).toEqual([{ reason: null, recorded: true }, { reason: AGENT.hooksHeld, recorded: true }]);
+    expect(said()).toEqual([{ agent: null, recorded: true }, { agent: AGENT.hooksHeld, recorded: true }]);
     // what held them lets go and this runtime gets them: said too, and from then on there is nothing left to ask
     react.tapped = 1;
-    for (const fn of listeners.event) fn();
+    emit("event");
     await microtasks();
     react.tapped = 0;
-    for (const fn of leave) fn();
-    expect(said().slice(2)).toEqual([{ reason: null, recorded: true }]);
+    expect(said().slice(2)).toEqual([{ agent: null, recorded: true }]);
     expect(api.collect()).toMatchObject({ agent: null, recorded: true });
   });
 
-  it("an entry that did not load keeps its own reason, whatever holds React's hooks", async () => {
-    hook(true);
-    const api = start(runtime({ renderers: 1, tapped: 0 }), `${pathToFileURL(dir).href}/nowhere/`);
-    await api.settled();
-    for (const fn of leave) fn();
-    expect(said()).toEqual([{ reason: expect.stringContaining("agent.js"), recorded: false }]);
-  });
-
-  it("not said when the tap is in place, without React, for a React that has no such property, or for a runtime that does not tell", async () => {
+  it("not said when the tap is in place, without React, for a React that has no such property, or for a runtime that does not tell", () => {
     const cases: [string, Record<string, unknown>, () => void][] = [
       ["tapped", runtime({ renderers: 1, tapped: 1 }), () => hook(true)],
       ["no React on the page", runtime({ renderers: 0, tapped: 0 }), () => void 0],
@@ -282,9 +384,79 @@ describe("page: React's hooks held by something else", () => {
     for (const [name, rt, setUp] of cases) {
       navigate();
       setUp();
-      expect((await start(rt).settled()).agent, name).toBeNull();
-      for (const fn of leave) fn();
-      expect(said(), name).toEqual([{ reason: null, recorded: true }]);
+      const api = start(rt);
+      api.collect();
+      expect(said(), name).toEqual([{ agent: null, recorded: true }]);
     }
+  });
+});
+
+describe("page: a document written anew", () => {
+  it("lost the runtime's listeners with every other: said at the next event or when it is asked, whatever else is wrong there", async () => {
+    const api = start(runtime({ renderers: 1, tapped: 0 }));
+    heard.clear();
+    hook(true);
+    emit("event");
+    await microtasks();
+    expect(said()).toEqual([{ agent: null, recorded: true }, { agent: AGENT.rewritten, recorded: true }]);
+    expect(api.collect()).toMatchObject({ agent: AGENT.rewritten });
+    expect(said()).toHaveLength(2);
+    navigate();
+    const asked = start(runtime());
+    heard.clear();
+    expect(asked.collect()).toMatchObject({ agent: AGENT.rewritten, recorded: true });
+  });
+});
+
+describe("page: a window the app opened", () => {
+  /** The blank window's script, and then the address it goes on to with what the page has by then. */
+  const open = (doc: { readyState?: string; scripts?: Partial<HTMLScriptElement>[] }, after = 20): void => {
+    navigate();
+    put("location", { protocol: "about:", origin: "null" });
+    put("opener", {});
+    start(runtime());
+    expect(g.__GENCLASS_PLAYWRIGHT__).toBeUndefined();
+    vi.advanceTimersByTime(after);
+    expect(items).toEqual([]);
+    put("location", { protocol: "http:", origin: "http://app.test" });
+    Object.assign(g.document as object, doc);
+    vi.advanceTimersByTime(1);
+  };
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }));
+
+  it("starts when it has its address, and not again", () => {
+    open({});
+    expect(pages()).toEqual([expect.objectContaining({ first: true, origin: "http://app.test", agent: null, recorded: true })]);
+    vi.advanceTimersByTime(50);
+    expect(pages()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("says so when a script of the page may have run before it", () => {
+    const module = { type: "module", src: "/main.js" };
+    const ran: [string, Parameters<typeof open>[0], boolean][] = [
+      ["no script yet", { scripts: [] }, false],
+      ["one that waits for the document", { scripts: [module] }, false],
+      ["a deferred one, data and a fallback", { scripts: [{ type: "", src: "/a.js", defer: true }, { type: "application/json" }, { type: "importmap" }, { type: "", noModule: true, src: "/old.js" }] }, false],
+      ["an inline one", { scripts: [{ type: "" }, module] }, true],
+      ["an inline one that says defer, which does nothing", { scripts: [{ type: "", defer: true, src: "" }] }, true],
+      ["an async one", { scripts: [{ ...module, async: true }] }, true],
+      ["the document is there", { readyState: "interactive", scripts: [module] }, true],
+      ["a document without scripts", { readyState: "complete", scripts: [{ type: "application/ld+json" }] }, false],
+    ];
+    for (const [name, doc, late] of ran) {
+      open(doc);
+      expect(said(), name).toEqual([{ agent: late ? AGENT.late : null, recorded: true }]);
+    }
+  });
+
+  it("waits a few seconds and no longer; a blank page nobody opened is not waited for", () => {
+    open({}, 2600);
+    expect(items).toEqual([]);
+    navigate();
+    delete g.opener;
+    put("location", { protocol: "about:", origin: "null" });
+    start(runtime());
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -231,12 +231,15 @@ describe("reports: one account's report", () => {
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/cart")]);
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    const pr = (number: number, flagged: number, fresh: number) => ({ repo: "acme/shop", number, url: `https://github.com/acme/shop/pull/${number}`, flagged, fresh, closed: false, updated: now().toISOString() });
-    r.apps[0]!.prs = [pr(12, 0, 0), pr(13, 1, 1), pr(14, 2, 0)];
+    const pr = (number: number, flagged: number, fresh: number, unchecked = 0) => ({ repo: "acme/shop", number, url: `https://github.com/acme/shop/pull/${number}`, flagged, fresh, unchecked, closed: false, updated: now().toISOString() });
+    r.apps[0]!.prs = [pr(12, 0, 0), pr(13, 1, 1), pr(14, 2, 0, 1), pr(15, 0, 0, 1), pr(16, 0, 0, 2)];
     const { html, text } = renderReport(r);
     expect(html).toMatch(/acme\/shop#12<\/a>.{1,40}<span class="gc-i3" style="[^"]*">no open finding<\/span>/);
     expect(html).toContain("1 race flagged, 1 new</span>");
     expect(text).toContain("- acme/shop#12: no open finding https://github.com/acme/shop/pull/12\n- acme/shop#13: 1 race flagged https://github.com/acme/shop/pull/13\n- acme/shop#14: 2 races flagged https://github.com/acme/shop/pull/14\n");
+    // an earlier finding the last run could not look at again is no closed one
+    expect(html).toMatch(/acme\/shop#15<\/a>.{1,40}<span class="gc-i3" style="[^"]*">1 earlier finding not checked at the last commit<\/span>/);
+    expect(text).toContain("- acme/shop#15: 1 earlier finding not checked at the last commit https://github.com/acme/shop/pull/15\n- acme/shop#16: 2 earlier findings not checked at the last commit https://github.com/acme/shop/pull/16\n");
     expect(html + text).not.toContain("nothing flagged");
   });
 

@@ -114,22 +114,56 @@ describe("github app: findings from push to push (docs/github-app/README.md, \"W
   it("a finding whose test ran where GenClass could not check it is not 'not flagged now'", async () => {
     const first = await model();
     const t = "checkout.spec.ts > checkout > places one order";
-    const blind = { mode: "observe", model: { state: "off" }, fixture: { model: "skip", agent: "not-loaded", chaosApplied: 0, serviceWorker: false, recorded: 0 } };
+    const blind = { mode: "observe", model: { state: "off" }, fixture: { model: "skip", agent: "switched-off", chaosApplied: 0, serviceWorker: false, recorded: 0 } };
+    const checked = { ...blind, fixture: { ...blind.fixture, agent: null, recorded: 1 } };
     const next = await model([race(t, 1, [], blind), race(t, 2, [], blind), fixture("search-1.json"), fixture("search-2.json")], SHA2, first.state);
     expect(next.state.findings.map((f) => [f.n, f.status])).toEqual([[1, "not-run"], [2, "still"]]);
     const body = renderSummary(next.m)!;
     expect(body).toContain("| 1 | Not checked in this run | Duplicate submit · `POST /api/orders` | checkout.spec.ts > checkout > places one order | flagged at `aaaaaaa` |");
     expect(body).not.toContain("not flagged now");
-    // checked in one seed, without the finding: that is evidence
-    const seen = await model([race(t, 1, [], blind), race(t, 2, [], { ...blind, fixture: { ...blind.fixture, agent: null, recorded: 1 } })], SHA2, first.state);
+    // checked in one seed it was seen with, without the finding: that is evidence
+    const seen = await model([race(t, 1, [], blind), race(t, 2, [], checked)], SHA2, first.state);
     expect(seen.state.findings.map((f) => [f.n, f.status])).toEqual([[1, "gone"], [2, "not-run"]]);
-    // checked in part only (one of its pages kept GenClass out, or React's state was out of sight there), or no page at all: not evidence
-    for (const fixture of [{ agent: "Failed to fetch dynamically imported module", recorded: 1 }, { agent: "hooks-held", recorded: 1 }, { agent: null, recorded: 1, framed: 2, chaosApplied: 2 }]) {
+    // checked in part only (one of its pages could not be recorded, or something on it was out of sight), or no page at all: not evidence
+    for (const fixture of [{ agent: "boom", recorded: 1 }, { agent: "hooks-held", recorded: 1 }, { agent: "requests-unseen", recorded: 1, chaosApplied: 2 }]) {
       const part = await model([race(t, 1, [], { ...blind, fixture: { ...blind.fixture, ...fixture } })], SHA2, first.state);
       expect(part.state.findings[0]!.status, JSON.stringify(fixture)).toBe("not-run");
     }
-    const page = await model([race(t, 1, [], { ...blind, mode: undefined, model: null })], SHA2, first.state);
+    const page = await model([race(t, 1, [], { ...blind, mode: undefined, model: null, fixture: { ...blind.fixture, agent: "not-loaded" } })], SHA2, first.state);
     expect(page.state.findings[0]!.status).toBe("not-run");
+  });
+
+  it("the seeds count: a finding is not gone because a seed it was never seen with was checked, while one it was seen with was not", async () => {
+    const t = "checkout.spec.ts > checkout > places one order";
+    const on = (agent: string | null) => ({ mode: "observe", model: { state: "off" }, fixture: { model: "skip", agent, chaosApplied: 1, serviceWorker: false, recorded: 1 } });
+    const flagged = [{ d: "duplicate", op: "POST /api/orders" }];
+    const first = await model([race(t, 1, [], on(null)), race(t, 2, flagged, on(null))]);
+    const then = async (...files: RacesFileInput[]) => (await model(files, SHA2, first.state)).state.findings.map((f) => f.status);
+    expect(await then(race(t, 1, [], on(null)), race(t, 2, [], on("rewritten")))).toEqual(["not-run"]);
+    expect(await then(race(t, 1, [], on("rewritten")), race(t, 2, [], on(null)))).toEqual(["gone"]);
+    // a run with other seeds: all of it was checked, or it says nothing
+    expect(await then(race(t, 5, [], on(null)), race(t, 6, [], on(null)))).toEqual(["gone"]);
+    expect(await then(race(t, 5, [], on(null)), race(t, 6, [], on("rewritten")))).toEqual(["not-run"]);
+    // another finding of the same test does not vouch for this one: the page it was found on had a gap
+    const other = [{ d: "stale", op: "GET /api/cart" }];
+    expect(await then(race(t, 1, other, on("rewritten")), race(t, 2, other, on("rewritten")))).toEqual(["not-run", "new"]);
+    expect(await then(race(t, 1, other, on(null)), race(t, 2, other, on(null)))).toEqual(["gone", "new"]);
+  });
+
+  it("an earlier finding whose test ran and could not be checked: the check is neutral and names it, also when nothing else is wrong", async () => {
+    const t = "checkout.spec.ts > checkout > places one order";
+    const on = (agent: string | null) => ({ mode: "observe", model: { state: "off" }, fixture: { model: "skip", agent, chaosApplied: 1, serviceWorker: false, recorded: 1 } });
+    const first = await model([race(t, 1, [{ d: "duplicate", op: "POST /api/orders" }], on(null))]);
+    // the test opens no page any more, and another one was checked: no green check
+    const api = { model: null, fixture: { model: "skip", agent: "not-loaded", chaosApplied: 0, serviceWorker: false, recorded: 0 } };
+    const next = await model([race(t, 1, [], api), race("a.spec.ts > a", 1, [], on(null))], SHA2, first.state);
+    expect(renderCheck(next.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 1 test, 1 earlier finding not checked" });
+    expect(renderCheck(next.m).summary).toContain("**Nothing flagged** in 1 test at `bbbbbbb` · 1 earlier finding not checked · 1 test opened no page GenClass could run on\n");
+    const mixed = await model([race(t, 1, [{ d: "stale", op: "GET /api/cart" }], on("rewritten"))], SHA2, first.state);
+    expect(renderCheck(mixed.m)).toMatchObject({ conclusion: "neutral", title: "1 finding, 0 reproducible, 1 earlier finding not checked" });
+    // a test that is not in the run at all (it was deleted, or the run was one of some files) is no reason for that
+    const without = await model([race("a.spec.ts > a", 1, [], on(null))], SHA2, first.state);
+    expect(renderCheck(without.m)).toMatchObject({ conclusion: "success", title: "Nothing flagged in 1 test" });
   });
 
   it("without race files for a commit the stored findings stay as they are", async () => {
@@ -394,38 +428,38 @@ describe("github app: the summary comment and the check run", () => {
 
   it("tests GenClass could not check are not 'Nothing flagged': the check is neutral, and it and the comment say how many and why", async () => {
     const page = (over: Record<string, unknown> = {}, model: unknown = { state: "off" }) => ({ mode: "observe", model, fixture: { model: "skip", agent: null, chaosApplied: 1, serviceWorker: false, recorded: 1, ...over } });
-    const csp = page({ agent: "Failed to fetch dynamically imported module: http://127.0.0.1:41873/__genclass__/agent.js", recorded: 0 });
-    const early = page({ agent: "not-loaded", recorded: 0 });
+    const off = page({ agent: "switched-off", recorded: 0 });
+    const threw = page({ agent: "not-started: boom", recorded: 0 }, null);
     const failing = (failOn: "reproducible" | "any" | "never") => ({ ...DEFAULT_SETTINGS, check: { enabled: true, failOn } });
-    const EARLY = "the test ended before GenClass's recorder had loaded";
+    const THREW = "GenClass could not start in the page: `boom`";
 
     // nothing could be checked
-    const none = await model([race("a.spec.ts > a", 1, [], csp), race("a.spec.ts > a", 2, [], csp), race("b.spec.ts > b", 1, [], early)]);
+    const none = await model([race("a.spec.ts > a", 1, [], off), race("a.spec.ts > a", 2, [], off), race("b.spec.ts > b", 1, [], threw)]);
     for (const failOn of ["never", "reproducible", "any"] as const)
       expect(renderCheck({ ...none.m, settings: failing(failOn) }), failOn).toMatchObject({ status: "completed", conclusion: "neutral", title: "No test could be checked" });
     const check = renderCheck(none.m);
-    expect(check.summary).toMatch(/^\*\*No test could be checked\*\* at `aaaaaaa` · 2 tests not checked\n\nNot checked: 3 of 3 files\. That nothing was flagged in them says nothing about the app\.\n\n- 2 files: GenClass's recorder could not load in the page \(/);
-    expect(check.summary).toContain(`\n- 1 file: ${EARLY}\n`);
+    expect(check.summary).toMatch(/^\*\*No test could be checked\*\* at `aaaaaaa` · 2 tests not checked\n\nNot checked: 3 of 3 files\. That nothing was flagged in them says nothing about the app\.\n\n- 2 files: GenClass is switched off in the page \(/);
+    expect(check.summary).toContain(`\n- 1 file: ${THREW}\n`);
     expect(check.summary + check.text).not.toContain("Nothing flagged");
     // the comment, where there is one (`comment: always`), says it above the folded report
     const body = renderSummary(none.m)!;
     expect(body).toContain("\n\n**No test could be checked** at `aaaaaaa` · 2 tests not checked\n\nNot checked: 3 of 3 files.");
-    expect(body.indexOf(EARLY)).toBeLessThan(body.indexOf("<details>"));
+    expect(body.indexOf(THREW)).toBeLessThan(body.indexOf("<details>"));
     expect(body).not.toContain("Nothing flagged");
 
     // some could not: the count of tests with nothing flagged leaves them out, and the check is not a success
-    const some = await model([race("a.spec.ts > a", 1, [], page()), race("b.spec.ts > b", 1, [], early)]);
+    const some = await model([race("a.spec.ts > a", 1, [], page()), race("b.spec.ts > b", 1, [], off)]);
     expect(renderCheck(some.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 1 test, 1 test not checked" });
     expect(renderCheck(some.m).summary).toContain("**Nothing flagged** in 1 test at `aaaaaaa` · 1 test not checked\n\nNot checked: 1 of 2 files.");
 
     // every test was checked in one of its seeds: a success, that names the files that were not
-    const seeds = await model([race("a.spec.ts > a", 1, [], page()), race("a.spec.ts > a", 2, [], early)]);
+    const seeds = await model([race("a.spec.ts > a", 1, [], page()), race("a.spec.ts > a", 2, [], off)]);
     expect(renderCheck(seeds.m)).toMatchObject({ conclusion: "success", title: "Nothing flagged in 1 test" });
     expect(renderCheck(seeds.m).summary).toContain("Not checked: 1 of 2 files. That nothing was flagged in it says nothing about the app.");
 
     // next to findings, and `fail_on` decides from the findings alone
     const found = [race("c.spec.ts > c", 1, [{ d: "stale", op: "GET /c" }], page()), race("c.spec.ts > c", 2, [{ d: "stale", op: "GET /c" }], page())];
-    const both = await model([...found, race("b.spec.ts > b", 1, [], early)]);
+    const both = await model([...found, race("b.spec.ts > b", 1, [], off)]);
     expect(renderCheck(both.m)).toMatchObject({ conclusion: "neutral", title: "1 finding, 1 reproducible, 1 test not checked" });
     expect(renderCheck({ ...both.m, settings: failing("reproducible") }).conclusion).toBe("failure");
     expect(renderSummary(both.m)).toContain("**1 finding** in this pull request's tests at `aaaaaaa` · 1 reproducible · 2 tests read · 1 test not checked\n");
@@ -434,7 +468,7 @@ describe("github app: the summary comment and the check run", () => {
     const part = await model([race("a.spec.ts > a", 1, [], page({ model: "load" }, { state: "loading" }))]);
     expect(renderCheck(part.m)).toMatchObject({ conclusion: "neutral", title: "No test could be checked in full" });
     expect(renderCheck(part.m).summary).toContain("**No test could be checked in full** at `aaaaaaa` · 1 test not checked in full\n\nNot checked in full: 1 of 1 file. ");
-    const mixed = await model([race("a.spec.ts > a", 1, [], page()), race("b.spec.ts > b", 1, [], page({ agent: "hooks-held" })), race("c.spec.ts > c", 1, [], early)]);
+    const mixed = await model([race("a.spec.ts > a", 1, [], page()), race("b.spec.ts > b", 1, [], page({ agent: "hooks-held" })), race("c.spec.ts > c", 1, [], off)]);
     expect(renderCheck(mixed.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 1 test, 1 test not checked, 1 test not checked in full" });
 
     // what a page said is a quote in a reason, like every text of a race file

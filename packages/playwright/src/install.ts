@@ -4,10 +4,12 @@
 //
 // What it does to the page:
 //   - serves @genclass/runtime's dist/ (resolved from the installed package, or `runtimeDir`) on the virtual
-//     same-origin path RUNTIME_PATH ("/__genclass__/") with page.route, so the script-tag build, the agent entry and
-//     anything the runtime loads later come from disk, never from a CDN;
-//   - adds one init script (page.addInitScript): the page-side function of page.ts plus the script-tag build, so the
-//     runtime starts before the app's first script, in observe mode with telemetry off and the model as chosen;
+//     same-origin path RUNTIME_PATH ("/__genclass__/") with page.route, so anything the runtime loads later (its
+//     model's worker) comes from disk, never from a CDN;
+//   - adds one init script (page.addInitScript): the page-side function of page.ts plus the runtime's script-tag build
+//     and its agent entry, so both start before the app's first script, in observe mode with telemetry off and the
+//     model as chosen, whatever the page's Content-Security-Policy, the test's routes or a service worker allow it to
+//     load;
 //   - exposes one function (page.exposeFunction) the page pushes each finding through as it happens, so navigations
 //     and an early page close lose nothing;
 //   - with chaos, routes every request through the seeded scheduler (chaos.ts): a matched fetch/XHR request is held
@@ -19,7 +21,9 @@
 // mid-test is not a failure.
 //
 // A test goes through several documents, and each tells about itself: what it says is kept with it (PageLoad) and
-// worked out into one answer for the test by loads.ts, so the page a test ends on does not decide for the others.
+// worked out into one answer for the test by loads.ts, so the page a test ends on does not decide for the others. A
+// page GenClass is not on cannot say so: the pages open at the end are asked, and an install on one page (the
+// fixture's) looks at the others the test opens in that page's context.
 //
 // An install belongs to one test. The fixture finishes it with that test. The register entry installs on a browser
 // context, which can stay open after its test: it passes `live` (asked before anything is taken or held) and calls
@@ -29,8 +33,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve, sep } from "node:path";
+import { Script } from "node:vm";
 import { ChaosScheduler, RUNTIME_PATH, isCandidate, isRuntimeUrl, type ResolvedChaos } from "./chaos.js";
-import { AGENT, originOf, recorderOf, type ModelInfo, type PageLoad } from "./loads.js";
+import { AGENT, recorderOf, type ModelInfo, type PageLoad, type Recorder } from "./loads.js";
 import { genclassPageScript, type PageScriptConfig } from "./page.js";
 
 export type { ModelInfo, PageLoad } from "./loads.js";
@@ -48,8 +53,17 @@ interface Target {
   exposeFunction(name: string, fn: (item: unknown) => unknown): Promise<void>;
 }
 
+/** Something that tells of events (Playwright's BrowserContext and Page, by shape). */
+interface Emitter {
+  on(event: string, listener: (x: unknown) => void): unknown;
+  off?(event: string, listener: (x: unknown) => void): unknown;
+}
+
 /** The page methods the installer uses (a subset of Playwright's Page, by shape). */
-export interface PageLike extends Target, OpenPageLike {}
+export interface PageLike extends Target, OpenPageLike {
+  /** Its browser context, asked for the other pages the test opens. */
+  context?(): object;
+}
 
 /** What stands for a whole browser context (wrap.ts): its routes, script and function cover every page it opens. */
 export interface PagesLike extends Target {
@@ -94,35 +108,16 @@ export interface InstallOptions {
    * nothing is filed under a test that did not see it. Default: always live (the fixture finishes with its test).
    */
   live?: () => boolean;
-  /** Playwright's baseURL, when the test has one: it says which pages are the app's (loads.ts). */
-  baseURL?: string;
-  /** How long the test's pages may still be waited for when it ends: one for all of a test's contexts. Default: ASK_CAP_MS, for this install alone. */
-  patience?: Patience;
 }
 
-/** What is left of the time the pages of one test are waited for at its end, in ms. */
-export interface Patience {
-  ms: number;
-}
-
-/** What one test collected. */
-export interface Collected {
+/** What one test collected. Its mode, model, agent and recorded are worked out from its `loads` (loads.ts). */
+export interface Collected extends Recorder {
   /** Sink records of kind "detection" (likely tier), as the runtime sent them. */
   records: unknown[];
   /** The agent entry's witnesses, in order of appearance. */
   witnesses: unknown[];
-  /** Every document of the test that told about itself. The five fields below are worked out from them (loads.ts). */
+  /** Every document of the test that told about itself, and those GenClass was not on, in the order they were heard of. */
   loads: PageLoad[];
-  /** The runtime's mode (null: it started on no page). */
-  mode: string | null;
-  /** Its model status (null: it started on no page). */
-  model: ModelInfo | null;
-  /** Null: its agent entry recorded the witnesses on every page of the app. Else why it did not on one (a word of AGENT, an error message). */
-  agent: string | null;
-  /** On how many page loads the agent entry ran. */
-  recorded: number;
-  /** The origin of a page of another site it could not record, when `agent` does not speak of it. */
-  elsewhere: string | null;
   /** The chaos plans applied, in request order. */
   plans: { key: string; delayMs: number }[];
   /** Of the requests chaos held, those an iframe of the app's own sent: the runtime is in the top frame only. */
@@ -160,14 +155,16 @@ export const BINDING = "__genclassPlaywright";
 export const CONTEXT_BINDING = "__genclassPlaywrightContext";
 /** The loopback URL the page's agent link is pointed at; the fixture aborts every request to it. */
 export const AGENT_URL = "http://127.0.0.1:9";
-/** The longest the pages of a test are asked and waited for at its end, in ms, all together. */
+/** The longest the pages open at the end of a test are waited for, in ms: a page that is busy does not answer. */
 export const ASK_CAP_MS = 2000;
-/** What the pages of a context get all the same when that time is used up. */
-const MIN_ASK_MS = 250;
-/** How long the request for the recorder may take to get here: one that a route of the test holds never comes. */
-const GRACE_MS = 200;
-/** The runtime's agent entry, in dist/: the recorder a page loads. */
+/** The runtime's agent entry, in dist/: the recorder. */
 const RECORDER_FILE = "agent.js";
+/** Asks a page what it holds. A page GenClass is not on says that when it has scripts, so an app's; one where no script of an app can run says nothing. */
+const ASK = `(function () {
+  var a = window.__GENCLASS_PLAYWRIGHT__;
+  if (a) return a.collect();
+  return /^https?:$/.test(location.protocol) && /html/.test(document.contentType) && document.scripts.length ? { absent: true, origin: location.origin } : null;
+})()`;
 
 const require = createRequire(import.meta.url);
 const CONTENT_TYPES: Record<string, string> = {
@@ -178,25 +175,32 @@ const CONTENT_TYPES: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 const fileCache = new Map<string, Buffer>();
+const recorderCache = new Map<string, string>();
 
-/** The runtime found is from before the agent entry (0.2.x). It would run in the page and record nothing: every test would look clean. */
-export class OldRuntimeError extends Error {
-  constructor(dir: string) {
+/** The runtime found is not one this package can use. In a page it would record nothing, and every test would look clean. */
+export class RuntimeVersionError extends Error {
+  constructor(dir: string, what: "old" | "unknown") {
     let version = "";
     try {
       version = String((JSON.parse(readFileSync(join(dir, "..", "package.json"), "utf8")) as { version?: unknown }).version ?? "");
     } catch {
       /* a dist/ on its own */
     }
-    const what = /^[0-9A-Za-z.+-]{1,64}$/.test(version) ? `@genclass/runtime ${version} (${dir}) is too old` : `the @genclass/runtime in ${dir} is too old (it has no ${RECORDER_FILE})`;
-    super(`@genclass/playwright: ${what}. This package needs 0.3.0-beta.1 or later: npm install @genclass/runtime@latest`);
+    const which = /^[0-9A-Za-z.+-]{1,64}$/.test(version) ? `@genclass/runtime ${version} (${dir})` : `the @genclass/runtime in ${dir}`;
+    super(
+      `@genclass/playwright: ${which} ` +
+        (what === "old"
+          ? `is too old (it has no ${RECORDER_FILE}). This package needs 0.3.0-beta.1 or later: npm install @genclass/runtime@latest`
+          : `has an ${RECORDER_FILE} this package cannot read. Update both: npm install @genclass/playwright@latest @genclass/runtime@latest`),
+    );
   }
 }
 
 /** `dir` when it is the dist/ of a runtime this package can use. Throws with what is wrong with it, `noBuild` when it has no script-tag build. */
 function usable(dir: string, noBuild: string): string {
   if (!existsSync(join(dir, "genclass.global.js"))) throw new Error(`@genclass/playwright: ${noBuild}`);
-  if (!existsSync(join(dir, RECORDER_FILE))) throw new OldRuntimeError(dir);
+  if (!existsSync(join(dir, RECORDER_FILE))) throw new RuntimeVersionError(dir, "old");
+  recorderBody(dir);
   return dir;
 }
 
@@ -249,16 +253,56 @@ function readCached(path: string): Buffer {
   return b;
 }
 
-/** The init script's source: the page function applied to its config and to the script-tag build wrapped in a function. */
+/**
+ * The recorder as the body of a function that returns what its file exports, because an init script is no module. The
+ * runtime keeps dist/agent.js one file without imports that ends in its one export statement (its test
+ * agent-file.test.ts); a file of another shape is refused here, before it could keep the whole init script from running.
+ */
+function recorderBody(dir: string): string {
+  const path = join(dir, RECORDER_FILE);
+  let body = recorderCache.get(path);
+  if (body === undefined) {
+    const source = readCached(path).toString("utf8");
+    const at = source.lastIndexOf("export");
+    const names = at < 0 ? null : /^export\s*\{([\w$,\s]+)\}\s*;?\s*(?:\/\/.*\s*)*$/.exec(source.slice(at));
+    if (!names) throw new RuntimeVersionError(dir, "unknown");
+    const exported = names[1]
+      .split(",")
+      .map((x) => x.trim().split(/\s+as\s+/))
+      .filter(([name]) => name)
+      .map(([name, as]) => (as ? `${as}: ${name}` : name));
+    body = `"use strict";\n${source.slice(0, at)}\nreturn { ${exported.join(", ")} };`;
+    try {
+      new Script(`(function () {\n${body}\n})`);
+    } catch {
+      throw new RuntimeVersionError(dir, "unknown");
+    }
+    recorderCache.set(path, body);
+  }
+  return body;
+}
+
+/** The init script's source: the page function applied to its config, and to the script-tag build and the recorder, each wrapped in a function. */
 export function initScriptContent(runtimeDir: string, cfg: PageScriptConfig): string {
   const global = readCached(join(runtimeDir, "genclass.global.js")).toString("utf8");
-  return `(${genclassPageScript.toString()})(${JSON.stringify(cfg)}, function () {\n${global}\n});\n`;
+  return `(${genclassPageScript.toString()})(${JSON.stringify(cfg)}, function () {\n${global}\n}, function () {\n${recorderBody(runtimeDir)}\n});\n`;
 }
 
 /** A URL on the agent link's address (not merely one whose port starts with the same digits). */
 export function isAgentUrl(url: string): boolean {
   return url === AGENT_URL || url.startsWith(`${AGENT_URL}/`);
 }
+
+/** A part of an address, or null when it is none. */
+function partOf(url: string, part: "origin" | "hostname"): string | null {
+  try {
+    return new URL(url)[part];
+  } catch {
+    return null;
+  }
+}
+
+const originOf = (url: string): string | null => partOf(url, "origin");
 
 /** The request came from an iframe that shows the app: one of the page's own origin, or a blank one the page fills. */
 function inOwnIframe(frame: FrameLike): boolean {
@@ -269,13 +313,47 @@ function inOwnIframe(frame: FrameLike): boolean {
   return origin === null || origin === "null" || origin === originOf(top.url());
 }
 
-/** `p`, or null when it has not settled by `until` (performance.now()). */
-function by<T>(p: Promise<T>, until: number): Promise<T | null> {
-  return new Promise((done, fail) => {
-    const timer = setTimeout(() => done(null), Math.max(0, until - performance.now()));
-    timer.unref?.();
-    p.then(done, fail).finally(() => clearTimeout(timer));
-  });
+/** What there is to say of a page GenClass was not on. */
+const unrecorded = (origin: string, agent: string): PageLoad => ({ origin, mode: null, model: null, agent, recorded: false, sent: false });
+
+/**
+ * Calls `found` with the origin of each page of an app that loads in `page`'s browser context besides `page` and has
+ * no GenClass. Returns how to stop. A context can be the user's own and stay open for the next test.
+ */
+function watchOthers(page: PageLike, found: (origin: string) => void): () => void {
+  const stops: (() => void)[] = [];
+  const listen = (to: Emitter, event: string, listener: (x: unknown) => void): void => {
+    to.on(event, listener);
+    stops.push(() => void to.off?.(event, listener));
+  };
+  const watch = (other: unknown): void => {
+    if (other === page || typeof (other as Partial<Emitter> | null)?.on !== "function") return;
+    const look = async (): Promise<void> => {
+      try {
+        const x = (await (other as OpenPageLike).evaluate(ASK)) as { absent?: unknown; origin?: unknown } | null;
+        if (x?.absent === true) found(String(x.origin));
+      } catch {
+        /* it was closed, or went on */
+      }
+    };
+    listen(other as Emitter, "domcontentloaded", () => void look());
+    // a window the app opened is told of late: its document may have loaded already
+    void look();
+  };
+  try {
+    const context = page.context?.() as Emitter | undefined;
+    if (typeof context?.on === "function") listen(context, "page", watch);
+  } catch {
+    /* a page of another shape */
+  }
+  return () => {
+    for (const stop of stops.splice(0))
+      try {
+        stop();
+      } catch {
+        /* it is gone */
+      }
+  };
 }
 
 /** The file inside dist/ a request for RUNTIME_PATH names, or null when it is not a plain file path inside it. */
@@ -296,7 +374,7 @@ export function runtimeFile(runtimeDir: string, url: string): string | null {
 
 /** What nothing was collected of. */
 export function nothingCollected(): Collected {
-  return { records: [], witnesses: [], loads: [], mode: null, model: null, agent: AGENT.notLoaded, recorded: 0, elsewhere: null, plans: [], framed: 0, serviceWorker: false, modeOverridden: null };
+  return { records: [], witnesses: [], loads: [], plans: [], framed: 0, serviceWorker: false, modeOverridden: null, ...recorderOf([], 0) };
 }
 
 /**
@@ -306,7 +384,7 @@ export function nothingCollected(): Collected {
 export async function install(page: PageLike | PagesLike, o: InstallOptions): Promise<Session> {
   const runtimeDir = resolveRuntimeDir(o.runtimeDir);
   const collected = nothingCollected();
-  const loads = new Map<string, PageLoad>();
+  const documents = new Map<string, PageLoad>();
   const scheduler = o.chaos ? new ChaosScheduler(o.chaos) : null;
   const binding = o.binding ?? BINDING;
   let released = false;
@@ -321,23 +399,22 @@ export async function install(page: PageLike | PagesLike, o: InstallOptions): Pr
     }
   };
 
-  /** The document `x` is from, heard from now. */
-  const heard = (x: Record<string, unknown>): PageLoad => {
-    const id = String(x.doc ?? "");
-    const now = performance.now();
-    let load = loads.get(id);
-    if (!load) loads.set(id, (load = { origin: String(x.origin ?? ""), mode: null, model: null, agent: AGENT.notLoaded, recorded: false, from: now, to: now }));
-    load.to = now;
-    return load;
-  };
-  const readStatus = (load: PageLoad, x: Record<string, unknown>): void => {
+  /** What a document says about itself. Its first word begins a new one: a test can stop the clock that tells them apart. */
+  const hear = (x: Record<string, unknown>): void => {
+    const id = String(x.doc);
+    let load = x.first === true ? undefined : documents.get(id);
+    if (!load) {
+      load = unrecorded(String(x.origin ?? ""), "");
+      documents.set(id, load);
+      collected.loads.push(load);
+    }
     load.mode = typeof x.mode === "string" ? x.mode : null;
     load.model = x.model && typeof x.model === "object" ? (x.model as ModelInfo) : null;
+    load.agent = x.agent === null ? null : String(x.agent ?? "unknown");
+    load.recorded = x.recorded === true;
+    if (x.sent === true) load.sent = true;
     if (x.serviceWorker === true) collected.serviceWorker = true;
-  };
-  const readAgent = (load: PageLoad, reason: unknown, recorded: unknown): void => {
-    load.agent = reason === null ? null : String(reason ?? "unknown");
-    if (recorded === true) load.recorded = true;
+    if (typeof x.overridden === "string") collected.modeOverridden = x.overridden;
   };
   const take = (item: unknown): void => {
     if (!live()) return;
@@ -345,10 +422,7 @@ export async function install(page: PageLike | PagesLike, o: InstallOptions): Pr
     const x = item as Record<string, unknown>;
     if (x.t === "record" && x.record) collected.records.push(x.record);
     else if (x.t === "witness" && x.witness) collected.witnesses.push(x.witness);
-    else if (x.t === "status") {
-      readStatus(heard(x), x);
-      if (typeof x.overridden === "string") collected.modeOverridden = x.overridden;
-    } else if (x.t === "agent") readAgent(heard(x), x.reason, x.recorded);
+    else if (x.t === "page") hear(x);
   };
   await page.exposeFunction(binding, take);
 
@@ -390,26 +464,10 @@ export async function install(page: PageLike | PagesLike, o: InstallOptions): Pr
     });
   }
 
-  // when a page last asked for its recorder, and who waits for that
-  let asked = -Infinity;
-  let waiting: (() => void)[] = [];
-  /** The request for the recorder of a page first heard from at `since` got here, or does within GRACE_MS. */
-  const arrives = async (since: number): Promise<boolean> => {
-    // a page says its first word before it asks, but the two come here by different ways
-    const after = since - GRACE_MS;
-    if (asked < after) await by(new Promise<void>((done) => waiting.push(done)), performance.now() + GRACE_MS);
-    return asked >= after;
-  };
-
   // the runtime's files, from disk
   await page.route(`**${RUNTIME_PATH}**`, async (route, request) => {
     try {
       const file = runtimeFile(runtimeDir, request.url());
-      if (file === join(runtimeDir, RECORDER_FILE)) {
-        asked = performance.now();
-        for (const done of waiting) done();
-        waiting = [];
-      }
       if (!file || !existsSync(file)) return await route.fulfill({ status: 404, contentType: "text/plain", body: "not found" });
       await route.fulfill({ status: 200, headers: { "content-type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }, body: readCached(file) });
     } catch {
@@ -428,56 +486,51 @@ export async function install(page: PageLike | PagesLike, o: InstallOptions): Pr
   };
   await page.addInitScript({ content: initScriptContent(runtimeDir, cfg) });
 
-  /** Asks one open page what it has not said yet. It is gone, or never answers: what it said so far is what there is. */
-  const ask = async (open: OpenPageLike, until: number): Promise<void> => {
-    const question = async (what: string): Promise<PageLoad | null> => {
-      if (open.isClosed?.()) return null;
-      const r = await by(open.evaluate(`(function () { var a = window.__GENCLASS_PLAYWRIGHT__; return a ? ${what} : null; })()`), until);
-      if (!r || typeof r !== "object") return null;
-      const x = r as Record<string, unknown>;
-      const load = heard(x);
-      readStatus(load, x);
-      readAgent(load, x.agent, x.recorded);
-      return load;
-    };
-    let load: PageLoad | null = null;
+  // the origins of the other pages of a test GenClass is not on, for an install on one page
+  const others = new Set<string>();
+  const unwatch = "pages" in page ? null : watchOthers(page, (origin) => live() && others.add(origin));
+
+  /** Asks an open page what it has not said yet. One that is gone or does not answer has said what there is. */
+  const ask = async (open: OpenPageLike): Promise<void> => {
     try {
-      load = await question("a.collect()");
-      // a test that ends as soon as its page has answered: GenClass runs there and its recorder is on its way. Asked
-      // once more when that has loaded or failed to, so the file does not say "not loaded" of a page it checked
-      if (load && load.mode !== null && load.agent === AGENT.notLoaded && (await arrives(load.from))) await question("a.settled()");
+      if (open.isClosed?.()) return;
+      const x = (await open.evaluate(ASK)) as Record<string, unknown> | null;
+      if (x?.absent === true) collected.loads.push(unrecorded(String(x.origin), AGENT.absent));
+      else if (x && typeof x === "object") hear(x);
     } catch {
       /* the page went away meanwhile */
     }
-    // it was open all that time
-    if (load) load.to = performance.now();
   };
   const snapshot = (): Collected => {
-    const list = [...loads.values()].map((l) => ({ ...l }));
-    return { ...collected, records: collected.records.slice(), witnesses: collected.witnesses.slice(), loads: list, ...recorderOf(list, o.baseURL), plans: scheduler ? scheduler.plans.slice() : [] };
+    const loads = collected.loads.map((l) => ({ ...l }));
+    // one of the app's: on a host the test's own page was on, or any when that was on none
+    const hosts = new Set(loads.map((l) => partOf(l.origin, "hostname")));
+    for (const origin of others) if (!hosts.size || hosts.has(partOf(origin, "hostname"))) loads.push(unrecorded(origin, AGENT.otherPage));
+    const plans = scheduler ? scheduler.plans.slice() : [];
+    return { ...collected, records: collected.records.slice(), witnesses: collected.witnesses.slice(), loads, plans, ...recorderOf(loads, plans.length) };
   };
 
   return {
     async finish(): Promise<Collected> {
       if (!released) {
-        const patience = o.patience ?? { ms: ASK_CAP_MS };
-        const start = performance.now();
-        const until = start + Math.max(MIN_ASK_MS, patience.ms);
         let open: readonly OpenPageLike[] = [];
         try {
           open = "pages" in page ? page.pages() : [page];
         } catch {
           /* the context is gone */
         }
-        await Promise.all(open.map((p) => ask(p, until)));
-        patience.ms = Math.max(0, patience.ms - (performance.now() - start));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.all(open.map(ask)), new Promise<void>((done) => void (timer = setTimeout(done, ASK_CAP_MS)))]);
+        clearTimeout(timer);
       }
+      unwatch?.();
       scheduler?.dispose();
       return snapshot();
     },
     snapshot,
     release(): void {
       released = true;
+      unwatch?.();
       scheduler?.dispose();
     },
   };
