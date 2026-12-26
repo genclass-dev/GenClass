@@ -296,6 +296,28 @@ describe("telemetry: batching, flush and page exit", () => {
 });
 
 describe("telemetry: event shapes and the situation text", () => {
+  it("a report that waited for what the page does with an answer (CONTRACT §8) is sent once, for the page it was decided on", async () => {
+    const { rt, clock, transport, server, g, fetch } = tsetup({ mode: "observe", script: defaultScript({ delivery: { diagnosis: "stale", action: "discard" } }) });
+    server.on("GET", "/api/search", (r) => ({ body: { items: [r.url.search] }, latency: r.url.search === "?q=a" ? 600 : 100 }));
+    const st = rt.atom("search", { items: [] as string[] });
+    const load = (q: string) => rt.user({ kind: "type", target: "input", value: q }, () => void fetch(`/api/search?q=${q}`).then(async (r) => ((await r.json()) as { items: string[] })).then((d) => void (q === "a" || st.set(d))));
+    load("z");
+    await clock.advance(300);
+    load("a");
+    await clock.advance(20);
+    load("ab");
+    await clock.advance(700);
+    expect(rt.decisions()).toHaveLength(1);
+    (g.location as { pathname: string }).pathname = "/checkout"; // the user moves on while the report waits
+    await clock.advance(2000);
+    await rt.telemetry!.flush();
+    expect(ofType(transport, "decision")).toMatchObject([{ trigger: "delivery", route: "/search" }]);
+    const sent = ofType(transport, "detect") as Record<string, unknown>[];
+    expect(sent).toMatchObject([{ diagnosis: "stale", p: 0.97, tier: "possible" }]);
+    // TELEMETRY.md: why it is "possible" is not sent
+    expect(Object.keys(sent[0]).filter((k) => sent[0][k] !== undefined).sort()).toEqual(expect.not.arrayContaining(["wroteNothing"]));
+  });
+
   it("with include.situation, a decision carries the exact redacted situation text the model received, its answers and the gate", async () => {
     const { rt, clock, transport, decider } = tsetup(
       { triage: "always", policy: { holdWrites: true }, script: defaultScript({ mutation: { diagnosis: "stale", action: "discard" } }) },

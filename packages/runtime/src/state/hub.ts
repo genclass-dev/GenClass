@@ -151,6 +151,8 @@ export interface StoreRec {
   writable: boolean;
   /** Where an automatically discovered store came from ("react", "redux", "zustand", "devtools"); unset when registered by the app. */
   source?: string;
+  /** When it was last written with no known cause (no operation, or only timers and tasks): lookAtAnswer. */
+  unknownAt?: number;
 }
 
 export interface HubHooks {

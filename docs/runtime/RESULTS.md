@@ -519,6 +519,8 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | 0.3.5 as released (main `37a8179b`; local, Node 22.24, 2026-12-25, `test/first-load-size.mjs`) | 109.20 KB | 100.94 KB | not measured |
 | + React state in production builds that drop component names, two copies of GenClass on one page, secrets copied into state, a copy of state that ends (`src/discover/react.ts`, `src/state/fields.ts`; branch `fix/react-unnamed-components`, §33; same measurement) | **109.78 KB** (+0.58) | **101.06 KB** (+0.12) | not measured |
 | limit in `bundle.test.ts` for that fix, **pending the owner's OK in the pull request** | 109.84 KB | 101.17 KB | none |
+| + reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.36 KB** (+0.59) | **101.66 KB** (+0.59) | not measured |
+| limit in `bundle.test.ts` for it, owner OK 2026-12-26 | 110.42 KB | 101.72 KB | none |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -1820,3 +1822,48 @@ GenClass:
 
 **Not checked:** Firefox and WebKit, Windows, Bun, the Rspack CLI, the bundler table with React 18, Playwright versions
 other than 1.63, 1.50.1 and 1.40.1, and the GitHub App against github.com (its tests use a stand-in).
+
+## 34. Reports that wait for what the page does with a response (development Mac, Chromium through Playwright, 2026-12-26, branch `design/stale-report-wait` on 0.3.6)
+
+In observe a report about a delivered response now waits until the page wrote state from it, or about a second; one the
+page wrote nothing from becomes a possible one that says so (CONTRACT.md section 8; why, the replayed measurements and
+the pages: [STALE-REPORT-WAIT.md](STALE-REPORT-WAIT.md)). Model genclass-runtime-r17 2.0.0-rc4t, q8, WASM, one thread, in its
+Worker; 34 small React pages in production builds, 8 visits each, 5 of them with answers out of order; 272 visits, none failed,
+no page error, no action ran. "Before" is what the same answers of the model gave without the wait, in the same visits.
+Reports of "slow" are left out.
+
+| pages | visits | with a report, before | with one that stays as it was | with a likely one, before | now |
+|---|---|---|---|---|---|
+| 12 new correct pages | 96 | 44 | **10** | 8 | **0** |
+| 6 correct pages of the 29 | 48 | 21 | **0** | 6 | **0** |
+| 9 new buggy pages, visits that ended wrong | 43 | 32 | **32** | 8 | **8** |
+| 2 buggy pages of the 29, visits that ended wrong | 10 | 8 | **8** | 2 | **2** |
+| buggy, writes each answer with `innerHTML`, visits that ended wrong | 5 | 5 | **0** | 1 | **0** |
+| buggy, answers go through a queue and an interval, visits that ended wrong | 5 | 5 | **5** | 5 | **5** |
+
+On correct pages, visits with a likely report went from 14 to 0 of 144 (10% to 0%); on pages with a bug none of the 40
+wrong visits with a report lost it, and none of the 10 with a likely one, except on the page that writes `innerHTML`,
+which GenClass cannot see: its reports stay as possible ones. **The number of visits with any report did not change**: 100
+of the 128 reports on correct pages are now possible ones that say "The page wrote nothing from this response.". What
+stays wrong is two pages that note a late answer somewhere (a cache by query, a loading count): 21 reports, and 7 about
+writes. The other three pages (a poll, an answer shown 1.5 s later) had no such report before or after. In 112 of the 115
+reports about an answer the page wrote, it had written before the model answered, so the report came at once.
+
+An earlier build of the branch, with the model inline on the main thread (the pages had no worker file then), gave the
+same picture in as many visits: 15 to 1 of 144, and 46 wrong visits reported before and after, 16 with a likely one.
+
+**The model's answer depends on a minifier's letters.** Thirteen of the 53 wrong visits had no report before or after:
+the model put their late answers under 0.70. In the bundle the replay was recorded with, 0.3.6 reported all 43 on the new
+pages. The questions were the same but for the name of one component without a store name of its own (`iw`, `aw`, `sS`),
+which changes with every bundle. Asked again with only that name changed, the same six late answers of two buggy pages
+(Redux, Zustand; the last late answer of three visits each) got a "stale" probability from 0.25-0.45 (`aw`) to 0.77-0.80
+(`Qe`), 0.67-0.73 for `Search`. That is not caused by this change, and it moves every count here from build to build, so
+compare within a row only.
+
+**Cost:** +0.59 KB on both entries' first load (section 14). A state write costs one walk up its chain of causes (at most
+16 steps). Each condition of the rule was broken once, and each break fails a test (`test/answer-wait.test.ts` and the
+tests next to it). Two independent reviews, of the first version and of the corrected one, found 28 and 15 points (some
+twice), all confirmed and all dealt with in the code or named in the documents.
+
+**Not checked:** real apps, the demos, `realapps/` and the simulator; other frameworks; Firefox and WebKit; WebGPU; slow
+bodies in a real browser. The new pages were written by the author of the rule.

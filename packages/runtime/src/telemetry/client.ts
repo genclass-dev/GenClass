@@ -419,7 +419,8 @@ export class TelemetryClient implements TelemetryStatus {
   private onDetect(d: Decision): void {
     this.dirty = true;
     // the tier: likely at the report gate, possible below it in observe or for a deferred decision (OPTIONS-SPEC §5.3,
-    // decided after the model loaded or the tab became visible, whatever its p); only a possible one says so
+    // decided after the model loaded or the tab became visible, or about a response the page wrote nothing from, whatever
+    // its p); only a possible one says so
     // (`tier: "possible"`: no field means likely, as from earlier runtimes). `detections` and `detectionsByDiagnosis`
     // keep counting the likely ones, as before 0.3.0
     const possible = d.detection === "possible";

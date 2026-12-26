@@ -50,6 +50,13 @@ export interface OpRec extends Op {
     known: boolean;
     salient: boolean;
     decided: boolean;
+    /** When it reached the delivery gate, and when its body had been read (unset: not yet, or not readable). */
+    at: number;
+    readAt?: number;
+    /** A request its handler started was answered. */
+    more?: boolean;
+    /** Its causal chain has written state since. */
+    wrote?: boolean;
     /** Delivered (passive) despite a newer-data conflict on these fields; `by` names the newer writer. */
     overNewer?: { paths: Set<string>; by: string; kind: "newer" | "pending" };
   };

@@ -242,7 +242,8 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 
 **When:** a decision reported as a detection: every one, never sampled or capped, with its `decision` record; since
 0.3.0 also observe's "possible" ones (`InitOptions.detect`: below the report gate, at or above the eager profile's
-report value).
+report value). After 0.3.6, in observe, one about a delivered response is sent, with its `decision` record, once the page
+wrote state from the response, or a second or two later (CONTRACT.md section 8).
 
 **Fields:**
 
@@ -254,8 +255,10 @@ report value).
   derived from the decision record: a possible detection is one whose `p` is below `gates.report` and at least the eager
   profile's report value (`gates().possible`, 0.70 with model 0.2.0), which the record does not carry, so `tier` says
   which side of that threshold a near-miss fell on. A decision deferred until the model loaded or the tab was visible
-  again is `"possible"` whatever its `p`, until the false-report rate of those late decisions is measured. Nothing about
-  the page)
+  again is `"possible"` whatever its `p`, until the false-report rate of those late decisions is measured. After 0.3.6,
+  so is one about a delivered response that the page wrote no state from, whatever its `p`. The event does not say which
+  of the three it is, but a `"possible"` one whose `p` is at or above `gates.report` was either decided late or about a
+  response the page ignored. Nothing else about the page)
 
 #### `summary` event
 

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // React bindings with react-dom: shared named state, held writes applied later (or never), StrictMode, live
 // decision feeds; first against a scripted runtime, then against the real runtime with a hand-released decider.
-import { act, createElement, StrictMode, type ReactNode } from "react";
+import { act, createElement, memo, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -180,6 +180,31 @@ describe("useAtom, useGenClass and the live feeds", () => {
     act(() => rt.emitTo("status", status));
     expect(text("#f")).toBe("1/1/loading 5");
     expect(renders).toBeLessThan(12);
+  });
+
+  it("a memoized row draws the tier a decision gets after it was read (CONTRACT §8)", () => {
+    const rt = new MockRuntime();
+    let rows = 0;
+    const Row = memo(({ d }: { d: { id: string; detection?: string } }) => {
+      rows++;
+      return createElement("li", null, `${d.id}:${d.detection ?? "none"}`);
+    });
+    const List = () => createElement("ul", { id: "l" }, ...useGenClassDecisions(10).map((d) => createElement(Row, { key: d.id, d })));
+    render(withRt(rt, createElement(List)));
+    const mk = (id: string) => makeDecision({ id, trigger: "delivery", at: 5, diagnosisProbabilities: { stale: 0.95, expected: 0.05 }, probabilities: { deliver: 1 }, tier: "passive", executed: true });
+    const d = mk("d1");
+    act(() => {
+      rt.decision(d);
+      delete d.detection; // (the mock runtime sets one)
+    });
+    expect(text("#l")).toBe("d1:none");
+    d.detection = "possible"; // the runtime sets it on the same object when the wait ends, then fires "decide"
+    act(() => rt.emitTo("decide", d));
+    expect(text("#l")).toBe("d1:possible");
+    const before = rows;
+    const e = mk("d2");
+    act(() => void rt.decision(e));
+    expect(rows).toBe(before + 1); // the row that did not change is not drawn again
   });
 });
 

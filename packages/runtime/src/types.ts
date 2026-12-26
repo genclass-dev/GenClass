@@ -904,7 +904,10 @@ export interface InitOptions {
    * function only when `detect: "possible"` is set explicitly (by default those get the likely ones, as in 0.2.x).
    * Where the possible tier is in force in observe, situations raised while the model loads or the tab is hidden are
    * kept and decided later, reported at the possible tier at most (OPTIONS-SPEC §5.3); "likely" skips them, as 0.2.x
-   * did. Reporting only: no action gate changes.
+   * did. There, too, a detection about a delivered response is reported (and its "decide" event fired) once the page
+   * wrote state from it, or, if it wrote none within about a second of reading it, at the possible tier with
+   * `Decision.wroteNothing`; when that cannot be told (the page is left, say), as decided. Reporting only: no action
+   * gate changes.
    */
   detect?: "likely" | "possible";
   policy?: PolicyOptions;
@@ -1594,9 +1597,16 @@ export interface Decision {
   /**
    * Set when this decision is a detection: "likely" (top diagnosis not `expected`, probability ≥ the report gate) or
    * "possible" (≥ the possible gate, below the report gate; InitOptions.detect; also any detection decided late from a
-   * deferred situation, OPTIONS-SPEC §5.3). `explain()`, the console line, the devtools and telemetry read it.
+   * deferred situation, OPTIONS-SPEC §5.3, and one with `wroteNothing`). Unset while its report waits for what the page
+   * does with the response (CONTRACT §8); the "decide" event fires with it set. `explain()`, the console line, the devtools and telemetry read it.
    */
   detection?: "likely" | "possible";
+  /**
+   * Observe: the page wrote no state from the delivered response this is about, for a second after its body was read
+   * (and after the answer to a request it started from it), as a correct page does with an old answer (or one that writes straight into the page's HTML). Such a detection is
+   * "possible" at most. Unset when it wrote something, or when that could not be told.
+   */
+  wroteNothing?: true;
 }
 
 export type Detection = Decision;
@@ -1682,6 +1692,7 @@ export interface ActionDef {
 }
 
 export interface StandingQuestionContext {
+  /** Observe: `detection` is not set yet while a report about a delivered response waits (CONTRACT §8); "decide" has it. */
   decision: Decision;
   situation: SituationDraft;
   runtime: Runtime;

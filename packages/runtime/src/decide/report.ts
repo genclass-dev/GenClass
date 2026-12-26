@@ -65,7 +65,7 @@ export function detectionLine(d: Decision): string {
     const would = d.candidate && d.candidate !== d.action && d.mass !== undefined ? `${d.candidate} ${p2(d.mass)} for permitted actions` : `${d.action} ${p2(d.confidence)}`;
     why = ` Not acted on (would have done ${would}): ${d.reason}.`;
   }
-  return `[GenClass] Flagged ${noun(d)}: ${topFact(d)}${why} (${d.diagnosis}, ${p2(d.diagnosisConfidence)})${d.detection === "possible" ? " (possible)" : ""}`;
+  return `[GenClass] Flagged ${noun(d)}: ${topFact(d)}${why}${d.wroteNothing ? " The page wrote nothing from this response." : ""} (${d.diagnosis}, ${p2(d.diagnosisConfidence)})${d.detection === "possible" ? " (possible)" : ""}`;
 }
 
 /** A possible detection's report (printed with console.debug). */
@@ -99,7 +99,7 @@ export class Reporter {
   private key(kind: string, d: Decision | undefined, a: ActionRecord | undefined, e?: Expectation): string {
     if (e) return `${kind}|${e.kind}|${e.route}|${e.action.replace(/\d+(\.\d+)?/g, "n")}|${e.signature ?? ""}|${e.field ?? ""}|${e.after ?? ""}|${e.to ?? ""}`;
     const subj = (d?.subject ?? "").replace(/#\d+/g, "#").replace(/\d+(\.\d+)?/g, "n");
-    return `${kind}|${a?.action ?? d?.action ?? ""}|${d?.diagnosis ?? ""}|${d?.trigger ?? ""}|${subj}|${d?.detection}`;
+    return `${kind}|${a?.action ?? d?.action ?? ""}|${d?.diagnosis ?? ""}|${d?.trigger ?? ""}|${subj}|${d?.detection}|${d?.wroteNothing}`;
   }
 
   /**
