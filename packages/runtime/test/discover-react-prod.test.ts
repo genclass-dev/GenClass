@@ -137,6 +137,30 @@ describe("autoState React, production build (CONTRACT §4)", () => {
     root.unmount();
   });
 
+  it("a list that changes in its last row only is a change, however long the list is", async () => {
+    delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
+    const R = loadReact(true);
+    const rows = (last: string) => Array.from({ length: 1500 }, (_, id) => ({ id, name: id === 1499 ? last : `Customer number ${id}, of the street of the same number` }));
+    let set!: (v: unknown) => void;
+    function Customers() {
+      const [v, s] = R.React.useState(rows("waiting"));
+      set = s;
+      return R.React.createElement("i", null, String((v as unknown[]).length));
+    }
+    const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
+    root.render(R.React.createElement(Customers));
+    await drain(8);
+    set(rows("waiting"));
+    await drain(8);
+    expect(rt.stores()).toEqual([]);
+    set(rows("paid"));
+    await drain(8);
+    expect(rt.stores().map((s) => `${s.name} ${s.version}`)).toEqual(["Customers 1"]);
+    expect((rt.internals.hub.valueAt("Customers.state0") as { name: string }[])[1499].name).toBe("paid");
+    root.unmount();
+  });
+
   it("a renderer that injected before GenClass (late install) is observed with commit-time attribution", async () => {
     const renderers = new Map<number, unknown>();
     const commits: unknown[] = [];

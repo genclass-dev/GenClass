@@ -30,7 +30,8 @@
 //   like a secret) is redacted from then on; field names are redacted by the default redactor as usual.
 
 import { isSensitiveField } from "../observe/dom-user.js";
-import { REDACTED, hashValue, isPlainObject } from "../util.js";
+import { diffLeaves, flatten } from "../state/fields.js";
+import { REDACTED, isPlainObject } from "../util.js";
 import type { Captured, DiscoveryHost, ObservedStore, WalkStats } from "./types.js";
 import { storeBase } from "./types.js";
 
@@ -678,9 +679,13 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       const base = rec.started ? rec.values : prevF;
       // one write per writer, in the order the app made them
       const groups = new Map<Captured | null, string[]>();
+      // An object made anew with the same content is no change (a UI kit's cells do that at every render), by the
+      // comparison a store makes. Asked only while the instance has none and could get one.
+      let changed = !!rec.type.stores[rec.slot] || componentStores >= MAX_COMPONENT_STORES;
       for (const [k, w] of u.writers) {
         // a value that is not app data (any more): the field keeps its last data value
         if (rec.rejected.has(k) || (!(k in nextF) && !(k in base)) || Object.is(nextF[k], base[k])) continue;
+        changed ||= diffLeaves(flatten("", base[k]), flatten("", nextF[k])).length > 0;
         const ws = w ?? (fallback === undefined ? (fallback = host.capture()) : fallback);
         const keys = groups.get(ws);
         if (keys) keys.push(k);
@@ -691,10 +696,9 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
         rec.started = true;
         rec.values = prevF;
       }
-      // An object made anew with the same content is no change (a UI kit's cells do that at every render): no store for
-      // it, and its slot goes to an instance that changes. Except when a part was redacted: a store starts from these
-      // values then, taken while an input held the secret.
-      if (!rec.type.stores[rec.slot] && componentStores < MAX_COMPONENT_STORES && [...groups.values()].flat().every((k) => hashValue(nextF[k]) === hashValue(rec.values[k]))) {
+      // no store for that, and the slot goes to an instance that changes. Except when a part was redacted: a store
+      // starts from these values then, taken while an input held the secret.
+      if (!changed) {
         if (Object.keys(rec.values).every((k) => Object.is(rec.values[k], u.prev[k]))) release(rec, u.fiber);
         continue;
       }

@@ -516,6 +516,9 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | limit in `bundle.test.ts` for 0.3.0-beta.5 with the measured visual checks' counts in telemetry (VISUAL.md section 10), owner OK 2026-11-02: the `session` event's `visual` and `fix` fields grow both entries by 0.06 KB on Node 22 (`/auto` 108.89 KB, the main entry 100.61 KB); the summary counts live in the checks' own chunk | 109.00 KB | 100.70 KB | none |
 | + security fix: `requests.protect` and `requests.ignore` also match the path a server routes on (`normalizeRequestUrl` and the second-form loop in `compileValued`, `src/util/match.ts`; branch `fix/protect-normalised-path`; local, Node 22.23, 2026-12-05, `test/bundle.test.ts` against main `0ad6fcf1` with Live Watch's stub: 109.09 / 100.80 KB) | **109.17 KB** (+0.08) | **100.92 KB** (+0.12) | not measured |
 | limit in `bundle.test.ts` for that fix, owner OK 2026-11-18 (a 0.1 KB raise; `/auto` stays under main's 109.20 KB) | 109.20 KB | 100.95 KB | none |
+| 0.3.5 as released (main `37a8179b`; local, Node 22.24, 2026-12-25, `test/first-load-size.mjs`) | 109.20 KB | 100.94 KB | not measured |
+| + React state in production builds that drop component names, two copies of GenClass on one page, a copy of state that ends (`src/discover/react.ts`, `src/state/fields.ts`; branch `fix/react-unnamed-components`, §33; same measurement) | **109.66 KB** (+0.46) | **100.98 KB** (+0.04) | not measured |
+| limit in `bundle.test.ts` for that fix, **pending the owner's OK in the pull request** (the measured sizes + 0.06 / 0.07 KB) | 109.72 KB | 101.05 KB | none |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the

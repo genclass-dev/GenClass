@@ -108,10 +108,10 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // (100.80 -> 100.92 KB; Node 22.23 on this Mac, against main 0ad6fcf1); the main entry's limit follows.
   // React state again in production builds that drop component names (branch fix/react-unnamed-components, limits
   // pending the owner's OK in the PR): the naming rules, two copies of GenClass around React's hooks, one store for a
-  // component without a name (src/discover/react.ts) and a copy of state that ends (src/state/fields.ts) add 0.42 KB
-  // to /auto and 0.04 KB to the main entry over main at 53bf3b8f (Node 22.24 on this Mac: 109.15 -> 109.57 KB and
-  // 100.91 -> 100.95 KB); the limits are those sizes plus 0.05 KB.
-  const LIMIT_KB: Record<string, number> = { "auto.js": 109.62, "index.js": 101 };
+  // component without a name (src/discover/react.ts) and a copy of state that ends (src/state/fields.ts) add 0.46 KB
+  // to /auto and 0.04 KB to the main entry over 0.3.5 (Node 22.24 on this Mac: 109.20 -> 109.66 KB and 100.94 ->
+  // 100.98 KB; 0.3.5 itself was less than 0.01 KB under both limits); the limits are those sizes plus 0.06 / 0.07 KB.
+  const LIMIT_KB: Record<string, number> = { "auto.js": 109.72, "index.js": 101.05 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");
     const uses: Record<string, string> = { "auto.js": "", "index.js": "GenClass.init({});" };
