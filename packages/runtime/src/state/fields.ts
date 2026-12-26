@@ -8,7 +8,7 @@
 // element of an array counts, however long. Plain objects with more than 32 keys (entity maps such as `byId`) are
 // one field ("collection"), like arrays, so big normalized stores stay a bounded number of fields.
 
-import { describe, fnv1a, hashValue, isPlainObject, kindOf, plural, truncate, type Redactor } from "../util.js";
+import { describe, fnv1a, hashValue, isPlainObject, kindOf, plural, stableStringify, truncate, type Redactor } from "../util.js";
 
 export const MAX_DEPTH = 4;
 export const MAX_FIELDS_PER_STORE = 200;
@@ -53,9 +53,25 @@ function primHash(v: unknown): string {
   return v === null ? "null" : "o:" + hashValue(v);
 }
 
-function valueHash(v: unknown): string {
-  return v !== null && typeof v === "object" ? "o:" + hashValue(v) : primHash(v);
+/** `cyclic` (1,000): how many characters count of a value that points back at itself, next to its own fields; of all others 65,536 do. */
+function valueHash(v: unknown, cyclic?: number): string {
+  if (!isObj(v)) return primHash(v);
+  let s = stableStringify(v, undefined, cyclic);
+  // cut that early (`…` and a length at the end: what is not cut ends with a bracket or a quote, however long it is)
+  if (!s[2_000] && /\d$/.test(s)) for (const k of Object.keys(v).sort()) s += isObj((v as Record<string, unknown>)[k]) || primHash((v as Record<string, unknown>)[k]);
+  return "o:" + fnv1a(s);
 }
+
+/**
+ * Elements that point at each other (a tree whose nodes know their parent) each stand for all of them: at up to 65,536
+ * characters each, 1,000 are 65 million. So of more than 100 such elements only the first 1,000 characters of each and
+ * its own fields count, but for the first one, which shows a change made in place in the others. Any other element has
+ * the same hash wherever it stands.
+ */
+const elementHash = (v: unknown, i: number, n: number): string => valueHash(v, n > 100 && i ? 1_000 : undefined);
+
+/** The element's content is still what `hash` was made from (in full or not: it may have been at another position). */
+const unchanged = (v: object, hash: string | undefined): boolean => valueHash(v, 1_000) === hash || valueHash(v) === hash;
 
 function samplePositions(n: number): number[] {
   if (n <= SAMPLES) return Array.from({ length: n }, (_, i) => i);
@@ -66,16 +82,16 @@ function samplePositions(n: number): number[] {
 
 const isObj = (x: unknown): x is object => x !== null && typeof x === "object";
 
-/** An array leaf, reusing the previous leaf's element hashes for elements whose reference is unchanged. */
 /** True when a few elements that kept their reference still hash the same (no in-place mutation seen). */
 function sampleClean(get: (i: number) => unknown, old: (i: number) => unknown, hash: (i: number) => string | undefined, n: number): boolean {
   for (const i of samplePositions(n)) {
     const el = get(i);
-    if (isObj(el) && old(i) === el && valueHash(el) !== hash(i)) return false;
+    if (isObj(el) && old(i) === el && !unchanged(el, hash(i))) return false;
   }
   return true;
 }
 
+/** An array leaf, reusing the previous leaf's element hashes for elements whose reference is unchanged. */
 function arrayLeaf(arr: unknown[], prev: Leaf | undefined): Leaf {
   const n = arr.length;
   const p = prev && prev.kind === "array" && prev.elems && Array.isArray(prev.value) ? prev : undefined;
@@ -113,18 +129,12 @@ function arrayLeaf(arr: unknown[], prev: Leaf | undefined): Leaf {
         continue;
       }
     }
-    elems[i] = valueHash(el);
+    elems[i] = elementHash(el, i, n);
   }
   // elements that kept their reference may have been mutated in place: re-check a few of them
-  if (refs && n > 0) {
-    for (const i of samplePositions(n)) {
-      const el = arr[i];
-      if (isObj(el) && i < refs.length && refs[i] === el && valueHash(el) !== elems[i]) {
-        for (let j = 0; j < n; j++) if (isObj(arr[j])) elems[j] = valueHash(arr[j]);
-        same = false;
-        break;
-      }
-    }
+  if (refs && !sampleClean((i) => arr[i], (i) => refs[i], (i) => elems[i], n)) {
+    for (let j = 0; j < n; j++) if (isObj(arr[j])) elems[j] = elementHash(arr[j], j, n);
+    same = false;
   }
   if (same && p) return p;
   return { value: arr.slice(), hash: fnv1a(`a${n}|${elems.join(",")}`), kind: "array", len: n, elems };
@@ -135,23 +145,11 @@ function objectLeaf(obj: Record<string, unknown>, prev: Leaf | undefined): Leaf 
   const keys = Object.keys(obj);
   const p = prev && prev.kind === "object" && prev.khash && isPlainObject(prev.value) ? prev : undefined;
   const old = p ? (p.value as Record<string, unknown>) : undefined;
-  // fastest path: the very same object as last time, same key count and last key, sampled values unchanged
-  if (p && old && obj === p.src && p.keys!.length === keys.length && keys[keys.length - 1] === p.keys![keys.length - 1]) {
-    const pk = p.keys!;
-    const n = keys.length;
-    let same = true;
-    for (const i of samplePositions(n)) {
-      if (keys[i] !== pk[i] || old[keys[i]] !== obj[keys[i]]) {
-        same = false;
-        break;
-      }
-    }
-    if (same && sampleClean((i) => obj[keys[i]], (i) => old[keys[i]], (i) => p.khash!.get(keys[i]), n)) return p;
-  }
-  // fast path: same keys in the same order, every value the same reference, sampled values unchanged
+  // fast path: same keys in the same order, every value the same reference (of the very same object as last time a few
+  // are looked at), sampled values unchanged
   if (p && old && p.keys!.length === keys.length) {
     let same = true;
-    for (let i = 0; i < keys.length; i++) {
+    for (const i of obj === p.src ? samplePositions(keys.length) : keys.keys()) {
       const k = keys[i];
       if (p.keys![i] !== k || old[k] !== obj[k]) {
         same = false;
@@ -168,20 +166,13 @@ function objectLeaf(obj: Record<string, unknown>, prev: Leaf | undefined): Leaf 
       khash.set(k, p!.khash!.get(k)!);
       if (same && p!.keys![i] !== k) same = false;
     } else {
-      khash.set(k, valueHash(v));
+      khash.set(k, elementHash(v, i, keys.length));
       same = false;
     }
   });
-  if (old && keys.length) {
-    const ks = samplePositions(keys.length).map((i) => keys[i]);
-    for (const k of ks) {
-      const v = obj[k];
-      if (isObj(v) && old[k] === v && valueHash(v) !== khash.get(k)) {
-        for (const kk of keys) if (isObj(obj[kk])) khash.set(kk, valueHash(obj[kk]));
-        same = false;
-        break;
-      }
-    }
+  if (old && !sampleClean((i) => obj[keys[i]], (i) => old[keys[i]], (i) => khash.get(keys[i]), keys.length)) {
+    keys.forEach((k, i) => isObj(obj[k]) && khash.set(k, elementHash(obj[k], i, keys.length)));
+    same = false;
   }
   if (same && p) return { ...p, src: obj };
   const hash = fnv1a(`c${keys.length}|${keys.map((k) => `${k}=${khash.get(k)}`).join(",")}`);
@@ -196,20 +187,25 @@ export function leafOf(v: unknown, prev?: Leaf): Leaf {
   return { value: v, hash: primHash(v), kind: kindOf(v), len: -1 };
 }
 
-/** Flatten a store value into path -> leaf. Paths start with the store name. */
+/**
+ * Flatten a store value into path -> leaf. Paths start with the store name. What cannot be read (another site's window,
+ * a revoked proxy, a getter that throws) counts as undefined: this runs in the app's own write.
+ */
 export function flatten(store: string, value: unknown, prev?: Map<string, Leaf>): Map<string, Leaf> {
   const out = new Map<string, Leaf>();
   const walk = (v: unknown, path: string, depth: number) => {
-    if (isPlainObject(v)) {
-      const keys = Object.keys(v);
-      if (keys.length > 0 && keys.length <= MAX_KEYS_EXPAND && depth < MAX_DEPTH && out.size + keys.length <= MAX_FIELDS_PER_STORE) {
-        for (const k of keys) walk(v[k], `${path}.${k}`, depth + 1);
-        return;
+    try {
+      if (isPlainObject(v)) {
+        const keys = Object.keys(v);
+        if (keys.length > 0 && keys.length <= MAX_KEYS_EXPAND && depth < MAX_DEPTH && out.size + keys.length <= MAX_FIELDS_PER_STORE) {
+          for (const k of keys) walk(v[k], `${path}.${k}`, depth + 1);
+          return;
+        }
       }
-      out.set(path, objectLeaf(v, prev?.get(path)));
-      return;
+      out.set(path, leafOf(v, prev?.get(path)));
+    } catch {
+      out.set(path, leafOf(undefined));
     }
-    out.set(path, leafOf(v, prev?.get(path)));
   };
   walk(value, store, 0);
   return out;
@@ -449,7 +445,7 @@ export function patchValue(store: string, current: unknown, changes: { path: str
   return { ok: true, value: root };
 }
 
-/** Deep clone for snapshots (structuredClone when available; references kept for uncloneable values). */
+/** Deep clone for snapshots (structuredClone when available; references kept for uncloneable values). Throws when it is too large to copy. */
 export function cloneValue<T>(v: T): T {
   const sc = (globalThis as { structuredClone?: (x: unknown) => unknown }).structuredClone;
   if (sc) {
@@ -459,19 +455,38 @@ export function cloneValue<T>(v: T): T {
       /* fall through */
     }
   }
-  return manualClone(v, 0) as T;
+  return manualClone(v) as T;
 }
 
-function manualClone(v: unknown, depth: number): unknown {
-  if (depth > 32 || v === null || typeof v !== "object") return v;
-  if (Array.isArray(v)) return v.map((x) => manualClone(x, depth + 1));
-  if (v instanceof Date) return new Date(v.getTime());
-  if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, manualClone(x, depth + 1)]));
-  if (v instanceof Set) return new Set([...v].map((x) => manualClone(x, depth + 1)));
-  if (!isPlainObject(v)) return v;
-  const o: Record<string, unknown> = {};
-  for (const k of Object.keys(v)) o[k] = manualClone((v as Record<string, unknown>)[k], depth + 1);
-  return o;
+/** Objects one manual clone copies at most: a getter or a proxy may hand out new ones without end. */
+const MAX_CLONED = 1_000_000;
+
+/**
+ * An object is copied once, however it is reached: objects that point at each other do so in the copy too. Throws at
+ * the limit: half a copy would share live objects.
+ */
+function manualClone(root: unknown): unknown {
+  /** Every object met and its copy (itself when it is not copied); the loop below fills the copies, also of those it adds. */
+  const seen = new Map<object, object>();
+  const copy = (v: unknown): unknown => {
+    if (!isObj(v)) return v;
+    let o = seen.get(v);
+    if (!o) {
+      if (seen.size >= MAX_CLONED) throw new Error("too large to copy");
+      o = Array.isArray(v) ? new Array(v.length) : v instanceof Date ? new Date(v.getTime()) : v instanceof Map ? new Map() : v instanceof Set ? new Set() : isPlainObject(v) ? {} : v;
+      seen.set(v, o);
+    }
+    return o;
+  };
+  const out = copy(root);
+  for (const [v, o] of seen) {
+    if (o === v) continue;
+    if (Array.isArray(v)) v.forEach((x, i) => ((o as unknown[])[i] = copy(x)));
+    else if (v instanceof Map) v.forEach((x, k) => (o as Map<unknown, unknown>).set(k, copy(x)));
+    else if (v instanceof Set) v.forEach((x) => (o as Set<unknown>).add(copy(x)));
+    else for (const k of Object.keys(v)) (o as Record<string, unknown>)[k] = copy((v as Record<string, unknown>)[k]);
+  }
+  return out;
 }
 
 /** Value kind recorded in transition profiles. */

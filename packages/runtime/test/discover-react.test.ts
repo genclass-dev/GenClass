@@ -219,9 +219,7 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     expect(hub.field("Cart.state1")?.v).toBe(0);
     expect(hub.valueAt("Wizard.step")).toBe(2);
     expect(hub.valueAt("Wizard.title")).toBe("Start");
-    const names = e.rt.stores().map((s) => s.name);
-    expect(names).not.toContain("ErrorBoundary");
-    expect(names.some((n) => n.startsWith("Anon"))).toBe(false);
+    expect(e.rt.stores().map((s) => s.name).sort()).toEqual(["Cart", "Wizard"]);
   });
 
   it("caps instances per component type (Item, Item_2, Item_3) and frees a slot on unmount", async () => {
@@ -248,6 +246,164 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     expect(vals).toContain(7);
   });
 
+  it("a component opened a second time: what it starts with is nobody's write", async () => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    let set!: { list(v: unknown): void; draft(v: unknown): void };
+    function Ticket() {
+      const [list, setList] = useState<unknown>([]);
+      const [draft, setDraft] = useState<unknown>("");
+      set = { list: setList, draft: setDraft };
+      return h("p", null, JSON.stringify([list, draft]));
+    }
+    const by = async (name: string, f: () => void) => {
+      const op = e.rt.startOp("fetch", name, { cause: null });
+      e.rt.internals.ctx.run(op, f);
+      e.rt.internals.ctx.clear();
+      await settle();
+      return op.id;
+    };
+    const open = async (key: number) => (e.root.render(h(Ticket, { key })), await settle());
+    await open(1);
+    const first = await by("GET /api/tickets/1", () => (set.list(["a"]), set.draft("Hello")));
+    await open(2);
+    const second = await by("GET /api/tickets/2", () => set.list(["b"]));
+    const writes = (path: string) => e.rt.internals.hub.field(path)!.hist.map((x) => [x.before, x.after, x.writer]);
+    expect(e.container.textContent).toBe('[["b"],""]');
+    expect(writes("Ticket.state0")).toEqual([[[], ["a"], first], [["a"], [], null], [[], ["b"], second]]);
+    expect(writes("Ticket.state1")).toEqual([["", "Hello", first], ["Hello", "", null]]);
+  });
+
+  const unreadable: Record<string, () => unknown> = {
+    "a revoked proxy": () => {
+      const { proxy, revoke } = Proxy.revocable({}, {});
+      revoke();
+      return proxy;
+    },
+    "another site's window": () => {
+      const no = () => {
+        throw new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError");
+      };
+      return new Proxy({}, { get: (_, k) => (k === "then" ? undefined : no()), has: no, getOwnPropertyDescriptor: no, set: no });
+    },
+    "a getter that throws": () => ({
+      get token() {
+        throw new Error("not signed in");
+      },
+    }),
+  };
+  it.each(Object.keys(unreadable).flatMap((k) => [[k, 0], [k, 1], [k, 4]] as [string, number][]))("a value that cannot be read is left out, and all else is recorded: %s, %i levels deep", async (kind, levels) => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    let set!: (n: number) => void;
+    function Player() {
+      const [, setFrame] = useState<unknown>(null);
+      const [n, setN] = useState(0);
+      set = (x) => {
+        let v = unreadable[kind]();
+        for (let i = 0; i < levels; i++) v = { inner: v };
+        setFrame(v);
+        setN(x);
+      };
+      return h("p", null, n);
+    }
+    e.root.render(h(Player));
+    await settle();
+    for (let i = 1; i <= 6; i++) {
+      set(i);
+      await settle();
+    }
+    expect(e.container.textContent).toBe("6");
+    expect(e.rt.internals.hub.valueAt("Player.state1")).toBe(6);
+    expect(e.rt.discoveryStats()?.react?.errors).toBe(0);
+  });
+
+  it("a root that was unmounted is not kept", async () => {
+    const e = start();
+    const { createElement: h } = e.R.React;
+    const hook = G.__REACT_DEVTOOLS_GLOBAL_HOOK__ as { renderers: Map<number, unknown>; getFiberRoots(id: number): Set<unknown> };
+    const roots = () => [...hook.renderers.keys()].flatMap((id) => [...hook.getFiberRoots(id)]).length;
+    e.root.render(h("p"));
+    const popup = e.R.client.createRoot(document.createElement("div")) as Env["root"];
+    popup.render(h("p"));
+    await settle();
+    expect(roots()).toBe(2);
+    popup.unmount();
+    await settle();
+    expect(roots()).toBe(1);
+    e.root.render(null);
+    await settle();
+    expect(roots()).toBe(0);
+    e.root.render(h("p"));
+    await settle();
+    expect(roots()).toBe(1);
+  });
+
+  it.each(["useState", "useReducer", "a class"])("state changed in place and handed over in a new object is recorded with its writer: %s", async (how) => {
+    const e = start();
+    const { createElement: h, useState, useReducer, Component } = e.R.React;
+    let add!: () => void;
+    const pages: Record<string, unknown> = {
+      useState: function Cart() {
+        const [cart, set] = useState({ lines: [{ id: 1, qty: 1 }] });
+        add = () => (cart.lines[0].qty++, set({ ...cart }));
+        return h("p", null, cart.lines[0].qty);
+      },
+      useReducer: function Cart() {
+        const [cart, send] = useReducer((c: { lines: { qty: number }[] }) => (c.lines[0].qty++, { ...c }), { lines: [{ qty: 1 }] });
+        add = () => send();
+        return h("p", null, cart.lines[0].qty);
+      },
+      "a class": class Cart extends Component<object, { lines: { qty: number }[] }> {
+        state = { lines: [{ qty: 1 }] };
+        render() {
+          add = () => (this.state.lines[0].qty++, this.setState({ lines: [...this.state.lines] }));
+          return h("p", null, this.state.lines[0].qty);
+        }
+      },
+    };
+    e.root.render(h(pages[how]));
+    await settle();
+    const writes: (number | null | undefined)[] = [];
+    for (let i = 0; i < 4; i++) {
+      const op = e.rt.startOp("fetch", "POST /api/cart", { cause: null });
+      e.rt.internals.ctx.run(op, add);
+      e.rt.internals.ctx.clear();
+      await settle();
+      const f = e.rt.internals.hub.field(how === "a class" ? "Cart.lines" : "Cart.state0.lines");
+      if (f?.writer === op.id) writes.push(f.v);
+    }
+    expect(Number(e.container.textContent)).toBeGreaterThanOrEqual(5);
+    // the first one finds the value before it changed already, as both hold the same object: the store starts there
+    expect(writes).toEqual([1, 2, 3]);
+  });
+
+  it("a table whose state points at itself and holds functions (TanStack Table 9) is watched, and the page goes on", async () => {
+    const { rt, clock, R, container, root } = start();
+    const { createElement: h, useState } = R.React;
+    const table = (sorted: number) => {
+      const t: Record<string, unknown> = { sorted, getRows: () => t.rows };
+      t.columns = Array.from({ length: 4 }, (_, i) => ({ id: i, table: t, sort() {} }));
+      t.rows = Array.from({ length: 4 }, (_, i) => ({ id: i, table: t, columns: t.columns }));
+      return { table: t, source: { table: t, options: { columns: t.columns } } };
+    };
+    let set!: (v: unknown) => void;
+    function Grid() {
+      const [g, s] = useState(() => table(0));
+      set = s;
+      return h("p", null, (g as ReturnType<typeof table>).table.sorted);
+    }
+    root.render(h(Grid));
+    await settle();
+    for (const n of [1, 2]) {
+      set(table(n));
+      await settle();
+      await clock.advance(5000);
+    }
+    expect(container.textContent).toBe("2");
+    expect(rt.internals.hub.valueAt("Grid.state0.table.sorted")).toBe(2);
+  });
+
   it("redacts a state that holds what a password input holds", async () => {
     const e = start();
     const { createElement: h, useState } = e.R.React;
@@ -267,6 +423,28 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     await settle();
     expect(hub.valueAt("Login.state0")).toBe("[redacted]");
     expect(JSON.stringify(e.rt.history())).not.toContain("hunter2");
+  });
+
+  it("remembers what held a secret before the first change it records", async () => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    let set!: (v: unknown) => void;
+    function SavedLogin() {
+      const [form, s] = useState({ code: "hunter2" });
+      set = s as never;
+      return h("input", { type: "password", value: (form as { code: string }).code, onChange: () => {} });
+    }
+    e.root.render(h(SavedLogin));
+    await settle();
+    set({ code: "hunter2" }); // a new object, nothing to record
+    await settle();
+    (e.container.firstChild as HTMLInputElement).value = ""; // from here on no input holds it
+    set({ code: "hunter2" });
+    await settle();
+    set({ code: "" });
+    await settle();
+    expect(e.rt.stores().map((s) => s.name)).toEqual(["SavedLogin"]);
+    expect(JSON.stringify([e.rt.history(), [...e.rt.internals.hub.stores.values()].map((s) => [...s.leaves.values()].map((l) => l.value))])).not.toContain("hunter2");
   });
 
   it("is off by default with createRuntime and with autoState: { react: false }", async () => {

@@ -1285,12 +1285,12 @@ export class RuntimeImpl implements Runtime {
     return null;
   }
 
-  /** Register an observed-only store (kind "observed") under a free name; null after 64 discovered stores. */
+  /** Register an observed-only store (kind "observed") under a free name; null after 80 discovered stores (React's take at most 64). */
   private observedStore(base: string, initial: unknown, source: string): ObservedStore | null {
     if (this.destroyed) return null;
     let n = 0;
     for (const s of this.hub.stores.values()) if (s.kind === "observed") n++;
-    if (n >= 64) return null;
+    if (n >= 80) return null;
     const name = this.freeStoreName(base);
     if (!name) return null;
     const s = this.hub.register(name, "observed", initial, {});
@@ -3037,10 +3037,11 @@ export class RuntimeImpl implements Runtime {
     const before = new Map<string, unknown>();
     const restored: string[] = [];
     this.runAsGenClass("rollback", () => {
-      for (const name of targets) {
-        const s = this.hub.get(name);
-        if (!s || !s.writable || !snap.values.has(name)) continue;
-        before.set(name, cloneValue(this.hub.read(s)));
+      const all = targets.map((name) => this.hub.get(name)).filter((s): s is StoreRec => !!s?.writable && snap.values.has(s.name));
+      // copies first: one that cannot be made (cloneValue throws) ends the rollback before it wrote anything
+      for (const s of all) before.set(s.name, cloneValue(this.hub.read(s)));
+      for (const s of all) {
+        const { name } = s;
         const changes = this.hub.write(s, cloneValue(snap.values.get(name)), this.ctx.op(), null);
         if (changes && changes.length) restored.push(`${name} (${changes.map((c) => c.path).slice(0, 3).join(", ")})`);
       }

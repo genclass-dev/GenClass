@@ -24,8 +24,19 @@ const NET = new Set(["fetch", "xhr"]);
 const CHAIN_WINDOW_MS = 10_000;
 /** A timer callback scheduled with at least this delay, or any interval tick, starts a new chain (not the response's). */
 const LONG_TIMER_MS = 1000;
+/**
+ * A timer this short only puts its work off to the next turn, as data libraries do to gather what changed (TanStack
+ * Query: `setTimeout(0)`): what its callback writes, the operation that set it knew.
+ */
+const NEXT_TURN_MS = 20;
 /** Fan-out siblings start within this window of each other (src/runtime.ts FANOUT_WINDOW_MS; kept equal). */
 const FANOUT_WINDOW_MS = 100;
+/**
+ * Fields in which a data library says whether a request is on its way, not what one brought (TanStack Query, SWR, RTK
+ * Query, Apollo). They change with every request, and a component that does not read them takes them over whenever it
+ * next renders, whatever made it render: neither order nor writer say anything here.
+ */
+const ON_ITS_WAY = /\.(fetchStatus|networkStatus|is(Fetching|Refetching|Validating))$/;
 
 /**
  * x and w are fan-out siblings: requests of one kind started by the same direct cause within FANOUT_WINDOW_MS (one
@@ -280,7 +291,7 @@ export class Recorder {
     // a response's chain, while it is still that response's (not a late timer or interval it scheduled)
     if (net && !d.user && !backfill && e.t - (net.end ?? net.start) <= CHAIN_WINDOW_MS) {
       const cut = recut(all);
-      for (const p of all.slice(0, MAX_PATHS_CHECKED)) if (!cut.has(p)) this.checkOverNewer(net, p, e.t);
+      for (const p of all.slice(0, MAX_PATHS_CHECKED)) if (!cut.has(p) && !ON_ITS_WAY.test(p)) this.checkOverNewer(net, p, e.t);
     }
   }
 
@@ -297,10 +308,22 @@ export class Recorder {
     return undefined;
   }
 
+  /** The operation that knew what `w` wrote: `w`, or for a timer that only waited for the next turn, what set it. */
+  private originOf(w: OpRec): OpRec {
+    let o = w;
+    for (let c: OpRec | undefined, n = 0; n < 8 && o.kind === "timer" && timerDelay(o.name) < NEXT_TURN_MS && (c = this.ops.get(o.cause)); n++) o = c;
+    return o;
+  }
+
   /**
-   * Since `x` started, did a newer operation (started after x, outside x's chain) or the user write `path`? The same
-   * relation as the runtime's writtenOver (src/runtime.ts) and the "newer data" facts, except that a write that only
-   * reorders the field's elements or entries is not an overwrite here (the runtime's own facts are unchanged).
+   * Since `x` started, did a newer operation (one that began after x did, outside x's chain and not what x came from)
+   * or the user write `path`? The runtime's writtenOver (src/runtime.ts) and the "newer data" facts ask the same of a
+   * write, but there what comes after a response is a question to the model; here it is a finding, so four more things
+   * are not one (the runtime's own facts are unchanged):
+   * - a write that only reorders the field's elements or entries;
+   * - one by a request that x itself comes from (a save is answered, then its list is asked for again);
+   * - one by a user action from before x was sent (the click that sent x, whose state is set a moment later);
+   * - one by a timer of the next turn when what set it is one of these (`originOf`).
    */
   private checkOverNewer(x: OpRec, path: string, t: number): void {
     if (x.genclass || this.witnesses.length >= MAX_WITNESSES) return;
@@ -317,24 +340,26 @@ export class Recorder {
       const e = log[i];
       if (e.writer === null) continue;
       const w = this.ops.get(e.writer);
-      if (!w || w.genclass || this.ops.isAncestorOrSelf(x, w) || this.ops.isAncestorOrSelf(w, x)) continue;
-      const root = this.ops.get(e.root);
+      if (!w || w.genclass || this.ops.isAncestorOrSelf(x, w)) continue;
       const byUser = e.user || w.kind === "user";
-      // a fan-out sibling (one tick or click fetching several things at once) is a peer, not newer data
+      const origin = byUser ? this.ops.userOf(w) ?? w : this.originOf(w);
       const wNet = byUser ? undefined : this.netOf(w);
-      if (wNet && fanOutSibling(x, wNet)) continue;
-      const newer = byUser || w.start > x.start || (!!root && root.kind === "user" && root.start > x.start);
-      if (!newer) continue;
+      // what x came from (not by its start alone: a timer's operation is made when it is first needed, just after x's time
+      // was read); a fan-out sibling (one tick or click fetching several things at once) is a peer, not newer data
+      if (this.ops.isAncestorOrSelf(origin, x) || (wNet && (this.ops.isAncestorOrSelf(wNet, x) || fanOutSibling(x, wNet)))) continue;
+      const root = this.ops.get(e.root);
+      if (origin.start <= x.start && !(root?.kind === "user" && root.start > x.start)) continue;
       this.seenWitness.add(id);
-      const overOp = byUser ? this.ops.userOf(w) ?? w : this.netOf(w) ?? w;
+      const overOp = wNet ?? origin;
+      const user = overOp.kind === "user";
       const wit: Witness = {
         kind: "overwrote-newer",
         t: this.rel(t),
         subject: path,
         by: this.keyOf(x),
-        over: byUser ? overOp.name : this.label(overOp),
-        overKind: byUser ? "user" : "request",
-        gapMs: Math.round(Math.max(0, (byUser ? e.t : overOp.start) - x.start)),
+        over: this.label(overOp),
+        overKind: user ? "user" : "request",
+        gapMs: Math.round(Math.max(0, (user ? e.t : overOp.start) - x.start)),
       };
       if (x.detail) wit.byDetail = x.detail.slice(0, 160);
       const ba = this.actOf(x);

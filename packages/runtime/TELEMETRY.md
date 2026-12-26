@@ -89,7 +89,8 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   [GenClass] The diagnostics also carry the measured visual checks' counts: findings per check and page, runtime fixes applied and undone, never selectors, page text, colours or URLs.
   ```
 - **Never, in either setting:** typed values of password, payment (`cc-*`), one-time-code or secret-named inputs
-  (the runtime never records them in the first place), cookies, request or response headers, request or response
+  (the runtime never records them in the first place; where your app copies one into its own React state, the copy is
+  redacted on a best effort: one inside a longer text, a `Map` or a `Set`, for example, can reach the situation text above), cookies, request or response headers, request or response
   bodies (with situation text on, the text can hold a short redacted summary of a small JSON request body or of a
   WebSocket or EventSource message, at most 60 characters each; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
   selectors, element text, colours, URLs, sizes and messages (only their counts, above), IP addresses or user agents
