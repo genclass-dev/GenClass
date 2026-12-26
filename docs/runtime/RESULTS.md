@@ -1691,3 +1691,120 @@ visit. This is not a detection feature: there is no recall or false-intervention
 Live OSV + CISA KEV (1,814 entries), `telemetry-worker/test/cyber-replay.live.test.ts`. Recall: 16/16 known-vulnerable
 package versions flagged, 4/4 KEV-listed ones marked exploited, 8/8 attacked products flagged. False alarms: 0/13 newest
 releases, 0/4 made-up products. Lead time before CISA confirmation: median 1 day (n = 3). Details: `docs/cyber-safe/README.md`.
+
+## 33. React state in production builds, and what a test run could not check (development Mac, Chromium 153 through Playwright 1.63.0, 2026-12-25, branches `fix/react-unnamed-components` and `fix/playwright-unchecked-runs`)
+
+"Before" is the released runtime 0.3.5, or 0.3.4 where a table says so: the two differ in `src/telemetry`, `src/watch`,
+one line of `src/runtime.ts` and the version, not in how state is found or judged. "After" is the runtime branch, packed
+and installed in every project. React 19.3.1 unless it says otherwise. (Sections 31 and 32 are on the `genclass-alpha`
+branch.)
+
+**Headline.** Vite 8.4.4 and later, webpack 5.114, Rsbuild, Parcel and Next.js 16.2 and later with Turbopack drop the
+name of some components, and 0.3.5 records no state for a component without one: on 29 small pages with the state in the
+root component it saw none. Now it sees all 29. On the 9 buggy ones the real model reports 20 of the 45 runs that ended
+wrong (10 before); on the 20 correct ones it reports 23 of 160 visits in observe (0 before, because it saw nothing).
+Those are the rates GenClass already had in builds that keep names: 20 of 45 and 25 of 160 with 0.3.4 on Vite 8.4.3. No
+action ran on a correct page and no visit of one ended wrong.
+
+**Which components are seen**, in the default production build of one app with 20 kinds of components that hold state,
+each changed once (an error boundary's state is left out on purpose and not counted):
+
+| build | names dropped | seen before | seen after | late search answers judged, of 2 a load |
+|---|---|---|---|---|
+| Vite 8.4.6 | 8 | 12 | **18** | 0 → 2 |
+| Vite 8.4.3 | 5 | 15 | **18** | 2 → 2 |
+| Vite 7.3.8 | 5 | 15 | **18** | 2 → 2 |
+| webpack 5.114.4 | 8 | 11 | **18** | 0 → 2 |
+| webpack 5.113.0 | 5 | 14 | **18** | 2 → 2 |
+| Rsbuild 2.3.10 | 8 | 11 | **18** | 0 → 2 |
+| esbuild 0.28.2 | 5 | 15 | **18** | 2 → 2 |
+| Parcel 2.16.4 | 8 | 12 | **18** | 0 → 2 |
+| Next.js 16.5.3, Turbopack | 9 | 11 | **18** | 0 → 2 |
+| React Router 8.5.5 framework mode, Vite 8.4.6 | not counted | | | 0 → 2 |
+
+The two never seen are `forwardRef` components without a `displayName`. The last column is a one-component search app
+with a stand-in decider, three loads: whether the question is asked at all, not a catch rate. On three routes of the
+Next.js app 1 of 6 components was seen before and 5 after: the sixth is the second use of one component on a page, and a
+component without a name gets one store.
+
+**The real model on 29 pages** (genclass-runtime-r17 2.0.0-rc4t, q8, WASM with one thread; Vite 8.4.6; 20 correct and 9
+buggy pages; 8 visits each, 5 of them with the answers out of order; the same words, clicks and delays in every row):
+
+| | 0.3.4 | after | 0.3.4 on Vite 8.4.3 (names kept) |
+|---|---|---|---|
+| pages whose state is seen | 0 of 29 | **29 of 29** | 29 of 29 |
+| correct pages, observe: visits with a report (at 0.90 and up) | 0 of 160 (0) | **23 of 160 (4)** | 25 of 160 (6) |
+| correct pages, guard: visits with a report | 0 of 160 | **5 of 160** | 9 of 160 |
+| correct pages, guard: actions; visits that ended wrong | 0; 0 | **0; 0** | 0; 0 |
+| buggy pages, observe: runs that ended wrong and were reported | 10 of 45 | **20 of 45** | 20 of 45 |
+| buggy pages, guard: the same | 10 of 45 | **13 of 45** | 13 of 45 |
+| buggy pages, guard: runs that ended wrong | 45 of 72 | **45 of 72** | 45 of 72 |
+| guard: answers held for a decision, correct pages | 0 | **62, median 97 ms, longest 121 ms** | 62 |
+| guard: second submits joined to the first (runs) | 12 (5) | **6 (4)** | 6 (4) |
+
+- Seeing state makes GenClass right and wrong more often, like everywhere else. The wrong reports are "stale" for an old
+  answer that the page itself ignored, and "duplicate" on one page in guard. All 47 "stale" reports on correct pages
+  were about an answer that then wrote nothing to the page's state, all 18 on buggy pages about one that did. No rule
+  uses that yet.
+- Guard repaired none of these pages, before or after. It joins fewer second submits than before, as many as in the
+  build that keeps names. These pages were made for this question; the shares are not rates for real apps.
+
+**Does it record what really changed?** Random components (state in objects, lists, `Map`, `Set`, reducers, refs; with a
+name, a minified one, a `displayName` or none; one to five of each on a page) and random actions, 240 pages a row, next
+to an independent copy of the state after every commit:
+
+| | real changes | recorded before | recorded after | recorded before, now lost |
+|---|---|---|---|---|
+| production | 3,602 | 2,053 (57%) | **2,728 (76%)** | 0 |
+| production, lists and objects also changed in place | 3,465 | 1,894 (55%) | **2,497 (72%)** | 0 |
+| production, every component named | 3,569 | 3,138 (88%) | 3,138 (88%) | 0 |
+| development | 3,602 | 2,053 (57%) | 2,053 (57%) | 0 |
+
+Of the 874 changes not recorded in the first row, 822 are what the rules leave out: more than three copies of a
+component, more than one of a component without a name, a `forwardRef` without a name, a change to `undefined`. Of the
+other 52, 46 are in components named like a framework's own (`Link`, `Image`), which GenClass skips where the build
+keeps names. Development builds still record no component without a name, because there it is written that way in the
+source. Random typing in password, card and code fields that a component copies into its state, 1,200 pages: the secret
+could be read in the history on **95 before, 0 after**.
+
+**With UI kits** (21 pages: Ant Design, Chakra, Headless UI, Mantine, MUI, React Aria, React Flow, Recharts, shadcn,
+TanStack Table 8, Motion, React Router; Vite 8.4.6; 0.3.4 before): 194 of 284 kinds of app components have a store
+before, 235 after, none lost; stores of library parts 446 and 467; no page errors. **State that ends the page:** a table
+with TanStack Table 9 and Ant Design's `TreeSelect` crash the tab with 0.3.5; both work now, with 5 and 12 MB of memory
+in use.
+
+**Two copies of GenClass on one page** (an app that starts it from npm, in a `@genclass/playwright` test): on 22 pages
+in React 16, 17, 18 and 19, every page does what it does without GenClass. When the copy that starts first is the new
+one, both copies name every answer that wrote state (24 to 26 of them); one of 0.3.5 names 3 or 4 of them in React 18
+and 19. Neither ever named a wrong one.
+
+**Cost.** GenClass's own time in one React commit, median and p95 in ms, 3 runs of 3 s each, production React:
+
+| page | 0.3.5 | after | after, state in the root component (0.3.5 did not see it) |
+|---|---|---|---|
+| 1,000 linked tree nodes, one opened per click | 501.6 / 504.9 | **34.4 / 38.5** | 34.9 / 39.9 |
+| live table of 10,000 rows, 20 updates a second | 0.30 / 0.42 | 0.32 / 0.45 | 0.34 / 0.44 |
+| form of 200 fields, typing | 0.55 / 0.75 | 0.58 / 0.84 | 0.54 / 0.91 |
+| table of 10,000 people, search and sort | 1.55 / 31.8 | 0.83 / 31.9 | 0.91 / 30.5 |
+| 60 widgets and a list of 10,000 orders | 0.32 / 0.58 | 0.36 / 0.49 | 0.36 / 0.51 |
+
+No long task on any of them after; the tree had one per click before. The first load grows by 0.58 KB (`/auto`) and 0.17
+KB (main entry), in section 8.
+
+**Playwright.** A React app with a bug and its fix on three pages (a search, a detail view, a double order), seeds in
+which the run was flagged, `@genclass/playwright` 0.1.1 with runtime 0.3.4 before, both branches after:
+
+| | before | after | fixed pages, before and after |
+|---|---|---|---|
+| dev server, the app starts GenClass itself: search, detail, order | 0 of 4, 0 of 4, 4 of 4 | **6 of 6, 4 of 6, 6 of 6** | 0 of 12, 0 of 18 |
+| Vite 8.4.6 production build: the same | 0 of 4, 0 of 4, 4 of 4 | **4 of 4, 1 of 4, 4 of 4** | 0 of 12, 0 of 12 |
+| a page whose Content-Security-Policy keeps GenClass's second file out, in a window of its own (package branch, runtime 0.3.5) | 0 of 2 | **38 of 40** | 0 of 40 |
+
+The detail view goes wrong only under some seeds. In 24 more, the page showed an older answer last in 5, and those 5
+were flagged: none missed, none false, and none of 24 on the fixed page. In the first row nothing in the report said
+that search and detail had gone unchecked; with a runtime that cannot check them it now says so. Where every test was
+checked and chaos held a request, the report is the same as 0.1.1's byte for byte (1,968 made-up runs). On 25 kinds of
+pages the tests see the same events, DOM and screenshot as without GenClass.
+
+**Not checked:** Firefox and WebKit, Windows, Bun, the Rspack CLI, the bundler table with React 18, Playwright versions
+other than 1.63, 1.50.1 and 1.40.1, and the GitHub App against github.com (its tests use a stand-in).
