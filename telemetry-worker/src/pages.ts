@@ -35,10 +35,10 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
 /**
  * The runtime the snippets install: always the newest release on npm, prerelease or not (release.yml: set it with
  * RUNTIME_ON_NPM after each publish). The script tag pins it: the unversioned jsDelivr URL serves npm's `latest`
- * and may serve an older release from the CDN cache. 0.3.4 is `latest` (2026-12-23), so the npm and npx commands name
+ * and may serve an older release from the CDN cache. 0.3.5 is `latest` (2026-12-25), so the npm and npx commands name
  * no dist-tag; if a later line ships as prereleases first, RUNTIME_PKG names its tag (`@beta`) until its release.
  */
-export const SNIPPET_RUNTIME = "0.3.4";
+export const SNIPPET_RUNTIME = "0.3.5";
 export const RUNTIME_PKG = "@genclass/runtime";
 /** Turns live fixing on in an app that is set up: init again, which switches what it added to guard, in place. Never heal, which is experimental. */
 export const FIX_COMMAND = `npx ${RUNTIME_PKG} init --mode guard`;

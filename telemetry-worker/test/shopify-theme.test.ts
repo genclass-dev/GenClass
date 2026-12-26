@@ -22,7 +22,7 @@ describe("Shopify stores by hand: the two theme lines", () => {
       '<script>window.GENCLASS_CONFIG=Object.assign(window.GENCLASS_CONFIG||{},{requests:{ignore:["https://*.shopifysvc.com/*","/.well-known/shopify/","/api/collect"]}});</script>',
     );
     expect(tag).toBe(
-      `<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.4" data-token="${TOKEN}" data-mode="heal" data-visual="fix" data-watch="on" data-analytics="on" defer></script>`,
+      `<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5" data-token="${TOKEN}" data-mode="heal" data-visual="fix" data-watch="on" data-analytics="on" defer></script>`,
     );
   });
 
