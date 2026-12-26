@@ -122,7 +122,7 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   and were gone, in every mode.
 - **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with Reflex instead of with
   your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
-  turns them on: `/auto` 109.8 to 108.0 KB, the main entry 101.1 to 98.2 KB, the script-tag file about 129 to 111.2 KB (0.3.6
+  turns them on: `/auto` 109.8 to 108.2 KB, the main entry 101.1 to 98.3 KB, the script-tag file about 129 to 111.3 KB (0.3.6
   against this version, minified and gzipped). What changes: a decider of your own given to `GenClass.init()` or to the script tag is
   asked once `await rt.ready` resolves; `rt.situation()` answers with a note until the code is there. `createRuntime()` from
   the package is as before. If you host `dist/` yourself, serve all of it: `dist/situation/index.js`, `dist/reflex/`, `dist/learn/` and `dist/text-model.js` are new.

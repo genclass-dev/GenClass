@@ -1832,17 +1832,22 @@ None of the 13 pages where the order of answers decides is repaired, in `guard` 
 that was right went wrong. What is new is that it says so: on 5 of the 13 it names the late answer, in 43 (`guard`) and all 45 (`heal`) of the runs of those pages in which the answers came in the wrong order. A wrapper that
 keeps every answer in order passes 11 of the 13; it would also hold up answers on pages where that is wrong, which these pages do not test.
 
-### Correct apps (`packages/runtime/test/browser/harm/`, 311 cases in Chromium)
+### Correct apps (`packages/runtime/test/browser/harm/`, 416 cases in Chromium)
 
-| | cases | made worse |
-|---|---|---|
-| the network decides, `guard` and `heal`, `balanced` | 311 | **0** |
-| the same, `eager` | 311 | 0 |
-| the same, page loaded with `/auto` | 311 | 0 |
-| the same, slow computer | 311 | 0 |
-| the same, with the checks of a visit that only report | 318 | 0 |
-| every action the engine can take is forced, whatever the network says | 293 | 0 |
-| `observe`: a report line about something that was right | 311 | 3 |
+| | cases | made worse | of these, known and written down |
+|---|---|---|---|
+| the network decides, `heal`, `balanced` | 416 | 11 | 11 |
+| the same, `guard` | 416 | 11 | 11 |
+| the same, `eager` | 416 | 13 | 11 |
+| the same, page loaded with `/auto` | 416 | 11 | 11 |
+| the same, slow computer | 416 | 11 | 11 |
+| the same, with the checks of a visit that only report | 423 | 11 | 11 |
+| every action the engine can take is forced, whatever the network says | 398 | 11 | 11 |
+| `observe` | 416 | 0 |  |
+
+The known ones are all two renewals of a login at once (see the limits below); the lab has 99 pages on renewals, many written to find what goes wrong. With
+`eager`, on 2 more pages GenClass merged two equal GET requests to an address that hands out something new each time (the next caller in a queue, a
+fresh export): name such an address in `requests.protect`. `observe` changed no page; on 3 it wrote a report line about something that was right.
 
 Double presses, real mouse: 79 of 79 pages as they should be, and 44 of 44 pages where the second press was meant, with no press lost.
 
@@ -1856,7 +1861,7 @@ Double presses, real mouse: 79 of 79 pages as they should be, and 44 of 44 pages
 | memory of the page's process | 15 MB | 153 MB | 31 MB |
 | work added on the page's own thread, a small page, processor slowed down 4 times | | 42 ms | 58 ms |
 
-The script itself is smaller too: 96 KB instead of 111 (brotli). First load, gzip: 108.0 KB with `/auto` (0.3.6: 109.8), 98.2 KB for the main entry (101.1), 111.2 KB for the script-tag file (about 129). Reflex downloads
+The script itself is smaller too: 96 KB instead of 111 (brotli). First load, gzip: 108.2 KB with `/auto` (0.3.6: 109.8), 98.3 KB for the main entry (101.1), 111.3 KB for the script-tag file (about 129). Reflex downloads
 less, is ready sooner and needs less memory, but the page's own thread has a little more to do: the text model works in a worker. The first decisions on a page of a real app took
 3 ms (median; 8 at most), later ones less.
 
@@ -1930,11 +1935,15 @@ slices of 8 ms; the first load grows by 5.5 KB, with `/auto` and with the main e
 - The 24 sealed apps were written for this test, by the people who wrote GenClass. No customer's page was part of a test.
 - Everything ran in Chromium on one machine.
 - Of 399 visits that would have ended right, 4 ended wrong with `heal` (0.3.5: 7). The goal was at most 1.
-- When several requests are refused at once and each renews the login, `guard` and `heal` send one renewal only where an earlier one on the page
+- When several requests are refused at once and each renews the login, `guard` and `heal` send one renewal only where each earlier one on the page
   used up its token and the login had worked for several requests. The first time on a freshly loaded page, with a login kept in a cookie and wherever the
   answer shows no new token, a second renewal can still end the session, as without GenClass.
-- One harm is known and left in: at such an address the second renewal waits for the first, and when the app breaks the first off meanwhile
-  (`XMLHttpRequest.abort()`), it is sent late. A server that takes two renewals at once, but no late one, refuses it then.
+- Waiting has a price, and eleven pages of the lab show it. At such an address the second renewal waits for the first, 3 s at least. When the first is
+  broken off meanwhile (`XMLHttpRequest.abort()`), or fails after the server used the token up (a dropped connection, a 503), the second is sent late, and a
+  server that takes two renewals at once, but no late one, refuses it: 4 pages end signed out. When the first takes longer than the second waits: 2 pages end
+  signed out, and on 2 a part of the page gives up. Where a server changes the token only now and then, the second one waited for nothing, and an app that
+  gives up after a time of its own can miss the answer: 2 pages. Where a login is good for one call only and the page also sends it to addresses that do not
+  look at it, it seems to last, and is shared: 1 page.
 - Seven of eight names are right. The eighth is a real problem with the wrong name, or no problem at all.
 - Start with reports (`observe`), then `guard`.
 
