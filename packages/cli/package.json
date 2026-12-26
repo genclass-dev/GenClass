@@ -1,6 +1,6 @@
 {
   "name": "genclass",
-  "version": "0.3.29",
+  "version": "0.3.30",
   "description": "The genclass command: sets up GenClass, which finds bugs in your web app as they happen and can fix them live once you turn fixing on. Shows problems and visitors in the terminal and hands bugs to your coding agent.",
   "type": "module",
   "license": "Apache-2.0",
