@@ -116,7 +116,7 @@ type IgnoreMatcher = { match(r: { url: string }): true | undefined; size?: numbe
  * The RuntimeImpl members the agent uses beyond its public surface: the delivery gate (public) and the request ignore
  * list it wraps, and the app's redactor it reads (private).
  */
-type Seams = { runDelivery: Gate; mIgnore?: IgnoreMatcher; redactFn?: (path: string, value: unknown, kind?: string) => unknown };
+type Seams = { runDelivery: Gate; answers?: { size: number }; mIgnore?: IgnoreMatcher; redactFn?: (path: string, value: unknown, kind?: string) => unknown };
 type TimerFn = (fn: unknown, ms?: number, ...args: unknown[]) => unknown;
 /** App timers up to this delay (debounces, short hops) keep a page from looking quiet; longer ones (polls) do not. */
 const SHORT_TIMER_MS = 1000;
@@ -300,7 +300,8 @@ export function connectAgent(runtime: Runtime | null | undefined, opts: AgentOpt
 
   // ------------------------------------------------------------------ quiet points and snapshots
   const busy = (): boolean => {
-    if (!sched.current || sched.held().length) return true;
+    // a report that waits for what the page does with an answer (CONTRACT §8) is part of the run
+    if (!sched.current || sched.held().length || seams.answers?.size) return true;
     const now = clock.now();
     for (const op of ops.inFlight) if (NET.has(op.kind) && !op.genclass && now - op.start < LONG_RUNNING_MS) return true;
     if (pendingTimers.size) {

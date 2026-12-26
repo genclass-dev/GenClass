@@ -42,6 +42,15 @@ describe("store: runs and findings (AGENT.md §4)", () => {
     expect(s.ranked().map((f) => f.kind)).toEqual(["stale-write", "error", "detection"]);
   });
 
+  it("a possible detection and a likely one of the same kind are two findings: an ignored answer does not hide a real overwrite", () => {
+    const s = new Store();
+    const r = load(s);
+    const det = (id: string, detection: string) => ({ t: "detection", decision: { id, trigger: "delivery", subject: "the response to GET /api/list", diagnosis: "stale", diagnosisConfidence: 0.97, action: "deliver", executed: true, detection, facts: [] } });
+    r.send([det("d1", "possible"), det("d2", "possible"), det("d3", "likely")]);
+    const f = s.ranked({ kind: "detection" });
+    expect(f.map((x) => [x.count, /"(possible|likely)"/.exec(x.title)?.[1]]).sort()).toEqual([[1, "likely"], [2, "possible"]]);
+  });
+
   it("a run takes events only from the page that registered it (same origin, its token)", () => {
     const s = new Store();
     const r = load(s, "/search", undefined, "http://localhost:5173");

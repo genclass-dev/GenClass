@@ -1,7 +1,9 @@
 # Should a "stale" report wait until the answer has written something?
 
-Proposal and measurement, 2026-12-26. **Nothing here is implemented; it needs the owner's go-ahead** (section 6).
-Written on top of `fix/react-unnamed-components` (genclass-dev/GenClass#421), runtime build `aeae28c1`.
+Proposal and measurement, 2026-12-26. The owner chose "build it, mark them" the same day (sections 5 and 6). It is built on
+the local branch `design/stale-report-wait`, on top of 0.3.6; not pushed, merged or released. Sections 1 to 4 are the
+proposal as measured by replay, where a report that is held back counts as gone; what was built, and what it does, are in
+sections 6 and 7. CONTRACT.md section 8 is the binding text.
 
 ## 1. Short answer
 
@@ -25,13 +27,14 @@ When a decision in **observe** about a **delivered response** would be reported,
 
 1. **An operation of the response's own chain writes state** (the request itself, or a timer or request its handler
    started): report, now.
-2. **A store with one of the conflicting fields is written and nobody knows by what** (no operation, or a timer that
-   no user action or request started): report, now. The write may be this answer's.
+2. **A store this request usually writes is written and nobody knows by what** (no operation, or only timers and tasks
+   that no user action, request or message started): report, now. The write may be this answer's.
 3. **The runtime cannot tell**: the page is being hidden or left, the runtime is being destroyed, the body was not read
-   to its end, a request the handler started is still on its way at the limit, the request's signature has never been
-   seen writing a store that still exists, or too many reports are waiting (32). Report, now.
-4. **1,000 ms passed** since the body was read, and none of the above: do not report. Keep the decision, marked as
-   ignored by the page, and count it.
+   to its end, a request the handler started has no response yet at the limit, the request's signature has never been
+   seen writing a store that still exists, or the page's state is not seen at all. Report, now.
+4. **1,000 ms passed** since the body was read (2,000 ms when a request the handler started was answered meanwhile), and
+   none of the above: the page ignored the answer. It is reported at the "possible" tier with `Decision.wroteNothing`,
+   whatever tier it had. If its chain writes state later still, that write is triaged as a mutation of its own.
 
 Nothing the app does is delayed or changed (rule 1): the answer was delivered before the model was asked. Only the
 report waits. Guard, heal, holds, actions, the gate and the text the model reads stay as they are (rule 3). The wait
@@ -41,17 +44,11 @@ uses the injected `Clock` (rule 5).
 this request is known to write holds newer data, and in the recorded runs of 0.3.4 on pages with no store there were 0
 "stale" reports in 464 visits. The risk is a page seen only in part, which is what points 2 and 3 are for.
 
-**Where it would sit** (`packages/runtime/src/runtime.ts`):
-
-- `onDecision`, where `detection` is set (line 1983): for `trigger === "delivery"`, effective mode observe, already
-  delivered. A decision made late (the model was loading, the tab was hidden) first looks back at the writes since the
-  answer arrived, and waits only for what is left of the 1,000 ms.
-- `onApplied` (line 2804) already walks the writer's chain on every write: the waiting reports are checked there.
-- The `decide` event keeps its time but would carry no `detection` yet. Telemetry and the devtools read
-  `Decision.detection` on `decide` (`telemetry/client.ts:416`, `devtools/index.ts:471`), so they would need a second
-  event when the wait ends. This is the largest part of the change, and API.md must say so.
-- A new counter, for example `summary().ignoredStale`, and `explain(id)` saying "the page wrote nothing from this
-  answer", so that what is dropped can be seen.
+**Where it sits** (`packages/runtime/src/runtime.ts`): `onDecision` keeps the report and the `decide` and `shadow`
+events back, `onApplied` notes on every write which delivered responses its chain goes back to and which stores were
+written by nothing known, and `lookAtAnswer` makes the report. The `decide` event moves with the report, so telemetry
+and the devtools get one event with the final tier; the coding-agent link counts a waiting report as part of the run.
+The decision is in `rt.decisions()` meanwhile, without a tier. There is no limit on how many wait.
 
 **Three ways to read "has written something":**
 
@@ -114,8 +111,8 @@ The visitor script looks at the 1.5 s pages before their pause is over, so only 
   write, for any app, and it says nothing about what a bug looks like.
 - **Using it is a rule.** "No write within a second, so no report" overrides the model by an if/then. It does not map
   facts to a diagnosis or an action, which is what AGENTS.md rule 2 names, and it can only withhold a report, never
-  make one. But it is a fixed decision that the model did not make, so I read it as needing the owner's OK and a line
-  in rule 2, like the visual checks have.
+  make one. But it is a fixed decision that the model did not make, so it needed the owner's OK and has a line in
+  rule 2, like the visual checks.
 - It can be worded without naming a diagnosis: "a report about a delivered response waits for what the response did".
   Every delivery report measured here was "stale", so the counts are the same, and that wording is the less
   pattern-like one.
@@ -123,19 +120,45 @@ The visitor script looks at the 1.5 s pages before their pause is over, so only 
 Not using a rule would mean giving the fact to the model. That is new model-visible text (rule 3: new tag, new data,
 retraining), and the fact exists only after the write, too late for guard to act on.
 
-## 6. What the owner is asked
+## 6. What the owner chose
 
-1. **Go ahead with the rule in section 3?** It needs an exception line in AGENTS.md rule 2.
-2. If yes, **drop or mark?** Proposed: drop, with the counter. The milder choice is to keep the report but say "the
-   page ignored this answer" and lower it to "possible". That keeps the `innerHTML` bug visible to whoever asks for
-   possible reports, and leaves the visit counts above as they are today.
+**Build it, and mark instead of drop** (2026-12-26). An ignored answer is still a "possible" report and says "The page
+wrote nothing from this response." By default a possible report is hidden in the console and does not reach
+`rt.on("detect")` or a `report` function. So the `innerHTML` bug can still be found, and the number of visits with *any*
+report does not fall; the number with a *likely* one does. Where an app turned possible reports off (`detect: "likely"`
+or `policy.thresholds.report` alone) nothing waits, because marking would have hidden the report there.
 
-## 7. Not checked
+An independent review of the first version changed four things: a write that comes after the mark is decided on its own;
+a write by a request that a timer started is not "nobody knows by what"; the time doubles when the handler asked for
+something else; and telemetry files the report under the page it was decided on.
+
+## 7. What the built runtime does
+
+The same 34 pages, 272 visits, none failed. "Before" is what the same answers of the model gave without the wait, in the
+same visits; "slow" is left out.
+
+| pages | visits | with a report, before | with one that stays as it was | with a likely one, before | now |
+|---|---|---|---|---|---|
+| 12 new correct pages | 96 | 43 | **10** | 12 | **1** |
+| 6 correct pages of the 29 | 48 | 22 | **0** | 3 | **0** |
+| 9 new buggy pages, visits that ended wrong | 43 | 36 | **36** | 13 | **13** |
+| 2 buggy pages of the 29, visits that ended wrong | 10 | 10 | **10** | 3 | **3** |
+| buggy, writes each answer with `innerHTML`, visits that ended wrong | 5 | 5 | **0** | 3 | **0** |
+| buggy, answers go through a queue and an interval, visits that ended wrong | 5 | 5 | **5** | 2 | **2** |
+
+As in the replay, no wrong visit on an ordinary page lost its report. The counts differ from section 4 because the
+model's probability depends on names the minifier picks, and those change with every bundle (RESULTS.md section 34).
+
+## 8. Not checked
 
 - Made-up pages only; the shares are not rates for real apps. The 26 new pages were written for this question by the
   author of the rule. The demos, `realapps/` and the simulator were not run (AGENTS.md: ask first).
-- Point 3 of the rule is design only: no recorded visit reached them.
-- Guard: recorded on the 29 pages only (3 wrong reports wrote nothing, 3 right ones wrote). Not part of the proposal.
-- Vue, Svelte and other frameworks, WebSocket messages, Firefox, WebKit, WebGPU, slow bodies.
+- Point 3 of the rule is covered by unit tests only (`test/answer-wait.test.ts`, `test/observe-delivery.test.ts`): no
+  visit reached it.
+- **Two ways to lose the likely report of a real bug are left**, besides the `innerHTML` page: the answer is written by a
+  timer of its own more than a second after it was read (the write is triaged alone, and its facts start at the timer),
+  and by a second request whose *body* is still being read when the time is over (that request's own delivery covers the
+  write). Both still have the possible report.
+- Guard: recorded on the 29 pages only (3 wrong reports wrote nothing, 3 right ones wrote). Not changed.
+- Vue, Svelte and other frameworks, Firefox, WebKit, WebGPU; slow bodies in a real browser.
 - "Stale" reports about a write (not a response) are not touched: 2 wrong ones on the loading-count page remain.
-- The size it adds to the first load.

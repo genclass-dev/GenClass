@@ -106,6 +106,16 @@ describe("observe mode: fetch responses are never held", () => {
     expect(x.rt.internals.hub.field("search.items")!.mark?.why).toMatch(/^by the response to GET \/api\/search\?q=a \(#\d+\), which was delivered over newer data from /);
   });
 
+  it("a body that takes longer than the wait for its use: reported as decided, never as ignored", async () => {
+    const x = searchSetup({ mode: "observe", script: stale, bodyDelay: 1500 });
+    const decided: [string | undefined, true | undefined, number][] = [];
+    x.rt.on("decide", (d) => void decided.push([d.detection, d.wroteNothing, x.clock.now()]));
+    await outOfOrder(x);
+    await x.clock.advance(4000);
+    expect(decided).toEqual([["likely", undefined, 2900]]); // "a" at 1900, its body at 3400
+    expect(x.st.get().items).toEqual(["a-1"]);
+  });
+
   it("the background decision is built on the state the response was delivered into, not on its own writes", async () => {
     const x = searchSetup({ mode: "observe", script: stale });
     await outOfOrder(x);
@@ -368,6 +378,23 @@ describe("observe mode: push channels", () => {
     // delivered over the pending local change without a decision to drop it: marked (F9), as before
     expect(s.rt.internals.hub.field("board.cards.c1")!.mark?.why).toMatch(/^by the message WS message \/live \(#\d+\), which was delivered over a pending local change of /);
     await s.clock.advance(1000);
+  });
+
+  it("a report about a message does not wait for what the page does with it (CONTRACT §8 is about responses)", async () => {
+    const s = setup({ mode: "observe", script: stale, triage: "always", observe: { fetch: true, websocket: true }, extraGlobal: { WebSocket: FakeWS } });
+    const b = s.rt.atom("board", { n: 0 });
+    let use = true;
+    const ws = new (s.g.WebSocket as typeof FakeWS)("ws://app.test/live");
+    ws.addEventListener("message", (e) => void (use && b.set({ n: (JSON.parse((e as MessageEvent).data as string) as { n: number }).n })));
+    const socket = FakeWS.all[FakeWS.all.length - 1];
+    socket.emit({ n: 1 }); // learn what these messages write
+    await s.clock.advance(50);
+    const tiers: (string | undefined)[] = [];
+    s.rt.on("decide", (d) => void (d.trigger === "delivery" && tiers.push(d.detection)));
+    use = false; // the page ignores this one
+    socket.emit({ n: 2 });
+    await s.clock.advance(50);
+    expect(tiers).toEqual(["likely"]);
   });
 
   it("EventSource messages asked about (triage always) are delivered synchronously, in order; each is still decided", async () => {

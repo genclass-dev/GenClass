@@ -399,7 +399,20 @@ detection (`Decision.detection: "possible"`): the same report and record with th
 `console.debug` and "(possible)"; the `detect` event, `report` listeners and a `report` function get it only when
 `detect: "possible"` is set explicitly, and sinks only on request (`possible: true`). A situation decided late
 (section 10) is a possible detection at most. Both are thresholds on the model's output and reporting only; no action
-gate reads them, so guard and heal act exactly as before. An `ActionRecord { id, decisionId, action, tier, trigger, subject, at, ok,
+gate reads them, so guard and heal act exactly as before.
+
+**A report about a delivered response waits for what the page does with it** (observe; not a message; unless `detect` is
+`"likely"` or `thresholds.report` is set without `detect: "possible"`; also at `eager`, which has no possible gate of its
+own). Whatever the diagnosis, its `decide`, `shadow` and `detect` events and its report come once the response's causal
+chain writes state, unchanged; or 1,000 ms after its body was read (2,000 ms when a request that chain started was
+answered meanwhile), as a possible detection with `Decision.wroteNothing: true`. It stays unchanged whenever that cannot
+be told: a store the request usually writes was written by nothing known (no operation, or only timers and tasks), its
+body was not read, a request its handler started has no response yet, the page is hidden or left, the runtime ends. A
+write by the chain after a `wroteNothing` report is triaged as a mutation of its own. Until the report the decision is in
+`decisions()`, and passed to `onAnswer`, without `detection`. The response is never delayed, and no action gate reads
+any of it.
+
+An `ActionRecord { id, decisionId, action, tier, trigger, subject, at, ok,
 error?, changed: string /* exactly what GenClass altered, in one sentence */, undo?: () => void }` is emitted for
 every non-passive action that ran. Decisions are kept in a ring buffer (200).
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A possible detection and a likely one are two findings.** The first one seen kept its title and evidence, so an old
+  answer that the page ignored could hide a later one that it really wrote.
+
+## Unreleased
+
 - Runs and prints `@genclass/runtime` 0.3.6.
 
 ## 0.2.7 (2026-12-25)

@@ -55,6 +55,34 @@ describe("devtools: possible detections are secondary (CONTRACT §8)", () => {
     s.rt.destroy();
   });
 
+  it("the card of an answer the page ignored says so, and gives that as the reason it is possible", async () => {
+    const s = setup({ mode: undefined, script: (req: EvaluateRequest) => ({ diagnosis: choice("stale", Object.keys((req.questions.diagnosis as { criteria: object }).criteria), 0.97), action: choice(Object.keys((req.questions.action as { criteria: object }).criteria)[0], Object.keys((req.questions.action as { criteria: object }).criteria), 0.97) }) });
+    s.decider.status = READY;
+    s.server.on("GET", "/api/q", (r) => ({ body: { v: r.url.search }, latency: r.url.search === "?a" ? 600 : 100 }));
+    const st = s.rt.atom("q", { v: "" });
+    const load = (q: string) => s.rt.user({ kind: "type", target: "input", value: q }, () => void s.fetch(`/api/q?${q}`).then((r) => r.json()).then((d) => void (q === "a" || st.set(d as { v: string }))));
+    load("z");
+    await s.clock.advance(300);
+    load("a");
+    await s.clock.advance(20);
+    load("ab");
+    await s.clock.advance(700);
+    const dt = mountDevtools(s.rt, { collapsed: false }); // opened while the report waits
+    const sr = dt.element!.shadowRoot!;
+    await frame();
+    (sr.querySelector('[data-tab="detections"]') as HTMLElement).click();
+    await frame();
+    expect(sr.querySelectorAll('[data-pane="detections"] .card').length).toBe(0);
+    await s.clock.advance(1500);
+    await frame();
+    const cards = [...sr.querySelectorAll<HTMLElement>('[data-pane="detections"] .card')];
+    expect(cards).toHaveLength(1);
+    expect(cards[0].textContent).toContain("The page wrote nothing from this response.");
+    expect(cards[0].querySelector(".chip.poss")!.getAttribute("title")).toBe("Possible: the page wrote nothing from this response");
+    dt.unmount();
+    s.rt.destroy();
+  });
+
   it("a live possible detection is listed (from its decision: the detect event does not carry it) without the pill's detection pulse", async () => {
     const p = { value: 0.8 };
     const script = (req: EvaluateRequest): Record<string, Answer> => {
