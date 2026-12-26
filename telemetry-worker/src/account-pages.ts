@@ -1477,7 +1477,9 @@ export function wizardStep(g: import("./auth.js").Glance): 1 | 2 | 3 {
  *      command, the script tag), each with its Copy, and under them the wait for the first visit, which this page
  *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives; the
  *      wait says where to ask (src/help.ts), so the links under the page leave Discord out on this step;
- *   3. a visit arrived: the dashboard's button.
+ *   3. a visit arrived: the dashboard's button, and a line on what GenClass does now. This page does not know the
+ *      app's mode (a script tag and the Shopify lines report none), so the line says what a new setup does, names
+ *      Shopify, which starts fixing at once, and claims nothing of this app.
  * The genclass command's whole setup (`npx genclass onboard`, ONBOARD_JS: tests, the GitHub App, the coding agent's
  * tools) stays under it from step 2 on, folded until step 3. Every key, command and prompt sits under
  * data-genclass-block (test/self.test.ts).
@@ -1522,7 +1524,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
 <p class="wz-sub">Your dashboard fills in as people use your app.</p>
 <a class="wz-go gl-btn" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
 </section>
-<p class="wz-skip">For now it only reports, and changes nothing for your visitors. Want it to fix problems live too? <a href="/account/apps/${esc(f.id)}#connect">See how</a></p>`;
+<p class="wz-skip">A new setup only reports, and changes nothing for your visitors. On Shopify, it fixes problems live from the start. Want live fixing on your app? <a href="/account/apps/${esc(f.id)}#connect">See how</a>. Keep payment pages on report only with <a href="https://genclass.dev/docs/api#options"><code>requests.protect</code></a>.</p>`;
   }
   // the genclass command's whole setup: from step 2 on, folded until the app is connected
   const more = !f
