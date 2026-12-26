@@ -517,8 +517,8 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | + security fix: `requests.protect` and `requests.ignore` also match the path a server routes on (`normalizeRequestUrl` and the second-form loop in `compileValued`, `src/util/match.ts`; branch `fix/protect-normalised-path`; local, Node 22.23, 2026-12-05, `test/bundle.test.ts` against main `0ad6fcf1` with Live Watch's stub: 109.09 / 100.80 KB) | **109.17 KB** (+0.08) | **100.92 KB** (+0.12) | not measured |
 | limit in `bundle.test.ts` for that fix, owner OK 2026-11-18 (a 0.1 KB raise; `/auto` stays under main's 109.20 KB) | 109.20 KB | 100.95 KB | none |
 | 0.3.5 as released (main `37a8179b`; local, Node 22.24, 2026-12-25, `test/first-load-size.mjs`) | 109.20 KB | 100.94 KB | not measured |
-| + React state in production builds that drop component names, two copies of GenClass on one page, secrets copied into state, a copy of state that ends (`src/discover/react.ts`, `src/state/fields.ts`; branch `fix/react-unnamed-components`, §33; same measurement) | **109.78 KB** (+0.58) | **101.11 KB** (+0.17) | not measured |
-| limit in `bundle.test.ts` for that fix, **pending the owner's OK in the pull request** (the measured sizes + 0.06 KB) | 109.84 KB | 101.17 KB | none |
+| + React state in production builds that drop component names, two copies of GenClass on one page, secrets copied into state, a copy of state that ends (`src/discover/react.ts`, `src/state/fields.ts`; branch `fix/react-unnamed-components`, §33; same measurement) | **109.78 KB** (+0.58) | **101.06 KB** (+0.12) | not measured |
+| limit in `bundle.test.ts` for that fix, **pending the owner's OK in the pull request** | 109.84 KB | 101.17 KB | none |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -1745,7 +1745,7 @@ buggy pages; 8 visits each, 5 of them with the answers out of order; the same wo
 - Seeing state makes GenClass right and wrong more often, like everywhere else. The wrong reports are "stale" for an old
   answer that the page itself ignored, and "duplicate" on one page in guard. All 47 "stale" reports on correct pages
   were about an answer that then wrote nothing to the page's state, all 18 on buggy pages about one that did. No rule
-  uses that yet.
+  uses that yet. Reports of a "slow" request are not in the table.
 - Guard repaired none of these pages, before or after. It joins fewer second submits than before, as many as in the
   build that keeps names. These pages were made for this question; the shares are not rates for real apps.
 
@@ -1780,7 +1780,7 @@ and 19. Neither ever named a wrong one.
 
 **Cost.** GenClass's own time in one React commit, median and p95 in ms, 3 runs of 3 s each, production React:
 
-| page | 0.3.5 | after | after, state in the root component (0.3.5 did not see it) |
+| page | 0.3.5 | after | after, state in the root component |
 |---|---|---|---|
 | 1,000 linked tree nodes, one opened per click | 501.6 / 504.9 | **34.4 / 38.5** | 34.9 / 39.9 |
 | live table of 10,000 rows, 20 updates a second | 0.30 / 0.42 | 0.32 / 0.45 | 0.34 / 0.44 |
@@ -1788,7 +1788,7 @@ and 19. Neither ever named a wrong one.
 | table of 10,000 people, search and sort | 1.55 / 31.8 | 0.83 / 31.9 | 0.91 / 30.5 |
 | 60 widgets and a list of 10,000 orders | 0.32 / 0.58 | 0.36 / 0.49 | 0.36 / 0.51 |
 
-No long task on any of them after; the tree had one per click before. The first load grows by 0.58 KB (`/auto`) and 0.17
+No long task on any of them after; the tree had one per click before. The first load grows by 0.58 KB (`/auto`) and 0.12
 KB (main entry), in section 8.
 
 **Playwright.** A React app with a bug and its fix on three pages (a search, a detail view, a double order), seeds in
@@ -1805,6 +1805,18 @@ were flagged: none missed, none false, and none of 24 on the fixed page. In the 
 that search and detail had gone unchecked; with a runtime that cannot check them it now says so. Where every test was
 checked and chaos held a request, the report is the same as 0.1.1's byte for byte (1,968 made-up runs). On 25 kinds of
 pages the tests see the same events, DOM and screenshot as without GenClass.
+
+**Older data over newer data (`overwrote-newer`), correct pages next to buggy ones.** Production builds in Chromium, a
+run per seed with delays up to 600 ms, before and after the rule for what counts as newer (AGENT.md section 2) changed.
+"Before" is this branch without that rule. Truth is what the page showed, read by a script that knows nothing of
+GenClass:
+
+| pages | flagged before | flagged after |
+|---|---|---|
+| a to-do list as in TanStack Query's guide, correct | 6 of 6 | **0 of 6** |
+| nine correct pages: TanStack Query (polling, optimistic update, pages), RTK Query, React Router, React 19 actions, react-hook-form | 12 of 36 | **0 of 36** (0 of 27 without delays) |
+| a shop with seven flows, correct | not run | **0 of 28** |
+| the same shop with four bugs: runs that went wrong on the page | not run | **15 of 15**, and 0 of the 13 that did not |
 
 **Not checked:** Firefox and WebKit, Windows, Bun, the Rspack CLI, the bundler table with React 18, Playwright versions
 other than 1.63, 1.50.1 and 1.40.1, and the GitHub App against github.com (its tests use a stand-in).

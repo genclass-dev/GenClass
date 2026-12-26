@@ -68,7 +68,7 @@ interface Page {
 const pages: Record<string, Page> = {
   "copied and cleared in one go": {
     secret: "hunter2",
-    left: { state0: "[redacted]", state1: "[redacted]" },
+    left: { state0: "", state1: "[redacted]" }, // an emptied field is recorded as empty
     page: (h, { useState }) => () => {
       const [pw, setPw] = useState("");
       const [sent, setSent] = useState("");
@@ -208,12 +208,72 @@ const pages: Record<string, Page> = {
   },
   "there when the page came, and cleared by the first change": {
     secret: "hunter2",
-    left: { state0: { code: "[redacted]" } },
+    left: { state0: { code: "" } },
     page: (h, { useState }) => () => {
       const [form, setForm] = useState({ code: "hunter2" });
       return h("main", null, h("input", { type: "password", value: form.code, onChange: () => {} }), h("button", { onClick: () => setForm({ code: "" }) }));
     },
     use: () => click(),
+  },
+  "a field whose label comes after it": {
+    secret: CARD,
+    left: { state0: "Card number", state1: { field: "[redacted]", city: "Oslo" } },
+    page: (h, { useState }) => () => {
+      const [text, setText] = useState("");
+      const [f, setF] = useState({ field: "", city: "" });
+      const field = (k: "field" | "city") => h("input", { id: k, value: f[k], onChange: (e: E) => setF({ ...f, [k]: e.target.value }) });
+      return h("main", null, h("label", { htmlFor: "field" }, text), field("field"), field("city"), h("button", { onClick: () => setText("Card number") }));
+    },
+    use: async () => (await type($("input", 1), "Oslo"), await click(), await type($("input"), CARD)),
+  },
+  "a field whose hint comes after it": {
+    secret: CARD,
+    left: { state0: "cc-number", state1: { field: "[redacted]" } },
+    page: (h, { useState }) => () => {
+      const [hint, setHint] = useState("");
+      const [f, setF] = useState({ field: "" });
+      return h("main", null, h("input", { autoComplete: hint, value: f.field, onChange: (e: E) => setF({ field: e.target.value }) }), h("button", { onClick: () => setHint("cc-number") }));
+    },
+    use: async () => (await type($("input"), "4"), await click(), await type($("input"), CARD)),
+  },
+  "filled in by the page itself, and marked by its label only": {
+    secret: CARD,
+    left: { state0: { field: "[redacted]", again: "[redacted]" } },
+    page: (h, { useState }) => () => {
+      const [f, setF] = useState({ field: "", again: "" });
+      return h("main", null, h("label", null, "Card number", h("input", { value: f.field, onChange: () => {} })), h("button", { onClick: () => setF(f.field ? { ...f, again: f.field } : { field: CARD, again: "" }) }));
+    },
+    use: async () => (await click(), await click()),
+  },
+  "one input for all steps: the e-mail address, then the password": {
+    secret: "hunter2",
+    left: { state0: { step: 2, email: "ann@example.com", secret: "[redacted]" } },
+    page: (h, { useState }) => () => {
+      const [f, setF] = useState({ step: 1, email: "", secret: "" });
+      const k = f.step === 1 ? "email" : "secret";
+      return h("form", null, h("input", { type: f.step === 1 ? "text" : "password", value: f[k], onChange: (e: E) => setF({ ...f, [k]: e.target.value }) }), h("button", { type: "button", onClick: () => setF({ ...f, step: 2 }) }));
+    },
+    use: async () => (await type($("input"), "ann@example.com"), await click(), await type($("input"), "hunter2")),
+  },
+  "one input for all steps: the city, then the card": {
+    secret: CARD,
+    left: { state0: { step: 2, city: "Oslo", number: "[redacted]" } },
+    page: (h, { useState }) => () => {
+      const [f, setF] = useState({ step: 1, city: "", number: "" });
+      const k = f.step === 1 ? "city" : "number";
+      return h("form", null, h("input", { name: f.step === 1 ? "city" : "cardNumber", value: f[k], onChange: (e: E) => setF({ ...f, [k]: e.target.value }) }), h("button", { type: "button", onClick: () => setF({ ...f, step: 2 }) }));
+    },
+    use: async () => (await type($("input"), "Oslo"), await click(), await type($("input"), CARD)),
+  },
+  "a password shown before it is typed": {
+    secret: "hunter2",
+    left: { state0: true, state1: "[redacted]" },
+    page: (h, { useState }) => () => {
+      const [shown, setShown] = useState(false);
+      const [text, setText] = useState("");
+      return h("main", null, h("input", { type: shown ? "text" : "password", value: text, onChange: (e: E) => setText(e.target.value) }), h("button", { onClick: () => setShown(true) }));
+    },
+    use: async () => (await click(), await type($("input"), "hunter2")),
   },
 };
 
@@ -238,6 +298,33 @@ describe("autoState React: what an input for a secret held (CONTRACT §4)", () =
     await type($("input", 1), "Bergen");
     await type($("input", 2), "12");
     expect(rt.internals.hub.get("Booking")!.value).toEqual({ state0: { pin: "[redacted]", city: "Bergen", floor: "12", size: 2 } });
+  });
+
+  it("asks no input for its labels but the one typed into: a browser searches the whole page for them", async () => {
+    const real = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "labels")!;
+    const asked = new Set<string>();
+    Object.defineProperty(HTMLInputElement.prototype, "labels", {
+      configurable: true,
+      get(this: HTMLInputElement) {
+        asked.add(this.id);
+        return real.get!.call(this);
+      },
+    });
+    try {
+      await mount(() => {
+        const { createElement: h, useState } = R.React;
+        const [page, setPage] = useState(1);
+        const rows = Array.from({ length: 50 }, (_, i) => h("label", { key: `${page} ${i}` }, `Row ${i}`, h("input", { id: `r${page}-${i}`, type: "checkbox" })));
+        return h("main", null, h("input", { id: "search" }), rows, h("button", { onClick: () => setPage(page + 1) }));
+      }, "Orders");
+      await click();
+      expect(rt.internals.hub.valueAt("Orders.state0")).toBe(2);
+      expect([...asked]).toEqual([]);
+      await type($("input"), "ann");
+      expect([...asked]).toEqual(["search"]);
+    } finally {
+      Object.defineProperty(HTMLInputElement.prototype, "labels", real);
+    }
   });
 
   it("a page without such an input costs no copy of its state", async () => {

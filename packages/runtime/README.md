@@ -907,8 +907,9 @@ change with the operation that caused it (the response, timer or user action who
   before your own components get one. `runtime.stores()` lists what is recorded.
 - **Secrets.** Field names are redacted as usual. What someone types into a password, card or one-time-code input is
   redacted wherever the app copies it to in its React state, inside objects and lists too, and so is from then on all
-  that comes to the same place. This compares values, so it is a best effort: not recognised are a longer text that
-  only contains the secret, a `Map` and a `Set`. Discovered state reaches telemetry only if you opt into sending
+  that comes to the same place. This compares values, so it is a best effort: not recognised, among others, are a
+  longer text that contains the secret, a `Map` or a `Set`, a CVC or code with a leading zero kept as a number, and a
+  field nothing marks as secret. Discovered state reaches telemetry only if you opt into sending
   situation text.
 - **Turn it off:** `<meta name="genclass" content="autostate=off">`, `data-autostate="off"`,
   `window.GENCLASS_CONFIG = { autoState: false }`, or one source: `autoState: { react: false }` (also `redux`,
@@ -1143,7 +1144,7 @@ retraining, which has not been measured
   not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23), and `test/bundle.test.ts` keeps them
   under 109.84 KB and 101.17 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
   Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB, and React state in production builds, +0.58 KB on
-  `/auto`). The model worker, ONNX
+  `/auto` and +0.12 KB on the main entry). The model worker, ONNX
   Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm` (3.1 MB brotli; 5.5 MB
   with WebGPU, per the install tests) is never part of your build. The script-tag file is about 129 KB gzip.
 - **Model:** with onnxruntime-web 1.30 on single-thread WASM, a forward pass takes an estimated 182 / 330 / 599 ms at

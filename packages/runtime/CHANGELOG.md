@@ -12,14 +12,28 @@
   build names after the key it is under (`component`, `Image`, `Link`). **If you build with one of these, update**, and
   expect more reports than before, right and wrong ones: GenClass now judges responses in these apps as it does in any
   other. A component without a name gets at most one store (a named one up to three), in one of 16 new places next to
-  the 48 there were, so none of your named components loses its own. A `forwardRef` component whose name the build
+  the 48 there were, so none of your named components loses its own; a component the build named after its key counts as
+  one without a name. A `forwardRef` component whose name the build
   dropped is not recorded, unless it has a `displayName`.
 - **What people type into a password, card or one-time-code field is redacted in more of the places React state copies
   it to**: inside an object or a list (`{ card: { number } }`), without the spaces it was typed with, and after the
-  field is gone. Until now only a state value that was exactly what a field held at that moment was. Any other copy
-  could be read in `rt.history()`, in the questions to the model (it runs in the page) and, for apps that opted into
-  situation text, in telemetry. This compares values, so it is a best effort: a longer text that only contains the
-  secret is not recognised, nor is one in a `Map` or a `Set`. Cover those with your own `redact(path, value)`.
+  field is gone. Until now only a state value, or a text directly inside a state object, that was exactly what a field
+  held at that moment was. Any other copy could be read in `rt.history()`, in the questions to the model (it runs in
+  the page) and, for apps that opted into situation text, in telemetry. A code or card number typed over up to 8
+  neighbouring boxes is recognised, a field whose label or hint comes later, and a password that is being shown; a
+  field that was emptied is recorded as empty. This compares values, so it is a best effort. Not recognised, among
+  others: a longer text that contains the secret, a `Map` or a `Set`, a CVC or a code with a leading zero kept as a
+  number, a value a script put into the field, a field in an iframe or a closed shadow root, and a field nothing marks
+  as secret. Cover those with your own `redact(path, value)`.
+- **State that cannot be read no longer stops the recording.** An object that throws when it is read (a revoked proxy,
+  another origin's window) made GenClass miss that commit, or an app's own store write throw. Such a value is left out.
+- A component that opens again no longer looks as if the last response had written its starting values, and the state
+  of a React root that was unmounted is let go of.
+- **The coding-agent link's "older answer over newer data" says it less often about correct pages**
+  (`overwrote-newer`, also what `@genclass/playwright` reports). No longer counted as newer: a request that the
+  write's own request led to (a list read again after a save), the click from before the request left, and a data
+  library's own flags of what is on its way (`isFetching`). In TanStack Query, polling and optimistic-update pages that
+  were flagged on every run, none is now; the buggy pages next to them are found as before (RESULTS.md section 33).
 - **A page no longer crashes when React state holds objects that point at each other and functions.** TanStack Table 9,
   Ant Design's `TreeSelect`, and its `Tree` when titles are elements keep such state. Each time the page came to rest,
   GenClass copied the state of every store for a possible rollback, and made a new copy of an object for each way that

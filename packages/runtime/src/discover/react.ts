@@ -28,12 +28,13 @@
 //   ones in both (UI kits), known framework internals (development names and displayNames), values that are functions,
 //   promises, React elements, DOM nodes, class instances or objects holding them (router caches, query clients).
 // - Secrets: what a password, card or one-time-code input holds, or held since the page loaded, is redacted wherever
-//   the app copied it to in its state (the first 512 parts of a value), and so is from then on all that comes to the
-//   same place. Not seen: a text that only contains it, a Map or a Set. Field names are redacted by the default
+//   the app copied it to in its state (the first 512 parts of a value and 512 more in its lists), and so is from then
+//   on all that comes to the same place. Not seen, among others: a text that only contains it, a Map or a Set, a code
+//   with a leading zero kept as a number, a value set by a script, a field nothing marks. Field names are redacted by the default
 //   redactor as usual.
 
-import { isSensitiveField } from "../observe/dom-user.js";
-import { REDACTED, fnv1a, isPlainObject } from "../util.js";
+import { isSensitiveField, labelText } from "../observe/dom-user.js";
+import { REDACTED, fnv1a, isPlainObject, isSensitiveName } from "../util.js";
 import type { Captured, DiscoveryHost, ObservedStore, WalkStats } from "./types.js";
 import { storeBase } from "./types.js";
 
@@ -120,7 +121,13 @@ type AnyObj = Record<string, unknown>;
 const isServer = (d: AnyObj): boolean => !!d.useEffect && d.useEffect === d.useImperativeHandle && d.useEffect !== d.useState;
 
 /** `{}` or `[]`. */
-const isEmpty = (v: unknown): boolean => (Array.isArray(v) ? !v.length : isPlainObject(v) && !Object.keys(v).length);
+const isEmpty = (v: unknown): boolean => {
+  try {
+    return Array.isArray(v) ? !v.length : isPlainObject(v) && !Object.keys(v).length;
+  } catch {
+    return false; // a revoked proxy
+  }
+};
 
 /**
  * A text or number as a key to compare by: a hash of its first 99 characters without the spaces and signs people put
@@ -477,7 +484,8 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     return true;
   };
 
-  const sensitive = new WeakMap<object, boolean>();
+  /** Inputs for a secret, for good: "show password" makes one a text input, and its label may go. */
+  const sensitive = new WeakSet<object>();
   /**
    * What password, card and one-time-code inputs have held since the page loaded (`keyOf`): the app's copy of it often
    * outlives the input, or is made in the commit that takes the input away.
@@ -489,13 +497,18 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (k) held.add(k);
     return v;
   };
-  /** What the input holds when it is one for a secret, else "". */
-  const secretIn = (el: HTMLInputElement): string => {
-    // looked at once, and again when it is a password input by now ("show password" makes it a text input: still one)
-    if (el.type === "password" || !sensitive.has(el)) sensitive.set(el, isSensitiveField(el));
-    return hold((sensitive.get(el) && el.value) || "");
+  /**
+   * What the input holds when it is one for a secret, else "". One that was not is asked again: its label or hint may
+   * come after it (translations), and a form's next step may use the same input. `typed`: asked by its labels too, for
+   * which the browser searches the whole page; those of the other inputs are read from their side (`secrets`).
+   */
+  const secretIn = (el: HTMLInputElement, typed = false): string => {
+    const v = el.value || "";
+    if (!sensitive.has(el) && !((v || el.type === "password") && isSensitiveField(el, typed))) return "";
+    sensitive.add(el);
+    return hold(v);
   };
-  /** The page's fields: live lists, which the browser searches the page for only after elements came or went. */
+  /** The page's labels and fields: live lists, which the browser searches the page for only after elements came or went. */
   let fields: HTMLCollectionOf<Element>[];
   /** What those for a secret hold right now (lazily, once per commit). */
   let secretsMemo: Set<string> | null = null;
@@ -504,9 +517,11 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     const out = new Set<string>();
     let runs: string[] = [];
     try {
-      fields ??= ["input", "textarea"].map((t) => doc.getElementsByTagName(t));
+      fields ??= ["label", "input", "textarea"].map((t) => doc.getElementsByTagName(t));
       for (const list of fields)
-        for (const el of Array.from(list).slice(0, 300)) {
+        for (let i = 0, el; i < 300 && (el = list[i]); i++) {
+          const of = (el as HTMLLabelElement).control;
+          if (of && isSensitiveName(labelText(el))) sensitive.add(of);
           const v = secretIn(el as HTMLInputElement);
           if (!v) continue;
           out.add(v);
@@ -522,7 +537,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   /** Typed, pasted or filled in: noted before the app hears of it. */
   const onInput = (e: Event): void => {
     try {
-      if (active && secretIn((e.composedPath?.()[0] ?? e.target) as HTMLInputElement)) secrets();
+      if (active && secretIn((e.composedPath?.()[0] ?? e.target) as HTMLInputElement, true)) secrets();
       secretsMemo = null;
     } catch {
       /* never break an input */
@@ -536,7 +551,8 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
    * objects in it, and 512 more in its lists (`left`): a long one (countries) takes nothing from what stands beside it.
    */
   const recordable = (rec: InstRec, at: string, v: unknown, depth = 0, left = [512, 512]): unknown => {
-    if (rec.secret.has(at)) return REDACTED;
+    // an emptied field says nothing of what was in it, and is how a late answer that wipes it shows
+    if (rec.secret.has(at)) return (v ?? "") === "" ? v : REDACTED;
     if (--left[+at.includes("[")] < 0) return v;
     const text = typeof v === "string";
     if (text || typeof v === "number") {
@@ -563,10 +579,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   // ----------------------------------------------------------------------------------------------- hooks
 
   /** useTransition's pending flag is a state hook followed by a hook holding the start function. */
-  const isTransitionFlag = (h: Hook): boolean => {
-    const n = h.next;
-    return !!n && n.queue === null && typeof n.memoizedState === "function" && typeof h.memoizedState === "boolean";
-  };
+  const isTransitionFlag = ({ next: n, memoizedState: v }: Hook): boolean => n?.queue === null && typeof n.memoizedState === "function" && typeof v === "boolean";
 
   /** Every state hook of a function component: its field name, the hook, the same one before (`p`: the hooks before). */
   const eachHook = (first: unknown, p: unknown, cb: (name: string, h: Hook, before: Hook | null) => void): void => {
@@ -646,11 +659,15 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     for (const k in raw) {
       if (rec.rejected.has(k)) continue;
       const v = raw[k];
-      if (!isData(v)) {
-        rec.rejected.add(k);
-        continue;
+      try {
+        if (isData(v)) {
+          out[k] = recordable(rec, k, v);
+          continue;
+        }
+      } catch {
+        /* it cannot be read (another site's window, a revoked proxy): not app data */
       }
-      out[k] = recordable(rec, k, v);
+      rec.rejected.add(k);
     }
     return out;
   };
@@ -712,7 +729,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       const groups = new Map<Captured | null, string[]>();
       for (const [k, w] of u.writers) {
         // a value that is not app data (any more): the field keeps its last data value
-        if (rec.rejected.has(k) || (!(k in nextF) && !(k in base)) || Object.is(nextF[k], base[k])) continue;
+        if (rec.rejected.has(k) || Object.is(nextF[k], base[k])) continue;
         const ws = w ?? (fallback ??= host.capture());
         const keys = groups.get(ws);
         if (keys) keys.push(k);
@@ -723,12 +740,15 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
         if (rec.type.extra && !rec.started) release(u.fiber);
         continue;
       }
+      // the store of an instance that is gone: what this one started with is nobody's write
+      const taken = !rec.started && rec.type.stores[rec.slot];
       rec.started = true;
       rec.values = base;
       const st = storeOf(u);
       if (!st) continue;
+      if (taken) st.write(base, null);
       const ordered = [...groups].sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0));
-      let cur: AnyObj = { ...rec.values };
+      let cur = { ...base };
       // fields that changed without a report (a commit skipped at the budget): brought up to date by the first write
       for (const k in nextF) if (!u.writers.has(k) && !Object.is(cur[k], nextF[k])) cur[k] = nextF[k];
       for (const [w, keys] of ordered) {
@@ -813,12 +833,8 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   if (hook === undefined) {
     let nextId = 0;
     const known = new Map<number, unknown>();
-    const roots = new Map<unknown, Set<unknown>>();
-    const getFiberRoots = (id: unknown): Set<unknown> => {
-      let set = roots.get(id);
-      if (!set) roots.set(id, (set = new Set()));
-      return set;
-    };
+    const roots: Record<string, Set<unknown>> = {};
+    const getFiberRoots = (id: unknown): Set<unknown> => (roots[id as string] ??= new Set());
     hook = {
       renderers: known,
       supportsFiber: true,
@@ -827,8 +843,9 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
         known.set(++nextId, renderer);
         return nextId;
       },
-      onCommitFiberRoot(id: unknown, root: { current?: unknown } | null): void {
-        if (root?.current) getFiberRoots(id).add(root);
+      onCommitFiberRoot(id: unknown, root: { current?: { memoizedState?: { element?: unknown } | null } } | null): void {
+        // as React DevTools has it: a root that was unmounted is not kept (nor is its page)
+        if (root?.current) getFiberRoots(id)[root.current.memoizedState?.element == null ? "delete" : "add"](root);
       },
       onCommitFiberUnmount(): void {},
       onPostCommitFiberRoot(): void {},

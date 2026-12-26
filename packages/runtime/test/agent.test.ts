@@ -451,6 +451,127 @@ describe("agent: snapshots and witnesses that do not depend on arrival order (AG
   });
 });
 
+describe("agent: what is newer than a request (AGENT.md §2)", () => {
+  type Todos = { items: string[]; draft: string; fetchStatus: string };
+  /** A list with a form. `soon`: a data library's way to hand on what changed, in a timer of the next turn. */
+  function page() {
+    const holder: { clock?: FakeClock } = {};
+    const s = setup({
+      mode: undefined,
+      observe: { fetch: true, timers: true },
+      extraGlobal: { setTimeout: (f: () => void, ms: number) => holder.clock!.setTimeout(f, ms), clearTimeout: (h: unknown) => holder.clock!.clearTimeout(h) },
+    });
+    holder.clock = s.clock;
+    bridge(s);
+    const c = connectAgent(s.rt, { schedule: "natural" });
+    const st = s.rt.atom<Todos>("todos", { items: ["Milk"], draft: "", fetchStatus: "idle" });
+    const set = (p: Partial<Todos>) => st.set((v) => ({ ...v, ...p }));
+    const later = (ms: number, f: () => void) => void (s.g.setTimeout as (f: () => void, ms: number) => void)(f, ms);
+    const soon = (p: Partial<Todos>) => later(4, () => set(p)); // 4 ms: a browser's wait for setTimeout(0) in a timer
+    /** A request; what its answer changes is handed on a turn later. */
+    const ask = async (method: string, path: string, latency: number, answer: Partial<Todos>) => {
+      s.server.on(method, path, { body: answer, latency });
+      soon((await (await s.fetch(path, { method })).json()) as Partial<Todos>);
+    };
+    const click = (name: string, f: () => void) => s.rt.user({ kind: "click", target: `button "${name}"` }, f);
+    const type = (value: string, f: () => void) => s.rt.user({ kind: "type", target: 'textbox "Todo"', value }, f);
+    const seen = () => c.witnesses().map((w) => `${w.by} wrote ${w.subject} over ${w.overKind === "user" ? "the user's " : ""}${w.over}`);
+    return { s, st, set, soon, later, ask, click, type, seen };
+  }
+
+  it("not the save whose answer asked for the list again", async () => {
+    const p = page();
+    p.click("Add", () => {
+      void (async () => {
+        await p.ask("POST", "/api/todos", 40, { items: ["Milk", "Bread (saved)"] });
+        await p.ask("GET", "/api/todos", 40, { items: ["Milk", "Bread"] });
+      })();
+    });
+    await p.s.clock.advance(500);
+    expect(p.st.get().items).toEqual(["Milk", "Bread"]);
+    expect(p.seen()).toEqual([]);
+  });
+
+  it("not the click that sent it, whose own change is handed on a turn later", async () => {
+    const p = page();
+    p.click("Add", () => {
+      void p.ask("POST", "/api/todos", 40, { items: ["Milk", "Bread"] });
+      p.soon({ items: ["Milk", "Bread (saving)"] });
+    });
+    await p.s.clock.advance(500);
+    expect(p.st.get().items).toEqual(["Milk", "Bread"]);
+    expect(p.seen()).toEqual([]);
+  });
+
+  it("not a click from before it was sent, when nothing says that the click sent it", async () => {
+    const p = page();
+    p.click("Add", () => {
+      // sent after an await of the app's own, which the browser's own promises do not carry the click over
+      p.s.clock.setTimeout(() => void p.ask("POST", "/api/todos", 40, { items: ["Milk", "Bread"] }), 1);
+      p.later(2, () => p.set({ items: ["Milk", "Bread (saving)"] }));
+    });
+    await p.s.clock.advance(500);
+    expect(p.st.get().items).toEqual(["Milk", "Bread"]);
+    expect(p.seen()).toEqual([]);
+  });
+
+  it("not the pause that sent it, whose operation is made a moment after the request's time was read", async () => {
+    const p = page();
+    const now = p.s.clock.now.bind(p.s.clock);
+    let n = 0;
+    p.s.clock.now = () => now() + ++n / 1000; // a real clock moves between two readings
+    p.type("Bread", () =>
+      p.later(250, () => {
+        void p.ask("PUT", "/api/draft", 40, { draft: "Bread (saved)" });
+        p.set({ draft: "Bread (saving)" });
+      }),
+    );
+    await p.s.clock.advance(1000);
+    expect(p.st.get().draft).toBe("Bread (saved)");
+    expect(p.seen()).toEqual([]);
+  });
+
+  it("not a data library's word that a request is on its way", async () => {
+    const p = page();
+    void p.ask("GET", "/api/todos", 200, { fetchStatus: "idle" });
+    await p.s.clock.advance(20);
+    p.type("B", () => p.set({ fetchStatus: "fetching" })); // the component took it over as it rendered
+    await p.s.clock.advance(500);
+    expect(p.st.get().fetchStatus).toBe("idle");
+    expect(p.seen()).toEqual([]);
+  });
+
+  it("a click from after it was sent is, also when its change is handed on a turn later", async () => {
+    const p = page();
+    void p.ask("GET", "/api/todos", 200, { items: ["Milk"] });
+    await p.s.clock.advance(20);
+    p.click("Remove", () => p.soon({ items: [] }));
+    await p.s.clock.advance(500);
+    expect(p.st.get().items).toEqual(["Milk"]);
+    expect(p.seen()).toEqual(["GET /api/todos#1 wrote todos.items over the user's click button \"Remove\""]);
+  });
+
+  it("the answer to a later save is", async () => {
+    const p = page();
+    void p.ask("GET", "/api/todos", 200, { items: ["Milk"] });
+    await p.s.clock.advance(20);
+    p.click("Add", () => void p.ask("POST", "/api/todos", 40, { items: ["Milk", "Bread"] }));
+    await p.s.clock.advance(500);
+    expect(p.st.get().items).toEqual(["Milk"]);
+    expect(p.seen()).toEqual(["GET /api/todos#1 wrote todos.items over POST /api/todos#1"]);
+  });
+
+  it("what was typed before it was sent is, when the page took it over only after a pause", async () => {
+    const p = page();
+    p.type("Bread", () => p.later(300, () => p.set({ draft: "Bread" })));
+    await p.s.clock.advance(100);
+    void p.ask("GET", "/api/draft", 400, { draft: "" });
+    await p.s.clock.advance(1000);
+    expect(p.st.get().draft).toBe("");
+    expect(p.seen()).toEqual(["GET /api/draft#1 wrote todos.draft over timer 300ms"]);
+  });
+});
+
 describe("agent: the bridge link (AGENT.md §4)", () => {
   it("hello registers the page; the bridge's schedule applies; responses before the reply wait for it", async () => {
     const s = setup({ mode: undefined });

@@ -246,6 +246,99 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     expect(vals).toContain(7);
   });
 
+  it("a component opened a second time: what it starts with is nobody's write", async () => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    let set!: { list(v: unknown): void; draft(v: unknown): void };
+    function Ticket() {
+      const [list, setList] = useState<unknown>([]);
+      const [draft, setDraft] = useState<unknown>("");
+      set = { list: setList, draft: setDraft };
+      return h("p", null, JSON.stringify([list, draft]));
+    }
+    const by = async (name: string, f: () => void) => {
+      const op = e.rt.startOp("fetch", name, { cause: null });
+      e.rt.internals.ctx.run(op, f);
+      e.rt.internals.ctx.clear();
+      await settle();
+      return op.id;
+    };
+    const open = async (key: number) => (e.root.render(h(Ticket, { key })), await settle());
+    await open(1);
+    const first = await by("GET /api/tickets/1", () => (set.list(["a"]), set.draft("Hello")));
+    await open(2);
+    const second = await by("GET /api/tickets/2", () => set.list(["b"]));
+    const writes = (path: string) => e.rt.internals.hub.field(path)!.hist.map((x) => [x.before, x.after, x.writer]);
+    expect(e.container.textContent).toBe('[["b"],""]');
+    expect(writes("Ticket.state0")).toEqual([[[], ["a"], first], [["a"], [], null], [[], ["b"], second]]);
+    expect(writes("Ticket.state1")).toEqual([["", "Hello", first], ["Hello", "", null]]);
+  });
+
+  const unreadable: Record<string, () => unknown> = {
+    "a revoked proxy": () => {
+      const { proxy, revoke } = Proxy.revocable({}, {});
+      revoke();
+      return proxy;
+    },
+    "another site's window": () => {
+      const no = () => {
+        throw new DOMException("Blocked a frame from accessing a cross-origin frame.", "SecurityError");
+      };
+      return new Proxy({}, { get: (_, k) => (k === "then" ? undefined : no()), has: no, getOwnPropertyDescriptor: no, set: no });
+    },
+    "a getter that throws": () => ({
+      get token() {
+        throw new Error("not signed in");
+      },
+    }),
+  };
+  it.each(Object.keys(unreadable).flatMap((k) => [[k, 0], [k, 1], [k, 4]] as [string, number][]))("a value that cannot be read is left out, and all else is recorded: %s, %i levels deep", async (kind, levels) => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    let set!: (n: number) => void;
+    function Player() {
+      const [, setFrame] = useState<unknown>(null);
+      const [n, setN] = useState(0);
+      set = (x) => {
+        let v = unreadable[kind]();
+        for (let i = 0; i < levels; i++) v = { inner: v };
+        setFrame(v);
+        setN(x);
+      };
+      return h("p", null, n);
+    }
+    e.root.render(h(Player));
+    await settle();
+    for (let i = 1; i <= 6; i++) {
+      set(i);
+      await settle();
+    }
+    expect(e.container.textContent).toBe("6");
+    expect(e.rt.internals.hub.valueAt("Player.state1")).toBe(6);
+    expect(e.rt.discoveryStats()?.react?.errors).toBe(0);
+  });
+
+  it("a root that was unmounted is not kept", async () => {
+    const e = start();
+    const { createElement: h } = e.R.React;
+    const hook = G.__REACT_DEVTOOLS_GLOBAL_HOOK__ as { renderers: Map<number, unknown>; getFiberRoots(id: number): Set<unknown> };
+    const roots = () => [...hook.renderers.keys()].flatMap((id) => [...hook.getFiberRoots(id)]).length;
+    e.root.render(h("p"));
+    const popup = e.R.client.createRoot(document.createElement("div")) as Env["root"];
+    popup.render(h("p"));
+    await settle();
+    expect(roots()).toBe(2);
+    popup.unmount();
+    await settle();
+    expect(roots()).toBe(1);
+    e.root.render(null);
+    await settle();
+    expect(roots()).toBe(0);
+    e.root.render(h("p"));
+    await settle();
+    expect(roots()).toBe(1);
+  });
+
   it.each(["useState", "useReducer", "a class"])("state changed in place and handed over in a new object is recorded with its writer: %s", async (how) => {
     const e = start();
     const { createElement: h, useState, useReducer, Component } = e.R.React;

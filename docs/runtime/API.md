@@ -283,8 +283,8 @@ component's name, else `Component`; that name is chosen when the store is made, 
 so it can depend on what the component shows then. A `forwardRef` component whose name the build dropped is not
 recorded, unless it has a `displayName`. At most 48 component stores (3 per component), and 16 more for components
 without a name (1 each); the places are first come, first served, and `rt.stores()` lists what is recorded. What a
-password, card or one-time-code input holds, or held, is redacted where React state has a copy of it (best effort: not
-inside a longer text, a `Map` or a `Set`). Opt out with `autoState: false` or
+password, card or one-time-code input holds, or held, is redacted where React state has a copy of it (best effort: not,
+among others, inside a longer text, a `Map` or a `Set`, nor a code with a leading zero kept as a number). Opt out with `autoState: false` or
 `<meta name="genclass" content="autostate=off">`; `?genclass=off` installs nothing. With `GenClass.init`, import
 `@genclass/runtime/discover` before React / Redux / Zustand and pass `autoState: true`.
 

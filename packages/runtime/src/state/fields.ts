@@ -145,23 +145,11 @@ function objectLeaf(obj: Record<string, unknown>, prev: Leaf | undefined): Leaf 
   const keys = Object.keys(obj);
   const p = prev && prev.kind === "object" && prev.khash && isPlainObject(prev.value) ? prev : undefined;
   const old = p ? (p.value as Record<string, unknown>) : undefined;
-  // fastest path: the very same object as last time, same key count and last key, sampled values unchanged
-  if (p && old && obj === p.src && p.keys!.length === keys.length && keys[keys.length - 1] === p.keys![keys.length - 1]) {
-    const pk = p.keys!;
-    const n = keys.length;
-    let same = true;
-    for (const i of samplePositions(n)) {
-      if (keys[i] !== pk[i] || old[keys[i]] !== obj[keys[i]]) {
-        same = false;
-        break;
-      }
-    }
-    if (same && sampleClean((i) => obj[keys[i]], (i) => old[keys[i]], (i) => p.khash!.get(keys[i]), n)) return p;
-  }
-  // fast path: same keys in the same order, every value the same reference, sampled values unchanged
+  // fast path: same keys in the same order, every value the same reference (of the very same object as last time a few
+  // are looked at), sampled values unchanged
   if (p && old && p.keys!.length === keys.length) {
     let same = true;
-    for (let i = 0; i < keys.length; i++) {
+    for (const i of obj === p.src ? samplePositions(keys.length) : keys.keys()) {
       const k = keys[i];
       if (p.keys![i] !== k || old[k] !== obj[k]) {
         same = false;
@@ -199,20 +187,25 @@ export function leafOf(v: unknown, prev?: Leaf): Leaf {
   return { value: v, hash: primHash(v), kind: kindOf(v), len: -1 };
 }
 
-/** Flatten a store value into path -> leaf. Paths start with the store name. */
+/**
+ * Flatten a store value into path -> leaf. Paths start with the store name. What cannot be read (another site's window,
+ * a revoked proxy, a getter that throws) counts as undefined: this runs in the app's own write.
+ */
 export function flatten(store: string, value: unknown, prev?: Map<string, Leaf>): Map<string, Leaf> {
   const out = new Map<string, Leaf>();
   const walk = (v: unknown, path: string, depth: number) => {
-    if (isPlainObject(v)) {
-      const keys = Object.keys(v);
-      if (keys.length > 0 && keys.length <= MAX_KEYS_EXPAND && depth < MAX_DEPTH && out.size + keys.length <= MAX_FIELDS_PER_STORE) {
-        for (const k of keys) walk(v[k], `${path}.${k}`, depth + 1);
-        return;
+    try {
+      if (isPlainObject(v)) {
+        const keys = Object.keys(v);
+        if (keys.length > 0 && keys.length <= MAX_KEYS_EXPAND && depth < MAX_DEPTH && out.size + keys.length <= MAX_FIELDS_PER_STORE) {
+          for (const k of keys) walk(v[k], `${path}.${k}`, depth + 1);
+          return;
+        }
       }
-      out.set(path, objectLeaf(v, prev?.get(path)));
-      return;
+      out.set(path, leafOf(v, prev?.get(path)));
+    } catch {
+      out.set(path, leafOf(undefined));
     }
-    out.set(path, leafOf(v, prev?.get(path)));
   };
   walk(value, store, 0);
   return out;

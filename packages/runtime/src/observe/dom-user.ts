@@ -126,7 +126,7 @@ function textOfIds(scope: Document | ShadowRoot | null, ids: string): string {
 }
 
 /** A label's own text: without the options, values or captions of the controls nested inside it. */
-function labelText(label: Element | null | undefined): string {
+export function labelText(label: Element | null | undefined): string {
   return label ? clean(flatText(label, true)) : "";
 }
 
@@ -191,8 +191,9 @@ const passwords = new WeakSet<Element>();
 /**
  * Whether a field holds a secret by its semantics: a password input, a card/one-time-code autocomplete hint, or a
  * name/id/label that names a secret (password, card number, cvv, ssn, iban, token, ...). A kanban "card" is not.
+ * `byLabels: false`: without its <label>s, which a browser searches the whole page for.
  */
-export function isSensitiveField(el: Element | null): boolean {
+export function isSensitiveField(el: Element | null, byLabels = true): boolean {
   if (!el || !el.tagName) return false;
   if ((el as HTMLInputElement).type === "password") passwords.add(el);
   if (passwords.has(el)) return true;
@@ -200,7 +201,7 @@ export function isSensitiveField(el: Element | null): boolean {
   const host = shadowRootOf(el)?.host;
   return [
     ...["name", "id", "aria-label", "placeholder"].map((k) => el.getAttribute(k)),
-    ...Array.from((el as HTMLInputElement).labels ?? [], (l) => labelText(l)),
+    ...Array.from((byLabels && (el as HTMLInputElement).labels) || [], (l) => labelText(l)),
     ...["label", "name", "aria-label"].map((k) => host?.getAttribute(k)),
   ].some((n) => !!n && isSensitiveName(n));
 }

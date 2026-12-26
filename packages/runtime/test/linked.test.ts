@@ -157,3 +157,30 @@ describe("a chain of steps, each holding the one before (CONTRACT §4)", () => {
     }
   });
 });
+
+describe("a value that cannot be read (CONTRACT §4)", () => {
+  const revoked = () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    return proxy;
+  };
+  const failing = { get name(): string { throw new Error("not signed in"); } };
+  it.each<[string, () => unknown]>([
+    ["a revoked proxy", revoked],
+    ["a getter that throws", () => failing],
+    ["one in a list", () => [1, failing]],
+    ["one far down", () => ({ a: { b: { c: { d: { e: failing } } } } })],
+    ["one among many", () => Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`k${i}`, i === 40 ? failing : i]))],
+  ])("is written as the app asked, counts as undefined, and all beside it is seen: %s", (_, make) => {
+    const s = setup();
+    const st = s.rt.atom<{ odd: unknown; n: number }>("player", { odd: null, n: 0 });
+    const odd = make();
+    st.set({ odd, n: 1 });
+    expect(st.get().odd).toBe(odd);
+    st.set({ odd, n: 2 });
+    st.set({ odd: null, n: 3 });
+    const f = s.rt.internals.hub.field("player.n")!;
+    expect(f.hist.map((h) => h.after)).toEqual([1, 2, 3]);
+    expect(() => JSON.stringify([s.rt.history(), s.rt.stores()])).not.toThrow();
+  });
+});

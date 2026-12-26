@@ -71,8 +71,9 @@ every response, and wrap `fetch` itself. What GenClass keeps is redacted when it
 ([util.ts](../../packages/runtime/src/util.ts) `defaultRedact`, `isSensitivePath`), a custom `redact` can only redact
 more ([runtime.ts](../../packages/runtime/src/runtime.ts) constructor); in discovered React state, a value equal to what a
 sensitive input holds, or held since the page loaded, is redacted, and so is from then on all that comes to the same
-place ([discover/react.ts](../../packages/runtime/src/discover/react.ts) `recordable`; best effort: not a longer text
-that only contains it, a `Map` or a `Set`);
+place ([discover/react.ts](../../packages/runtime/src/discover/react.ts) `recordable`; best effort: not, among
+others, a longer text that contains it, a `Map` or a `Set`, a code with a leading zero kept as a number, or a field
+nothing marks as secret); a secret in a page's address is recorded where a router keeps the address in its state;
 storage keys are recorded by name only, never values ([observe/storage.ts](../../packages/runtime/src/observe/storage.ts)).
 Everything stays in memory and is bounded (500 events, 200 decisions, 1,000 audit entries).
 

@@ -113,7 +113,10 @@ lists. It never writes to the event log and never feeds a situation, a decision 
 - **Witnesses**: two happens-before facts, the same relations the runtime computes for its situations:
   - `overwrote-newer`: a request's response chain wrote a field that, since the request started, a *newer* operation
     (one that started after it, outside its causal chain) or the user had written. In words: older data was put over
-    newer data. Not counted: fan-out siblings (requests one click or tick started together, whose completion order is
+    newer data. Not counted as newer: a request the write's own request led to, and what it wrote (a list read again
+    after a save), the action from before the request was sent, a timer under 20 ms that one of these set, and a data
+    library's flags of what is on its way (`isFetching`, `fetchStatus`, `networkStatus`). A user's action whose change
+    is handed on a turn later is named as the user's. Not counted: fan-out siblings (requests one click or tick started together, whose completion order is
     arbitrary, as in the runtime's delivery triage), writes more than 10 s after the response, and writes by an
     interval tick or a timer of 1 s or more that the response's handler scheduled (a ticker is not the response), and
     a write that only reordered the field's elements or entries (the same multiset of elements, the same keys and
