@@ -108,25 +108,6 @@ jobs:
         working-directory: packages/runtime
         run: npx playwright test --config test/browser/visual/playwright.config.ts
 
-      # A visitor leaves a page that has requests open (docs/runtime/RESULTS.md section 35). Each browser breaks them
-      # off at a moment of its own, and none of that may be reported as a failure.
-      - name: Leaving a page (Chromium)
-        working-directory: packages/runtime
-        run: node test/browser/leaving.mjs --workers 4
-
-      - name: Install Firefox and WebKit
-        working-directory: packages/runtime
-        run: npx playwright install --with-deps firefox webkit
-
-      - name: Leaving a page (Firefox)
-        working-directory: packages/runtime
-        run: node test/browser/leaving.mjs --browser firefox --workers 3
-
-      - name: Leaving a page (WebKit)
-        if: success() || failure()
-        working-directory: packages/runtime
-        run: node test/browser/leaving.mjs --browser webkit --workers 3
-
       - name: Upload results on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -134,6 +115,35 @@ jobs:
           name: visual-browser-results
           path: packages/runtime/test-results/visual
           retention-days: 7
+
+  # A visitor leaves a page that has requests open (docs/runtime/RESULTS.md section 35). Each browser breaks them off at a
+  # moment of its own, and none of that may be reported as a failure.
+  leaving:
+    name: "@genclass/runtime: leaving a page (${{ matrix.browser }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Build
+        run: npm run build -w @genclass/runtime
+      - name: Install the browser
+        working-directory: packages/runtime
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Leaving a page
+        working-directory: packages/runtime
+        run: node test/browser/leaving.mjs --browser ${{ matrix.browser }} --workers 4
 
   telemetry-worker:
     name: "telemetry-worker: unit tests (collector, dashboard)"
