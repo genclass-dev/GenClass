@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Runs and prints `@genclass/runtime` 0.3.6.
+
 ## 0.2.7 (2026-12-25)
 
 - **`genclass_scan` is for your own site or one you have permission to check.** The server's instructions and the
