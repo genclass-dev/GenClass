@@ -21,6 +21,14 @@ export interface OpRec extends Op {
   startSeq: number;
   method?: string;
   url?: string;
+  /** GraphQL: stands for the operation (a hash), since all of them share one address. */
+  part?: string | undefined;
+  /** Stands for the login that its headers show: a hash of them all. Undefined: they show none. */
+  pass?: string | undefined;
+  /** GraphQL: a query, though it is a POST. */
+  asks?: boolean | undefined;
+  /** The visitor asks for something new with it, though it reads like the write before (src/reflex/late.ts, `asks`). */
+  anew?: boolean;
   /** The app read the answer with response.json() and its Content-Type is not JSON (rt.summary().requests, src/visual/requests.ts). */
   nj?: 1;
   /** Error message/name for failed ops. */
@@ -42,6 +50,8 @@ export interface OpRec extends Op {
   fn?: string;
   /** Root op is a GenClass action: never gated, never profiled. */
   genclass?: boolean;
+  /** A press that the app never heard of (src/reflex/second.ts): no user action to anyone from then on (its kind is "genclass"). */
+  skipped?: boolean;
   /** Children count (diagnostic). */
   children: number;
   /** Delivery gate result for this op's response/message (coverage of its chain's writes). */
@@ -53,8 +63,8 @@ export interface OpRec extends Op {
     /** Delivered (passive) despite a newer-data conflict on these fields; `by` names the newer writer. */
     overNewer?: { paths: Set<string>; by: string; kind: "newer" | "pending" };
   };
-  /** delivery `discard`: this op's chain's writes over newer data are dropped until `until`. */
-  discardMark?: { protect: Set<string>; until: number; dropped: { path: string; after: unknown; removed: boolean }[]; onDrop?: (paths: string[]) => void };
+  /** delivery `discard`: this op's chain's writes over newer data are dropped until `until`. `body`: the answer (the last few only). */
+  discardMark?: { protect: Set<string>; until: number; body?: unknown; dropped: { path: string; after: unknown; removed: boolean }[]; onDrop?: (paths: string[]) => void };
 }
 
 export interface StartOpts {
@@ -69,36 +79,68 @@ export interface StartOpts {
   instant?: boolean;
   method?: string;
   url?: string;
+  asks?: boolean | undefined;
+  part?: string | undefined;
+  pass?: string | undefined;
   startSeq: number;
   t: number;
 }
 
 /**
- * `op` with a `detail` that `fn` computes on first read and keeps (empty → undefined, as an unset detail). Readers see
- * the same text an eager detail would have; nothing is computed for an op whose detail nobody reads.
+ * An op as it is kept: there is one for every message of a socket, so what most of them never need is made on first
+ * use: the text of the detail (kept then; empty → undefined, as an unset detail) and the map of field versions.
  */
-function lazyDetail(op: OpRec, fn: () => string): OpRec {
-  let memo: string | undefined;
-  let done = false;
-  return {
-    ...op,
-    get detail(): string | undefined {
-      if (!done) {
-        done = true;
-        try {
-          memo = fn() || undefined;
-        } catch {
-          memo = undefined;
-        }
-      }
-      return memo;
-    },
-    set detail(v: string | undefined) {
-      done = true;
-      memo = v;
-    },
-  };
+class Rec {
+  declare private map: Map<string, number> | undefined;
+  declare private text: string | (() => string) | undefined;
+  declare id: number;
+  declare kind: OpKind;
+  declare name: string;
+  declare start: number;
+  declare attempt: number;
+  declare startSeq: number;
+  declare wrote: number;
+  declare children: number;
+  // (`declare`, and set here: the script-tag build sets each declared field through a helper)
+  constructor(id: number, kind: OpKind, name: string, o: StartOpts) {
+    this.id = id;
+    this.kind = kind;
+    this.name = name;
+    this.start = o.t;
+    this.attempt = o.attempt ?? 1;
+    this.startSeq = o.startSeq;
+    this.wrote = this.children = 0;
+    this.map = undefined;
+    this.text = o.detail || undefined;
+  }
+  get detail(): string | undefined {
+    const f = this.text;
+    if (typeof f !== "function") return f;
+    this.text = undefined;
+    try {
+      this.text = f() || undefined;
+    } catch {
+      /* no detail then */
+    }
+    return this.text as string | undefined;
+  }
+  set detail(v: string | undefined) {
+    this.text = v;
+  }
+  get reads(): Map<string, number> {
+    return (this.map ??= new Map());
+  }
 }
+
+export const isRead = (method: string): boolean => method === "GET" || method === "HEAD";
+/** A request's address without its query. */
+export const resource = (url = ""): string => url.replace(/[?#].*/, "").replace(/\/$/, "");
+
+/** Two addresses that are the same, or one above the other. */
+const meets = (x: string | undefined, y: string | undefined): boolean => {
+  const [a, b] = [`${resource(x)}/`, `${resource(y)}/`];
+  return a !== "/" && b !== "/" && (a.startsWith(b) || b.startsWith(a));
+};
 
 const MAX_OPS = 2000;
 const KEEP_OPS = 1500;
@@ -116,20 +158,11 @@ export class OpRegistry {
   start(kind: OpKind, name: string, o: StartOpts): OpRec {
     const cause = o.cause ?? null;
     const id = this.nextId++;
-    const base: OpRec = {
-      id,
-      kind,
-      name,
-      start: o.t,
-      attempt: o.attempt ?? 1,
-      reads: new Map(),
-      startSeq: o.startSeq,
-      wrote: 0,
-      children: 0,
-    };
-    const op = typeof o.detail === "function" ? lazyDetail(base, o.detail) : base;
-    if (typeof o.detail === "string" && o.detail) op.detail = o.detail;
+    const op = new Rec(id, kind, name, o) as OpRec;
+    if (o.part) op.part = o.part;
+    if (o.asks) op.asks = true;
     if (o.identity) op.identity = o.identity;
+    if (o.pass) op.pass = o.pass;
     if (o.meta) op.meta = o.meta;
     if (o.method) op.method = o.method;
     if (o.url) op.url = o.url;
@@ -198,6 +231,24 @@ export class OpRegistry {
     while (cur && n++ < 16) {
       if (cur === a) return true;
       cur = this.get(cur.cause);
+    }
+    return false;
+  }
+
+  /** An identical request led to `op`: its code sends the same thing again on purpose (a loop, a poll). */
+  repeats(op: OpRec): boolean {
+    return !!op.identity && this.ancestors(op).some((a) => a.identity === op.identity);
+  }
+
+  /**
+   * Whether another write went out after `since` (and before `until`, when given) to its address, one above it or one
+   * below it: what `since` did, or read, may no longer stand.
+   */
+  overwritten(since: OpRec, until?: OpRec): boolean {
+    for (const o of this.byId.values()) {
+      if (o.id <= since.id || o.id >= (until?.id ?? Infinity) || !o.method || isRead(o.method)) continue;
+      if (o.identity && o.identity === since.identity) continue; // the same write once more
+      if (meets(since.url, o.url)) return true;
     }
     return false;
   }

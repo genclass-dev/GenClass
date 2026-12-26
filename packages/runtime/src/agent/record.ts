@@ -9,7 +9,6 @@
 // developer to say. Nothing here feeds the model, a situation, the gate or the event log; it only reads the runtime's
 // internals (events, ops, store fields) and keeps bounded lists.
 
-import type { Clock } from "../types.js";
 import type { OpRec } from "../trace/ops.js";
 import type { RuntimeInternals } from "../runtime.js";
 import type { Delivered, ScheduleSpec } from "./schedule.js";

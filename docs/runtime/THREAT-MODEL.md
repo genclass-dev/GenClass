@@ -1,8 +1,9 @@
 # GenClass threat model
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
-and what remains. It covers the runtime on `main` (the 0.3 line, npm's `latest`), its default model package
-(`@genclass/runtime-model` 0.2.0), the telemetry collector and the CLI's account commands. Items marked 0.3.0 are in
+and what remains. It covers the runtime on `main` (the 0.3 line is npm's `latest`), its built-in decision engine
+(Reflex, 0.4.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
+and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:
 [INTERCEPTION.md](../../packages/runtime/INTERCEPTION.md) (the full list of what GenClass wraps and what each action
 does), [SECURITY.md](../../SECURITY.md) (reporting),
@@ -13,7 +14,8 @@ The gate guidance (T2, T3, residual 2, the recommended setup), the telemetry and
 telemetry row, T5's forwarding paragraph, T6's residual, T8's local and private hosts, residuals 5, 8 and 10) and
 T10 to T12 were written on 2026-10-22 against the code on `main` at commit 902f529: the measured visual checks
 (0.3.0, T10), interaction analytics (0.3.0-beta.1, T11) and the CLI account commands (0.3.0, T12). T13, the
-coding-agent bridge (0.3.0-beta.1), was written on 2026-10-22 with that feature (commit d20d64e).
+coding-agent bridge (0.3.0-beta.1), was written on 2026-10-22 with that feature (commit d20d64e). What 0.4.0 changes (the
+Reflex engine, late answers, merged requests) was added on 2026-12-24 to the trust table, T1 to T4, T7 and T9.
 
 ## Contents
 
@@ -39,10 +41,13 @@ coding-agent bridge (0.3.0-beta.1), was written on 2026-10-22 with that feature 
 
 A JavaScript library in the page's own origin. It wraps `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, the
 timers, `history` and `Storage` methods, listens to user and error events, and (with `autoState`) hooks React's
-DevTools interface and the Redux DevTools globals. From what it observes it builds a short text, the *situation*, and,
-for salient ones, asks a small model (ONNX, in a Web Worker) to pick a diagnosis and one action from a
-fixed list the runtime offers for that subject. A policy gate decides whether that action runs. The model cannot run
-code, call APIs or name an action that was not offered.
+DevTools interface and the Redux DevTools globals. From what it observes it describes the moment, the *situation*, and,
+for salient ones, asks a small model to pick a diagnosis and one action from a
+fixed list the runtime offers for that subject. By default that model is Reflex: a network that ships in the package,
+runs in plain JavaScript on the page's thread and reads numbers about the moment, no text. A text model (ONNX, in a Web
+Worker), which reads the situation as a short text, is loaded only for what needs words: `rt.ask`, standing questions,
+custom actions, plugin diagnoses, a customised vocabulary, `model.engine: "text"`, or when Reflex cannot load. A policy
+gate decides whether an action runs. The model cannot run code, call APIs or name an action that was not offered.
 
 ## Assets and trust boundaries
 
@@ -52,10 +57,12 @@ response contents), the app's availability and latency, and the integrity of the
 | Boundary | Trusted? | Notes |
 |---|---|---|
 | the page's own scripts | same trust as GenClass | any script in the origin can already read and change everything GenClass can |
-| responses from the app's servers and third parties | data, untrusted as instructions | they become situation text the model reads (T3) |
-| the model files (`model.baseUrl`) and onnxruntime-web (`model.ortWasmPaths`) | integrity-checked, not trusted blindly | default: jsDelivr, from the npm packages (T2) |
+| responses from the app's servers and third parties | data, untrusted as instructions | Reflex reads only numbers derived from them (times, counts, whether two are identical); in the text model's situation text their summaries are quoted (T3) |
+| Reflex (`dist/reflex/`, code and weights) | same trust as the runtime itself | part of the `@genclass/runtime` package; nothing is fetched from another host (T2) |
+| the text model's files (`model.baseUrl`) and onnxruntime-web (`model.ortWasmPaths`), when it is used | integrity-checked, not trusted blindly | default: jsDelivr, from the npm packages (T2) |
 | the telemetry collector | receives redacted diagnostics only | default on for `GenClass.init` in a browser on a public host; off on localhost and private networks; forwards likely detections, never page text, to third-party tools only where an account owner turned forwarding on for the app (T5) |
 | the developer's configuration | trusted | but parts of it can come from the URL, `localStorage` or meta tags (T8) |
+| evidence about late answers in sessionStorage (`genclass:learn:late`) | data: counts per hashed endpoint, read as a whole or not at all, discarded on a runtime-version or `learn.version` change | a script that rewrites it can make GenClass wait for an older answer sooner, or keep it from replacing one, but cannot make a replacement possible; any same-origin script could already do as much (T1) |
 | learned state in storage (`genclass:learn`; the learned flows when `learn.expectations` is on (opt-in), transition profiles only with `learn.persist`, EXPECTATIONS.md §4) | data, checked field by field and against the learner's bounds on load, discarded on a format or runtime-version change | holds request signatures, routes and field names (id-like segments and keys normalised; other path segments and map keys, such as `/u/jane.doe@example.com` or a store keyed by email, as they are), counts and hashes of action labels, no element text or values; a script that rewrites the flows can make expectation reports wrong or silent, and, when profiles are stored, change which `transition` situations reach the model, which any same-origin script could already do (T1) |
 
 ## T1. Other scripts on the page
@@ -77,6 +84,12 @@ nothing marks as secret); a secret in a page's address is recorded where a route
 storage keys are recorded by name only, never values ([observe/storage.ts](../../packages/runtime/src/observe/storage.ts)).
 Everything stays in memory and is bounded (500 events, 200 decisions, 1,000 audit entries).
 
+Not redacted, and in memory only: buffered responses (T9), up to five recent answers per endpoint while overlapping
+requests are compared with the page's text, open shadow roots included
+([reflex/late.ts](../../packages/runtime/src/reflex/late.ts)), and the numbers the page showed at the last 16 writes that
+presses sent ([observe/page.ts](../../packages/runtime/src/observe/page.ts)). The body of a request is not kept once the request is over:
+its identity is a hash.
+
 **Residual.** Inside the origin there is no isolation from a hostile script. A script can raise the mode with
 `setMode("heal")` and then rely on the model to act; it could equally perform those effects itself.
 
@@ -87,19 +100,27 @@ gate, or run hostile code.
 
 **Mitigations.**
 
-- The default model URL is a pinned npm version on jsDelivr (`DEFAULT_MODEL_BASE_URL` in
-  [model/host.ts](../../packages/runtime/src/model/host.ts)); npm versions are immutable once published.
-- Every model file is checked against the card's `bytes` and `sha256` before use; a Cache Storage entry is reused only
+- Reflex, the default engine, is part of the `@genclass/runtime` package: its code and weights come with the app's own
+  bundle, or from the script tag's own version on the CDN. There is no model URL to tamper with, no Cache Storage entry
+  and no wasm. Its gate is in the same file. Your lockfile, your build and your `script-src` cover it as they cover the
+  runtime. The points below about files, hashes and the worker are about the text model, which is fetched only when
+  something needs it.
+- The text model's default URL is a pinned npm version on jsDelivr (`DEFAULT_MODEL_BASE_URL` in
+  [model/start.ts](../../packages/runtime/src/model/start.ts)); npm versions are immutable once published.
+- Every file of the text model is checked against the card's `bytes` and `sha256` before use; a Cache Storage entry is
+  reused only
   when it was stored under the same sha256 ([model/loader.ts](../../packages/runtime/src/model/loader.ts) `fetchFile`,
   `cachedValid`; `ModelIntegrityError`). The sha256 of the loaded variant is in `rt.status.sha256` and in every audit
-  entry, so a deployment can verify which model decided.
+  entry, so a deployment can verify which model decided. For Reflex both name the engine and its version, without a
+  sha256.
 - A model can only rank the actions the runtime offered for a subject. Out-of-vocabulary answers are ignored
   ([runtime.ts](../../packages/runtime/src/runtime.ts) `onDecision`), and the gate applies the mode, `requests.protect`,
   cross-origin, `policy.allow`/`deny`, action limits, the breaker and `onBeforeAction`
   ([decide/policy.ts](../../packages/runtime/src/decide/policy.ts) `gate`). In `observe` (the default) nothing it says
   changes anything (`test/invariants/observe.test.ts`).
-- Inference runs in a module Web Worker; the ONNX graph has no network or DOM access.
-- Self-hosting: `npx @genclass/runtime fetch-model <dir>` plus `model: { baseUrl, ortWasmPaths }` and a
+- The text model's inference runs in a module Web Worker; the ONNX graph has no network or DOM access. Reflex is a fixed
+  calculation on the page's thread.
+- Self-hosting the text model: `npx @genclass/runtime fetch-model <dir>` plus `model: { baseUrl, ortWasmPaths }` and a
   Content-Security-Policy limiting `connect-src`, `script-src` and `worker-src` to your origin
   ([README](../../packages/runtime/README.md#content-security-policy-and-self-hosting)). The script-tag build pins
   every URL it loads later to its own version ([cdn/config.ts](../../packages/runtime/src/cdn/config.ts)).
@@ -109,7 +130,8 @@ gate, or run hostile code.
 
 **Residual.**
 
-- `model.json` itself is not pinned by a hash the app supplies: whoever controls the model URL can publish a new card
+- (Text model.) `model.json` itself is not pinned by a hash the app supplies: whoever controls the model URL can publish
+  a new card
   with matching hashes. The model's meta gate (`meta.json` → `gate`) sets the thresholds or margins unless the app
   sets `policy.thresholds`, and it always sets the gate kind and, for a gain gate, `tauGain`, the scale of the
   estimated gain, which `policy.thresholds` does not pin ([decide/policy.ts](../../packages/runtime/src/decide/policy.ts)
@@ -118,8 +140,8 @@ gate, or run hostile code.
   pin of `policy.thresholds` in the model's gate kind ([Recommended production setup](#recommended-production-setup))
   only keeps a new model release from changing the margins.
 - onnxruntime-web's wasm is verified by its version tag only, not a sha256; an `integrity` attribute on the script tag
-  covers that one file, not the modules, worker and wasm it loads later (dynamic `import()` and module workers take no
-  SRI).
+  covers that one file, not the modules (Reflex among them), worker and wasm it loads later (dynamic `import()` and module
+  workers take no SRI).
 - Cache Storage is per origin: a page script can plant a cache entry (T1).
 - Memory-safety bugs in onnxruntime-web's wasm are sandboxed by WebAssembly and the worker, not by GenClass.
 
@@ -130,6 +152,12 @@ submitted) contains text meant to push the model towards an action, the way prom
 
 **Mitigations.**
 
+- Reflex reads numbers and yes/no facts, no address, field name or message
+  ([reflex/features.ts](../../packages/runtime/src/reflex/features.ts)). One exception: at a second press, a few words on
+  the button (such as "order", "send" or "add") count, so a page that writes button labels from a response lets that response
+  influence whether the second press is skipped. No other word in a response can steer it. What
+  somebody can influence is the facts themselves: when an answer arrives, that two requests are identical, that a request
+  fails. The next point and the residual below about text are for the text model.
 - The model picks one label from a fixed set and does not follow instructions; the situation text quotes values as
   data in a fixed format ([situation/serialize.ts](../../packages/runtime/src/situation/serialize.ts)), and each value
   summary is truncated (about 60 to 90 characters, [util.ts](../../packages/runtime/src/util.ts) `describe`).
@@ -137,15 +165,17 @@ submitted) contains text meant to push the model towards an action, the way prom
   itself ([situation/build.ts](../../packages/runtime/src/situation/build.ts) `builtinUnavailable`): no retry of a
   non-idempotent request without an idempotency key (`repeatUnsafe`), cache answers only for GET, nothing for a
   cross-origin or protected subject.
-- Precision-first gate: the model's own gate must clear (with model 0.2.0, a gain margin per tier and trigger from
-  the active profile; only for a model that ships no gate, a summed probability of 0.9 for guard and 0.8 for heal
+- Precision-first gate: the model's own gate must clear (with Reflex and with model 0.2.0, a gain margin per tier and
+  trigger from the active profile; only for a model that ships no gate, a summed probability of 0.9 for guard and 0.8
+  for heal
   at `balanced`, 0.05 higher at `cautious`), and the top diagnosis must not be `expected`
   ([decide/policy.ts](../../packages/runtime/src/decide/policy.ts) `gate`); action limits (60 per minute, 10 per
   subject per minute, 200 per session); the breaker drops the session to `observe` after 2 undos or 3 errors that
   follow actions.
 - Every action is recorded with what it changed and, where possible, can be undone.
 
-**Residual.** An adversarial input can, in principle, change the label such a model picks. The impact is bounded by the mode and the
+**Residual.** An adversarial input can, in principle, change the label a model picks: its text with the text model, its
+timing with either. The impact is bounded by the mode and the
 offered actions for that one subject: in guard, dropping a response's writes over newer data, coalescing or delaying a
 request; in heal also block, retry, serve from cache, hedge, roll back. `observe` and `requests.protect` remove it.
 
@@ -154,20 +184,26 @@ request; in heal also block, retry, serve from cache, hedge, roll back. `observe
 **Threat.** A server, a page script or user-generated content makes many situations salient, to burn CPU and battery
 or to add latency through holds.
 
-**Mitigations.** Model evaluations are rate limited (`model.maxDecisionsPerMinute`, default 30 for the built-in
-model; beyond it decisions fail open: [decide/decider.ts](../../packages/runtime/src/decide/decider.ts)); the queue is
-bounded (32) and stale items are dropped; each evaluation times out (10 s, `model.timeoutMs`); while the model is not
+**Mitigations.** Reflex answers in the task that asks, in a few milliseconds at most on a fast laptop, so it has no queue, no timeout and no
+per-minute limit; the work per salient situation is small and fixed, and `policy.actionLimits` bounds what it may do. The
+text model's evaluations are rate limited (`model.maxDecisionsPerMinute`, default 30;
+beyond it decisions fail open: [decide/decider.ts](../../packages/runtime/src/decide/decider.ts)); its queue is
+bounded (32) and stale items are dropped; each evaluation times out (10 s, `model.timeoutMs`); while it is not
 answering, nothing is held (`expectedLatency` is infinite). A hold never exceeds the hold budget (at most 800 ms with
 "auto"; `test/invariants/*` "the hold budget caps"), and only guard and heal hold at all. Hidden tabs skip
-background evaluations in guard and heal; in observe (0.3.0) at most 32 situations raised while the tab is hidden
-(or the model loads) wait, and are decided within the same per-minute budget once the tab is visible; a hidden tab
-never loads or reloads the model. Inference runs off the main thread. React discovery stops looking for changed
-components after 1 ms per commit (recording the changes it found comes on top, and depends on their size). The model
-is not loaded on devices reporting 2 GB or less nor on Save-Data connections (`model.loadIf` default), can be skipped or unloaded when idle
+background evaluations in guard and heal; at most 32 situations raised while the model loads (every mode, 0.4.0) or, in
+observe with the text model, while the tab is hidden wait, and are decided for the report once the model is there and the
+tab is visible (with the text model within the same per-minute budget; put back from the trace in slices of about 8 ms); a hidden tab
+never loads or reloads the text model, whose inference runs off the main thread. React discovery stops looking for changed
+components after 1 ms per commit (recording the changes it found comes on top, and depends on their size). The text model is not loaded on devices reporting 2 GB or less nor on Save-Data connections (`model.loadIf`
+default), can be skipped or unloaded when idle
 (`model.unloadAfterIdleMs`).
 
-**Residual.** Up to 30 evaluations a minute of worker CPU, and in guard/heal up to one hold budget of added latency per
-salient request, response or failure. `policy.holdBudgetMs` lowers it; `observe` removes holds entirely.
+**Residual.** With Reflex, one short calculation on the page's thread per salient situation, however many there are; with
+the text model, up to 30 evaluations a minute of worker CPU. In guard/heal up to one hold budget of added latency per
+salient request, response or failure, and longer for a request that is coalesced with one that hangs: up to 8 s where a
+repeat would do the work twice, else about 2 × the endpoint's usual p95 (at least 1 s; 3 s without a baseline).
+`policy.holdBudgetMs` lowers it; `observe` removes holds entirely.
 
 ## T5. Telemetry and redaction leaks
 
@@ -299,11 +335,13 @@ most disruptive offered action:
 | discovered React and Zustand state is observe-only | `discovery.test.ts` |
 
 **Residual (documented by tests).** With every situation consulted and a model at probability 1: an identical POST
-repeated within 2 s can be coalesced in guard (that is the double-submit action; it cannot be undone); a late revert
+repeated within 2 s can be coalesced in guard (it cannot be undone; with Reflex only the renewal of a login, and
+a second press within 0.3 s can be kept from the page instead, `skip`); a late revert
 of an app's own bookkeeping write can make a sync loop send an item again, bounded by `actionLimits.perSubject`; in
 heal a request can be answered with a synthetic 503 (`block`). Transactions that span several stores are not
 recognised as one unit: an inconsistency `rollback` (heal) restores whole stores to their last consistent snapshot,
-including fields other flows wrote. Recommended: `observe` or `requests.protect` for payment, checkout and sign-in
+including fields other flows wrote. Reflex knows no names: it cannot tell an order from an add-to-cart by its address, only by what happened
+(at a second press of a button also by a few words the button says, such as "order", "send" or "add", in many languages). Recommended: `observe` or `requests.protect` for payment, checkout and sign-in
 flows.
 
 ## T8. Configuration by URL, storage and meta tags
@@ -356,10 +394,17 @@ Set `devtools` per environment and do not ship `"local"` in such builds.
 
 **Mitigations.** `serve_cached` (heal) answers only an identical GET (same method, URL, headers and body), from memory
 only (≤ 64 responses of ≤ 256 KB, never persisted); `coalesce` (guard) shares the response of an identical request in
-flight or finished within 2 s; both mark the response `x-genclass`. Neither is offered for protected or cross-origin
+flight or finished within 2 s; both mark the response `x-genclass`. For a fetch, identical also means the same
+`credentials`, `cache`, `mode` and `redirect`. `coalesce` is not offered between writes that one
+piece of code sent in a row or in one go, across another write to that address, or for an answer that already led to
+another write (a reservation that is being paid), and with Reflex never between writes that two actions of the visitor
+sent: those are asked about at the press (`skip`), before the app acts. `serve_cached` stands in for a
+request not yet sent only while its endpoint is failing or the browser is offline. Neither is offered for protected or cross-origin
 requests ([observe/cache.ts](../../packages/runtime/src/observe/cache.ts), [observe/fetch.ts](../../packages/runtime/src/observe/fetch.ts)).
 
-**Residual.** The identity does not include cookies: in a single-page app where a user signs out and another signs in
+**Residual.** Whether an answer was used is read from which request led to which: a next step that starts from a new click
+does not count as one. The identity does not include cookies: in a single-page app where a user signs out and another
+signs in
 without a page load, a heal-mode `serve_cached` could answer a GET with the previous user's cached response. Protect
 account and sign-in endpoints (`protectPreset("auth")`), `policy.deny: ["serve_cached"]`, or reload on sign-out.
 
@@ -475,21 +520,25 @@ tools ([AGENT.md](AGENT.md) section 6).
 ## Residual risks, in one list
 
 1. Same-origin scripts have full access to GenClass and its data (as to the rest of the page).
-2. The model card is not pinned by an app-supplied hash; the model's meta gate can lower thresholds or margins
+2. The text model's card is not pinned by an app-supplied hash; its meta gate can lower thresholds or margins
    (and, for a gain gate, raise `tauGain`, which `policy.thresholds` does not pin), and a hostile model controls its
-   own probabilities; onnxruntime-web's wasm has no sha256 check; SRI covers only the script tag's own file.
+   own probabilities; onnxruntime-web's wasm has no sha256 check; SRI covers only the script tag's own file. Reflex has
+   the runtime package's own supply chain and no other.
 3. Adversarial data may flip the model's choice within the offered actions of one subject (guard/heal only).
-4. Up to 30 model evaluations per minute and one hold budget of latency per held subject can be forced (guard/heal).
+4. One short calculation per salient situation (Reflex) or up to 30 model evaluations per minute (text model), and one
+   hold budget of latency per held subject (a coalesced request: up to 8 s), can be forced (latency: guard/heal).
 5. Name-based redaction misses personal data in ordinarily named fields; with situation text opted in
    (`telemetry: { include: { situation: true } }`), such data leaves the page.
 6. Discovered state is read and appears in situation text; DevTools-composed Redux stores are actionable.
-7. In guard/heal, identical POSTs within 2 s may be coalesced; heal may block requests or roll back whole stores; a
+7. In guard/heal, a second press within 0.3 s may be kept from the page (with Reflex), and identical POSTs within 2 s may be coalesced
+   (with Reflex only the renewal of a login); heal may block requests or roll back whole stores; a
    late revert may make a loop resend (bounded).
 8. Meta tags in `<head>` configure the zero-code entries (mode, same-origin model, onnxruntime-web and webhook sink
    URLs); on a development host (http(s) on a loopback name with an explicit port, or `*.test`) `?genclass=` and
    `localStorage.genclass` raise the mode, so a production app served that way (an Electron app with an embedded
    server, a self-hosted local tool) can have its mode raised by a link (T8).
-9. `serve_cached` ignores cookies (cross-user responses in a long-lived SPA session, heal only).
+9. `serve_cached` ignores cookies (cross-user responses in a long-lived SPA session, heal only). The bodies of the last
+   16 writes stay in the page's memory, unredacted, until newer writes replace them (T1).
 10. Telemetry and sink routes keep path segments that are neither id-like nor hold an `@` (usernames, names, search
     terms in the path), and forwarded records carry the same routes to the destinations an account owner turned on;
     app tokens are public, so anyone can post forged batches to an app's dashboard, raise its counts and an alert with
@@ -513,7 +562,8 @@ GenClass.init({
   aggressiveness: "cautious",                              // guard/heal: the strictest action gate (see below)
   audit: { sink: (e) => myLogger.info("genclass", e) },    // keep the audit trail
   telemetry: false,                                        // if your privacy review requires it
-  model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" }, // self-hosted, with a CSP
+  // only if you use what loads the text model (rt.ask, standing questions, custom actions, ...): self-host it, with a CSP
+  // model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" },
 });
 ```
 
@@ -522,7 +572,10 @@ self-hosted local tool; T8) should also set `routes: [{ match: "*", mode: "obser
 `?genclass=` may raise the mode, and the route rule keeps every route at observe (route rules only lower the mode). An
 intranet or VPN-only app no longer needs this: since `0.3.0-beta.2` and `0.2.3` a link cannot raise the mode there.
 
-In `observe` no action runs, so `aggressiveness: "cautious"` only raises the report gate from 0.90 to 0.95. With model
+In `observe` no action runs, so `aggressiveness: "cautious"` only raises the report gate: with Reflex by an amount of its
+own per trigger (`rt.gates(trigger)` shows it; it names 32% instead of 53% of the
+problems rightly on held-out real apps, and is right 91% instead of 88% of the time), with the text model from 0.90
+to 0.95. The figures in the rest of this paragraph are for the text model (`model.engine: "text"`). With model
 0.2.0 that lowers the problems reported as likely on held-out real apps from 75% / 30% / 6% to 72% / 28% / 0%
 (duplicate / stale / broken; [model card](../../packages/runtime-model/MODEL_CARD.md), "Shipped profiles"). The
 0.2.0 gate fit held false detections to at most 1% of clean real-app decisions and 2% of simulated `expected` rows at
@@ -535,10 +588,15 @@ in the devtools, counted in `summary().possibleDetections`, sent in telemetry as
 reports, and add it when you move to guard.
 
 Pinning `policy.thresholds` fixes the margins only. The gate kind, `tauGain` and the probabilities still come from the
-model files, so a changed or hostile model can still make GenClass act more often (T2). Self-host the model
+model, so a changed or hostile model can still make GenClass act more often (T2). Reflex changes only when you update
+`@genclass/runtime`: pin that version. Self-host the text model
 (`model.baseUrl`) so its sha256-checked files change only when you change them. A pin then protects against a new
 model release changing its profile's margins, not against a hostile model. Set it in the kind of gate the model
-ships (`rt.gates().kind`). Model 0.2.0 ships a gain gate, so the values are margins in cost units. Its `cautious`
+ships (`rt.gates().kind`). Reflex and model 0.2.0 both ship a gain gate, so the values are margins in cost units, but not
+on one scale: read `rt.gates(trigger)` first. Reflex's gate also holds margins that no answer can reach, for the
+triggers where it must not act in that tier; a pinned value replaces those too, and so lets it act there. With Reflex
+prefer `aggressiveness: "cautious"` and `policy.deny` to a pin. The rest of this paragraph is about model 0.2.0. Its
+`cautious`
 profile uses guard 6.0 and heal 5.0 by default, with other margins for some triggers
 ([model card](../../packages/runtime-model/MODEL_CARD.md), "Gain margins"). A pinned value replaces the model's margin for
 every trigger of that tier: `policy: { thresholds: { guard: 6, heal: 8 } }` is at least as strict as `cautious` on

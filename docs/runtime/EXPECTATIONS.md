@@ -173,7 +173,9 @@ transition profiles follow `learn.persist` as in 0.2.2):
 | `"session"` | sessionStorage | sessionStorage |
 | `false` | memory only | memory only |
 
-With `learn.persist` unset, nothing is stored when the page runs in jsdom or happy-dom (an app's unit tests, which
+(Evidence about overlapping answers is a third thing, kept in sessionStorage by default: CONTRACT §4.)
+
+With `learn.persist` unset, no flow is stored when the page runs in jsdom or happy-dom (an app's unit tests, which
 would otherwise share learned state from one test to the next), when `learn.expectations` is false, or when storage
 does not work (a probe key, `genclass:learn:probe`, is set and removed once at init; a privacy mode or a full quota
 throws). Without stored state the thresholds are those of one page load (8 observations, 1 session), so the layer

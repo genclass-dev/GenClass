@@ -119,7 +119,7 @@ const TABS: [DevtoolsTab, string][] = [
 ];
 const MODES: [Mode, string, string][] = [
   ["observe", "Observe", "Observe (default): never changes execution; reports what GenClass would have done"],
-  ["guard", "Guard", "Guard (opt-in): prevents only extremely-high-confidence failures with minimal actions (drop, defer, coalesce, delay)"],
+  ["guard", "Guard", "Guard (opt-in): prevents only extremely-high-confidence failures with minimal actions (drop, defer, coalesce, delay, ignore a second press)"],
   ["heal", "Heal", "Heal (experimental): broader autonomous recovery (retry, cached responses, rollback, resync)"],
 ];
 const FILTERS: [Group, string][] = [
@@ -276,7 +276,7 @@ class Devtools {
   constructor(
     private readonly rt: Runtime,
     private readonly doc: Document,
-    private readonly o: DevtoolsOptions,
+    o: DevtoolsOptions,
   ) {
     setDoc(doc);
     this.tab = o.tab ?? "interventions";
@@ -903,8 +903,8 @@ class Devtools {
     const trigger = a?.trigger ?? d?.trigger;
     const msg = isAct ? this.msgs.get(e.id) ?? (a ? this.msgs.get(a.decisionId) : undefined) : d ? this.msgs.get(d.id) : undefined;
     let { title, body } = splitReport(msg, a?.changed);
-    if (!isAct) title = diagTitle(d?.diagnosis, trigger);
-    else if (!title) title = actTitle(a?.action ?? "", d?.diagnosis, trigger, !!a?.late);
+    if (!isAct) title = diagTitle(d?.diagnosis, trigger, d?.subject);
+    else if (!title) title = actTitle(a?.action ?? "", d?.diagnosis, trigger, !!a?.late, d?.subject);
     if (!body) body = topFact(d?.facts) || a?.subject || d?.subject || "";
     const evId = `gc-ev-${e.kind}-${e.id}`;
     const dp = d ? diagP(d) : NaN;
@@ -1041,7 +1041,7 @@ class Devtools {
       facts.length ? sec("Facts", null, h("ul", { class: "facts" }, facts.map((f) => h("li", { text: f })))) : null,
       qids.length ? sec("Model answers", null, qids.map((q) => this.answer(q, answers[q], q === "action" ? d?.action : q === "diagnosis" ? d?.diagnosis : undefined))) : null,
       ex?.timeline?.length ? sec("Timeline", null, h("pre", { class: "code", text: ex.timeline.join("\n") })) : null,
-      ex?.situationText ? sec("Exact input sent to the model", copyBtn(ex.situationText), h("pre", { class: "code", "data-part": "situation", text: ex.situationText })) : null,
+      ex?.situationText ? sec("The situation in words", copyBtn(ex.situationText), h("pre", { class: "code", "data-part": "situation", text: ex.situationText })) : null,
       ex ? null : h("p", { class: "none", text: "The full situation is no longer in the runtime's decision buffer." }),
       d
         ? h(

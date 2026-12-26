@@ -6,10 +6,13 @@ import { realRuntimeFactory } from "../src/run/rt.js";
 import { runScenario, type DecisionRec, type RunResult } from "../src/run/runner.js";
 import { buildScenario, type Scenario } from "../src/world/scenario.js";
 
-/** The runtime used by oracle tests: real when SIM_RUNTIME=real (and available), else the fake test double. */
+/**
+ * The runtime used by oracle tests: the real one (build packages/runtime first), as in data generation. The fake test
+ * double (SIM_RUNTIME=fake) asks no question about answers and other ones about failures: it cannot run these tests.
+ */
 export async function testFactory(): Promise<{ factory: RuntimeFactory; name: string }> {
-  if (process.env.SIM_RUNTIME === "real") return { factory: await realRuntimeFactory(), name: "real" };
-  return { factory: createFakeRuntime, name: "fake" };
+  if (process.env.SIM_RUNTIME === "fake") return { factory: createFakeRuntime, name: "fake" };
+  return { factory: await realRuntimeFactory(), name: "real" };
 }
 
 export interface MiniOpts {
@@ -27,6 +30,7 @@ export function mini(kind: string, patch: Record<string, unknown>, o: MiniOpts):
   s.steps = o.steps.slice().sort((a, b) => a.t - b.t);
   s.external = [];
   s.askTimes = [];
+  s.sight = "atoms"; // the runtime sees every write; otherwise what it sees is drawn from the seed
   s.diagnoses = null;
   s.actionWords = null;
   s.tEnd = (o.duration ?? 6000) + 3000;
@@ -45,6 +49,9 @@ export function mini(kind: string, patch: Record<string, unknown>, o: MiniOpts):
   };
   delete s.net.capacity;
   delete s.net.replicaLag;
+  delete s.net.gatewayCommitP;
+  delete s.net.oneGetPerUrl;
+  s.transport = "fetch";
   return s;
 }
 

@@ -1,0 +1,140 @@
+// Apps of everyday kinds, with overlapping requests, reconnects and failures that they handle well themselves.
+import { W } from "../lab.mjs";
+
+const J = `const api = async (method, url, body, headers = {}) => { const r = await fetch(url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }); if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status }); return r.status === 204 ? null : r.json(); }; const $ = (s) => document.querySelector(s); const say = (t) => ($("#msg").textContent = t);`;
+const shown = (p, s) => p.evaluate((q) => [...document.querySelectorAll(q)].map((x) => x.textContent), s);
+const send = (s, x) => s.readyState === 1 && s.send(JSON.stringify(x));
+const each = async (list, ms, f) => { for (const x of list) { f(x); await W(ms); } };
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+
+export default [
+  {
+    name: "login renewal: the token runs out, one renewal for three failed calls, each is made again",
+    state: () => ({ token: "a", renewed: 0, saved: [] }),
+    html: `<button id="b">Save all</button><p id="msg"></p>`,
+    app: `${J} let token = "a", renewing; const call = async (m, u, b) => { try { return await api(m, u, b, { authorization: token }); } catch (e) { if (e.status !== 401) throw e; renewing ??= api("POST", "/api/token").then((r) => { token = r.token; renewing = undefined; }); await renewing; return api(m, u, b, { authorization: token }); } };
+      $("#b").onclick = async () => { await Promise.all([1, 2, 3].map((i) => call("PUT", "/api/parts/" + i, { v: i }))); say("All saved"); }; window.__up = true;`,
+    routes: (st, q, json) => { if (q.path === "/api/token") return st.renewed++, (st.token = "b"), json(200, { token: "b" }, 60); if (q.headers.authorization !== "b") return json(401, {}, 20); st.saved.push(q.path); json(200, {}, 20); },
+    visit: async (p) => { await p.click("#b"); await W(2000); },
+    result: async (p, st) => ({ page: await p.textContent("#msg"), saved: st.saved.length, renewed: st.renewed }),
+    ok: (r) => r.page === "All saved" && r.saved === 3 && r.renewed === 1,
+  },
+  {
+    name: "infinite list: page 2 answers after page 3",
+    html: `<ul id="l"></ul><button id="b">More</button>`,
+    app: `${J} let n = 0; const pages = []; const more = async () => { const i = n++; const r = await api("GET", "/api/list?page=" + i); pages[i] = r; $("#l").replaceChildren(...pages.flat().filter(Boolean).map((t) => { const li = document.createElement("li"); li.textContent = t; return li; })); }; $("#b").onclick = more; more().then(() => (window.__up = true));`,
+    routes: (st, q, json) => { const n = Number(q.query.get("page")); json(200, range(1, 20).map((i) => `Entry ${n * 20 + i} of the list`), n === 1 ? 900 : 60); },
+    visit: async (p) => { await W(300); await p.click("#b"); await W(150); await p.click("#b"); await W(2500); },
+    result: async (p) => (await shown(p, "#l li")).length,
+    ok: (r) => r === 60,
+  },
+  {
+    name: "search: older answers are thrown away by a counter",
+    html: `<input id="q"><ul id="l"></ul>`,
+    app: `${J} let n = 0; $("#q").oninput = async () => { const me = ++n; const q = $("#q").value; const r = await api("GET", "/api/search?q=" + encodeURIComponent(q)); if (me === n) $("#l").replaceChildren(...r.map((t) => { const li = document.createElement("li"); li.textContent = t; return li; })); }; window.__up = true;`,
+    routes: (st, q, json) => { const s = q.query.get("q"); json(200, [`${s} first hit`, `${s} second hit`], s.length < 4 ? 700 : 60); },
+    visit: async (p) => { await p.click("#q"); await p.keyboard.type("paris", { delay: 110 }); await W(2000); await p.keyboard.press("Backspace"); await W(300); await p.keyboard.press("Backspace"); await W(1500); },
+    result: (p) => shown(p, "#l li"),
+    ok: (r) => r[0] === "par first hit",
+  },
+  {
+    name: "compare: two products side by side, chosen one after the other",
+    html: `<select id="a"><option>-</option><option>Lamp</option></select><select id="b"><option>-</option><option>Chair</option></select><section id="x"></section><section id="y"></section>`,
+    app: `${J} const go = (s, t) => ($(s).onchange = async () => { $(t).textContent = "…"; const r = await api("GET", "/api/product?name=" + $(s).value); $(t).textContent = r.text; }); go("#a", "#x"); go("#b", "#y"); window.__up = true;`,
+    routes: (st, q, json) => { const n = q.query.get("name"); json(200, { text: `${n}, made of oak, 4 kg` }, n === "Lamp" ? 800 : 50); },
+    visit: async (p) => { await p.selectOption("#a", "Lamp"); await W(150); await p.selectOption("#b", "Chair"); await W(2000); },
+    result: async (p) => [await p.textContent("#x"), await p.textContent("#y")],
+    ok: (r) => r[0].startsWith("Lamp") && r[1].startsWith("Chair"),
+  },
+  {
+    name: "chat: after a reconnect the server sends the last 10 again, the app knows them by their id",
+    state: () => ({ all: [] }),
+    html: `<ul id="l"></ul>`,
+    app: `const rows = new Map(); const draw = () => document.querySelector("#l").replaceChildren(...[...rows.values()].map((m) => { const li = document.createElement("li"); li.textContent = m.by + ": " + m.text; return li; })); const go = () => { const ws = new WebSocket("ws://" + location.host + "/chat"); ws.onopen = () => (window.__up = true); ws.onmessage = (e) => { const m = JSON.parse(e.data); rows.set(m.id, m); draw(); }; ws.onclose = () => setTimeout(go, 150); }; go();`,
+    ws: (st, s) => { st.s = s; for (const m of st.all.slice(-10)) send(s, m); }, routes: (st, q, json) => json(404, {}),
+    visit: async (p, st) => { let id = 700; const say = () => { const m = { id: ++id, by: ["Ann", "Bo", "Cy"][id % 3], text: `message number ${id} about the plan` }; st.all.push(m); send(st.s, m); }; await each(range(1, 25), 60, say); for (let i = 0; i < 3; i++) { st.s.close(); await W(500); await each(range(1, 4), 60, say); } await W(400); },
+    result: async (p) => { const l = await shown(p, "#l li"); return { rows: l.length, twice: l.length - new Set(l).size }; },
+    ok: (r) => r.rows === 37 && r.twice === 0,
+  },
+  {
+    name: "chat: after a reconnect the app empties its list and gets the last 20",
+    state: () => ({ all: [] }),
+    html: `<ul id="l"></ul>`,
+    app: `const go = () => { const ws = new WebSocket("ws://" + location.host + "/chat"); ws.onopen = () => { document.querySelector("#l").replaceChildren(); window.__up = true; }; ws.onmessage = (e) => { const m = JSON.parse(e.data); const li = document.createElement("li"); li.textContent = m.by + ": " + m.text; document.querySelector("#l").append(li); }; ws.onclose = () => setTimeout(go, 150); }; go();`,
+    ws: (st, s) => { st.s = s; for (const m of st.all.slice(-20)) send(s, m); }, routes: (st, q, json) => json(404, {}),
+    visit: async (p, st) => { let id = 700; const say = () => { const m = { id: ++id, by: ["Ann", "Bo", "Cy"][id % 3], text: `message number ${id} about the plan` }; st.all.push(m); send(st.s, m); }; await each(range(1, 25), 60, say); for (let i = 0; i < 3; i++) { st.s.close(); await W(500); await each(range(1, 4), 60, say); } await W(400); },
+    result: async (p) => (await shown(p, "#l li")).length,
+    ok: (r) => r === 24,
+  },
+  {
+    name: "GraphQL: queries and mutations over POST, one mutation fails once",
+    state: () => ({ n: 0, likes: 3 }),
+    html: `<button id="b">Like</button><p id="s"></p><p id="msg"></p>`,
+    app: `${J} const gql = async (query, variables) => { const r = await api("POST", "/api/graphql", { query, variables }); if (r.errors) throw new Error(r.errors[0].message); return r.data; }; const load = async () => ($("#s").textContent = (await gql("query Post($id: ID!) { post(id: $id) { likes } }", { id: 1 })).post.likes + " likes"); $("#b").onclick = async () => { try { await gql("mutation Like($id: ID!) { like(id: $id) { likes } }", { id: 1 }); } catch { say("Not liked"); } await load(); }; load().then(() => (window.__up = true));`,
+    routes: (st, q, json) => { if (q.body.query.startsWith("mutation")) { st.likes++; return json(++st.n === 1 ? 502 : 200, { data: { like: { likes: st.likes } } }, 20); } json(200, { data: { post: { likes: st.likes } } }, 20); },
+    visit: async (p) => { await p.click("#b"); await W(2500); },
+    result: async (p, st) => ({ likes: st.likes, page: await p.textContent("#s") }),
+    ok: (r) => r.likes === 4 && r.page === "4 likes",
+  },
+  {
+    name: "SWR: a like that the server refuses is taken back",
+    lang: "jsx",
+    state: () => ({ n: 0 }),
+    app: `import { createRoot } from "react-dom/client"; import useSWR from "swr"; const get = (u) => fetch(u).then((r) => r.json()); const put = async (v) => { const r = await fetch("/api/like", { method: "PUT", body: JSON.stringify({ on: v }) }); if (!r.ok) throw new Error(r.status); return { on: v }; };
+      function Like() { const { data, mutate } = useSWR("/api/like", get); if (data) window.__up = true; return <button id="b" onClick={() => mutate(put(!data.on), { optimisticData: { on: !data.on }, rollbackOnError: true, revalidate: false }).catch(() => {})}>{data?.on ? "Liked" : "Like"}</button>; }
+      createRoot(document.querySelector("#app")).render(<Like />);`,
+    routes: (st, q, json) => (q.method === "GET" ? json(200, { on: false }, 20) : json(403, {}, 200)),
+    visit: async (p) => { await p.click("#b"); await W(1500); },
+    result: (p) => p.textContent("#b"),
+    ok: (r) => r === "Like",
+  },
+  {
+    name: "upload in parts: PUT with Content-Range, one part is answered with 503 once",
+    state: () => ({ parts: {}, n: 0 }),
+    html: `<button id="b">Upload</button><p id="msg"></p>`,
+    app: `${J} $("#b").onclick = async () => { const f = new Uint8Array(400_000).map((_, i) => i % 251); for (let a = 0; a < f.length; a += 100_000) { for (let k = 0; ; k++) { const r = await fetch("/api/upload/77", { method: "PUT", headers: { "content-range": "bytes " + a + "-" + (a + 99_999) + "/" + f.length }, body: f.slice(a, a + 100_000) }); if (r.ok || r.status === 308) break; if (k > 3) return say("Failed"); await new Promise((f) => setTimeout(f, 300)); } } say("Uploaded"); }; window.__up = true;`,
+    routes: (st, q, json) => { if (++st.n === 3) return json(503, {}, 20); st.parts[q.headers["content-range"]] = (st.parts[q.headers["content-range"]] ?? 0) + 1; json(200, {}, 20); },
+    visit: async (p) => { await p.click("#b"); await W(3500); },
+    result: async (p, st) => ({ page: await p.textContent("#msg"), parts: Object.keys(st.parts).length, twice: Object.values(st.parts).filter((n) => n > 1).length }),
+    ok: (r) => r.page === "Uploaded" && r.parts === 4,
+  },
+  {
+    name: "sign out with POST /logout while a save waits to be sent again",
+    state: () => ({ n: 0, after: 0, out: false }),
+    html: `<button id="b">Save</button><button id="x">Sign out</button><p id="msg"></p>`,
+    app: `${J} $("#b").onclick = async () => { try { await api("PUT", "/api/profile", { bio: "new" }); say("Saved"); } catch { say("Not saved"); } }; $("#x").onclick = async () => { await api("POST", "/api/logout"); say("Signed out"); }; window.__up = true;`,
+    routes: (st, q, json) => { if (q.path === "/api/logout") return (st.out = true), json(200, {}); if (++st.n === 1) return json(503, {}, 20); if (st.out) st.after++; json(200, {}); },
+    visit: async (p) => { await p.click("#b"); await W(200); await p.click("#x"); await W(2500); },
+    result: async (p, st) => ({ writesAfterSignOut: st.after }),
+    ok: (r) => r.writesAfterSignOut === 0,
+  },
+  {
+    name: "title: saved again with a newer text while the older one waits",
+    state: () => ({ title: "", n: 0 }),
+    html: `<input id="i"><button id="b">Save</button><p id="msg"></p>`,
+    app: `${J} $("#b").onclick = async () => { try { await api("PUT", "/api/pages/1", { title: $("#i").value }); say("Saved"); } catch { say("Not saved"); } }; window.__up = true;`,
+    routes: (st, q, json) => { if (++st.n === 1) return json(503, {}, 20); st.title = q.body.title; json(200, {}, 200); },
+    visit: async (p) => { await p.fill("#i", "one"); await p.click("#b"); await W(200); await p.fill("#i", "two"); await p.click("#b"); await W(2500); },
+    result: async (p, st) => st.title,
+    ok: (r) => r === "two",
+  },
+  {
+    name: "steps: + pressed four times with an increment, every second save fails and is taken back",
+    state: () => ({ v: 0, n: 0 }),
+    html: `<button id="b">+</button><b id="v">0</b>`,
+    app: `${J} let v = 0; const draw = () => ($("#v").textContent = v); $("#b").onclick = async () => { v++; draw(); try { await api("PUT", "/api/counter", { increment: 1 }); } catch { v--; draw(); } }; window.__up = true;`,
+    routes: (st, q, json) => { if (++st.n % 2 === 0) return json(503, {}, 20); st.v += q.body.increment; json(200, {}, 20); },
+    visit: async (p) => { for (let i = 0; i < 4; i++) { await p.click("#b"); await W(300); } await W(2000); },
+    result: async (p, st) => ({ page: await p.textContent("#v"), server: st.v }),
+    ok: (r) => r.page === "2" && r.server === 2,
+  },
+  {
+    name: "form: the server's 503 says why, and the app shows its words",
+    html: `<button id="b">Save</button><p id="msg"></p>`,
+    app: `${J} $("#b").onclick = async () => { const r = await fetch("/api/form", { method: "PUT", body: "{}" }); say(r.ok ? "Saved" : (await r.json()).error); }; window.__up = true;`,
+    routes: (st, q, json) => json(503, { error: "We are closed for maintenance until 6 pm. " + "x".repeat(200_000) }),
+    visit: async (p) => { await p.click("#b"); await p.waitForFunction(() => document.querySelector("#msg").textContent, null, { timeout: 30_000 }); },
+    result: async (p) => (await p.textContent("#msg")).slice(0, 40),
+    ok: (r) => r.startsWith("We are closed"),
+  },
+];

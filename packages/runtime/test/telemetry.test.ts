@@ -565,6 +565,17 @@ describe("telemetry: volume (TELEMETRY.md, Volume): routine decision records sam
     expect(all.decisions).toHaveLength(20);
   });
 
+  it("an engine without a per-minute limit sends no more detections than the text model could: 30 a minute, all counted", async () => {
+    const r = await run(240, 500, { script: STALE }, { maxDecisions: Infinity, decisionSample: 1 }); // two minutes at 2 a second
+    expect(r.detects).toHaveLength(60);
+    expect(r.detects.map((e) => e.decision)).toEqual(r.decisions.map((e) => e.id));
+    expect(r.sum.counts.detections).toBe(240);
+    expect(r.sum.telemetry).toMatchObject({ decisionRecords: 60, decisionsCapped: 180 });
+    // what GenClass did is never left out
+    const vetoed = await run(80, 500, { mode: "guard", onBeforeAction: () => false, script: STALE });
+    expect(ofType(vetoed.transport, "veto")).toHaveLength(80);
+  });
+
   it("detections after the routine cap is reached still go, with their decision records", async () => {
     // 10 routine decisions fill a cap of 3, then 5 detections, then routine again
     let stale = false;
@@ -603,7 +614,7 @@ describe("telemetry: volume (TELEMETRY.md, Volume): routine decision records sam
     const rt = createRuntime({
       clock,
       global: makeGlobal(new FakeServer(clock), { navigator: { deviceMemory: 2 }, crypto: globalThis.crypto }),
-      model: {},
+      model: { engine: "text" },
       report: "silent",
       observe: { fetch: false, timers: false },
       telemetry: { transport },

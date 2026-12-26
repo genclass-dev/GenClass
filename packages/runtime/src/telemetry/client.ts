@@ -12,10 +12,10 @@
 //   routine decision record makes room, so a detection and its record are never the events dropped while one is.
 // - Timers come from the runtime's Clock; times are ms since this session started (no wall clock: the collector
 //   stamps receivedAt). The session id is random per page load and never stored.
-// - Volume (TELEMETRY.md "Volume"): every decision is counted in `summary`. Detections are never sampled or capped:
-//   every `detect` event and the `decision` record it points to are sent, as are the records of every decision whose
-//   top diagnosis is not "expected" (near-misses below the report gate included) and of every action or veto. Only
-//   routine decisions (top diagnosis "expected", nothing acted, vetoed or shadow-passed) are sampled, a
+// - Volume (TELEMETRY.md "Volume"): every decision is counted in `summary`. Detections are never sampled: every
+//   `detect` event and the `decision` record it points to are sent, as are the records of every decision whose top
+//   diagnosis is not "expected" (near-misses below the report gate included), up to DETECTIONS_PER_MINUTE, and of every
+//   action or veto. Only routine decisions (top diagnosis "expected", nothing acted, vetoed or shadow-passed) are sampled, a
 //   `decisionSample` share (a hash of the session and decision ids, no randomness), and capped at `maxDecisions` per
 //   page load. A decision whose record is withheld still arms the flush timer, so `summary` keeps its once-a-minute
 //   cadence while decisions continue.
@@ -33,6 +33,8 @@ export const MAX_QUEUE = 1000;
 export const MAX_REQUEST_BYTES = 60_000;
 /** Consecutive failed requests after which a page stops sending telemetry (a CSP block, a dead endpoint). */
 export const MAX_FAIL_STREAK = 3;
+/** Detections whose records are sent in any minute: as many as the text model ever decided. The rest is only counted. */
+export const DETECTIONS_PER_MINUTE = 30;
 /**
  * First back-off after a 429; doubled for each back-off in a row, up to MAX_BACKOFF_MS. A longer Retry-After is
  * honoured up to MAX_BACKOFF_MS too (a 0 or 1 s one never makes the page retry faster than this).
@@ -147,6 +149,8 @@ export class TelemetryClient implements TelemetryStatus {
   private decisionRecords = 0;
   private decisionsSampledOut = 0;
   private decisionsCapped = 0;
+  /** When the detections of the last minute were sent. */
+  private found: number[] = [];
   /** Routine decisions whose records were sent: the count maxDecisions caps. */
   private routineRecords = 0;
   private pending = new Set<Promise<void>>();
@@ -285,12 +289,21 @@ export class TelemetryClient implements TelemetryStatus {
   }
 
   /**
-   * Whether this decision's records are sent. Not routine (a diagnosis other than "expected", an action, a veto, a
-   * shadow pass): always, never sampled or capped. Routine: while fewer than `maxDecisions` routine records were sent
-   * in this page load, a `decisionSample` share drawn from a hash of the session and decision ids. Counts are kept
-   * either way.
+   * Whether this decision's records are sent. An action, a veto, a shadow pass: always. Only `found` something: always,
+   * up to DETECTIONS_PER_MINUTE. Routine (the top diagnosis is "expected"): while fewer than `maxDecisions` routine
+   * records were sent in this page load, a `decisionSample` share drawn from a hash of the session and decision ids.
+   * Counts are kept either way.
    */
-  private sends(id: string, routine: boolean): boolean {
+  private sends(id: string, routine: boolean, found: boolean): boolean {
+    if (found) {
+      const now = this.rt.clock.now();
+      while (this.found.length && now - this.found[0] >= 60_000) this.found.shift();
+      if (this.found.length >= DETECTIONS_PER_MINUTE) {
+        this.decisionsCapped++;
+        return false;
+      }
+      this.found.push(now);
+    }
     if (routine) {
       if (this.routineRecords >= this.cfg.maxDecisions) {
         this.decisionsCapped++;
@@ -363,9 +376,10 @@ export class TelemetryClient implements TelemetryStatus {
     const gates = info?.gates;
     // routine: the top diagnosis is "expected" and nothing acted, was vetoed or would have acted in shadow mode. Every
     // detection (its "detect" event follows this one) has a diagnosis other than "expected", so its record is never
-    // sampled out or capped; only which records are sent depends on this, never what is counted
-    const routine = d.diagnosis === "expected" && !acted && !vetoed && !d.shadow?.wouldPass;
-    if (!this.sends(d.id, routine)) {
+    // sampled out; only which records are sent depends on this, never what is counted
+    const quiet = !acted && !vetoed && !d.shadow?.wouldPass;
+    if (!this.sends(d.id, quiet && d.diagnosis === "expected", quiet && d.diagnosis !== "expected")) {
+      if (d.detection) this.onDetect(d, false);
       // counted, not sent: the periodic summary is due from the flush timer, which queued events arm otherwise
       this.arm();
       return;
@@ -413,10 +427,10 @@ export class TelemetryClient implements TelemetryStatus {
     if (vetoed) this.push({ t: "veto", decision: d.id, action: d.candidate ?? d.action, enforced: d.reason === "vetoed" });
     // every detection, likely or possible, from its decision (the "detect" event carries possible ones only when the
     // app asked for them)
-    if (d.detection) this.onDetect(d);
+    if (d.detection) this.onDetect(d, true);
   }
 
-  private onDetect(d: Decision): void {
+  private onDetect(d: Decision, send: boolean): void {
     this.dirty = true;
     // the tier: likely at the report gate, possible below it in observe or for a deferred decision (OPTIONS-SPEC §5.3,
     // decided after the model loaded or the tab became visible, whatever its p); only a possible one says so
@@ -428,8 +442,8 @@ export class TelemetryClient implements TelemetryStatus {
       this.c.detections++;
       inc(this.c.detectionsByDiagnosis, d.diagnosis);
     }
-    // never sampled or capped (its decision record went too: a detection's diagnosis is never "expected")
-    this.push({ t: "detect", decision: d.id, trigger: d.trigger, diagnosis: d.diagnosis, p: r4(d.diagnosisConfidence), tier: possible ? "possible" : undefined });
+    // sent when its decision record is
+    if (send) this.push({ t: "detect", decision: d.id, trigger: d.trigger, diagnosis: d.diagnosis, p: r4(d.diagnosisConfidence), tier: possible ? "possible" : undefined });
   }
 
   private onAct(a: ActionRecord): void {
@@ -463,7 +477,15 @@ export class TelemetryClient implements TelemetryStatus {
           /* telemetry never breaks the runtime */
         }
       };
-    this.offs.push(rt.on("decide", safe((d) => this.onDecide(d))));
+    this.offs.push(
+      rt.on(
+        "decide",
+        safe((x) => {
+          const d = rt.told(x, "decide");
+          if (d) this.onDecide(d);
+        }),
+      ),
+    );
     this.offs.push(rt.on("act", safe((a) => this.onAct(a))));
     this.offs.push(rt.on("status", safe(() => this.onStatus())));
     this.offs.push(
@@ -602,11 +624,12 @@ export class TelemetryClient implements TelemetryStatus {
       },
       runtime: rs
         ? {
-            model: compact({ state: rs.model.state, p50Ms: r4(rs.model.p50Ms), p95Ms: r4(rs.model.p95Ms), decisions: rs.model.decisions, dropped: rs.model.dropped, hiddenSkipped: rs.model.hiddenSkipped }),
+            model: compact({ state: rs.model.state, p50Ms: r4(rs.model.p50Ms), p95Ms: r4(rs.model.p95Ms), decisions: rs.model.decisions - this.rt.untold, dropped: rs.model.dropped, hiddenSkipped: rs.model.hiddenSkipped }),
             heldMs: { total: Math.round(rs.heldMs.total), max: Math.round(rs.heldMs.max) },
             denied: { ...rs.denied },
             shadow: { ...rs.shadow },
-            errors: rs.errors,
+            // rt.summary() counts the app's uncaught errors since 0.4.0; that count is not sent (it was always 0 here)
+            errors: 0,
           }
         : undefined,
       telemetry: {

@@ -6,6 +6,9 @@
 // with the op that made them, but can never hold, drop or revert them. Redux stores created through the devtools
 // compose/enhancer shims get the full adapter (src/adapters/redux.ts), like a manual genclassEnhancer.
 
+import type { Setter } from "../reflex/redo.js";
+import type { StoreHub } from "../state/hub.js";
+
 /** The writer of a write, captured when the app made it (resolved to an op only when the write is recorded). */
 export interface Captured {
   /** Opaque ambient value (an op, a lazy timer op or null). */
@@ -19,17 +22,25 @@ export interface Captured {
 /** An observed-only store: `write` records a value the app already holds. */
 export interface ObservedStore {
   readonly name: string;
-  write(value: unknown, writer: Captured | null): void;
+  /** `raw`: the state as the app holds it, when `value` is a copy of it. */
+  write(value: unknown, writer: Captured | null, raw?: unknown): void;
+  /** Its top-level fields from now on, without a write (StoreHub.shape). */
+  shape(value: Record<string, unknown>): void;
 }
 
 export interface DiscoveryHost {
   readonly global: Record<string, unknown>;
   /** The runtime's clock (only now() is used: the commit-walk budget). */
   readonly clock: { now(): number };
-  /** Capture the writer of a write happening right now (cheap: nothing is materialised). */
-  capture(): Captured;
+  /**
+   * Capture the writer of a write happening right now (cheap: nothing is materialised). `set`, `args`: the React state
+   * setter being called, and with what (src/reflex/redo.ts).
+   */
+  capture(set?: Setter, args?: unknown[]): Captured;
+  /** The stores GenClass follows (read only here); null while no runtime is attached. */
+  readonly hub: StoreHub | null;
   /** Register an observed-only store under a free name derived from `base`; null when the store cap is reached. */
-  observed(base: string, initial: unknown, source: string): ObservedStore | null;
+  observed(base: string, initial: unknown, source: string, raw?: unknown): ObservedStore | null;
   /** A free store name derived from `base` (never clashing with a store the app registered). */
   freeName(base: string): string | null;
   /** Mark a registered store as discovered (devtools, stores()). */

@@ -3,17 +3,34 @@
 // network requests, a plugin that snapshots the registered stores, DOM text snapshots, error episodes, and the
 // diagnosis label computed from harness knowledge at decision time (src/world/diagnose.ts).
 
-import type { DecisionRec, NetRec, RunConfig, SnapshotRec, Step } from "../shared/types.js";
-import { diagnose } from "./diagnose.js";
+import type { DecisionRec, NetRec, PressAgain, RunConfig, RunResult, SnapshotRec, Step } from "../shared/types.js";
+import { aboutOf, diagnose, type Diag } from "./diagnose.js";
 import type { VirtualLoop } from "./loop.js";
-import type { Network } from "./net.js";
+import type { Network, Pushed } from "./net.js";
 import type { NetApi } from "./netapi.js";
+import { OwnStores, type Changes } from "./own.js";
+import type { Try } from "./user.js";
 import { hashAll, type MockServer } from "./server.js";
+import { HEARD, Presses, question, type Second, type Sent } from "../../../sim/src/run/presses.js";
 
-import { PASSIVE as RT_PASSIVE } from "@rt/questions";
+import { diffLeaves, flatten } from "@rt/fields";
+import { PASSIVE as RT_PASSIVE, TRIGGER_ACTIONS as RT_TRIGGERS } from "@rt/questions";
+import { reflexFeatures } from "@rt/reflex-features";
+import { SENSES } from "@rt/reflex-senses";
+
+/** What the runtime hands a decider. */
+interface EvalReq {
+  trigger: string;
+  state: Record<string, unknown>;
+  questions: Record<string, { type: string; criteria?: unknown }>;
+  subject?: Record<string, unknown>;
+}
+/** The Reflex model's numbers of a situation, by its state: read when the runtime reads them, at the trigger. */
+const numbers = new WeakMap<object, Record<string, number>>();
+const featuresOf = reflexFeatures as ((env: unknown, spec: unknown) => Record<string, number>) | undefined;
 
 /** Passive action per trigger, from the runtime build in use (new triggers: the first offered action). */
-export const PASSIVE: Record<string, string> = { ...(RT_PASSIVE as Record<string, string>) };
+export const PASSIVE: Record<string, string> = { press: "hear", ...(RT_PASSIVE as Record<string, string>) };
 export function passiveOf(trigger: string, actions: string[]): string {
   return PASSIVE[trigger] || actions[0] || "";
 }
@@ -41,11 +58,7 @@ export interface UserOpInfo {
   t: number;
 }
 
-export interface WsInfo {
-  topic: string;
-  msg: Record<string, unknown>;
-  t: number;
-}
+export type WsInfo = Pushed;
 
 export interface WriteInfo {
   id: number;
@@ -72,7 +85,7 @@ export function changedKeys(before: unknown, after: unknown): string[] | "*" {
   const idOf = (x: unknown): string | undefined => {
     if (!x || typeof x !== "object") return undefined;
     const o = x as Record<string, unknown>;
-    const k = o.id ?? o.key ?? o.slug ?? o.clientId ?? o._id ?? o.uuid;
+    const k = o.id ?? o.key ?? o.slug ?? o.clientId ?? o._id ?? o.uuid ?? o.submittedAt; // (the last: what TanStack Query tells of a mutation)
     return k === undefined || k === null ? undefined : String(k);
   };
   const m = new Map<string, string>();
@@ -99,6 +112,22 @@ export function keysOverlap(a: string[] | "*" | undefined, b: string[] | "*" | u
   return b.some((k) => s.has(k));
 }
 
+/**
+ * The changes of a found store, field by field also where a hook holds several values at once and GenClass has the array as
+ * one field: Jotai's [value, store, atom], Effector's useUnit([$matches, $desk]). An error text in the second value
+ * ("App.external0.1.error") is no write to what a newer answer put into the first.
+ */
+export function inside(changes: Changes): Changes {
+  return changes.flatMap((c) => {
+    const { path, before, after } = c;
+    if (!Array.isArray(before) || !Array.isArray(after) || before.length !== after.length) return c;
+    // a list says by its elements' ids which of them changed; one of plain values is a value
+    if (changedKeys(before, after) !== "*" || !after.some((x) => x && typeof x === "object")) return c;
+    const each = after.flatMap((x, i) => (x === before[i] ? [] : diffLeaves(flatten(`${path}.${i}`, before[i]), flatten(`${path}.${i}`, x))));
+    return each.length ? each : c;
+  });
+}
+
 function safeJson(v: unknown): string {
   const seen = new WeakSet<object>();
   try {
@@ -122,6 +151,9 @@ function safeJson(v: unknown): string {
 
 /** Elements whose text starts and ends a line in DOM snapshots. */
 const BLOCK = /^(DIV|P|LI|TR|TD|TH|H[1-6]|SECTION|ARTICLE|HEADER|FOOTER|NAV|MAIN|ASIDE|UL|OL|TABLE|FORM|LABEL|BUTTON|A|OPTION|DT|DD|FIGCAPTION|SUMMARY|DETAILS|DIALOG)$/;
+
+/** It did not work, and not because the server said no. */
+const failed = (r: NetRec): boolean => r.td !== undefined && r.outcome !== "ok" && r.outcome !== "aborted" && r.cause !== "refused";
 
 /** Store fields that hold an error message for the user (by name). */
 const ERROR_FIELD = /(^|[._])(errors?|err|errorMessage|errorMsg|alert|failure|failed|problem)$/i;
@@ -169,6 +201,16 @@ export class Probe {
   decisions: DecisionRec[] = [];
   /** delivery decisions waiting for their first write (op id -> record). */
   pendingDelivery = new Map<number, DecisionRec>();
+  /** Base run: verdict (mutation rules) of the first write each request or message made, at proposal time. */
+  private firstWrite = new Map<number, Diag>();
+  private deliveryVerdict(rec: DecisionRec, d: Diag): void {
+    if (!d.label || (rec.diagWhy !== "rel-check" && rec.diagnosis !== undefined)) return;
+    if (d.label !== "expected" || d.why !== "rel-check") {
+      rec.diagnosis = d.label;
+      rec.diagWhy = `write:${d.why}`;
+    } else rec.diagWhy = "rel-check";
+    if (d.trace) rec.diagTrace = d.trace;
+  }
   private k = 0;
   private forced: Map<number, string>;
   // snapshots ---------------------------------------------------------------------------------------------
@@ -190,6 +232,7 @@ export class Probe {
   mo: MutationObserver | null = null;
   domDirty = true;
   wsMessages = 0;
+  heard: RunResult["heard"];
 
   constructor(
     readonly w: Window & typeof globalThis,
@@ -257,7 +300,8 @@ export class Probe {
       opCreated: (op: OpLite) => {
         this.ops.set(op.id, op);
         if (op.kind === "user" && this.current) this.userOps.set(op.id, { step: this.current.step.i, sub: this.current.sub, t: this.loop.now });
-        if (op.kind === "ws" && this.currentWs && /^WS message/.test(op.name)) this.wsOps.set(op.id, this.currentWs);
+        if (op.kind === "user") this.presses?.user(op.id);
+        if (op.kind === "ws" && this.currentWs && /^(WS message|SSE \S+) /.test(op.name)) this.wsOps.set(op.id, this.currentWs);
         if (op.kind === "fetch") {
           const init = this.netApi.currentInit();
           if (init) {
@@ -281,54 +325,92 @@ export class Probe {
           }
         }
       },
-      mutationProposed: (m: { id: number; store: string; paths: string[]; cause?: number; changes?: { path: string; before: unknown; after: unknown }[] }) => {
-        for (const c of m.changes ?? []) {
-          if (ERROR_FIELD.test(c.path) && isEmptyish(c.before) && !isEmptyish(c.after)) {
-            this.errorWrites.push(this.loop.now);
-            break;
-          }
-        }
-        const keys: Record<string, string[] | "*"> = {};
-        for (const c of m.changes ?? []) {
-          try {
-            keys[c.path] = changedKeys(c.before, c.after);
-          } catch {
-            keys[c.path] = "*";
-          }
-        }
-        const wi: WriteInfo = { id: m.id, store: m.store, paths: m.paths.slice(0, 16), t: this.loop.now, keys, ...(m.cause !== undefined ? { cause: m.cause } : {}) };
-        // a delivery decision is diagnosed by the first write its response or message makes (mutation rules)
-        if (m.cause !== undefined && this.pendingDelivery.size) {
-          for (const o of this.chain(m.cause)) {
-            const rec = this.pendingDelivery.get(o.id);
-            if (!rec) continue;
-            this.pendingDelivery.delete(o.id);
-            try {
-              const d = diagnose(this, "mutation", { mutation: m.id, cause: m.cause }, this.loop.now);
-              if (d.label && (rec.diagWhy === "rel-check" || rec.diagnosis === undefined)) {
-                if (d.label !== "expected" || d.why !== "rel-check") {
-                  rec.diagnosis = d.label;
-                  rec.diagWhy = `write:${d.why}`;
-                } else rec.diagWhy = "rel-check";
-                if (d.trace) rec.diagTrace = d.trace;
-              }
-            } catch {
-              /* keep the delivery verdict */
-            }
-            break;
-          }
-        }
-        if (m.cause !== undefined && this.ops.get(m.cause)?.kind === "user") {
-          this.userMutations.add(m.id);
-          for (const p of m.paths) this.addUserWrite(p, this.loop.now, keys[p] ?? "*");
-        }
-        this.writes.set(m.id, wi);
-        if (this.writes.size > 4000) {
-          const first = this.writes.keys().next().value;
-          if (first !== undefined) this.writes.delete(first);
-        }
+      mutationProposed: (m: { id: number; store: string; paths: string[]; cause?: number; changes?: Changes }) => {
+        // installed: what GenClass finds is counted where the app writes it (`own`), but a Redux store's writes here, where
+        // it may still hold or drop them
+        const whole = this.wired || this.internals()?.hub?.get(m.store)?.kind === "adapter";
+        if (whole) this.errorIn(m.changes ?? [], !this.wired);
+        const changes = whole ? undefined : inside(m.changes ?? []);
+        this.proposed(changes ? { ...m, changes, paths: changes.map((c) => c.path) } : m, m.cause !== undefined && this.ops.get(m.cause)?.kind === "user");
       },
     };
+  }
+
+  /** The harness's own look at the app's state, where the app hands GenClass none. */
+  readonly own = new OwnStores((store, changes, proposed) => {
+    if (!changes.length) return;
+    this.dirtyStores.add(store);
+    // who writes: what runs now, or (for a timer or a promise nothing came of so far) what it goes back to
+    const amb = this.internals()?.ctx?.peek();
+    const op = amb && "nearest" in amb ? amb.nearest : (amb as { id: number } | null | undefined);
+    const user = !!op && op === amb && this.ops.get(op.id)?.kind === "user";
+    if (!proposed) {
+      if (user) for (const c of changes) this.addUserWrite(c.path, this.loop.now, "*");
+      return;
+    }
+    this.errorIn(changes);
+    this.proposed({ id: --this.ownWrites, store, paths: changes.map((c) => c.path), changes, ...(op ? { cause: op.id } : {}) }, user);
+  });
+  private ownWrites = 0;
+  /** The app hands GenClass its stores. */
+  get wired(): boolean {
+    return (this.cfg.sight ?? "wired") === "wired";
+  }
+  private internals() {
+    return (this.rt as unknown as { internals?: { hub?: { get(n: string): { kind: string } | undefined }; ctx?: { peek(): { id: number } | { nearest: { id: number } | null } | null } } } | null)?.internals;
+  }
+  /** The stores GenClass knows, and how it came by them. */
+  found(): NonNullable<RunResult["found"]> {
+    const all = (this.rt as unknown as { stores?(): { name: string; kind: string; source?: string }[] } | null)?.stores?.() ?? [];
+    return all.map((s) => ({ name: s.name, kind: s.kind, ...(s.source ? { source: s.source } : {}) }));
+  }
+
+  /** An error message goes into a store. `ahead`: the same write is heard once more when it applies. */
+  private ahead: string[] = [];
+  private errorIn(changes: Changes, ahead = false): void {
+    const c = changes.find((c) => ERROR_FIELD.test(c.path) && isEmptyish(c.before) && !isEmptyish(c.after));
+    if (!c) return;
+    const text = safeJson(c.after);
+    const i = ahead ? -1 : this.ahead.indexOf(text);
+    if (i >= 0) this.ahead.splice(i, 1);
+    else this.errorWrites.push(this.loop.now);
+    if (ahead) this.ahead.push(text);
+  }
+
+  private proposed(m: { id: number; store: string; paths: string[]; cause?: number; changes?: Changes }, user: boolean): void {
+    const keys: Record<string, string[] | "*"> = {};
+    for (const c of m.changes ?? []) {
+      try {
+        keys[c.path] = changedKeys(c.before, c.after);
+      } catch {
+        keys[c.path] = "*";
+      }
+    }
+    const wi: WriteInfo = { id: m.id, store: m.store, paths: m.paths.slice(0, 16), t: this.loop.now, keys, ...(m.cause !== undefined ? { cause: m.cause } : {}) };
+    if (user) {
+      this.userMutations.add(m.id);
+      for (const p of m.paths) this.addUserWrite(p, this.loop.now, keys[p] ?? "*");
+    }
+    this.writes.set(m.id, wi);
+    // a delivery decision is diagnosed by the first write its response or message makes (mutation rules); one that changes
+    // nothing says nothing of it
+    const net = m.paths.length && m.cause !== undefined && this.cfg.record ? this.chain(m.cause).find((o) => o.kind === "fetch" || o.kind === "xhr" || o.kind === "ws") : undefined;
+    if (net && !this.firstWrite.has(net.id)) {
+      let d: Diag = { why: "error" };
+      try {
+        d = diagnose(this, "mutation", { mutation: m.id, cause: m.cause }, this.loop.now);
+      } catch {
+        /* keep the delivery verdict */
+      }
+      this.firstWrite.set(net.id, d);
+      const rec = this.pendingDelivery.get(net.id);
+      if (rec) this.deliveryVerdict(rec, d);
+      this.pendingDelivery.delete(net.id);
+    }
+    if (this.writes.size > 4000) {
+      const first = this.writes.keys().next().value;
+      if (first !== undefined) this.writes.delete(first);
+    }
   }
 
   onSend(rec: NetRec, ctx: { init?: object; xhr?: object }): void {
@@ -336,6 +418,10 @@ export class Probe {
     if (ctx.init) {
       const l = this.initOps.get(ctx.init);
       if (l) opId = l.find((id) => !this.netOfOp.has(id));
+      // a request the library held or sent again goes out with an init of its own; it belongs to the newest open op for
+      // the same address that has not gone out yet
+      if (opId === undefined)
+        for (const [id, o] of this.ops) if (o.kind === "fetch" && o.end === undefined && !this.netOfOp.has(id) && (o.method ?? "GET").toUpperCase() === rec.method && o.url !== undefined && new URL(o.url, this.w.location.href).pathname + new URL(o.url, this.w.location.href).search === rec.url) opId = id;
     } else if (ctx.xhr) {
       const abs = (u: string | undefined) => {
         try {
@@ -371,27 +457,134 @@ export class Probe {
     const self = this;
     return {
       status: { state: "ready", model: "realapps-recorder" },
+      senses: !!SENSES,
       ready: () => Promise.resolve(),
-      evaluate(req: { trigger: string; state: Record<string, unknown>; questions: Record<string, { type: string; criteria?: unknown }>; subject?: Record<string, unknown> }) {
+      ...(featuresOf
+        ? {
+            now(req: EvalReq, x: { env: unknown; spec: unknown }) {
+              numbers.set(req.state, featuresOf(x.env, x.spec));
+              // a press cannot wait: its event is on its way
+              return req.trigger === "press" ? self.answer(req).answers : null;
+            },
+          }
+        : {}),
+      evaluate(req: EvalReq) {
         return self.evaluate(req);
       },
     };
   }
 
-  private evaluate(req: { trigger: string; state: Record<string, unknown>; questions: Record<string, { type: string; criteria?: unknown }>; subject?: Record<string, unknown> }): Promise<Record<string, unknown>> {
+  /** Whole visits: a model outside the page answers. Virtual time stands still while it computes, then passes `ms`. */
+  remoteDecider(v: NonNullable<RunConfig["visit"]>) {
+    const ms = v.ms ?? 0;
+    const ask = (req: string) => (this.w as unknown as { __rwDecide(r: string): Promise<string> }).__rwDecide(req);
+    return {
+      status: { state: "ready", model: "realapps-remote", latency: { p50: ms }, ...(v.gate ? { gate: v.gate } : {}) },
+      ready: () => Promise.resolve(),
+      evaluate: (req: EvalReq): Promise<Record<string, unknown>> => {
+        const t = this.loop.now;
+        this.loop.pendingNative++;
+        return new Promise((resolve, reject) => {
+          const at = (fn: () => void) => {
+            this.loop.at(t + ms, fn, "decide");
+            this.loop.pendingNative--;
+          };
+          ask(JSON.stringify({ trigger: req.trigger, state: req.state, questions: req.questions })).then(
+            (a) => at(() => resolve(JSON.parse(a) as Record<string, unknown>)),
+            (e) => at(() => reject(e)),
+          );
+        });
+      },
+    };
+  }
+  decided: NonNullable<RunResult["decided"]> = [];
+
+  // ----------------------------------------------------------------------------------------- pressed again
+  again: PressAgain[] = [];
+  private presses: Presses | null = null;
+  /** The world's own look at second presses (sim/src/run/presses.ts), where it has one. */
+  private watchPresses(): void {
+    const how = this.cfg.visit ? this.cfg.visit.presses : RT_TRIGGERS && "press" in RT_TRIGGERS ? undefined : "ask";
+    if (!how || this.cfg.ideal) return;
+    this.presses = new Presses(this.w.document, {
+      now: () => this.loop.now,
+      sent: (op) => this.sentBy(op),
+      decide: (s) => {
+        if (how !== "ask") {
+          const ran = how === "all" || this.stepOf(this.rootUser(s.op)?.step ?? -1)?.accidental ? "skip" : "hear";
+          this.decided.push({ t: this.loop.now, trigger: "press", about: "press", action: ran, ran, executed: ran === "skip", diagnosis: "", latencyMs: 0, subject: s.name, ref: { kind: "press", op: s.op, first: s.first } });
+          this.pressRan(s.op, ran, s.first);
+          return ran;
+        }
+        const req = question(s);
+        numbers.set(req.state, s.numbers);
+        return (this.answer(req).answers.action as { choice: string }).choice;
+      },
+    });
+  }
+  /** The requests a user operation caused so far. */
+  private sentBy(op: number): Sent[] {
+    const out: Sent[] = [];
+    for (const [id, r] of this.netOfOp) if (this.chain(id).some((o) => o.id === op)) out.push({ t0: r.t0, ...(r.td !== undefined ? { td: r.td } : {}), write: r.method !== "GET", failed: failed(r) });
+    return out;
+  }
+  /** The requests of the presses on the spot of `st` before it. */
+  sentFor(st: Step, from = 0): number {
+    const first = st.repeatOf ?? st.again?.of;
+    const spot = (i: number) => i === first || (i < st.i && (this.stepOf(i)?.repeatOf ?? this.stepOf(i)?.again?.of) === first);
+    return this.net.log.filter((r) => r.step !== undefined && r.t0 >= from && spot(r.step)).length;
+  }
+  againWithLater(): PressAgain[] {
+    for (const p of this.again) {
+      const st = this.stepOf(p.step);
+      if (p.sent === 0 && st && this.sentFor(st, p.t)) p.later = true;
+    }
+    return this.again;
+  }
+  private pressRan(op: number | undefined, ran: string, first?: number): void {
+    const step = this.rootUser(op)?.step;
+    if (step === undefined) return;
+    let p = this.again.find((x) => x.step === step);
+    // (a step of its own that happened to press there again)
+    if (!p) this.again.push((p = { step, t: this.loop.now, how: "own", gap: Math.round(this.loop.now - (this.userOps.get(first ?? -1)?.t ?? this.loop.now)), on: "" }));
+    p.ran = ran;
+  }
+  /** Nothing came of any of these presses on one spot: of each that asked for something, the last write (or, without one,
+   * all it asked for) failed for good. A "no" is an answer. So a second press that a skip took away, and that would have
+   * got through, is missed here: the visitor has to notice and press again. (Who presses while there is no answer yet is
+   * impatient, however long he waited.) */
+  cameToNothing(tries: readonly Try[]): boolean {
+    const sent = tries.map(({ i, t }) => this.net.log.filter((r) => (r.step === undefined ? r.t0 === t : r.step === i && r.t0 >= t) && r.outcome !== "aborted")).filter((mine) => mine.length);
+    if (!sent.length || sent.flat().some((r) => r.td === undefined)) return false;
+    return sent.every((mine) => {
+      const writes = mine.filter((r) => r.method !== "GET");
+      return writes.length ? failed(writes[writes.length - 1]!) : mine.every(failed);
+    });
+  }
+
+  private evaluate(req: EvalReq): Promise<Record<string, unknown>> {
+    const { answers, ms } = this.answer(req);
+    return new Promise((resolve) => this.loop.schedule(ms, () => resolve(answers), "decide"));
+  }
+
+  private answer(req: EvalReq): { answers: Record<string, unknown>; ms: number } {
     const idx = this.k++;
     const t = this.loop.now;
     const aq = req.questions.action;
     const actions = aq && aq.type === "choice" ? Object.keys(aq.criteria as object) : [];
     const passive = passiveOf(req.trigger, actions);
-    let diag: { label?: string; why: string } = { why: "error" };
+    let diag: Diag = { why: "error" };
     try {
-      diag = diagnose(this, req.trigger, req.subject ?? {}, t);
+      diag = diagnose(this, req.trigger, (req.subject ?? {}) as Record<string, unknown>, t, actions);
     } catch (e) {
       diag = { why: `diagnose-error ${String((e as Error)?.message ?? e).slice(0, 80)}` };
     }
     let chosen = this.forced.get(idx);
     let explored = false;
+    if (chosen === undefined && this.cfg.handled && req.trigger === "press" && diag.label === "duplicate" && idx > this.cfg.fpUpTo && actions.includes("skip") && !(this.cfg.record && hashAll(this.cfg.seed, "heard", idx) / 4294967296 < HEARD)) {
+      chosen = "skip";
+      explored = true;
+    }
     if (chosen === undefined && this.cfg.explore > 0) {
       const others = actions.filter((a) => a !== passive);
       const p = diag.label && diag.label !== "expected" ? this.cfg.explore : this.cfg.explore / 4;
@@ -412,6 +605,8 @@ export class Probe {
       if (this.cfg.record) {
         rec.state = req.state;
         rec.questions = req.questions as Record<string, unknown>;
+        const f = numbers.get(req.state);
+        if (f) rec.features = f;
       }
       // S1 inputs (labels are finished in Node): does the subject repeat an accidental user step; is there an
       // identical request in flight or just answered
@@ -433,7 +628,12 @@ export class Probe {
           rec.twin = this.net.log.some((r) => r.method === method && r.url === url && r.rtOp !== op.id && (r.td === undefined || t - r.td < 10000));
         }
       }
-      if (req.trigger === "delivery" && subjOp !== undefined && (rec.diagWhy === "rel-check" || rec.diagnosis === undefined)) this.pendingDelivery.set(subjOp, rec);
+      if (req.trigger === "delivery" && subjOp !== undefined && (rec.diagWhy === "rel-check" || rec.diagnosis === undefined)) {
+        // a late answer judged after it reached the app: its first write was made already
+        const d = this.firstWrite.get(subjOp);
+        if (d) this.deliveryVerdict(rec, d);
+        else this.pendingDelivery.set(subjOp, rec);
+      }
       this.decisions.push(rec);
     }
     // the counterfactual future starts once decision k is answered: later draws use the future's salt
@@ -451,7 +651,8 @@ export class Probe {
     const u = Math.max(1e-9, hashAll(this.cfg.seed, "model-latency", idx, salt) / 4294967296);
     const v = hashAll(this.cfg.seed, "model-latency2", idx, salt) / 4294967296;
     const ms = this.cfg.modelMs * Math.exp(0.35 * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v));
-    return new Promise((resolve) => this.loop.schedule(ms, () => resolve(answers), "decide"));
+    if (req.trigger === "press") this.pressRan(req.subject?.op as number | undefined, chosen, req.subject?.first as number | undefined);
+    return { answers, ms };
   }
 
   // ----------------------------------------------------------------------------------------------- plugin
@@ -462,9 +663,20 @@ export class Probe {
       setup(api: { runtime?: unknown; stores: { names(): string[]; get(n: string): unknown }; on(t: string, fn: (e: { kind: string; name: string; data?: Record<string, unknown> }) => void): () => void }) {
         self.api = api;
         self.rt = (api.runtime as Probe["rt"]) ?? null;
+        self.watchPresses();
+        // the runtime's evidence about overlapping requests (the ideal run stays blind)
+        if (self.cfg.visit) {
+          // the library brings its own evidence; only listen
+          (api.runtime as { on?(t: string, fn: (d: Record<string, never>) => void): void } | undefined)?.on?.("decide", (d) => {
+            const ref: Record<string, unknown> = { ...(d.subjectRef as object | undefined) };
+            delete ref.error;
+            self.decided.push({ t: self.loop.now, trigger: d.trigger, about: aboutOf(self, d.trigger, ref), action: d.action, ran: d.ran, executed: d.executed, offered: Object.keys(d.probabilities ?? {}), reason: d.reason, diagnosis: d.diagnosis, subject: String(d.subject).slice(0, 200), ref, gain: d.gain, margin: d.margin, latencyMs: d.latencyMs });
+            if (d.trigger === "press") self.pressRan(ref.op as number | undefined, d.ran, ref.first as number | undefined);
+          });
+        } else if (SENSES && !self.cfg.ideal) (api.runtime as { useSenses?(s: unknown): void } | undefined)?.useSenses?.(SENSES);
         api.on("event", (e) => {
           if (e.kind !== "state") return;
-          self.dirtyStores.add(String(e.data?.store ?? e.name));
+          if (self.wired) self.dirtyStores.add(String(e.data?.store ?? e.name));
           // a write made by a user action (directly on a guarded/adapter store too): the user changed these fields
           // writes made outside the pipeline (guarded/adapter stores mutated directly) only show up here
           const op = (e as { op?: number }).op;
@@ -522,6 +734,10 @@ export class Probe {
           if (o) parts.push("\n", (o.textContent ?? "").trim(), "\n");
           return;
         }
+        if (this.cfg.marks) {
+          for (const a of ["pressed", "checked", "selected", "current"]) if ((el.getAttribute(`aria-${a}`) ?? "false") !== "false") parts.push(`[${a}]`);
+          if (tag === "INPUT" && (el as HTMLInputElement).checked) parts.push("[checked]");
+        }
         if (tag === "INPUT" || tag === "TEXTAREA") return;
         if (BLOCK.test(tag)) parts.push("\n");
       }
@@ -572,11 +788,13 @@ export class Probe {
     if (!domDirty && !this.dirtyStores.size && !this.allDirty) return;
     const snap: SnapshotRec = { t };
     let changed = false;
-    if (this.api && (this.dirtyStores.size || this.allDirty)) {
-      const names = this.allDirty ? this.api.stores.names() : [...this.dirtyStores];
+    const stores = this.wired ? this.api?.stores : this.own;
+    if (stores && (this.dirtyStores.size || this.allDirty)) {
+      if (stores === this.own) this.own.settle();
+      const names = this.allDirty ? stores.names() : [...this.dirtyStores];
       for (const n of names) {
         if (n.startsWith("__")) continue;
-        const j = safeJson(this.api.stores.get(n));
+        const j = safeJson(stores.get(n));
         if (this.lastStores.get(n) !== j) {
           this.lastStores.set(n, j);
           (snap.s ??= {})[n] = j;

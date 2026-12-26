@@ -10,7 +10,8 @@
 //   F3  the incoming values equal the current ones (the response changes nothing): such a delivery is not salient;
 //   RYW a list reloaded after a create lacks the created item, or holds it twice.
 
-import type { Fact } from "../types.js";
+import type { Fact, UserAction } from "../types.js";
+import type { FieldChange } from "../state/fields.js";
 import type { FieldHist } from "../state/hub.js";
 import { leafOf, redactedStringDiff } from "../state/fields.js";
 import type { OpRec } from "../trace/ops.js";
@@ -297,6 +298,24 @@ function compareItems(cur: unknown[], inc: unknown[], start: unknown[] | undefin
   return out;
 }
 
+const plain = (s: string): string => s.replace(/<[^>]*>|&(?:#?\w{2,8});/g, "").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+/** The numbers in it, without the zeros before them. */
+const digits = (s: string): string[] => (s.match(/\d+/g) ?? []).map((n) => n.replace(/^0+(?=\d)/, ""));
+
+/**
+ * A write made while the visitor typed holds what was typed: the text of that field, whatever the app made of it (trimmed,
+ * in capitals, with a mask, as HTML, a date as a time). An app also says "Edited" or counts words in the same handler: nobody typed that.
+ */
+export function holdsTyped(u: OpRec | undefined, after: unknown): boolean {
+  const a = (u?.meta as { action?: UserAction } | undefined)?.action;
+  if (a?.kind !== "type" || a.value === undefined || a.value === "[redacted]" || typeof after !== "string") return true;
+  const [typed, now] = [plain(a.value), plain(after)];
+  if (!typed || !now) return typed === now && !a.value.trim() === !after.trim();
+  // (a date as a time, a phone number with the country before it)
+  const [n, m] = [digits(a.value), digits(after)];
+  return typed.includes(now) || (now.includes(typed) && typed.length * 2 >= now.length) || (n.join("").length > 5 && n.every((x) => m.some((y) => y.endsWith(x))));
+}
+
 /** Compare an incoming value for a field with its current value and its history since `x` started. */
 export function compareField(env: SitEnv, x: OpRec, path: string, incoming: unknown, current: unknown = env.hub.valueAt(path)): Cmp {
   const same = vhash(incoming) === vhash(current);
@@ -315,7 +334,7 @@ export function compareField(env: SitEnv, x: OpRec, path: string, incoming: unkn
       }
     }
     if (typeof current === "string" && typeof incoming === "string") {
-      const us = out.others.filter((h) => h.user || env.ops.get(h.root)?.kind === "user");
+      const us = out.others.filter((h) => (h.user || env.ops.get(h.root)?.kind === "user") && holdsTyped(env.ops.get(h.root), h.after));
       if (us.length) out.user = { n: us.length, last: us[us.length - 1] };
     }
     if (Array.isArray(current) && Array.isArray(incoming)) {
@@ -505,3 +524,114 @@ export function rywFacts(env: SitEnv, lists: { path: string; value: unknown[]; l
 }
 
 export type { CreateRec };
+
+// --------------------------------------------------------------------------------------------- bookkeeping
+
+/** The answer an operation came from: itself, or the nearest one that led to it. */
+export function answerOf(env: SitEnv, o: OpRec | null | undefined): OpRec | undefined {
+  return o ? [o, ...env.ops.ancestors(o)].find((x) => x.kind === "fetch" || x.kind === "xhr" || x.kind === "ws") : undefined;
+}
+
+/** The strings and numbers of a row, one level deep. */
+function scalars(v: unknown): unknown[] {
+  return (isPlainObject(v) ? Object.values(v) : [v]).filter((x) => typeof x === "string" || typeof x === "number");
+}
+
+/** Whether a list is one of the answer's own, as it came or mapped row by row (`Lima` to `<b>Lima</b>`). */
+function fromBody(ix: BodyIndex, list: unknown[]): boolean {
+  const same = (made: unknown, from: unknown) => made === from || (typeof made === "string" && typeof from === "string" && from.length > 1 && made.includes(from));
+  return ix.arrays.some(({ value }) => value.length === list.length && value.every((row, i) => scalars(list[i]).some((m) => scalars(row).some((f) => same(m, f)))));
+}
+
+/** The numbers an answer carries outside its rows, and how many rows its lists have; `rows`: those in the rows as well. */
+function numbersOf(ix: BodyIndex, rows: boolean): number[] {
+  const out: unknown[] = [ix.root, ...ix.props.map((p) => p.value)];
+  for (const { value } of ix.arrays) out.push(value.length, ...(rows ? value.flatMap(scalars) : []));
+  return out.flatMap((x) => (typeof x === "number" ? [x] : typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x)) ? [Number(x)] : []));
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+
+/** Whether the request asked for this very value (the page number of a list, the word of a search). */
+function askedFor(x: OpRec, v: unknown): boolean {
+  let said = `${x.url ?? ""} ${x.detail ?? ""}`;
+  try {
+    said = decodeURIComponent(said.replace(/\+/g, " "));
+  } catch {
+    // (a lone % in it: as it is)
+  }
+  return typeof v === "number" ? said.split(/[^\w.-]+/).includes(`${v}`) : said.includes(`${v}`);
+}
+
+/** One end of a list whose length stays: the newest was put in, and the oldest fell off the other end. */
+function shifted(before: string[], after: string[]): boolean {
+  for (let k = 1; k <= before.length / 2; k++) {
+    const stay = before.length - k;
+    if (before.slice(0, stay).every((h, i) => h === after[i + k]) || after.slice(0, stay).every((h, i) => h === before[i + k])) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether going from `before` to `after` takes nothing back that somebody else changed since `base`: every part of the
+ * value (a key of an object, a place of a list) is as it was before, or was not touched since, or only grew.
+ */
+function apart(ix: BodyIndex | null, base: unknown, before: unknown, after: unknown, depth = 0): boolean {
+  if (before === after || base === before) return true;
+  if (Array.isArray(before) && Array.isArray(after)) {
+    if (before.length > MAX_ITEMS || after.length > MAX_ITEMS || (ix && fromBody(ix, after))) return false;
+    const [b, a] = [before.map(vhash), after.map(vhash)];
+    if (b.length !== a.length) {
+      const [less, more] = b.length < a.length ? [b, a] : [a, b];
+      let i = 0;
+      for (const h of more) if (h === less[i]) i++;
+      return b.length > 0 && i === less.length;
+    }
+    if (b.length > 1 && shifted(b, a)) return true;
+    return Array.isArray(base) && base.length === b.length && depth < 6 && b.every((h, i) => h === a[i] || apart(ix, base[i], before[i], after[i], depth + 1));
+  }
+  if (isPlainObject(before) && isPlainObject(after) && isPlainObject(base) && depth < 6) {
+    if (ix && !depth && ix.objects.some((o) => vhash(o) === vhash(after))) return false;
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    if (keys.size > MAX_ITEMS) return false;
+    for (const k of keys) if (!apart(ix, base[k], before[k], after[k], depth + 1)) return false;
+    return true;
+  }
+  return vhash(before) === vhash(after) || vhash(base) === vhash(before);
+}
+
+/**
+ * Whether a write of a late answer is a step from what is there now, not data the answer brought: one request less under
+ * way, one more finished, the next page put behind the others, the row or the drawer it was about. Nothing newer is lost
+ * by it, and without it the app's own count is wrong for good (a spinner that never stops). `body` is the answer, when it
+ * could be read; `mutation` is the write itself, when it has been applied already.
+ *
+ *  - a number: this endpoint's answers have moved it by just as much every time, and something else moves it back by as
+ *    much (an endpoint that answers for the first time: others' answers have, and what sent this request moved it back); or they have done so for a while, and it is not what the request asked for (the page after the last one); or
+ *    they always move it the same way, now by one or by a number the answer carries (what it cost, be it in cents, or how
+ *    many rows it has), and where it gets to is nothing the answer says;
+ *  - a text: something is put before or behind what is there, and the whole is neither asked for nor in the answer;
+ *  - a list or an object: the parts it changes are not those that somebody else changed since the request was sent; or
+ *    what is there stays, in its order, and more is put in, or some of it is taken out; and it is not a list the answer
+ *    itself carries.
+ */
+export function bookkeeping(env: SitEnv, x: OpRec, c: FieldChange, body: unknown, mutation?: number): boolean {
+  const { before, after } = c;
+  const hist = (env.hub.field(c.path)?.hist ?? []).filter((h) => mutation === undefined || h.mutation !== mutation);
+  if (typeof before === "number" && typeof after === "number") {
+    const from = (h: (typeof hist)[number]) => (h.beforeLeaf ? answerOf(env, env.ops.get(h.writer)) : undefined);
+    const mine = hist.filter((h) => from(h)?.name === x.name);
+    const back = hist.filter((h) => h.delta === `n:${before - after}`);
+    const asked = askedFor(x, after);
+    if (!mine.length) return !asked && back.some((h) => h.root === x.root) && hist.some((h) => h.delta === c.delta && from(h)) && (body === undefined || !numbersOf(indexBody(body), true).some((n) => near(n, after)));
+    if (mine.every((h) => h.delta === c.delta) && (back.length || (mine.length > 2 && !asked))) return true;
+    if (asked || body === undefined || !mine.every((h) => typeof h.before === "number" && typeof h.after === "number" && (h.after - h.before) * (after - before) > 0)) return false;
+    const ix = indexBody(body);
+    const by = Math.abs(after - before);
+    return (by === 1 || numbersOf(ix, false).some((n) => [1, 10, 100, 1000].some((unit) => near(Math.abs(n), by * unit)))) && !numbersOf(ix, true).some((n) => near(n, after));
+  }
+  if (typeof before === "string" && typeof after === "string")
+    return before !== "" && after.length > before.length && (after.startsWith(before) || after.endsWith(before)) && body !== undefined && !askedFor(x, after) && !JSON.stringify(body).includes(JSON.stringify(after).slice(1, -1));
+  if (typeof before !== "object" || typeof after !== "object" || !before || !after) return false;
+  return apart(body === undefined ? null : indexBody(body), hist.find((h) => h.seq > x.startSeq)?.before, before, after);
+}

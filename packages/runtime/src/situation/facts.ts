@@ -4,7 +4,7 @@
 
 import type { Fact, FactKind } from "../types.js";
 import type { FieldHist, MutationRec } from "../state/hub.js";
-import { changeText } from "../state/hub.js";
+import { changeKey, changeText } from "../state/hub.js";
 import { addedElements, leafOf } from "../state/fields.js";
 import type { OpRec } from "../trace/ops.js";
 import { outcomeLabel } from "../learn/baselines.js";
@@ -256,7 +256,7 @@ function mutationFacts(env: SitEnv, m: MutationRec, now: number): Fact[] {
   if (m.unholdable) out.push(fact(`This write could not be held: ${m.unholdable}.`, "outcome", true));
   out.push(...markFacts(env, written, now));
   // repetition: the same change (same store, paths and delta) applied recently
-  const key = written.slice().sort().join(",") + "|" + m.changes.map((c) => `${c.path}=${c.delta}`).sort().join(";");
+  const key = changeKey(m.changes);
   const reps = env.hub.recent.filter((r) => r.key === key && now - r.t <= WINDOW);
   if (reps.length && m.changes.length) {
     const last = reps[reps.length - 1];
@@ -701,6 +701,7 @@ export function computeFacts(env: SitEnv, s: SubjectSpec): Fact[] {
     case "stall":
       return stallFacts(env, s.op, s.req, now);
     case "inconsistency":
+      if (s.press) return [fact(s.press.sentence, "outcome", false)];
       return inconsistencyFacts(env, s.violations, now);
     case "transition":
       return transitionFacts(env, s.op, s.unusual, now);
@@ -708,5 +709,7 @@ export function computeFacts(env: SitEnv, s: SubjectSpec): Fact[] {
       return errorFacts(env, s.error, s.op, now);
     case "ask":
       return askFacts(env, s.about, now);
+    case "press":
+      return [fact(s.press2.sentence, "repetition", false)];
   }
 }

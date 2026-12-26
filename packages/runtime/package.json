@@ -1,6 +1,6 @@
 {
   "name": "@genclass/runtime",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "description": "Finds bugs in your web app as they happen, with the evidence: double submits, stale responses, race conditions and, with visual checks on, unreadable text. Turn fixing on and it fixes the ones it is sure of, live in the browser. Session replay and heatmaps in beta. Reports only by default.",
   "type": "module",
   "license": "Apache-2.0",

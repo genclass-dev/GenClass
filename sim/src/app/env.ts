@@ -3,8 +3,12 @@
 // object, so the runtime's timers observer can wrap them), stores (runtime atoms in real runs, plain atoms in the
 // ideal run), a live push channel, and `uncaught` for errors that would reach window.onerror.
 
+import { canonical } from "../net/server.js";
+import { viaXHR } from "../net/xhr.js";
 import type { Rng } from "../rng.js";
+import type { Db } from "../net/server.js";
 import type { Knowledge, SimOp, SimWrite } from "../oracle/knowledge.js";
+import type { Truth } from "../oracle/shown.js";
 
 export interface AtomLike<T> {
   readonly name: string;
@@ -23,6 +27,8 @@ export interface WriteMeta {
   role: string;
   feature: string;
   op?: SimOp;
+  /** Every operation whose answer is in this write, when there are several. */
+  ops?: SimOp[];
   intent?: number;
   key?: string;
   anomaly?: string;
@@ -52,7 +58,7 @@ export interface SimGlobal {
   setInterval: (fn: () => void, ms?: number) => unknown;
   clearInterval: (h: unknown) => void;
   location: { href: string; pathname: string; search: string; origin: string; host: string };
-  document: { title: string; visibilityState?: string; hidden?: boolean };
+  document: { title: string; visibilityState: string; hidden: boolean; dispatchEvent(e: Event): boolean };
   [k: string]: unknown;
 }
 
@@ -71,6 +77,11 @@ export class AppEnv {
   /** Results of app requests by sim op id (ideal-world exactly-once sharing). */
   readonly results = new Map<number, Promise<import("./kit.js").CallResult>>();
   dirty = true;
+  /** What only the simulator knows and the cost counts (oracle/shown.ts). Never read by an app, never seen by the runtime. */
+  readonly truths: Truth[] = [];
+  db: Db | null = null;
+  /** A store changed: the page has to be drawn again (run/page.ts). */
+  onChange: (() => void) | null = null;
   uncaughtCount = 0;
   private pushSub: (topic: string, fn: (msg: unknown) => void) => () => void;
   onUncaught: ((err: unknown, source: string) => void) | null = null;
@@ -111,14 +122,20 @@ export class AppEnv {
     return new Promise((r) => this.G.setTimeout(r, ms));
   }
 
+  /** The page's XMLHttpRequest, when this app sends its requests with it (axios, jQuery) and not with fetch. */
+  get xhr(): (new () => XMLHttpRequest) | undefined {
+    return this.G.XMLHttpRequest as (new () => XMLHttpRequest) | undefined;
+  }
+
   /** Call the (instrumented) global fetch, marking which app op is calling so the runtime op can be correlated. */
-  fetch(url: string, init: RequestInit | undefined, op: SimOp): Promise<Response> {
+  fetch(url: string, init: RequestInit | undefined, op: SimOp, timeoutMs = 0): Promise<Response> {
     const k = this.know;
     k.callingOp = op;
     try {
       const h = new Headers(init?.headers ?? {});
       op.idemKey = IDEMPOTENCY_HEADERS.some((n) => h.has(n));
-      return this.G.fetch(url, init);
+      const X = this.xhr;
+      return X ? viaXHR(X, url, init, timeoutMs) : this.G.fetch(url, init);
     } finally {
       k.callingOp = null;
     }
@@ -156,6 +173,7 @@ export class AppEnv {
     const atom = this.backend.atom<T>(name, initial, atomOpts);
     atom.subscribe(() => {
       this.dirty = true;
+      this.onChange?.();
     });
     this.stores.push({ name, feature, atom: atom as AtomLike<unknown>, weights: opts.weights ?? {} });
     const know = this.know;
@@ -165,6 +183,10 @@ export class AppEnv {
       set: (next, meta) => {
         const w: Omit<SimWrite, "id" | "t"> = { store: name, feature: meta.feature, role: meta.role };
         if (meta.op) w.op = meta.op.id;
+        if (meta.ops?.length) {
+          w.ops = meta.ops.map((o) => o.id);
+          w.op ??= w.ops[w.ops.length - 1]!;
+        }
         const intent = meta.intent ?? meta.op?.intent;
         if (intent !== undefined) w.intent = intent;
         const key = meta.key ?? meta.op?.key;
@@ -198,6 +220,7 @@ export class AppEnv {
         }
         if (meta.role === "input" && rec.fields) for (const f of rec.fields) know.userFieldTime.set(`${name}.${f}`, know.now());
         if (know.onWrite) know.onWrite(rec);
+        if (rec.fields && rec.diag && rec.diag !== "expected") rec.changed = rec.fields.filter((f) => canonical((cur as Record<string, unknown>)[f]) !== canonical((nv as Record<string, unknown>)[f]));
         know.writing = rec;
         try {
           atom.set(next);
@@ -223,6 +246,13 @@ export class AppEnv {
   blocker: ((ms: number) => void) | null = null;
   on(type: string, fn: (e: Event) => void): void {
     this.G.addEventListener(type, fn);
+  }
+  /** The page's document: some apps and libraries listen there, not on the window. */
+  onDocument(type: string, fn: (e: Event) => void): void {
+    (this.G.document as unknown as EventTarget).addEventListener(type, fn);
+  }
+  get visible(): boolean {
+    return this.G.document.visibilityState !== "hidden";
   }
   get online(): boolean {
     return this.G.navigator.onLine;
@@ -257,6 +287,12 @@ export class AppEnv {
   snapshot(): Record<string, unknown> {
     const o: Record<string, unknown> = {};
     for (const s of this.stores) o[s.name] = s.atom.get();
+    return o;
+  }
+  /** The snapshot the cost compares: with what the simulator knows. */
+  recorded(): Record<string, unknown> {
+    const o = this.snapshot();
+    for (const x of this.truths) o[x.name] = x.read();
     return o;
   }
 }

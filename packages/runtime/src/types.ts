@@ -50,7 +50,9 @@ export type TriggerKind =
   | "inconsistency"
   | "transition"
   | "error"
-  | "ask";
+  | "ask"
+  /** The same thing pressed once more (0.4.0; only the Reflex model decides about these). */
+  | "press";
 
 export interface ModelStatus {
   state: "off" | "loading" | "ready" | "error" | "skipped" | "unloaded" | "disabled";
@@ -138,8 +140,23 @@ export interface ModelGate {
   /** gain kind: τ, the scale from log-probability ratios to cost units (default 1). */
   tauGain?: number;
   report?: number;
+  /** The report threshold of a trigger kind where it differs from `report`: some moments are never healthy (a failed request), others mostly are. */
+  reportBy?: Partial<Record<TriggerKind, number>>;
   guard?: GateTier;
   heal?: GateTier;
+  /** The report threshold after a flip that was seen (an older answer took the newer one off the page), where it is lower: that is hardly ever healthy. */
+  reportFlip?: number;
+  /**
+   * The report threshold of single names, by "trigger/diagnosis", where it differs from the trigger's: in one kind of
+   * moment one name is worth saying and another is wrong as often as right.
+   */
+  reportOwn?: Record<string, number>;
+  /** The guard tier's values in heal mode, where they are lower: heal accepts more risk for the riskier actions, so also for these. */
+  guardInHeal?: GateTier;
+  /** gain kind, per mode: added to the margin times the probability that nothing is wrong (`expected`). 0 or unset: off. */
+  price?: Partial<Record<"guard" | "heal" | TriggerKind, number>>;
+  /** gain kind, per mode: the margin of a single action ("failure/retry") where it is above its tier's. */
+  own?: Partial<Record<"guard" | "heal", Record<string, number>>>;
 }
 
 export type GateKind = "mass" | "gain";
@@ -185,6 +202,16 @@ export interface EffectiveGates {
   possible?: number;
   guard: number;
   heal: number;
+  /** The report threshold after a flip that was seen (ModelGate.reportFlip). */
+  reportFlip?: number;
+  /** The report thresholds of single names, by "trigger/diagnosis" (ModelGate.reportOwn); `report` holds for the others. */
+  reportOwn?: Record<string, number>;
+  /** The same for the "possible" gate, where it is in force. */
+  possibleOwn?: Record<string, number>;
+  /** gain kind: what the model's margins rise by, in this mode, for a moment that is surely healthy (ModelGate.price). */
+  price?: number;
+  /** gain kind: the model's margins of single actions ("failure/retry") in this mode (ModelGate.own). */
+  own?: Record<string, number>;
   source: { report: GateSource; guard: GateSource; heal: GateSource };
 }
 
@@ -196,9 +223,11 @@ export interface SubjectRef {
   kind: TriggerKind;
   /**
    * request / failure / stall / transition / delivery: the subject op (delivery: the fetch op or the WebSocket /
-   * EventSource message op); error: the ambient op when it was thrown.
+   * EventSource message op); error: the ambient op when it was thrown; press: the user op of the second press.
    */
   op?: number;
+  /** press: the user op of the press before it. */
+  first?: number;
   /** mutation: the held mutation id. */
   mutation?: number;
   /** mutation / inconsistency / transition: the store concerned (first one when several). */
@@ -230,12 +259,41 @@ export interface EvaluateRequest {
   timeoutMs?: number;
 }
 
+/** @internal The arguments of `DecisionProvider.now` and `read` beside the request. */
+export interface LiveTrace {
+  env: unknown;
+  spec: unknown;
+  seen?: unknown;
+}
+
 /** The seam between the runtime and whatever answers its questions: the local model, a test double, the sim. */
 export interface DecisionProvider {
+  /** It can choose what only the senses of the Reflex chunk offer (REFLEX_ACTIONS). */
+  readonly senses?: boolean;
   readonly status: ModelStatus;
   /** Resolves when evaluate() can be called; rejects if the model cannot load. */
   ready(): Promise<void>;
   evaluate(req: EvaluateRequest): Promise<Record<string, Answer>>;
+  /**
+   * The answers to `action` and `diagnosis` right now, for a model fast enough to decide in the caller's task
+   * (src/reflex): such a decision never waits in the queue and has no per-minute budget. `raw` is the subject and the
+   * live, unredacted trace it is read from; it is handed to this method only, never put on the request. null: not
+   * this request, ask `evaluate`.
+   * @internal
+   */
+  now?(req: EvaluateRequest, raw: LiveTrace): Record<string, Answer> | null;
+  /**
+   * What `now` reads from the trace, as plain numbers: kept with a situation that is decided later (`raw.seen`), so it
+   * is judged as it was at its trigger. There before `now` is, while the rest of the model still loads.
+   * @internal
+   */
+  read?(raw: LiveTrace): unknown;
+  /**
+   * Resolves once an app's own question (rt.ask) can be answered, where that needs more than `ready()`: the text model
+   * next to Reflex, which loads on the first question.
+   * @internal
+   */
+  asks?(): Promise<void>;
   onStatus?(fn: (s: ModelStatus) => void): () => void;
   dispose?(): void;
 }
@@ -318,6 +376,8 @@ export interface UserAction {
   sensitive?: boolean;
   /** Clicks: the browser's click count (MouseEvent.detail; 2 for the second click of a double click). */
   clicks?: number;
+  /** Which element it was: the same number for the same element, also when its label has changed in between ("Pay" → "Paying…"). */
+  el?: number;
   data?: Record<string, unknown>;
 }
 
@@ -449,6 +509,13 @@ export interface RuntimeHooks {
 }
 
 export interface ModelOptions {
+  /**
+   * What decides. "reflex" (default): a small network that reads the runtime's own numbers and answers in the same
+   * task; the text model below is then only loaded for what needs words: questions of your own (rt.ask, rt.decide,
+   * standing questions), custom actions, diagnoses a plugin adds. "text": the text model decides everything, as before
+   * 0.4 (also used when `vocabulary` rewords the built-in answers).
+   */
+  engine?: "reflex" | "text";
   baseUrl?: string;
   device?: "auto" | "webgpu" | "wasm";
   worker?: boolean;
@@ -456,10 +523,10 @@ export interface ModelOptions {
   ortWasmPaths?: string;
   cacheName?: string;
   /**
-   * Whether to load the model on this device. Default `{ minDeviceMemoryGB: 4, saveData: "skip" }`: no model on
-   * devices whose `navigator.deviceMemory` is under 4 GB (the value is quantised to powers of two, so that is
-   * exactly "2 GB or less"; browsers that do not report it load) nor on Save-Data connections. The runtime then
-   * observes without a model (status.state "skipped" with `reason` "device-memory" / "save-data" / "loadIf") and
+   * The text model only (Reflex runs everywhere). Whether to load it on this device. Default
+   * `{ minDeviceMemoryGB: 4, saveData: "skip" }`: not on devices whose `navigator.deviceMemory` is under 4 GB (the
+   * value is quantised to powers of two, so that is exactly "2 GB or less"; browsers that do not report it load) nor on
+   * Save-Data connections. Your own questions then get no answer; with engine "text" nothing decides (status.state "skipped" with `reason` "device-memory" / "save-data" / "loadIf") and
    * prints one console line. `() => true` forces the load everywhere. false / "skip" → no download; "lazy" →
    * preload "lazy"; `saveData: "ignore"` loads on Save-Data connections. Unknown values count as allowed.
    */
@@ -475,12 +542,12 @@ export interface ModelOptions {
   threads?: number | "auto";
   /** Per-evaluation timeout in ms (default 10,000). */
   timeoutMs?: number;
-  /** Model evaluations per sliding minute (default 30; Infinity disables). Over it, decisions fail open. */
+  /** The text model only: evaluations per sliding minute (default 30; Infinity disables). Over it, decisions fail open. */
   maxDecisionsPerMinute?: number;
   /**
    * Tear the model down after this long without an evaluation (default false; hidden-tab time counts as idle); the
-   * next salient situation in a visible tab reloads it from cache (OPTIONS-SPEC §4.18; in observe that situation is
-   * decided once the model is back, elsewhere it fails open), as does the tab becoming visible with deferred
+   * next salient situation in a visible tab reloads it from cache (OPTIONS-SPEC §4.18; that situation goes its
+   * way at once and is decided for the report once the model is back), as does the tab becoming visible with deferred
    * situations waiting. Before 0.3.0 nothing reloaded it, so guard and heal stopped acting for good; now they act
    * again after the reload.
    */
@@ -531,8 +598,12 @@ export interface RequestScope {
    * resolved), so "/api/checkout" also covers "/api/check%6Fut" and "/api/checkout;jsessionid=1". Case-sensitive.
    */
   protect?: Array<RequestMatcher | `preset:${string}`>;
-  /** Cross-origin requests are always passive; "ignore" also stops observing them. Default "observe". */
-  crossOrigin?: "observe" | "ignore";
+  /**
+   * Requests to another origin. "observe" (default): seen and reported, never acted on. "ignore": not observed either.
+   * `{ own: ["api.example.com"] }`: these hosts are your own API and are treated as the page's own origin; every other
+   * one stays observe-only. Exact host names, over the page's protocol.
+   */
+  crossOrigin?: "observe" | "ignore" | { own: string[] };
   /** Names for endpoints in reports and sinks ([A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars). */
   labels?: Array<{ match: RequestMatcher; label: string }>;
   /** Show labels to the model (default false). */
@@ -579,8 +650,8 @@ export interface ActionRequest {
 }
 
 /**
- * `"check"`: a measured visual check (InitOptions.visual), delivered only to sinks whose `kinds` lists it, so an
- * existing sink without a `kinds` filter sees no new record kind.
+ * `"check"`: a measured visual check (InitOptions.visual), and `"error"`: an error of the app nobody handled, are
+ * delivered only to sinks whose `kinds` lists them, so an existing sink without a `kinds` filter sees no new record kind.
  */
 export type SinkKind = "detection" | "intervention" | "undo" | "breaker" | "summary" | "error" | "expectation" | "check";
 
@@ -620,6 +691,11 @@ export interface SinkRecord {
   expectation?: { kind: ExpectationKind; route: string; signature?: string; field?: string; after?: string; to?: string; seen: number; of: number; sessions: number; waitedMs: number };
   /** kind "check": the measured check, its severity and whether a runtime fix was applied. Never selectors or text. */
   check?: { kind: CheckKind; severity: CheckSeverity; fixed: boolean };
+  /**
+   * kind "error": how it came, its name, where it was thrown ("app.js:12:7") and how often it was seen so far. The
+   * message is in `evidence.message` only.
+   */
+  error?: Pick<ErrorReport, "how" | "name" | "source" | "count" | "handled">;
   /** With `evidence: true`; for "check" records also the element description and its selector (built locally). */
   evidence?: { message?: string; trigger?: TriggerKind; subject?: string; timeline?: string[]; target?: string; selector?: string };
 }
@@ -652,6 +728,7 @@ export interface SessionSummary {
   interventions: Record<string, number>;
   undos: number;
   lateReverts: number;
+  /** Actions that were not taken, by the first word of the reason ("expected": the model said that nothing is wrong). */
   denied: Record<string, number>;
   shadow: Record<string, number>;
   /**
@@ -660,6 +737,7 @@ export interface SessionSummary {
    */
   model: { state: ModelStatus["state"]; p50Ms?: number; p95Ms?: number; decisions: number; dropped: number; hiddenSkipped: number };
   heldMs: { total: number; max: number };
+  /** Errors of the app nobody handled and those it gave to `rt.reportError()` (Report.error), each time it happened. */
   errors: number;
   /**
    * The fetch and XHR requests GenClass saw in this page load, in total and per host (issue 94): how many started,
@@ -839,7 +917,7 @@ export interface InitOptions {
   mode?: Mode;
   /** false: no model (observe-only). */
   model?: ModelOptions | false;
-  /** Bring your own decision provider instead of the local model. */
+  /** Bring your own decision provider instead of the local model. With GenClass.init() it is asked once `rt.ready` resolves. */
   decider?: DecisionProvider | null;
   /**
    * Default "console". "interventions": the console prints only actions, undos, breaker trips and errors. A function
@@ -902,9 +980,10 @@ export interface InitOptions {
    * `possible: true`. Default: "possible" where the subject's effective mode is observe and `policy.thresholds.report`
    * is not set, else "likely". Possible detections reach the "detect" event, "report" listeners and a `report`
    * function only when `detect: "possible"` is set explicitly (by default those get the likely ones, as in 0.2.x).
-   * Where the possible tier is in force in observe, situations raised while the model loads or the tab is hidden are
-   * kept and decided later, reported at the possible tier at most (OPTIONS-SPEC §5.3); "likely" skips them, as 0.2.x
-   * did. Reporting only: no action gate changes.
+   * What happens while the model loads is decided once it is there and reported at the same gates, in every mode
+   * (OPTIONS-SPEC §5.3). Where the possible tier is in force in observe, situations raised while the tab is hidden are
+   * kept and decided later too, reported at the possible tier at most; "likely" skips those, as 0.2.x did. Reporting
+   * only: no action gate changes.
    */
   detect?: "likely" | "possible";
   policy?: PolicyOptions;
@@ -1051,7 +1130,9 @@ export interface LearnOptions {
    * (reporting only) are kept in localStorage; transition profiles, which feed the model, stay in memory (CONTRACT
    * §4). true / "local": flows and transition profiles in localStorage; "session": both in sessionStorage; false:
    * nothing is stored. Without working storage, or by default in a DOM test environment (jsdom, happy-dom), nothing
-   * is stored either. What is stored: request signatures, routes and field names (id-like segments and keys
+   * is stored either. What was seen of overlapping answers (did a late one take the newer one's place?), which the
+   * default model reads, is kept for the tab by default: under `<key>:late` in sessionStorage, counts per hashed
+   * endpoint only; in localStorage with true / "local". What is stored: request signatures, routes and field names (id-like segments and keys
    * normalised; other path segments and map keys as they are), hashes of user-action labels, counts and delay
    * samples; never element text or values. Capped at `maxBytes`; discarded when `version` or the runtime version
    * changes.
@@ -1206,7 +1287,27 @@ export type CheckKind =
   | "dialog-covered"
   | "request-stalled"
   | "ad-heavy"
-  | "text-warped";
+  | "text-warped"
+  | VisitCheckKind;
+
+/**
+ * The checks of a visit (VISUAL.md, "Checks of a visit"): what the visitor did, what the app sent and what the page
+ * showed do not fit together. On wherever `visual` is not off, report only, not sent by telemetry.
+ */
+export type VisitCheckKind =
+  | "form-refused"
+  | "press-covered"
+  | "enter-removes"
+  | "write-twice"
+  | "retry-new-key"
+  | "undo-ignored"
+  | "focus-lost"
+  | "typing-undone"
+  | "value-changed"
+  | "fields-linked"
+  | "old-choice-sent"
+  | "choice-ignored"
+  | "request-malformed";
 
 /** The checks that may apply a runtime fix (opt-in, reversible, never in observe). */
 export type VisualFixKind = "text-invisible" | "pointer-events-leak" | "scroll-lock-stuck";
@@ -1554,7 +1655,10 @@ export interface Decision {
   diagnosis: string;
   diagnosisConfidence: number;
   diagnosisProbabilities: Record<string, number>;
-  /** The action the model chose (highest probability). */
+  /**
+   * The action the model chose (highest probability): a built-in name (BUILTIN_ACTIONS; `again` and
+   * `skip` are Reflex's own, 0.4.0) or one of the app's.
+   */
   action: string;
   /** probabilities[action]. */
   confidence: number;
@@ -1593,10 +1697,15 @@ export interface Decision {
   fn?: string;
   /**
    * Set when this decision is a detection: "likely" (top diagnosis not `expected`, probability ≥ the report gate) or
-   * "possible" (≥ the possible gate, below the report gate; InitOptions.detect; also any detection decided late from a
-   * deferred situation, OPTIONS-SPEC §5.3). `explain()`, the console line, the devtools and telemetry read it.
+   * "possible" (≥ the possible gate, below the report gate; InitOptions.detect; also any detection decided late because
+   * the tab was hidden, OPTIONS-SPEC §5.3). `explain()`, the console line, the devtools and telemetry read it.
    */
   detection?: "likely" | "possible";
+  /**
+   * It happened while the model was still loading: decided afterwards, for the report only (`ran` is the passive
+   * action, `at` the time it happened).
+   */
+  loading?: true;
 }
 
 export type Detection = Decision;
@@ -1622,15 +1731,42 @@ export interface ActionRecord {
   dropped?: string[];
 }
 
+/** An error of the app that nobody handled, or one it gave to `rt.reportError()`: a fact, no model is asked and nothing is done about it. */
+export interface ErrorReport {
+  /** `uncaught`: it reached the window. `rejection`: a promise nobody handled. `reported`: `rt.reportError()`. */
+  how: "uncaught" | "rejection" | "reported";
+  name: string;
+  /** What was thrown, without what looks like a secret and through `redact` (as "error.message"), ≤ 200 characters. */
+  message: string;
+  /**
+   * File, line and column ("app.js:12:7"; "page:12:7" for a script in the page itself, whose address may hold a token), or
+   * what `rt.reportError()` was told. Absent when the browser does not say.
+   */
+  source?: string;
+  /** When it was thrown (the runtime's clock). */
+  at: number;
+  /** What it came after: the request (its answer) and the visitor's action, each with how long before. A time, not a cause. */
+  after: { op: number; what: string; ms: number }[];
+  /** GenClass acted on one of those before it. */
+  action?: { id: string; action: string };
+  /** How often this page saw it so far. It goes on counting in the report you were given. */
+  count: number;
+  /** A rejection that got its handler after all, later than it was told: the same report once more, with `count` 0. */
+  handled?: true;
+}
+
 export interface Report {
   /**
    * `expectation`: a learned step did not happen (Report.expectation; reporting only). "check": a measured visual
-   * check or one of its runtime fixes (never a model finding).
+   * check or one of its runtime fixes (never a model finding). "error": an error nobody handled (Report.error; no
+   * decision, no action).
    */
   kind: "detect" | "intervene" | "status" | "undo" | "breaker" | "error" | "expectation" | "check";
   message: string;
   /** kind "check": the finding. */
   check?: CheckFinding;
+  /** kind "error": the error. */
+  error?: ErrorReport;
   decision?: Decision;
   action?: ActionRecord;
   expectation?: Expectation;
@@ -1645,6 +1781,7 @@ export interface Explanation {
   /** The console line for this decision/action (as printed with report: "console"). */
   message: string;
   decision: Decision;
+  /** The situation in words: what the text model is sent. Reflex reads numbers about the same moment instead. */
   situationText: string;
   facts: string[];
   timeline: string[];
@@ -1744,7 +1881,7 @@ export interface RuntimeEvents {
 }
 
 export interface Runtime {
-  /** Resolves when the model is loaded (immediately when there is no model). Accessing it starts a lazy load. */
+  /** Resolves when the model and the code around it are loaded (immediately when there is no model). Accessing it starts a lazy load. */
   readonly ready: Promise<void>;
   readonly status: ModelStatus;
   readonly mode: Mode;
@@ -1769,6 +1906,7 @@ export interface Runtime {
   action(def: ActionDef): () => void;
   question(def: StandingQuestion): () => void;
 
+  /** What the text model would read now. Until its code is loaded (await `ready`): a note in `state.trigger`, no facts. */
   situation(trigger?: TriggerKind): Situation;
   explain(id: string): Explanation | null;
   history(n?: number): RtEvent[];

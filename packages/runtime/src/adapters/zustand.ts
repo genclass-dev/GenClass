@@ -49,6 +49,7 @@ export function genclass(runtime: Runtime | null | undefined, name: string, opts
         },
         opts as StoreOptions<T> | undefined,
       );
+      (runtime as { knownBy?(name: string, ...fns: unknown[]): void }).knownBy?.(name, api.subscribe, api.getState);
       return initial;
     };
   return impl as unknown as Genclass;

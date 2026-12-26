@@ -1,5 +1,176 @@
 # Changelog
 
+## 0.4.0 (2026-12-26)
+
+This is a new model: Reflex, a small network inside the package, now decides instead of the text model.
+
+- **New default: Reflex decides, in the page and at once.** A small network (about 440,000 parameters) that is part of the
+  package reads about 350 numbers and yes/no facts about the moment and answers in the same task (about 0.2 ms,
+  the first ones on a page a few milliseconds), so nothing is held while it thinks. It is plain JavaScript in two files that load after the start (about
+  0.7 MB, 0.4 MB compressed): no ONNX Runtime, no worker, no WebAssembly, no limit per minute. It reads no names and no text: renaming a
+  variable or an endpoint cannot change a decision, and it cannot tell an order from an add-to-cart by its name (only at a second press a few words
+  on the button count, see `skip` below). It runs on
+  small devices and Save-Data connections too. On held-out moments
+  from apps built with real libraries, `heal` takes 55% of the possible improvement and `guard` 32%, touching 0.47% and
+  0.08% of the healthy moments. In 910 whole visits to such apps, `heal` with one line installed
+  put 21 of 511 right that went wrong without it and broke 4 of 399 that went right (0.3.5: 4 and 7)
+  ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
+- **The text model loads only when words are needed** (`@genclass/runtime-model`, still 0.2.0): `rt.ask()`, `rt.decide()`,
+  standing questions, custom actions, plugin diagnoses, a `vocabulary` of your own, or when Reflex's files cannot load
+  (one console warning). `model: { engine: "text" }` brings back the old behaviour for everything. Only then do the
+  download of about 13 MB, `model.loadIf`, `fetch-model`, `'wasm-unsafe-eval'` and `worker-src` matter. The first question
+  waits for the download. What plugins add as text (`facts()`, a store's `describe`, `requests.labelsToModel`) reaches the
+  text model and `rt.explain()`, not Reflex.
+- **Uncaught errors are reported.** An error nobody caught, a promise rejection nobody handles and `rt.reportError()`
+  give one report line each (`kind: "error"`, `Report.error`), in every mode but off, also before the model is there:
+  name, message (without what looks like a secret), place, and the request and the click before it. It is a fact, so
+  no model is asked and nothing is done. The same error gives one line a minute with its count, a page at most 20
+  lines; `rt.summary().errors` counts them all. No line for errors your own handler takes, rejections handled a moment
+  later (0.75 s, or up to 5 s while a request or a short timer of the app's runs; later than that the line is taken
+  back, `handled: true`), errors an error boundary takes in React's development build, aborted requests, "Script
+  error." without details, ResizeObserver notices and browser extensions. A thrown object that is no error is told by
+  its field names, and no line holds the page's address. "Flagged a duplicate error", which came once for each repeat
+  from about the seventh on, also for ResizeObserver notices, is no line any more. Sinks get the new record only with
+  `kinds: ["error"]`; anonymous telemetry, Live Watch and the dashboard get nothing new.
+- **13 new checks for bugs that cause no error:** what a visitor did, held against what was sent and shown. What was typed is not what the
+  request holds (`value-changed`), a late answer takes away what somebody is typing (`typing-undone`), one press created two
+  things (`write-twice`), a payment was repeated under a new idempotency key (`retry-new-key`), Undo came too late
+  (`undo-ignored`), and `form-refused`, `press-covered`, `enter-removes`, `focus-lost`, `fields-linked`, `old-choice-sent`,
+  `choice-ignored`, `request-malformed`. They are measured checks like those of the page's looks (kind `check`, `rt.checks()`),
+  with fixed limits: no model is asked and nothing is changed or held. They are on wherever `visual` is not off, on the live
+  site too; `visual: false` turns them all off, `visual: { checks: { "write-twice": false } }` one of them. A finding names the control
+  and the field, never what somebody typed, and none of it goes out with telemetry. They say nothing where a correct app may do the
+  same, so they miss some bugs: [VISUAL.md sections 3a and 20](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/VISUAL.md) list
+  when each stays silent and what it misses.
+- **What goes wrong while the model loads is reported, in every mode.** A request that failed at page load, before
+  GenClass's lazy files were there, was never reported in guard and heal, nor in observe when it was faster than the
+  file that reads situations. Everything still goes its way at once (nothing is held for the loading and nothing is
+  done later); up to 32 moments are kept and decided for the report once the model is there, as of the time they
+  happened (`Decision.loading`, `Decision.at`), and at the normal report level (0.3.0 to 0.3.3: in observe only, and
+  as possible ones at most). The same thing going wrong several times in that time is one report; from then on
+  everything is reported as before. A "+1" pressed twice on purpose before the engine was there is not reported as a
+  duplicate: the numbers on the page are noted at each press that sends a write (in memory only). Telemetry and Live
+  Watch hear of these moments what they heard before; your own `sinks` get them as `detection` records like any other.
+- **Late answers are repaired where GenClass cannot see your state.** It compares overlapping GET requests of one endpoint
+  and whether the newer answer's words are on the page (open shadow roots included; in memory only). `discard` gives the
+  app the newer answer once more in place of the late one (`x-genclass: newer`). What an endpoint's late answers did before is remembered for the tab, as counts per hashed
+  endpoint, in `sessionStorage` (`genclass:learn:late`; in `localStorage` with `learn.persist: true` or `"local"`, nowhere
+  with `false`); `rt.learn.clear()` removes it. To replace an answer, GenClass must have seen the harm on that page itself.
+- **Merging identical requests is safer.** With Reflex, writes are all sent, however alike: two equal rows of an import
+  or two presses may both be meant. The one exception is the renewal of a login, when several requests were refused with
+  a 401 and each of them renews it: the second one waits and gets the first one's answer, because a second renewal often ends the
+  session. It does so only where the page has shown that this is right: each earlier renewal at that address brought another refresh token in
+  place of the one it was sent with, no token was taken twice, and the login had worked for several requests. Otherwise each is sent at once. A read no longer gets an answer that was asked for before a write of the page was done (the
+  balance before a payment). Where the text model or your own decider decides, equal writes can still be merged, but not
+  those that one piece of code sends in a row or in one go, two with another write to that address between them (on,
+  off, on), an answer that already led to another write, a write the user asked for again after its answer was there, or
+  one that went through before on this page (+1, +1, +1). A request that waits for its twin is sent itself when the twin
+  hangs: after 8 s for a write that would do its work twice (for the renewal of a login 3 s, or 2 × its usual p95 if that is longer), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
+  with no baseline). Fetches are identical only when `credentials`, `cache`, `mode` and `redirect` match as well.
+- **GraphQL operations are told apart.** They share one address, so a mutation used to inherit the history of every query,
+  and the query's text made it look like a big order. Reflex takes each operation for an endpoint of its own and counts the
+  variables only.
+- **"Prevented a stale response" is told and counted when something was dropped.** GenClass said so, and counted it, for
+  every late answer it was ready to drop writes of, also in an app that leaves late answers out by itself and writes
+  nothing. Now the line, `rt.interventions()`, the "act" event and `rt.summary()` come with the first write that is dropped
+  and name the fields it was. An app with such guards of its own shows fewer actions than before. A late answer that only
+  adds its own rows, a count or a word in a history is no "stale write" any more, and a count of open requests goes down
+  also for an address that answers for the first time ("Loading" could stay).
+- **Counts that agree.** One double press is one finding in `rt.summary()`, telemetry, the devtools and for your coding agent
+  (telemetry counted it twice, or as another kind); `rt.summary().model.decisions` counts every decision whose detection is
+  counted; `rt.summary().denied` has "expected" for what the model saw nothing wrong in (it was "the").
+- **A page that stays open for long.** Pages the visitor left are let go after failed saves, and `rt.explain()` keeps 400
+  entries also where actions are many.
+- **`serve_cached` before a request is sent** is offered only while the endpoint is failing or the browser is offline, and
+  not while the same request is already on its way (merging gives the app that one answer). On a slow but healthy endpoint a
+  second press of Refresh could be answered from the old copy.
+- **A retry never undoes a newer write.** When the app wrote to the same address again during the pause before a retry of a
+  PUT or DELETE, the old one is not sent and the app gets the failure. An abort during that pause reaches the app at once.
+  When the second copy is told that the first one did the work (412, or 404 and 410 for a DELETE), the app gets the first
+  failure, not that answer.
+- **Failed writes are saved, not only reads.** With Reflex, `retry` sends a failed write again, twice at most and within 8 s,
+  over fetch and XHR: a write with an idempotency key; and, where the server says when to come back (a 429 or 503 with
+  Retry-After), a PUT or PATCH that sets fields of a thing the app had read to new values, or a DELETE of one entry of a list
+  it had read. With Reflex no other write is sent again, also no other PUT or DELETE, as `retry` did before. A repeat ends,
+  and the app has its first failure at once, when the visitor presses or types anything, for a newer write, another login, an
+  abort, or a page that is left. A newer write waits for one that is on its way, but never a protected one, one to another
+  origin or one on a route in observe: that goes at once, and the repeat is broken off.
+- **A second request no longer waits for the first one's place in the browser's cache.** `hedge` sent an identical GET that
+  Chrome kept back for up to 20 s; it asks with `cache: "reload"` now. With Reflex it is offered only where the server lets
+  its answers be kept (`Cache-Control`), since a GET can also hand out the next ticket. An error never wins over the first
+  request.
+- **Turning GenClass off ends what it holds at once**: `pause()`, `observe`, `enabled: false`, the breaker and `destroy()` also
+  end the pause before a retry. The app gets its failure in the same moment, and nothing more is sent.
+- **An XHR that is opened again in its own error or timeout handler** (a poll) is no longer taken for a failed one when the
+  next answer is good.
+- **Dropping a late response no longer breaks the app's own count.** `discard` used to drop every field over newer data,
+  also the number of open requests or the list of finished ones, so a spinner could turn for good. Steps of the app's own
+  bookkeeping go through now: a count, a sum of what every answer cost, a history (also one that keeps only the last few),
+  and the row, the drawer or the cache tag the answer was about, when nobody else has touched that part since. Taking
+  back a single write leaves them too, and what an answer writes after it was dropped is not judged a second time.
+- **One store is one store.** A Redux or Zustand store that GenClass had found was followed a second time through every
+  React component that read it (react-redux, Zustand's `useStore`, `useSyncExternalStore`), written when React drew it and
+  not always with the same cause: twice the fields and conflicts, decisions about the copy, and a repair of the store that
+  was refused because the copy had been written since. A hook is no state of its own now while the fields of a followed
+  store tell what it shows, also when a react-redux or Zustand selector computes it. Everything else a hook shows is still
+  recorded: other stores, values made by a function of the app, parts of class instances and of large maps, rows of lists.
+  Not covered, as before: Zustand 4 with `devtools`, and several Zustand stores in one `devtools` connection.
+- **Polls whose numbers grow evenly are no repeats.** An update that adds as much as the last one, but comes from another
+  answer, is never taken back.
+- **A shared answer looks like the first one**: `redirected`, `type` and `clone()` too.
+- **Request headers given as an iterator** (`map.entries()`, a generator) reach the server; they used to be read by GenClass
+  and were gone, in every mode.
+- **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with Reflex instead of with
+  your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
+  turns them on: `/auto` 109.8 to 108.2 KB, the main entry 101.1 to 98.3 KB, the script-tag file about 129 to 111.3 KB (0.3.6
+  against this version, minified and gzipped). What changes: a decider of your own given to `GenClass.init()` or to the script tag is
+  asked once `await rt.ready` resolves; `rt.situation()` answers with a note until the code is there. `createRuntime()` from
+  the package is as before. If you host `dist/` yourself, serve all of it: `dist/situation/index.js`, `dist/reflex/`, `dist/learn/` and `dist/text-model.js` are new.
+- **New actions, for Reflex only.** `again` shows the newest data once more when the page fell back to older data. `resync`
+  also answers a change the page showed before it was saved, when the save failed, with the `resync` handler of a store. They
+  appear under these names in reports, `rt.explain()`, the devtools, telemetry and the dashboard; nothing else new is sent.
+- **The second press of a double click can be kept from the page** (`skip`, guard, for Reflex only; new trigger `press`). A
+  press that comes less than 0.3 s after the one before it, on the same control or on what stands in its place now, is asked
+  about before any listener of the page hears it, and only when the first press made the app send something. Every later press
+  is heard and nothing is asked. A press is judged once: one that is heard goes on untouched, one that is skipped is gone,
+  also when the first write then fails; GenClass never presses anything itself. For a checkbox or a switch it is less than
+  0.2 s: people do flick those. At most two presses in a row are skipped, and
+  once the visitor pressed again, that control is left alone. Never skipped: a press after anything else the visitor did
+  (scrolled, went back, another key), after a write that failed, a press of the same control after one that only read something ("Next month",
+  unless the button sends a form or says that it orders, pays or sends), or on a key of a keypad the page draws. A browser test that
+  presses that fast sees what a visitor would. The `click` and
+  `submit` listeners on `window` are no longer passive for this. Reflex tells a press on "Place order" from one on "+1" by a few words that the button says
+  ([what is never skipped](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)).
+- **A slow device gets the same decisions as a fast one.** A page that is busy hears of a press late. How far apart two
+  presses are is now told to Reflex by when the visitor pressed, without the time the app's own code took.
+- **Fewer false reports.** Each name has a limit of its own in the kinds of moments that may be healthy (`reportOwn`), fitted on
+  how many false names a visit gets, not on how many moments. A request that is told as failing is told once a minute for
+  its address, not once a try.
+- **The gate can differ by trigger and by mode.** A model's gate may carry `reportBy` (a report threshold per trigger) and
+  `guardInHeal` (the lower margin `discard`, `defer`, `coalesce` and `delay` need in heal mode, whose user accepts more
+  risk). `policy.thresholds` still wins; `rt.gates(trigger)` shows the values in force.
+- **`requests.crossOrigin: { own: ["api.example.com"] }`** names the hosts that are your own API: requests to them are
+  treated as the page's own origin. Every other origin stays observe-only, as before.
+- **The hold budget "auto" is 800 ms with Reflex**, all of it for what the chosen action waits for. With the text model it
+  stays 1.5 × its median latency, 150 to 800 ms.
+- **XHR gets repairs too.** `coalesce` shares an answer between XHRs that read it the same way, and an asynchronous GET or
+  HEAD that failed with 502, 503, 504, a network error or a timeout can be retried once (with Reflex up to three times, also
+  after another 5xx, 408 or 429), before the app hears of the failure (README, Known limitations, has the exact conditions). Listeners of a held XHR see the `xhr` as
+  `e.currentTarget`; before it was `null`.
+- **A held fetch is sent as it was at the call.** GenClass copies the options, headers and body during the call, so an app
+  may reuse its `URLSearchParams` or `FormData` at once; what cannot be copied cheaply (a stream, a buffer over 1 MB) is not
+  held and not sent again, nor is a buffer that was sent while GenClass could hold nothing (it was still loading). When your own `AbortSignal.timeout()` runs out only because GenClass held an answer that was
+  there in time, you get the answer (`x-genclass: held`).
+- **The breaker does not blame an action for a failure that was there before it.** An action on a subject that had already
+  failed on its own within the last 30 s no longer counts towards the breaker.
+- **GenClass can load before zone.js** (Angular): an XHR listener whose call waited for a decision runs in the zone it would
+  have run in, and GenClass's own listeners are no tasks of the app's zone.
+- **In observe, Reflex decides in hidden tabs too**, at once. The text model still waits until the tab is visible.
+- **Telemetry volume.** Nothing new is sent, but the limit of 30 decisions a minute belonged to the text model: a busy page
+  makes more decisions, all counted. To keep what is sent where it was, at most 30 detections a minute are sent with their
+  records ([TELEMETRY.md](TELEMETRY.md)); actions and vetoes always are.
+- **Removed: the export `IdleUnloadProvider`** (undocumented). `model.unloadAfterIdleMs` works as before.
+
 ## 0.3.6 (2026-12-26)
 
 - **GenClass sees the state of React apps again in the production builds of today's bundlers.** Vite 8.4.4 and later,

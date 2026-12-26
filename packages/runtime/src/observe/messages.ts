@@ -25,7 +25,8 @@ export interface MsgHost {
   event(name: string, data: Record<string, unknown>, op?: OpRec): void;
   /**
    * The delivery gate (runtime): `release` delivers the message, synchronously when nothing is salient or nothing
-   * can be held. `bodyNow` is the parsed message itself (in memory), for an analysis before the app's listeners run.
+   * can be held. `bodyNow` is the parsed message itself (in memory), for an analysis before
+   * the app's listeners run.
    */
   deliverMessage(
     o: { op: OpRec; channel: "websocket" | "eventsource"; message: { path: string; summary: string }; queuedAhead: number; body?: () => Promise<unknown>; bodyNow?: () => unknown },
@@ -60,21 +61,45 @@ export function messageSummary(data: unknown, redact: Redactor, parsed?: () => u
   return "binary";
 }
 
-/** A message's summary and parsed body, each computed on first use and kept. */
-export interface LazyMessage {
-  summary(): string;
-  body(): unknown;
-}
-
 /**
- * Text data (immutable) is summarised and parsed on first use; binary data is summarised now (its size, cheap, and a
- * transferred ArrayBuffer would read as empty later).
+ * A message's summary and parsed body, each computed on first use and kept. Text data (immutable) is summarised and
+ * parsed on first use; binary data is summarised now (its size, cheap, and a transferred ArrayBuffer would read as
+ * empty later), and so is a long text (its length): whoever keeps only the summary, as the trace does for its last 2,000
+ * operations, must not keep the message with it.
+ * (A class: an accessor in an object literal takes ten times as long to make, and there is one per message.)
  */
-export function lazyMessage(data: unknown, redact: Redactor): LazyMessage {
-  let parsed: { v: unknown } | undefined;
-  const body = () => (parsed ??= { v: typeof data === "string" ? parseJsonBody(data) : undefined }).v;
-  let summary: string | undefined = typeof data === "string" ? undefined : messageSummary(data, redact);
-  return { body, summary: () => (summary ??= messageSummary(data, redact, body)) };
+export class LazyMessage {
+  declare private parsed: { v: unknown } | undefined;
+  constructor(
+    readonly path: string,
+    private readonly x: unknown,
+    private readonly redact: Redactor,
+    /** The summary, when it is there already. */
+    private text = typeof x === "string" && x.length <= PARSE_MAX ? undefined : messageSummary(x, redact),
+  ) {}
+  /** For the trace: the summary, or what computes it. */
+  get detail(): string | (() => string) {
+    return this.text ?? (() => this.summary);
+  }
+  /** For an event: `rest` with the path and the summary, which is computed on first use. */
+  data(rest?: { type: string }): Record<string, unknown> {
+    const { path, text } = this;
+    if (text !== undefined) return { path, summary: text, ...rest };
+    const m = this;
+    return {
+      path,
+      get summary() {
+        return m.summary;
+      },
+      ...rest,
+    };
+  }
+  get body(): unknown {
+    return (this.parsed ??= { v: typeof this.x === "string" ? parseJsonBody(this.x) : undefined }).v;
+  }
+  get summary(): string {
+    return (this.text ??= messageSummary(this.x, this.redact, () => this.body));
+  }
 }
 
 interface Item {
@@ -121,8 +146,11 @@ export class MessageGate {
     this.addRaw(type, type === "close" || type === "error" ? this.orderOnly : this.intercept);
   }
 
+  private names = new Map<string, string>();
   private opName(type: string): string {
-    return this.channel === "websocket" ? `WS message ${this.path}` : type === "message" ? `SSE message ${this.path}` : `SSE ${type} ${this.path}`;
+    let s = this.names.get(type);
+    if (s === undefined) this.names.set(type, (s = this.channel === "websocket" ? `WS message ${this.path}` : type === "message" ? `SSE message ${this.path}` : `SSE ${type} ${this.path}`));
+    return s;
   }
 
   /** close/error events keep their place behind held messages. */
@@ -142,19 +170,9 @@ export class MessageGate {
     }
     let item: Item;
     try {
-      const msg = lazyMessage((e as MessageEvent).data, this.host.redact());
-      const op = this.host.startOp(this.opName(e.type), { cause: null, instant: true, detail: msg.summary, ...(this.scope ? { scope: this.scope } : {}) });
-      this.host.event(
-        `${this.channel === "websocket" ? "ws" : "sse"}.message`,
-        {
-          path: this.path,
-          get summary() {
-            return msg.summary();
-          },
-          type: e.type,
-        },
-        op,
-      );
+      const msg = new LazyMessage(this.path, (e as MessageEvent).data, this.host.redact());
+      const op = this.host.startOp(this.opName(e.type), { cause: null, instant: true, detail: msg.detail, ...(this.scope ? { scope: this.scope } : {}) });
+      this.host.event(`${this.channel === "websocket" ? "ws" : "sse"}.message`, msg.data({ type: e.type }), op);
       item = { ev: e, op, msg, ready: false, deciding: false };
     } catch {
       return; // tracing never breaks a channel
@@ -183,15 +201,10 @@ export class MessageGate {
       {
         op: item.op!,
         channel: this.channel,
-        message: {
-          path: this.path,
-          get summary() {
-            return msg.summary();
-          },
-        },
+        message: msg,
         queuedAhead: first ? 0 : this.queue.indexOf(item),
-        body: () => Promise.resolve(msg.body()),
-        bodyNow: () => msg.body(),
+        body: () => Promise.resolve(msg.body),
+        bodyNow: () => msg.body,
       },
       () => {
         if (sync) {

@@ -15,7 +15,10 @@ import { isSensitiveName, truncate } from "../util.js";
 interface UserSink {
   /** Record synthetic (isTrusted false) events too (test harnesses). Default false. */
   untrusted?: boolean;
-  user<T>(action: UserAction, handler?: () => T): T | undefined;
+  /** The visitor used a key or a button. */
+  acts?(e: Event): void;
+  /** (it may end the event: a second press that was not meant, src/reflex/second.ts) */
+  user(action: UserAction, e: Event, el: Element | null): void;
   /** Kind of the ambient op ("user", "task", "fetch", ...), or null when none. */
   ambientKind?(): string | null;
   /** Kind of the op whose code is running synchronously right now, or null. */
@@ -130,6 +133,9 @@ export function labelText(label: Element | null | undefined): string {
   return label ? clean(flatText(label, true)) : "";
 }
 
+/** An element with more elements inside is no control but a part of the page. */
+const MAX_INSIDE = 64;
+
 /** The visible name text of a non-field element. */
 function ownText(el: Element): string {
   const deep = !!shadowRootOf(el) || !!(el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot || el.tagName.toLowerCase() === "label";
@@ -139,7 +145,8 @@ function ownText(el: Element): string {
   } catch {
     hasControls = false;
   }
-  if (deep || hasControls) return clean(flatText(el, true));
+  // (as rendered, but not of a whole page: a click on its text would put all of it together for these few characters)
+  if (deep || hasControls || el.getElementsByTagName?.("*")[MAX_INSIDE]) return clean(flatText(el, true));
   return clean((el as HTMLElement).innerText ?? el.textContent);
 }
 
@@ -251,7 +258,8 @@ function insideIgnored(node: unknown): boolean {
   for (let i = 0; n && i < 1000; i++) {
     const el = n as unknown as Element;
     if (typeof el.hasAttribute === "function" && el.hasAttribute("data-genclass-ignore")) return true;
-    n = (n.parentNode ?? n.host ?? null) as (Node & { host?: Node }) | null;
+    // (`document.host` is the <img name="host"> of the page)
+    n = (n.parentNode ?? (n.nodeType === FRAGMENT_NODE ? n.host : null) ?? null) as (Node & { host?: Node }) | null;
   }
   return false;
 }
@@ -274,13 +282,27 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
   if (!doc || typeof doc.addEventListener !== "function") return null;
   const root: EventTarget = typeof (g as { addEventListener?: unknown }).addEventListener === "function" ? (g as unknown as EventTarget) : doc;
   const opts = { capture: true, passive: true } as AddEventListenerOptions;
+  // (a second press may end in the listener of these two)
+  const optsOf = (t: string) => (t === "click" || t === "submit" ? { capture: true, passive: false } : opts);
 
+  // the same number for the same element; one put in the place of the last (gone from the page, same name) keeps it
+  const ids = new WeakMap<Element, number>();
+  let count = 0;
+  let last: { el: Element; target: string; id: number } | null = null;
+  const named = (el: Element | null): { target: string; el?: number } => {
+    const target = describeElement(el);
+    if (!el) return { target };
+    let id = ids.get(el);
+    if (id === undefined) ids.set(el, (id = last && last.target === target && !last.el.isConnected ? last.id : ++count));
+    last = { el, target, id };
+    return { target, el: id };
+  };
   const onClick = (e: Event) => {
     const el = interactive(originOf(e));
     const detail = (e as MouseEvent).detail;
     // a disabled control does nothing by design: recorded for the flow expectations (never model-visible)
     const disabled = !!el && (el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true");
-    sink.user({ kind: "click", target: describeElement(el), ...(typeof detail === "number" && detail > 0 ? { clicks: detail } : {}), ...(disabled ? { data: { disabled: true } } : {}) });
+    sink.user({ ...named(el), kind: "click", ...(typeof detail === "number" && detail > 0 ? { clicks: detail } : {}), ...(disabled ? { data: { disabled: true } } : {}) }, e, el);
   };
   const onInput = (e: Event) => {
     const el = originOf(e) as HTMLInputElement | null;
@@ -292,7 +314,7 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
     if (!textLike) return;
     const sensitive = isSensitiveField(el);
     const value = sensitive ? "" : editable ? (el as unknown as HTMLElement).textContent ?? "" : el.value ?? "";
-    sink.user({ kind: "type", target: describeElement(el), value, sensitive });
+    sink.user({ ...named(el), kind: "type", value, sensitive }, e, el);
   };
   const onChange = (e: Event) => {
     const el = originOf(e) as HTMLInputElement | HTMLSelectElement | null;
@@ -303,11 +325,11 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
     if (tag === "select") {
       const s = el as HTMLSelectElement;
       const opt = s.selectedOptions?.[0];
-      sink.user({ kind: "change", target: describeElement(el), value: sensitive ? "" : clean(opt?.textContent ?? s.value), sensitive });
+      sink.user({ ...named(el), kind: "change", value: sensitive ? "" : clean(opt?.textContent ?? s.value), sensitive }, e, el);
     } else if (tag === "input" && (type === "checkbox" || type === "radio")) {
-      sink.user({ kind: "change", target: describeElement(el), value: (el as HTMLInputElement).checked ? "checked" : "unchecked" });
+      sink.user({ ...named(el), kind: "change", value: (el as HTMLInputElement).checked ? "checked" : "unchecked" }, e, el);
     } else if (tag === "input" && (type === "range" || type === "color" || type === "file")) {
-      sink.user({ kind: "change", target: describeElement(el), value: type === "file" ? "file" : sensitive ? "" : clean((el as HTMLInputElement).value), sensitive });
+      sink.user({ ...named(el), kind: "change", value: type === "file" ? "file" : sensitive ? "" : clean((el as HTMLInputElement).value), sensitive }, e, el);
     }
   };
   const onSubmit = (e: Event) => {
@@ -317,12 +339,13 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
       const name = clean(form.getAttribute("aria-label")) || clean(form.getAttribute("name")) || clean(idOf(form)) || clean(form.querySelector("h1,h2,h3,legend")?.textContent);
       target = name ? `form "${name}"` : "form";
     }
-    sink.user({ kind: "submit", target });
+    sink.user({ kind: "submit", target }, e, form);
   };
   const onKey = (e: Event) => {
     const k = (e as KeyboardEvent).key;
     if (k !== "Enter" && k !== "Escape") return;
-    sink.user({ kind: "key", key: k, target: describeElement(interactive(originOf(e))) });
+    const el = interactive(originOf(e));
+    sink.user({ ...named(el), kind: "key", key: k }, e, el);
   };
   const pairs: [string, (e: Event) => void][] = [
     ["click", onClick],
@@ -371,6 +394,7 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
   const shadowRoots: { deref(): EventTarget | undefined }[] = [];
   const WR = (globalThis as { WeakRef?: new <T extends object>(t: T) => { deref(): T | undefined } }).WeakRef;
   const adopt = (e: Event) => {
+    if (!stopped && e.isTrusted && e.type !== "input" && e.type !== "focusin") sink.acts?.(e);
     if (stopped || typeof e.composedPath !== "function") return;
     let path: EventTarget[];
     try {
@@ -383,7 +407,7 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
         const sr = n as unknown as ShadowRoot;
         if (!sr || sr.nodeType !== FRAGMENT_NODE || !sr.host || seenRoots.has(sr)) continue;
         seenRoots.add(sr);
-        for (const [t, fn] of local) sr.addEventListener(t, fn, opts);
+        for (const [t, fn] of local) sr.addEventListener(t, fn, optsOf(t));
         if (WR) shadowRoots.push(new WR(sr));
       }
       // before the app hears of a press that shows a password: isSensitiveField remembers the input
@@ -394,7 +418,7 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
   };
   const ADOPT_ON = ["focusin", "pointerdown", "mousedown", "click", "input", "keydown"];
   for (const t of ADOPT_ON) root.addEventListener(t, adopt, opts);
-  for (const [t, fn] of guarded) root.addEventListener(t, fn, opts);
+  for (const [t, fn] of guarded) root.addEventListener(t, fn, optsOf(t));
   return () => {
     stopped = true;
     for (const t of ADOPT_ON) root.removeEventListener(t, adopt, opts);

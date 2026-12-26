@@ -907,6 +907,34 @@ describe("interaction analytics: runtime `interactions` events (docs/runtime/ANA
   });
 });
 
+describe("actions only the Reflex model can choose (runtime 0.4.0: again, skip)", () => {
+  it("are counted and listed like any other action, never as measured checks", async () => {
+    const { sql } = setup();
+    const NAMES = ["again", "skip"];
+    const events: E[] = [sess()];
+    NAMES.forEach((action, i) => {
+      const id = `r${i}`;
+      const trigger = action === "skip" ? "press" : "delivery";
+      const tier = action === "skip" ? "guard" : "heal";
+      events.push({ t: "decision", seq: 10 + 3 * i, at: 2_000 + i, id, trigger, route: "/cart/:id", model: "reflex-1", latencyMs: 0, diagnosis: "stale", diagnosisConfidence: 0.9, action, confidence: 0.9, tier, ran: action, executed: true, acted: true, effectiveMode: "heal" });
+      events.push({ t: "detect", seq: 11 + 3 * i, at: 2_000 + i, decision: id, trigger, diagnosis: "stale", p: 0.9 });
+      events.push({ t: "action", seq: 12 + 3 * i, at: 2_001 + i, id: `x${i}`, decision: id, action, tier, trigger, outcome: "applied", reversible: false });
+    });
+    // a change shown before it was saved: its decision looks like any other inconsistency
+    events.push({ t: "decision", seq: 40, at: 3_000, id: "p1", trigger: "inconsistency", route: "/cart/:id", model: "reflex-1", latencyMs: 0, diagnosis: "inconsistent", diagnosisConfidence: 0.9, action: "resync", confidence: 0.9, tier: "heal", ran: "resync", executed: true, acted: true, effectiveMode: "heal" });
+    events.push({ t: "action", seq: 41, at: 3_001, id: "xp", decision: "p1", action: "resync", tier: "heal", trigger: "inconsistency", outcome: "applied", reversible: false });
+    await aggregate(sql.api, TOK, batchOf(events), NOW);
+    const s = await statsOf(sql);
+    const each = { again: 1, skip: 1, resync: 1 };
+    expect(bdOf(s, "intervention")).toEqual(each);
+    expect(bdOf(s, "acted_action")).toEqual(each);
+    expect(s.recent.map((r) => r.action).sort()).toEqual(Object.keys(each).sort());
+    // the measured checks are metrics of their own
+    expect(s.totals.checks ?? 0).toBe(0);
+    expect(s.breakdowns.check_kind ?? []).toEqual([]);
+  });
+});
+
 // ------------------------------------------------------------------------------------------ measured visual checks
 
 /** A summary as runtime 0.3.0-beta.5 sends it once the measured checks ran (src/visual/bridge.ts withChecks). */

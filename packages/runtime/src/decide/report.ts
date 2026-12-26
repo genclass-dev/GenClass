@@ -6,7 +6,7 @@
 // for possible detections (`detect: "possible"`), the runtime emits them `quiet`: the console only, no listener and
 // no report function.
 
-import type { ActionRecord, Clock, Decision, Expectation, Explanation, Report, TriggerKind } from "../types.js";
+import type { ActionRecord, Clock, Decision, ErrorReport, Expectation, Explanation, Report, TriggerKind } from "../types.js";
 
 const NOUN: Record<TriggerKind, string> = {
   mutation: "write",
@@ -18,6 +18,7 @@ const NOUN: Record<TriggerKind, string> = {
   transition: "state change",
   error: "error",
   ask: "question",
+  press: "press",
 };
 
 const LEAD: Record<string, string> = {
@@ -31,7 +32,12 @@ const LEAD: Record<string, string> = {
   hedge: "Worked around",
   rollback: "Repaired",
   resync: "Repaired",
+  again: "Repaired",
+  skip: "Ignored",
 };
+
+/** How the subject of a change the page showed before it was saved begins (situation/build.ts subjectOf): no relation broke. */
+const UNSAVED = "a change shown before it was saved";
 
 function an(word: string): string {
   return /^[aeiou]/i.test(word) ? `an ${word}` : `a ${word}`;
@@ -43,8 +49,9 @@ function p2(x: number | undefined): string {
 
 function noun(d: Decision): string {
   const n = d.trigger === "delivery" && !d.subject.startsWith("response") ? "message" : NOUN[d.trigger];
+  if (d.trigger === "inconsistency" && d.subject.startsWith(UNSAVED)) return UNSAVED;
   if (d.diagnosis === "expected") return an(n);
-  if (d.trigger === "inconsistency" && d.diagnosis === "inconsistent") return "inconsistent state";
+  if (d.trigger === "inconsistency" && d.diagnosis === "inconsistent") return d.subject.startsWith("relation") ? "inconsistent state" : d.subject;
   // Don't repeat a word the noun already carries ("slow request", not "slow slow request").
   return an(n.split(" ").includes(d.diagnosis) ? n : `${d.diagnosis} ${n}`);
 }
@@ -65,6 +72,7 @@ export function detectionLine(d: Decision): string {
     const would = d.candidate && d.candidate !== d.action && d.mass !== undefined ? `${d.candidate} ${p2(d.mass)} for permitted actions` : `${d.action} ${p2(d.confidence)}`;
     why = ` Not acted on (would have done ${would}): ${d.reason}.`;
   }
+  if (d.loading && !/still loading/.test(why)) why += " It happened while the model was still loading.";
   return `[GenClass] Flagged ${noun(d)}: ${topFact(d)}${why} (${d.diagnosis}, ${p2(d.diagnosisConfidence)})${d.detection === "possible" ? " (possible)" : ""}`;
 }
 
@@ -86,17 +94,14 @@ export class Reporter {
   private seen = new Map<string, { n: number; first: Report; timer: unknown }>();
 
   constructor(
-    private sink: Sink,
+    private readonly sink: Sink,
     private readonly clock: Clock,
     private readonly explain: (id: string) => Explanation | null,
     private readonly listener?: (r: Report) => void,
   ) {}
 
-  setSink(s: Sink): void {
-    this.sink = s;
-  }
-
-  private key(kind: string, d: Decision | undefined, a: ActionRecord | undefined, e?: Expectation): string {
+  private key({ kind, decision: d, action: a, expectation: e, error }: Report): string {
+    if (error) return `${kind}|${error.name}|${error.message}|${error.source}|${error.handled}`;
     if (e) return `${kind}|${e.kind}|${e.route}|${e.action.replace(/\d+(\.\d+)?/g, "n")}|${e.signature ?? ""}|${e.field ?? ""}|${e.after ?? ""}|${e.to ?? ""}`;
     const subj = (d?.subject ?? "").replace(/#\d+/g, "#").replace(/\d+(\.\d+)?/g, "n");
     return `${kind}|${a?.action ?? d?.action ?? ""}|${d?.diagnosis ?? ""}|${d?.trigger ?? ""}|${subj}|${d?.detection}`;
@@ -121,6 +126,12 @@ export class Reporter {
     return true;
   }
 
+  /** An error already printed came again: counted for its window's summary. */
+  again(error: ErrorReport): void {
+    const s = this.seen.get(this.key({ kind: "error", message: "", error }));
+    if (s) s.n++;
+  }
+
   /** End of a dedupe window: print how many identical reports were folded. */
   private flush(k: string): void {
     const s = this.seen.get(k);
@@ -136,17 +147,20 @@ export class Reporter {
     this.seen.clear();
   }
 
-  /** `quiet`: the console only (a possible detection nobody asked for: no listener, no report function). */
-  emit(r: Report, quiet = false): void {
+  /**
+   * `quiet`: the console only (a possible detection nobody asked for: no listener, no report function). Returns what the
+   * report function did (a promise, when it is an async one).
+   */
+  emit(r: Report, quiet = false): unknown {
     const sink = this.sink;
     try {
       if (!quiet) this.listener?.(r);
-      if (typeof sink === "function") return void (quiet || sink(r));
+      if (typeof sink === "function") return quiet || sink(r);
     } catch {
       /* listeners and report functions never break reporting or the app */
     }
     if (sink === "silent" || typeof sink === "function") return;
-    if (r.kind !== "status" && !this.dedupe(this.key(r.kind, r.decision, r.action, r.expectation), r)) return;
+    if (r.kind !== "status" && !this.dedupe(this.key(r), r)) return;
     const con = (globalThis as { console?: Console }).console;
     if (!con) return;
     const line = r.message;
@@ -161,7 +175,7 @@ export class Reporter {
       con.groupCollapsed(line);
       con.log("Facts:\n  " + ev.facts.join("\n  "));
       if (ev.timeline.length) con.log("Timeline:\n  " + ev.timeline.join("\n  "));
-      con.log("Situation sent to the model:\n" + ev.situationText);
+      con.log("The situation in words:\n" + ev.situationText);
       con.log("Answers:", ev.answers);
       if (r.action) {
         con.log(`Changed: ${r.action.changed}`);

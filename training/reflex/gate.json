@@ -1,0 +1,219 @@
+{
+ "kind": "gain",
+ "tauGain": 4,
+ "report": 0.87,
+ "reportBy": {
+  "mutation": 0.9,
+  "request": 0.94,
+  "delivery": 0.9,
+  "failure": 0.65,
+  "stall": 0.3,
+  "inconsistency": 0.99,
+  "transition": 0.84,
+  "error": 0.3
+ },
+ "guard": {
+  "default": 99.0,
+  "byTrigger": {
+   "mutation": 1.9,
+   "request": 0.8,
+   "delivery": 99.0,
+   "failure": 99.0,
+   "stall": 99.0,
+   "inconsistency": 99.0,
+   "transition": 99.0,
+   "error": 99.0
+  }
+ },
+ "heal": {
+  "default": 99.0,
+  "byTrigger": {
+   "mutation": 99.0,
+   "request": 0.4,
+   "delivery": 99.0,
+   "failure": 1.5,
+   "stall": 0.6,
+   "inconsistency": 0.8,
+   "transition": 99.0,
+   "error": 99.0
+  }
+ },
+ "guardInHeal": {
+  "default": 99.0,
+  "byTrigger": {
+   "mutation": 0.9,
+   "request": 0.7,
+   "delivery": 0.8,
+   "failure": 99.0,
+   "stall": 99.0,
+   "inconsistency": 99.0,
+   "transition": 99.0,
+   "error": 99.0
+  }
+ },
+ "profiles": {
+  "cautious": {
+   "kind": "gain",
+   "tauGain": 4,
+   "report": 0.94,
+   "reportBy": {
+    "mutation": 0.95,
+    "request": 0.96,
+    "delivery": 0.98,
+    "failure": 0.83,
+    "stall": 0.88,
+    "inconsistency": 0.99,
+    "transition": 0.94,
+    "error": 0.72
+   },
+   "guard": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 2.5,
+     "request": 1.0,
+     "delivery": 99.0,
+     "failure": 99.0,
+     "stall": 99.0,
+     "inconsistency": 99.0,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   },
+   "heal": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 99.0,
+     "request": 0.8,
+     "delivery": 99.0,
+     "failure": 1.5,
+     "stall": 0.6,
+     "inconsistency": 0.8,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   },
+   "guardInHeal": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 1.2,
+     "request": 0.7,
+     "delivery": 1.6,
+     "failure": 99.0,
+     "stall": 99.0,
+     "inconsistency": 99.0,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   }
+  },
+  "balanced": {
+   "kind": "gain",
+   "tauGain": 4,
+   "report": 0.87,
+   "reportBy": {
+    "mutation": 0.9,
+    "request": 0.94,
+    "delivery": 0.9,
+    "failure": 0.65,
+    "stall": 0.3,
+    "inconsistency": 0.99,
+    "transition": 0.84,
+    "error": 0.3
+   },
+   "guard": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 1.9,
+     "request": 0.8,
+     "delivery": 99.0,
+     "failure": 99.0,
+     "stall": 99.0,
+     "inconsistency": 99.0,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   },
+   "heal": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 99.0,
+     "request": 0.4,
+     "delivery": 99.0,
+     "failure": 1.5,
+     "stall": 0.6,
+     "inconsistency": 0.8,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   },
+   "guardInHeal": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 0.9,
+     "request": 0.7,
+     "delivery": 0.8,
+     "failure": 99.0,
+     "stall": 99.0,
+     "inconsistency": 99.0,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   }
+  },
+  "eager": {
+   "kind": "gain",
+   "tauGain": 4,
+   "report": 0.72,
+   "reportBy": {
+    "mutation": 0.8,
+    "request": 0.85,
+    "delivery": 0.81,
+    "failure": 0.3,
+    "stall": 0.3,
+    "inconsistency": 0.95,
+    "transition": 0.63,
+    "error": 0.3
+   },
+   "guard": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 0.9,
+     "request": 0.6,
+     "delivery": 1.2,
+     "failure": 99.0,
+     "stall": 99.0,
+     "inconsistency": 99.0,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   },
+   "heal": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 99.0,
+     "request": 0.4,
+     "delivery": 99.0,
+     "failure": 0.3,
+     "stall": 0.2,
+     "inconsistency": 0.4,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   },
+   "guardInHeal": {
+    "default": 99.0,
+    "byTrigger": {
+     "mutation": 0.9,
+     "request": 0.6,
+     "delivery": 0.7,
+     "failure": 99.0,
+     "stall": 99.0,
+     "inconsistency": 99.0,
+     "transition": 99.0,
+     "error": 99.0
+    }
+   }
+  }
+ },
+ "offsets": {}
+}

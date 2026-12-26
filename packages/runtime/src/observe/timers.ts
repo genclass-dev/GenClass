@@ -10,6 +10,8 @@ export interface TimerHost {
   global: Record<string, unknown>;
   ctx: Context;
   lazyTimer(parent: OpRec | null, label: string): LazyOp;
+  /** The app starts a timer of 100 ms or more, maybe a pause (errors.ts): what it returns is called when the timer fires. */
+  long?(ms: number): (() => void) | undefined;
 }
 
 type TimerFn = (fn: unknown, ms?: number, ...args: unknown[]) => unknown;
@@ -26,8 +28,10 @@ export function installTimers(h: TimerHost): (() => void) | null {
       const amb = h.ctx.peek();
       const parent = amb instanceof LazyOp ? amb.nearest : amb;
       const delay = Math.max(0, Number(ms) || 0);
+      const fired = delay >= 100 && kind === "timer" ? h.long?.(delay) : undefined;
       const label = kind === "timer" ? `timer ${delay < 1000 ? `${Math.round(delay)}ms` : secs(delay)}` : `interval ${secs(delay)}`;
       const cb = function (this: unknown, ...a: unknown[]) {
+        fired?.();
         h.ctx.stick(h.lazyTimer(parent, label));
         return (fn as (...x: unknown[]) => unknown).apply(this, a);
       };

@@ -2,9 +2,10 @@
 
 GenClass Runtime is a client-side intelligence layer for web apps. It runs entirely in the browser. It
 observes what the app is doing (user actions, async operations, network, state changes, errors, timing,
-causality, recent history), turns the current situation into a typed-question request for the local GenClass
-model (ONNX on WebGPU/WASM, cached in the browser), and acts on the answer through safe, generic, extensible
-actions.
+causality, recent history), turns the current situation into a typed-question request for a local GenClass
+model, and acts on the answer through safe, generic, extensible
+actions. Since 0.4.0 the built-in questions are answered by Reflex, a small network inside the package (section 10.1); the
+text model (ONNX on WebGPU/WASM, cached in the browser) is loaded only for questions that need words (section 10).
 
 ```ts
 import { GenClass } from "@genclass/runtime";
@@ -26,7 +27,9 @@ This file binds every workstream. If something here is wrong, tell the lead; do 
    feed situations, facts, the event log, the gate or the model.
 2. **Train/runtime parity.** The training data generator (`sim/`) drives the real runtime code (same trace,
    same facts, same serializer, same questions) in a deterministic virtual world. There is exactly one
-   implementation of situation building and serialization: `packages/runtime/src/situation/*`.
+   implementation of situation building and serialization: `packages/runtime/src/situation/*`. The same holds for Reflex:
+   its inputs come from one place, `packages/runtime/src/reflex/features.ts`, in training and in the page. Changing what
+   a feature means, or the list, needs a retrained `weights.ts`.
 3. **Determinism.** Runtime code never calls `Math.random`, `Date.now` or `performance.now` directly, and never
    schedules with the global `setTimeout`. It uses the injected `Clock` (section 3). IDs come from counters.
 4. **Honest evaluation.** The demos (`demos/`) and the generator (`sim/`) are built by different people who do
@@ -50,8 +53,9 @@ positives.** Three things kill the product, and the design answers each:
    action also requires the model's own diagnosis to say something is wrong; false-intervention rate on clean
    runs is a first-class metric in the sim test split and in every demo.
 2. **Performance.** Tiered detection: generic facts and learned baselines run always and cost ~nothing; the
-   model is consulted only for salient situations (triage), runs in a worker, loads at idle or lazily, and is
-   cached. Target a small runtime-specialist model (pruned vocabulary + int8 embeddings, ≤ 25 MB q8).
+   model is consulted only for salient situations (triage). The default engine (Reflex, 0.4.0) answers in the same task,
+   in plain JavaScript, so nothing waits for it. The text model runs in a worker, loads only when something needs it, and
+   is cached. Its target: a small runtime-specialist model (pruned vocabulary + int8 embeddings, ≤ 25 MB q8).
 3. **Magic without observability.** Developers must see exactly what GenClass observed and what it changed:
    one plain-English console line per detection/intervention with collapsible evidence, `explain(id)`, undo for
    reversible actions, responses marked with `x-genclass`, and a kill switch (`?genclass=off`).
@@ -89,7 +93,12 @@ packages/runtime/            @genclass/runtime (the library)          owner: COR
   src/plugins.ts             plugin API
   src/adapters/              react.ts, redux.ts, zustand.ts                       owner: CORE
   src/devtools/              in-page overlay panel (shadow DOM, vanilla)          owner: CORE
-  src/model/                 engine, packer, tokenizer, jev serializer, host, worker, loader   owner: MODEL
+  src/reflex/                the default engine (0.4.0): start.ts (first-load stub), index.ts, net.ts, features.ts,
+                             weights.ts (generated), senses.ts and the senses: late.ts (overlapping answers),
+                             press.ts (changes shown before they were saved), second.ts (the second press of a
+                             button), writes.ts (failed writes); lazy files  owner: MODEL
+  src/model/                 the text model: engine, packer, tokenizer, jev serializer, host, worker, loader
+                             (start.ts and lazy.ts load it on demand)                                owner: MODEL
   bin/genclass-runtime.mjs   CLI: fetch-model                                     owner: MODEL
   test/                      vitest (+ happy-dom); test/browser Playwright
 packages/runtime-model/      model card + files for the CDN package @genclass/runtime-model  owner: LEAD
@@ -115,10 +124,13 @@ export function createRuntime(options?: CreateOptions): Runtime;   // advanced/h
 interface InitOptions {
   mode?: "observe" | "guard" | "heal";       // default "observe" (§13, 2026-10-08). observe never changes execution.
   model?: {
+    engine?: "reflex" | "text";              // 0.4.0: default "reflex" (section 10.1); the fields below are the text
+                                             // model's, except that preload "lazy" delays Reflex too
     baseUrl?: string;                        // directory holding model.json (default: CDN of @genclass/runtime-model@<pinned>)
     device?: "auto" | "webgpu" | "wasm";     // default auto (webgpu+fp16 if shader-f16, else wasm+q8)
     worker?: boolean;                        // default true; inference in a module Worker, inline fallback
-    preload?: "eager" | "idle" | "lazy";     // default "idle": download when the browser is idle after load (cached
+    preload?: "eager" | "idle" | "lazy";     // default "idle": Reflex loads right after init, the text model with
+                                             // engine "text" when the browser is idle after load (cached
                                              // afterwards); "lazy": only when the first salient situation appears
   } | false;                                 // false: no model (observe-only), or bring your own `decider`
   report?: "console" | "silent" | ((r: Report) => void);   // default "console" (section 8)
@@ -203,7 +215,8 @@ AnswerOf<{type:"score"}>  = { type: "score"; score: number; confidence: number; 
 AskOptions = { about?: "now" | number /* op id */ | string /* store name */; timeoutMs?: number }
 ```
 
-`ask` uses the current situation (trigger `ask`) as the state. If the model is off it rejects with
+`ask` uses the current situation (trigger `ask`) as the state. The text model answers it: the first `ask` loads that model
+and waits for it (its own `timeoutMs` still applies). If the model is off it rejects with
 `GenClassUnavailableError`.
 
 ## 3. Clock, context, events, ops
@@ -272,6 +285,13 @@ completions raises a `transition` trigger with facts like "In the previous 317 c
 wrote cart.items and cart.total; this time it wrote only cart.items." Profiles are per app session (in memory),
 optionally persisted to `localStorage` behind `learn: { persist: true }`.
 
+One kind of evidence is kept for the tab by default (sessionStorage, `<learn.key>:late`): per endpoint, as a hash, how
+often a late answer took the newer one's place on the page and how often the app kept it out. The first late answer
+that does harm can only be named; what it proved protects the next one on the same page load, route and field. After a
+reload the counts remain: they inform the model, but never allow `discard`. Counts from earlier pages weigh at
+most 5, so what the app does now can outvote them; another runtime version or `learn.version` starts over;
+`learn.persist: false` keeps none.
+
 ## 5. Facts (generic, uniform per trigger)
 
 Facts are short English sentences produced by one module for every situation of a trigger kind, always the
@@ -297,12 +317,14 @@ Trigger kinds and their **applicable built-in actions** (the first is the passiv
 | trigger | subject | actions |
 |---|---|---|
 | `mutation` | a state write about to apply (held) | `apply`, `discard`, `defer` |
-| `request` | a fetch/XHR about to be sent | `send`, `coalesce`*, `delay`, `block`, `serve_cached`* |
+| `request` | a fetch/XHR about to be sent | `send`, `coalesce`*, `delay` (not with Reflex), `block`, `serve_cached`* |
+| `delivery` | a response or message about to reach the app | `deliver`, `discard`*, `defer`*, with Reflex `again`* (0.4.0) |
 | `failure` | a request failed (network error, timeout, 5xx, 429, 408) before the app sees it | `deliver`, `retry`*, `serve_cached`* |
 | `stall` | an in-flight request is far past its learned latency | `wait`, `hedge`* , `serve_cached`* |
 | `inconsistency` | a learned invariant broke at a settled point | `ignore`, `rollback`*, `resync`* |
 | `transition` | a completed op's state transition differs from its learned profile | `ignore`, `rollback`*, `resync`* |
-| `error` | uncaught error / unhandled rejection | `ignore`, `rollback`* |
+| `error` | uncaught error / unhandled rejection (0.4.0: also a report line of its own, a fact without a decision) | `ignore`, `rollback`* |
+| `press` | with Reflex (0.4.0): the visitor presses the same control again within 0.3 s and the first press made the app send something | `hear`, `skip`* |
 | `ask` | developer question | (no actions) |
 
 `*` = only offered when applicable (an identical request exists; a cached good response exists; the body is
@@ -351,17 +373,23 @@ state must pack to ≤ 1,000 tokens with the GenClass tokenizer; truncate timeli
 | `discard` | guard | drop this write and keep the current state | drop; `set` caller is not notified; undo = apply it now |
 | `defer` | guard | hold this write until the related in-flight operations finish, then decide again | re-trigger when they settle (max 2 defers, then apply) |
 | `send` | passive | send the request now | pass through |
-| `coalesce` | guard | do not send; reuse the result of the identical request that is in flight or just finished | share a clone of that response |
+| `coalesce` | guard | do not send; reuse the result of the identical request that is in flight or just finished | share a clone of that response; with Reflex never a write, except the renewal of a login that several requests refused with a 401 ask for, at an address where each earlier renewal on this page brought another refresh token in place of the one it was sent with (API.md), and never a read whose twin was asked for before a write of this page to its own origin was done (0.4.0); with the text model or an app's own decider not for writes one piece of code sent in a row or in one go, across another write to that address, nor an answer that already led to another write, nor a write the user asked for again after its answer was there, or one that went through before on this page (0.4.0); a twin that hangs is not waited for longer than 8 s (0.4.0: less where a repeat is safe) |
 | `delay` | guard | wait before sending, backing off so the service can recover | wait min(250 ms · 2^streak, 8 s), then send |
 | `block` | heal | do not send; fail this request immediately | resolve with a 503 `Response`, header `x-genclass: blocked` (XHR: status 503) |
-| `serve_cached` | heal | answer with the last successful response for this request instead | cached clone, header `x-genclass: cached` |
+| `serve_cached` | heal | answer with the last successful response for this request instead; before a request is sent only while its endpoint is failing or the browser is offline, and no identical request is on its way (0.4.0) | cached clone, header `x-genclass: cached` |
 | `deliver` | passive | pass the failure to the application as it is | pass through |
 | `retry` | heal | retry the request after a short backoff | re-issue (same input), backoff min(200 ms · 2^attempt, 5 s); the retry is a new attempt |
 | `wait` | passive | keep waiting for the request | none |
 | `hedge` | heal | send a second identical request and use whichever answers first | idempotent GETs only |
 | `ignore` | passive | leave the state as it is | none |
 | `rollback` | heal | restore the affected state to its last consistent snapshot | write snapshot back (cause = genclass op); undo = restore the pre-rollback values |
-| `resync` | heal | reload the affected state from its source | call the store's `resync` handler |
+| `resync` | heal | reload the affected state from its source | call the store's `resync` handler, also for a change shown before it was saved (0.4.0) |
+| `again` | heal | (Reflex only, 0.4.0) let it through and, when the page falls back to older data, show the newest once more | hand the newest over once more |
+| `hear` | passive | (Reflex only, 0.4.0) pass the press on to the page | none |
+| `skip` | guard | (Reflex only, 0.4.0) keep this second press from the page: it was not meant | end the event in the capture phase of `window`, before its listener returns. The press is gone: GenClass never presses anything itself, whatever becomes of the first one. Asked only about a press less than 0.3 s after the one before it; every later one is heard |
+
+"Reflex only": offered when the decider has senses (`decider.senses`), never in a text model's situation, whose text is
+frozen (section 0).
 
 Guard-tier actions are minimal and reversible (they withhold, deduplicate or slow something down; they never
 invent data or fail a request). Heal-tier actions change what the app receives or restore state. Plugin
@@ -376,7 +404,7 @@ The response cache keeps the last good response per GET identity (≤ 256 KB eac
 interface PolicyOptions {
   thresholds?: { report?: number; guard?: number; heal?: number };  // defaults 0.6 / 0.9 / 0.8
   allow?: string[]; deny?: string[]; // action names
-  holdBudgetMs?: number;             // default 300: max time a write/request waits for the model
+  holdBudgetMs?: number | "auto";    // default "auto": 800 with an engine that answers at once, else from the model's latency
   holdUserWrites?: boolean;          // default false
   maxActionsPerMinute?: number;      // default 60 non-passive actions; beyond it run passive and emit a warning
 }
@@ -388,6 +416,31 @@ minus denied ones (and only allowed ones, if `allow` is set). The candidate is t
 is that sure some permitted action beats doing nothing, which is robust when two good actions such as
 `discard`/`defer` split the mass), the model's top diagnosis is not `expected` (unless `requireDiagnosis: false`),
 it is under the rate limit, and the decision arrived within the hold budget (else late-revert rules apply).
+
+**The model's own gate.** A model may ship a gate with its weights (`meta.json` → `gate`; for Reflex in
+`src/reflex/weights.ts`). It replaces the defaults above; what the app sets in `policy.thresholds` wins over it.
+
+```ts
+interface ModelGate {
+  kind?: "mass" | "gain";      // "mass" (default): the summed probability above; "gain": tauGain · ln(p(action) / p(passive))
+  tauGain?: number;            // the scale of the estimated gain, in cost units
+  report?: number;             // probability a diagnosis needs to be a likely detection
+  reportBy?: { [trigger]: number };                           // 0.4.0: the same per trigger; wins over `report`
+  guard?: { default?: number; byTrigger?: { [trigger]: number } };  // probability (mass) or margin (gain)
+  heal?: { default?: number; byTrigger?: { [trigger]: number } };
+  guardInHeal?: { default?: number; byTrigger?: { [trigger]: number } };   // 0.4.0, see below
+  reportOwn?: { ["trigger/diagnosis"]: number };              // 0.4.0: the same for one name in one kind of moment; wins over both
+  reportFlip?: number;         // 0.4.0: the report threshold after an older answer was seen to take the newer one off the page
+  price?: { guard?: number; heal?: number; [trigger]?: number };   // 0.4.0, gain, per mode or for one trigger: this times p(expected) is added to the margin
+  own?: { guard?: { ["trigger/action"]: number }; heal?: { ... } };   // 0.4.0, gain, per mode: a higher margin of one action
+  profiles?: { cautious?; balanced?; eager? };                // the same fields per aggressiveness profile
+}
+```
+
+`guardInHeal` (0.4.0) is the value the guard-tier actions (`discard`, `defer`, `coalesce`, `delay`) need while the
+effective mode is `heal`: an app that chose heal accepts more risk, so it may be lower than `guard`. It only ever lowers
+(the smaller of the two counts), and an app's own `policy.thresholds.guard` wins over both. `rt.gates()` returns the
+values in force, `rt.gates(trigger)` those of one trigger.
 
 Every model decision produces a `Decision { id, trigger, subject, at, latencyMs, model, diagnosis,
 diagnosisConfidence, diagnosisProbabilities, action, confidence (= probabilities[action]), probabilities,
@@ -405,8 +458,8 @@ every non-passive action that ran. Decisions are kept in a ring buffer (200).
 
 **Reporting.** `report: "console"` prints one line per detection and per intervention, in the style of §0.5,
 built from the decision's facts with generic templates per action/diagnosis (reporting only, never decisions),
-followed by a collapsed group with the evidence (facts, timeline, the exact situation text sent to the model,
-answer probabilities, the ActionRecord's `changed`, how to undo, and how to deny that action). Repeated
+followed by a collapsed group with the evidence (facts, timeline, the situation text (exactly what the text model reads;
+Reflex reads numbers about the same moment), answer probabilities, the ActionRecord's `changed`, how to undo, and how to deny that action). Repeated
 identical reports are rate-limited (summarised as "×N in the last minute"). A custom function receives
 `Report { kind: "detect" | "intervene" | "status"; message: string; decision?: Decision; action?: ActionRecord }`.
 `explain(id)` returns `Explanation { decision, situationText, facts, timeline, answers, action?, changed? }`.
@@ -419,6 +472,10 @@ interface DecisionProvider {
   evaluate(req: { trigger: TriggerKind; state: JevState; questions: Record<string, Question> }): Promise<Record<string, Answer>>;
   onStatus?(fn: (s: ModelStatus) => void): () => void;
   dispose?(): void;
+  // 0.4.0, optional: an engine that answers in the same task (Reflex). `live` gives it the runtime's own numbers.
+  read?(live: LiveTrace): unknown;
+  now?(req: EvaluateRequest, live: LiveTrace): Record<string, Answer> | null;   // null: ask `evaluate` instead
+  asks?(): Promise<void>;                                // what an app's own question waits for (the text model)
 }
 ```
 `createRuntime({ clock, global, decider, observe, ... })` lets tests and the sim run headless: `global` is the
@@ -440,7 +497,9 @@ interface ActionDef { name: string; description: string; on: TriggerKind[]; risk
 interface StandingQuestion { id: string; on: TriggerKind[]; question: Question; onAnswer?(a: Answer, ctx): void }
 ```
 
-## 10. Model (`src/model/**`, owner MODEL)
+## 10. Text model (`src/model/**`, owner MODEL)
+
+Since 0.4.0 it is loaded only when something needs words (section 10.1) or with `model.engine: "text"`.
 
 Port of the GenClass extension engine (`research/extension/genclass/src/core/{engine,packer,tokenizer,serialize,pyutil,runtime}.js`,
 read-only reference) to TypeScript,
@@ -455,17 +514,48 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
 - CLI `npx @genclass/runtime fetch-model <dir> [--from <url>]` downloads a model directory (Node fetch, follows
   redirects) so apps can self-host (`model: { baseUrl: "/genclass-model/" }`).
 - Preload modes (`eager` | `idle` via `requestIdleCallback` with a timeout fallback | `lazy` on the first
-  `evaluate`/`ready`); a decision requested while the model is still loading fails open immediately (passive). In
-  observe (0.3.0), where nothing is held and the possible tier is in force, a salient situation raised while the model
-  loads or reloads, or while the tab is hidden, is built at its trigger and decided once the model is ready and the
-  tab visible (at most 32 wait, oldest first; a dropped one counts as fail-open `not-ready`); such a decision only
-  detects, at the possible tier at most, and never acts. A hidden tab never loads or reloads the model (OPTIONS-SPEC
-  §5.3).
+  `evaluate`/`ready`; these are the modes with `engine: "text"`); a decision requested while the model is still loading fails open immediately (passive). A
+  salient situation raised while the model loads or reloads is kept as it was and decided once the model is ready, for the
+  report only, in every mode (0.4.0); in observe with the possible tier in force, one raised while the tab is hidden is
+  kept until the tab is visible, at the possible tier at most (0.3.0). At most 32 wait, oldest first. Such a decision
+  never acts. A hidden tab never loads or reloads the model (OPTIONS-SPEC §5.3).
 - Size target for the runtime model: ≤ 25 MB q8 (lead prunes the vocabulary and quantises embeddings at export;
   the tokenizer/packer must work with a pruned `tokenizer.json`, i.e. no hardcoded vocab size or marker ids:
   read them from the files).
 - Until the runtime model exists, develop against the v0.1 GenClass ONNX
   (`https://github.com/MeharPro/GenClass/releases/download/v0.1.0/`, files listed in `research/extension/genclass/src/model/model.json`).
+
+### 10.1 Reflex, the default engine (`src/reflex/**`, 0.4.0)
+
+- **What it is.** A small fully connected network (about 440,000 parameters of 6 bits) in plain JavaScript. It answers the two
+  built-in questions (`action`, `diagnosis`) in the caller's task: no worker, no WebAssembly, no ONNX Runtime, no queue,
+  no per-minute limit. `start.ts` is the first-load stub; `index.ts` and `weights.ts` are separate lazy files of the
+  package, loaded right after init (`preload: "lazy"`: at the first salient situation), on every device. `index.ts` also
+  carries `src/situation/` (facts, texts, questions); without Reflex that is the file `dist/situation/index.js`.
+- **What it reads.** About 350 numbers and yes/no facts about the moment (`features.ts`), never a name, an address or a
+  text. So renaming an endpoint cannot change a decision, and it cannot tell an order from an add-to-cart by its name. One
+  exception: at a second press (`press`) a few flags say whether the button's words mean one order, one more, one step or undo.
+  GraphQL operations share one address, so each counts as an endpoint of its own (told apart by a hash of its name, in
+  memory only), and the size of such a request is that of its variables.
+- **It is still the model that decides** (section 0 rule 1): `features.ts` computes generic facts, the weights map them to
+  a diagnosis and an action, and the gate of section 8 applies.
+- **When the text model comes in.** For `rt.ask`, `rt.decide`, standing questions, and situations that offer an app's own
+  action or a plugin's diagnosis (until the text model is there, Reflex decides those without the app's own names); for
+  everything with `model.engine: "text"`, with a customised `vocabulary`, or when Reflex's files cannot load (one
+  console warning).
+- **Late answers** (`late.ts`, loaded with it): the evidence of section 4 and the `delivery` repair `discard` for answers
+  that no visible state explains.
+- **Merging identical requests** (section 7, `coalesce`): of writes only the renewal of a login that uses up its token. No read gets an answer that was
+  asked for before a write of the page was done.
+- **Asked at the press** (`second.ts`, loaded with it): the trigger `press`, once for each press that comes less
+  than 0.3 s after the one before it (0.2 s on a checkbox or switch). Any later press is heard and nothing is asked. One that is heard
+  goes on as if nobody had asked, and its request is judged as every request is. One that is skipped is gone. In observe a
+  finding about a press and one about its request are one mistake: one report for each press that was one too many, the surer
+  of the two; what is done about the request is the report then, and another request of that press that is likely one too many
+  is told as well. When the page goes, what waits to be told is told at once.
+- **The visitor's clock** (`src/trace/acts.ts`): how far two presses are apart, or an answer and the press after it, is told
+  to Reflex by when the visitor pressed (`event.timeStamp`), without the time the app's own code ran for a press. So the
+  numbers do not depend on how fast the device is. The facts of the text model keep the times at which the page got to it.
 
 ## 11. Training data generator (`sim/`, owner SIM)
 

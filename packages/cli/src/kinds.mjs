@@ -139,6 +139,8 @@ export const ACTION_NAMES = {
   hedge: "Sent a backup request",
   rollback: "Rolled back a write",
   resync: "Re-synced state",
+  again: "Showed the newest data again",
+  skip: "Ignored a second press",
   check_fix: "Fixed a measured check",
 };
 

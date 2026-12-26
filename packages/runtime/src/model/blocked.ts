@@ -66,13 +66,13 @@ export function blockedFetch(error: string | undefined, violations: readonly Csp
   return { url, origin, csp: false };
 }
 
-/** The one warning the runtime prints for a blocked model download. */
-export function blockedMessage(b: BlockedFetch): string {
+/** The one warning the runtime prints for a blocked model download. `rest`: what still works. */
+export function blockedMessage(b: BlockedFetch, rest = "GenClass keeps running without a model (observing only)."): string {
   const why = b.csp
     ? `was blocked by this page's Content-Security-Policy${b.directive ? ` (${b.directive})` : ""}`
     : "could not be fetched (most likely a Content-Security-Policy connect-src without it; an extension or the network can also block it)";
   return (
-    `The model could not load: ${b.origin} ${why}. GenClass keeps running without a model (observing only). ` +
+    `The model could not load: ${b.origin} ${why}. ${rest} ` +
     `Fix: self-host the model and ONNX Runtime files (npx @genclass/runtime fetch-model public/genclass-model, then ` +
     `GenClass.init({ model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" } })), or allow ${b.origin} in the CSP's connect-src. ` +
     `Blocked: ${b.url}`

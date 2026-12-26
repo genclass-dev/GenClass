@@ -190,7 +190,7 @@ describe("versions and modes", () => {
     expect(documented).toBeTruthy();
     expect(isRangeWithin(documented as string, RUNTIME_RANGE)).toBe(true);
     expect(isRangeWithin(runtime.version, RUNTIME_RANGE)).toBe(true);
-    expect(isRangeWithin("0.4.0", RUNTIME_RANGE)).toBe(false);
+    expect(isRangeWithin("0.5.0", RUNTIME_RANGE)).toBe(false);
   });
 
   it("reads the mode of every /auto entry", () => {

@@ -282,7 +282,7 @@ describe("findings: labelled as measured checks (VISUAL.md 1, 9.1, 9.2)", () => 
     expect(f.message).not.toMatch(/\(\w+, \d\.\d\d\)/);
     expect(f.details.join("\n")).toContain("This is a measured check with a fixed threshold, not a model finding.");
     expect(f.details.join("\n")).toContain('visual: { ignore: ["p.a"] }');
-    expect(f.details.join("\n")).not.toContain("Situation sent to the model");
+    expect(f.details.join("\n")).not.toContain("The situation in words");
     // the advertised configuration is one that actually turns fixes on
     const withPlan = toFinding(draft({ plan: { type: "color", kind: "text-invisible", el: {} as Element, color: "rgb(0, 0, 0)", fill: false, target: 4.5, bg: "#ffffff" } }), ctx);
     expect(withPlan.details.join("\n")).toContain('visual: { on: true, fix: true }');

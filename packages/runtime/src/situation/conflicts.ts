@@ -85,7 +85,7 @@ function inChain(env: SitEnv, x: OpRec, writer: number | null): boolean {
 }
 
 /** F's value now differs from its value when X started (unknown history counts as changed). */
-function netChanged(env: SitEnv, x: OpRec, path: string, log: LogEntry[]): boolean {
+export function netChanged(env: SitEnv, path: string, log: LogEntry[]): boolean {
   if (!log.length) return false;
   const f = env.hub.field(path);
   const first: FieldHist | undefined = f?.hist.find((h) => h.seq === log[0].seq);
@@ -115,7 +115,7 @@ export function newerConflict(env: SitEnv, x: OpRec, path: string): Conflict | n
     if (!w || w.kind === "user" || w.start <= x.start) continue;
     newest = w;
   }
-  if (!newest || !netChanged(env, x, path, log)) return null;
+  if (!newest || !netChanged(env, path, log)) return null;
   return { path, kind: "newer", writer: newest, count: log.length, t: log[log.length - 1].t };
 }
 

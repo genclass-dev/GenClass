@@ -108,10 +108,6 @@ export class DeciderQueue {
     private readonly onError?: (e: unknown) => void,
   ) {}
 
-  get length(): number {
-    return this.q.length;
-  }
-
   /** Items waiting (not counting the one being computed). */
   get waiting(): number {
     return this.q.length;
@@ -138,6 +134,7 @@ export class DeciderQueue {
 
   submit(req: EvaluateRequest, deadline?: number, stale?: () => boolean, late?: (r: DecideResult) => void): Promise<DecideResult | null> {
     return new Promise((resolve) => {
+      if (this.disposed) return resolve(null);
       const item: QueueItem = { req, resolve, seq: ++this.seq, t0: this.clock.now() };
       if (deadline !== undefined) item.deadline = deadline;
       if (stale) item.stale = stale;

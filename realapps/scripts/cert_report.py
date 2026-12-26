@@ -13,7 +13,7 @@ import collections, glob, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from evalset import PASSIVE, classify  # noqa: E402
 
-TRIGGERS = ["request", "delivery", "mutation", "failure", "stall", "inconsistency", "transition", "error"]
+TRIGGERS = ["request", "delivery", "mutation", "failure", "stall", "inconsistency", "transition", "error", "press"]
 
 
 def main():

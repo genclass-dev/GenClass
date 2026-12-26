@@ -1,6 +1,6 @@
 // Situation v2: decide at the network boundary (the `delivery` trigger), never hold store writes by default.
 import { describe, expect, it, vi } from "vitest";
-import { messageSummary } from "../src/observe/messages.js";
+import { LazyMessage, messageSummary } from "../src/observe/messages.js";
 import { defaultRedact } from "../src/util.js";
 import type { Answer, EvaluateRequest, Op } from "../src/types.js";
 import { stateText } from "../src/situation/serialize.js";
@@ -408,6 +408,17 @@ describe("delivery: push messages are parsed and summarised only when read (INTE
     const d = s.decider.calls.find((c) => c.trigger === "delivery")!;
     const summary = messageSummary(text, defaultRedact);
     expect(stateText(d.state)).toContain(summary); // the model reads the same summary as before
+  });
+
+  it("the trace keeps the length of a long text, not the text", () => {
+    const m = (text: string) => new LazyMessage("/feed", text, defaultRedact);
+    const value = (x: LazyMessage) => Object.getOwnPropertyDescriptor(x.data({ type: "message" }), "summary")!.value as unknown;
+    const long = m(`["${"x".repeat(100_000)}"]`);
+    expect([long.detail, value(long)]).toEqual(["100004 chars", "100004 chars"]);
+    expect(long.body).toEqual(["x".repeat(100_000)]); // the decision still reads it
+    const short = m('["x"]');
+    expect([typeof short.detail, value(short)]).toEqual(["function", undefined]);
+    expect(short.data({ type: "message" })).toEqual({ path: "/feed", summary: short.summary, type: "message" });
   });
 
   it("outgoing sends: a text send is summarised when read; binary sizes are taken at send time", async () => {

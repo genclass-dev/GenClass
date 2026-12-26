@@ -58,8 +58,19 @@ they stay consistent across machines.
 the UI adapters, and that fails until those files exist. `gen.js` flags: `--rows N`, `--out DIR`, `--seed S`
 (first scenario seed), `--workers W` (`worker_threads`), `--max-points K` (labelled decisions per trajectory,
 default 6), `--test-keep F` (fraction of held-out trajectories kept, default 0.33), `--explore X` (exploration
-scale, default 1), `--no-ask`, `--sample`, `--allow-fake` (test double, never for training). Outputs:
+scale, default 1), `--no-ask`, `--sample`, `--allow-fake` (test double, never for training). For Reflex: `--triggers a,b`
+(label only these decisions: `failure`, `delivery/again` or `press/skip` where that action is offered, `delivery:u.` where such numbers are known), `--earlier S` (that share of the visits had earlier ones in the same tab),
+`--short` (visits of 4 to 20 s: most real visits are short, so most first orders are the first of their kind on the
+page), `--repeats` (label only writes that the answer of an equal one could serve), `--parts` and `--chunk N` (finished
+files of N trajectories, usable while it runs), `--split test` (only visits of held-out programs), `--extra S` (share
+of the visits with one of the later feature kinds, default 0: every seed gives the visit it always gave). Outputs:
 `train.jsonl`, `dev.jsonl`, `test.jsonl` and `stats.json`.
+
+Two more tools: `dist/visits.js` runs whole visits with and without a model (`--sum none.jsonl with.jsonl` prints, per
+kind of app, how many ended wrong, how many of those were repaired, how many right ones were made wrong, and how many went
+clearly better or worse), and
+`dist/shares.js` counts what a batch teaches (time, which questions about which requests, what was offered, the names
+of late answers).
 
 ## The world
 
@@ -68,9 +79,13 @@ scale, default 1), `--no-ask`, `--sample`, `--allow-fake` (test double, never fo
 | event loop | `src/loop.ts` | Macrotasks ordered by (virtual time, seq). After each one, a real `setImmediate` turn drains all microtasks (undici `Response` body reads settle in microtasks; verified), then `afterTask` hooks run. No real time anywhere. |
 | PRNG | `src/rng.ts` | sfc32 with *keyed* forks: `fork(label)` derives from the construction seed, never from draw order. Latency for a request is keyed by (seed, request identity, occurrence of that identity), so forcing an action never shifts unrelated draws. |
 | server | `src/net/server.ts` | Collections, versioned documents, counters, sessions. Routed endpoints with real semantics: non-idempotent POSTs duplicate, versioned PUTs return 409, `Idempotency-Key` replay, partial-failure bulk ops, rotating refresh tokens, full-object echoes. Item ids are content-derived, so the same intent gets the same id in every run and a duplicate gets a new one. |
-| network | `src/net/network.ts` | `fetch` returns real `Response` objects after virtual latency, honours `AbortSignal`, and network errors are `TypeError`. Latency is lognormal per endpoint kind, with per-endpoint personalities, spikes, slow periods, capacity overload (503/429/latency), per-endpoint rate limits with or without `retry-after`, outages (503/500/502, network error, hang until the gateway timeout, empty lists), replica lag, server bugs (dropped/null fields, empty lists, HTML instead of JSON) and transient 5xx (some after the write committed). Live updates use a `WebSocket` class on `global` (`wss://host/ws/<path>`, messages in order per topic), so the runtime's websocket observer attributes push-driven writes to their message. |
+| network | `src/net/network.ts` | `fetch` returns real `Response` objects after virtual latency, honours `AbortSignal`, and network errors are `TypeError`. Latency is lognormal per endpoint kind, with per-endpoint personalities, spikes, slow periods, capacity overload (503/429/latency), per-endpoint rate limits with or without `retry-after`, outages (503/500/502, network error, hang until the gateway timeout, empty lists), replica lag, server bugs (dropped/null fields, empty lists, HTML instead of JSON) and transient 5xx (some after the write committed). What a gateway answers (502, 503, 504, a broken connection, a timeout) comes after the write was saved in 5 to 20% of cases, by scenario. An outage may hit only a share of the requests (`Outage.p`). In 70% of scenarios the browser sends one GET per address at a time, for at most 20 s, as Chrome does (`cache: "reload"` and `"no-store"` go past it). When the network goes away, requests on their way fail at once, although the server may have them; `online` comes when the last window is over. Live updates use a `WebSocket` class on `global` (`wss://host/ws/<path>`, messages in order per topic), so the runtime's websocket observer attributes push-driven writes to their message. |
+| XMLHttpRequest | `src/net/xhr.ts` | In 25% of scenarios the app sends everything with `XMLHttpRequest` (states, events, `timeout`, `abort`), as axios does. |
 | apps | `src/app/**` | Programs built from 15 feature combinators: real `async` code against the runtime-instrumented `fetch`, runtime atoms and timers. |
-| users | `src/app/feature.ts` (`UserModel`), `features/*.session` | Personas with per-key typing (lognormal, bursts, typos with backspace), think times, accidental double clicks, impatient re-clicks (only while the operation is still pending), intentional repeats (adding the same thing twice, quick corrections, rapid +1 clicks), navigation and idle stretches. |
+| users | `src/app/feature.ts` (`UserModel`), `features/*.session` | Personas with per-key typing (lognormal, bursts, typos with backspace), think times, accidental double clicks, impatient re-clicks (only while the operation is still pending), intentional repeats (adding the same thing twice, quick corrections, rapid +1 clicks), navigation and idle stretches. In programs from seed 1,000,000,000 on, any control is sometimes pressed again on purpose (`src/app/again.ts`: by what its name says it is for, with the published times), and again when nothing came of it (`when: "failed"`: its requests failed, and those of a slip right after it; who presses while there is no answer yet is impatient, however long he waited). One Enter in 25 on a button is held down (500 ms, then every 33 ms). Times are drawn anew until they are within their limits, so that no limit is a time of its own. |
+| page | `src/run/dom.ts`, `src/run/page.ts` | A small DOM with what the runtime's senses use: elements, texts, attributes, `isConnected`, focus, events that are captured and bubble, simple selectors, `MutationObserver` (told in a microtask). The app's stores are drawn on it by one of four renderers (keyed, by index, append only, all anew), and the user's steps are real events on its elements. As in a browser, a click and the submit or change it makes, and Enter and its click, are operations of their own, each with its event; a switch that is a button is clicked; a click that is stopped on its way submits and ticks nothing. Where a press lands goes by the time since the last one there (`landing`), not by whether it was meant. Nothing is drawn while no one looks at the page or listens to it. A selector or an observer option that is not modelled throws. |
+| second presses | `src/run/presses.ts` | Trigger `press`: may the app hear of the same press once more (`hear`, `skip`)? The library asks (0.4.0, `src/reflex/second.ts`), and needs its answer in the same task: `decider.now` gives it, forced or explored as any other. A runtime that does not know the trigger yet has a stand-in here that asks in its place. In half of the visits (70% with `--triggers press/skip`) presses that nobody meant are kept from the app, as a good network does, but for one in ten. In the others the app hears them all: that is what a page looks like where nothing is skipped yet. |
+| streams | `src/net/streams.ts`, `src/run/push.ts` | What a server says over `WebSocket` and `EventSource`: 14 ways to frame a message, marks (id, sequence, version, clock) under made-up names, and faults: a message twice, in the wrong order, lost, an answer to a reconnect that repeats all, some or nothing. |
 | scenario | `src/world/scenario.ts` | seed → domain, 1–3 features (+30% background noise), naming, API envelope style, id style, chaos level, persona, session (20–75 s, or 2–5 min for 15% of scenarios, with a calm warm-up of 30–60% so baselines, invariants and transition profiles get learned), external events (other users, metric drift; some correlated with the user's own edits), ask-probe times, wording, and the situation size `situation.budget` (40% 3,200 chars for WebGPU, 30% 2,000 for WASM ≥ 4 threads, 30% 1,000 for single-thread WASM (compact questions at ≤ 1,400); recorded in `meta.budget`, with per-budget stats in `stats.json` under `by_budget`). |
 
 ### Program space
@@ -104,6 +119,18 @@ scale, default 1), `--no-ask`, `--sample`, `--allow-fake` (test double, never fo
 | bulk | per-id results | assume all succeeded (client diverges from server), counts partial |
 | auth (expiring tokens) | single-flight refresh | one refresh per 401 → rotated token → forced logout |
 | benign (background) | — | presence heartbeats (identical requests by design), beacons whose failures the app ignores, config prefetch, harmless uncaught errors (`ResizeObserver loop…`, `Script error.`) |
+| record (changes in place; `--extra`) | drop answers for a record changed again since, one change after another, rollback, key | PATCH that sets, PATCH that adds (`{delta: 1}`, `{op: "add"}`), PUT; the answer is the whole record, the changed fields, the body, an id and version, or nothing; the server writes values its own way; blind retry of a sum; the visitor presses again after an error; a login that changes |
+| booking (create and list; `--extra`) | button guard, key per press or per entry, lists in order | the new entry is in the list at once, up to 2.5 s later, or not on the page that is read; POST answered with the entry, an id or nothing; nested body; equal entries on purpose and by others; press again after an error; a login that changes |
+
+Seeds from `PAGE_SEEDS` (1,000,000,000) on give visits to apps of these kinds, 30% of them with an older kind beside
+them. Every seed below that gives the visit it always gave.
+
+| feature | guards | defects / risky variants |
+|---|---|---|
+| livelog, livetable, livelikes, livetext (streams) | drops what it has by id, position or version; cleared at open, at the first message or replaced at once; reads the list anew after a reconnect | adds every message it gets; counts twice; words of an answer twice; two connections; the echo of its own action beside the answer |
+| optflag, optlist, optnumber, optfield, panel, saveform (shown before it is saved) | takes back this item, reads again, sends again, keeps an outbox | takes back too late or to an old picture of everything, only a message, nothing at all, does not look at the status. Refusals (403, 409, 422, 402) also happen in the ideal run, where the app takes the change back |
+| what an app does when the visitor returns (`onshow.ts`, part of the kinds above) | reads again on `visibilitychange` or `focus`, as react-query and SWR do | does not listen |
+| watcher (beside others) | none | counts visits, stops or starts a video, says "Welcome back" when the page is looked at again: what a repair by "look again" must not set off |
 
 A program's **family** is its sorted set of feature kinds, for example `cart+search`. A row's family is
 `<program family>/<trigger>`. Its **patterns** are the variant tags, such as `search/guard:none`.
@@ -120,8 +147,8 @@ and the server state after every write.
 
 ### Cost of a run
 
-Implemented in `src/oracle/cost.ts`. A counterfactual run for decision *k* stops at `t_k + 15 s`. Its cost covers
-only what happens after the decision:
+Implemented in `src/oracle/cost.ts`. A counterfactual run for decision *k* stops at `t_k + 15 s` (after a failure without a
+network: 5 s after it is back, if that is later). Its cost covers only what happens after the decision:
 
 ```
 cost = 1.0 · ∫ D(t) dt                                  t ∈ [t_k, t_k+10 s], seconds
@@ -144,9 +171,27 @@ cost = 1.0 · ∫ D(t) dt                                  t ∈ [t_k, t_k+10 s]
 - **App relations** are executable checks declared by features: count = len(items), total = Σ price·qty,
   badge = cart count, per-column/per-status counts.
 
+What a page shows though it was not saved counts too, for the kinds that say what is true (`src/oracle/shown.ts`): 0.5
+a second as long as there is any, or 0.25 where the page also shows a message about it. The runtime never sees this. A question about
+a press (`inconsistency` with an op) is `inconsistent` when what that press put on the page stays there unsaved for two
+seconds or more with no action, else `expected`.
+
 ### Labels
 
-- `action` is a soft label over **K = 2–3 paired futures**. Future 0 keeps every random draw. Futures 1–2
+- A second press is compared in a world where later presses that nobody meant are kept from the app (`handled`): on a
+  toggle, two slips take each other back, and skipping one of them would look harmful.
+- A skip is charged for what the press would have brought. When the write of the first press fails and that of the second
+  would have got through, the visitor has to notice (60% do) and press again, or has lost it: nobody presses for them.
+- One that was meant costs, when it is skipped, 1.0 more, and whatever error, wait and request it would have brought
+  (`swallowed` in `src/oracle/cost.ts`; `meta.cost_parts`). Else a slow or failing server would be a reason to eat what the
+  visitor asks for, only because the error he would have seen is not there. Whether it was meant goes by the future: where
+  the hidden intent is drawn anew, so is this.
+- A press is judged by what the visitor wanted, not by the distance to the ideal visit alone (`asWanted` in
+  `src/oracle/cost.ts`): a second order by accident that makes up for one lost a minute before is no help. Ids that the
+  server made up do not count when two servers are compared (`rowsApart`).
+- `action` is a soft label over **K = 2–3 paired futures**. The later ones are played when it mattered in one before what
+  was done, for better or for worse (more than 0.05): to look again only at what helped makes acting look worse than it is.
+  `meta.ends_wrong` keeps, per action and future, whether the visit ended wrong. Future 0 keeps every random draw. Futures 1–2
   re-draw everything a runtime cannot observe at the decision, with the same salt for every action (common
   random numbers). Re-drawn (**S2**, `src/run/latent.ts`, `SIM_S2=0` turns it off):
   - draws after the decision: network latencies and failures, push latencies, model latencies, other users'
@@ -156,11 +201,13 @@ cost = 1.0 · ∫ D(t) dt                                  t ∈ [t_k, t_k+10 s]
     and the start of later ones;
   - prefix latents the client has not observed:
     - whether an ambiguous failed write committed (a 500 on a write, posterior `pc/(pc + (1−pc)/3)`; a network
-      error after processing, 0.5);
+      error after processing, 0.5; what a gateway answered, the scenario's 5 to 20%);
     - the remaining time of requests in flight at the decision, and the server-side draws of requests that
       arrive after it;
     - accidental vs intended for repeated activations before the decision, drawn from
-      `REPEAT_PRIOR(gap)` (measured on the user model) — only the ideal run changes.
+      `REPEAT_PRIOR(gap)` (measured on the user model; from seed 1,000,000,000 on by what was pressed too,
+      `REPEAT_PRIOR_BY`: measure it again with `dist/smoke.js --repeat-prior 6000 --pages` whenever the times of
+      presses change) — only the ideal run changes.
 
   A re-drawn latent that changes an observed prefix (a later read in the prefix would have seen the commit) is
   re-run with network/timing randomness only (`info:latent-fallback` in stats, about 6 % of re-seeded futures).
@@ -182,18 +229,20 @@ cost = 1.0 · ∫ D(t) dt                                  t ∈ [t_k, t_k+10 s]
     (`diagnosisFromOutcome`):
     a) the verdict of the last non-`expected` write to a client field that is already wrong vs the ideal run;
     b) `duplicate` for a repeat of an accidental activation (any body, for example a toggle clicked back);
-    c) `duplicate` for coalesce/block with an identical request in flight or just answered;
+    c) `duplicate` for coalesce/block with an identical request in flight or just answered, and for a skipped press;
     d) `inconsistent` (inconsistency/transition) or `stale` when fields are already wrong with no named cause;
     e) `unusual` otherwise.
 
     `meta.diagnosis_s1` gives the rule letter and `meta.diagnosis_subject` the subject-only verdict.
-  - delivery (situation v2): the verdict of the first write the delivered response or message makes (the mutation
-    rules below, computed when the write is proposed).
+  - delivery (situation v2): the worst verdict among the writes of data that follow from the delivered response or
+    message (`src/oracle/delivery.ts`; `loading: false` is not data, and what the visitor did only later does not make
+    an answer stale). The mutation rules below give each write its verdict when it is proposed.
   - mutation: a feature classifier first (content bookkeeping of which intent the displayed data reflects).
     Otherwise: partial-update write → `inconsistent`; server bug / outage-emptied data → `unusual`; repeat of
     an accidental click or app duplicate → `duplicate`; replica lag, or data of a superseded intent → `stale`;
     a late async write over fields the user changed after its operation started → `stale`; a remote push while
     a local change to the same key is in flight → `conflict`; else `expected`.
+  - press: `duplicate` when nobody meant it, else `expected`.
   - request: duplicate (accidental repeat, app duplicate, retry of a non-idempotent request that already
     committed); overload (storm code path, or ≥ 6 requests/s to that endpoint); stale (superseded intent);
     failing (streak ≥ 2); else expected.
@@ -335,7 +384,7 @@ Splits are per trajectory, so all of a scenario's rows share one split (`src/wor
   of test trajectories are kept (`--test-keep`), to bound the test volume.
 - **dev**: 3% of the remaining families (by hash). **train**: the rest.
 
-## Tests (`SIM_RUNTIME=real npx vitest run`; 19 tests)
+## Tests (`npx vitest run`, against the built runtime; `SIM_RUNTIME=fake` for the test double, which asks nothing about deliveries)
 
 - Loop ordering, microtask draining, `Response` bodies within one macrotask, keyed RNG independence.
 - Determinism: same seed → identical rows and final client/server states; forced replays reproduce every
@@ -353,8 +402,12 @@ Splits are per trajectory, so all of a scenario's rows share one split (`src/wor
   - labels are sharp when futures agree, soft when they disagree, and passive-heavy when interventions are
     slightly harmful;
   - exact ties → passive.
+- What servers and browsers do, and what a late answer is called (`test/truths.test.ts`): one test per truth.
 - S2 futures (`test/latent.test.ts`): windows and user steps re-drawn only after the decision; hidden repeat intent
   drawn from its posterior for prefix repeats only.
+- Presses that come again (`test/again.test.ts`): which are meant and how fast they come, older seeds stay as they were,
+  about as many meant ones as slips, who is asked and about which kinds of control, what a swallowed one costs, and that a
+  skipped one never reaches the app.
 - Row validity over 40 random trajectories: labels reference real options, distributions sum to 1, no sim
   correlation header (`x-request-id`) value in any state, passive is best on a healthy share of rows.
 
