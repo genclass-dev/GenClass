@@ -25,6 +25,12 @@
   others: a longer text that contains the secret, a `Map` or a `Set`, a CVC or a code with a leading zero kept as a
   number, a value a script put into the field, a field in an iframe or a closed shadow root, and a field nothing marks
   as secret. Cover those with your own `redact(path, value)`.
+- **The same values are redacted in the short summary of a small JSON request body**, under any key. Until now it was
+  redacted by key name only. It works where GenClass finds React state by itself (`autoState`: `/auto`, the script tag);
+  elsewhere, and in form-encoded bodies, texts directly inside a list, query strings and WebSocket messages, redaction
+  still goes by name. A best effort like the one above, and an unrelated value that equals a secret one is hidden too.
+  The model reads `[redacted]` in place of such a value; the wording and format are unchanged (`situation-v2.3`).
+  Tests: `request-body-redaction.test.ts`.
 - **State that cannot be read no longer stops the recording.** An object that throws when it is read (a revoked proxy,
   another origin's window) made GenClass miss that commit, or an app's own store write throw. Such a value is left out.
 - A component that opens again no longer looks as if the last response had written its starting values, and the state

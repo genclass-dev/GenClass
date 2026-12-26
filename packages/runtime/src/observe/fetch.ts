@@ -19,7 +19,8 @@ import type { ReqMeta, FailureInfo } from "../situation/env.js";
 import type { OpRec } from "../trace/ops.js";
 import { opLabel } from "../situation/describe.js";
 import { parseJsonBody } from "../situation/content.js";
-import { describe, fnv1a, IDEMPOTENT_METHODS, parseUrl, redactSearch, requestSignature, secs, stableStringify, truncate } from "../util.js";
+import { discoveryRegistry } from "../discover/registry.js";
+import { REDACTED, describe, fnv1a, IDEMPOTENT_METHODS, parseUrl, redactSearch, requestSignature, secs, stableStringify, truncate } from "../util.js";
 import { blockedResponse, bufferResponse, makeResponse, type Buffered } from "./cache.js";
 
 type FetchFn = (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
@@ -145,7 +146,8 @@ function summarizeText(s: string, redact: NetHost["redact"]): string {
   const t = s.trim();
   if (t.length <= SUMMARY_PARSE_MAX && (t.startsWith("{") || t.startsWith("["))) {
     try {
-      return describe(JSON.parse(t), "body", redact(), 60);
+      // by name, and by value: what a password, card or one-time-code input held is redacted under any key
+      return describe(JSON.parse(t), "body", (p, v) => (discoveryRegistry.held?.(v) ? REDACTED : redact()(p, v)), 60);
     } catch {
       /* not JSON */
     }
