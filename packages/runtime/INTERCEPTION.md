@@ -113,7 +113,7 @@ second press that `skip` keeps from the page (guard and heal, first row), and th
 | `window` (capture, passive; only once the same chunk has loaded, and not with `visual: false`) | `popstate`, `hashchange`, `focusin`, and what the checks of a visit listen to: `invalid`, `keydown` | [src/visit/notes.ts](src/visit/notes.ts), [src/visit/index.ts](src/visit/index.ts): report only, nothing is changed. What a field held when the visitor came to it stays in memory (never of a field for a secret); of a key only that one letter was pressed while no field had the focus, never which |
 | `window` (`pointerdown` and `keydown` in capture; only once the same chunk has loaded) | `pointerdown`, `keydown`, `blur`, `visibilitychange`, `pagehide`, `pageshow` (one `addEventListener` site, a loop over the list) | [src/reflex/writes.ts](src/reflex/writes.ts) `Writes` | only that one of them happened, never which key or where: a failed write is not sent again once the visitor went on | yes |
 | `window` / `document` | `pagehide` / `visibilitychange` | [src/runtime.ts](src/runtime.ts) constructor | the session summary for your `sinks`; in observe (0.3.0), deciding the situations deferred while the tab was hidden; when the page is left, dropping what the model did not come for | yes |
-| `window` / `navigation` (0.4.0; the second where the browser has the Navigation API) | `pageshow` / `navigate` | [src/runtime.ts](src/runtime.ts) constructor | with `pagehide`: the requests a browser breaks off because the page is left are no failures and are not reported; only the time, and whether the document stays the same, is read | yes |
+| `window` / `navigation` (0.4.0; the second where the browser has the Navigation API) | `pageshow`, `beforeunload` / `navigate` (these and the two above: one `addEventListener` site) | [src/runtime.ts](src/runtime.ts) constructor | with `pagehide`: the requests a browser breaks off because the page is left are no failures and are not reported; only the time, and whether the document stays the same, is read; never `preventDefault`, and no browser of today keeps a page out of its back/forward cache for it | yes |
 | `window` / `document` | `pagehide` / `visibilitychange` | [src/telemetry/client.ts](src/telemetry/client.ts) `TelemetryClient` | the final telemetry flush (only while telemetry is on) | yes |
 | `window` | `load` (once) | [src/model/host.ts](src/model/host.ts) `scheduleIdle` | start the text model's download at idle after the page loaded (only with `model.engine: "text"` or a customised `vocabulary`; otherwise it loads when it is first needed, and Reflex loads right after init, both without a listener) | yes |
 | `document` | `securitypolicyviolation` (while the text model loads) | [src/model/host.ts](src/model/host.ts) `watchCsp` | name a CSP-blocked model download in one warning | yes, when loading ends |
@@ -401,6 +401,7 @@ listen window popstate
 listen window hashchange
 listen window pagehide
 listen window pageshow
+listen window beforeunload
 listen document visibilitychange
 listen document input
 sites src/adapters/zustand.ts 1
@@ -431,7 +432,7 @@ sites src/reflex/late.ts 1
 sites src/reflex/press.ts 1
 sites src/reflex/second.ts 1
 sites src/reflex/writes.ts 1
-sites src/runtime.ts 4
+sites src/runtime.ts 1
 sites src/telemetry/client.ts 2
 sites src/visit/index.ts 1
 sites src/visit/notes.ts 1

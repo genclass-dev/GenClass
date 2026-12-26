@@ -60,7 +60,10 @@ const CASES = {
   "an XHR": { js: `const x = new XMLHttpRequest(); x.open("GET", "hold"); x.onerror = () => {}; x.send();`, act: link },
   "asked again at once": { js: `const again = (n) => fetch("hold?" + n).catch(() => n < 3 && again(n + 1)); again(0);`, act: reload },
   "the next page is slow, and the connection breaks as the link is pressed": { js: POLL, slow: 900, cut: 20, act: link },
-  "a real failure, then a link": { js: `setTimeout(() => fetch("broken").catch(() => {}), 200);`, act: async (p) => (await wait(1500), await link(p)), told: true },
+  "the next page is slow, and nobody catches the error": { js: `fetch("hold").then((r) => r.text());`, slow: 2000, act: link },
+  "the next page is slow, and it is a reload": { js: POLL, slow: 2000, again: true, act: reload },
+  "an error of the page's own as the link is pressed": { js: `next.onclick = () => setTimeout(() => nothing.here(), 30);`, slow: 1500, act: link, told: "error" },
+  "a real failure, then a link": { js: `setTimeout(() => fetch("broken").catch(() => {}), 200);`, act: async (p) => (await wait(2000), await link(p)), told: true },
   "a server error, and the page reloads at once": { js: `setTimeout(() => fetch("bad").then(() => location.reload()), 400);`, once: true, act: () => wait(300), told: /HTTP 500/ },
   "a download, then a real failure": { js: `b.onclick = () => fetch("broken").catch(() => {});`, act: async (p) => (await p.click("#file"), await wait(700), await p.click("#b"), await wait(2500)), told: true },
   "a real failure right after the press on a download": { js: `file.onclick = () => setTimeout(() => fetch("broken").catch(() => {}), 40);`, act: async (p) => (await p.click("#file"), await wait(10_500)), told: true, modes: ["observe"] },
@@ -104,12 +107,12 @@ const server = http.createServer((q, s) => {
   if (what === "events") return void s.writeHead(200, { "content-type": "text/event-stream" }).write(": hello\n\n");
   if (what === "list") return send(200, "application/json", '{"items":["a","b"]}');
   if (what === "bad") return void setTimeout(() => send(500, "application/json", "{}"), 300);
-  if (what === "broken") return void setTimeout(() => q.socket.destroy(), 300);
-  if (what === "file") return void s.writeHead(200, { "content-disposition": "attachment; filename=a.txt" }).end("a");
+  if (what === "broken") return void setTimeout(() => q.socket.destroy(), 60); // (Firefox asks up to ten times)
+  if (what === "file") return void s.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=a.bin" }).end("a");
   const next = what === "next" || (v.c.once && v.pages > 0);
   if (what === "page") v.pages++;
   if (what === "next" && v.c.cut) setTimeout(() => v.open.forEach((x) => x.destroy()), v.c.cut);
-  setTimeout(() => send(200, "text/html", html(v.c, v.mode, next)), what === "next" ? (v.c.slow ?? 0) : 0);
+  setTimeout(() => send(200, "text/html", html(v.c, v.mode, next)), what === "next" || (v.c.again && v.pages > 1) ? (v.c.slow ?? 0) : 0);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://localhost:${server.address().port}/`;
@@ -145,7 +148,7 @@ async function visit(c, mode, browser) {
   const counts = (v.telemetry.join("\n").match(/"(detections|possibleDetections|acted|errors)":[1-9]/g) ?? []).join(" ");
   const heard = v.telemetry.length > 0; // (telemetry of the first page alone says that it is on)
   const kept = v.console.includes("KEPT");
-  const ok = heard && (c.told ? (c.kept && !kept) || (lines.length && records.length && events.length && (c.told === true || c.told.test(lines[0]))) : !lines.length && !records.length && !events.length && !counts);
+  const ok = heard && (c.told ? (c.kept && !kept) || (lines.length && (c.told === "error" || (records.length && events.length)) && (!c.told.test || c.told.test(lines[0]))) : !lines.length && !records.length && !events.length && !counts);
   return { ok: !!ok, kept, got: { lines: lines.map((x) => x.slice(0, 150)), records: records.map((r) => `${r.kind} ${r.diagnosis ?? ""}`), events: events.map((x) => x.slice(0, 80)), counts } };
 }
 

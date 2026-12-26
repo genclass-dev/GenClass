@@ -527,7 +527,7 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | the same on 0.3.6: reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.36 KB** (+0.59) | **101.66 KB** (+0.59) | not measured |
 | limit in `bundle.test.ts` for it, owner OK 2026-12-26 | 110.42 KB | 101.72 KB | none |
 | 0.4.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | 108.74 KB (+0.54 over 0.4.0 before) | 98.87 KB (+0.54) | 111.92 KB (+0.58) |
-| + 0.4.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.10 KB** (+0.36) | **99.27 KB** (+0.40) | **112.31 KB** (+0.39) |
+| + 0.4.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.18 KB** (+0.44) | **99.34 KB** (+0.47) | **112.39 KB** (+0.47) |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -1868,7 +1868,7 @@ Double presses, real mouse: 79 of 79 pages as they should be, and 44 of 44 pages
 | memory of the page's process | 15 MB | 153 MB | 31 MB |
 | work added on the page's own thread, a small page, processor slowed down 4 times | | 42 ms | 58 ms |
 
-The script itself is smaller too: 97 KB instead of 111 (brotli). First load, gzip: 109.1 KB with `/auto` (0.3.6: 109.8), 99.3 KB for the main entry (101.1), 112.3 KB for the script-tag file (about 129). Reflex downloads
+The script itself is smaller too: 97 KB instead of 111 (brotli). First load, gzip: 109.2 KB with `/auto` (0.3.6: 109.8), 99.3 KB for the main entry (101.1), 112.4 KB for the script-tag file (about 129). Reflex downloads
 less, is ready sooner and needs less memory, but the page's own thread has a little more to do: the text model works in a worker. The first decisions on a page of a real app took
 3 ms (median; 8 at most), later ones less.
 
