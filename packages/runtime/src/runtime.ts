@@ -155,6 +155,14 @@ const PRESSES_KEPT = 100;
  */
 export const ANSWER_WAIT_MS = 1000;
 /**
+ * A browser breaks off the open requests of a page that is left, and the page hears a network error. Chromium does it in
+ * the task that fires pagehide, before or after it; Firefox as soon as the navigation starts (15 to 22 ms after it), long
+ * before pagehide. So a network error is told on the next task, and one this soon after a navigation began when the page
+ * is still there LEAVE_MS after that (a download, a navigation that was broken off).
+ */
+const BROKEN_MS = 250;
+const LEAVE_MS = 10_000;
+/**
  * What happened while the model loads (or reloads after model.unloadAfterIdleMs) or, in observe, while the tab is
  * hidden, kept to be decided once the model is ready and the tab visible (oldest dropped beyond this many).
  */
@@ -497,6 +505,13 @@ export class RuntimeImpl implements Runtime {
   private readonly answers = new Set<(now?: boolean) => void>();
   /** A look at them on the next task is due. */
   private looking: unknown = null;
+  /** Network errors that are told once the page is known to stay (`stays`); `false`: it was left. */
+  private readonly broken = new Set<(stays: boolean) => void>();
+  /** When a navigation to another document began. */
+  private going = -Infinity;
+  /** When the page was left, and whether it is away still (it can come back from the back/forward cache). */
+  private left = -Infinity;
+  private away = false;
   /** A deferred situation is being decided (they are submitted one at a time). */
   private deferring = false;
   /** A `ready` subscription that drains the deferred situations is pending. */
@@ -733,6 +748,11 @@ export class RuntimeImpl implements Runtime {
             if (x.loading && x.delivery) this.deliveryPending.delete(x.delivery);
             return !x.loading;
           });
+        if (e?.type === "pagehide") {
+          this.away = true;
+          this.left = this.clock.now();
+          for (const tell of this.broken) tell(false);
+        }
         // a report made just now leaves with the page (the summary drains the sinks too)
         if (sent) return this.sinks.drain();
         sent = true;
@@ -744,11 +764,22 @@ export class RuntimeImpl implements Runtime {
         this.flow((f) => f.onHidden());
         end();
       };
+      const back = () => {
+        this.away = false;
+      };
+      const go = (e?: unknown) => {
+        if (!(e as { destination?: { sameDocument?: boolean } }).destination?.sameDocument) this.going = this.clock.now();
+      };
+      const nav = (this.global as { navigation?: typeof g }).navigation;
       try {
         g.addEventListener("pagehide", end);
+        g.addEventListener("pageshow", back);
+        nav?.addEventListener?.("navigate", go);
         (this.global.document as EventTarget | undefined)?.addEventListener?.("visibilitychange", vis);
         this.uninstall.push(() => {
           g.removeEventListener?.("pagehide", end);
+          g.removeEventListener?.("pageshow", back);
+          nav?.removeEventListener?.("navigate", go);
           (this.global.document as EventTarget | undefined)?.removeEventListener?.("visibilitychange", vis);
         });
       } catch {
@@ -1609,6 +1640,11 @@ export class RuntimeImpl implements Runtime {
   endOp(op: OpRec, status: OpStatus, o: EndOpts = {}): void {
     if (op.end !== undefined && !this.ops.inFlight.has(op)) return;
     const t = this.clock.now();
+    // the page is gone, and its requests with it: given up, not failed
+    if (this.away && o.code === "network") {
+      status = "aborted";
+      o = { code: status };
+    }
     this.ops.end(op, t, status, o.code, o.errorText);
     const data: Record<string, unknown> = { status };
     if (o.code !== undefined) data.code = o.code;
@@ -1832,7 +1868,7 @@ export class RuntimeImpl implements Runtime {
     };
     const subjectOp = subjectOpOf(spec);
     const press = spec.trigger === "press";
-    if (!this.consultable()) return passive();
+    if (!this.consultable() || (this.away && spec.trigger === "failure" && spec.failure.kind === "network")) return passive();
     // the protect()ed function the subject ran inside; scope "functions": nothing else is decided (explicit asks are)
     const fn = this.protectedFnOf(subjectOp ?? this.ambientNoMaterialize());
     if (this.scope === "functions" && fn === undefined && spec.trigger !== "ask") return passive();
@@ -2453,6 +2489,9 @@ export class RuntimeImpl implements Runtime {
     // Until then the decision is recorded without a tier; "decide" is fired once, with the final one
     const sp = built.spec as DeliverySpec; // no other spec has a channel
     const wait = detection && !run && sp.channel === "response" && sp.matched.length && this.defers(effMode) && !this.hidden();
+    // a request that broke off, and the page may be on its way out: told when it stays
+    const cut = trigger === "failure" && subjectOp?.code === "network" && (!run || action === "retry");
+    if (cut && subjectOp.start <= this.left) detection = undefined; // (open as the page was left, heard of when it came back)
     if (detection && !wait) decision.detection = detection;
     this.decisionsBuf.push(decision);
     if (this.decisionsBuf.length > DECISIONS_KEPT) this.decisionsBuf.shift();
@@ -2531,6 +2570,12 @@ export class RuntimeImpl implements Runtime {
         announce();
         report();
       });
+    else if (cut)
+      this.whenStaying(subjectOp, (stays) => {
+        if (!stays) return void delete decision.detection;
+        announce();
+        if (!run && detection) report();
+      });
     else announce();
     // standing questions
     const tell = (all: Record<string, Answer>) => {
@@ -2549,7 +2594,7 @@ export class RuntimeImpl implements Runtime {
     if (st.own) void st.own.then((r) => r && !this.destroyed && tell(r.answers));
     if (!run) {
       passive();
-      if (!press2) return void (detection && !wait && report());
+      if (!press2) return void (detection && !wait && !cut && report());
       const x: RuntimeImpl["extra"][number] = {
         ids: press2.ids,
         d: decision,
@@ -2620,8 +2665,12 @@ export class RuntimeImpl implements Runtime {
       rec.action = record;
       this.explainMap.set(record.id, rec);
       this.events.push(record.at, "action", action, { data: { text: record.changed, id: record.id, decision: decision.id, ok: record.ok } });
-      this.fire("act", record);
-      this.emitReport({ kind: "intervene", message: interventionLine(decision, record), decision, action: record });
+      const tell = () => {
+        this.fire("act", record);
+        this.emitReport({ kind: "intervene", message: interventionLine(decision, record), decision, action: record });
+      };
+      if (cut) this.whenStaying(subjectOp, (stays) => stays && tell(), true);
+      else tell();
     };
     try {
       let r: ActionEffect | Promise<ActionEffect>;
@@ -2640,6 +2689,24 @@ export class RuntimeImpl implements Runtime {
       passive();
       finish(null, e);
     }
+  }
+
+  /** What a network error led to is told when the page stays (BROKEN_MS); at once if it came `later` than the error. */
+  private whenStaying(op: OpRec, tell: (stays: boolean) => void, later?: boolean): void {
+    const since = (op.end ?? this.clock.now()) - this.going;
+    const wait = since >= 0 && since < BROKEN_MS ? this.going + LEAVE_MS - this.clock.now() : 0;
+    if (this.away || (later && wait <= 0)) return tell(!this.away);
+    const told = (stays: boolean) => {
+      this.clock.clearTimeout(timer);
+      if (!this.broken.delete(told)) return;
+      try {
+        tell(stays);
+      } catch {
+        /* a console that throws must not reach the app, or stop destroy() */
+      }
+    };
+    this.broken.add(told);
+    const timer = this.clock.setTimeout(() => told(true), Math.max(0, wait));
   }
 
   // ------------------------------------------------------------------------- what the page did with an answer
@@ -4707,6 +4774,7 @@ export class RuntimeImpl implements Runtime {
   destroy(): void {
     if (this.destroyed) return;
     for (const look of this.answers) look(true);
+    for (const tell of this.broken) tell(true);
     this.flushLearn(); // a pending save is written, not lost (an SPA that re-inits)
     this.paused = true; // (what the app does when it hears of what was held is not held any more)
     this.hub.gating = false;

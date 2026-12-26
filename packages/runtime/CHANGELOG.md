@@ -120,9 +120,15 @@ This is a new model: Reflex, a small network inside the package, now decides ins
 - **A shared answer looks like the first one**: `redirected`, `type` and `clone()` too.
 - **Request headers given as an iterator** (`map.entries()`, a generator) reach the server; they used to be read by GenClass
   and were gone, in every mode.
+- **Leaving a page is no failure.** The browser breaks off the requests that are still open, and the page hears "Failed to
+  fetch". Reflex is fast enough to judge that before the page is gone, so GenClass looks whether the page is being left:
+  such a request is in no report, console line, sink, event or count, in any mode. A request that failed before is
+  still told, also when the visitor leaves then. A network error in the first quarter of a second of a navigation is told once the page has stayed for
+  10 seconds (a download, a navigation that was called off). Browsers without the Navigation API that break requests off
+  long before the page goes (older Firefox) can still give such a line.
 - **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with Reflex instead of with
   your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
-  turns them on: `/auto` 109.8 to 108.7 KB, the main entry 101.1 to 98.9 KB, the script-tag file about 129 to 111.9 KB (0.3.6
+  turns them on: `/auto` 109.8 to 109.1 KB, the main entry 101.1 to 99.3 KB, the script-tag file about 129 to 112.3 KB (0.3.6
   against this version, minified and gzipped). What changes: a decider of your own given to `GenClass.init()` or to the script tag is
   asked once `await rt.ready` resolves; `rt.situation()` answers with a note until the code is there. `createRuntime()` from
   the package is as before. If you host `dist/` yourself, serve all of it: `dist/situation/index.js`, `dist/reflex/`, `dist/learn/` and `dist/text-model.js` are new.

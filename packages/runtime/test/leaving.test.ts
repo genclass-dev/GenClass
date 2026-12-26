@@ -1,0 +1,189 @@
+// The visitor leaves a page that has requests open. The browser breaks them off, and the page hears a network error: that
+// is no failure, so no event, console line, sink record or count says so. The orders of the events below are those that
+// Chromium 153 showed (test/browser/leaving.mjs looks at the real ones), and what Firefox did up to 163 (bugzilla
+// 2087124): it breaks the requests off as the navigation starts, long before the page is left.
+import { afterEach, describe, expect, it } from "vitest";
+import { createRuntime } from "../src/index.js";
+import { ReflexProvider } from "../src/reflex/start.js";
+import type { RuntimeImpl } from "../src/runtime.js";
+import type { SinkRecord } from "../src/types.js";
+import { FakeClock } from "./helpers.js";
+
+const OBSERVE = { fetch: true, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: true };
+const flush = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
+const MODES = ["observe", "guard", "heal"] as const;
+let live: RuntimeImpl | undefined;
+afterEach(() => live?.destroy());
+
+/** A page that asks for updates, a request the server holds open. */
+async function page(mode: string) {
+  const clock = new FakeClock();
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), { visibilityState: "visible", title: "" });
+  const navigation = new EventTarget();
+  const open = new Set<{ url: string; fail(): void }>();
+  let sent = 0;
+  const g = Object.assign(window, {
+    Response, document, navigation,
+    location: { href: "http://app.test/", pathname: "/", search: "" },
+    fetch: (url: string) =>
+      new Promise<Response>((answer, reject) => {
+        sent++;
+        if (url === "/list") return void answer(new Response('{"items":[]}', { headers: { "content-type": "application/json" } }));
+        const x = { url, fail: () => (open.delete(x), reject(new TypeError("Failed to fetch"))) };
+        open.add(x);
+        if (url === "/broken") clock.setTimeout(x.fail, 300);
+        if (url === "/bad") clock.setTimeout(() => (open.delete(x), answer(new Response("{}", { status: 500 }))), 300);
+      }),
+  });
+  const provider = new ReflexProvider(() => ({ status: { state: "off" }, ready: () => Promise.reject(new Error("none")), evaluate: () => Promise.reject(new Error("none")) }));
+  const lines: string[] = [];
+  const records: SinkRecord[] = [];
+  const events: string[] = [];
+  const rt = (live = createRuntime({
+    clock, global: g, decider: provider, mode, telemetry: false, observe: OBSERVE,
+    report: (r: { kind: string; message: string }) => void (r.kind !== "status" && lines.push(r.message)),
+    sinks: [{ possible: true, send: (r: SinkRecord) => void (r.kind !== "summary" && records.push(r)) }],
+  } as never) as unknown as RuntimeImpl);
+  provider.rt = rt;
+  await rt.ready;
+  rt.on("detect", (d) => void events.push(`detect ${d.diagnosis}`));
+  rt.on("act", (a) => void events.push(`act ${a.action}`));
+  const heard: string[] = [];
+  const ask = (url: string) => void (g.fetch as unknown as typeof fetch)(url).then((r) => heard.push(`${url} ${r.status}`), () => heard.push(url));
+  ask("/list");
+  ask("/hold");
+  await clock.advance(3000);
+  const say = (type: string, on: EventTarget = window, more = {}) => void on.dispatchEvent(Object.assign(new Event(type), more));
+  const see = (v: string) => ((document.visibilityState = v), say("visibilitychange", document));
+  const cancel = () => open.forEach((x) => x.fail());
+  const navigate = (sameDocument = false) => say("navigate", navigation, { destination: { sameDocument } });
+  const told = () => ({ lines: lines.length, records: records.length, events: events.length, counted: Object.keys({ ...rt.summary().detections, ...rt.summary().possibleDetections, ...rt.summary().interventions }).length });
+  return { rt, clock, ask, say, see, cancel, navigate, told, heard, events, open, sent: () => sent };
+}
+type Page = Awaited<ReturnType<typeof page>>;
+
+const LEAVE: Record<string, (p: Page) => Promise<unknown>> = {
+  "Chromium: broken off after pagehide": async (p) => (p.navigate(), await p.clock.advance(60), p.say("pagehide"), p.cancel(), p.see("hidden")),
+  "Chromium: broken off, then pagehide in the same task": async (p) => (p.navigate(), await p.clock.advance(60), p.cancel(), await flush(), p.say("pagehide"), p.see("hidden")),
+  "Chromium: the address bar, which no page is told of": async (p) => (p.cancel(), await flush(), p.say("pagehide"), p.see("hidden")),
+  "Firefox: broken off as the navigation starts": async (p) => (p.navigate(), await p.clock.advance(18), p.cancel(), await p.clock.advance(1400), p.say("pagehide"), p.see("hidden")),
+};
+const NOTHING = { lines: 0, records: 0, events: 0, counted: 0 };
+
+describe.each(MODES)("%s: the page is left while a request is open", (mode) => {
+  it.each(Object.entries(LEAVE))("%s: nothing is told, and the app is not left waiting", async (_name, leave) => {
+    const p = await page(mode);
+    await leave(p);
+    await p.clock.advance(20_000);
+    expect(p.told()).toEqual(NOTHING);
+    // (heal may have asked again before the page was gone: the server holds that one)
+    expect(p.heard.includes("/hold") || (mode === "heal" && p.open.size === 1)).toBe(true);
+  });
+
+  it("nothing either when the tab was hidden once before", async () => {
+    const p = await page(mode);
+    p.see("hidden");
+    await p.clock.advance(2000);
+    p.see("visible");
+    await p.clock.advance(2000);
+    await LEAVE["Chromium: broken off after pagehide"](p);
+    await p.clock.advance(20_000);
+    expect(p.told()).toEqual(NOTHING);
+  });
+
+  it("what is not broken off by leaving is told: a failure before it", async () => {
+    const p = await page(mode);
+    p.ask("/broken");
+    await p.clock.advance(4000);
+    const before = p.told();
+    expect(Math.min(...Object.values(before))).toBeGreaterThan(0);
+    await LEAVE["Chromium: broken off after pagehide"](p);
+    await p.clock.advance(20_000);
+    expect(p.events.slice(0, before.events)).toHaveLength(p.events.length);
+  });
+
+  it("back from the back/forward cache: a failure is told again", async () => {
+    const p = await page(mode);
+    await LEAVE["Chromium: broken off after pagehide"](p);
+    await p.clock.advance(1000);
+    p.say("pageshow", undefined, { persisted: true });
+    p.see("visible");
+    await p.clock.advance(10);
+    expect(p.told()).toEqual(NOTHING);
+    p.ask("/broken");
+    await p.clock.advance(5000);
+    expect(Math.min(...Object.values(p.told()))).toBeGreaterThan(0);
+  });
+
+  it("the page stays (a download, a navigation broken off): the failure is told all the same", async () => {
+    for (const ms of [0, 40, 260]) {
+      const p = await page(mode);
+      p.ask("/broken");
+      await p.clock.advance(300 - ms);
+      p.navigate();
+      await p.clock.advance(ms + 11_000);
+      expect(Math.min(...Object.values(p.told())), `${ms} ms after it`).toBeGreaterThan(0);
+      p.rt.destroy();
+    }
+  });
+});
+
+describe("the page is left while a request is open", () => {
+  it("a route of the page's own is no leaving: the failure is told on the next task", async () => {
+    const p = await page("observe");
+    p.ask("/broken");
+    await p.clock.advance(290);
+    p.navigate(true);
+    await p.clock.advance(12);
+    expect(p.told().lines).toBe(1);
+  });
+
+  it("a server that answered with an error is a failure, also when the page is left in that task", async () => {
+    const p = await page("observe");
+    p.ask("/bad");
+    await p.clock.advance(300);
+    expect(p.heard).toContain("/bad 500");
+    p.say("pagehide");
+    expect(p.told()).toMatchObject({ lines: 1, records: 1, events: 1 });
+  });
+
+  it("open as the page was left, and heard of when it came back: not told", async () => {
+    const p = await page("observe");
+    p.say("pagehide");
+    await p.clock.advance(1000);
+    p.say("pageshow", undefined, { persisted: true });
+    p.cancel();
+    await p.clock.advance(20_000);
+    expect(p.told()).toEqual(NOTHING);
+  });
+
+  it("heal: nothing is sent again from a page that is gone, and it is as before once the page is back", async () => {
+    const p = await page("heal");
+    p.say("pagehide");
+    p.cancel();
+    await p.clock.advance(5000);
+    expect(p.sent()).toBe(2);
+    p.say("pageshow", undefined, { persisted: true });
+    await p.clock.advance(10);
+    p.ask("/broken");
+    await p.clock.advance(20_000);
+    expect(p.sent()).toBeGreaterThan(3);
+  });
+
+  it("destroy() tells what still waits, once", async () => {
+    const p = await page("observe");
+    p.navigate();
+    await p.clock.advance(100);
+    p.cancel();
+    await flush();
+    expect(p.told()).toEqual(NOTHING);
+    p.rt.destroy();
+    await flush();
+    expect(p.told()).toMatchObject({ lines: 1, records: 1, events: 1 });
+    await p.clock.advance(20_000);
+    expect(p.told().events).toBe(1);
+  });
+});

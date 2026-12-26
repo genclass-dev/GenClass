@@ -865,6 +865,8 @@ when the page writes state from it, or was seen to show it in place of a newer a
 answer, it is a possible one with `decision.wroteNothing: true` and "The page wrote nothing from this response." in its
 line. When that cannot be told (such a request is still unanswered, the body is not JSON or was not read, the page is
 hidden or left, CONTRACT §8), it is reported as decided.
+Requests the browser breaks off because the visitor leaves the page are not failures and are not reported (0.4.0). A network error
+right after a navigation began is therefore reported once the page has stayed for 10 seconds (CONTRACT §8).
 `rt.on("decide")` and `rt.on("shadow")` fire then, once; until then `decision.detection` is unset in `rt.decisions()`
 and in a standing question's `onAnswer`. A page that writes an answer straight into its HTML looks the same, so look at
 the possible ones if yours does. `detect: "likely"`, or `policy.thresholds.report` without `detect: "possible"`, turns

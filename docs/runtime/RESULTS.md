@@ -526,7 +526,8 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | + round 2 of 0.4.0 (repeats of failed writes, a second press, pushed messages, uncaught errors, moments while the engine loads), and the text model's code and the flow expectations out of the script-tag file (local, 2026-12-25, `test/first-load-size.mjs` and gzip -9; limits unchanged) | **105.97 KB** (+11.13) | **96.57 KB** (+9.51) | **109.14 KB** (-15.67) |
 | the same on 0.3.6: reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.36 KB** (+0.59) | **101.66 KB** (+0.59) | not measured |
 | limit in `bundle.test.ts` for it, owner OK 2026-12-26 | 110.42 KB | 101.72 KB | none |
-| 0.4.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | **108.74 KB** (+0.54 over 0.4.0 before) | **98.87 KB** (+0.54) | **111.92 KB** (+0.58) |
+| 0.4.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | 108.74 KB (+0.54 over 0.4.0 before) | 98.87 KB (+0.54) | 111.92 KB (+0.58) |
+| + 0.4.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.10 KB** (+0.36) | **99.27 KB** (+0.40) | **112.31 KB** (+0.39) |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -1861,13 +1862,13 @@ Double presses, real mouse: 79 of 79 pages as they should be, and 44 of 44 pages
 
 | | no GenClass | 0.3.6 (text model) | 0.4.0 (Reflex) |
 |---|---|---|---|
-| downloaded, brotli | 0 | 12,213 KB | 454 KB |
+| downloaded, brotli | 0 | 12,213 KB | 456 KB |
 | ready to decide after, median (range) | | 519 ms (478 to 609) | 27 ms (22 to 30) |
 | one decision, median (longest) | | 81.2 ms (121.7) | 0.20 ms (2.1) |
 | memory of the page's process | 15 MB | 153 MB | 31 MB |
 | work added on the page's own thread, a small page, processor slowed down 4 times | | 42 ms | 58 ms |
 
-The script itself is smaller too: 97 KB instead of 111 (brotli). First load, gzip: 108.7 KB with `/auto` (0.3.6: 109.8), 98.9 KB for the main entry (101.1), 111.9 KB for the script-tag file (about 129). Reflex downloads
+The script itself is smaller too: 97 KB instead of 111 (brotli). First load, gzip: 109.1 KB with `/auto` (0.3.6: 109.8), 99.3 KB for the main entry (101.1), 112.3 KB for the script-tag file (about 129). Reflex downloads
 less, is ready sooner and needs less memory, but the page's own thread has a little more to do: the text model works in a worker. The first decisions on a page of a real app took
 3 ms (median; 8 at most), later ones less.
 
@@ -1936,8 +1937,9 @@ slices of 8 ms; the first load grows by 5.5 KB, with `/auto` and with the main e
 
 ### Limits of these numbers
 
-- Two things were changed after the exam. One (above) only stops GenClass from asking, and both results are told. The other is when a login
-  renewal is shared; the same 910 visits, run again with it, ended the same in every count.
+- Three things were changed after the exam. One (above) only stops GenClass from asking, and both results are told. The others are when a login
+  renewal is shared, and that `observe` waits with a report about a response until it sees what the page does with it (§34). The same 910 visits
+  were run again with each of them: with the first every count was the same, with both every visit was the same.
 - The 24 sealed apps were written for this test, by the people who wrote GenClass. No customer's page was part of a test.
 - Everything ran in Chromium on one machine.
 - Of 399 visits that would have ended right, 4 ended wrong with `heal` (0.3.5: 7). The goal was at most 1.

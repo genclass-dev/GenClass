@@ -108,6 +108,25 @@ jobs:
         working-directory: packages/runtime
         run: npx playwright test --config test/browser/visual/playwright.config.ts
 
+      # A visitor leaves a page that has requests open (docs/runtime/RESULTS.md section 35). Each browser breaks them
+      # off at a moment of its own, and none of that may be reported as a failure.
+      - name: Leaving a page (Chromium)
+        working-directory: packages/runtime
+        run: node test/browser/leaving.mjs --workers 4
+
+      - name: Install Firefox and WebKit
+        working-directory: packages/runtime
+        run: npx playwright install --with-deps firefox webkit
+
+      - name: Leaving a page (Firefox)
+        working-directory: packages/runtime
+        run: node test/browser/leaving.mjs --browser firefox --workers 3
+
+      - name: Leaving a page (WebKit)
+        if: success() || failure()
+        working-directory: packages/runtime
+        run: node test/browser/leaving.mjs --browser webkit --workers 3
+
       - name: Upload results on failure
         if: failure()
         uses: actions/upload-artifact@v4
