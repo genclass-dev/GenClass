@@ -800,7 +800,7 @@ Claude Code and other coding agents, and lets the agent:
 - **keep the proof:** a generated Playwright test that sets the same order and fails while the bug is there.
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.6
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.7
 ```
 
 ```ts

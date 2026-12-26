@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.30
 
 - **`genclass suggest` never reads a government website, and keeps limits on the site it reads.** A government
   address is refused before any request ("GenClass does not check government websites."); a home page whose
