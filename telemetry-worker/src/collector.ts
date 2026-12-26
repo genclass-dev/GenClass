@@ -195,7 +195,7 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   FOUNDER_EMAILS_FROM?: string;
   /** The inbox mail to karan@genclass.dev goes on to (a secret; an address Email Routing has verified). */
   FOUNDER_INBOX?: string;
-  /** The company's postal address, for the last lines of those emails; left out while unset. */
+  /** The company's postal address, for the last lines of those emails (a secret, not a var: this repository is public); left out while unset. */
   FOUNDER_ADDRESS?: string;
   /** Live Watch's rooms (src/watch.ts WatchRoom, a Durable Object; wrangler.toml `WATCH`). Without it recordings
    * still work and Live Watch says it is not set up. */
