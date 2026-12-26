@@ -1,7 +1,8 @@
 // What the script tag says when a visitor leaves a page that has requests open, in a real browser. The browser breaks
 // them off and the page hears "Failed to fetch": that is no failure, so nothing may be told, by the console, a sink of
 // the app's own or the counts. A request that really failed is told all the same, also when the visitor leaves then.
-//   PLAYWRIGHT_BROWSERS_PATH=… node test/browser/leaving.mjs [dist] [--browser chromium|firefox|webkit] [--only <text>] [--runs 1] [--workers 6]
+//   PLAYWRIGHT_BROWSERS_PATH=… node test/browser/leaving.mjs [dist] [--browser chromium|firefox|webkit] [--only <text>] [--runs 1] [--workers 6] [--order]
+// --order: print when the page heard of what, in ms since the act.
 // One line per case and mode; exit code 1 when one of them told something else than it should. The rule is tested with
 // an injected clock in test/leaving.test.ts; this is the browser's own order of events, which that test copies.
 import { existsSync, readFileSync } from "node:fs";
@@ -20,6 +21,7 @@ const BROWSER = opt("browser", "chromium");
 const ONLY = opt("only", "");
 const RUNS = Number(opt("runs", 1));
 const WORKERS = Number(opt("workers", 6));
+const ORDER = args.includes("--order") && !!args.splice(args.indexOf("--order"), 1);
 const DIST = resolve(args[0] ?? join(HERE, "../../dist"));
 const TYPES = { ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json" };
 
@@ -65,11 +67,11 @@ const CASES = {
   "an error of the page's own as the link is pressed": { js: `next.onclick = () => setTimeout(() => nothing.here(), 30);`, slow: 1500, act: link, told: "error" },
   "a real failure, then a link": { js: `setTimeout(() => fetch("broken").catch(() => {}), 200);`, act: async (p) => (await wait(2000), await link(p)), told: true },
   "a server error, and the page reloads at once": { js: `setTimeout(() => fetch("bad").then(() => location.reload()), 400);`, once: true, act: () => wait(300), told: /HTTP 500/ },
-  "a download, then a real failure": { js: `b.onclick = () => fetch("broken").catch(() => {});`, act: async (p) => (await p.click("#file"), await wait(700), await p.click("#b"), await wait(2500)), told: true },
+  "a download, then a real failure": { js: `b.onclick = () => fetch("broken").catch(() => {});`, act: async (p) => (await p.click("#file"), await wait(1300), await p.click("#b"), await wait(2500)), told: true },
   "a real failure right after the press on a download": { js: `file.onclick = () => setTimeout(() => fetch("broken").catch(() => {}), 40);`, act: async (p) => (await p.click("#file"), await wait(10_500)), told: true, modes: ["observe"] },
   "the visitor stays after all, then a real failure": {
     js: `var stay = true; addEventListener("beforeunload", (e) => stay && e.preventDefault()); b.onclick = () => fetch("broken").catch(() => {});`,
-    act: async (p) => (p.on("dialog", (d) => d.dismiss()), await p.click("#t"), await link(p), await wait(600), await p.click("#b"), await wait(2500), await p.evaluate("stay = false")),
+    act: async (p) => (p.on("dialog", (d) => d.dismiss()), await p.click("#t"), await link(p), await wait(1300), await p.click("#b"), await wait(2500), await p.evaluate("stay = false")),
     told: true,
   },
   "back from the back/forward cache, then a real failure": {
@@ -79,8 +81,12 @@ const CASES = {
   },
 };
 
+const NOTES = `<script>{ const note = (w) => navigator.sendBeacon("order", w + "@" + Date.now());
+for (const t of ["beforeunload", "pagehide", "pageshow"]) addEventListener(t, () => note(t));
+document.addEventListener("visibilitychange", () => note(document.visibilityState)); window.navigation?.addEventListener("navigate", (e) => note("navigate " + e.navigationType));
+const f = fetch; window.fetch = function () { const p = f.apply(this, arguments); p.catch(() => note("broken off")); return p; }; }</script>`;
 const html = (c, mode, next) => `<!doctype html><meta charset="utf-8"><title>page</title>
-<script>for (const k of ["log", "info", "warn", "debug", "group", "groupCollapsed"]) { const f = console[k]; console[k] = function (a) { if (/\\[GenClass\\]/.test(a)) navigator.sendBeacon("console", String(a)); return f.apply(this, arguments); }; }
+${ORDER && !next ? NOTES : ""}<script>for (const k of ["log", "info", "warn", "debug", "group", "groupCollapsed"]) { const f = console[k]; console[k] = function (a) { if (/\\[GenClass\\]/.test(a)) navigator.sendBeacon("console", String(a)); return f.apply(this, arguments); }; }
 window.GENCLASS_CONFIG = { mode: "${mode}", telemetry: { enabled: true, endpoint: new URL("telemetry", location.href).href }, sinks: [(r) => void navigator.sendBeacon("sink", JSON.stringify(r))], learn: { persist: false } };</script>
 <script src="/dist/genclass.global.min.js"></script><p id="t">Loading</p><button id="b">Go</button> <a id="next" href="next">Next</a> <a id="file" href="file">File</a>
 <script>const t = document.querySelector("#t"), b = document.querySelector("#b");${next ? "" : `fetch("list").then((r) => r.json()).then((j) => { t.textContent = j.items.join(", "); });${c.js}`}</script>`;
@@ -97,7 +103,7 @@ const server = http.createServer((q, s) => {
   const [, id, what] = u.pathname.split("/");
   const v = visits.get(id);
   if (!v) return send(404, "text/plain", "");
-  if (/^(console|sink|telemetry)$/.test(what)) {
+  if (/^(console|sink|telemetry|order)$/.test(what)) {
     let body = "";
     q.on("data", (d) => (body += d));
     q.on("end", () => (v[what].push(body), send(204, "text/plain", "")));
@@ -126,7 +132,7 @@ const FAILURE = /transient|failing|request failure|Failed to fetch|NetworkError|
 let n = 0;
 async function visit(c, mode, browser) {
   const id = `v${++n}`;
-  const v = { c, mode, console: [], sink: [], telemetry: [], open: new Set(), pages: 0 };
+  const v = { c, mode, console: [], sink: [], telemetry: [], order: [], open: new Set(), pages: 0 };
   visits.set(id, v);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -134,11 +140,13 @@ async function visit(c, mode, browser) {
   await page.goto(`${url}next`);
   await page.goto(`${url}page`);
   await wait(1200);
+  const at = Date.now();
   await c.act(page, url);
   await wait(1000 + (c.slow ?? 0));
   // (telemetry goes out as a page is left)
   if (!page.isClosed()) await page.close({ runBeforeUnload: true });
-  await wait(300);
+  const sent = () => /"t":"(detect|act|error)"/.test(v.telemetry.join());
+  for (let i = 0; i < (c.told && c.told !== "error" ? 20 : 3) && !(c.told && sent()); i++) await wait(100);
   await context.close();
   visits.delete(id);
   v.open.forEach((x) => x.destroy());
@@ -149,7 +157,8 @@ async function visit(c, mode, browser) {
   const heard = v.telemetry.length > 0; // (telemetry of the first page alone says that it is on)
   const kept = v.console.includes("KEPT");
   const ok = heard && (c.told ? (c.kept && !kept) || (lines.length && (c.told === "error" || (records.length && events.length)) && (!c.told.test || c.told.test(lines[0]))) : !lines.length && !records.length && !events.length && !counts);
-  return { ok: !!ok, kept, got: { lines: lines.map((x) => x.slice(0, 150)), records: records.map((r) => `${r.kind} ${r.diagnosis ?? ""}`), events: events.map((x) => x.slice(0, 80)), counts } };
+  const order = v.order.map((x) => x.split("@")).map(([w, t]) => `${w} ${t - at}`).join(", ");
+  return { ok: !!ok, kept, order, got: { lines: lines.map((x) => x.slice(0, 150)), records: records.map((r) => `${r.kind} ${r.diagnosis ?? ""}`), events: events.map((x) => x.slice(0, 80)), counts } };
 }
 
 const jobs = [];
@@ -164,6 +173,7 @@ let bad = 0;
 for (const j of jobs) {
   const right = j.runs.filter((r) => r.ok).length;
   if (right < RUNS) bad++;
+  if (ORDER) for (const r of j.runs) console.log(`      ${r.order}`);
   console.log(`${right === RUNS ? "ok " : "NOT"} ${j.cache.padEnd(8)} ${j.mode.padEnd(8)} ${j.name.padEnd(74)} ${right}/${RUNS}${j.c.kept && j.runs.some((r) => r.kept === false) ? " (this browser did not keep the page)" : ""}${right === RUNS ? "" : ` ${JSON.stringify(j.runs.find((r) => !r.ok).got)}`}`);
 }
 console.log(`${jobs.length - bad} of ${jobs.length} ok (${BROWSER} ${Object.values(browsers)[0].version()})`);

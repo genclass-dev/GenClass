@@ -23,7 +23,7 @@ async function page(mode: string, { decider, poll = true }: { decider?: Scripted
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), { visibilityState: "visible", title: "" });
   const navigation = new EventTarget();
-  const open = new Set<{ url: string; fail(): void }>();
+  const open = new Set<{ url: string; fail(says?: string): void }>();
   const asked = new Set<string>();
   let sent = 0;
   const g = Object.assign(window, {
@@ -34,9 +34,9 @@ async function page(mode: string, { decider, poll = true }: { decider?: Scripted
         sent++;
         if (url === "/list") return void answer(new Response('{"items":[]}', { headers: { "content-type": "application/json" } }));
         if (url === "/again" && !asked.has(url)) return void (asked.add(url), answer(new Response('{"news":1}', { headers: { "content-type": "application/json" } })));
-        const x = { url, fail: () => (open.delete(x), reject(new TypeError("Failed to fetch"))) };
+        const x = { url, fail: (says = "Failed to fetch") => (open.delete(x), reject(new TypeError(says))) };
         open.add(x);
-        if (url === "/broken") clock.setTimeout(x.fail, 300);
+        if (url === "/broken") clock.setTimeout(() => x.fail(), 300);
         if (url === "/bad") clock.setTimeout(() => (open.delete(x), answer(new Response("{}", { status: 500 }))), 300);
       }),
   });
@@ -64,10 +64,10 @@ async function page(mode: string, { decider, poll = true }: { decider?: Scripted
   if (poll) ask("/hold");
   await clock.advance(3000);
   const see = (v: string) => ((document.visibilityState = v), say("visibilitychange", document));
-  const cancel = () => open.forEach((x) => x.fail());
+  const cancel = (says?: string) => open.forEach((x) => x.fail(says));
   const navigate = (sameDocument = false) => say("navigate", navigation, { destination: { sameDocument } });
   const told = () => ({ lines: lines.length, records: records.length, events: events.length, counted: rt.summary().errors + Object.keys({ ...rt.summary().detections, ...rt.summary().possibleDetections, ...rt.summary().interventions }).length });
-  return { rt, clock, ask, uncaught, say, see, cancel, navigate, told, heard, events, open, sent: () => sent };
+  return { rt, clock, fetch: g.fetch as unknown as typeof fetch, ask, uncaught, say, see, cancel, navigate, told, heard, events, open, sent: () => sent };
 }
 type Page = Awaited<ReturnType<typeof page>>;
 
@@ -76,7 +76,10 @@ const LEAVE: Record<string, (p: Page) => Promise<unknown>> = {
   "Chromium: broken off, then pagehide in the same task": async (p) => (p.navigate(), await p.clock.advance(60), p.cancel(), await flush(), p.say("pagehide"), p.see("hidden")),
   "Chromium: the address bar, which no page is told of": async (p) => (p.cancel(), await flush(), p.say("pagehide"), p.see("hidden")),
   "Firefox, a link: broken off as the navigation starts": async (p) => (p.navigate(), await p.clock.advance(18), p.cancel(), await p.clock.advance(1400), p.say("pagehide"), p.see("hidden")),
+  "Firefox on a slow machine": async (p) => (p.say("beforeunload"), await p.clock.advance(330), p.cancel(), await p.clock.advance(50), p.say("pagehide"), p.see("hidden")),
   "Firefox and WebKit, a reload: the same, with no word of it but beforeunload": async (p) => (p.say("beforeunload"), await p.clock.advance(18), p.cancel(), await p.clock.advance(1400), p.say("pagehide"), p.see("hidden")),
+  "WebKit, the way back: broken off before anything says so": async (p) => (p.cancel("Load failed"), await p.clock.advance(14), p.say("beforeunload"), p.navigate(), await p.clock.advance(5), p.say("pagehide"), p.see("hidden")),
+  "WebKit, an address is typed: nothing says so": async (p) => (p.cancel("Load failed"), await p.clock.advance(170), p.say("pagehide"), p.see("hidden")),
 };
 const NOTHING = { lines: 0, records: 0, events: 0, counted: 0 };
 
@@ -126,18 +129,18 @@ describe.each(MODES)("%s: the page is left while a request is open", (mode) => {
   it("back from the back/forward cache: a failure is told again", async () => {
     const p = await page(mode);
     await LEAVE["Chromium: broken off after pagehide"](p);
-    await p.clock.advance(1000);
+    await p.clock.advance(300);
     p.say("pageshow", undefined, { persisted: true });
     p.see("visible");
     await p.clock.advance(10);
     expect(p.told()).toEqual(NOTHING);
-    p.ask("/broken");
+    p.ask("/broken"); // (within a second of the navigation that is over)
     await p.clock.advance(5000);
     expect(Math.min(...Object.values(p.told()))).toBeGreaterThan(0);
   });
 
   it("the page stays (a download, a navigation broken off): the failure is told all the same", async () => {
-    for (const ms of [0, 40, 260]) {
+    for (const ms of [0, 40, 299]) {
       const p = await page(mode);
       p.ask("/broken");
       await p.clock.advance(300 - ms);
@@ -179,6 +182,35 @@ describe("the page is left while a request is open", () => {
     expect(p.rt.summary().errors).toBe(1);
     await p.clock.advance(10_000);
     expect(p.rt.summary().errors).toBe(2);
+  });
+
+  it("WebKit: a failure is told a second later", async () => {
+    const p = await page("observe");
+    p.cancel("Load failed");
+    await p.clock.advance(990);
+    expect(p.told()).toEqual(NOTHING);
+    await p.clock.advance(20);
+    expect(p.told()).toMatchObject({ lines: 1, records: 1, events: 1 });
+  });
+
+  it.each(MODES)("%s: a page that asks again at once, while it is being left: nothing, and all of it when it stays", async (mode) => {
+    for (const stays of [false, true]) {
+      const p = await page(mode, { poll: false });
+      const again = (n: number): void => void p.fetch(`/held?${n}`).catch(() => n < 5 && again(n + 1));
+      again(0);
+      await p.clock.advance(500);
+      p.say("beforeunload");
+      for (let i = 0; i < 4; i++) {
+        if (i === 2 && !stays) p.say("pagehide"); // (it goes on for a moment)
+        p.cancel("Load failed");
+        await p.clock.advance(13);
+        expect(p.told()).toEqual(NOTHING);
+      }
+      await p.clock.advance(stays ? 20_000 : 9000); // (what heal sent again is held, and "slow" after 10 s: this page lives on)
+      if (stays) expect(p.told().lines).toBeGreaterThan(0);
+      else expect(p.told()).toEqual(NOTHING);
+      p.rt.destroy();
+    }
   });
 
   it("open as the page was left, and heard of when it came back: not told", async () => {

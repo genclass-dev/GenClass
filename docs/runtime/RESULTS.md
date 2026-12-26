@@ -527,7 +527,7 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | the same on 0.3.6: reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.36 KB** (+0.59) | **101.66 KB** (+0.59) | not measured |
 | limit in `bundle.test.ts` for it, owner OK 2026-12-26 | 110.42 KB | 101.72 KB | none |
 | 0.4.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | 108.74 KB (+0.54 over 0.4.0 before) | 98.87 KB (+0.54) | 111.92 KB (+0.58) |
-| + 0.4.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.18 KB** (+0.44) | **99.34 KB** (+0.47) | **112.39 KB** (+0.47) |
+| + 0.4.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.19 KB** (+0.45) | **99.34 KB** (+0.47) | **112.41 KB** (+0.49) |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -1937,9 +1937,9 @@ slices of 8 ms; the first load grows by 5.5 KB, with `/auto` and with the main e
 
 ### Limits of these numbers
 
-- Three things were changed after the exam. One (above) only stops GenClass from asking, and both results are told. The others are when a login
-  renewal is shared, and that `observe` waits with a report about a response until it sees what the page does with it (§34). The same 910 visits
-  were run again with each of them: with the first every count was the same, with both every visit was the same.
+- Four things were changed after the exam. One (above) only stops GenClass from asking, and both results are told. The others are when a login
+  renewal is shared, that `observe` waits with a report about a response until it sees what the page does with it (§34), and what is told when a
+  page is left (§35). The same 910 visits were run again after each of them: after the first every count was the same, after the others every visit was the same.
 - The 24 sealed apps were written for this test, by the people who wrote GenClass. No customer's page was part of a test.
 - Everything ran in Chromium on one machine.
 - Of 399 visits that would have ended right, 4 ended wrong with `heal` (0.3.5: 7). The goal was at most 1.
@@ -2127,3 +2127,42 @@ twice), all confirmed and all dealt with in the code or named in the documents.
 
 **Not checked:** real apps, the demos, `realapps/` and the simulator; other frameworks; Firefox and WebKit; WebGPU; slow
 bodies in a real browser. The new pages were written by the author of the rule.
+
+## 35. Leaving a page with requests open (GitHub's Linux machines and the development Mac, Chromium 153, Firefox 155 and WebKit 26.6 through Playwright 1.63.0, 2026-12-26)
+
+When a visitor leaves, the browser breaks off the requests that are still open, and the page hears a network error. Reflex decides in
+the same task, so the first builds of 0.4.0 judged that before the page was gone: a page with a long poll said "Flagged a transient
+request failure" each time somebody followed a link or reloaded. The rule is in CONTRACT §8, the code in `src/runtime.ts` (`brokeOff`,
+`whenStaying`).
+
+**When it happens** (measured in the page with the events and the failing requests themselves):
+
+| | the requests fail | what says so before |
+|---|---|---|
+| Chromium | in the task that leaves the page, between `pagehide` and `visibilitychange`; on a reload also just before `pagehide` | `pagehide` |
+| Firefox | 15 to 330 ms after the navigation starts (the slower the machine, the later), long before `pagehide` | `beforeunload`; for a link also `navigate` |
+| WebKit | within 2 ms of the navigation's start, 5 to 170 ms before `pagehide` on these pages (more when the next one is slow) | `beforeunload` for a link and a reload; on the way back it comes 14 ms too late, and for an address that is typed not at all |
+| all, the tab is closed | the page does not hear of it | |
+
+**The test** (`test/browser/leaving.mjs`) leaves a page in 24 ways in each mode, and looks at the console, a sink of the page's own, the
+telemetry and its counts. In 17 of them nothing may be told; in the others something must be: a request that failed before, a server's
+error as the page is left, a failure after a download, after a navigation the visitor called off, and back from the back/forward cache.
+
+| | right before | right now |
+|---|---|---|
+| Chromium, without and with the back/forward cache | 74 of 137 | 137 of 137 |
+| Firefox | 22 of 70 | 70 of 70 |
+| WebKit | 22 of 70 | 70 of 70 |
+
+The numbers now are of two runs in Chromium and four in each of the other two, all runs right; those before are of one run. Playwright's
+Firefox and WebKit did not keep a page in the back/forward cache, so coming back from it is tested in Chromium only.
+
+0.3.6 says nothing in Chromium, since its model answers some 80 ms later, when the page is gone; it was not run in the other two.
+Without a listener for `beforeunload`, Firefox and WebKit got a link right and a reload wrong. The 910 visits of §31 are the same to the last
+request with this change and without it.
+
+**Cost:** +0.45 KB on the first load of `/auto`, +0.47 KB on the main entry (section 14). A network error is told one task later than before,
+in WebKit 1 s, and one in the first second of a navigation after 10 s, if the page is still there.
+
+**Not checked:** Safari itself and iPhones. Where WebKit says nothing before (an address that is typed, the way back), a next page
+that takes longer than 1 s can still give such a line.

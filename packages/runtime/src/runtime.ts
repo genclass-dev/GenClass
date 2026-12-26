@@ -156,11 +156,12 @@ const PRESSES_KEPT = 100;
 export const ANSWER_WAIT_MS = 1000;
 /**
  * A browser breaks off the open requests of a page that is left, and the page hears a network error. Chromium does it in
- * the task that fires pagehide, before or after it; Firefox and WebKit as soon as the navigation starts (some 20 ms after
- * beforeunload), long before pagehide. So a network error is told on the next task, and one this soon after a navigation
- * began when the page is still there LEAVE_MS after that (a download, a navigation that was broken off).
+ * the task that fires pagehide, before or after it; Firefox and WebKit as soon as the navigation starts (1 to 330 ms
+ * after beforeunload), long before pagehide. So a network error is told on the next task, and one this soon after a navigation
+ * began when the page is still there LEAVE_MS after that (a download, a navigation that was broken off). WebKit says
+ * nothing before when the address was typed, and too late on the way back: its errors ("Load failed") wait BROKEN_MS.
  */
-const BROKEN_MS = 250;
+const BROKEN_MS = 1000;
 const LEAVE_MS = 10_000;
 /**
  * What happened while the model loads (or reloads after model.unloadAfterIdleMs) or, in observe, while the tab is
@@ -505,13 +506,13 @@ export class RuntimeImpl implements Runtime {
   private readonly answers = new Set<(now?: boolean) => void>();
   /** A look at them on the next task is due. */
   private looking: unknown = null;
-  /** Network errors that are told once the page is known to stay (`stays`); `false`: it was left. */
-  private readonly broken = new Set<(stays: boolean) => void>();
+  /** Network errors that are told once the page is known to stay (`stays`; `false`: it was left), and their requests. */
+  private readonly broken = new Map<(stays: boolean) => void, OpRec>();
   /** When a navigation to another document began. */
   private going = -Infinity;
-  /** When the page was left, and whether it is away still (it can come back from the back/forward cache). */
+  /** When the page was last left, and whether it is away still (it can come back from the back/forward cache). */
   private left = -Infinity;
-  private away = false;
+  private away?: boolean;
   /** A deferred situation is being decided (they are submitted one at a time). */
   private deferring = false;
   /** A `ready` subscription that drains the deferred situations is pending. */
@@ -734,53 +735,51 @@ export class RuntimeImpl implements Runtime {
     if (o.autoState) this.installDiscovery(o.autoState);
     for (const p of o.plugins ?? []) this.use(p);
     if (en !== undefined && en !== true) this.followEnabled(en);
-    const g = this.global as { addEventListener?: (t: string, fn: (e?: Event) => void) => void; removeEventListener?: (t: string, fn: (e?: Event) => void) => void };
-    if (typeof g.addEventListener === "function") {
-      let sent = false;
-      const end = (e?: Event) => {
-        // before the counts go out
-        this.tellPresses();
-        for (const look of this.answers) look(true);
-        this.flushLearn();
-        if (e?.type === "pagehide") {
-          // left: what the model did not come for in time is not decided any more
-          this.deferred = this.deferred.filter((x) => {
-            if (x.loading && x.delivery) this.deliveryPending.delete(x.delivery);
-            return !x.loading;
-          });
-          this.away = true;
-          this.left = this.clock.now();
-          for (const tell of this.broken) tell(false);
-        }
-        // a report made just now leaves with the page (the summary drains the sinks too)
-        if (sent) return this.sinks.drain();
-        sent = true;
-        this.emitSummary();
-      };
-      const vis = () => {
-        // visible again: observe situations deferred while hidden are decided now (a model unloaded meanwhile reloads)
-        if (!this.hidden()) return this.wake();
-        this.flow((f) => f.onHidden());
-        end();
-      };
-      const go = (e?: Event) => {
-        if (!(e as { destination?: { sameDocument?: boolean } }).destination?.sameDocument) this.going = this.clock.now();
-      };
-      const on = (t: unknown, type: string, f: (e?: Event) => void) => {
-        (t as EventTarget | undefined)?.addEventListener?.(type, f);
-        this.uninstall.push(() => (t as EventTarget | undefined)?.removeEventListener?.(type, f));
-      };
-      try {
-        on(g, "pagehide", end);
-        on(g, "pageshow", () => {
-          this.away = false;
+    let sent = false;
+    const end = (e?: Event) => {
+      // before the counts go out
+      this.tellPresses();
+      for (const look of this.answers) look(true);
+      this.flushLearn();
+      if (e?.type === "pagehide") {
+        // left: what the model did not come for in time is not decided any more
+        this.deferred = this.deferred.filter((x) => {
+          if (x.loading && x.delivery) this.deliveryPending.delete(x.delivery);
+          return !x.loading;
         });
-        on(g, "beforeunload", go);
-        on(this.global.navigation, "navigate", go); // (iPhones have no beforeunload)
-        on(this.global.document, "visibilitychange", vis);
-      } catch {
-        /* ignore */
+        this.away = true;
+        this.left = this.clock.now();
+        this.going = -Infinity; // (that navigation is over, should the page come back)
+        for (const tell of this.broken.keys()) tell(false);
       }
+      // a report made just now leaves with the page (the summary drains the sinks too)
+      if (sent) return this.sinks.drain();
+      sent = true;
+      this.emitSummary();
+    };
+    const vis = () => {
+      // visible again: observe situations deferred while hidden are decided now (a model unloaded meanwhile reloads)
+      if (!this.hidden()) return this.wake();
+      this.flow((f) => f.onHidden());
+      end();
+    };
+    const go = (e?: Event) => {
+      if (!(e as { destination?: { sameDocument?: boolean } }).destination?.sameDocument) this.going = this.clock.now();
+    };
+    const on = (t: unknown, type: string, f: (e?: Event) => void) => {
+      (t as EventTarget | undefined)?.addEventListener?.(type, f);
+      this.uninstall.push(() => (t as EventTarget | undefined)?.removeEventListener?.(type, f));
+    };
+    try {
+      on(this.global, "pagehide", end);
+      on(this.global, "pageshow", () => {
+        this.away = false;
+      });
+      on(this.global, "beforeunload", go);
+      on(this.global.navigation, "navigate", go); // (iPhones have no beforeunload)
+      on(this.global.document, "visibilitychange", vis);
+    } catch {
+      /* ignore */
     }
   }
 
@@ -2485,9 +2484,10 @@ export class RuntimeImpl implements Runtime {
     // Until then the decision is recorded without a tier; "decide" is fired once, with the final one
     const sp = built.spec as DeliverySpec; // no other spec has a channel
     const wait = detection && !run && sp.channel === "response" && sp.matched.length && this.defers(effMode) && !this.hidden();
-    // a request that broke off, or the error of one, and the page may be on its way out: told when it stays
-    const cut = trigger === "failure" ? this.brokeOff(subjectOp) : trigger === "error" ? this.brokeOff(this.beforeError(now)?.after[0]) : undefined;
-    if (cut === null) detection = undefined;
+    // a request that broke off, or what comes of one (its error, the app asking again), and the page may be on its way
+    // out: told when it stays
+    const cut = this.brokeOff(trigger === "failure" ? subjectOp : trigger === "error" ? this.beforeError(now)?.after[0] : diagnosis === "failing" ? [...this.broken.values()].pop() : undefined);
+    if (cut === null || (this.away && diagnosis === "failing")) detection = undefined;
     if (detection && !wait) decision.detection = detection;
     this.decisionsBuf.push(decision);
     if (this.decisionsBuf.length > DECISIONS_KEPT) this.decisionsBuf.shift();
@@ -2665,7 +2665,7 @@ export class RuntimeImpl implements Runtime {
         this.fire("act", record);
         this.emitReport({ kind: "intervene", message: interventionLine(decision, record), decision, action: record });
       };
-      if (cut) this.whenStaying(cut, (stays) => stays && tell(), !this.broken.size); // (after what was decided)
+      if (cut) this.whenStaying(cut, (stays) => stays && tell());
       else tell();
     };
     try {
@@ -2693,11 +2693,11 @@ export class RuntimeImpl implements Runtime {
     return op && op.start <= this.left && (cut || op.end! >= this.left) ? null : cut;
   }
 
-  /** What a network error led to is told when the page stays (BROKEN_MS); at once if the error is told already (`later`). */
-  private whenStaying(op: OpRec, tell: (stays: boolean) => void, later?: boolean): void {
+  /** What a network error led to is told when the page stays (BROKEN_MS), in its order. */
+  private whenStaying(op: OpRec, tell: (stays: boolean) => void): void {
     const since = op.end! - this.going;
-    const wait = since >= 0 && since < BROKEN_MS ? Math.max(0, this.going + LEAVE_MS - this.clock.now()) : 0;
-    if (this.away || (later && !wait)) return tell(!this.away);
+    const wait = (since >= 0 && since < BROKEN_MS ? this.going + LEAVE_MS : op.errorText === "Load failed" ? op.end! + BROKEN_MS : 0) - this.clock.now();
+    if (this.away) return tell(false);
     const told = (stays: boolean) => {
       this.clock.clearTimeout(timer);
       if (!this.broken.delete(told)) return;
@@ -2707,7 +2707,7 @@ export class RuntimeImpl implements Runtime {
         /* a console that throws must not reach the app, or stop destroy() */
       }
     };
-    this.broken.add(told);
+    this.broken.set(told, op);
     const timer = this.clock.setTimeout(() => told(true), wait);
   }
 
@@ -4550,7 +4550,7 @@ export class RuntimeImpl implements Runtime {
       };
       // nobody caught what broke off as the page was left
       const cut = this.brokeOff(this.ops.get(r?.after[0]?.op ?? 0));
-      if (cut) this.whenStaying(cut, say, true);
+      if (cut) this.whenStaying(cut, say);
       else if (cut !== null) say();
     },
   });
@@ -4782,7 +4782,7 @@ export class RuntimeImpl implements Runtime {
   destroy(): void {
     if (this.destroyed) return;
     for (const look of this.answers) look(true);
-    for (const tell of this.broken) tell(true);
+    for (const tell of this.broken.keys()) tell(true);
     this.flushLearn(); // a pending save is written, not lost (an SPA that re-inits)
     this.paused = true; // (what the app does when it hears of what was held is not held any more)
     this.hub.gating = false;

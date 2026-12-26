@@ -469,15 +469,16 @@ mutation of its own. Until the report the decision is in
 any of it.
 
 **A request the browser breaks off because the page is left is no failure** (0.4.0; every mode). The page hears a network
-error then: Chromium does this in the task that fires `pagehide`, before or after it; WebKit, and Firefox before version 164, some
-20 ms after the navigation starts, long before `pagehide`. So between `pagehide` and `pageshow` a network error ends its
-request as `aborted`: no decision, no failure in what is learned, and the app gets its error as it is. The `decide`,
-`shadow`, `detect` and `act` events, the report and the counts of every other network error (not an HTTP error, not a
-timeout) are told on the next task, and one within 250 ms after a navigation to another document began (`beforeunload`,
-or the Navigation API's `navigate` event) once the page is still there 10 s after that, as with a download or a navigation that was called
-off. When `pagehide` comes first, nothing is told. The same goes for the error of such a request that nobody caught. Neither the app's answer nor an action waits for it. In observe, a request that was open when the page
-went into the back/forward cache and fails once it is back is not reported either. Not covered: a reload, the back button or the address bar in a browser that breaks
-requests off early and has no `beforeunload` (Safari on iPhones, not tested).
+error then: Chromium does this in the task that fires `pagehide`, before or after it; WebKit, and Firefox before version 164,
+as soon as the navigation starts, long before `pagehide`. So between `pagehide` and `pageshow` a network error ends its
+request as `aborted`: no decision, no failure in what is learned, and the app gets its error as it is. For every other
+network error (not an HTTP error, not a timeout) the `decide`, `shadow`, `detect` and `act` events, the report and the counts
+wait: until the next task; within 1 s after a navigation to another document began (`beforeunload`, or the Navigation
+API's `navigate` event) until the page is still there 10 s after that, as with a download or a navigation that was called
+off; in WebKit, which does not always say that a navigation began, for 1 s. When `pagehide` comes first, nothing is told, so a
+real failure in that time is not told either. The error of such a request that nobody caught, and a finding that the app
+asks again for what just failed, wait with it. Neither the app's answer nor an action waits. In observe, a request that was open when the page went into the
+back/forward cache and fails once it is back is not reported either.
 
 An `ActionRecord { id, decisionId, action, tier, trigger, subject, at, ok,
 error?, changed: string /* exactly what GenClass altered, in one sentence */, undo?: () => void }` is emitted for

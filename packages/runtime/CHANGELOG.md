@@ -123,9 +123,9 @@ This is a new model: Reflex, a small network inside the package, now decides ins
 - **Leaving a page is no failure.** The browser breaks off the requests that are still open, and the page hears "Failed to
   fetch". Reflex is fast enough to judge that before the page is gone, so GenClass looks whether the page is being left:
   such a request is in no report, console line, sink, event or count, in any mode. A request that failed before is
-  still told, also when the visitor leaves then. A network error in the first quarter of a second of a navigation is told once the page has stayed for
-  10 seconds (a download, a navigation that was called off). Tested in Chromium, Firefox and WebKit; not on an iPhone, where a
-  reload can still give such a line.
+  still told, also when the visitor leaves then. To know the difference, a network error is told a moment later than before: on the next
+  task, in Safari after one second, and in the first second of a navigation once the page has stayed for 10
+  seconds (a download, a navigation that was called off).
 - **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with Reflex instead of with
   your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
   turns them on: `/auto` 109.8 to 109.2 KB, the main entry 101.1 to 99.3 KB, the script-tag file about 129 to 112.4 KB (0.3.6
