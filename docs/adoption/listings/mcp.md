@@ -6,8 +6,8 @@ submitted.
 
 ## What is true today (keep every entry to this)
 
-- **Released.** `@genclass/mcp` 0.2.6 is on npm as `latest`, and the official MCP Registry lists it as the latest
-  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.6 are there; both checked 2026-12-24 with
+- **Released.** `@genclass/mcp` 0.2.7 is on npm as `latest`, and the official MCP Registry lists it as the latest
+  version of `io.github.genclass-dev/genclass` (versions 0.2.0 to 0.2.7 are there; both checked 2026-12-25 with
   `npm view @genclass/mcp version` and `https://registry.modelcontextprotocol.io/v0/servers?search=genclass`). The
   page side, `@genclass/runtime` with the agent link (`@genclass/runtime/agent`, from 0.3.0-beta.1), is on npm as `latest`. New
   versions go out only through `.github/workflows/release-mcp.yml` (AGENTS.md rule 9).
