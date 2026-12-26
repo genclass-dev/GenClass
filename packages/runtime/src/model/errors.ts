@@ -1,135 +1,38 @@
-// Typed errors of the model host. They cross the worker boundary as plain objects (serializeError /
-// deserializeError) and come back as the same classes, so callers can branch on `instanceof` or `code`.
+// Typed errors of the model host (the classes: error-types.ts). They cross the worker boundary as plain objects
+// (serializeError / deserializeError) and come back as the same classes, so callers can branch on `instanceof` or `code`.
 
-export type ModelErrorCode =
-  | "not_ready"
-  | "max_tokens_exceeded"
-  | "bad_request"
-  | "unsupported"
-  | "timeout"
-  | "aborted"
-  | "busy"
-  | "disposed"
-  | "load_failed"
-  | "integrity"
-  | "inference_failed";
+import {
+  GenClassModelError,
+  ModelNotReadyError,
+  MaxTokensExceededError,
+  ModelInputError,
+  ModelUnsupportedError,
+  ModelTimeoutError,
+  ModelAbortedError,
+  ModelBusyError,
+  ModelDisposedError,
+  ModelLoadError,
+  ModelIntegrityError,
+  ModelInferenceError,
+  type LoadAttempt,
+  type ModelErrorCode,
+} from "./error-types.js";
 
-export class GenClassModelError extends Error {
-  readonly code: ModelErrorCode;
-  readonly detail?: Record<string, unknown>;
-  constructor(code: ModelErrorCode, message: string, detail?: Record<string, unknown>) {
-    super(message);
-    this.name = "GenClassModelError";
-    this.code = code;
-    if (detail !== undefined) this.detail = detail;
-  }
-}
-
-/** evaluate() was called before the model finished loading (or after it failed). Fail open: run the passive action. */
-export class ModelNotReadyError extends GenClassModelError {
-  constructor(message = "the GenClass model is not loaded yet", detail?: Record<string, unknown>) {
-    super("not_ready", message, detail);
-    this.name = "ModelNotReadyError";
-  }
-}
-
-/** The packed request needs more positions than the model supports (Jev `max_tokens_exceeded`). */
-export class MaxTokensExceededError extends GenClassModelError {
-  /** State tokens + the longest question branch (what the positions budget bounds). */
-  readonly tokens: number;
-  /** Every token of the packed sequence. */
-  readonly total: number;
-  readonly maxTokens: number;
-  constructor(tokens: number, total: number, maxTokens: number, maxTotal?: number) {
-    super("max_tokens_exceeded", `max_tokens_exceeded: the request needs ${tokens} positions (${total} tokens), the model allows ${maxTokens}`, {
-      detail: "max_tokens_exceeded",
-      tokens,
-      total,
-      max_tokens: maxTokens,
-      ...(maxTotal !== undefined ? { max_total: maxTotal } : {}),
-    });
-    this.name = "MaxTokensExceededError";
-    this.tokens = tokens;
-    this.total = total;
-    this.maxTokens = maxTokens;
-  }
-}
-
-/** Malformed state or question (e.g. a choice with no options). */
-export class ModelInputError extends GenClassModelError {
-  constructor(message: string, detail?: Record<string, unknown>) {
-    super("bad_request", message, detail);
-    this.name = "ModelInputError";
-  }
-}
-
-/** The loaded model cannot answer this kind of question, or the model files use a format this runtime does not know. */
-export class ModelUnsupportedError extends GenClassModelError {
-  constructor(message: string, detail?: Record<string, unknown>) {
-    super("unsupported", message, detail);
-    this.name = "ModelUnsupportedError";
-  }
-}
-
-export class ModelTimeoutError extends GenClassModelError {
-  constructor(ms: number) {
-    super("timeout", `the GenClass model did not answer within ${ms} ms`, { timeoutMs: ms });
-    this.name = "ModelTimeoutError";
-  }
-}
-
-export class ModelAbortedError extends GenClassModelError {
-  constructor(message = "the request was aborted") {
-    super("aborted", message);
-    this.name = "ModelAbortedError";
-  }
-}
-
-/** The request queue is full and this request had the lowest priority. */
-export class ModelBusyError extends GenClassModelError {
-  constructor(queued: number) {
-    super("busy", `the GenClass model queue is full (${queued} requests waiting)`, { queued });
-    this.name = "ModelBusyError";
-  }
-}
-
-export class ModelDisposedError extends GenClassModelError {
-  constructor() {
-    super("disposed", "the GenClass model host was disposed");
-    this.name = "ModelDisposedError";
-  }
-}
-
-export interface LoadAttempt {
-  variant: string;
-  device: string;
-  error: string;
-}
-
-/** Every plan failed (or the model card / files could not be fetched). */
-export class ModelLoadError extends GenClassModelError {
-  readonly attempts: LoadAttempt[];
-  constructor(message: string, attempts: LoadAttempt[] = []) {
-    super("load_failed", message, { attempts });
-    this.name = "ModelLoadError";
-    this.attempts = attempts;
-  }
-}
-
-/** A downloaded file did not match the sha256 (or size) in the model card. */
-export class ModelIntegrityError extends GenClassModelError {
-  constructor(message: string, detail?: Record<string, unknown>) {
-    super("integrity", message, detail);
-    this.name = "ModelIntegrityError";
-  }
-}
-
-export class ModelInferenceError extends GenClassModelError {
-  constructor(message: string, detail?: Record<string, unknown>) {
-    super("inference_failed", message, detail);
-    this.name = "ModelInferenceError";
-  }
-}
+export {
+  GenClassModelError,
+  ModelNotReadyError,
+  MaxTokensExceededError,
+  ModelInputError,
+  ModelUnsupportedError,
+  ModelTimeoutError,
+  ModelAbortedError,
+  ModelBusyError,
+  ModelDisposedError,
+  ModelLoadError,
+  ModelIntegrityError,
+  ModelInferenceError,
+} from "./error-types.js";
+export type { LoadAttempt, ModelErrorCode } from "./error-types.js";
 
 // ------------------------------------------------------------------------------------------- wire format
 

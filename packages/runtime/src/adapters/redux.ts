@@ -73,6 +73,7 @@ export function genclassEnhancer<S = unknown>(runtime: Runtime | null | undefine
         },
         storeOpts as StoreOptions<unknown>,
       );
+      (runtime as { knownBy?(name: string, ...fns: unknown[]): void }).knownBy?.(name, store.subscribe, store.getState);
 
       const dispatch = (action: unknown): unknown => {
         if (!isAction(action)) return raw(action as Action); // thunks etc. (when this enhancer is outermost)

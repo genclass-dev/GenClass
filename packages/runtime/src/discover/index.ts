@@ -46,8 +46,11 @@ function switchHost(g: Record<string, unknown>): SwitchHost {
     detach(h) {
       if (cur === h) cur = null;
     },
-    capture: () => (cur ? cur.capture() : NOBODY),
-    observed: (base, initial, source) => (cur ? cur.observed(base, initial, source) : null),
+    capture: (set, args) => (cur ? cur.capture(set, args) : NOBODY),
+    get hub() {
+      return cur?.hub ?? null;
+    },
+    observed: (base, initial, source, raw) => (cur ? cur.observed(base, initial, source, raw) : null),
     freeName: (base) => (cur ? cur.freeName(base) : null),
     tag: (name, source) => cur?.tag(name, source),
     log: (m, e) => cur?.log(m, e),

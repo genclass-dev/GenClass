@@ -8,7 +8,7 @@
 // "genclass.telemetry" = "off"; Global Privacy Control (navigator.globalPrivacyControl === true, an opt-out of
 // sale/sharing under CCPA/CPRA that we honour for all users); not sampled; no crypto.getRandomValues; no transport.
 // Volume: routine per-decision records (top diagnosis "expected", nothing acted) are sampled (`decisionSample`) and
-// capped per page load (`maxDecisions`); detections never are; the summary's counts stay exact (client.ts,
+// capped per page load (`maxDecisions`); detections only by the minute; the summary's counts stay exact (client.ts,
 // TELEMETRY.md "Volume").
 
 import type { TelemetryOptions, TelemetryTransport } from "../types.js";
@@ -24,7 +24,7 @@ export const TELEMETRY_SCHEMA = "genclass-telemetry/1";
 export const DEFAULT_DECISION_SAMPLE = 0.25;
 /**
  * Default most routine decisions (top diagnosis "expected", nothing acted) per page load whose `decision` records are
- * sent; after that routine decisions are only counted in `summary`. Detections, actions and vetoes are never capped.
+ * sent; after that routine decisions are only counted in `summary`. Detections have a limit per minute (client.ts), actions and vetoes none.
  */
 export const DEFAULT_MAX_DECISIONS = 200;
 const MAX_DECISIONS_CEILING = 1_000_000;
@@ -59,11 +59,11 @@ export interface TelemetryConfig {
   flushMs: number;
   maxBatch: number;
   situation: boolean;
-  /** Share of routine decisions whose `decision` record is sent (0..1); detections, actions and vetoes always are. */
+  /** Share of routine decisions whose `decision` record is sent (0..1). Detections, actions and vetoes are never sampled. */
   decisionSample: number;
   /**
-   * Most routine decisions per page load whose `decision` records are sent. Only routine records are capped:
-   * `detect` and `veto` events, and the records of detections, near-misses, actions and vetoes, never are.
+   * Most routine decisions per page load whose `decision` records are sent. Only routine records count:
+   * detections and near-misses have a limit per minute of their own, actions and vetoes none.
    */
   maxDecisions: number;
   transport: TelemetryTransport;

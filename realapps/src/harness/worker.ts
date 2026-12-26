@@ -4,9 +4,8 @@ import { APPS } from "./apps.gen.js";
 import { Runner } from "./browser.js";
 import { generateTrajectory, type GenOptions } from "./trajectory.js";
 
-const port = Number(process.env.RW_PORT ?? 8790);
 const opts = JSON.parse(process.env.RW_OPTS ?? "{}") as GenOptions;
-const runner = new Runner(port);
+const runner = new Runner();
 await runner.start();
 process.send!({ type: "ready" });
 process.on("message", async (m: { type: string; seed?: number }) => {

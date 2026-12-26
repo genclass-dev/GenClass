@@ -6,7 +6,7 @@
 //   - pending user operations = requests whose causal root is a scripted user step;
 //   - server items compare by content with timestamps ignored (the mock server stamps createdAt/updatedAt).
 
-import { W } from "../../../sim/src/oracle/cost.js";
+import { rowsApart, W, type Sent } from "../../../sim/src/oracle/cost.js";
 import type { AppManifest, Relation } from "../shared/manifest.js";
 import type { NetRec, RunResult, ServerSnap, SnapshotRec } from "../shared/types.js";
 
@@ -119,6 +119,16 @@ function weightOf(m: AppManifest, store: string, field?: string): number {
   return w[store] ?? 1;
 }
 
+/** Stores of the app that have not one of the fields the manifest names of them: its weights then hold for nothing, and its
+ * relations never break (a check that throws is not broken). */
+export function misnamed(m: AppManifest, s: State): string[] {
+  const names = [...Object.keys(m.weights ?? {}), ...(m.relations ?? []).flatMap((r) => r.fields)].map((x) => x.split(".")).filter((x) => x.length > 1);
+  return Object.entries(s.stores).flatMap(([store, v]) => {
+    const mine = names.filter((x) => x[0] === store);
+    return mine.length && v && typeof v === "object" && !Array.isArray(v) && !mine.some((x) => x[1]! in v) ? [store] : [];
+  });
+}
+
 export function relationBroken(rel: Relation, stores: Record<string, unknown>): boolean {
   try {
     return !rel.check(stores as Record<string, any>);
@@ -202,16 +212,7 @@ function contentKey(x: unknown): string {
 export function serverDist(a: ServerSnap, b: ServerSnap): number {
   let d = 0;
   for (const c of new Set([...Object.keys(a.collections), ...Object.keys(b.collections)])) {
-    const x = a.collections[c] ?? {};
-    const y = b.collections[c] ?? {};
-    let extra = 0;
-    let changed = 0;
-    for (const id of new Set([...Object.keys(x), ...Object.keys(y)])) {
-      const p = x[id];
-      const q = y[id];
-      if (!p || !q) extra++;
-      else if (contentKey(p) !== contentKey(q)) changed++;
-    }
+    const { extra, changed } = rowsApart(a.collections[c] ?? {}, b.collections[c] ?? {}, contentKey);
     d += W.serverItem * Math.min(5, extra) + W.serverField * Math.min(5, changed);
   }
   for (const k of new Set([...Object.keys(a.docs), ...Object.keys(b.docs)])) {
@@ -224,6 +225,16 @@ export function serverDist(a: ServerSnap, b: ServerSnap): number {
   for (const k of new Set([...Object.keys(a.counters), ...Object.keys(b.counters)])) d += W.serverField * Math.min(3, Math.abs((a.counters[k] ?? 0) - (b.counters[k] ?? 0)));
   return d;
 }
+
+/** Two ends with the same key are the same: for the page and the server as clientDist and serverDist see them. */
+export const pageKey = (s: State): string => canon(s.dom.map(ckey).sort());
+export const storesKey = (s: State): string => canon(s.stores);
+export const serverKey = (s: ServerSnap): string =>
+  canonical([
+    Object.entries(s.collections).map(([c, xs]) => [c, Object.values(xs).map(contentKey).sort()]).sort(),
+    Object.entries(s.docs).map(([d, x]) => [d, contentKey(x)]).sort(),
+    s.counters,
+  ]);
 
 function serverAt(ideal: RunResult, t: number): ServerSnap {
   const tl = ideal.serverTimeline;
@@ -268,14 +279,22 @@ export interface CostBreakdown {
   uncaught: number;
   wasted: number;
   latencyS: number;
+  /** A press that was meant, kept from the page (sim/src/oracle/cost.ts). */
+  swallowed?: number;
 }
 
+const stopOf = (real: RunResult, from: number, tEnd: number): number => Math.min(tEnd, from + W.finalMs, real.tStop);
+/** What the server had when a run's cost is told (a run that went on past that, the base run standing in for the passive counterfactual, is read there). */
+export const endOf = (real: RunResult, from: number, tEnd: number, stop = stopOf(real, from, tEnd)): ServerSnap => (real.tStop > stop && real.serverTimeline?.length ? serverAt(real, stop) : real.server);
+/** The writes a run had sent by then. */
+export const writesOf = (real: RunResult, from: number, tEnd: number, stop = stopOf(real, from, tEnd)): Sent[] =>
+  real.net.filter((r) => r.method !== "GET" && r.t0 >= from - 10000 && r.t0 <= stop).map((r) => ({ key: `${r.method} ${r.url} ${r.bodyKey}`, done: !!r.committed && (r.ta ?? 0) <= stop }));
+
 export function runCost(real: RunResult, ideal: RunResult, realStates: State[], idealStates: State[], from: number, tEnd: number, m: AppManifest): CostBreakdown {
-  const stop = Math.min(tEnd, from + W.finalMs, real.tStop);
+  const stop = stopOf(real, from, tEnd);
   const area = divergenceArea(realStates, idealStates, from, Math.min(stop, from + W.horizonMs), m);
   const finalClient = clientDist(stateAt(realStates, stop), stateAt(idealStates, stop), m);
-  // a run that went on past `stop` (the base run standing in for the passive counterfactual) is read at `stop`
-  const finalServer = serverDist(real.tStop > stop && real.serverTimeline?.length ? serverAt(real, stop) : real.server, serverAt(ideal, stop));
+  const finalServer = serverDist(endOf(real, from, tEnd), serverAt(ideal, stop));
   const within = (ts: number[]) => ts.filter((t) => t >= from && t <= stop).length;
   // shown errors: for store apps, writes that put an error message into a store (counted when proposed, so a branch
   // never wins by dropping the message); for observe-only apps, appearances of the error UI

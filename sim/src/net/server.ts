@@ -249,8 +249,9 @@ export class Db {
   laggedKey(key: string, t: number, lagMs: number): string | undefined {
     const h = this.history.get(key);
     if (!h || h.length === 0) return undefined;
-    // Earliest write after (t - lag): the replica has the state before it.
-    for (const w of h) if (w.t > t - lagMs && w.t <= t) return w.before;
+    // Earliest write after (t - lag): the replica has the state before it. What was there from the start (seeded at
+    // t = 0) is not a write: every replica has it.
+    for (const w of h) if (w.t > 0 && w.t > t - lagMs && w.t <= t) return w.before;
     return undefined;
   }
 
@@ -308,6 +309,8 @@ export class VirtualServer {
   private idem = new Map<string, ServerResponse>();
   /** Session tokens: token -> expiry time. */
   sessions = new Map<string, number>();
+  /** The ideal world: no list is behind (set by the network). */
+  exact = false;
   /** Topic publishers (live channel); wired by the network layer. */
   publish: (topic: string, msg: unknown) => void = () => {};
   now: () => number = () => 0;
@@ -369,7 +372,8 @@ export class VirtualServer {
       } catch (e) {
         res = { status: 500, body: { error: "internal", message: String((e as Error)?.message ?? e) } };
       }
-      if (key && res.status < 500) this.idem.set(`${m.route.signature}|${key}`, clone(res));
+      // (who is asking is settled before the key is looked at)
+      if (key && res.status < 500 && res.status !== 401) this.idem.set(`${m.route.signature}|${key}`, clone(res));
     }
     this.log.push({
       t: req.t,

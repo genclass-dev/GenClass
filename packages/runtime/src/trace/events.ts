@@ -51,14 +51,6 @@ export class EventLog {
     return out;
   }
 
-  /** Events with t >= since, oldest first. */
-  since(since: number): RtEvent[] {
-    const all = this.last();
-    let i = all.length;
-    while (i > 0 && all[i - 1].t >= since) i--;
-    return all.slice(i);
-  }
-
   get length(): number {
     return this.count;
   }
@@ -66,11 +58,5 @@ export class EventLog {
   onEvent(fn: (e: RtEvent) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
-  }
-
-  clear(): void {
-    this.buf = new Array(this.buf.length);
-    this.head = 0;
-    this.count = 0;
   }
 }

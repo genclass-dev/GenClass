@@ -19,12 +19,12 @@ function slow(s: Setup, delay: () => number): void {
   };
 }
 
-function doubleSubmit(s: Setup, gapMs: number): Promise<{ status: number; mark: string | null }[]> {
+function doubleSubmit(s: Setup, gapMs: number, invoice = "INV-1042"): Promise<{ status: number; mark: string | null }[]> {
   const { rt, clock, fetch } = s;
   const out: { status: number; mark: string | null }[] = [];
   const submit = () =>
     rt.user({ kind: "click", target: 'button "Send invoice"' }, () => {
-      void fetch("/api/orders", { method: "POST", body: JSON.stringify({ invoice: "INV-1042", amount: 2400 }) }).then((r) => {
+      void fetch("/api/orders", { method: "POST", body: JSON.stringify({ invoice, amount: 2400 }) }).then((r) => {
         out.push({ status: r.status, mark: r.headers.get("x-genclass") });
       });
     });
@@ -130,9 +130,9 @@ describe("a decision that arrives after the hold budget (§8)", () => {
     // the queue measured one 400 ms answer; with its own budget fixed at 150 ms the runtime will not wait that long,
     // so give it a fast answer and a second measurement before the next double submit
     delay = 60;
-    await doubleSubmit(s, 90);
+    await doubleSubmit(s, 90, "INV-1043");
     await clock.advance(3000);
-    await doubleSubmit(s, 90);
+    await doubleSubmit(s, 90, "INV-1044");
     await clock.advance(3000);
     const n = server.hits.get("POST /api/orders")!;
     // at least one of the later double submits was held and coalesced (two clicks, one request)

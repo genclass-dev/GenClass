@@ -12,8 +12,8 @@ say how and on what each was measured; defaults and limits come from the code. T
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
-inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on WebGPU or WASM,
-and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
+inconsistent state and failure storms. A small model runs on the user's device (in a Web Worker on WebGPU or WASM;
+from 0.4.0 a much smaller one in the page itself), and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
 request, a response or a state write. The opt-in `guard` mode may act on a few of them
 ([how often](#can-it-prevent-these-bugs-or-only-report-them)), and `heal` is experimental.
 
@@ -126,6 +126,8 @@ About 108 KB of JavaScript (minified, gzip) on every page for `@genclass/runtime
 0.2.2), 100 KB for the main entry (92 KB) and 129 KB for the script tag (113 KB). The model loads at idle: about
 13 MB downloaded once on WASM, then cached, and +190 to 280 MB of renderer memory while loaded (one pilot app,
 runtime 0.1.0-beta.3). From 0.3.0, devices reporting 2 GB of memory or less, and Save-Data connections, skip it.
+From 0.4.0 the built-in decisions need none of that: they come with the package, about 0.7 MB (0.4 MB compressed) loaded
+after the start, on every device; the 13 MB model loads only for questions of your own.
 
 Details: [RESULTS.md §10](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#first-load)
 and [§17](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#17-browser-cost-on-a-pilot-app-2026-10-09-and-2026-10-10),
@@ -136,7 +138,7 @@ and [§17](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESUL
 Without a model it keeps observing (console, `rt.status`, devtools), but the model's detections and actions stop;
 the measured visual checks and the opt-in flow expectations, which use no model, still run where they are on
 (0.3.0). From 0.3.0 the model is not loaded on devices reporting 2 GB of memory or less, nor on Save-Data
-connections, and one console line says why. `model.loadIf` changes that rule; `model: false` loads no model at all.
+connections, and one console line says why (from 0.4.0 the built-in decisions run on those too). `model.loadIf` changes that rule; `model: false` loads no model at all.
 If no Web Worker can start, the model runs on the main thread unless `model: { inlineFallback: false }` (0.3.0; 0.2.x
 ignores it and always falls back to the main thread); each model pass then blocks it (about 180 to 600 ms at 500 to
 1,170 tokens on one WASM thread, estimated from runs in Node, not in a browser).

@@ -15,7 +15,7 @@ export interface ScoreAnswer { type: "score"; score: number; confidence: number;
 export type Answer = NoulAnswer | ChoiceAnswer | ScoreAnswer;
 
 export type TriggerKind =
-  | "mutation" | "request" | "delivery" | "failure" | "stall" | "inconsistency" | "transition" | "error" | "ask";
+  | "mutation" | "request" | "delivery" | "failure" | "stall" | "inconsistency" | "transition" | "error" | "ask" | "press";
 
 export interface ModelStatus { state: "off" | "loading" | "ready" | "error"; model?: string; error?: string }
 
@@ -42,6 +42,8 @@ export interface EvaluateRequest {
 }
 
 export interface DecisionProvider {
+  /** May be asked about what only the senses of the Reflex chunk see and offer. */
+  readonly senses?: boolean;
   readonly status: ModelStatus;
   ready(): Promise<void>;
   evaluate(req: EvaluateRequest): Promise<Record<string, Answer>>;
@@ -66,6 +68,7 @@ export const PASSIVE: Record<string, string> = {
   inconsistency: "ignore",
   transition: "ignore",
   error: "ignore",
+  press: "hear",
 };
 
 /** Built-in actions per trigger, passive first (the runtime's TRIGGER_ACTIONS; test/rows.test.ts checks they match). */
@@ -78,6 +81,13 @@ export const TRIGGER_ACTIONS: Record<string, string[]> = {
   inconsistency: ["ignore", "rollback", "resync"],
   transition: ["ignore", "rollback", "resync"],
   error: ["ignore", "rollback"],
+  press: ["hear"],
+};
+
+/** What only the Reflex model can choose (the runtime's REFLEX_ACTIONS). */
+export const REFLEX_ACTIONS: Record<string, string[]> = {
+  delivery: ["again"],
+  press: ["skip"],
 };
 
 export const DIAGNOSES = [
@@ -93,6 +103,8 @@ export interface Row {
   state: JevState;
   questions: Record<string, Question>;
   labels: Record<string, Label>;
+  /** The structured model's numeric inputs (packages/runtime/src/reflex/features.ts); unknown quantities are absent. */
+  features?: Record<string, number>;
   meta: Record<string, unknown>;
 }
 

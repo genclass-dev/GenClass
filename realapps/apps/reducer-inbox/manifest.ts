@@ -20,7 +20,7 @@ const manifest: AppManifest = {
   integration: "stores",
   server: {
     base: "/api",
-    collections: [{ name: "messages", seed: messages, envelope: "results", filters: ["folder"], pageSize: 50, seqField: "seq" }],
+    collections: [{ name: "messages", seed: messages, envelope: "results", filters: ["folder"], pageSize: 50 }],
   },
   variants: {
     bulk: ["per-id", "assume-all", "per-id"],

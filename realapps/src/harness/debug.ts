@@ -2,14 +2,23 @@
 //   node dist/harness/debug.js --app react-search --seed 3            ideal + base run summary, first situations
 //   node dist/harness/debug.js --app react-search --seed 3 --twice    determinism: base run twice, compare
 //   node dist/harness/debug.js --app react-search --seed 3 --traj     full trajectory (rows) for this seed
+//   node dist/harness/debug.js --app react-search --seed 3 --ways     the ideal run and a visit without help wired, as
+//                             installed and without GenClass: where they part, and what GenClass found by itself
+//   node dist/harness/debug.js --app react-search --seed 3 --ways heal      the same visit with GenClass acting, wired and as
+//                             installed: every question with a choice (--show: every question), what it could choose from,
+//                             what ran, the damage
+//   --sight installed   run it that way: every use above (apps/_shared/way.ts; default wired)
+//   --earlier N   (with --det, --interference) N earlier visits first, whose evidence the runtime starts with
 //   --show N   print N decision situations    --steps   print the session    --clean   clean scenario
 
 import { createHash } from "node:crypto";
 import { APPS } from "./apps.gen.js";
 import { Runner } from "./browser.js";
-import { serverDist, states } from "./cost.js";
-import { buildScenario } from "./scenario.js";
-import { generateTrajectory, runConfig } from "./trajectory.js";
+import { W } from "../../../sim/src/oracle/cost.js";
+import { pageKey, runCost, serverDist, serverKey, stateAt, states } from "./cost.js";
+import { buildScenario, type Scenario } from "./scenario.js";
+import { earlierVisits, generateTrajectory, runConfig, runs } from "./trajectory.js";
+import { sightArg, wayOf } from "./way.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,8 +41,16 @@ const arg = (n: string, d?: string) => {
 };
 const appName = arg("app");
 const seed = Number(String(arg("seed", "1")).split("-")[0]);
-const runner = new Runner(0);
+const sight = sightArg(arg("sight"), "wired");
+/** The same as the generator and visits.js make of --sight. */
+const how = (sc: Scenario) => runs(sc, wayOf(sc.seed, sight));
+const runner = new Runner();
 await runner.start();
+/** What the runtime kept of --earlier N visits before this one. */
+const kept = async (sc: Scenario): Promise<{ learned?: string }> => {
+  const learned = await earlierVisits((c) => runner.run(c), sc, Number(arg("earlier", "0")), how(sc));
+  return learned ? { learned } : {};
+};
 if (arg("det")) {
   // determinism sweep: base run twice per seed, every app (or --app), report any difference
   const [a0, b0] = String(arg("det")).split("-").map(Number);
@@ -45,11 +62,12 @@ if (arg("det")) {
     for (const app of pool) {
       const sc = buildScenario(sd, [app]);
       applyVariant(sc);
-      const id0 = await runner.run(runConfig(sc, { runId: "d0", ideal: true }));
-      const r1 = await runner.run(runConfig(sc, { runId: "d1", record: true, explore: sc.explore, pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
-      const r2 = await runner.run(runConfig(sc, { runId: "d2", record: true, explore: sc.explore, pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
+      const id0 = await runner.run(runConfig(sc, { ...how(sc), runId: "d0", ideal: true }));
+      const r1 = await runner.run(runConfig(sc, { ...how(sc), runId: "d1", ...(await kept(sc)), record: true, explore: sc.explore, pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
+      const r2 = await runner.run(runConfig(sc, { ...how(sc), runId: "d2", ...(await kept(sc)), record: true, explore: sc.explore, pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
       n++;
-      const same = r1.ok && r2.ok && hash2(r1.decisions.map((d) => d.fp)) === hash2(r2.decisions.map((d) => d.fp)) && hash2(r1.snapshots) === hash2(r2.snapshots) && hash2(r1.net) === hash2(r2.net) && hash2(r1.server) === hash2(r2.server);
+      if (arg("earlier")) console.log(`  ${app.name} seed ${sd}: late answers ${r1.decisions.filter((d) => d.features?.["y.newer"] || d.features?.["y.older"]).length}, with flips ${r1.decisions.filter((d) => (d.features?.["y.flips"] ?? 0) > 0).length}, with kept ${r1.decisions.filter((d) => (d.features?.["y.kept"] ?? 0) > 0).length}`);
+      const same = r1.learned === r2.learned && r1.ok && r2.ok && hash2(r1.decisions.map((d) => [d.fp, d.features])) === hash2(r2.decisions.map((d) => [d.fp, d.features])) && hash2(r1.snapshots) === hash2(r2.snapshots) && hash2(r1.net) === hash2(r2.net) && hash2(r1.server) === hash2(r2.server);
       if (!same) {
         const la = r1.stepLog ?? [];
         const lb = r2.stepLog ?? [];
@@ -73,6 +91,7 @@ if (arg("det")) {
     }
   }
   console.log(`determinism: ${n - bad}/${n} identical`);
+  console.log(`runner: ${runner.totalRuns} runs, ${runner.realMs} ms, phases ${JSON.stringify(runner.phases)}`);
   await runner.close();
   process.exit(0);
 }
@@ -86,9 +105,10 @@ if (arg("interference")) {
     for (const app of pool) {
       const sc = buildScenario(sd, [app], arg("clean") ? { clean: true } : {});
       applyVariant(sc);
-      const id0 = await runner.run(runConfig(sc, { runId: "i0", ideal: true }));
-      const obs = await runner.run(runConfig(sc, { runId: "obs", mode: "observe", pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
-      const heal = await runner.run(runConfig(sc, { runId: "heal", mode: "heal", pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
+      const id0 = await runner.run(runConfig(sc, { ...how(sc), runId: "i0", ideal: true }));
+      const learned = await kept(sc);
+      const obs = await runner.run(runConfig(sc, { ...how(sc), runId: "obs", mode: "observe", pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
+      const heal = await runner.run(runConfig(sc, { ...how(sc), runId: "heal", mode: "heal", ...learned, pins: id0.pins ?? {}, altPicks: id0.altPicks ?? {} }));
       const r = (per[app.name] ??= { n: 0, diff: 0, dom: 0, server: 0, note: [] });
       r.n++;
       const so = states(obs);
@@ -121,6 +141,79 @@ if (arg("interference")) {
   await runner.close();
   process.exit(0);
 }
+if (arg("ways")) {
+  const pick = (stores: Record<string, unknown>, path: string) => path.split(".").reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], stores);
+  /** "store.field" of every field in which two values of a store differ. */
+  const fieldsApart = (store: string, p: unknown, q: unknown): string[] => {
+    if (JSON.stringify(p) === JSON.stringify(q)) return [];
+    if (!p || !q || typeof p !== "object" || typeof q !== "object") return [store];
+    return [...new Set([...Object.keys(p), ...Object.keys(q)])].filter((k) => JSON.stringify((p as Record<string, unknown>)[k]) !== JSON.stringify((q as Record<string, unknown>)[k])).map((k) => `${store}.${k}`);
+  };
+  const [a0, b0] = String(arg("seed", "1")).split("-").map(Number);
+  const pool = appName ? APPS.filter((a) => appName.split(",").includes(a.name)) : APPS;
+  let [n, same] = [0, 0];
+  // the damage of the whole visit, as visits.js has it
+  Object.assign(W as Record<string, unknown>, { horizonMs: 1e9, finalMs: 1e9 });
+  for (let sd = a0!; sd <= (b0 ?? a0!); sd++)
+    for (const app of pool) {
+      const sc = buildScenario(sd, [app]);
+      applyVariant(sc);
+      const watch = { mode: "observe", model: "none" } as const;
+      const ideal = await runner.run(runConfig(sc, { runId: "ideal", ideal: true }));
+      const pins = { pins: ideal.pins ?? {}, altPicks: ideal.altPicks ?? {} };
+      const idealI = await runner.run(runConfig(sc, { runId: "ideal", ideal: true, ...runs(sc, "installed") }));
+      const wired = await runner.run(runConfig(sc, { runId: "visit", visit: watch, ...pins, ...runs(sc, "wired") }));
+      const installed = await runner.run(runConfig(sc, { runId: "visit", visit: watch, ...pins, ...runs(sc, "installed") }));
+      const bare = await runner.run(runConfig(sc, { runId: "visit", visit: { ...watch, off: true }, ...pins, ...runs(sc, "bare"), came: wired.came ?? [] }));
+      for (const [what, x, y] of [["ideal, installed", ideal, idealI], ["visit, installed", wired, installed], ["visit, bare", wired, bare]] as const) {
+        const [xs, ys] = [states(x), states(y)];
+        const [xe, ye] = [xs[xs.length - 1]!, ys[ys.length - 1]!];
+        const sent = (r: typeof x) => r.net.map((q) => `${Math.round(q.t0)} ${q.sig}`);
+        const parted: string[] = [];
+        if (!y.ok) parted.push(`failed: ${y.error}`);
+        if (pageKey(xe) !== pageKey(ye)) parted.push("page");
+        if (serverKey(x.server) !== serverKey(y.server)) parted.push("server");
+        for (const k of new Set([...Object.keys(xe.stores), ...Object.keys(ye.stores)])) if (JSON.stringify(xe.stores[k]) !== JSON.stringify(ye.stores[k])) parted.push(`store ${k}`);
+        const i = sent(x).findIndex((q, j) => q !== sent(y)[j]);
+        const did = (r: typeof x) => r.stepLog ?? [];
+        const j = did(x).findIndex((q, k) => q !== did(y)[k]);
+        if (j >= 0 || did(x).length !== did(y).length) parted.push(`the visitor: ${did(x)[j]} | ${did(y)[j]}`);
+        if (i >= 0 || x.net.length !== y.net.length) parted.push(`request ${i}: ${sent(x)[i]} | ${sent(y)[i]}`);
+        // how long the two were apart on the way, and what was apart first
+        const ts = [...new Set([...xs, ...ys].map((q) => q.t))].sort((p, q) => p - q);
+        let ms = 0;
+        const apart: Record<string, number> = {};
+        ts.forEach((t, n) => {
+          const [p, q] = [stateAt(xs, t), stateAt(ys, t)];
+          const f = [...(pageKey(p) === pageKey(q) ? [] : ["page"]), ...Object.keys({ ...p.stores, ...q.stores }).flatMap((k) => fieldsApart(k, p.stores[k], q.stores[k]))];
+          if (f.length) ms += (ts[n + 1] ?? sc.tEnd) - t;
+          for (const k of f) apart[k] ??= t;
+        });
+        if (ms > 0) parted.push(`apart for ${ms.toFixed(1)} ms: ${Object.entries(apart).slice(0, 6).map(([k, t]) => `${k} from ${t.toFixed(1)}`).join(", ")}`);
+        const c = [x, y].map((r) => runCost(r, ideal, states(r), states(ideal), 0, sc.tEnd, sc.app).total.toFixed(3));
+        n++;
+        if (!parted.length) same++;
+        if (parted.length || arg("show")) console.log(`${app.name}:${sd} ${what}: damage ${c.join(" | ")}; ${parted.join("; ") || "the same"}`);
+        const first = Object.entries(apart)[0];
+        if (arg("show") && first) {
+          const at = (q: typeof xs) => (first[0] === "page" ? stateAt(q, first[1]).dom : pick(stateAt(q, first[1]).stores, first[0]));
+          console.log(`    ${first[0]}\n      ${JSON.stringify(at(xs))?.slice(0, 1200)}\n      ${JSON.stringify(at(ys))?.slice(0, 1200)}`);
+        }
+      }
+      const mode = arg("ways");
+      if (mode === "heal" || mode === "guard")
+        for (const way of ["wired", "installed"] as const) {
+          const r = await runner.run(runConfig(sc, { runId: "visit", visit: { mode, model: "own" }, ...pins, ...runs(sc, way) }));
+          const c = [way === "wired" ? wired : installed, r].map((q) => runCost(q, ideal, states(q), states(ideal), 0, sc.tEnd, sc.app).total.toFixed(2));
+          console.log(`${app.name}:${sd} ${mode}, ${way}: damage ${c.join(" -> ")}`);
+          for (const d of r.decided ?? []) if ((d.offered?.length ?? 0) > 1 || arg("show")) console.log(`  ${d.t.toFixed(0).padStart(6)} ${d.about.padEnd(20)} ${d.subject.slice(0, 70).padEnd(70)} [${d.offered!.join(" ")}] ${d.action}${d.ran === d.action ? "" : ` -> ${d.ran} (${d.reason})`} ${d.diagnosis}${d.gain === undefined ? "" : ` gain ${d.gain.toFixed(2)} of ${d.margin?.toFixed(2)}`}`);
+        }
+      if (arg("show")) console.log(`  found: ${(installed.found ?? []).map((f) => `${f.name} ${f.kind} ${f.source ?? "handed over"}`).join(", ") || "nothing"}`);
+    }
+  console.log(`${same} of ${n} runs the same as the wired one, all the way`);
+  await runner.close();
+  process.exit(0);
+}
 const scn = buildScenario(seed, appName ? APPS.filter((a) => appName.split(",").includes(a.name)) : APPS, arg("clean") ? { clean: true } : {});
 applyVariant(scn);
 console.log(`app=${scn.app.name} split=${scn.split} chaos=${scn.chaos} variant=${JSON.stringify(scn.variant)} tEnd=${Math.round(scn.tEnd)} steps=${scn.steps.length} ext=${scn.external.length} budget=${scn.budget} explore=${scn.explore}`);
@@ -135,7 +228,7 @@ if (arg("traj") && (String(arg("seed", "1")).includes("-") || (appName ?? "").in
   let drops = 0;
   for (const a of (appName ?? "").split(",").filter(Boolean)) {
     for (let sd = s0!; sd <= (s1 ?? s0)!; sd++) {
-      const t = await generateTrajectory(sd, APPS, runner, { maxPoints: 6, futures: 3, adaptive: true, testKeep: 1, apps: [a], ...(arg("clean") ? { clean: true } : {}) });
+      const t = await generateTrajectory(sd, APPS, runner, { maxPoints: 6, futures: 3, adaptive: true, testKeep: 1, sight, apps: [a], ...(arg("clean") ? { clean: true } : {}) });
       const st = t.steps;
       const flag = !st ? "" : st.ran === 0 ? " DEAD SESSION" : st.skipped > 3 * st.ran && st.idealSkipped * 2 < st.ran + st.skipped ? " NEARLY DEAD" : "";
       if (flag.includes("DEAD SESSION")) dead++;
@@ -150,7 +243,7 @@ if (arg("traj") && (String(arg("seed", "1")).includes("-") || (appName ?? "").in
   process.exit(0);
 }
 if (arg("traj")) {
-  const t = await generateTrajectory(seed, APPS, runner, { maxPoints: 6, futures: 3, adaptive: true, testKeep: 1, ...(appName ? { apps: [appName] } : {}), ...(arg("clean") ? { clean: true } : {}) });
+  const t = await generateTrajectory(seed, APPS, runner, { maxPoints: 6, futures: 3, adaptive: true, testKeep: 1, sight, ...(appName ? { apps: [appName] } : {}), ...(arg("clean") ? { clean: true } : {}) });
   const st = t.steps;
   console.log(`traj runs=${t.runs} realMs=${t.realMs} runMs=${t.runMs} decisions=${t.decisions} rows=${t.rows.length} drops=${JSON.stringify(t.drops)} notes=${JSON.stringify(t.notes)} skipped=${t.skipped ?? ""}`);
   if (st) console.log(`steps base ran=${st.ran} skipped=${st.skipped} ${JSON.stringify(st.why)}; ideal skipped=${st.idealSkipped} ${JSON.stringify(st.idealWhy)}${st.ran === 0 ? "  DEAD SESSION" : st.skipped > 3 * st.ran && st.idealSkipped * 2 < st.ran + st.skipped ? "  NEARLY DEAD (> 75% of base steps skipped, ideal healthy)" : ""}`);
@@ -160,7 +253,7 @@ if (arg("traj")) {
     console.log(JSON.stringify(r.state, null, 1).slice(0, 3000));
   }
 } else {
-  const ideal = await runner.run(runConfig(scn, { runId: "ideal", ideal: true }));
+  const ideal = await runner.run(runConfig(scn, { ...how(scn), runId: "ideal", ideal: true }));
   if (arg("dom-at")) {
     const ist = states(ideal);
     for (const t of String(arg("dom-at")).split(",").map(Number)) {
@@ -170,7 +263,7 @@ if (arg("traj")) {
     for (const r of ideal.net.slice(0, 30)) console.log(`  net ${Math.round(r.t0)} ${r.method} ${r.url} -> ${r.status ?? r.outcome}`);
   }
   console.log(`ideal ok=${ideal.ok} err=${ideal.error ?? ""} tasks=${ideal.tasks} realMs=${ideal.realMs} snaps=${ideal.snapshots.length} net=${ideal.net.length} steps=${ideal.stepsRun}/${ideal.stepsSkipped} ${JSON.stringify(ideal.skipWhy ?? {})} internal=${ideal.internalErrors.slice(0, 3).join(" | ")}`);
-  const base = await runner.run(runConfig(scn, { runId: "base", record: true, explore: scn.explore, pins: ideal.pins ?? {}, altPicks: ideal.altPicks ?? {}, ...(arg("ask-check") ? {} : { askTimes: scn.askTimes }), ...(arg("mode") ? { mode: String(arg("mode")) } : {}) }));
+  const base = await runner.run(runConfig(scn, { ...how(scn), runId: "base", record: true, explore: scn.explore, pins: ideal.pins ?? {}, altPicks: ideal.altPicks ?? {}, ...(arg("ask-check") ? {} : { askTimes: scn.askTimes }), ...(arg("mode") ? { mode: String(arg("mode")) } : {}) }));
   console.log(`base ok=${base.ok} err=${base.error ?? ""} tasks=${base.tasks} realMs=${base.realMs} snaps=${base.snapshots.length} net=${base.net.length} decisions=${base.decisions.length} steps=${base.stepsRun}/${base.stepsSkipped} ${JSON.stringify(base.skipWhy ?? {})} ws=${base.wsMessages} uncaught=${base.uncaught.length} errEp=${base.errorEpisodes.length} internal=${base.internalErrors.slice(0, 3).join(" | ")}`);
   if (arg("steps")) {
     console.log(`ideal steps:\n  ${(ideal.stepLog ?? []).join("\n  ")}`);
@@ -215,7 +308,7 @@ if (arg("traj")) {
   }
   if (arg("ask-check")) {
     // runtime.situation("ask") must be side-effect free: the same run with and without ask probes
-    const withAsk = await runner.run(runConfig(scn, { runId: "ask", record: true, explore: scn.explore, pins: ideal.pins ?? {}, askTimes: scn.askTimes }));
+    const withAsk = await runner.run(runConfig(scn, { runId: "ask", record: true, explore: scn.explore, pins: ideal.pins ?? {}, altPicks: ideal.altPicks ?? {}, askTimes: scn.askTimes }));
     const a = base.decisions.map((d) => d.fp);
     const b = withAsk.decisions.map((d) => d.fp);
     const i = a.findIndex((x, j) => x !== b[j]);
@@ -226,7 +319,7 @@ if (arg("traj")) {
     }
   }
   if (arg("twice")) {
-    const again = await runner.run(runConfig(scn, { runId: "base2", record: true, explore: scn.explore, pins: ideal.pins ?? {} }));
+    const again = await runner.run(runConfig(scn, { runId: "base2", record: true, explore: scn.explore, pins: ideal.pins ?? {}, altPicks: ideal.altPicks ?? {}, ...(arg("ask-check") ? {} : { askTimes: scn.askTimes }), ...(arg("mode") ? { mode: String(arg("mode")) } : {}) }));
     const a = base.decisions.map((d) => d.fp);
     const b = again.decisions.map((d) => d.fp);
     let firstDiff = -1;

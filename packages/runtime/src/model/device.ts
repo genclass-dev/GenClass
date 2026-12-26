@@ -56,17 +56,3 @@ export function memoryFloor(m: ModelOptions | undefined): number | undefined {
   const li = m?.loadIf ?? DEFAULT_LOAD_IF;
   return typeof li === "object" && li !== null && typeof li.minDeviceMemoryGB === "number" ? li.minDeviceMemoryGB : undefined;
 }
-
-/** The one console line printed when the model is not loaded on this device (status.reason → sentence). */
-export function skippedMessage(reason: string | undefined, env: DeviceEnv, floorGB?: number): string {
-  const floor = typeof floorGB === "number" ? floorGB : DEFAULT_LOAD_IF.minDeviceMemoryGB;
-  const why =
-    reason === "device-memory"
-      ? `this device reports ${typeof env.deviceMemoryGB === "number" ? `${env.deviceMemoryGB} GB` : "less"} of memory and model.loadIf asks for at least ${floor} GB`
-      : reason === "save-data"
-        ? "the browser asks to save data (Save-Data)"
-        : reason === "loadIf"
-          ? "model.loadIf returned false"
-          : `${reason ?? "skipped"}`;
-  return `[GenClass] Model not loaded: ${why}. GenClass keeps observing (status, devtools) but detects and prevents nothing on this device. To load it anyway: GenClass.init({ model: { loadIf: () => true } }).`;
-}

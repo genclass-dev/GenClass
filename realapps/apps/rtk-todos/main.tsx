@@ -10,7 +10,7 @@ import { configureStore, createAsyncThunk, createSlice, type PayloadAction } fro
 import { Provider, useDispatch, useSelector } from "react-redux";
 import axios from "axios";
 import { genclassEnhancer } from "@genclass/runtime/redux";
-import { rt, flag } from "../_shared/genclass";
+import { devtools, flag, rt } from "../_shared/genclass";
 
 type Todo = { id: number; title: string; done: boolean; assignee: string };
 type Filter = "all" | "active" | "done";
@@ -200,6 +200,7 @@ const { draftChanged, filterChanged, dismissError } = slice.actions;
 
 const store = configureStore({
   reducer: slice.reducer,
+  devTools: devtools,
   enhancers: (getDefault) => getDefault().concat(genclassEnhancer(rt, { name: "todos" })),
 });
 type AppDispatch = typeof store.dispatch;

@@ -25,6 +25,10 @@ export const BUILTIN_ACTIONS: Record<string, BuiltinAction> = {
   ignore: { name: "ignore", tier: "passive", description: "leave the state as it is" },
   rollback: { name: "rollback", tier: "heal", description: "restore the affected state to its last consistent snapshot" },
   resync: { name: "resync", tier: "heal", description: "reload the affected state from its source" },
+  // offered to the Reflex model only (REFLEX_ACTIONS)
+  again: { name: "again", tier: "heal", description: "let it through and, when the page falls back to older data, show the newest once more" },
+  hear: { name: "hear", tier: "passive", description: "pass the press on to the page" },
+  skip: { name: "skip", tier: "guard", description: "keep this second press from the page: it was not meant" },
 };
 
 /** Built-in actions per trigger, passive first (CONTRACT §6). */
@@ -38,7 +42,23 @@ export const TRIGGER_ACTIONS: Record<TriggerKind, string[]> = {
   transition: ["ignore", "rollback", "resync"],
   error: ["ignore", "rollback"],
   ask: [],
+  press: ["hear"],
 };
+
+/**
+ * What only the Reflex model can choose: its senses (src/reflex/) say when one is possible (`SubjectSpec.can`). The text
+ * model never sees them, its vocabulary is frozen (AGENTS.md rule 3).
+ */
+export const REFLEX_ACTIONS: Partial<Record<TriggerKind, string[]>> = {
+  delivery: ["again"],
+  press: ["skip"],
+};
+
+/**
+ * The built-in actions of a trigger, passive first; `senses`: with those only Reflex can choose, and without `delay`,
+ * which waits for a time nobody said (of 61,949 measured decisions Reflex would have taken it in none).
+ */
+export const actionsOf = (t: TriggerKind, senses?: boolean): string[] => (senses ? [...TRIGGER_ACTIONS[t].filter((a) => a !== "delay"), ...(REFLEX_ACTIONS[t] ?? [])] : TRIGGER_ACTIONS[t]);
 
 export const PASSIVE: Record<TriggerKind, string> = {
   mutation: "apply",
@@ -50,6 +70,7 @@ export const PASSIVE: Record<TriggerKind, string> = {
   transition: "ignore",
   error: "ignore",
   ask: "",
+  press: "hear",
 };
 
 export const ACTION_INSTRUCTIONS: Record<TriggerKind, string> = {
@@ -62,6 +83,7 @@ export const ACTION_INSTRUCTIONS: Record<TriggerKind, string> = {
   transition: "What should the runtime do about this unusual state change?",
   error: "What should the runtime do about this error?",
   ask: "",
+  press: "",
 };
 
 export const DIAGNOSIS_INSTRUCTIONS = "What is happening here?";

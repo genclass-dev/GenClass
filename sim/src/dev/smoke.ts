@@ -3,7 +3,7 @@
 import { createFakeRuntime } from "../run/fake-runtime.js";
 import { realRuntimeFactory, type RuntimeFactory } from "../run/rt.js";
 import { runScenario } from "../run/runner.js";
-import { buildScenario } from "../world/scenario.js";
+import { buildScenario, PAGE_SEEDS } from "../world/scenario.js";
 import { generateTrajectory } from "../gen/trajectory.js";
 
 const args = process.argv.slice(2);
@@ -42,28 +42,30 @@ async function profile(factory: RuntimeFactory): Promise<void> {
 }
 
 /** S2: P(accidental | gap to the previous identical user action), measured on the scenario generator. */
-async function repeatPrior(n: number): Promise<void> {
-  const { repeatOfIndex } = await import("../run/latent.js");
-  const edges = [100, 200, 500, 1000, 2000, 3000];
-  const acc = edges.map(() => 0);
-  const tot = edges.map(() => 0);
+async function repeatPrior(n: number, pages: boolean): Promise<void> {
+  const { pressedKind, repeatOfIndex } = await import("../run/latent.js");
+  const edges = pages ? [100, 130, 200, 300, 400, 500, 700, 1000, 2000, 3000] : [100, 200, 500, 1000, 2000, 3000];
+  const by = new Map<string, { acc: number[]; tot: number[] }>();
   // Conditional re-clicks count only when they fire (needs a base run; the fake runtime is enough for app timing).
   const factory = createFakeRuntime;
-  for (let seed = 1; seed <= n; seed++) {
-    const scn = buildScenario(seed);
+  for (let i = 1; i <= n; i++) {
+    const scn = buildScenario(pages ? PAGE_SEEDS + i : i);
     const rep = repeatOfIndex(scn.steps);
     const fired = scn.steps.some((s) => s.when) ? new Set((await runScenario(scn, { ideal: false, factory })).firedSteps) : new Set<number>();
     scn.steps.forEach((s, i) => {
       const j = rep[i];
-      if (j === undefined || (s.when && !fired.has(i))) return;
+      if (j === undefined || (s.when && !fired.has(i)) || s.when === "failed") return;
       const g = s.t - scn.steps[j]!.t;
       const b = edges.findIndex((e) => g <= e);
       if (b < 0) return;
-      tot[b]!++;
-      if (s.intent.accidental) acc[b]!++;
+      const kind = pages ? pressedKind(s) : "all";
+      const x = by.get(kind) ?? { acc: edges.map(() => 0), tot: edges.map(() => 0) };
+      by.set(kind, x);
+      x.tot[b]!++;
+      if (s.intent.accidental) x.acc[b]!++;
     });
   }
-  edges.forEach((e, b) => console.log(`gap <= ${e} ms: ${tot[b]} repeats, accidental ${(acc[b]! / Math.max(1, tot[b]!)).toFixed(3)}`));
+  for (const [kind, { acc, tot }] of by) edges.forEach((e, b) => console.log(`${pages ? `${kind}, ` : ""}gap <= ${e} ms: ${tot[b]} repeats, accidental ${(acc[b]! / Math.max(1, tot[b]!)).toFixed(3)}`));
 }
 
 /** On-policy model host: onnxruntime-node vs onnxruntime-web on TRAIN's request fixtures (parity + latency). */
@@ -108,7 +110,7 @@ async function ortCheck(dir: string): Promise<void> {
 
 async function main(): Promise<void> {
   if (args.includes("--ort-check")) return ortCheck(opt("--ort-check", ""));
-  if (args.includes("--repeat-prior")) return repeatPrior(Number(opt("--repeat-prior", "20000")));
+  if (args.includes("--repeat-prior")) return repeatPrior(Number(opt("--repeat-prior", "20000")), args.includes("--pages"));
   const factory: RuntimeFactory = fake ? createFakeRuntime : await realRuntimeFactory();
   if (args.includes("--profile")) return profile(factory);
   const byTrig: Record<string, number> = {};

@@ -901,6 +901,37 @@ reason is a measurement of boxes (`Range.getClientRects()` line boxes, `getBound
   `font-size: 12px;` or remove the scale.
 - Runtime fix: none.
 
+## 3a. Checks of a visit (0.4.0)
+
+Some bugs throw nothing and break nothing about the page's looks, but leave a fact behind that can be checked: what was
+typed is not what was sent, a press landed on something nobody can see. `src/visit/` compares what the visitor did, what
+the app sent, what it was answered and what the page shows. Fixed limits decide, the model is not asked, and nothing on
+the page or in a request is changed. A finding has kind `"check"` like every other check, with the same options
+(`visual: false` turns them off, `visual: { checks: { "press-covered": false } }` one of them, `ignore` a part of the
+page).
+
+Three things differ from the checks above. They are on wherever `visual` is not off, also on the live site, because they
+only listen to presses and requests. They load with the engine, after the page's first load. And what somebody typed is
+never in a finding, only the name of the field; of the page's text only the names of controls are.
+
+A finding is told once for each control and page, at most 5 of a kind and 30 in all on a page load.
+
+A check says nothing where a correct app may do the same: one false alarm costs more than ten bugs that are missed. So
+each condition below is narrow on purpose, and the last column says what is missed for it.
+
+| kind | what it finds | when it stays silent | not found |
+|---|---|---|---|
+| `form-refused` | the visitor presses the form's own submit button, and the browser refuses to send the form because of a field that is not drawn, so its message cannot be shown | the field can take the focus (opacity 0 or one pixel count as drawn: the browser shows its message there); another field gets the message; the app took the message over (`preventDefault`), or anything but the button changed within 0.6 s, a popover included | a form that the app sends itself from another button (`requestSubmit()`) |
+| `press-covered` | a press landed on something invisible that lies over a button, and nothing happened | the layer can be seen, is a control itself, or ever did something when it was pressed; the press moved the focus into the button; a dialog or menu is open; the page is waiting for an answer; the button is off, dimmed or `aria-hidden`; the layer covers the whole window and shows something, or is gone within 10 s | |
+| `enter-removes` | Enter in a field pressed the Remove button of another row, because a `<button>` without a type sends the form | the row is the field's own; the form was sent; the field's text went with it (a list of proposals); the row has no field like that one, unless it stands above the field and another submit button below it (a queue, a search list and a scanner are worked through with Enter on purpose) | |
+| `write-twice` | one press sent the same POST twice, with something the visitor had filled in, and the server created both | the two did not both leave within the press itself (a timer, an outbox, a second step after an answer); one piece of code sent both (two tickets, two columns, two photos: the browser empties its queue of microtasks between two listeners, and not within one); there is an idempotency key; the server did not answer 201 (200 will do where a click and the form's submit each sent one) | one handler that sends twice by mistake; two handlers in one React tree for one event; a doubled request that holds nothing the visitor filled in |
+| `retry-new-key` | a request was sent again after no answer came, with another idempotency key, and the server created something for the repeat (201) | the visitor pressed again; the content differs; the server had clearly refused the first; an equal one had gone through before (a sign of life every few seconds); the body holds a number of the client's own (`client_order_id`, a UUID that no answer had named); the browser was offline when the first one failed | a repeat that is answered with 200 |
+| `undo-ignored` | a row left the list at a press on its own button, came back at a press on a button that had appeared with it, and the first press's request went out all the same | other rows' buttons did not stay (a view was closed, not a row); the row came back with another button ("Show muted"); its texts still stand elsewhere, or left at a later press too; the first press or the undo sent anything else; the request says how things are now (a PUT or PATCH), unless the thing disappears again | an undo bar that was there before, or that only a style sheet shows |
+
+A button that does nothing at all is no finding. A check for it (`button-dead`, three presses without any effect) was
+taken out before it was released: sound, speech, a download, the clipboard, another tab, or a handler that rightly has
+nothing to do cannot be seen from the page, and 16 of 20 correct pages were told.
+
 ## 4. Held back from v1 until measured
 
 These were researched and are useful, but their expected precision is medium, or they judge design rather than
@@ -1773,3 +1804,98 @@ every pattern was reported.
   text of 1.25 to 1.5:1 on a coloured background; an empty `main` with 20 characters of something else over it. The
   limits (1.25:1, 9 px, 20 px and four times, 20 characters and 10%) come from one or two pages each.
 - **Not changed:** a mock-up's text drawn below 8 px is still `text-warped`'s "tiny" (3.26).
+
+## 20. Checks of a visit
+
+Some bugs leave no error and no wrong pixel, only facts that do not fit together: what the visitor did, what the app
+sent, and what the page showed then. The checks in `packages/runtime/src/visit/` compare these. They are measured checks
+like those of section 3 (a finding of kind `check`, `rt.checks()`, `visual.checks` to switch one off), they run wherever
+`visual` is not off once the Reflex chunk is there, and they only report: nothing is changed, sent again, focused or
+prevented, the model is not asked, and nothing goes out with telemetry. A finding names the control, the request (ids
+normalised) and the field, never what somebody typed or what a request held. At most 5 findings of a kind and 30 in all
+on a page load, one for each place. What cannot be told from a correct app is not said.
+
+### 20.1 `value-changed`
+
+- **What.** What stood in a field when the visitor pressed the button is not what the request holds: the digits after a
+  decimal comma or point are gone (640,50 sent as 640), a comma or point that groups digits cut the number (1.200 sent as
+  1, 1.240,50 as 1.24), a post code lost its first zero, the last letters are missing, a day was sent as the day before.
+- **Which value belongs to which field.** Their names have a word in common, or the value is longer than 3 characters.
+- **Quiet when** the whole text is sent as well, then or in the next 4 s (also in another unit: cents, grams, minutes,
+  hours, inches, ounces, nanos); another field holds that value; the app had put it into the field itself; the number has
+  only one decimal digit or may be read both ways ("1.200" sent as 1.2); a zero is lost from anything but a post code (a
+  phone number may go without it); the day begins a week or a month, or its field in the request is not named after the
+  visitor's field ("date" or "day" alone will do only where the visitor's field is called nothing else), or stands beside
+  a time that nobody typed (a moment in another zone); what is missing is another value of the same request (the letter
+  of a number, "pm", width and height, days and hours); the field is a phone number; the page tells the visitor what was
+  made of it, now or 4 s later ("640 € noted", not "640,00 €", or the number as it was typed); the text was cut at a
+  multiple of 5 or 16 (a limit), more than 1 s after the last letter with more than one letter missing, or was searched
+  for in that form.
+
+### 20.2 `typing-undone`
+
+- **What.** While the visitor is typing, the field goes back to a text it held before, or is emptied, and the answer that
+  came in the last 500 ms is why: it holds that text, or its request was sent with it before the last letter.
+- **Quiet when** something was pressed since the last letter (Enter and Escape count), the focus is elsewhere, fewer than
+  2 letters are lost (digits and signs are not counted: masks), the new text was never in the field (the server's own
+  form of it), the request went out after the last letter (a read counts even then, unless the newer text had been saved
+  before it was asked), a key that writes nothing was pressed since (Ctrl+Z, an arrow for the line before, Tab), or the
+  text is back within 300 ms.
+
+### 20.3 `focus-lost`
+
+- **What.** A letter was typed, its field is no longer on the page, nothing has the focus, and the visitor types the next
+  letter: it goes nowhere.
+- **Sure when** 60 ms later there is still no focus, and a field of the same type and name that holds the same text
+  stands on the page, and can be seen and typed in.
+- **Quiet when** the next key comes more than 2 s after the last letter, is no letter, or goes with Ctrl or Cmd; a press
+  came in between; the focus moved on (one-time codes, parts of a date).
+
+### 20.4 `fields-linked`
+
+- **What.** Typing in a field changes the same field of another row as well, 3 letters in a row, and the text the visitor
+  had typed there is lost: both rows share one object. The two rows stand side by side in one list, have the same fields,
+  at least two, and hold the same in all of them.
+- **Quiet when** the row was there already when the visitor first typed in the other one (linked margins, one name that
+  stands twice in a contract), when they never typed there (a title that fills in an address), or when a box or a switch
+  is on in the form ("the same for all").
+- **Not found:** a list with one field in each row. The head of every page of a document and a name in every clause of a
+  contract look the same.
+
+### 20.5 `old-choice-sent`
+
+- **What.** The visitor opened one thing, then another of the same kind (two presses, two requests that differ in one
+  value), and the next press sends the first one. Or something picked in one view is still picked in the next, as the
+  button says ("Book 10:30"), and what is sent is the id it had in the view that was left.
+- **Quiet when** the request holds anything of the later one too (compare, move, merge), the value stands in a list or
+  has no digit in it, the button stands in a part of the page that names the first one, the later answer names the first
+  one (an answer in a thread), every row of the list has such a button, the value is not sent as a thing of that kind
+  (`/orders/1042` and `order`, `orderId`, `id` or `/orders/...`), the part of the page with the button names the day the
+  pick is from, or the visitor pressed something else in between (the button that closed the first one, and went with it,
+  does not count, if the one that sends came with the second).
+
+### 20.6 `choice-ignored`
+
+- **What.** Another entry is picked, and 2.5 s later the page still shows at least 2 texts (or one and a number) of an
+  answer that was asked for with the name or id of the entry before: picking the first one asked for two things, picking
+  the second only for one of them.
+- **Quiet when** that answer names the new entry as well (all was loaded at once), it was asked for with the new one
+  before, or again since; the texts are hidden or belong to the newer answers too; texts of the old entry's other answer
+  are still there (two things open side by side); nothing new stands beside the texts, in a part of the page without the
+  entries (what belongs to the visitor's own account); the visitor went on; the pressed control does not name the new
+  entry (a "Refresh all"); or the two entries say that they belong together (two colours of one shoe, two towns of one
+  region: a text under the same name in both answers).
+- **Not found:** a tab that is marked while nothing else changes and nothing is asked for. "Unread" shows the same list
+  as "All" where all of it is unread.
+
+### 20.7 `request-malformed`
+
+- **What.** A request holds what no app means to send, as a whole value. `[object Object]`, `[object PointerEvent]` and
+  the like count in an address, a form or a JSON body, also inside a number of a thing (`room-[object Object]`). A value
+  made of several (`NaN-NaN-NaN`, `undefined undefined`) and `Invalid Date` count in a body after a press. One `NaN` or
+  `undefined` alone counts only when the server refused the request (4xx, but not 401, 403, 408 or 429), `null` only in
+  an address, and `undefined` in a form never.
+- **Quiet when** the server took it (an optional parameter left out in a clumsy way, `NaN` for a number that is not set),
+  the word is a part of a longer text (code, a report, a line of a log), or stands in a list in JSON; the word was typed,
+  stands anywhere on the page (an object: as a text of its own), in the label of the control or in the address the
+  visitor came by, the request goes to another site, or an error was seen just before (a report of it).

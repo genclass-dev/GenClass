@@ -3,6 +3,7 @@
 // real runtime. Its situations are crude text; rows generated with it are marked meta.runtime = "fake" and must
 // never be used for training. The generator refuses to use it unless --allow-fake is passed.
 
+import { IDEMPOTENCY_HEADERS } from "../app/env.js";
 import type { Answer, Clock, DecisionProvider, JevState, Question } from "../types.js";
 import type { AtomLike, RuntimeLike, RuntimeOptions, SituationLike } from "./rt.js";
 
@@ -137,6 +138,8 @@ export function createFakeRuntime(o: RuntimeOptions): RuntimeLike {
     const st = streak.get(name) ?? 0;
     recentReq.push({ identity, t: now, op: op.id });
     if (recentReq.length > 200) recentReq.shift();
+    // as in the real runtime: a request that is not safe to repeat is never offered a retry
+    const repeat = /^(GET|HEAD|OPTIONS|PUT|DELETE)$/.test(method) || IDEMPOTENCY_HEADERS.some((n) => new Headers(init?.headers ?? {}).has(n)) ? ["retry"] : [];
     const facts: string[] = [];
     if (identical.length) facts.push(`${identical.length} identical request(s) in the last 3 s`);
     if (st > 0) facts.push(`${st} failure(s) in a row for ${name}`);
@@ -153,7 +156,7 @@ export function createFakeRuntime(o: RuntimeOptions): RuntimeLike {
           lat.set(name, arr);
           if (res.status >= 500 || res.status === 429 || res.status === 408) {
             streak.set(name, (streak.get(name) ?? 0) + 1);
-            const fa = ["deliver", "retry"];
+            const fa = ["deliver", ...repeat];
             if (method === "GET" && cache.has(identity)) fa.push("serve_cached");
             const a = await decide("failure", `${name} failed with ${res.status}`, [`status ${res.status}`, `${streak.get(name)} failure(s) in a row`], fa, { op: op.id });
             if (a === "retry") {
@@ -178,7 +181,7 @@ export function createFakeRuntime(o: RuntimeOptions): RuntimeLike {
             throw err;
           }
           streak.set(name, (streak.get(name) ?? 0) + 1);
-          const a = await decide("failure", `${name} failed: network error`, [`${streak.get(name)} failure(s) in a row`], ["deliver", "retry"], { op: op.id });
+          const a = await decide("failure", `${name} failed: network error`, [`${streak.get(name)} failure(s) in a row`], ["deliver", ...repeat], { op: op.id });
           if (a === "retry") {
             await new Promise<void>((r) => clock.setTimeout(r, 200));
             return realFetch(input, init);

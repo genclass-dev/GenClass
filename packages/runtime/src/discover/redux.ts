@@ -75,7 +75,9 @@ export function installReduxDiscovery(host: ReduxDiscoveryHost, opts: { redux: b
   const realCompose = g[COMPOSE_KEY] as AnyFn | undefined;
   const realExt = g[EXT_KEY] as (AnyFn & AnyObj) | undefined;
 
-  const early: { want: string; store: AnyObj }[] = [];
+  const early: { want: string; store: AnyObj; subscribe: unknown }[] = [];
+  /** The store just made: notes the subscribe function that it has in the app (`noted`). */
+  const made: ((subscribe: unknown) => void)[] = [];
 
   /** GenClass's enhancer, registered under a free name when the store is created. */
   const gcEnhancer = (opts: unknown): AnyFn => {
@@ -88,7 +90,9 @@ export function installReduxDiscovery(host: ReduxDiscoveryHost, opts: { redux: b
         if (!runtime) {
           // created before any runtime (early install, GenClass.init later): observed once one attaches
           const store = cs(...args) as AnyObj;
-          early.push({ want, store });
+          const e = { want, store, subscribe: store.subscribe };
+          early.push(e);
+          made.push((f) => (e.subscribe = f));
           return store;
         }
         let name: string | null = null;
@@ -109,12 +113,31 @@ export function installReduxDiscovery(host: ReduxDiscoveryHost, opts: { redux: b
         try {
           host.tag(name, "redux");
           reduxStores.push(name);
+          const s = host.hub?.get(name);
+          made.push((f) => host.hub?.knownBy(s, f));
         } catch {
           /* ignore */
         }
         return store;
       };
   };
+
+  /** An enhancer around GenClass's may bring a subscribe of its own (Redux Toolkit's batching does): hooks use that one. */
+  const noted =
+    (enhancer: unknown): AnyFn =>
+    (createStore: unknown) => {
+      const create = (enhancer as AnyFn)(createStore) as AnyFn;
+      return (...args: unknown[]) => {
+        made.length = 0;
+        const store = create(...args) as AnyObj;
+        try {
+          made.pop()?.(store.subscribe);
+        } catch {
+          /* the store goes back to the app unchanged */
+        }
+        return store;
+      };
+    };
 
   /** compose with GenClass's enhancer innermost (middleware see each action once, at dispatch time). */
   const composeWith = (opts: unknown, funcs: unknown[]): unknown => {
@@ -125,12 +148,12 @@ export function installReduxDiscovery(host: ReduxDiscoveryHost, opts: { redux: b
     const all = [...funcs, gcEnhancer(opts)];
     if (realCompose) {
       try {
-        return opts !== undefined ? (realCompose(opts) as AnyFn)(...all) : realCompose(...all);
+        return noted(opts !== undefined ? (realCompose(opts) as AnyFn)(...all) : realCompose(...all));
       } catch (e) {
         host.log("Redux discovery: the Redux DevTools compose failed", e);
       }
     }
-    return compose(...all);
+    return noted(compose(...all));
   };
 
   const composeShim = function (...funcs: unknown[]): unknown {
@@ -159,25 +182,26 @@ export function installReduxDiscovery(host: ReduxDiscoveryHost, opts: { redux: b
     let st: ObservedStore | null = null;
     let failed = false;
     /** The last state seen while no runtime was attached (early install): the store's initial value later. */
-    let last: unknown;
+    let last: { v: unknown; raw: unknown } | null = null;
     const seen = (state: unknown, w: Captured | null) => {
       if (!active || failed || !o.connect || state === undefined) return;
       try {
         const v = dataOf(state);
         if (!st) {
           if (!host.runtime) {
-            last = v;
+            last = { v, raw: state };
             return;
           }
-          st = host.observed(want, last !== undefined ? last : v, "devtools");
+          const from = last ?? { v, raw: state };
+          st = host.observed(want, from.v, "devtools", from.raw);
           if (!st) {
             failed = true;
             return;
           }
           connected.push(st.name);
-          if (last === undefined) return;
+          if (!last) return;
         }
-        st.write(v, w);
+        st.write(v, w, state);
       } catch (e) {
         failed = true;
         host.log("Redux discovery: recording a connected store failed", e);
@@ -251,12 +275,13 @@ export function installReduxDiscovery(host: ReduxDiscoveryHost, opts: { redux: b
 
   return {
     attached() {
-      for (const { want, store } of early.splice(0)) {
+      for (const { want, store, subscribe } of early.splice(0)) {
         try {
           const getState = store.getState as AnyFn;
           const st = host.observed(want, getState(), "redux");
           if (!st) continue;
           reduxStores.push(st.name);
+          host.hub?.knownBy(host.hub.get(st.name), store.subscribe, subscribe, getState);
           (store.subscribe as AnyFn)(() => {
             if (!active || !host.runtime) return;
             try {

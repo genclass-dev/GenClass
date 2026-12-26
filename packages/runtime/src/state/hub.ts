@@ -14,6 +14,7 @@ import type { Clock, Change, StoreIO, StoreOptions } from "../types.js";
 import type { Context } from "../trace/context.js";
 import type { EventLog } from "../trace/events.js";
 import type { OpRec } from "../trace/ops.js";
+import type { ChainWriteInfo } from "../situation/env.js";
 import { describe, isPlainObject, type Redactor } from "../util.js";
 import { changeText, cloneValue, diffLeaves, flatten, patchValue, type FieldChange, type Leaf } from "./fields.js";
 
@@ -38,6 +39,8 @@ export interface FieldHist {
   beforeLeaf?: Leaf;
   afterLeaf?: Leaf;
   mutation: number;
+  /** What was known of the value it replaced (FieldState.mark). */
+  mark?: StaleMark;
 }
 
 /** Compact write log entry (counts and versions beyond the rich 16-entry history). */
@@ -92,6 +95,9 @@ export interface RecentChange {
   user: boolean;
   mutation: number;
 }
+
+/** Equal for "the same change" applied again: the fields and how each one moved. */
+export const changeKey = (changes: FieldChange[]): string => changes.map((c) => c.path).sort().join(",") + "|" + changes.map((c) => `${c.path}=${c.delta}`).sort().join(";");
 
 export type Verdict = "apply" | "discard" | "defer";
 
@@ -151,6 +157,8 @@ export interface StoreRec {
   writable: boolean;
   /** Where an automatically discovered store came from ("react", "redux", "zustand", "devtools"); unset when registered by the app. */
   source?: string;
+  /** The state as the app holds it, for a store whose `value` is a copy without the app's functions (devtools). */
+  raw?: unknown;
 }
 
 export interface HubHooks {
@@ -186,6 +194,7 @@ export class StoreHub {
   /** When false (paused / destroyed) every write applies immediately. */
   gating = true;
   private snapCache = new Map<string, { version: number; ref: unknown; seq: number; clone: unknown }>();
+  private readonly functions = new WeakMap<object, StoreRec>();
 
   constructor(
     private readonly clock: Clock,
@@ -234,6 +243,40 @@ export class StoreHub {
 
   get(name: string): StoreRec | undefined {
     return this.stores.get(name);
+  }
+
+  /** Note functions of the app's own store that `s` stands for (its subscribe, its getState): what a React hook that reads it is known by. */
+  knownBy(s: StoreRec | undefined, ...fns: unknown[]): void {
+    if (s) for (const f of fns) if (typeof f === "function") this.functions.set(f, s);
+  }
+
+  /** The store that `f` is a function of, while it is followed (src/discover/views.ts). */
+  storeOf(f: unknown): StoreRec | null {
+    const s = typeof f === "function" ? this.functions.get(f) : undefined;
+    return s && this.stores.get(s.name) === s ? s : null;
+  }
+
+  /**
+   * Which top-level fields an observed store has, without a write: one that joins stands as in `value` and has no
+   * history, one that is not in `value` any more is forgotten. The others keep what they hold.
+   */
+  shape(s: StoreRec, value: Record<string, unknown>): void {
+    const cur = s.value;
+    if (!isPlainObject(cur)) return;
+    const gone = Object.keys(cur).filter((k) => !(k in value));
+    if (!gone.length && Object.keys(value).every((k) => k in cur)) return;
+    const next: Record<string, unknown> = {};
+    for (const k of Object.keys(value)) next[k] = k in cur ? cur[k] : value[k];
+    const leaves = flatten(s.name, next, s.leaves);
+    for (const k of gone) {
+      const at = `${s.name}.${k}`;
+      for (const p of s.fields.keys()) if (p === at || p.startsWith(`${at}.`)) s.fields.delete(p);
+    }
+    for (const path of leaves.keys())
+      if (!s.fields.has(path)) s.fields.set(path, { path, v: 0, writer: null, t: this.clock.now(), seq: 0, hist: [], log: [], born: s.version });
+    s.value = next;
+    s.leaves = leaves;
+    this.snapCache.delete(s.name); // it goes by writes, and this was none
   }
 
   read(s: StoreRec): unknown {
@@ -673,8 +716,9 @@ export class StoreHub {
       f.writer = writer ? writer.id : null;
       f.t = t;
       f.seq = seq;
-      f.mark = undefined;
       const h: FieldHist = { v: f.v, seq, writer: f.writer, root, user, t, delta: c.delta, before: c.before, after: c.after, mutation: mid };
+      if (f.mark) h.mark = f.mark;
+      f.mark = undefined;
       if (c.beforeLeaf) h.beforeLeaf = c.beforeLeaf;
       if (c.afterLeaf) h.afterLeaf = c.afterLeaf;
       f.hist.push(h);
@@ -683,7 +727,7 @@ export class StoreHub {
       if (f.log.length > LOG) f.log.splice(0, f.log.length - LOG);
     }
     const paths = changes.map((c) => c.path).sort();
-    const key = paths.join(",") + "|" + changes.map((c) => `${c.path}=${c.delta}`).sort().join(";");
+    const key = changeKey(changes);
     this.recent.push({ t, seq, store: s.name, paths: paths.join(","), key, writer: writer ? writer.id : null, root, user, mutation: mid });
     while (this.recent.length > RECENT_MAX || (this.recent.length && this.recent[0].t < t - RECENT_MS)) this.recent.shift();
     const redact = this.redact();
@@ -729,27 +773,27 @@ export class StoreHub {
     return null;
   }
 
-  /** Revert an applied write by restoring the values it replaced. Returns the changes made, or null if impossible. */
-  revert(m: MutationRec, writer: OpRec | null): FieldChange[] | null {
+  /** Revert an applied write by restoring the values it replaced, but for the fields in `stay`. Returns the changes made, or null if impossible. */
+  revert(m: MutationRec, writer: OpRec | null, stay?: Set<string>): FieldChange[] | null {
     const s = this.stores.get(m.store);
     if (!s || !m.applied) return null;
     const p = patchValue(
       s.name,
       this.read(s),
-      m.applied.map((c) => ({ path: c.path, after: c.before, removed: c.beforeLeaf === undefined })),
+      m.applied.filter((c) => !stay?.has(c.path)).map((c) => ({ path: c.path, after: c.before, removed: c.beforeLeaf === undefined })),
     );
     if (!p.ok) return null;
     return this.write(s, p.value, writer, null);
   }
 
   /** Re-apply the changes of a reverted write (undo of a late revert). */
-  reapply(m: MutationRec, writer: OpRec | null): FieldChange[] | null {
+  reapply(m: MutationRec, writer: OpRec | null, stay?: Set<string>): FieldChange[] | null {
     const s = this.stores.get(m.store);
     if (!s || !m.applied) return null;
     const p = patchValue(
       s.name,
       this.read(s),
-      m.applied.map((c) => ({ path: c.path, after: c.after, removed: c.afterLeaf === undefined })),
+      m.applied.filter((c) => !stay?.has(c.path)).map((c) => ({ path: c.path, after: c.after, removed: c.afterLeaf === undefined })),
     );
     if (!p.ok) return null;
     return this.write(s, p.value, writer, null);
@@ -841,6 +885,23 @@ export class StoreHub {
       for (const f of s.fields.values()) {
         if (f.seq > seq) out.push({ path: f.path, hist: f.hist.filter((h) => h.seq > seq), count: f.log.filter((e) => e.seq > seq).length });
       }
+    return out;
+  }
+
+  /** Fields written by the causal chain of `root` since it started (SitEnv.chainWrites). */
+  chainOf(root: OpRec): ChainWriteInfo[] {
+    const out: ChainWriteInfo[] = [];
+    for (const x of this.changedSince(root.startSeq)) {
+      const f = this.field(x.path);
+      if (!f) continue;
+      const entries = f.log.filter((e) => e.seq > root.startSeq);
+      const mine = entries.filter((e) => e.root === root.id);
+      if (!mine.length) continue;
+      const first = f.hist.find((h) => h.seq === mine[0].seq);
+      const info: ChainWriteInfo = { path: x.path, count: mine.length, lastIsChain: entries[entries.length - 1].root === root.id };
+      if (first) info.before = { value: first.before, removed: first.beforeLeaf === undefined };
+      out.push(info);
+    }
     return out;
   }
 

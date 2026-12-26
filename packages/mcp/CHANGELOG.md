@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Runs and prints `@genclass/runtime` 0.3.6.
+- Runs and prints `@genclass/runtime` 0.4.0.
 
 ## 0.2.7 (2026-12-25)
 

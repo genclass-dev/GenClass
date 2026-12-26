@@ -37,7 +37,7 @@ function browserGlobal() {
     removeEventListener: (t: string) => void removed.push(`${name} ${t}`),
   });
   class XHR {}
-  for (const k of ["open", "send", "abort", "setRequestHeader", "addEventListener", "removeEventListener", "dispatchEvent"])
+  for (const k of ["open", "send", "abort", "setRequestHeader", "overrideMimeType", "addEventListener", "removeEventListener", "dispatchEvent"])
     (XHR.prototype as unknown as Record<string, unknown>)[k] = function () {
       return undefined;
     };
@@ -144,7 +144,7 @@ describe("INTERCEPTION.md matches what the runtime patches (docs contract)", () 
   it("the patch sites in src/ match the per-file counts in INTERCEPTION.md", () => {
     const inv = inventory();
     const PATTERNS = [
-      /\.addEventListener\(/g,
+      /\.addEventListener(?:\?\.)?\(/g,
       /Object\.defineProperty\(/g,
       /Reflect\.(?:set|defineProperty)\(/g,
       /\b(?:g|w|P|hist|existing|api|globalThis|window|self|document)\.[A-Za-z_$][\w$]* = (?!=)/g,

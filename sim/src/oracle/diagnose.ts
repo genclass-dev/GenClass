@@ -73,6 +73,10 @@ export function diagnoseFailure(op: SimOp | undefined, e: NetEntry | undefined, 
 export function diagnose(trigger: string, s: Subject, ctx: DiagCtx): string | undefined {
   const { know, network } = ctx;
   switch (trigger) {
+    case "press": {
+      const it = know.getIntent(s.intent);
+      return it && (it.accidental ? "duplicate" : "expected");
+    }
     case "mutation": {
       const w = s.write;
       if (!w) return undefined;
@@ -118,12 +122,13 @@ export function diagnose(trigger: string, s: Subject, ctx: DiagCtx): string | un
     case "stall": {
       const e = s.net ?? netOf(s.op, network);
       if (!e) return s.op ? "slow" : undefined;
-      const o = network.profile.outages.find((x) => (e.ta ?? e.t0) >= x.start && (e.ta ?? e.t0) < x.end && (x.endpoints === "*" || x.endpoints.includes(e.signature)));
+      const o = network.profile.outages.find((x) => x.p === undefined && (e.ta ?? e.t0) >= x.start && (e.ta ?? e.t0) < x.end && (x.endpoints === "*" || x.endpoints.includes(e.signature)));
       if (o) return "failing";
       if (e.slowCause === "overload") return "overload";
       return "slow";
     }
     case "inconsistency": {
+      if (s.op) return "inconsistent"; // (it was so when it was asked; settled after the run, oracle/shown.ts)
       // Genuine only when a relation the app maintains is violated right now and involves the flagged fields;
       // otherwise the runtime learned a coincidental relation (e.g. "values unique", "x != null").
       const st = ctx.stores?.() ?? {};

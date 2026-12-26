@@ -54,8 +54,8 @@ decision events carry the trigger kind, the diagnosis and its confidence, the ch
 latency and counts, plus the app's hostname and the id-normalised route (no query or fragment; from 0.3.0 a path
 segment holding an `@`, such as an e-mail address, is `:id` too).
 
-- **The situation text the model read is sent only with `include: { situation: true }`** (default off since
-  `0.2.1`). It is the text exactly as built for the model, after the redactor (`InitOptions.redact`, default:
+- **The situation text is sent only with `include: { situation: true }`** (default off since
+  `0.2.1`). It is the text exactly as built for the text model, after the redactor (`InitOptions.redact`, default:
   secret-named fields such as passwords, tokens, card numbers, API keys are replaced by `[redacted]`; see the
   README's [Privacy](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#privacy-and-telemetry) section for the rules and their known gaps). It describes
   operations (e.g. `GET /api/items/:id`), store fields and short value summaries, timing and the facts GenClass
@@ -107,7 +107,7 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   "sid": "3f9c…",            // 24 hex chars from crypto.getRandomValues, new on every page load, never stored
   "sent": 12034,             // ms since this page's GenClass started (no wall-clock time is sent)
   "runtime": "0.3.0-beta.5", // @genclass/runtime version
-  "model": "2.0.0-rc4t",     // model card version, or null without a model
+  "model": "2.0.0-rc4t",     // the version of the model that decides (Reflex's, or the text model's card), or null without a model
   "events": [ /* ≤ 100 events, ≤ 60 KB per request */ ]
 }
 ```
@@ -120,7 +120,7 @@ Every event has `t` (type), `seq` (0, 1, 2, … per page) and `at` (ms since sta
 | `model` | model state changes, and (0.3.0) once right after `session` when the model was skipped or failed before telemetry started | see [`model` event](#model-event) |
 | `status` | mode, aggressiveness or breaker changes | `mode`, `effectiveMode`, `aggressiveness`, `breaker` |
 | `decision` | a model decision: always when its top diagnosis is not `expected`, it acted, it would have acted in shadow mode or it was vetoed; a sample of the routine ones (0.3.0; [Volume](#volume)) | see [`decision` event](#decision-event) |
-| `detect` | a decision reported as a detection (from 0.3.0 also a "possible" one): every one, never sampled or capped | see [`detect` event](#detect-event) |
+| `detect` | a decision reported as a detection (from 0.3.0 also a "possible" one): never sampled, at most 30 a minute | see [`detect` event](#detect-event) |
 | `action` | an action ran, failed or was undone | `id`, `decision`, `action`, `tier`, `trigger`, `outcome` (`applied` / `failed` / `undone`), `late` (a late revert), `reversible`, `droppedFields` (count) |
 | `veto` | `onBeforeAction` vetoed an action (every one) | `decision`, `action`, `enforced` |
 | `breaker` | the breaker tripped or reset | `tripped`, `reason`, `undos`, `errors`, `decisions` (ids) |
@@ -170,10 +170,12 @@ withheld ([Volume](#volume)).
 #### `model` event
 
 **When:** model state changes, and (0.3.0) once right after `session` when the model was skipped or failed before
-telemetry started (the device floor, 0.3.0: `state` `skipped`, `reason` `device-memory` / `save-data` / `loadIf`;
+telemetry started (the device floor of the text model, 0.3.0: `state` `skipped`, `reason` `device-memory` / `save-data` / `loadIf`;
 with `model.inlineFallback: false` and no worker, also 0.3.0, `reason` `worker-unavailable`). On 0.2.x the model is
 skipped only when the app sets `model.loadIf` to skip, and a skip before telemetry started shows only as
-`modelState` on the `session` event, with no `model` event.
+`modelState` on the `session` event, with no `model` event. With the default engine (Reflex, 0.4.0) the event carries
+`state`, `version`, `model` (`GenClass Reflex`), `worker: false` and `bytes`; the fields about devices, threads, WebGPU,
+ONNX Runtime, load times and attempts are the text model's.
 
 **Fields:**
 
@@ -220,7 +222,8 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 - `answers` (per question: calibrated `probabilities` per label, `choice`, `confidence`; or `p` / `score`)
 - `diagnosis`
 - `diagnosisConfidence`
-- `action` (chosen)
+- `action` (chosen: a built-in name such as `discard` or `retry`, in 0.4.0 also `again` and `skip`, or the
+  name of an action of the app's own)
 - `confidence`
 - `tier`
 - `candidate`
@@ -240,7 +243,7 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 
 #### `detect` event
 
-**When:** a decision reported as a detection: every one, never sampled or capped, with its `decision` record; since
+**When:** a decision reported as a detection: never sampled, at most 30 a minute, with its `decision` record; since
 0.3.0 also observe's "possible" ones (`InitOptions.detect`: below the report gate, at or above the eager profile's
 report value).
 
@@ -254,7 +257,8 @@ report value).
   derived from the decision record: a possible detection is one whose `p` is below `gates.report` and at least the eager
   profile's report value (`gates().possible`, 0.70 with model 0.2.0), which the record does not carry, so `tier` says
   which side of that threshold a near-miss fell on. A decision deferred until the model loaded or the tab was visible
-  again is `"possible"` whatever its `p`, until the false-report rate of those late decisions is measured. Nothing about
+  again is `"possible"` whatever its `p`. (What the app itself is told about the time the model was loading is more since
+  0.4.0, in every mode and at its own tier: none of that is sent, nor are uncaught errors, their text or their count.) Nothing about
   the page)
 
 #### `summary` event
@@ -316,14 +320,16 @@ Counts are deltas since the view's previous event.
 
 ### Volume
 
-The built-in model takes up to 30 decisions a minute (`model.maxDecisionsPerMinute`), and in `0.2.2` and earlier
-every one of them was sent as a `decision` record with its answers, gates and shadow fields, so a busy tab left open kept
-uploading for as long as it stayed open. Two defaults bound the routine part of that. Neither changes a count, and
-neither ever drops a detection:
+The text model takes up to 30 decisions a minute (`model.maxDecisionsPerMinute`). Reflex, the default engine since 0.4.0,
+has no such limit: it decides every salient situation, and counts them all. What is sent stays within the measurements
+below, which were made at 30 a minute. In `0.2.2` and earlier every decision
+was sent as a `decision` record with its answers, gates and shadow fields, so a busy tab left open kept uploading for as
+long as it stayed open. Three limits bound that, with either model. None changes a count:
 
-- **Detections are never sampled or capped.** Every `detect` event is sent with the `decision` record it points to,
-  and so is every decision whose top diagnosis is not `expected` (a near-miss below the report gate included), every
-  decision that ran an action or would have in shadow mode, and every veto.
+- **Detections are never sampled.** Every `detect` event is sent with the `decision` record it points to, and so is every
+  decision whose top diagnosis is not `expected` (a near-miss below the report gate included), up to **30 a minute**, as
+  many as the text model ever decided; the rest of that minute is counted only. Every decision that ran an action or would
+  have in shadow mode, and every veto, is always sent.
 - **`decisionSample` (default `0.25`):** of the routine decisions (top diagnosis `expected`, passive action, no veto),
   one in four is sent. The draw is a hash of the session id and the decision id (mixed, so every page sends close to
   that share), not a random number at decision time.
@@ -333,19 +339,19 @@ neither ever drops a detection:
   their cost grows with how long a busy tab stays open, not with how many decisions it takes (see the table).
 
 `summary.counts` count every decision, detection, action and veto whatever was sampled, and `summary.telemetry`
-says how many decisions' records were sent (`decisionRecords`), and how many routine ones were sampled out
-(`decisionsSampledOut`) and capped (`decisionsCapped`), so a collector can scale what it received.
-`telemetry: { decisionSample: 1, maxDecisions: Infinity }` sends every record (your own collector, debugging).
+says how many decisions' records were sent (`decisionRecords`), how many routine ones were sampled out
+(`decisionsSampledOut`), and how many were over a limit (`decisionsCapped`), so a collector can scale what it received.
+`telemetry: { decisionSample: 1, maxDecisions: Infinity }` sends every routine record too (your own collector, debugging).
 
 How much that is, measured in CI ([RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#10-release-030-beta0-first-load-and-telemetry-volume-ci) §10)
-by `test/telemetry.test.ts` "an hour at the built-in model's maximum rate": one page, 30 decisions a minute for a
+by `test/telemetry.test.ts` "an hour at the built-in model's maximum rate" (the text model's limit): one page, 30 decisions a minute for a
 simulated hour (1,800 decisions from a scripted decider, not the model; situation text off), all bytes of all
 request bodies counted:
 
 | decisions | defaults (`0.3.0-beta.0`: CI run 38471973596 with the detection tiers, and the release candidate's runs 38485063587, 38485289326 and 38488753971) | `decisionSample: 1, maxDecisions: Infinity` (every record, as in `0.2.2` and earlier) |
 |---|---|---|
 | all routine | 250.9 to 252.2 KB in 157 to 167 requests (which routine decisions are sampled, and so how many requests, follows the random session id) | not measured |
-| every one a detection | 2,068.5 KB in 361 requests: every record (detections are never sampled or capped) | 2,068.5 KB in 361 requests |
+| every one a detection | 2,068.5 KB in 361 requests: every record (30 a minute is the limit) | 2,068.5 KB in 361 requests |
 | of which `summary` events | 61 summaries, 40.7 KB (routine) and 42.2 KB (detections) | 61 summaries, 42.2 KB |
 
 The summaries are 1.4 KB an hour larger than in CI run 38465242176 (39.3 / 40.8 KB): each carries the new
@@ -354,8 +360,8 @@ The summaries are 1.4 KB an hour larger than in CI run 38465242176 (39.3 / 40.8 
 A page where every decision is a detection sends every record, as `0.2.2` did: the detections are what the
 diagnostics are for. A page whose decisions are routine costs about 40 KB an hour in summaries after the cap, plus
 the batch envelopes, for as long as it stays open and keeps deciding; the test fails if that case reaches 300 KB. A
-real page takes far fewer decisions than this (only salient situations go to the model), so these are ceilings, not
-typical volumes.
+real page takes far fewer decisions than this (only salient situations go to the model), so with the text model these are
+ceilings, not typical volumes. With Reflex the limit of 30 detections a minute keeps them ceilings.
 
 ### Transport
 
@@ -684,7 +690,7 @@ GenClass.init({
     endpoint: "https://…",          // default DEFAULT_TELEMETRY_ENDPOINT
     sample: 0.25,                    // fraction of page loads that send (default 1)
     decisionSample: 1,               // 0.3.0: share of routine decisions whose record is sent (default 0.25; counts stay exact)
-    maxDecisions: 1_000,             // 0.3.0: most routine decisions' records per page load (default 200; Infinity: no cap; detections never capped; 0.2.x sends every record)
+    maxDecisions: 1_000,             // 0.3.0: most routine decisions' records per page load (default 200; Infinity: no cap; 0.2.x sends every record)
     flushMs: 10_000,                 // batch interval
     maxBatch: 100,                   // events per request
     include: { situation: true },    // also send the redacted situation text (default: off)

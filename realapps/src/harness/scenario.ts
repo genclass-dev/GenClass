@@ -4,6 +4,7 @@
 
 import { hashAll, Rng } from "../../../sim/src/rng.js";
 import { ACTION_PARA } from "../../../sim/src/run/transform.js";
+import { againHow, BURST, doubleClick, eagerness, gapsAgain, looks } from "../../../sim/src/app/again.js";
 import { DEFAULT_DIAGNOSES as RT_DEFAULT_DIAGNOSES } from "@rt/questions";
 import type { AppManifest } from "../shared/manifest.js";
 import { endpointsOf } from "../shared/routes.js";
@@ -23,6 +24,10 @@ export interface Scenario {
   steps: Step[];
   recover: Step[][];
   external: ExternalEvent[];
+  /** The visitor's finger instead of a mouse. */
+  touch: boolean;
+  /** The keyboard instead of either. */
+  keys: boolean;
   warmup: number;
   tUser: number;
   tEnd: number;
@@ -46,8 +51,16 @@ export const TEST_LIBS = new Set(["swr"]);
 /** Flag patterns held out (test only), app/flag:value. */
 export const TEST_PATTERNS = new Set<string>(["react-search/guard:reqid", "vue-editor/save:serialize", "zustand-board/push:version-check"]);
 
+/** The apps of the exam (named `x2-...`): held out whatever their manifest says, and in no pool that did not ask for them. */
+export const isExam = (app: AppManifest): boolean => app.name.startsWith("x2-");
+
+/** The apps a generation draws from: the named ones, else all without the exam (which `split: "test"` includes). */
+export function poolOf(apps: AppManifest[], o: { apps?: string[]; split?: string }): AppManifest[] {
+  return o.apps?.length ? apps.filter((a) => o.apps!.includes(a.name)) : o.split === "test" ? apps : apps.filter((a) => !isExam(a));
+}
+
 export function splitOf(app: AppManifest, patterns: string[]): "train" | "dev" | "test" {
-  if (app.heldOut || TEST_APPS.has(app.name) || TEST_FRAMEWORKS.has(app.framework) || app.libs.some((l) => TEST_LIBS.has(l.toLowerCase().split(/[@ (]/)[0]!)) || patterns.some((p) => TEST_PATTERNS.has(p))) return "test";
+  if (app.heldOut || isExam(app) || TEST_APPS.has(app.name) || TEST_FRAMEWORKS.has(app.framework) || app.libs.some((l) => TEST_LIBS.has(l.toLowerCase().split(/[@ (]/)[0]!)) || patterns.some((p) => TEST_PATTERNS.has(p))) return "test";
   return hashAll("realapps-dev-v1", app.name, ...patterns) % 100 < 4 ? "dev" : "train";
 }
 
@@ -154,6 +167,72 @@ export function makeNet(rng: Rng, chaos: Chaos, app: AppManifest, warmup: number
   return P;
 }
 
+/** Whether an app is written for the newer parts of the world (streams with marks, answers that say less, `truth`): only
+ * then are the troubles below drawn, so that older apps keep their scenarios. */
+export function usesNewWorld(app: AppManifest): boolean {
+  return !!app.truth || !!app.server.streams || app.server.collections.some((c) => c.echo || c.createEcho || c.adds || c.normal);
+}
+
+const REFUSALS = [
+  { status: 409, message: "Someone else changed this in the meantime" },
+  { status: 409, message: "This is no longer available" },
+  { status: 422, message: "This cannot be changed any more" },
+  { status: 422, message: "You have reached the limit for today" },
+  { status: 403, message: "You are not allowed to change this" },
+];
+
+/** What makeNet does not know: a page without network, writes that were saved but never answered, writes the business
+ * refuses, access tokens that stop working, messages that come twice, late or never, a server that counts anew. */
+export function addTroubles(P: NetProfile, rng: Rng, chaos: Chaos, clean: boolean, app: AppManifest, warmup: number, tUser: number): void {
+  const span = Math.max(1000, tUser - warmup);
+  const at = () => warmup * 0.5 + rng.float(0, span + warmup * 0.4);
+  const refuse = rng.bool(0.5);
+  const kinds = rng.sample(REFUSALS, rng.int(1, 2)).map((x) => ({ ...x }));
+  const p = rng.float(0.08, 0.4);
+  if (refuse) P.refusals = { p, kinds };
+  if (app.server.auth && rng.bool(0.35)) P.revoke = [at()];
+  if (clean || chaos === "calm") return;
+  if (rng.bool(0.35)) {
+    P.offline = [];
+    let t = at();
+    for (let n = rng.int(1, 2); n > 0; n--) {
+      const len = rng.lognormal(2200, 0.7);
+      P.offline.push({ start: t, end: t + len });
+      t += len + rng.float(3000, 20000);
+    }
+  }
+  if (rng.bool(0.5)) P.savedLost = { p: rng.float(0.03, 0.2), codes: rng.sample(["502", "503", "504", "neterr"] as const, rng.int(1, 3)) };
+  if (!P.replicaLag && rng.bool(0.25)) P.replicaLag = { ms: rng.int(300, 2500), p: rng.float(0.1, 0.5) };
+  if (!Object.keys(app.server.streams ?? {}).length) return;
+  if (rng.bool(0.85)) {
+    const some = (hi: number) => (rng.bool(0.6) ? rng.float(0.02, hi) : 0);
+    P.stream = { dupP: some(0.2), lateP: some(0.2), lostP: some(0.1), fillP: rng.float(0.3, 0.9), overlap: rng.bool(0.5) ? rng.int(1, 5) : 0, restarts: rng.bool(0.15) ? [at()] : [] };
+  }
+  if (!P.wsDrops.length && rng.bool(0.5)) for (let n = rng.int(1, 2); n > 0; n--) P.wsDrops.push({ t: at(), downMs: rng.float(300, 6000) });
+}
+
+/** Visits to study what copies and older messages do: every live topic has them, and many. A topic without a StreamSpec
+ * keeps its messages as they are, some with marks beside, which its app does not look at. */
+export function addStreams(app: AppManifest, P: NetProfile, rng: Rng, warmup: number, tUser: number): AppManifest {
+  const s = app.server;
+  const live = [...s.collections.filter((c) => c.live).map((c) => c.name), ...(s.docs ?? []).filter((d) => d.live).map((d) => `docs/${d.name}`), ...(s.counters ?? []).filter((c) => c.live).map((c) => `counters/${c.name}`)];
+  if (!live.length) return app;
+  const streams = { ...s.streams };
+  for (const t of live) {
+    const r = rng.fork("marks", t);
+    streams[t] ??= {
+      ...(r.bool(0.4) ? { seq: r.pick(["seq", "n", "offset", "evt"]) } : {}),
+      ...(r.bool(0.35) ? { mid: r.pick(["uid", "mid", "event_id", "key"]) } : {}),
+      ...(r.bool(0.4) ? { at: r.pick(["ts", "at", "sent"]), atUnit: r.pick(["ms", "s", "iso"] as const) } : {}),
+    };
+  }
+  const some = (p: number, hi: number) => (rng.bool(p) ? rng.float(0.05, hi) : 0);
+  P.stream = { dupP: some(0.7, 0.3), lateP: some(0.6, 0.25), lostP: some(0.2, 0.08), fillP: rng.float(0.3, 0.9), overlap: rng.bool(0.6) ? rng.int(1, 6) : 0, again: rng.bool(0.6) ? rng.int(1, 10) : 0, restarts: rng.bool(0.1) ? [warmup + rng.float(0, Math.max(1, tUser - warmup))] : [] };
+  P.wsDrops = [];
+  for (let n = rng.int(0, 3), t = warmup * 0.6; n > 0; n--) P.wsDrops.push({ t: (t += rng.float(1500, Math.max(3000, (tUser - warmup * 0.6) / 2.5))), downMs: rng.float(300, 4000) });
+  return { ...app, server: { ...s, streams } };
+}
+
 // -------------------------------------------------------------------------------------------- session
 
 interface Persona {
@@ -213,7 +292,7 @@ export function buildSession(app: AppManifest, rng: Rng, p: Persona, t0: number,
     const first = push({ ...base, t, ...(value !== undefined ? { value } : {}) });
     let dur = 40;
     if (a.dblclickP && r.bool(Math.min(0.6, a.dblclickP * p.dbl))) {
-      const d = r.float(60, 160);
+      const d = doubleClick(r, p.typeMs > 140);
       push({ ...base, t: t + d, accidental: true, repeatOf: first.i, ...(value !== undefined ? { value } : {}) });
       dur = d + 20;
     } else if (a.impatientP && r.bool(Math.min(0.6, a.impatientP * p.impatient))) {
@@ -225,7 +304,7 @@ export function buildSession(app: AppManifest, rng: Rng, p: Persona, t0: number,
       const n = r.int(a.burst[0], a.burst[1]);
       for (let i = 0; i < n; i++) {
         dur += r.float(150, 600);
-        push({ ...base, t: t + dur, ...(value !== undefined ? { value } : {}) });
+        push({ ...base, t: t + dur, again: { of: first.i, how: "count" }, ...(value !== undefined ? { value } : {}) });
       }
     }
     return dur;
@@ -304,7 +383,54 @@ export function buildSession(app: AppManifest, rng: Rng, p: Persona, t0: number,
     });
   steps = main;
   indexBase = 0;
-  return { steps: steps.filter((s) => s.t < tUser), recover };
+  return { steps: pressAgain(app, steps, rng).filter((s) => s.t < tUser), recover };
+}
+
+/** The presses that people do again on purpose, put in after the session is drawn and from streams of their own: a
+ * session that gets none stays as it was. What comes later waits for them where they need the time. */
+function pressAgain(app: AppManifest, steps: Step[], rng: Rng): Step[] {
+  const byId = new Map(app.affordances.map((a) => [a.id, a]));
+  const eager = eagerness(rng.fork("eager"));
+  const heads = new Set(steps.map((s) => s.head));
+  const out: Step[] = [];
+  const at = new Map<number, number>();
+  let late = 0;
+  for (let j = 0; j < steps.length; ) {
+    const s = steps[j]!;
+    // a press and what belongs to it: its own accidental repeats, a burst
+    let end = j + 1;
+    while (end < steps.length && (steps[end]!.repeatOf ?? steps[end]!.again?.of) === s.i) end++;
+    const once = !!byId.get(s.intent.affordance)?.burst && !rng.fork("burst", s.i).bool(BURST);
+    for (let x = j; x < end; x++) {
+      if (once && steps[x]!.again) continue;
+      at.set(steps[x]!.i, out.length);
+      out.push({ ...steps[x]!, t: steps[x]!.t + late });
+    }
+    const a = byId.get(s.intent.affordance);
+    const next = end < steps.length ? steps[end]!.t + late : Infinity;
+    if (a && (s.kind === "click" || s.kind === "check")) {
+      const { i: _i, t: _t, alts: _a, requires: _r, requiresText: _x, ...base } = s;
+      void [_i, _t, _a, _r, _x];
+      let t = out[out.length - 1]!.t;
+      const r = rng.fork("again", s.i);
+      const how = againHow(`${a.id} ${a.sel.split(/[\s>]+/).at(-1)}`, { box: a.kind === "check", row: a.nth !== undefined });
+      // on its own, or as one of a chain (type, then Save)? a chain is not done twice in a second
+      const alone = !a.then?.length && !a.followOnly && !a.once && !a.resets?.length && !a.burst && s.head === undefined && !heads.has(s.i);
+      if (alone && end === j + 1 && how && (how === "back" || a.mode === "accumulate"))
+        for (const gap of gapsAgain(r, how, eager)) {
+          t += gap;
+          out.push({ ...base, i: -1, t, again: { of: s.i, how, ...(looks(how) ? { look: true } : {}) } });
+        }
+      // nothing came of it: who notices before going on to something else tries again
+      const [gap] = gapsAgain(r.fork("retry"), "retry");
+      const from = Math.max(s.t + late + 900, t + 600);
+      if (gap && out[out.length - 1]!.i !== -1 && from <= next - 150) out.push({ ...base, i: -1, t: Math.min(next - 150, Math.max(from, s.t + late + gap)), when: "failed", again: { of: s.i, how: "retry" } });
+      late += Math.max(0, out[out.length - 1]!.t + 100 - next);
+    }
+    j = end;
+  }
+  const now = (i: number): number => at.get(i)!;
+  return out.map((s, i) => ({ ...s, i, ...(s.head !== undefined ? { head: now(s.head) } : {}), ...(s.repeatOf !== undefined ? { repeatOf: now(s.repeatOf) } : {}), ...(s.again ? { again: { ...s.again, of: now(s.again.of) } } : {}) }));
 }
 
 function external(app: AppManifest, rng: Rng, tUser: number): ExternalEvent[] {
@@ -336,13 +462,18 @@ export interface ScenarioOpts {
   calm?: boolean;
   /** Override the sampled exploration rate. */
   explore?: number;
+  /** Draw the newer troubles (addTroubles) for every app, also those not written for them. */
+  troubles?: boolean;
+  /** Many copies, replays and older messages on every live topic (addStreams); "only": nothing else goes wrong. */
+  streams?: "only" | "also";
 }
 
 /** Scenario options for a generation mode (gen.ts --clean / --cert clean|chaos). */
-export function scenarioOpts(o: { clean?: boolean; cert?: "clean" | "chaos" }): ScenarioOpts {
-  if (o.cert === "clean") return { calm: true, explore: 0 };
-  if (o.cert === "chaos") return { clean: false, explore: 0 };
-  return o.clean ? { clean: true } : {};
+export function scenarioOpts(o: { clean?: boolean; cert?: "clean" | "chaos"; troubles?: boolean }): ScenarioOpts {
+  const t = o.troubles ? { troubles: true } : {};
+  if (o.cert === "clean") return { calm: true, explore: 0, ...t };
+  if (o.cert === "chaos") return { clean: false, explore: 0, ...t };
+  return o.clean ? { clean: true, ...t } : t;
 }
 
 /** App, flags and split of a seed's scenario (cheap: no session, network or events; used to filter splits). */
@@ -365,7 +496,9 @@ export function scenarioHead(seed: number, apps: AppManifest[], opts: ScenarioOp
 }
 
 export function buildScenario(seed: number, apps: AppManifest[], opts: ScenarioOpts = {}): Scenario {
-  const { R, app, variant, patterns, clean } = scenarioHead(seed, apps, opts);
+  const head = scenarioHead(seed, apps, opts.streams === "only" ? { calm: true, ...opts } : opts);
+  const { R, variant, patterns, clean } = head;
+  let { app } = head;
   if (app.localStorage) variant.__localStorage = app.localStorage;
   if (app.cookies) variant.__cookies = app.cookies;
   const rT = R.fork("timing");
@@ -383,6 +516,8 @@ export function buildScenario(seed: number, apps: AppManifest[], opts: ScenarioO
     net.wsDrops = [];
     net.replicaLag = undefined;
   }
+  if (opts.troubles || usesNewWorld(app)) addTroubles(net, R.fork("troubles"), chaos, clean, app, warmup, tUser);
+  if (opts.streams) app = addStreams(app, net, R.fork("streams"), warmup, tUser);
   const P = persona(R.fork("persona"));
   if (clean) {
     P.dbl = 0;
@@ -405,11 +540,15 @@ export function buildScenario(seed: number, apps: AppManifest[], opts: ScenarioO
     steps,
     recover,
     external: ext,
+    // about half of the visits to web sites are made with a phone (StatCounter); no app of ours asks which
+    touch: R.fork("touch").bool(0.45),
+    keys: !R.fork("touch").bool(0.45) && R.fork("keys").bool(0.1),
     warmup,
     tUser,
     tEnd,
     budget: R.fork("budget").weighted([[3200, 40], [2000, 30], [1000, 30]] as const),
-    modelMs: R.fork("model").float(6, 25),
+    // the Reflex model answers in the page in well under a millisecond (SIM_MODEL=text: the text model's latency), as in the sim
+    modelMs: process.env.SIM_MODEL === "text" ? R.fork("model").float(6, 25) : R.fork("model").float(0.2, 2),
     explore: opts.explore ?? (clean ? 0 : R.fork("explore").weighted([[0, 4], [0.08, 3], [0.2, 2]] as const)),
     vocab,
     split: splitOf(app, patterns),
@@ -421,4 +560,28 @@ export function buildScenario(seed: number, apps: AppManifest[], opts: ScenarioO
       return xs.sort((a, b) => a - b);
     })(),
   };
+}
+
+/** The flags of the ideal run: an app that handles a failed or refused write truthfully (AppManifest.truth). */
+export function idealVariant(scn: Scenario): Record<string, unknown> {
+  const out = { ...scn.variant };
+  for (const f of scn.app.truth ?? []) {
+    const v = scn.app.variants?.[f]?.[0];
+    if (v === undefined) throw new Error(`${scn.app.name}: truth names a flag without options: ${f}`);
+    out[f] = v;
+  }
+  return out;
+}
+
+/** An earlier visit of the same user: the app, its flags, its data and the connection stay; what they do, how fast, what
+ * others do meanwhile and every latency differ. */
+export function earlierVisit(scn: Scenario, i: number): Scenario {
+  const seed = hashAll("earlier", scn.seed, i);
+  const R = new Rng(seed);
+  const P = persona(R.fork("persona"));
+  if (scn.clean) {
+    P.dbl = 0;
+    P.impatient = 0;
+  }
+  return { ...scn, seed, ...buildSession(scn.app, R.fork("session"), P, scn.app.startMs ?? R.fork("start").float(600, 1800), scn.tUser), external: external(scn.app, R.fork("external"), scn.tUser) };
 }

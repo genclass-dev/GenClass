@@ -370,7 +370,7 @@ function fontSources(ctx: Ctx): Map<string, string> {
   return m;
 }
 
-export function* failedFonts(ctx: Ctx, env: AssetEnv, out: Draft[]): Generator<void> {
+export function* failedFonts(ctx: Ctx, out: Draft[]): Generator<void> {
   if (!ctx.on("font-failed")) return;
   const fs = faces(ctx);
   const failed = new Map<string, { weight: string; style: string }>();

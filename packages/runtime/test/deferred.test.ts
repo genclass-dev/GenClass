@@ -1,14 +1,15 @@
 // Observe-mode situations that cannot be decided yet are deferred, not dropped (CONTRACT §10 model loading, OPTIONS-SPEC
 // §5.1 hidden tabs, §4.18 model.unloadAfterIdleMs, §5.3): built at the trigger (the same text an immediate decision
 // reads at the same situation budget), kept in a bounded queue (DEFERRED_MAX, oldest dropped and counted), and decided
-// in order once the model is ready and the tab visible, as background decisions that can only detect and are reported
-// at the possible tier at most. Only where observe's possible tier is in force (detect: "likely" skips them, as 0.2.x
-// did). A hidden tab never loads or reloads the model; the tab becoming visible does. Guard and heal skip situations
-// while the model loads and skip hidden-tab work, as before 0.3.0; a deferred situation never acts, whatever the mode is
-// by the time it is decided.
+// in order once the model is ready and the tab visible, as background decisions that can only detect. What happened while
+// the model loaded is reported as it would have been then, in every mode and at every `detect`; what waited for the tab
+// at the possible tier at most, and only where observe's possible tier is in force (detect: "likely" skips it, as 0.2.x
+// did). A hidden tab never loads or reloads the model; the tab becoming visible does. Guard and heal skip hidden-tab
+// work, as before 0.3.0; a deferred situation never acts, whatever the mode is by the time it is decided. What happens
+// before the code that reads situations is here: test/loading-moments.test.ts.
 import { describe, expect, it } from "vitest";
 import { fromPairs } from "../src/cdn/config.js";
-import { IdleUnloadProvider } from "../src/index.js";
+import { IdleUnloadProvider } from "../src/model/lazy.js";
 import { DEFERRED_MAX } from "../src/runtime.js";
 import type { Answer, Atom, DecisionProvider, Detection, EvaluateRequest, ModelStatus, TelemetryTransport } from "../src/types.js";
 import { FakeClock, defaultScript, setup } from "./helpers.js";
@@ -44,8 +45,8 @@ class LoadingDecider implements DecisionProvider {
     this.status = s;
     for (const f of this.fns) f(s);
   }
-  load(): void {
-    this.set({ state: "ready", model: "loaded" });
+  load(gate?: ModelStatus["gate"]): void {
+    this.set({ state: "ready", model: "loaded", ...(gate ? { gate } : {}) });
     this.done();
   }
   error(): void {
@@ -53,6 +54,9 @@ class LoadingDecider implements DecisionProvider {
     this.fail(new Error("bad model"));
   }
 }
+
+/** Report at 0.90, possible from 0.70 (balanced). */
+const GATE: NonNullable<ModelStatus["gate"]> = { report: 0.9, profiles: { cautious: { report: 0.95 }, balanced: { report: 0.9 }, eager: { report: 0.7 } } };
 
 const STALE = defaultScript({ mutation: { diagnosis: "stale", action: "discard" } });
 
@@ -98,10 +102,10 @@ describe("observe: situations built while the model loads are decided once it is
     expect(stores(loading.calls)).toEqual(["s0", "s1", "s2"]);
     const ds = s.rt.decisions();
     expect(ds).toHaveLength(3);
-    // reported at the possible tier at most (their false-report rate is not measured yet): summary, devtools, telemetry
-    expect(ds.every((d) => d.diagnosis === "stale" && d.detection === "possible" && d.ran === "apply")).toBe(true);
-    expect(s.rt.summary().possibleDetections).toEqual({ stale: 3 });
-    expect(s.rt.summary().detections).toEqual({});
+    // reported as they would have been then
+    expect(ds.every((d) => d.diagnosis === "stale" && d.detection === "likely" && d.loading && d.ran === "apply")).toBe(true);
+    expect(s.rt.summary().detections).toEqual({ stale: 3 });
+    expect(s.rt.summary().possibleDetections).toEqual({});
     expect(s.rt.interventions()).toEqual([]);
   });
 
@@ -113,25 +117,30 @@ describe("observe: situations built while the model loads are decided once it is
     expect(s.rt.situationBudget()).toBe(2400); // ready, no device reported (a custom provider): as before
   });
 
-  it("deferred detections reach the \"detect\" event and a report function only with detect: \"possible\" set", async () => {
-    const run = async (detect?: "possible") => {
-      const loading = new LoadingDecider(STALE);
+  it("deferred detections reach the \"detect\" event and a report function like any other: likely ones always, possible ones with detect: \"possible\"", async () => {
+    const run = async (p: number, detect?: "possible" | "likely") => {
+      const loading = new LoadingDecider(defaultScript({ mutation: { diagnosis: "stale", action: "discard", p } }));
       const reports: string[] = [];
       const s = setup({ mode: undefined, triage: "always", decider: loading, report: (r) => void (r.kind === "detect" && reports.push(r.kind)), ...(detect ? { detect } : {}) });
       const seen: Detection[] = [];
       s.rt.on("detect", (d) => seen.push(d));
       writes(s, 2);
       await s.clock.flush();
-      loading.load();
+      loading.load(GATE);
       await s.clock.flush();
-      expect(s.rt.decisions().map((d) => d.detection)).toEqual(["possible", "possible"]);
-      return { seen: seen.map((d) => d.detection), reports };
+      return { all: s.rt.decisions().map((d) => d.detection), seen: seen.map((d) => d.detection), reports };
     };
-    expect(await run()).toEqual({ seen: [], reports: [] });
-    expect(await run("possible")).toEqual({ seen: ["possible", "possible"], reports: ["detect", "detect"] });
+    const two = <T>(x: T) => [x, x];
+    const told = { all: two("likely"), seen: two("likely"), reports: two("detect") };
+    expect(await run(0.97)).toEqual(told);
+    expect(await run(0.97, "possible")).toEqual(told);
+    expect(await run(0.97, "likely")).toEqual(told);
+    expect(await run(0.8)).toEqual({ all: two("possible"), seen: [], reports: [] });
+    expect(await run(0.8, "possible")).toEqual({ all: two("possible"), seen: two("possible"), reports: two("detect") });
+    expect(await run(0.8, "likely")).toEqual({ all: two(undefined), seen: [], reports: [] });
   });
 
-  it('detect: "likely": nothing is deferred while the model loads (not built, not counted), as 0.2.x', async () => {
+  it('detect: "likely": decided once the model is here too, and not counted as failing open', async () => {
     const loading = new LoadingDecider(STALE);
     const s = setup({ mode: undefined, triage: "always", decider: loading, detect: "likely" });
     const fo = failOpens(s);
@@ -140,7 +149,7 @@ describe("observe: situations built while the model loads are decided once it is
     loading.load();
     await s.clock.flush();
     expect(fo).toEqual([]);
-    expect(loading.calls).toHaveLength(0);
+    expect(loading.calls).toHaveLength(2);
     // the meta tag and data-* attributes take the same key
     expect(fromPairs({ detect: "likely" }).detect).toBe("likely");
     expect(fromPairs({ detect: "possible" }).detect).toBe("possible");
@@ -208,20 +217,24 @@ describe("observe: situations built while the model loads are decided once it is
     expect(loading.calls).toHaveLength(0);
   });
 
-  it("guard: nothing is deferred, built or counted while the model loads, exactly as before 0.3.0", async () => {
+  it.each(["guard", "heal"] as const)("%s: nothing waits and nothing is counted while the model loads; decided for the report once it is here", async (mode) => {
     const loading = new LoadingDecider(STALE);
-    const s = setup({ mode: "guard", triage: "always", decider: loading });
+    const s = setup({ mode, triage: "always", decider: loading });
     const fo = failOpens(s);
-    writes(s, 2);
+    const atoms = writes(s, 2);
+    expect(atoms.map((a) => a.get())).toEqual([1, 1]);
     await s.clock.flush();
     expect(fo).toEqual([]);
     loading.load();
-    await s.clock.flush();
-    expect(loading.calls).toHaveLength(0);
-    expect(s.rt.decisions()).toEqual([]);
+    await s.clock.advance(5000); // (a model that takes time gets them one second apart)
+    expect(loading.calls).toHaveLength(2);
+    expect(s.rt.decisions().map((d) => [d.detection, d.ran, d.executed, d.reason])).toEqual([1, 2].map(() => ["likely", "apply", false, "the model was still loading"]));
+    expect(atoms.map((a) => a.get())).toEqual([1, 1]);
+    expect(s.rt.interventions()).toEqual([]);
+    expect(fo).toEqual([]);
   });
 
-  it("a deferred situation never acts: switched to guard before the model is ready, it is dropped; decided as observe otherwise", async () => {
+  it("a deferred situation never acts: switched to guard before the model is ready, it is still only reported", async () => {
     const loading = new LoadingDecider(STALE);
     const s = setup({ mode: undefined, triage: "always", decider: loading });
     const fo = failOpens(s);
@@ -231,8 +244,8 @@ describe("observe: situations built while the model loads are decided once it is
     s.rt.setMode("guard");
     loading.load();
     await s.clock.flush();
-    expect(loading.calls).toHaveLength(0);
-    expect(fo).toEqual(["not-ready:mutation"]);
+    expect(s.rt.decisions().map((d) => [d.detection, d.ran])).toEqual([["likely", "apply"]]);
+    expect(fo).toEqual(["not-ready:mutation"]); // (telemetry counts it as before)
     expect(a.get()).toBe(1);
     expect(s.rt.interventions()).toEqual([]);
   });
@@ -268,7 +281,7 @@ describe("observe: situations built while the model loads are decided once it is
     expect(calls).toHaveLength(0);
     await clock.advance(600);
     expect(calls).toHaveLength(1);
-    expect(s.rt.decisions()[0]).toMatchObject({ trigger: "mutation", diagnosis: "stale", detection: "possible" });
+    expect(s.rt.decisions()[0]).toMatchObject({ trigger: "mutation", diagnosis: "stale", detection: "likely", loading: true });
   });
 });
 
@@ -465,7 +478,7 @@ describe("model.unloadAfterIdleMs: an unloaded model reloads on the next salient
     expect(s.rt.summary().model.hiddenSkipped).toBe(0);
   });
 
-  it("guard: the situation during the reload fails open; the next one is decided (detection no longer stops for good)", async () => {
+  it("guard: the situation during the reload fails open and is decided for the report once the model is back; the next one is decided as ever", async () => {
     const clock = new FakeClock();
     const m = idle(clock, STALE);
     const s = setup({ mode: "guard", triage: "always", decider: m.provider, clock });
@@ -478,8 +491,9 @@ describe("model.unloadAfterIdleMs: an unloaded model reloads on the next salient
     expect(fo).toEqual(["not-ready:mutation"]);
     await clock.advance(250);
     void s.rt.op("w2", () => a.set(2));
-    await clock.flush();
-    expect(m.calls).toHaveLength(1);
-    expect(s.rt.decisions()).toHaveLength(1);
+    await clock.advance(5000);
+    expect(m.calls).toHaveLength(2);
+    expect(s.rt.decisions().map((d) => [d.loading, d.ran])).toEqual([[true, "apply"], [undefined, "discard"]]);
+    expect(fo).toEqual(["not-ready:mutation"]);
   });
 });

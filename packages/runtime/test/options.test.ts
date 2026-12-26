@@ -1,7 +1,9 @@
 // Batch 12: configuration options (docs/runtime/OPTIONS-SPEC.md). One block per option.
 import { describe, expect, it, vi } from "vitest";
 import { defaultScript, FakeClock, FakeServer, makeGlobal, setup } from "./helpers.js";
-import { createRuntime, DEFAULT_LOAD_IF, deviceEnv, evalLoadIf, IdleUnloadProvider } from "../src/index.js";
+import { createRuntime, DEFAULT_LOAD_IF, deviceEnv, evalLoadIf } from "../src/index.js";
+import { Breaker, breakerConfig } from "../src/decide/breaker.js";
+import { IdleUnloadProvider } from "../src/model/lazy.js";
 import { hash32 } from "../src/util/match.js";
 import type { DecisionProvider, ModelStatus, SinkRecord } from "../src/types.js";
 
@@ -109,11 +111,34 @@ describe("breaker", () => {
   it("errors after actions trip it and demote the session", async () => {
     const s = setup({ triage: "always", script: DELAY });
     s.server.on("GET", "/api/x", { status: 500, body: "no", latency: 5 });
-    await hit(s, "/api/x", 4);
+    // fine until the actions: three held requests that then fail together
+    await Promise.all([hit(s), hit(s), hit(s)]);
     expect(s.rt.breaker.tripped).toBeTruthy();
     expect(s.rt.status.effectiveMode).toBe("observe");
     s.rt.breaker.reset();
     expect(s.rt.breaker.tripped).toBeFalsy();
+  });
+  it("does not blame an action for an endpoint that was failing before it", async () => {
+    const s = setup({ mode: "observe", triage: "always", script: DELAY });
+    s.server.on("GET", "/api/x", { status: 500, body: "no", latency: 5 });
+    await hit(s);
+    s.rt.setMode("heal");
+    await hit(s, "/api/x", 4, 30_000);
+    expect(s.rt.interventions().length).toBeGreaterThan(2);
+    expect(s.rt.breaker.tripped).toBeFalsy();
+  });
+  it("does not blame what was done with an answer for requests that were sent before", async () => {
+    for (const [answer, sent, trips] of [[true, 0, false], [true, 20, true], [false, 0, true]] as const) {
+      const clock = new FakeClock();
+      let tripped = false;
+      const b = new Breaker(breakerConfig({ persist: false })!, clock, () => undefined, () => (tripped = true));
+      const t = clock.now();
+      await clock.advance(10);
+      b.action("d1", ["GET /api/x"], answer);
+      await clock.advance(20);
+      for (let i = 0; i < 3; i++) b.error(["GET /api/x"], t + sent);
+      expect(tripped).toBe(trips);
+    }
   });
   it("breaker:false never trips", async () => {
     const s = setup({ breaker: false, triage: "always", script: DELAY });
@@ -187,6 +212,14 @@ describe("policy.actionLimits", () => {
 });
 
 describe("sinks / summary / session", () => {
+  it("an action not taken because nothing is wrong counts as \"expected\"", async () => {
+    const s = setup({ triage: "always", script: defaultScript({ request: { diagnosis: "expected", action: "delay" } }) });
+    s.server.on("GET", "/api/x", { body: 1, latency: 5 });
+    await hit(s);
+    await s.clock.advance(1000);
+    expect(s.rt.decisions()[0]).toMatchObject({ candidate: "delay", reason: "the model's diagnosis is expected" });
+    expect(s.rt.summary().denied).toEqual({ expected: 1 });
+  });
   it("sinks get minimal records stamped with the session; summary counts", async () => {
     const recs: SinkRecord[] = [];
     const s = setup({ sinks: [(r) => void recs.push(r)], session: { id: "S1", tags: { plan: "pro" } }, triage: "always", script: DELAY });
@@ -240,13 +273,15 @@ describe("model.loadIf", () => {
     expect(evalLoadIf({ loadIf: { minDeviceMemoryGB: 1 } }, { webgpu: false, deviceMemoryGB: 2, saveData: true }, warn)).toEqual({ skip: "save-data" });
     expect(evalLoadIf({ loadIf: { minDeviceMemoryGB: 1, saveData: "ignore" } }, { webgpu: false, deviceMemoryGB: 2, saveData: true }, warn)).toBe("load");
   });
-  it("a skipped model prints one status line and the runtime observes without a model; loadIf: () => true forces the load", () => {
+  it("a skipped model prints one status line and the runtime observes without a model; loadIf: () => true forces the load", async () => {
     const lines: string[] = [];
+    const said = () => vi.waitFor(() => expect(lines).not.toEqual([]));
     const clock = new FakeClock();
     const mk = (navigator: Record<string, unknown>, model: Record<string, unknown> = {}) =>
-      createRuntime({ clock, global: makeGlobal(new FakeServer(clock), { navigator }), model, report: (r) => lines.push(r.message), observe: { fetch: false, timers: false }, telemetry: false });
+      createRuntime({ clock, global: makeGlobal(new FakeServer(clock), { navigator }), model: { engine: "text", ...model }, report: (r) => lines.push(r.message), observe: { fetch: false, timers: false }, telemetry: false });
     const rt = mk({ deviceMemory: 2 });
     expect(rt.status).toMatchObject({ state: "skipped", reason: "device-memory" });
+    await said(); // the sentence is a lazy file (src/model/why.ts)
     expect(lines).toEqual([
       "[GenClass] Model not loaded: this device reports 2 GB of memory and model.loadIf asks for at least 4 GB. GenClass keeps observing (status, devtools) but detects and prevents nothing on this device. To load it anyway: GenClass.init({ model: { loadIf: () => true } }).",
     ]);
@@ -255,6 +290,7 @@ describe("model.loadIf", () => {
     // an app's own floor is the one named
     const rt1 = mk({ deviceMemory: 4 }, { loadIf: { minDeviceMemoryGB: 8 } });
     expect(rt1.status).toMatchObject({ state: "skipped", reason: "device-memory" });
+    await said();
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("reports 4 GB of memory and model.loadIf asks for at least 8 GB");
     rt1.destroy();
@@ -262,11 +298,13 @@ describe("model.loadIf", () => {
     // a predicate that says no
     const rtp = mk({ deviceMemory: 8 }, { loadIf: () => false });
     expect(rtp.status).toMatchObject({ state: "skipped", reason: "loadIf" });
+    await said();
     expect(lines).toEqual([expect.stringContaining("model.loadIf returned false")]);
     rtp.destroy();
     lines.length = 0;
     const rt2 = mk({ deviceMemory: 8, connection: { saveData: true } });
     expect(rt2.status).toMatchObject({ state: "skipped", reason: "save-data" });
+    await said();
     expect(lines[0]).toContain("Save-Data");
     rt2.destroy();
     lines.length = 0;
@@ -276,7 +314,7 @@ describe("model.loadIf", () => {
     expect(lines).toEqual([]);
     rt3.destroy();
     // report: "silent" prints nothing and never throws
-    const rt4 = createRuntime({ clock, global: makeGlobal(new FakeServer(clock), { navigator: { deviceMemory: 1 } }), model: {}, report: "silent", observe: { fetch: false, timers: false }, telemetry: false });
+    const rt4 = createRuntime({ clock, global: makeGlobal(new FakeServer(clock), { navigator: { deviceMemory: 1 } }), model: { engine: "text" }, report: "silent", observe: { fetch: false, timers: false }, telemetry: false });
     expect(rt4.status).toMatchObject({ state: "skipped", reason: "device-memory" });
     rt4.destroy();
   });

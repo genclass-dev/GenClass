@@ -50,9 +50,9 @@ export const LABEL = {
 };
 
 export const TIER: Record<string, "passive" | "guard" | "heal"> = {
-  apply: "passive", send: "passive", deliver: "passive", wait: "passive", ignore: "passive",
-  discard: "guard", defer: "guard", coalesce: "guard", delay: "guard",
-  block: "heal", serve_cached: "heal", retry: "heal", hedge: "heal", rollback: "heal", resync: "heal",
+  apply: "passive", send: "passive", deliver: "passive", wait: "passive", ignore: "passive", hear: "passive",
+  discard: "guard", defer: "guard", coalesce: "guard", delay: "guard", skip: "guard",
+  block: "heal", serve_cached: "heal", retry: "heal", hedge: "heal", rollback: "heal", resync: "heal", refresh: "heal",
 };
 
 const VOLATILE = new Set(["id", "version", "rev", "revision", "etag", "updatedAt", "updated_at", "clientId", "pending", "seq"]);
@@ -173,21 +173,30 @@ export function divergenceArea(real: Snapshot[], ideal: Snapshot[], from: number
   return area;
 }
 
+/**
+ * How two collections differ: items only one of them has, and items that are in both but not the same. An item the app
+ * created is the same whatever id the server gave it: it numbers them by what was asked before.
+ */
+export function rowsApart(x: Record<string, unknown>, y: Record<string, unknown>, key: (item: unknown) => string): { extra: number; changed: number } {
+  let changed = 0;
+  const only = new Map<string, number>();
+  for (const id of new Set([...Object.keys(x), ...Object.keys(y)])) {
+    const p = x[id];
+    const q = y[id];
+    if (p && q) changed += key(p) === key(q) ? 0 : 1;
+    else if (p || q) only.set(key(p || q), (only.get(key(p || q)) ?? 0) + (p ? 1 : -1));
+  }
+  let extra = 0;
+  for (const n of only.values()) extra += Math.abs(n);
+  return { extra, changed };
+}
+
 /** Weighted server divergence: W.serverItem per extra/missing item, W.serverField per doc field / counter unit. */
 export function serverDist(a: ServerSnapshot, b: ServerSnapshot): number {
   let d = 0;
   const cols = new Set([...Object.keys(a.collections), ...Object.keys(b.collections)]);
   for (const c of cols) {
-    const x = a.collections[c] ?? {};
-    const y = b.collections[c] ?? {};
-    let extra = 0;
-    let changed = 0;
-    for (const id of new Set([...Object.keys(x), ...Object.keys(y)])) {
-      const p = x[id];
-      const q = y[id];
-      if (!p || !q) extra++;
-      else if (contentKey(p) !== contentKey(q)) changed++;
-    }
+    const { extra, changed } = rowsApart(a.collections[c] ?? {}, b.collections[c] ?? {}, contentKey);
     d += W.serverItem * Math.min(5, extra) + W.serverField * Math.min(5, changed);
   }
   const docs = new Set([...Object.keys(a.docs), ...Object.keys(b.docs)]);
@@ -245,6 +254,8 @@ export interface CostBreakdown {
   uncaught: number;
   wasted: number;
   latencyS: number;
+  /** (`swallowed`, below) */
+  swallowed?: number;
 }
 
 function stateAt(snaps: Snapshot[], t: number, init: Record<string, unknown>): Record<string, unknown> {
@@ -310,12 +321,14 @@ function serverAt(ideal: RunResult, t: number): ServerSnapshot {
 
 /**
  * Cost of a (counterfactual) run against the ideal run, counting what happens from `from` (the decision time) to
- * `from + W.finalMs` (or the scenario end): the decision's local consequences, not far-future ripple effects.
+ * `from + finalMs` (or the scenario end): the decision's local consequences, not far-future ripple effects.
  */
-export function runCost(real: RunResult, ideal: RunResult, from: number, tEnd: number): CostBreakdown {
-  const stop = Math.min(tEnd, from + W.finalMs, real.tStop);
+export function runCost(real: RunResult, ideal: RunResult, from: number, tEnd: number, whole = false, finalMs: number = W.finalMs): CostBreakdown {
+  // `whole`: a visit from start to end (src/visits.ts), not one decision's consequences
+  const stop = whole ? Math.min(tEnd, real.tStop) : Math.min(tEnd, from + finalMs, real.tStop);
+  const near = whole ? stop : Math.min(stop, from + W.horizonMs);
   const init = real.snapshots.length ? real.snapshots[0]!.state : real.final;
-  const area = divergenceArea(real.snapshots, ideal.snapshots, from, Math.min(stop, from + W.horizonMs), real.weights, init, real.relations);
+  const area = divergenceArea(real.snapshots, ideal.snapshots, from, near, real.weights, init, real.relations);
   const finalClient = clientDist(stateAt(real.snapshots, stop, init), stateAt(ideal.snapshots, stop, init), real.weights, real.relations);
   const finalServer = serverDist(real.tStop <= stop ? real.server : real.server, serverAt(ideal, stop));
   const within = (ts: number[]) => ts.filter((t) => t >= from && t <= stop).length;
@@ -338,11 +351,54 @@ export function runCost(real: RunResult, ideal: RunResult, from: number, tEnd: n
     if (b > a) latencyMs += b - a;
   }
   const latencyS = latencyMs / 1000;
-  const rv = relationViolation(real.snapshots, real.relations, from, Math.min(stop, from + W.horizonMs), init);
+  const rv = relationViolation(real.snapshots, real.relations, from, near, init);
   const rf = relationViolation(real.snapshots, real.relations, stop, stop, init).final;
   const total =
     W.area * area + W.finalClient * finalClient + finalServer + W.shownError * shownErrors + W.uncaught * uncaught + W.wasted * wasted + W.latency * latencyS + W.relation * rv.area + W.relationFinal * rf;
   return { total, relationS: rv.area, relationFinal: rf, area, finalClient, finalServer, shownErrors, uncaught, wasted, latencyS };
+}
+
+/** A press the visitor meant, and the page never heard of. */
+export const SWALLOWED = 1.0;
+/**
+ * What `skip` costs for a press that was meant, given the costs of both. Heard, such a press asks for something, takes
+ * its time, and may run into a bad network; kept from the page it costs none of that. But that is no gain: the visitor
+ * wanted it, has to press again, and pays it then. Without this, every meant press that a failure waits for would be
+ * labelled `skip`.
+ */
+export function swallowed<C extends Omit<CostBreakdown, "relationS"> & { blocked?: number }>(skip: C, hear: C): C & { swallowed: number } {
+  const pays = (c: C) => W.shownError * c.shownErrors + W.uncaught * c.uncaught + W.wasted * c.wasted + W.latency * c.latencyS + (c.blocked ?? 0);
+  const more = SWALLOWED + Math.max(0, pays(hear) - pays(skip));
+  return { ...skip, total: skip.total + more, swallowed: more };
+}
+
+/** Whether a visit ends wrong: what the page shows or what the server holds is not what it should be. */
+export const endsWrong = (c: { finalClient: number; finalServer: number }): number => +(c.finalClient > 0.05 || c.finalServer > 0.05);
+
+/** A write of a run, in the order they were sent: what it asked for, and whether the server did it. */
+export interface Sent {
+  key: string;
+  done: boolean;
+}
+/**
+ * What the server is left with, for a press the page hears or never hears of (`skip`), told by what the visitor wanted:
+ * a press that was meant should have done what it did, an accident should not. The distance to the ideal visit alone
+ * gets that wrong where the visit had lost something before: a second order by accident makes up for one that failed a
+ * minute ago, and looks like help. An accident whose first press failed is left as it is: that one does help.
+ * `apart`: how far the two ends are from each other.
+ */
+export function asWanted<C extends { total: number; finalServer: number }>(now: { skip: C; hear: C }, meant: boolean, sent: { skip: Sent[]; hear: Sent[] }, apart: number): { skip: C; hear: C } {
+  const left = new Map<string, number>();
+  for (const s of sent.skip) if (s.done) left.set(s.key, (left.get(s.key) ?? 0) + 1);
+  const own = sent.hear.filter((s) => {
+    const n = left.get(s.key) ?? 0;
+    if (s.done && n) left.set(s.key, n - 1);
+    return s.done && !n;
+  });
+  if (!own.length || (!meant && own.some((o) => sent.skip.filter((s) => s.key === o.key).pop()?.done === false))) return now;
+  const other = meant ? "skip" : "hear";
+  const more = now[meant ? "hear" : "skip"].finalServer + apart - now[other].finalServer;
+  return more > 0 ? { ...now, [other]: { ...now[other], finalServer: now[other].finalServer + more, total: now[other].total + more } } : now;
 }
 
 export interface ActionLabel {

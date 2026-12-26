@@ -32,6 +32,8 @@ export interface SRes {
 export interface Publish {
   topic: string;
   msg: Record<string, unknown>;
+  /** What the item was before an update (StreamSpec.patch). */
+  prev?: Item;
 }
 
 const VOLATILE = new Set(["id", "version", "rev", "updatedAt", "updated_at", "createdAt", "created_at", "clientId", "client_id", "tempId", "pending", "seq", "_seq"]);
@@ -225,8 +227,35 @@ export class MockServer {
     return matchEndpoint(this.eps, method, path);
   }
 
-  private publish(topic: string, msg: Record<string, unknown>): void {
-    this.onPublish?.({ topic, msg });
+  private publish(topic: string, msg: Record<string, unknown>, prev?: Item | null): void {
+    this.onPublish?.({ topic, msg, ...(prev ? { prev } : {}) });
+  }
+
+  /** What a topic is about, as it is now (the snapshot of a new connection). */
+  topicItems(topic: string): { items: Item[]; [k: string]: unknown } {
+    const [kind, name] = topic.split("/") as [string, string | undefined];
+    if (kind === "docs" && name) {
+      const d = this.docs.get(name);
+      return { doc: name, items: d ? [d.hist[d.hist.length - 1]!.v] : [] };
+    }
+    if (kind === "counters" && name) return { counter: name, items: [{ name, value: this.counters.get(name) ?? 0 }] };
+    for (const c of this.colls.values()) if (c.spec.name === topic) return { collection: topic, items: c.list() };
+    return { items: [] };
+  }
+
+  /** Every access token stops working now (a new signing key, a session ended elsewhere). */
+  revoke(): void {
+    for (const k of this.tokens.keys()) this.tokens.set(k, this.now());
+  }
+
+  /** What the server makes of the sent fields before it stores them (CollectionSpec.normal). */
+  private normal(c: CollectionSpec, x: Item): Item {
+    for (const [f, how] of Object.entries(c.normal ?? {})) {
+      const v = x[f];
+      if (typeof v === "string" && how !== "round2") x[f] = how === "trim" ? v.trim() : v.trim().toLowerCase();
+      else if (how === "round2" && v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v))) x[f] = Math.round(Number(v) * 100) / 100;
+    }
+    return x;
   }
 
   private tokenValid(h: Record<string, string>): boolean {
@@ -343,7 +372,7 @@ export class MockServer {
       next.updatedAt = this.iso(t);
       d.hist.push({ t, v: next });
       if (d.hist.length > 12) d.hist.splice(0, d.hist.length - 12);
-      if (d.spec.live) this.publish(`docs/${name}`, { type: "updated", doc: name, item: next });
+      if (d.spec.live) this.publish(`docs/${name}`, { type: "updated", doc: name, item: next }, cur);
       return { status: 200, body: next, wrote: true };
     }
     // counters
@@ -371,8 +400,8 @@ export class MockServer {
     if (c.protected && !this.tokenValid(req.headers)) return { status: 401, body: { error: "token expired" }, wrote: false };
     const isCart = this.spec.cart?.collection === (c.path ?? c.name);
     const echo = (item: Item | null, status = 200): SRes => ({ status, body: isCart ? this.cartView(coll) : item, wrote: true });
-    const live = (type: string, id: string, item: Item | null) => {
-      if (c.live) this.publish(c.name, { type, collection: c.name, id: this.idValue(c, id), item });
+    const live = (type: string, id: string, item: Item | null, prev?: Item) => {
+      if (c.live) this.publish(c.name, { type, collection: c.name, id: this.idValue(c, id), item }, prev);
     };
     const id = params.id;
     if (segs.length === 1) {
@@ -475,7 +504,7 @@ export class MockServer {
         return { status: 200, body: this.envelope(c, items.slice(off, off + size), total, page), wrote: false, list: true };
       }
       // create
-      const fresh: Item = { ...body };
+      const fresh: Item = this.normal(c, { ...body });
       delete fresh.id;
       const missing = (c.required ?? []).filter((f) => fresh[f] === undefined || fresh[f] === null || fresh[f] === "");
       if (missing.length) return { status: 422, body: { error: "validation failed", errors: Object.fromEntries(missing.map((f) => [f, "is required"])) }, wrote: false };
@@ -490,12 +519,14 @@ export class MockServer {
         if (existing) {
           const next = { ...existing, qty: Number(existing.qty ?? 1) + Number(fresh.qty ?? 1) };
           coll.put(String(existing.id), next, t);
-          live("updated", String(existing.id), next);
+          live("updated", String(existing.id), next, existing);
           return echo(next, 200);
         }
       }
       coll.put(nid, item, t);
       live("created", nid, item);
+      if (c.createEcho === "id") return { status: 201, body: { id: item.id }, wrote: true };
+      if (c.createEcho === "none") return { status: 201, body: undefined, wrote: true };
       return echo(item, 201);
     }
     if (segs[1] === "bulk") {
@@ -519,7 +550,7 @@ export class MockServer {
           const next = { ...cur, ...((body.patch as Item) ?? {}) };
           if (c.versioned) next.version = Number(cur.version ?? 0) + 1;
           coll.put(bid, next, t);
-          live("updated", bid, next);
+          live("updated", bid, next, cur);
         }
         results.push({ id: this.idValue(c, bid), ok: true, status: 200 });
       }
@@ -543,7 +574,7 @@ export class MockServer {
       if (c.versioned) next.version = Number(cur.version ?? 0) + 1;
       next.updatedAt = this.iso(t);
       coll.put(id!, next, t);
-      live("updated", id!, next);
+      live("updated", id!, next, cur);
       return echo(next);
     }
     // PUT / PATCH
@@ -554,13 +585,22 @@ export class MockServer {
     const patch = { ...body };
     delete patch.id;
     delete patch.version;
+    if (req.method === "PATCH")
+      for (const [k, f] of Object.entries(c.adds ?? {}))
+        if (patch[k] !== undefined) {
+          patch[f] = Number(cur[f] ?? 0) + Number(patch[k]);
+          delete patch[k];
+        }
+    this.normal(c, patch);
     const clash2 = (c.unique ?? []).find((f) => patch[f] !== undefined && coll.list().some((it) => it.id !== cur.id && String(it[f]).toLowerCase() === String(patch[f]).toLowerCase()));
     if (clash2) return { status: 409, body: { error: `${clash2} is already taken`, errors: { [clash2]: "is already taken" } }, wrote: false };
     const next: Item = req.method === "PUT" ? { ...patch, id: cur.id, createdAt: cur.createdAt } : { ...cur, ...patch };
     if (c.versioned) next.version = Number(cur.version ?? 0) + 1;
     next.updatedAt = this.iso(t);
     coll.put(id!, next, t);
-    live("updated", id!, next);
+    live("updated", id!, next, cur);
+    if (c.echo === "none") return { status: 204, body: null, wrote: true };
+    if (c.echo === "sent") return { status: 200, body: patch, wrote: true };
     return echo(next);
   }
 
@@ -583,7 +623,7 @@ export class MockServer {
       const next: Item = { ...cur, ...(data ?? {}) };
       if (d.spec.versioned) next.version = Number(cur.version ?? 0) + 1;
       d.hist.push({ t, v: next });
-      if (d.spec.live) this.publish(`docs/${target}`, { type: "updated", doc: target, item: next, by: "other" });
+      if (d.spec.live) this.publish(`docs/${target}`, { type: "updated", doc: target, item: next, by: "other" }, cur);
       this.writes++;
       return;
     }
@@ -603,7 +643,7 @@ export class MockServer {
         if (existing) {
           const merged = { ...existing, qty: Number(existing.qty ?? 1) + Number(fresh.qty ?? 1), updatedAt: this.iso(t) };
           coll.put(String(existing.id), merged, t);
-          if (c.live) this.publish(c.name, { type: "updated", collection: c.name, id: existing.id, item: merged, by: "other" });
+          if (c.live) this.publish(c.name, { type: "updated", collection: c.name, id: existing.id, item: merged, by: "other" }, existing);
           this.writes++;
           return;
         }
@@ -634,7 +674,7 @@ export class MockServer {
       if (c.versioned) next.version = Number(cur.version ?? 0) + 1;
       next.updatedAt = this.iso(t);
       coll.put(id, next, t);
-      if (c.live) this.publish(c.name, { type: "updated", collection: c.name, id: cur.id, item: next, by: "other" });
+      if (c.live) this.publish(c.name, { type: "updated", collection: c.name, id: cur.id, item: next, by: "other" }, cur);
     }
     this.writes++;
   }

@@ -2,10 +2,12 @@
 // compact statistics to the parent.
 
 import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { createFakeRuntime } from "../run/fake-runtime.js";
-import { realRuntimeFactory, type RuntimeFactory } from "../run/rt.js";
+import { realRuntimeFactory, setSenses, type RuntimeFactory } from "../run/rt.js";
+import type { FeatureFn } from "../run/runner.js";
 import { generateTrajectory, type GenOptions } from "./trajectory.js";
 
 interface Init {
@@ -15,13 +17,22 @@ interface Init {
   maxPoints: number;
   askRows: boolean;
   testKeep: number;
+  split?: string;
   exploreScale: number;
+  futures?: number;
+  earlier?: number;
+  triggers?: string[];
+  repeats?: boolean;
+  short?: boolean;
+  extra?: number;
   mode?: "gold" | "unlabeled" | "onpolicy";
   modelDir?: string;
   gate?: "shipping" | "explore";
 }
 
 const init = workerData as Init;
+/** The runtime's feature extractor (npm run build:reflex); rows carry `features` when it is there. */
+const REFLEX = join(dirname(fileURLToPath(import.meta.url)), "reflex", "index.js");
 
 async function main(): Promise<void> {
   let factory: RuntimeFactory;
@@ -30,7 +41,12 @@ async function main(): Promise<void> {
     factory = createFakeRuntime;
     runtimeName = "fake";
   } else factory = await realRuntimeFactory();
-  const opts: GenOptions = { factory, runtimeName, maxPoints: init.maxPoints, askRows: init.askRows, testKeep: init.testKeep, exploreScale: init.exploreScale, mode: init.mode ?? "gold" };
+  const opts: GenOptions = { factory, runtimeName, maxPoints: init.maxPoints, askRows: init.askRows, testKeep: init.testKeep, exploreScale: init.exploreScale, mode: init.mode ?? "gold", ...(init.futures ? { futures: init.futures } : {}), ...(init.earlier ? { earlier: init.earlier } : {}), ...(init.triggers?.length ? { triggers: init.triggers } : {}), ...(init.split ? { split: init.split } : {}), ...(init.repeats ? { repeats: true } : {}), ...(init.short ? { short: true } : {}), ...(init.extra ? { extra: init.extra } : {}) };
+  if (!init.fake && existsSync(REFLEX)) {
+    const reflex = (await import(REFLEX)) as { reflexFeatures: FeatureFn; Late: unknown };
+    opts.features = reflex.reflexFeatures;
+    setSenses(reflex as never);
+  }
   if (init.mode === "onpolicy") {
     const { loadModelDecider } = await import("../run/onpolicy.js");
     const m = await loadModelDecider(init.modelDir!);

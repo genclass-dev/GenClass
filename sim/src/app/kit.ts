@@ -96,7 +96,9 @@ export class Kit {
     let timer: unknown = null;
     let timedOut = false;
     let signal = opts.signal;
-    if (opts.timeoutMs && opts.timeoutMs > 0) {
+    // an XHR has a timeout of its own
+    const xhrTimeout = env.xhr ? (opts.timeoutMs ?? 0) : 0;
+    if (opts.timeoutMs && opts.timeoutMs > 0 && !xhrTimeout) {
       ctl = new AbortController();
       const outer = opts.signal;
       if (outer) {
@@ -114,11 +116,11 @@ export class Kit {
     if (signal) init.signal = signal;
     let res: Response;
     try {
-      res = await env.fetch(op.url, init, op);
+      res = await env.fetch(op.url, init, op, xhrTimeout);
     } catch (e) {
       if (timer) env.clearTimeout(timer);
       const name = (e as { name?: string })?.name;
-      const outcome = timedOut ? "timeout" : name === "AbortError" || name === "TimeoutError" ? "aborted" : "neterr";
+      const outcome = timedOut || (xhrTimeout && name === "TimeoutError") ? "timeout" : name === "AbortError" || name === "TimeoutError" ? "aborted" : "neterr";
       env.know.endOp(op, outcome);
       return { ok: false, status: 0, body: undefined, outcome, error: e };
     }

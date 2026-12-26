@@ -4,8 +4,10 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { FakeClock, FakeServer, makeGlobal, ScriptedDecider } from "./helpers.js";
 
 const PKG = resolve(__dirname, "..");
 const DIST = join(PKG, "dist");
@@ -111,8 +113,16 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // of GenClass around React's hooks and the redaction of secrets copied into state (src/discover/react.ts), with a
   // copy of state that ends and cheaper hashes of objects that point at each other (src/state/fields.ts), add 0.58 KB
   // to /auto and 0.17 KB to the main entry over 0.3.5 (Node 22.24 on this Mac: 109.20 -> 109.78 KB and 100.94 ->
-  // 101.11 KB; 0.3.5 itself was less than 0.01 KB under both limits); the limits are those sizes plus 0.06 KB.
-  const LIMIT_KB: Record<string, number> = { "auto.js": 109.84, "index.js": 101.17 };
+  // 101.11 KB; 0.3.5 itself was less than 0.01 KB under both limits). 0.3.6 went out with limits 0.06 KB over that.
+  // 0.4.0 (branch feat/model-v3, limits unchanged; Node 22.23 on this Mac): the default model's chunk and the actions on
+  // XHR brought them to 110.57 / 102.35 KB. The model and the flow expectations are builds of their own now
+  // (tsup.config.ts `ownFiles`): importing the runtime's helpers had split those out of the first load into files
+  // compressed alone (-1.49 / -1.66 KB); the sentences about a text model that is not there load when there is
+  // something to say (src/model/why.ts, -0.55 / -0.58 KB): 108.53 / 100.11 KB.
+  // Round 2 of the model (limits back at those of 0.3.5): what writes a situation down (facts, texts, questions) comes with the model
+  // or as a file of its own (src/situation/index.ts): 109.26 -> 94.8 KB and 101.50 -> 87.0 KB before the new senses' hooks,
+  // 106.0 / 96.6 KB with them. The script tag's file: 134.7 -> 109.1 KB without the text model's code and the flow expectations.
+  const LIMIT_KB: Record<string, number> = { "auto.js": 109.2, "index.js": 100.95 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");
     const uses: Record<string, string> = { "auto.js": "", "index.js": "GenClass.init({});" };
@@ -156,7 +166,11 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
       expect(kb, entry).toBeLessThan(LIMIT_KB[entry]);
       // the model's tokenizer, packer and engine are not in it (the worker has them; the inline path loads them lazily)
       expect(code, entry).not.toContain("BPE dropout is not supported at inference"); // src/model/tokenizer.ts
-      expect(code, entry).toContain("new Worker("); // the host itself is there
+      // the text model's host (src/model/host.ts) is a lazy chunk since 0.4.0: apps that use the default engine never load it
+      expect(code, entry).not.toContain("new Worker(");
+      // the default engine is a lazy chunk too (src/reflex/), its weights another
+      expect(code, entry).toContain("reflex");
+      expect(code, entry).not.toContain('"y.newer"'); // src/reflex/late.ts
       // the sink adapters (@genclass/runtime/sinks/*) and the name table and fan-out (src/cdn/sinks-fanout.ts) are lazy
       // chunks of /auto and absent from the main entry
       expect(code, entry).not.toContain("genclass-sink/1"); // src/sinks/webhook.ts
@@ -168,6 +182,10 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
       // the flow expectations (src/learn/flows.ts) are a lazy chunk, loaded only with learn.expectations
       expect(code, entry).not.toContain("Expected a follow-up on"); // src/learn/flows.ts
       expect(code, entry).not.toContain("Expected a response:"); // src/learn/flows.ts
+      // what writes a situation down (src/situation/index.ts) comes with the model, or as a file of its own
+      for (const text of SITUATION_MARKERS) expect(code, `${entry}: ${text}`).not.toContain(text);
+      // why there is no text model (src/model/why.ts, src/model/blocked.ts): loaded when there is something to say
+      for (const text of ["Model not loaded: ", "The model worker could not start", "The model could not load: "]) expect(code, `${entry}: ${text}`).not.toContain(text);
       // state discovery survives an app's bundler in /auto (a dropped side-effect import once lost it) and stays out
       // of the main entry
       if (entry === "auto.js") expect(code, entry).toContain("__REACT_DEVTOOLS_GLOBAL_HOOK__");
@@ -179,6 +197,9 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
       for (const marker of ANALYTICS_MARKERS) expect(code, `${entry}: ${marker}`).not.toContain(marker);
     }
   });
+
+  // sentences of src/situation/{facts,build}.ts
+  const SITUATION_MARKERS = ["has no latency baseline yet", "is about to be delivered"];
 
   // the script tag's one file (README "Install", option 3): printed so the README can quote a measured number; it
   // carries the sink names' proxy and fan-out, and loads the adapters themselves from dist/sinks/ on demand
@@ -211,6 +232,70 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
       for (const marker of ANALYTICS_MARKERS) expect(g, `${f}: ${marker}`).not.toContain(marker);
       expect(g, f).toContain("analytics/index.js");
     }
+  });
+
+  it("the default model, the situation code and the flow expectations are files of their own: one that shares helpers with the runtime splits every app's first load", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const [f, marker] of [["reflex/index.js", '"y.newer"'], ["reflex/weights.js", "WEIGHTS"], ["learn/flows.js", "Expected a follow-up on"], ["reflex/index.js", SITUATION_MARKERS[0]], ["situation/index.js", SITUATION_MARKERS[1]]]) {
+      const chunk = readFileSync(join(DIST, f), "utf8");
+      expect(chunk, f).toContain(marker);
+      expect(chunk, f).not.toMatch(/^\s*(import|export)\s[^;]*?from\s*["']/m);
+      expect(chunk, f).not.toMatch(/^\s*import\s*["']/m);
+    }
+    // the weights stay a download of their own, after the part that reads what happens meanwhile
+    expect(readFileSync(join(DIST, "reflex", "index.js"), "utf8")).toMatch(/import\(["']\.\/weights\.js["']\)/);
+    // the script tag fetches each of them, and the text model's code, by URL
+    for (const f of ["genclass.global.js", "genclass.global.min.js"]) {
+      const g = readFileSync(join(DIST, f), "utf8");
+      expect(g, f).not.toContain('"y.newer"');
+      expect(g, f).toContain("reflex/index.js");
+      for (const text of SITUATION_MARKERS) expect(g, `${f}: ${text}`).not.toContain(text);
+      expect(g, f).toContain("situation/index.js");
+      expect(g, f).not.toContain("Expected a follow-up on");
+      expect(g, f).toContain("learn/flows.js");
+      expect(g, f).not.toContain("BPE dropout is not supported");
+      expect(g, f).toContain("text-model.js");
+    }
+  });
+
+  it("as built, the default model loads, decides and acts on the runtime's own records, and the flow layer loads", async () => {
+    const { createRuntime } = (await import(pathToFileURL(join(DIST, "index.js")).href)) as typeof import("../src/index.js");
+    const clock = new FakeClock();
+    const server = new FakeServer(clock);
+    const g = makeGlobal(server);
+    const rt = createRuntime({ clock, global: g, mode: "guard", model: {}, learn: { persist: false, expectations: true }, report: "silent", telemetry: false, observe: { fetch: true, timers: false } } as never) as import("../src/runtime.js").RuntimeImpl;
+    await rt.ready;
+    expect(rt.status).toMatchObject({ state: "ready", model: "GenClass Reflex" });
+    // request order (src/reflex/late.ts) came with the same file
+    expect((rt as unknown as { late: unknown }).late).toBeTruthy();
+    await clock.advance(1);
+    await rt.flowsReady;
+    expect(rt.flows).toBeTruthy();
+    // (two parts of the page find the login gone, and each renews it)
+    server.on("POST", "/api/session", ({ n }) => ({ body: { id: n }, latency: 300 }));
+    for (const [path, latency] of [["/api/me", 80], ["/api/cart", 95]] as const) server.on("GET", path, { status: 401, body: {}, latency });
+    const answers: Promise<unknown>[] = [];
+    rt.user({ kind: "click", target: 'button "Open"', clicks: 1 }, () => {
+      for (const path of ["/api/me", "/api/cart"]) answers.push((g.fetch as typeof fetch)(path).then(() => (g.fetch as typeof fetch)("/api/session", { method: "POST", body: '{"renew":1}' })).then((r) => r.json()));
+    });
+    await clock.advance(5000);
+    expect(rt.decisions().filter((x) => x.trigger === "request").map((x) => x.ran)).toContain("coalesce");
+    expect(await Promise.all(answers)).toEqual([{ id: 1 }, { id: 1 }]);
+    rt.destroy();
+  });
+
+  it("as built, a runtime without the situation code inside (GenClass.init) loads its file and decides with an app's own decider", async () => {
+    const { RuntimeImpl } = (await import(pathToFileURL(join(DIST, "index.js")).href)) as typeof import("../src/index.js");
+    const clock = new FakeClock();
+    const decider = new ScriptedDecider();
+    const g = makeGlobal(new FakeServer(clock).on("GET", "/api/x", { status: 503 }));
+    const rt = new RuntimeImpl({ clock, global: g, decider, mode: "heal", report: "silent", observe: { fetch: true, timers: false } } as never);
+    await rt.ready;
+    void (g.fetch as typeof fetch)("/api/x");
+    await clock.advance(100);
+    expect(decider.calls.map((c) => c.trigger)).toContain("failure");
+    expect(rt.situation("failure").facts.length).toBeGreaterThan(0);
+    rt.destroy();
   });
 
   // strings only the visual chunk has (src/visual/report.ts, src/visual/checks/text.ts)

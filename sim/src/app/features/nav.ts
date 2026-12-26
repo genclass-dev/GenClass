@@ -4,6 +4,7 @@
 // banner / partial render), stale-while-revalidate cache per view.
 
 import type { Item } from "../../net/server.js";
+import type { SimOp } from "../../oracle/knowledge.js";
 import type { Store } from "../env.js";
 import type { FeatureDef, UserStep } from "../feature.js";
 import { errorFor, type CallResult } from "../kit.js";
@@ -104,11 +105,10 @@ export const nav: FeatureDef<NavSpec> = {
         const op = kit.op({ role: `load:${r.name}`, method: "GET", url, intent, key, background: bg, handled: s.onError !== "throw" });
         const opts: { signal?: AbortSignal; timeoutMs?: number } = { timeoutMs: 10000 };
         if (myCtl) opts.signal = myCtl.signal;
-        return kit.call(op, opts).then((res) => {
-          (res as CallResult & { op?: unknown }).op = op;
-          return res;
-        });
+        ops.push(op);
+        return kit.call(op, opts);
       };
+      const ops: SimOp[] = [];
       const results: Record<string, unknown> = {};
       let failed: CallResult | null = null;
       if (s.mode === "chain") {
@@ -140,17 +140,17 @@ export const nav: FeatureDef<NavSpec> = {
       if (failed) {
         const f = failed as CallResult;
         if (s.onError === "throw") {
-          kit.write(S, (p) => ({ ...p, [F.loading]: false }), { role: "loading", intent, key });
+          kit.write(S, (p) => ({ ...p, [F.loading]: false }), { role: "loading", ops, intent, key });
           throw errorFor(f, `load ${route}`);
         }
         if (s.onError === "banner" || Object.keys(results).length === 0) {
-          kit.write(S, (p) => ({ ...p, [F.loading]: false, [F.error]: errMsg(f.status, f.outcome) }), { role: "error", intent, key, classify: staleIf });
+          kit.write(S, (p) => ({ ...p, [F.loading]: false, [F.error]: errMsg(f.status, f.outcome) }), { role: "error", ops, intent, key, classify: staleIf });
           kit.shownError();
           return;
         }
       }
       cache.set(route, results);
-      kit.write(S, (p) => ({ ...p, [F.data]: results, [F.loading]: false, [F.error]: failed ? "Some sections failed to load" : null }), { role: "view-data", intent, key, classify: staleIf, ...(failed ? { anomaly: "benign-change" } : {}) });
+      kit.write(S, (p) => ({ ...p, [F.data]: results, [F.loading]: false, [F.error]: failed ? "Some sections failed to load" : null }), { role: "view-data", ops, intent, key, classify: staleIf, ...(failed ? { anomaly: "benign-change" } : {}) });
       if (failed) kit.shownError();
     }
     return {
