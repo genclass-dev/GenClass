@@ -24,7 +24,7 @@ import { isRead, type OpRec } from "../trace/ops.js";
 import { opLabel } from "../situation/describe.js";
 import { parseJsonBody } from "../situation/content.js";
 import { describe, fnv1a, IDEMPOTENT_METHODS, parseUrl, redactSearch, requestSignature, secs, stableStringify, truncate } from "../util.js";
-import { blockedResponse, bufferResponse, makeResponse, type Buffered } from "./cache.js";
+import { blockedResponse, bufferResponse, makeResponse, type Buffered, BUFFER_WAIT_MS } from "./cache.js";
 
 type FetchFn = (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
 
@@ -672,7 +672,7 @@ export function installFetch(host: NetHost): (() => void) | null {
             // buffer a clone for coalescing / the GET cache before anyone reads the body
             if (tracked) {
               tracked.settledAt = host.clock.now();
-              bufferResponse(res, host.clock).then((b) => {
+              bufferResponse(res, host.clock, tracked.renews ? 3 * BUFFER_WAIT_MS : undefined).then((b) => {
                 if (b && b.kind === "body" && !failed && res.ok && req.method === "GET") host.cache.put(req.identity, b);
                 resolveBody(failed ? null : b);
               });

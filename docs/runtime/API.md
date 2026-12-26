@@ -671,16 +671,16 @@ hears it, and the browser does not follow the link, tick the box or send the for
   presses may all be meant.
 - *The one exception is the renewal of a login that uses up its token.* When several requests are refused with a 401 and each
   of them renews the login, the second renewal often ends the session that the first one got. Then the second one waits, and
-  gets the first one's answer. But another app needs both, so this happens only when the page has shown all of it: an
-  earlier renewal at that address brought **another refresh token in place of the one it was sent with** (`refresh_token`,
-  `refreshToken`, `refresh`, in JSON, GraphQL variables or a form), and so does this one; the login that ran out (in a header such as
+  gets the first one's answer. But another app needs both, so this happens only when the page has shown all of it: each
+  earlier renewal at that address (for GraphQL: each of that operation) brought **another refresh token in place of the one it was sent with** (`refresh_token`,
+  `refreshToken`, `refresh`, in JSON, GraphQL variables or a form), and so does this one; the server never took one token twice; the login that ran out (in a header such as
   `Authorization`) had worked for more than one request; both renewals come directly from requests that were refused before the new
-  login was there; and the first one was not sent with an `AbortSignal`. If anything of this is missing, every renewal is sent at once, as without
+  login was there; and the first one was not sent with an `AbortSignal` (a `Request` object always has one). If anything of this is missing, every renewal is sent at once, as without
   GenClass: so the first time it happens on a freshly loaded page, with a login kept in a cookie, and with a login server on another origin
   unless `requests.crossOrigin.own` names it. This holds whatever decides. Tokens are compared in memory; none is stored,
   logged or sent anywhere. To have every renewal sent at once, name its address in `requests.protect`.
 - *A twin that hangs.* A request that waits for its twin's answer gives up and is sent itself: after 8 s when a repeat
-  would do its work twice (a POST without an idempotency key), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
+  would do its work twice (a POST without an idempotency key; for the renewal of a login 3 s, or 2 × its usual p95 if that is longer), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
   while there is no baseline), counted from the start of the twin, and at least 500 ms. This wait is not part of
   `policy.holdBudgetMs`.
 - *Where the text model or your own decider decides*, no press is asked about, and two alike writes may be merged, as before

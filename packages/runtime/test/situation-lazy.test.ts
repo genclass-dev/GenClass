@@ -30,7 +30,13 @@ function app(o: Record<string, unknown> = {}, decider: DecisionProvider = new Sc
   const fetch = g.fetch as typeof globalThis.fetch;
   let made = 0;
   let old = 0; // (another one each time)
-  server.on("POST", "/api/session", () => ({ body: { id: ++made, refreshToken: `new_4e0b7d2f6a9${made}` }, latency: 300 }));
+  let spent = "";
+  server.on("POST", "/api/session", ({ body }) => {
+    made++;
+    if (body === spent) return { status: 401, body: {}, latency: 300 }; // (it takes a token once)
+    spent = body!;
+    return { body: { id: made, refreshToken: `new_4e0b7d2f6a9${made}` }, latency: 300 };
+  });
   for (const [path, latency] of [["/api/me", 80], ["/api/cart", 95]] as const) server.on("GET", path, { status: 401, body: {}, latency });
   for (const path of ["/api/shop", "/api/news"]) server.on("GET", path, { body: {}, latency: 20 });
   const get = (path: string) => fetch(path, { headers: { Authorization: "Bearer p1" } });
@@ -58,7 +64,7 @@ describe("the situation code arrives after the first load", () => {
     const s = app();
     expect(s.loads).toHaveBeenCalledTimes(1); // a decider that is ready asks for it at once
     const before = await s.renew();
-    expect(before).toEqual({ made: 2, answers: [{ id: 2 }, { id: 3 }] }); // as without GenClass
+    expect(before).toEqual({ made: 2, answers: [{ id: 2 }, { id: undefined }] }); // as without GenClass
     expect(s.rt.decisions()).toEqual([]);
     let ready = false;
     void s.rt.ready.then(() => (ready = true));

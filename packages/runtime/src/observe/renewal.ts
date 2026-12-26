@@ -4,8 +4,8 @@
 // brings another refresh token, the same one again, or none. Only the first is a yes.
 // Nobody can wait for that answer to find out: sent after it, the second renewal shows a token that is spent by then,
 // where two at once are often both taken. So it waits only at an address where an earlier renewal on this page used its
-// token up, and only for a login that was good for more than one call (ResponseCache.shareable). Read in memory; no token
-// is stored, logged or sent.
+// token up, only for a login that was good for more than one call, and never again where a server took one token twice
+// (ResponseCache.shareable). Read in memory; no token is stored, logged or sent.
 
 /** A renewal is a small request; its answer can hold a whole profile. */
 const [SENT_MAX, ANSWER_MAX] = [16 * 1024, 256 * 1024];
@@ -17,7 +17,7 @@ function read(body: unknown, max: number): { renew: string[]; all: Set<string> }
   const all = new Set<string>();
   let whole = true;
   const put = (n: string, v: unknown): void => {
-    if (typeof v !== "string" || /id$/.test(n)) return;
+    if (typeof v !== "string" || v.length > SENT_MAX || /id$/.test(n)) return;
     all.add(v);
     if (!/\s|^\d{4}-\d\d-\d\dT/.test(v) && (/(refresh|renew)token$/.test(n) ? v.length >= 8 : /^(refresh|renew)$/.test(n) && v.length >= 16 && /\d/.test(v) && /[a-z]/i.test(v))) renew.push(v);
   };
@@ -47,10 +47,24 @@ function read(body: unknown, max: number): { renew: string[]; all: Set<string> }
   return whole && renew.length ? { renew, all } : undefined;
 }
 
-/** Whether the answer says that the refresh token the request was made with is used up: it brings another one, and that one nowhere. Undefined: the request shows none. */
+/** Whether a request shows a refresh token at all: any other write that follows a refused request is no renewal. */
+export const renews = (sent: unknown): boolean => !!read(sent, SENT_MAX);
+
+/** A refusal that comes as a 200, as with GraphQL: it says nothing of the token. */
+function refusal(answer: unknown): boolean {
+  try {
+    const o = JSON.parse(typeof answer === "string" ? answer : new TextDecoder().decode(answer as ArrayBuffer)) as { errors?: unknown; error?: unknown } | null;
+    return !!(o?.errors || o?.error);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the answer says that the refresh token the request was made with is used up: it brings another one, and that one nowhere. Undefined: the request shows none, or was refused. */
 export function usedUp(sent: unknown, answer: unknown): boolean | undefined {
   const was = read(sent, SENT_MAX);
   if (!was) return undefined;
   const now = read(answer, ANSWER_MAX);
+  if (!now && refusal(answer)) return undefined;
   return !!now && !was.renew.some((v) => now.all.has(v));
 }

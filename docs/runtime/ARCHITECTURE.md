@@ -161,7 +161,7 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
   twin that hangs: at most 8 s where a repeat would do the work twice, else about twice as long as the endpoint usually
   needs. With Reflex, writes are not merged: two equal rows, two tickets or two presses may all be meant, and nothing in the
   page tells. The one exception is the renewal of a login, which each request that was refused with a 401 asks for, and only
-  at an address where an earlier renewal on this page brought a new token in place of the one it was sent with
+  at an address where each earlier renewal on this page brought a new token in place of the one it was sent with
   (`src/observe/renewal.ts`). And a
   read never gets an answer that was asked for before a write of the page was done, whatever address that went to. All of
   this follows the record of causes (`shareable` in `src/observe/cache.ts`).

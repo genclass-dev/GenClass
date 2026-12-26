@@ -1,9 +1,9 @@
 // The one write that Reflex merges: a login that ran out, so that each part of a page is refused and renews it, where the
-// second renewal ends the first one's session. Only at an address where a renewal on this page used up its token. Network that ships, injected clock. Then what is no renewal, with a decider
-// that takes every merge it is offered.
+// second renewal ends the first one's session. Only at an address where every renewal on this page used up its token.
+// Network that ships, injected clock. Then what is no renewal, with a decider that takes every merge it is offered.
 import { describe, expect, it } from "vitest";
 import { createRuntime } from "../src/index.js";
-import { usedUp } from "../src/observe/renewal.js";
+import { renews, usedUp } from "../src/observe/renewal.js";
 import { SENSES } from "../src/reflex/senses.js";
 import { ReflexProvider } from "../src/reflex/start.js";
 import type { RuntimeImpl } from "../src/runtime.js";
@@ -19,8 +19,10 @@ const login = (n: number) => `rt_${n}f8c2e91b7d40a6e3`;
  * once: a renewal uses up the token it is made with, and showing that one again ends the session.
  * stays: the token stays good, and the pass that comes back opens one door only, so each part needs its own.
  * cookie: as `stays`, with the login in a cookie, where the page shows no token at all.
+ * late: as `stays`, with a new token each time while the old one is still taken.
+ * grace: as `late`, and the pass opens every door until it runs out.
  */
-type Login = "once" | "stays" | "cookie" | "late";
+type Login = "once" | "stays" | "cookie" | "late" | "grace";
 type Body = Record<string, unknown>;
 /** What is sent and what comes back: [body with the refresh token r, answer with the pass a and the next refresh token r]. */
 const SHAPES: Record<string, [(r: string) => BodyInit, (a: string, r: string) => Body]> = {
@@ -70,7 +72,7 @@ async function renewed(mode: "observe" | "guard" | "heal", latencies: number[], 
     server.on("GET", PARTS[i], () => {
       const pass = asked.at(-1)!;
       const ok = !over && passes.has(pass);
-      if (ok && kind !== "once") passes.delete(pass);
+      if (ok && kind !== "once" && kind !== "grace") passes.delete(pass);
       return { status: ok ? 200 : 401, body: {}, latency };
     }),
   );
@@ -81,7 +83,7 @@ async function renewed(mode: "observe" | "guard" | "heal", latencies: number[], 
       if (shown.at(-1) !== good) return (over = true), { status: 401, body: {}, latency: slow };
       good = login(all);
     }
-    if (kind === "late") good = login(all);
+    if (kind === "late" || kind === "grace") good = login(all);
     passes.add(`p${all}`);
     return { body: kind === "cookie" ? { access: `p${all}` } : answer(`p${all}`, good), latency: slow };
   });
@@ -103,7 +105,7 @@ async function renewed(mode: "observe" | "guard" | "heal", latencies: number[], 
     await clock.advance(3000);
     void load(PARTS[1]);
     await clock.advance(1000);
-    expect([n, loaded]).toEqual([kind === "once" ? 1 : 2, 2]);
+    expect([n, loaded]).toEqual([kind === "once" || kind === "grace" ? 1 : 2, 2]);
     [n, loaded] = [0, 0];
   }
   const each = latencies.length / presses;
@@ -139,6 +141,11 @@ for (const mode of ["guard", "heal"] as const) {
   });
 }
 
+it("a server that was seen to take one token twice: nothing waits there any more", async () => {
+  expect(await renewed("heal", [80, 95], 300, { kind: "grace", first: true, rounds: 3 })).toEqual([6, 6]);
+  expect((await renewed("heal", [80, 95], 300, { kind: "grace" }))[1]).toBe(2);
+});
+
 it("also when two presses found it out", async () => {
   expect((await renewed("observe", [80, 95], 300, { presses: 2 }))[0]).toBe(2);
   expect(await renewed("heal", [80, 95], 300, { presses: 2 })).toEqual([1, 2]);
@@ -165,6 +172,8 @@ describe("what the answer to a renewal says of the token it was made with", () =
     ["no text", j({ refresh: a }), "", false],
     ["no JSON", j({ refresh: a }), '{refresh: "', false],
     ["too long to read", j({ refresh: a }), j({ refresh: b, more: "x".repeat(300_000) }), false],
+    ["refused, which GraphQL says in a 200", j({ refresh: a }), j({ errors: [{ message: "Please sign in" }], data: null }), undefined],
+    ["refused, in bytes", j({ refresh: a }), new TextEncoder().encode(j({ error: "invalid_grant" })).buffer, undefined],
   ])("%s", (_, sent, answer, spent) => expect(usedUp(sent, answer)).toBe(spent));
   it.each([
     ["nothing sent", undefined],
@@ -173,7 +182,10 @@ describe("what the answer to a renewal says of the token it was made with", () =
     ["a page to refresh", j({ refresh: true, refreshAt: "2026-12-26T09:00:00Z", refreshId: a })],
     ["a word that is no token", j({ refresh: "every five minutes" })],
     ["a Blob, which is not read", new Blob([j({ refresh: a })])],
-  ])("no renewal at all: %s", (_, sent) => expect(usedUp(sent, j({ token: b, refresh: b }))).toBeUndefined());
+  ])("no renewal at all: %s", (_, sent) => {
+    expect(renews(sent)).toBe(false);
+    expect(usedUp(sent, j({ token: b, refresh: b }))).toBeUndefined();
+  });
 });
 
 describe("what is no renewal is sent, however alike", () => {

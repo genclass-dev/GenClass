@@ -3700,12 +3700,14 @@ export class RuntimeImpl implements Runtime {
   /**
    * How long a request waits for the answer of an identical one instead of being sent. Where a repeat would do its work
    * twice, up to COALESCE_MAX_WAIT_MS. Where a repeat is safe, only as long as the endpoint usually needs: one that hangs
-   * must not hold up the next.
+   * must not hold up the next. Nor may the renewal of a login (after a 401), but that gets 3 s at least: sent late, beside
+   * a first one that is only slow, it can end the session.
    */
   private patience(req: ReqMeta, other: OpRec): number {
-    if (repeatUnsafe(this.env, req) !== null) return COALESCE_MAX_WAIT_MS;
+    const renewal = this.ops.get(other.cause)?.code === 401;
+    if (!renewal && repeatUnsafe(this.env, req) !== null) return COALESCE_MAX_WAIT_MS;
     const lat = this.base.latency(req.signature);
-    const usual = lat ? Math.max(2 * lat.p95, 2 * STALL_MIN_MS) : 3000;
+    const usual = Math.max(lat ? 2 * lat.p95 : 0, renewal || !lat ? 3000 : 2 * STALL_MIN_MS);
     return Math.min(COALESCE_MAX_WAIT_MS, Math.max(STALL_MIN_MS, other.start + usual - this.clock.now()));
   }
 

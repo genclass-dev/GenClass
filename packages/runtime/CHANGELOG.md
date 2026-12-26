@@ -59,13 +59,13 @@ This is a new model: Reflex, a small network inside the package, now decides ins
 - **Merging identical requests is safer.** With Reflex, writes are all sent, however alike: two equal rows of an import
   or two presses may both be meant. The one exception is the renewal of a login, when several requests were refused with
   a 401 and each of them renews it: the second one waits and gets the first one's answer, because a second renewal often ends the
-  session. It does so only where the page has shown that this is right: an earlier renewal at that address brought another refresh token in
-  place of the one it was sent with, and the login had worked for several requests. Otherwise each is sent at once. A read no longer gets an answer that was asked for before a write of the page was done (the
+  session. It does so only where the page has shown that this is right: each earlier renewal at that address brought another refresh token in
+  place of the one it was sent with, no token was taken twice, and the login had worked for several requests. Otherwise each is sent at once. A read no longer gets an answer that was asked for before a write of the page was done (the
   balance before a payment). Where the text model or your own decider decides, equal writes can still be merged, but not
   those that one piece of code sends in a row or in one go, two with another write to that address between them (on,
   off, on), an answer that already led to another write, a write the user asked for again after its answer was there, or
   one that went through before on this page (+1, +1, +1). A request that waits for its twin is sent itself when the twin
-  hangs: after 8 s for a write that would do its work twice, else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
+  hangs: after 8 s for a write that would do its work twice (for the renewal of a login 3 s, or 2 × its usual p95 if that is longer), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
   with no baseline). Fetches are identical only when `credentials`, `cache`, `mode` and `redirect` match as well.
 - **GraphQL operations are told apart.** They share one address, so a mutation used to inherit the history of every query,
   and the query's text made it look like a big order. Reflex takes each operation for an endpoint of its own and counts the

@@ -6,12 +6,12 @@
 
 import type { Clock } from "../types.js";
 import { isRead, type OpRec, type OpRegistry } from "../trace/ops.js";
-import { usedUp } from "./renewal.js";
+import { renews, usedUp } from "./renewal.js";
 
 export const MAX_BODY = 256 * 1024;
 export const MAX_ENTRIES = 64;
 export const COALESCE_WINDOW_MS = 2000;
-/** A response body that is still streaming after this long is not buffered (not shareable). */
+/** A response body that is still streaming after this long is not buffered (not shareable). That of a renewed login gets longer: what waits for it cannot be sent any more. */
 export const BUFFER_WAIT_MS = 1000;
 const MAX_RECENT = 64;
 const MAX_RECENT_BYTES = 4 * 1024 * 1024;
@@ -30,12 +30,17 @@ export interface RecentEntry {
   how?: string;
   /** The app can break it off (an AbortSignal). */
   loose?: boolean;
+  /** The renewal of a login that a refused request asked for. */
+  renews?: boolean;
   /** The renewal of a login: its answer says that the token it was made with is used up (src/observe/renewal.ts). */
   spent?: boolean;
 }
 
 /** A write (not a GraphQL query, which is a POST too). */
 const changes = (o: OpRec): boolean => !!o.method && !isRead(o.method) && !o.asks;
+
+/** Its address; of a GraphQL operation, which share one, the operation. */
+const at = (o: OpRec): string => o.part ?? o.name;
 
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
 
@@ -51,8 +56,8 @@ export class ResponseCache {
   /** Requests that got one answer between them (coalesce): op id -> the request that was sent. */
   private joined = new Map<number, number>();
 
-  /** Addresses where the last renewal of a login used up the token it was made with: a second one waits for the first. */
-  private spends = new Set<string>();
+  /** Addresses where logins are renewed: whether each renewal so far used up the token it was made with. Once false, always false. */
+  private spends = new Map<string, boolean>();
   /** Logins (OpRec.pass) and how many requests were answered with each: one that did for two is not good for one call only. */
   private served = new Map<string, number>();
 
@@ -157,6 +162,7 @@ export class ResponseCache {
   track(identity: string, op: OpRec, body: Promise<Buffered | null>, how?: string, sent?: () => unknown, loose = false): RecentEntry {
     this.prune(this.clock.now());
     const e: RecentEntry = { op, body, bytes: 0, how, loose };
+    if (sent && changes(op) && this.refused(op)) e.renews = renews(sent());
     body.then((b) => {
       e.bytes = b && b.kind === "body" ? b.body.byteLength : 0;
       if (b?.kind !== "body" || b.status >= 300) return;
@@ -166,7 +172,9 @@ export class ResponseCache {
       }
       if (!sent || !changes(op)) return;
       e.spent = usedUp(sent(), b.body);
-      if (e.spent !== undefined) this.spends[e.spent ? "add" : "delete"](op.name);
+      // (two answers to one token: the server did not use it up with the first)
+      const twice = e.spent && this.recent.get(identity)?.some((x) => x !== e && x.spent);
+      if (e.spent !== undefined) this.spends.set(at(op), e.spent && !twice && this.spends.get(at(op)) !== false);
     });
     const list = this.recent.get(identity) ?? [];
     list.push(e);
@@ -190,8 +198,8 @@ export class ResponseCache {
    * import, two tickets from one press or two presses may all be meant, and nothing in the page tells. (A double click is
    * asked about at the press, src/reflex/second.ts.) One write may be: the renewal of a login that ran out, which each
    * refused part of a page asks for, and where the second one often ends the session that the first one got. Only at an
-   * address where a renewal was seen to use up its token (`spends`), and for a login that did for more than one request
-   * before it ran out (`served`): anywhere else each part may need a renewal of its own.
+   * address where each renewal so far was seen to use up its token (`spends`), and for a login that did for more than one
+   * request before it ran out (`served`): anywhere else each part may need a renewal of its own.
    * Nor does a read get an answer that was asked for before a write of this page was done, whatever address that went to:
    * the balance before a payment is not the one after it.
    */
@@ -205,7 +213,7 @@ export class ResponseCache {
       // write itself, which is sent again with a new token.)
       const before = e.settledAt ?? Infinity;
       // Nor does it wait for one that the app may break off: it would be sent too late then.
-      return !e.loose && this.spends.has(op.name) && [op, e.op].every((o) => (this.served.get(this.refused(o, before)?.pass ?? "") ?? 0) > 1) ? e : undefined;
+      return e.renews && !e.loose && this.spends.get(at(op)) && [op, e.op].every((o) => (this.served.get(this.refused(o, before)?.pass ?? "") ?? 0) > 1) ? e : undefined;
     }
     if (!this.pressesAsked()) return e;
     if (changes(op)) return undefined;
@@ -240,7 +248,7 @@ export function isOpaque(res: Response): boolean {
 }
 
 /** Read a clone of `res` into memory (bounded in size and time). Never throws. */
-export async function bufferResponse(res: Response, clock: Clock): Promise<Buffered | null> {
+export async function bufferResponse(res: Response, clock: Clock, wait = BUFFER_WAIT_MS): Promise<Buffered | null> {
   try {
     if (isOpaque(res)) return { kind: "opaque", res: res.clone(), status: res.status, t: clock.now() };
     const ct = res.headers.get("content-type") ?? "";
@@ -256,7 +264,7 @@ export async function bufferResponse(res: Response, clock: Clock): Promise<Buffe
       const timer = clock.setTimeout(() => {
         timedOut = true;
         reader.cancel().catch(() => undefined);
-      }, BUFFER_WAIT_MS);
+      }, wait);
       const chunks: Uint8Array[] = [];
       let total = 0;
       try {
