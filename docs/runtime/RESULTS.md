@@ -1815,15 +1815,17 @@ it has seen on that page that it does harm.
 | 360 runs | text model (0.3.3), `guard` / `heal` | 0.4.0, `guard` / `heal` |
 |---|---|---|
 | bug happened without GenClass | 44 of 60 | 43 of 60 |
-| GenClass acted, of those | 2 / 2 | 16 / 33 |
-| page right in the end, where it was wrong without | 2 / 2 | 3 / 4 |
+| GenClass acted, of those | 2 / 2 | 17 / 33 |
+| page right in the end, where it was wrong without | 2 / 2 | 3 / 5 |
 | page wrong in the end, where it was right without | 1 / 1 of 16 | 0 / 2 of 17 |
 | good network, no bug: ended wrong | 0 / 2 of 30 | 1 / 1 of 30 |
-| good network, no bug: a false finding, `observe` / `guard` / `heal` | 2 / 2 / 2 of 30 | 4 / 3 / 2 of 30 |
+| good network, no bug: a false finding, `observe` / `guard` / `heal` | 2 / 2 / 2 of 30 | 3 / 3 / 3 of 30 |
 
-Few of these bugs are fixed, before and now, and the small numbers include chance: one of the fixed runs in each column is one in which GenClass did nothing. Both runs that
+Few of these bugs are fixed, before and now, and the small numbers include chance: one of the fixed runs in each column is one in which GenClass did nothing, and
+an earlier build of the same day fixed 4 in `heal`, not 5. In 4 of the 10 checkout runs the page created two or three orders without GenClass, and in none with `guard` or
+`heal`; they still count as wrong, because the demo also charges a wrong total. Both runs that
 `heal` ended wrong are the checkout: without GenClass its product list never loads and nobody can order; the retry loads it, and then
-the demo's own bug charges a wrong total. On a good network GenClass acted in 3 (`guard`) and 4 (`heal`) of 30 runs, all in the search page: it
+the demo's own bug charges a wrong total. On a good network GenClass acted in 3 of 30 runs (`guard`, and the same in `heal`), all in the search page: it
 dropped answers to older words that came after newer ones, and the page was right. The one that ended wrong there is an answer to a question the app
 asked ("how is the connection": "poor", where "good" was right); `observe` gave the same one.
 
