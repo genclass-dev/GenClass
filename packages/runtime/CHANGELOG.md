@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.6 (2026-12-26)
 
 - **GenClass sees the state of React apps again in the production builds of today's bundlers.** Vite 8.4.4 and later,
   webpack 5.114, Rsbuild, Parcel and Next.js 16.2 and later with Turbopack leave some components without a name: the

@@ -2,17 +2,17 @@
 
 How to add `@genclass/runtime` to a web app and take it out again: the `init` and `remove` commands with every
 flag, the app token and dashboard that `init` creates, the zero-code options, the import, the script tag and its
-attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.3.5 (npm
+attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.3.6 (npm
 `latest` since 2026-12-23). The short version is in the [package README](../../packages/runtime/README.md#install).
 
 ## Which version should I install?
 
-`0.3.5`, npm's `latest` since 2026-12-25: every npm and npx command here installs it (the line began with `0.3.0` on
+`0.3.6`, npm's `latest` since 2026-12-26: every npm and npx command here installs it (the line began with `0.3.0` on
 2026-12-05, after `0.3.0-beta.0` to `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` runtime ignores a token and its CLI
 has no `login`, `connect`, `whoami`, `logout`, `dashboard`, `--token` or `--sink`: `npx @genclass/runtime init`
 upgrades it. Both lines load model `@genclass/runtime-model@0.2.0` by default.
 
-Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5`): the unversioned URL serves
+Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.6`): the unversioned URL serves
 the `latest` dist-tag, and the CDN cache may serve an older release.
 
 **Older versions.** `0.1.0-beta.3` has these problems, fixed in `0.2.0`: app builds carried 41 MB of unused ONNX
@@ -178,7 +178,7 @@ During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 **One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.6" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` (since `0.3.0` also `window.GenClass.protect`), discovers the app's state like the
