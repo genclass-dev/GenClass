@@ -40,7 +40,7 @@ import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, read
 
 export const WATCH_SCHEMA = "genclass-watch/1";
 /** The runtime that records (InitOptions.watch). */
-export const WATCH_RUNTIME = "0.3.5";
+export const WATCH_RUNTIME = "1.0.0";
 export const MAX_BODY = 1024 * 1024;
 export const MAX_JSON = 8 * 1024 * 1024;
 export const MAX_EVENTS = 5000;

@@ -38,8 +38,8 @@
 /** The runtime these pages load, with the script-tag file's SRI hash (`npx @genclass/runtime@<version> init --dry-run`
  * prints it) and the onnxruntime-web version that runtime depends on (its package.json). Change the three together, and
  * add the version they replace to src/shopify/routes.ts EARLIER_RUNTIMES: stores go on asking for it. */
-export const SELF_RUNTIME = "0.3.5";
-export const SELF_RUNTIME_SRI = "sha384-DqO9wfIdtvb+eIqZRDNTIiOlW0JSGyB2+A6hHDBqnjU4syuIQP67LT1Aq9gmxWzM";
+export const SELF_RUNTIME = "1.0.0";
+export const SELF_RUNTIME_SRI = "sha384-NWT/lPZTipj2W21eqjWDgH137HJyawPqi9ZHDb35WF7De2lN4NLATUudEsNtnxAz";
 export const SELF_ORT = "1.30.0";
 
 const CDN = "https://cdn.jsdelivr.net/npm";
