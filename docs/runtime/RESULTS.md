@@ -519,7 +519,7 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | 0.3.5 as released (main `37a8179b`; local, Node 22.24, 2026-12-25, `test/first-load-size.mjs`) | 109.20 KB | 100.94 KB | not measured |
 | + React state in production builds that drop component names, two copies of GenClass on one page, secrets copied into state, a copy of state that ends (`src/discover/react.ts`, `src/state/fields.ts`; branch `fix/react-unnamed-components`, §33; same measurement) | **109.78 KB** (+0.58) | **101.06 KB** (+0.12) | not measured |
 | limit in `bundle.test.ts` for that fix, **pending the owner's OK in the pull request** | 109.84 KB | 101.17 KB | none |
-| + reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; local branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.34 KB** (+0.57) | **101.63 KB** (+0.57) | not measured |
+| + reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.34 KB** (+0.57) | **101.63 KB** (+0.57) | not measured |
 | limit in `bundle.test.ts` for it, **pending the owner's OK** | 110.40 KB | 101.69 KB | none |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
@@ -1823,7 +1823,7 @@ GenClass:
 **Not checked:** Firefox and WebKit, Windows, Bun, the Rspack CLI, the bundler table with React 18, Playwright versions
 other than 1.63, 1.50.1 and 1.40.1, and the GitHub App against github.com (its tests use a stand-in).
 
-## 34. Reports that wait for what the page does with a response (development Mac, Chromium through Playwright, 2026-12-26, local branch `design/stale-report-wait` on 0.3.6)
+## 34. Reports that wait for what the page does with a response (development Mac, Chromium through Playwright, 2026-12-26, branch `design/stale-report-wait` on 0.3.6)
 
 In observe a report about a delivered response now waits until the page wrote state from it, or about a second; one the
 page wrote nothing from becomes a possible one that says so (CONTRACT.md section 8; why, the replayed measurements and
@@ -1849,7 +1849,7 @@ stays wrong is two pages that note a late answer somewhere (a cache by query, a 
 writes. The other three pages (a poll, an answer shown 1.5 s later) had no such report before or after.
 
 **The model's answer depends on a minifier's letters.** Seven of the 43 wrong visits above had no report before or after:
-the model put them under 0.70. With the first build of the same pages it was 0 of 43. The questions were the same
+the model put them under 0.70. In the bundle the replay was recorded with, 0.3.6 reported all 43. The questions were the same
 but for the name of one component without a store name of its own (`iw`, `aw`, `sS`), which changes with every bundle. Asked again
 with only that name changed, the same six late answers of two buggy pages (Redux, Zustand; the last late answer of three
 visits each) got a "stale" probability from 0.25-0.45 (`aw`) to 0.77-0.80 (`Qe`), 0.67-0.73 for `Search`. That is not

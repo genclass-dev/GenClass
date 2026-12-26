@@ -1,7 +1,7 @@
 # Should a "stale" report wait until the answer has written something?
 
 Proposal and measurement, 2026-12-26. The owner chose "build it, mark them" the same day (sections 5 and 6). It is built on
-the local branch `design/stale-report-wait`, on top of 0.3.6; not pushed, merged or released. Sections 1 to 4 are the
+the branch `design/stale-report-wait`, on top of 0.3.6; not released. Sections 1 to 4 are the
 proposal as measured by replay, where a report that is held back counts as gone; what was built, and what it does, are in
 sections 6 and 7. CONTRACT.md section 8 is the binding text.
 
