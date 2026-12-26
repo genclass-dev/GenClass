@@ -112,8 +112,8 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // copy of state that ends and cheaper hashes of objects that point at each other (src/state/fields.ts), add 0.58 KB
   // to /auto and 0.17 KB to the main entry over 0.3.5 (Node 22.24 on this Mac: 109.20 -> 109.78 KB and 100.94 ->
   // 101.11 KB; 0.3.5 itself was less than 0.01 KB under both limits); the limits are those sizes plus 0.06 KB.
-  // Reports about a delivered response that wait for what the page does with it (observe; CONTRACT §8; limits pending
-  // the owner's OK) add 0.59 KB to both over 0.3.6 (Node 22.23 on this Mac: 109.78 -> 110.36 KB and 101.06 -> 101.66 KB);
+  // Reports about a delivered response that wait for what the page does with it (observe; CONTRACT §8; limits:
+  // owner OK 2026-12-26) add 0.59 KB to both over 0.3.6 (Node 22.23 on this Mac: 109.78 -> 110.36 KB and 101.06 -> 101.66 KB);
   // the limits are those sizes plus 0.06 KB.
   const LIMIT_KB: Record<string, number> = { "auto.js": 110.42, "index.js": 101.72 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
