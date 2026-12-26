@@ -663,7 +663,7 @@ describe("github app: the artifacts of a run that was run again", () => {
 
 describe("github app: no address in a race file's text reaches GitHub as a link (docs/github-app/README.md, \"Security\")", () => {
   const SHA = "a".repeat(40);
-  const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
+  const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", unchecked: "https://example.test/unchecked", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
   // an issue on another repository (GitHub would leave "mentioned this" there), and plain addresses in every form it links
   const TEST = "cart.spec.ts > regression https://github.com/vercel/next.js/issues/1 www.evil.example (http://evil.example/login)";
   const EVIDENCE = "see https://github.com/some-org/some-repo/pull/2 and www.evil.example/path, _www.evil.example or HTTPS://EVIL.EXAMPLE";

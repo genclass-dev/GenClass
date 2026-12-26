@@ -307,6 +307,8 @@ export interface ReviewLinks {
   docs: string;
   /** How to set the app up in a repository and every setting. */
   setup: string;
+  /** Why a page could not be checked, and what helps (a section of the Playwright package's README). */
+  unchecked: string;
   /** The app's page: install, permissions, privacy. */
   app: string;
   /** This server's origin, for the linked app's dashboard. */
@@ -466,7 +468,10 @@ export function headline(m: Pick<ReviewModel, "findings" | "summary" | "ci" | "h
 }
 
 /** Under the first line: how many race files could not be checked, and why (the report that says it too is folded). */
-const notCheckedBlock = (summary: RaceSummary | null): string[] => (summary && !unread(summary) ? notCheckedMarkdown(summary) : []);
+function notCheckedBlock(m: Pick<ReviewModel, "summary" | "links">): string[] {
+  const lines = m.summary && !unread(m.summary) ? notCheckedMarkdown(m.summary) : [];
+  return lines.length ? [...lines, `[What helps](${m.links.unchecked})`, ""] : [];
+}
 
 function findingsTable(findings: readonly ViewFinding[]): string[] {
   if (!findings.length) return [];
@@ -517,7 +522,7 @@ function raceReport(summary: RaceSummary, maxChars: number): string {
 /** The summary comment. Null when there is nothing to say (no race files, no linked app). */
 export function renderSummary(m: ReviewModel): string | null {
   if (!m.summary && !m.production && !m.findings.length) return null;
-  const L: string[] = [SUMMARY_MARKER, "## GenClass runtime review", "", headline(m), "", ...notCheckedBlock(m.summary)];
+  const L: string[] = [SUMMARY_MARKER, "## GenClass runtime review", "", headline(m), "", ...notCheckedBlock(m)];
   const table = findingsTable(m.findings);
   if (table.length) {
     L.push(...table, "");
@@ -611,7 +616,7 @@ export function renderCheck(m: ReviewModel, o: CheckOptions = { entitled: true }
   const fail = read && ((m.settings.check.failOn === "any" && flagged > 0) || (m.settings.check.failOn === "reproducible" && rep > 0));
   const conclusion: CheckOutput["conclusion"] = waiting ? null : fail ? "failure" : read && !m.partial && !flagged && checked > 0 && !off.length ? "success" : "neutral";
 
-  const S: string[] = [headline(m), "", ...notCheckedBlock(m.summary)];
+  const S: string[] = [headline(m), "", ...notCheckedBlock(m)];
   S.push(...findingsTable(m.findings));
   if (m.unlisted?.n) S.push("", unlistedLine(m.unlisted));
   if (!m.summary && m.ci.state !== "pending") {

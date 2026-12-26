@@ -50,7 +50,7 @@ const fixture = (n: string) => ({ name: n, content: readFileSync(new URL(n, FIXT
 const INPUTS = ["checkout-1.json", "checkout-2.json", "search-1.json", "search-2.json"].map(fixture);
 const SHA1 = "a".repeat(40);
 const SHA2 = "b".repeat(40);
-const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
+const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", unchecked: "https://example.test/unchecked", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
 const ci = (over: Partial<CiEvidence> = {}): CiEvidence => ({ state: "ready", incomplete: false, unfinished: false, runs: [], artifacts: [{ name: "genclass-races", runId: 1, files: 4 }], inputs: INPUTS, notes: [], ...over });
 
 function race(test: string, seed: number, sigs: { d: string; op: string; t?: string; ev?: string }[], extra: Record<string, unknown> = {}) {
@@ -439,7 +439,7 @@ describe("github app: the summary comment and the check run", () => {
       expect(renderCheck({ ...none.m, settings: failing(failOn) }), failOn).toMatchObject({ status: "completed", conclusion: "neutral", title: "No test could be checked" });
     const check = renderCheck(none.m);
     expect(check.summary).toMatch(/^\*\*No test could be checked\*\* at `aaaaaaa` · 2 tests not checked\n\nNot checked: 3 of 3 files\. That nothing was flagged in them says nothing about the app\.\n\n- 2 files: GenClass is switched off in the page \(/);
-    expect(check.summary).toContain(`\n- 1 file: ${THREW}\n`);
+    expect(check.summary).toContain(`\n- 1 file: ${THREW}\n\n[What helps](https://example.test/unchecked)\n`);
     expect(check.summary + check.text).not.toContain("Nothing flagged");
     // the comment, where there is one (`comment: always`), says it above the folded report
     const body = renderSummary(none.m)!;
@@ -483,7 +483,7 @@ describe("github app: the summary comment and the check run", () => {
     const some = await model([race("a.spec.ts > a", 1, [], page), race("api.spec.ts > api", 1, [], api)]);
     expect(renderCheck(some.m)).toMatchObject({ conclusion: "success", title: "Nothing flagged in 1 test" });
     expect(renderCheck(some.m).summary).toContain("**Nothing flagged** in 1 test at `aaaaaaa` · 1 test opened no page GenClass could run on\n");
-    expect(renderCheck(some.m).summary).not.toContain("Not checked");
+    expect(renderCheck(some.m).summary).not.toMatch(/Not checked|What helps/);
     const only = await model([race("api.spec.ts > api", 1, [], api)]);
     expect(renderCheck(only.m)).toMatchObject({ conclusion: "neutral", title: "No test could be checked" });
     expect(renderCheck(only.m).summary).toContain("**No test could be checked** at `aaaaaaa` · 1 test opened no page GenClass could run on\n");

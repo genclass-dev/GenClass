@@ -124,13 +124,14 @@ the server does, and a finding comes with the seed that produced it. Nothing is 
 invented. Only fetch and XHR requests are ever held, never documents, scripts, styles, images, WebSockets or the
 runtime's own files; a request outside `match` is passed on at once.
 
-Two things to know. A route of yours registered after the fixture's (Playwright tries the last one first) that
-fulfils a request answers before chaos sees it, so that request gets no delay; call `route.fallback()` in it to let
-chaos run. And `page.route` does not see a request a service worker answers, so chaos does not hold it. If that worker
-is part of your app, `serviceWorkers: "block"` in `use` lets chaos hold those requests. If it is a mock worker (MSW),
-do not block it, because your mocks go with it: GenClass still records, but those answers are never delayed. To have
-them delayed, let your test server or a route answer them. The race file records how many requests chaos held and
-whether a service worker was in control, and the report says where chaos held nothing: in a test, or in the whole run.
+Two things to know. A route of yours that answers a request, or sends it on with `route.continue()`, runs before chaos
+sees it (Playwright tries the route added last first), so that request gets no delay. End it with `route.fallback()` to
+let chaos run. And `page.route` does not see a request a service worker answers, so chaos does not hold it. If that
+worker is part of your app, `serviceWorkers: "block"` in `use` lets chaos hold those requests. If it is a mock worker
+(MSW), do not block it, because your mocks go with it: GenClass still records, but those answers are never delayed. To
+have them delayed, let your test server answer them. A `page.route` that answers is not delayed either. The race file
+records how many requests chaos held and whether a service worker was in control, and the report says where chaos held
+nothing: in a test, or in the whole run.
 
 ### The model trade-off
 
@@ -164,12 +165,15 @@ the fixture adds one init script per page: the runtime's script-tag build (`dist
 page configuration `mode: "observe"`, `telemetry: false`, no visual checks, no devtools overlay and the model as
 chosen. If a URL or localStorage switch (`?genclass=heal`, `localStorage.genclass`, say from a saved storage state)
 raised the mode, the fixture sets it back to observe and the race file says so. Likely detections reach the test
-runner from the runtime's `decide` event. The runtime's files are served from disk on the page's own origin at
-`/__genclass__/` with `page.route`, never from a CDN. The page then loads the runtime's agent entry
-(`dist/agent.js`) and connects it with every hold off (`hold: false`), so the witnesses are computed. The agent link
-is given a stand-in `fetch` for its own address when it connects, so it sends nothing at all: no request, no console
-line, no failed request, nothing to a Content-Security-Policy report. Like the runtime's own observers, the agent
-entry wraps the page's `setTimeout` and `clearTimeout` (to see pending debounces; it calls the originals).
+runner from the runtime's `decide` event. The same script then runs the runtime's agent entry (`dist/agent.js`) and
+connects it with every hold off (`hold: false`), so the witnesses are computed. The agent link is given a stand-in
+`fetch` for its own address when it connects, so it sends nothing at all: no request, no console line, no failed
+request, nothing to a Content-Security-Policy report. Like the runtime's own observers, the agent entry wraps the
+page's `setTimeout` and `clearTimeout` (to see pending debounces; it calls the originals).
+
+The page loads nothing for this, so a Content-Security-Policy, a route of yours that answers every request, or a
+service worker does not keep GenClass out. Only with `model: "load"` does it ask for files: the model's worker, which
+is served from disk on the page's own origin at `/__genclass__/` with `page.route`, and the model.
 
 What the page gets: the globals `GenClass` (the runtime), `GENCLASS_CONFIG` (its configuration),
 `__GENCLASS_AGENT__` (the agent entry) and `__GENCLASS_PLAYWRIGHT__` (the fixture's collector); one function exposed
@@ -181,14 +185,16 @@ HTTP cache for that page in Playwright, so cached responses are fetched again.
 Limits, as they are today:
 
 - Only the `page` fixture is instrumented. Pages from `context.newPage()` or popups are not (the register entry of
-  [Without changing your tests](#without-changing-your-tests) works on the whole browser context instead).
-- Top frame only, on http(s) pages. `page.setContent` on the first, blank page gets nothing, and neither do iframes: an
-  app that runs inside one is not checked. When every request chaos held came from an iframe, the file says so.
+  [Without changing your tests](#without-changing-your-tests) works on the whole browser context instead). When the test
+  opens one of the app's pages that way, the file says so.
+- Top frame only, on http(s) pages. `page.setContent` on the first, blank page gets nothing, and neither do iframes and
+  web workers: an app that runs inside an iframe is not checked. When chaos held requests and none of them came from a
+  page itself, the file says so.
 - An app that already starts GenClass itself from npm (`@genclass/runtime/auto`, or `GenClass.init()`) runs a second
   runtime next to the fixture's. The fixture's sees network, user actions and what automatic discovery finds; stores
   the app registered with `rt.atom` or `rt.guard` on its own runtime are not visible to it. React component state is
   one of the things discovery finds, and two runtimes on a page have to share React's hooks for that: they do when the
-  one your tests use is newer than 0.3.4. With 0.3.4 or older the fixture's runtime cannot tell which response wrote
+  one your tests use is newer than 0.3.5. With 0.3.5 or older the fixture's runtime cannot tell which response wrote
   React's state, and the file says so (not checked in full, below), so update `@genclass/runtime` in the project the
   tests run from. An app integrated through the script tag (`window.GenClass`) shares the fixture's runtime.
 - The witnesses need writes the runtime can attribute to a response (registered or discovered state). Apps whose
@@ -197,41 +203,49 @@ Limits, as they are today:
 - The fixture's runtime does not know your app's own `redact` function (it is set where your app calls
   `GenClass.init`). Values in the witness lines are summarised and redacted by the runtime's default rules (field names
   that say they hold a secret), not by yours.
-- The agent entry, which records the witnesses, is a script on the page's own origin. A Content-Security-Policy that
-  allows only scripts with a nonce or a hash keeps it out (`'self'` or `'strict-dynamic'` in `script-src` lets it in,
-  and so does Playwright's `bypassCSP: true` in `use`), and so does a route of yours that answers every request. Where
-  Playwright cannot route a service worker's own requests (older versions, and every browser but Chromium), a worker
-  that answers every request keeps it out too.
 
 ### What could not be checked
 
-A page GenClass did not start on, or could not record on, is never counted as clean. The report and the command's
-summary count such tests apart from the ones with nothing flagged, and say how many files that is and why:
+A page GenClass did not start on, or could not record everything on, is never counted as clean. The report and the
+command's summary count such tests apart from the ones with nothing flagged, and say how many files that is and why:
 
 ```text
-**Nothing flagged** in 38 tests · 1 test not checked · 1 test opened no page GenClass could run on · 80 files read in `test-results/genclass` · mode observe
+**Nothing flagged** in 38 tests · 1 test not checked in full · 1 test opened no page GenClass could run on · 80 files read in `test-results/genclass` · mode observe
 
-Not checked: 2 of 80 files. That nothing was flagged in them says nothing about the app.
+Not checked in full: 2 of 80 files. Nothing was flagged in them, but a part of the check did not run.
 
-- 2 files: the test ended before GenClass's recorder had loaded
+- 2 files: the test opened another page of the app, and GenClass's fixture covers only the test's own page (genclass-playwright-run covers every page)
 ```
 
 A test counts by the best of its seeds:
 
-- **Checked**: every page of the app it went through was recorded (one it left within two seconds, before the recorder
-  had loaded, is passed over).
-- **Not checked in full**: only a part was. One of its pages was not recorded, something else on a page held React's
-  hooks, every request chaos held came from an iframe, or, with `model: "load"`, the model was not ready.
-- **Not checked**: it opened a page of the app, and none was recorded.
+- **Checked**: every page it went through was recorded in full.
+- **Not checked in full**: only a part was. One of its pages was not recorded, something on a page was out of GenClass's
+  sight, or, with `model: "load"`, the model was not ready.
+- **Not checked**: it opened a page, and nothing was recorded.
 - **Opened no page GenClass could run on**: it only calls an API, fills a blank page with `page.setContent`, fails
   before its first page or turns JavaScript off. There was nothing to check.
 
-A page of another site that the test goes to (a sign-in, a payment page) and that keeps GenClass out is named next to
-the test and does not count against it. The app is where the test's `baseURL` is, or, when the test never goes there or
-has none, where its first page is; a site GenClass recorded a page of counts as the app too.
+What helps:
 
-GenClass cannot tell you about what it does not see: an app inside an iframe, or state it cannot trace (anything but
-React, Redux, Zustand with devtools, or stores you register). There, "nothing flagged" says nothing.
+| what the report says | what to do |
+|---|---|
+| GenClass is switched off in the page | Take `?genclass=off` out of the address, or `genclass` out of the localStorage the test starts with (a saved storage state can hold it). |
+| something else holds React's hooks | The app starts GenClass itself, from npm: update `@genclass/runtime` in the project the tests run from. |
+| the test opened another page of the app | Run the tests with `genclass-playwright-run`, which covers every page, tab and popup of a test. |
+| GenClass was not on the page | The page was open before GenClass was put on it. Open it from the test. |
+| the page was written anew | `page.setContent` on a page of the app, or `document.write`, removes GenClass's listeners. Load the page from the server. |
+| GenClass started after the page's first script | Nothing. It can happen in a window the app opens, and the other seed often has that window in full. |
+| the requests chaos held came from an iframe or a web worker | Open the iframe's page in a test of its own. |
+
+What green does not cover. Nothing in a file tells of these, so no line does:
+
+- **answers your test gives itself** (`page.route`, `page.routeFromHAR`, MSW): chaos does not delay them, so the orders
+  of a slow network do not happen there;
+- **iframes and web workers**, next to a page that sends requests of its own;
+- **state GenClass cannot trace**: anything but React, Redux, Zustand with devtools, and stores you register;
+- **a page made in a `beforeAll` hook** and shared by several tests: those tests write no file;
+- **a second browser context** a test makes itself (`browser.newContext()`), with the fixture.
 
 ## Without changing your tests
 
@@ -265,7 +279,7 @@ GenClass: 4 race files in test-results/genclass (2 tests): 1 signature in 1 test
 ```
 
 Where GenClass could not check a page it says so there, with how many files and why; when that is every test, the
-first line is `... but no test could be checked:` and not a count of nothing
+first line is `... but no test could be checked.` and not a count of nothing
 ([What could not be checked](#what-could-not-be-checked)).
 
 What the command does, in order:
@@ -398,11 +412,9 @@ Not covered, as it is today:
   the test's file holds what the context's pages had handed over while the test ran (detections and witnesses as
   they happened, the mode, which pages could be recorded), and is written when the next test makes its first context,
   when the context or its browser closes, or when the worker exits.
-- **A suite that answers every request itself** (`routeFromHAR` with `notFound: "abort"`, a catch-all `page.route`)
-  also answers the request for the runtime's agent entry on `/__genclass__/`: it does not load, the file says so, and
-  a test that counts failed requests or console errors can see that one. `context.unrouteAll()` in a test removes
-  GenClass's routes with yours. A page whose Content-Security-Policy does not allow scripts from its own origin
-  blocks the agent entry the same way; `bypassCSP: true` in your config's `use` lets it in. Both count as not checked.
+- **A suite that answers every request itself** (`routeFromHAR`, a catch-all `page.route`) is recorded, but chaos holds
+  none of its requests, and the summary says so. `context.unrouteAll()` in a test removes GenClass's routes with yours,
+  so chaos ends there.
 - **A spec that already imports the fixture**: the entry covers its context first and the fixture leaves that page
   to it, so that test runs on the environment's options, not on `use.genclass`. Nothing is installed twice. Every
   published fixture does this (0.1.0 is the first), whichever copy of the package the spec imports it from: the
@@ -413,7 +425,7 @@ Not covered, as it is today:
 
 Also different from a plain run: `testInfo.config.configFile` is the generated file's path (same directory as
 yours), any route turns off the browser's HTTP cache, and closing a context takes a moment longer (its pages are
-asked first; pages that never answer cost a test 2 seconds in all, and each further context a quarter of a second).
+asked first: up to 2 seconds when one of them does not answer).
 
 ### Without the command
 
@@ -465,8 +477,9 @@ witnesses are the default.
 The same page under a suite nobody edited ([`test/e2e-unmodified`](test/e2e-unmodified), which imports only
 `@playwright/test`), run through `genclass-playwright-run`, is the second half of that check
 ([`test/e2e/unmodified.mjs`](test/e2e/unmodified.mjs)): it requires the witness on the buggy page in at least one of
-the command's two seeds, nothing on the fixed page and nothing in a latency-only run. It has no row in the table;
-it runs in CI on every change to this package and before every release, and fails when one of these does not hold.
+the command's two seeds, the same when that page allows only scripts with its own nonce and the app opens it in a
+window, nothing on the fixed page and nothing in a latency-only run. It has no row in the table; it runs in CI on every
+change to this package and before every release, and fails when one of these does not hold.
 
 One page is not a benchmark: the numbers to expect on your app depend on what state the runtime can see (above).
 Wider measurements (the six demos, the real-app corpus) are the next step and will go to
@@ -543,12 +556,11 @@ interface GenClassRacesFile {
   chaos?: { latencyMs?: [number, number]; reorder?: boolean; routes?: unknown[] } | null;  // the chaos option (latencyMs is delayMs)
   fixture?: {                    // written by the fixture: what it could and could not do on the test's pages
     model: "skip" | "load";      // the fixture's model option
-    agent: string | null;        // null: every page of the app was recorded; else why one of them was not
+    agent: string | null;        // null: every page of the test was recorded in full; else why one of them was not
     chaosApplied: number | null; // how many requests chaos held (null: chaos off)
     serviceWorker: boolean;      // a service worker controlled one of the pages
     modeOverridden?: string;     // a URL or localStorage switch had asked for this mode; set back to observe
     recorded?: number;           // how many page loads were recorded, a reload counted again (files of 0.1.1 and older: absent)
-    elsewhere?: string;          // the origin of a page of another site that could not be recorded
     framed?: number;             // how many of the requests chaos held came from an iframe of the app's
   };
   location?: {                   // written by the fixture: where the test is declared
@@ -604,9 +616,9 @@ How the report groups them:
   model was asked for, by `model.state`: checked, *not checked in full*, *not checked*, or without a page GenClass could
   run on ([What could not be checked](#what-could-not-be-checked)). Tests that were checked in full in none of their
   seeds are counted apart and listed on their own, with the reasons; one that was checked in one of its seeds keeps its
-  place, and its line says in how many files it was not. A test with detections keeps its place too, with a note: a
-  file that flagged something counts as checked, whatever `model.state` says, because the runtime can unload an idle
-  model after it ran;
+  place, and its line says in how many files it was not. A test with detections keeps its place too. Where a page of
+  it could not be recorded in full, a note under its list says that the list may not be complete. `model.state` counts
+  only in a file that flagged nothing, because the runtime can unload an idle model after it ran;
 - a test where a service worker controlled the page, or where chaos was on but held no request, gets a note; when
   chaos held nothing in the whole run, one line above the tests says so;
 - a test whose files carry `dropped` gets a note with how many signatures the fixture left out, so a list that is not

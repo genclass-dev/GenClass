@@ -125,19 +125,17 @@ every race file of the commit was read: files that are not race files give "No r
 a commit whose artifacts could be read only in part is neutral too. A result a commit already has is kept when its
 race files cannot be read again (an expired artifact, a failed download).
 
-A test that could not be checked also keeps the check from being green. GenClass cannot check a page that keeps its
-recorder out (a Content-Security-Policy, a route of the test that answers every request) or that the test leaves too
-soon. Such a test is counted apart, with how many files and why: "Nothing flagged in 38 tests, 1 test not checked", "1
-test not checked in full" when only a part of it was, or "No test could be checked" when it is all of them. The check is
-then neutral, which GitHub counts as passing where the check is required. One checked seed is enough for a test to
-count as checked. A test that opens no page GenClass could run on (it only calls an API) is counted apart and does not
-keep the check from being green.
+A test that could not be checked also keeps the check from being green: GenClass was switched off on its page, could not
+start there, or had a part of it out of its sight. Such a test is counted apart, with how many files and why: "Nothing
+flagged in 38 tests, 1 test not checked", "1 test not checked in full" when only a part of it was, or "No test could be
+checked" when it is all of them. The same goes for an earlier finding whose test ran and could not be checked: "1 earlier
+finding not checked". The check is then neutral, which GitHub counts as passing where the check is required. One seed
+checked in full is enough for a test to count as checked. A test that opens no page GenClass could run on (it only calls
+an API) is counted apart and does not keep the check from being green.
 
-What green does not cover: GenClass cannot tell you about what it does not see, which is an app inside an iframe and
-state it cannot trace (anything but React, Redux, Zustand with devtools, or stores you register). A page of another site
-that kept it out, such as a sign-in page, is only named in the report. And tests that share one page made in a
-`beforeAll` hook write no race file, so the app does not know of them.
-[What could not be checked, and what helps](../../packages/playwright/README.md#what-could-not-be-checked).
+Green says nothing about what GenClass does not see, for example an app inside an iframe, or tests that share one page
+made in a `beforeAll` hook. The [Playwright package's README](../../packages/playwright/README.md#what-could-not-be-checked)
+has the whole list, and what helps where a page could not be checked.
 
 ## What the lines mean
 
@@ -152,8 +150,9 @@ that kept it out, such as a sign-in page, is only named in the report. And tests
 - **Reproducible** means flagged in `min_seeds` or more seeds of the same test (2 by default). A signature seen in
   fewer seeds may depend on that seed's timing: run more seeds before acting on it.
 - **Status**, from push to push: *New* (seen for the first time at this commit, or flagged again after a run in which
-  it was not), *Still flagged*, *Not flagged now* (its test was checked at this commit without it), *Not checked in this
-  run* (its test was not in the run, or GenClass could not check it in full there).
+  it was not), *Still flagged*, *Not flagged now* (its test was checked in full at this commit, under a seed the finding
+  was seen with or under all of its seeds, and it was not there), *Not checked in this run* (its test was not in the run,
+  or GenClass could not check it that way).
 - **"Not flagged now" is not "fixed".** The app never says fixed. A replay that reproduced the finding before your
   change and does not after it is the evidence of a fix, and that happens on your machine or in your CI
   ([Fix with a coding agent](#fix)).
@@ -169,7 +168,7 @@ Each on a line of its own, in a comment on the pull request:
 | Command | What it does | Who may use it |
 |---|---|---|
 | `@genclass-dev review` | Reads this commit's race files again and updates the check and the comment. | write access, or the pull request's author |
-| `@genclass-dev replay <n>` | Replies with the steps to reproduce finding n on your machine. The first is a command that runs its test again under several seeds, given in two forms: for tests that import GenClass's fixture, and for a suite where you only added the workflow file. | write access, or the author |
+| `@genclass-dev replay <n>` | Replies with the steps to reproduce finding n on your machine, with one command for each kind of setup. | write access, or the author |
 | `@genclass-dev fix <n>` | Replies with a brief a coding agent can work from ([below](#fix)). Never for a pull request from a fork. | write access |
 | `@genclass-dev issue <n>` | Opens an issue for finding n. | write access |
 | `@genclass-dev pause` / `resume` | Stops and starts updates on this pull request. `resume` reads the current commit at once. | write access |

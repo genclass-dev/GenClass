@@ -5,44 +5,47 @@ Changes to `@genclass/playwright`, the Playwright reporter for
 
 ## Unreleased
 
-- **A run that could not check anything no longer reads as clean.** A page GenClass could not record (a
-  Content-Security-Policy with nonces only, a route of the test that answers every request, a test that ends too soon)
-  ended as "Nothing flagged" and "0 signatures in 0 tests", with at most a note in a folded list. Now every page a test
-  goes through counts, not only its last one, and the report counts apart, with why, the tests that were *not checked*,
-  the tests that were *not checked in full* (only a part of their pages, or React's state was out of sight), and the
-  tests that opened no page GenClass could run on (they call an API, fill a blank page, fail before their first page):
-  `**Nothing flagged** in 38 tests · 1 test not checked`, or `**No test could be checked**`. The command
-  `genclass-playwright-run` says the same in its own words: `Not checked: 2 of 80 files (1 test in every seed)`, or
-  `... but no test could be checked:`. No exit code changes. The README has a section on it,
+- **A run that could not check anything no longer reads as clean.** It ended as "Nothing flagged" and "0 signatures in 0
+  tests", with at most a note in a folded list. Now every page a test goes through counts, not only its last one, and
+  the report counts apart, with why, the tests that were *not checked*, the tests that were *not checked in full* (one
+  of their pages was not, or something on a page was out of GenClass's sight), and the tests that opened no page
+  GenClass could run on (they call an API, fill a blank page, fail before their first page): `**Nothing flagged** in 38
+  tests · 1 test not checked`, or `**No test could be checked**`. The command `genclass-playwright-run` says the same in
+  its own words: `Not checked: 2 of 80 files (1 test, in all its seeds)`, or `... but no test could be checked.` What
+  could not be checked never changes an exit code. The README has a section on it, with what helps:
   [What could not be checked](./README.md#what-could-not-be-checked).
-- A page of another site that keeps GenClass out (a sign-in, a payment page) is named next to the test and does not
-  count against it. A service worker in control does not either: GenClass runs and records on such a page, and only the
-  requests the worker answers itself escape the chaos. It is a note of its own.
-- Chaos that was on and held no request in the whole run is said once, in the report and by the command.
-- A report of files that were all checked is the same as before, byte for byte, when chaos held at least one request and
-  no service worker was in control.
+- **GenClass records where it could not before.** Its recorder was a second file that the page had to fetch. A
+  Content-Security-Policy with nonces only, a route of the test that answers every request, or a test that ends right
+  after its page loads (40 of 40 runs of `goto(..., { waitUntil: "commit" })` and nothing else) kept it out, and nothing
+  was recorded there. It is now part of the script that starts GenClass, and the page fetches nothing.
+- With `genclass-playwright-run`, a window the app opens on a page of its own (`window.open`, a link with a target) is
+  recorded. GenClass was only on the blank page that such a window shows first.
+- **An app that starts GenClass itself from npm** (`import "@genclass/runtime/auto"`) hid which response wrote React's
+  state from the fixture's runtime, so a stale response over newer React state was not reported there. The fix is in
+  the runtime (the release after 0.3.5); with an older one the race file and the report now say that the test was not
+  checked in full, and what to update.
 - **`genclass-playwright-run` stops when the runtime it found is older than 0.3.0-beta.1** (exit code 2, nothing is
   run, and the message names the version, the directory and what to install), like the fixture. It ran the suite,
   recorded nothing, and said "0 signatures in 0 tests".
 - **`GENCLASS_CHAOS` with a value that is not on or off keeps chaos on**, the command's default, and says so. It turned
   chaos off.
+- Chaos that was on and held no request in the whole run is said once, in the report and by the command. A service
+  worker in control of a page is a note of its own: GenClass runs and records on such a page, and only the requests the
+  worker answers escape the chaos.
 - `genclass-playwright-run` hands the text of `--grep` and `--grep-invert` to Playwright whatever it looks like. A
   title that begins like one of the command's own options (`-can remove an item`) was read as that option.
 - What the command prints of a test's title, an operation or a page's message is on one line, without control
+  characters. A mode or a model's state in a race file that is none is shown in the report as code, cut to 40
   characters.
-- **An app that starts GenClass itself from npm** (`import "@genclass/runtime/auto"`) hid which response wrote React's
-  state from the fixture's runtime, so a stale response over newer React state was not reported there. The fix is in
-  the runtime (the release after 0.3.4); with an older one the race file and the report now say it could not be
-  checked in full, and what to update.
-- A test that ends right after its page loads waits for GenClass's recorder before its file is written: as long as it
-  takes to load, at most two seconds a test, and a fifth of a second when the recorder's request does not come through.
-  40 of 40 runs of `goto(..., { waitUntil: "commit" })` and nothing else used to end with "not-loaded".
-- The race file says on how many page loads GenClass recorded (`fixture.recorded`), a page of another site that it
-  could not record (`fixture.elsewhere`), and how many of the requests chaos held came from an iframe
-  (`fixture.framed`). The format is still `genclass-races/1`: a reader that does not know the fields ignores them, and
-  files without them are read as before, by the page the test ended on.
-- `buildSummary` returns `notChecked` and `chaosIdle` for the run, and `coverage`, `none`, `part`, `elsewhere`,
-  `framed` and `serviceWorker` for each test. `renderMarkdown` needs them, so give it a summary from the same version.
+- The race file says on how many page loads GenClass recorded (`fixture.recorded`) and how many of the requests chaos
+  held came from an iframe (`fixture.framed`), and `fixture.agent` has more words for why a page was not recorded in
+  full. The format is still `genclass-races/1`: a reader that does not know the fields ignores them, and files without
+  them are read as before, by the page the test ended on.
+- `buildSummary` returns `notChecked` and `chaosIdle` for the run, and `coverage`, `checkedSeeds`, `none`, `part`,
+  `noPage`, `framed` and `serviceWorker` for each test. A test's `seeds` are those it opened a page with.
+  `renderMarkdown` needs them, so give it a summary from the same version.
+- The report is the same as before, byte for byte, when every test was checked, chaos held at least one request, and
+  no service worker or iframe was involved.
 
 ## 0.1.1 (2026-12-23)
 
