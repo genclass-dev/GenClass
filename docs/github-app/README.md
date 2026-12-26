@@ -130,8 +130,9 @@ start there, or had a part of it out of its sight. Such a test is counted apart,
 flagged in 38 tests, 1 test not checked", "1 test not checked in full" when only a part of it was, or "No test could be
 checked" when it is all of them. The same goes for an earlier finding whose test ran and could not be checked: "1 earlier
 finding not checked". The check is then neutral, which GitHub counts as passing where the check is required. One seed
-checked in full is enough for a test to count as checked. A test that opens no page GenClass could run on (it only calls
-an API) is counted apart and does not keep the check from being green.
+checked in full is enough for a test to count as checked. A test that opens no page GenClass could run on is
+counted apart and does not keep the check from being green. A race file that could not be read does: "1 race file not
+read". A finding whose test was not in the run at all is listed as "Not checked in this run" and does not.
 
 Green says nothing about what GenClass does not see, for example an app inside an iframe, or tests that share one page
 made in a `beforeAll` hook. The [Playwright package's README](../../packages/playwright/README.md#what-could-not-be-checked)

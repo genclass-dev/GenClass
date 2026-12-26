@@ -104,7 +104,7 @@ describe("not checked: how much of a test was checked", () => {
         reasons: [
           { why: "GenClass could not start in one of the test's pages", said: "boom", files: 1 },
           { why: "GenClass is switched off in one of the test's pages", detail: OFF_HOW, files: 1 },
-          { why: "GenClass started in a window the app opened after that page's first script had run", files: 1 },
+          { why: "GenClass may have started after the first script of a page in a window the app opened", files: 1 },
           { why: REWRITTEN, files: 1 },
           { why: HOOKS, detail: HOOKS_DO, files: 1 },
           { why: UNSEEN, files: 1 },

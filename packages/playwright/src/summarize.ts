@@ -292,7 +292,11 @@ function pageReason(fx: RacesFixtureInfo & { agent: string }, started: boolean):
     case AGENT.hooksHeld:
       return { why: `something else in ${where} holds React's hooks, so GenClass cannot tell which response wrote React's state`, detail: "if the app starts GenClass itself, update the @genclass/runtime these tests use" };
     case AGENT.late:
-      return { why: "GenClass started in a window the app opened after that page's first script had run" };
+      return { why: "GenClass may have started after the first script of a page in a window the app opened" };
+    case AGENT.reactUnseen:
+      return { why: `React's DevTools hook is switched off in ${where}, so GenClass could not see React's state`, detail: "leave it on in the build these tests run on" };
+    case AGENT.notHandedOver:
+      return { why: `something GenClass recorded in ${where} could not be passed to the test`, detail: "a script of the page changes how values are written as JSON" };
     case AGENT.rewritten:
       return { why: `${where} was written anew (page.setContent, document.write), and GenClass did not see clicks and typing after that` };
     case AGENT.unseen:
@@ -500,8 +504,9 @@ function plural(n: number, one: string, many = `${one}s`): string {
 
 /** Text on one line: every run of whitespace and control characters is one space. */
 function oneLine(s: string): string {
+  // a mark that turns the direction of the text around could make a line read as another one
   // eslint-disable-next-line no-control-regex
-  return s.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+  return s.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "\ufffd").trim();
 }
 
 /** U+200B ZERO WIDTH SPACE: invisible, and enough to stop GitHub's issue references, @mentions and address links. */

@@ -267,6 +267,18 @@ describe("github app: findings from push to push (docs/github-app/README.md, \"W
     expect(next.state.findings.map((f) => [f.n, f.status])).toEqual([[1, "not-run"], [2, "still"]]);
   });
 
+  it("a suite in shards, one of them unread: a test seen clean in one seed is not proof against another seed", async () => {
+    const t = "checkout.spec.ts > checkout > places one order";
+    const hit = [{ d: "duplicate" as const, op: "POST /api/orders" }];
+    const first = await mergeFindings(emptyState(), summaryOf([race(t, 1, []), race(t, 2, hit), race(t, 3, hit)], DEFAULT_SETTINGS), SHA1);
+    expect(first.state.findings).toMatchObject([{ status: "new", rep: true, seeds: [2, 3], of: 3 }]);
+    const again = async (files: ReturnType<typeof race>[], sha: string) => (await mergeFindings(first.state, summaryOf(files, DEFAULT_SETTINGS), sha, { partial: true })).state.findings;
+    expect(await again([race(t, 1, [])], SHA1)).toMatchObject([{ status: "new", rep: true }]);
+    expect(await again([race(t, 1, [])], SHA2)).toMatchObject([{ status: "not-run" }]);
+    // seen in fewer seeds of the same commit: what was seen before was seen
+    expect(await again([race(t, 1, []), race(t, 2, hit)], SHA1)).toMatchObject([{ rep: true, seeds: [2, 3], of: 3 }]);
+  });
+
   it("parseState keeps `held` only together with the commit a check waits on", () => {
     expect(parseState(JSON.stringify({ v: 1, waiting: SHA1, held: true }))).toMatchObject({ waiting: SHA1, held: true });
     expect(parseState(JSON.stringify({ v: 1, waiting: SHA1 }))).toMatchObject({ waiting: SHA1, held: false });

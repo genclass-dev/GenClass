@@ -223,8 +223,9 @@ A test counts by the best of its seeds:
 - **Not checked in full**: only a part was. One of its pages was not recorded, something on a page was out of GenClass's
   sight, or, with `model: "load"`, the model was not ready.
 - **Not checked**: it opened a page, and nothing was recorded.
-- **Opened no page GenClass could run on**: it only calls an API, fills a blank page with `page.setContent`, fails
-  before its first page or turns JavaScript off. There was nothing to check.
+- **Opened no page GenClass could run on**: it calls an API, fills a blank page with `page.setContent`, fails before its
+  first page or turns JavaScript off. There was nothing to check. (A test that never asks Playwright for a page, one
+  with `{ request }` only, writes no file and is in no count.)
 
 What helps:
 
@@ -235,7 +236,9 @@ What helps:
 | the test opened another page of the app | Run the tests with `genclass-playwright-run`, which covers every page, tab and popup of a test. |
 | GenClass was not on the page | The page was open before GenClass was put on it. Open it from the test. |
 | the page was written anew | `page.setContent` on a page of the app, or `document.write`, removes GenClass's listeners. Load the page from the server. |
-| GenClass started after the page's first script | Nothing. It can happen in a window the app opens, and the other seed often has that window in full. |
+| GenClass may have started after a page's first script | Nothing. It can happen in a window the app opens, and the other seed often has that window in full. |
+| React's DevTools hook is switched off | The app turns it off in its production build. GenClass sees React's state through it: leave it on in the build these tests run on. |
+| something could not be passed to the test | A script of the page changes how values are written as JSON. |
 | the requests chaos held came from an iframe or a web worker | Open the iframe's page in a test of its own. |
 
 What green does not cover. Nothing in a file tells of these, so no line does:
@@ -243,7 +246,9 @@ What green does not cover. Nothing in a file tells of these, so no line does:
 - **answers your test gives itself** (`page.route`, `page.routeFromHAR`, MSW): chaos does not delay them, so the orders
   of a slow network do not happen there;
 - **iframes and web workers**, next to a page that sends requests of its own;
-- **state GenClass cannot trace**: anything but React, Redux, Zustand with devtools, and stores you register;
+- **state GenClass cannot trace**: anything but React, Redux, Zustand with devtools, and stores you register; also React
+  state behind `@preact/signals-react` when that loads after GenClass;
+- **times under `page.clock`**: install the clock on `page`, after the fixture has it, not on `context` before;
 - **a page made in a `beforeAll` hook** and shared by several tests: those tests write no file;
 - **a second browser context** a test makes itself (`browser.newContext()`), with the fixture.
 
@@ -342,7 +347,9 @@ as Playwright made it, the test goes on, and one line is remembered for the comm
 ### Options
 
 An unmodified config has no `use.genclass`, so the options are environment variables. A value that cannot be read is
-replaced by its default and reported in the summary; it never fails a run.
+replaced by its default and reported in the summary; it never fails a run. Two exceptions: a `GENCLASS_RUNTIME_DIR`
+without a runtime in it stops the command with exit code 2, and any `GENCLASS_PLAYWRIGHT` that does not say off is on,
+without a note.
 
 | variable | default | what |
 |---|---|---|

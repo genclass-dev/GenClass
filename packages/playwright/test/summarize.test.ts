@@ -147,6 +147,8 @@ describe("summarize: groups, ordering and the other sections", () => {
     expect(md).toContain("`` POST /api/`q` ``");
     expect(md).toContain("  > \\# not a heading: \\[link\\](x) \\_y\\_ \\&amp; \\<img src=x>\n");
     expect(escapeMarkdown("1. first")).toBe("1\\. first");
+    // marks that turn the direction of the text around
+    expect(escapeMarkdown("a \u202eb\u2066c")).toBe("a \ufffdb\ufffdc");
     expect(escapeMarkdown("- item")).toBe("\\- item");
     expect(escapeMarkdown("> quote")).toBe("\\> quote");
     expect(escapeMarkdown("a\n\n  b")).toBe("a b");

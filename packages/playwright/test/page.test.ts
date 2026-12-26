@@ -13,7 +13,7 @@ interface Api {
 }
 
 const g = globalThis as unknown as Record<string, unknown>;
-const NAMES = ["window", "top", "document", "location", "navigator", "opener", "performance", "fetch", "addEventListener", "dispatchEvent", "EventTarget", "GENCLASS_CONFIG", "GenClass", "__GENCLASS_PLAYWRIGHT__", "__REACT_DEVTOOLS_GLOBAL_HOOK__", "__take"];
+const NAMES = ["window", "top", "document", "location", "navigator", "opener", "performance", "fetch", "addEventListener", "removeEventListener", "dispatchEvent", "EventTarget", "GENCLASS_CONFIG", "GenClass", "__GENCLASS_PLAYWRIGHT__", "__REACT_DEVTOOLS_GLOBAL_HOOK__", "__take"];
 const AGENT_URL = "http://127.0.0.1:9";
 const cfg: PageScriptConfig = { base: "/__genclass__/", model: false, agentUrl: AGENT_URL, binding: "__take" };
 let saved: Record<string, PropertyDescriptor | undefined> = {};
@@ -32,6 +32,7 @@ beforeEach(() => {
   put("top", g);
   put("location", { protocol: "http:", origin: "http://app.test" });
   put("addEventListener", (type: string, fn: () => void) => void heard.set(type, [...(heard.get(type) ?? []), fn]));
+  put("removeEventListener", (type: string, fn: () => void) => void heard.set(type, (heard.get(type) ?? []).filter((f) => f !== fn)));
   put("dispatchEvent", (e: Event) => {
     for (const fn of heard.get(e.type) ?? []) fn(e);
     return true;
@@ -54,7 +55,7 @@ function navigate(): void {
   delete g.__REACT_DEVTOOLS_GLOBAL_HOOK__;
   delete g.GENCLASS_CONFIG;
   put("document", { readyState: "loading", scripts: [], createElement: () => ({ dataset: {} }) });
-  put("performance", { timeOrigin: 1000 });
+  put("performance", { timeOrigin: 1000, getEntriesByName: (url: string) => (url.endsWith("/here.js") ? [{}] : []) });
   items = [];
   witnesses = [];
   heard = new Map();
@@ -408,6 +409,41 @@ describe("page: a document written anew", () => {
   });
 });
 
+describe("page: what would otherwise read as clean", () => {
+  it("a page that replaced dispatchEvent has not lost its listeners", () => {
+    const api = start(runtime());
+    put("dispatchEvent", () => true);
+    expect(api.collect()).toMatchObject({ agent: null });
+  });
+
+  it("something could not be handed over", async () => {
+    const api = start(runtime());
+    witnesses = [{ kind: "overwrote-newer" }];
+    put("__take", () => Promise.reject(new Error("not serialisable")));
+    api.collect();
+    await microtasks();
+    expect(api.collect()).toMatchObject({ agent: AGENT.notHandedOver, recorded: true });
+  });
+
+  it.each([
+    ["React drew the page and no renderer was heard of", "__reactFiber$x1", { renderers: 0, tapped: 0 }, AGENT.reactUnseen],
+    ["discovery is off with the hook", "__reactFiber$x1", null, AGENT.reactUnseen],
+    ["React 16", "__reactInternalInstance$x1", null, AGENT.reactUnseen],
+    ["a renderer whose commits never came", "__reactFiber$x1", { renderers: 1, tapped: 1, commits: 0 }, AGENT.reactUnseen],
+    ["React as usual", "__reactFiber$x1", { renderers: 1, tapped: 1, commits: 3 }, null],
+    ["a page without React", "other", { renderers: 0, tapped: 0 }, null],
+  ])("React's DevTools hook switched off: %s", (_, key, react, agent) => {
+    const api = start(runtime(react));
+    Object.assign(g.document as object, { querySelectorAll: () => [{ [key]: {} }] });
+    expect(api.collect()).toMatchObject({ agent, recorded: true });
+    navigate();
+    start(runtime(react));
+    Object.assign(g.document as object, { querySelectorAll: () => [{ [key]: {} }] });
+    fire("pagehide");
+    expect(said().at(-1)).toEqual({ agent, recorded: true });
+  });
+});
+
 describe("page: a window the app opened", () => {
   /** The blank window's script, and then the address it goes on to with what the page has by then. */
   const open = (doc: { readyState?: string; scripts?: Partial<HTMLScriptElement>[] }, after = 20): void => {
@@ -441,6 +477,8 @@ describe("page: a window the app opened", () => {
       ["an inline one", { scripts: [{ type: "" }, module] }, true],
       ["an inline one that says defer, which does nothing", { scripts: [{ type: "", defer: true, src: "" }] }, true],
       ["an async one", { scripts: [{ ...module, async: true }] }, true],
+      ["one from an address that arrived", { scripts: [{ type: "", src: "http://app.test/here.js" }] }, true],
+      ["one from an address that has not arrived", { scripts: [{ type: "", src: "http://app.test/slow.js" }] }, false],
       ["the document is there", { readyState: "interactive", scripts: [module] }, true],
       ["a document without scripts", { readyState: "complete", scripts: [{ type: "application/ld+json" }] }, false],
     ];

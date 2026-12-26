@@ -145,7 +145,9 @@ export const emptyState = (): PrState => ({ v: 1, next: 1, findings: [], evidenc
 const CATS: readonly RaceCategory[] = ["duplicate", "stale", "failing", "other", "witness"];
 const STATUSES: readonly FindingStatus[] = ["new", "still", "gone", "not-run"];
 // eslint-disable-next-line no-control-regex
-const plain = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
+/** Marks that turn the direction of the text around them: with one, a title could read as another. */
+const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const plain = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(TURNS, "\ufffd").replace(/\s+/g, " ").trim().slice(0, max) : "");
 const shortSha = (sha: string): string => sha.slice(0, 7);
 
 /** The stored state of a pull request, whatever the column holds (anything unreadable is an empty state). */
@@ -220,8 +222,12 @@ export interface Unlisted {
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** GenClass checked the finding's test in full under a seed the finding was seen with, or in every file it has. */
-const lookedAgain = (f: StoredFinding, t: TestSummary | undefined): boolean => !!t && (f.seeds.some((n) => t.checkedSeeds.includes(n)) || !(t.none.files || t.part.files || t.noPage));
+/**
+ * GenClass checked the finding's test in full under a seed the finding was seen with, or in every file it has (not
+ * when some of the commit's files are missing: `partial`). A file that dropped signatures may have dropped this one.
+ */
+const lookedAgain = (f: StoredFinding, t: TestSummary | undefined, partial: boolean): boolean =>
+  !!t && !t.dropped.files && (f.seeds.some((n) => t.checkedSeeds.includes(n)) || !(partial || t.none.files || t.part.files || t.noPage));
 
 /**
  * Fold a commit's race summary into the pull request's findings. `summary` null (no race files for this commit yet)
@@ -251,11 +257,13 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
     const hit = live.get(f.fp);
     if (hit) {
       if (!(sameCommit && f.status === "new")) f.status = f.status === "gone" || f.status === "not-run" ? "new" : "still";
-      f.rep = hit.sig.reproducible;
-      f.seeds = hit.sig.seeds.slice(0, 20);
-      f.of = hit.test.seeds.length;
+      // of the same commit, read only in part this time: what was seen before was seen
+      const keep = !!o.partial && sameCommit;
+      f.rep = hit.sig.reproducible || (keep && f.rep);
+      f.seeds = (keep ? [...new Set([...f.seeds, ...hit.sig.seeds])].sort((x, y) => x - y) : hit.sig.seeds).slice(0, 20);
+      f.of = keep ? Math.max(f.of, hit.test.seeds.length, f.seeds.length) : hit.test.seeds.length;
       f.last = short;
-    } else if (lookedAgain(f, tests.get(f.test))) f.status = "gone";
+    } else if (lookedAgain(f, tests.get(f.test), !!o.partial)) f.status = "gone";
     else if (!(o.partial && sameCommit && (f.status === "new" || f.status === "still"))) f.status = "not-run";
   }
   const known = new Set(state.findings.map((f) => f.fp));
@@ -380,6 +388,7 @@ export function findingTitle(f: Pick<StoredFinding, "c" | "kind">): string {
 export function plainText(s: string): string {
   return s
     .replace(/\s+/g, " ")
+    .replace(TURNS, "\ufffd")
     .trim()
     .replace(/@/g, `@${ZERO_WIDTH_SPACE}`)
     .replace(/#(?=\d)/g, `#${ZERO_WIDTH_SPACE}`)
@@ -440,6 +449,12 @@ function unsettled(m: Pick<ReviewModel, "findings" | "summary">): string[] {
   return n ? [`${plural(n, "earlier finding")} not checked`] : [];
 }
 
+/** How many race files of the commit could not be read, by the name the fixture gives them, as part of a first line. */
+function lostFiles(s: RaceSummary): string[] {
+  const n = s.skipped.filter((x) => /-s-?\d+(?:-r\d+)?\.json$/i.test(x.name)).length;
+  return n ? [`${plural(n, "race file")} not read`] : [];
+}
+
 /** The first line of a review: counts, in the summariser's words. */
 export function headline(m: Pick<ReviewModel, "findings" | "summary" | "ci" | "headSha" | "unlisted">): string {
   const at = code(shortSha(m.headSha));
@@ -452,7 +467,7 @@ export function headline(m: Pick<ReviewModel, "findings" | "summary" | "ci" | "h
   }
   if (unread(m.summary)) return `No race file could be read for ${at}: ${plural(m.summary.skipped.length, "file")} skipped. The report lists each with why.`;
   const checked = checkedTests(m.summary);
-  const rest = [...unsettled(m), ...uncheckedTests(m.summary), ...pagelessTests(m.summary)];
+  const rest = [...unsettled(m), ...uncheckedTests(m.summary), ...lostFiles(m.summary), ...pagelessTests(m.summary)];
   if (!now.length && !more) {
     const parts = [checked ? `**Nothing flagged** in ${plural(checked, "test")} at ${at}` : `**${noneChecked(m.summary)}** at ${at}`, ...rest];
     if (gone) parts.push(`${plural(gone, "earlier finding")} not flagged now`);
@@ -607,12 +622,12 @@ export function renderCheck(m: ReviewModel, o: CheckOptions = { entitled: true }
   const read = m.summary !== null && !unread(m.summary);
   // a test GenClass could check in full in no seed is no result either: nothing flagged there is not a success
   const checked = m.summary ? checkedTests(m.summary) : 0;
-  const off = m.summary ? [...unsettled(m), ...uncheckedTests(m.summary)] : [];
+  const off = m.summary ? [...unsettled(m), ...uncheckedTests(m.summary), ...lostFiles(m.summary)] : [];
   let title: string;
   if (!m.summary) title = m.ci.state === "pending" ? "Waiting for this commit's test run" : "No race files for this commit";
   else if (!read) title = "No race file could be read";
   else if (flagged) title = [plural(flagged, "finding"), `${rep} reproducible`, ...off].join(", ");
-  else title = checked ? [`Nothing flagged in ${plural(checked, "test")}`, ...off].join(", ") : [noneChecked(m.summary), ...unsettled(m)].join(", ");
+  else title = checked ? [`Nothing flagged in ${plural(checked, "test")}`, ...off].join(", ") : [noneChecked(m.summary), ...unsettled(m), ...lostFiles(m.summary)].join(", ");
   const fail = read && ((m.settings.check.failOn === "any" && flagged > 0) || (m.settings.check.failOn === "reproducible" && rep > 0));
   const conclusion: CheckOutput["conclusion"] = waiting ? null : fail ? "failure" : read && !m.partial && !flagged && checked > 0 && !off.length ? "success" : "neutral";
 
@@ -893,7 +908,7 @@ export function reproduceCommands(f: Pick<StoredFinding, "test" | "seeds" | "of"
   const t = testParts(f.test);
   if (!/^[A-Za-z0-9_.\/@+][A-Za-z0-9_.\/@+-]{0,159}$/.test(t.file) || t.file.includes("..")) return null;
   const args = [t.file.replace(/\+/g, ".")];
-  if (t.title && SAFE_ARG.test(t.title)) args.push(`--grep="${t.title.replace(/[()+]/g, ".")}"`);
+  if (t.title && SAFE_ARG.test(t.title)) args.push(`--grep="${t.title.replace(/^\/|[()+]/g, ".")}"`);
   if (t.project && /^[A-Za-z0-9_.-]{1,60}$/.test(t.project)) args.push(`--project=${t.project}`);
   args.push(repeatEach(f));
   return { fixture: [TEST_COMMAND, ...args].join(" "), command: [RUN_COMMAND, ...args].join(" ") };

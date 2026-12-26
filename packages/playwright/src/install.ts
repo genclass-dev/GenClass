@@ -377,6 +377,9 @@ export function nothingCollected(): Collected {
   return { records: [], witnesses: [], loads: [], plans: [], framed: 0, serviceWorker: false, modeOverridden: null, ...recorderOf([], 0) };
 }
 
+/** Who gets what a page hands over. Playwright exposes a function on a page once, and tests can share a page. */
+const takers = new WeakMap<object, { take: (item: unknown) => void }>();
+
 /**
  * Installs GenClass on the page and returns the session to finish at the end of the test. Throws only before touching
  * the page (a runtime that cannot be found); everything after that is best effort.
@@ -424,7 +427,14 @@ export async function install(page: PageLike | PagesLike, o: InstallOptions): Pr
     else if (x.t === "witness" && x.witness) collected.witnesses.push(x.witness);
     else if (x.t === "page") hear(x);
   };
-  await page.exposeFunction(binding, take);
+  // a page that several tests share has the function already: from now on it hands over to this test
+  const taker = takers.get(page);
+  if (taker) taker.take = take;
+  else {
+    const now = { take };
+    await page.exposeFunction(binding, (item: unknown) => now.take(item));
+    takers.set(page, now);
+  }
 
   // chaos first: the routes below are matched before it (Playwright tries the last registered handler first)
   if (scheduler) {

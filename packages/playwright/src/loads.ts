@@ -47,7 +47,11 @@ export const AGENT = {
   otherPage: "other-page",
   /** Recorded, except for which response wrote React's state: something else on the page holds React's hooks. */
   hooksHeld: "hooks-held",
-  /** Recorded from after the page's first script on: a window the app opened. */
+  /** Recorded, except for React's state: React is on the page, and its DevTools hook, through which GenClass sees it, is off. */
+  reactUnseen: "react-unseen",
+  /** Something recorded there could not be passed to the test. */
+  notHandedOver: "not-handed-over",
+  /** GenClass may have started after the page's first script: a window the app opened. */
   late: "started-late",
   /** Recorded, except for clicks and typing after the document was written anew (page.setContent, document.write). */
   rewritten: "rewritten",

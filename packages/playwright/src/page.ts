@@ -105,12 +105,14 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void,
     let recorded = false;
     let sent = false;
     let overridden: string | null = null;
+    // something could not be handed over (a page that changes how arrays or objects are written as JSON)
+    let lost = false;
     const push = (item: Record<string, unknown>): void => {
       try {
         const f = w[cfg.binding];
-        if (typeof f === "function") void (f as (x: unknown) => unknown)(item);
+        if (typeof f === "function") Promise.resolve((f as (x: unknown) => unknown)(item)).catch(() => void (lost = true));
       } catch {
-        /* never into the page */
+        lost = true;
       }
     };
     const status = (): Record<string, string> | null => {
@@ -237,24 +239,47 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void,
     // a document written anew has lost every listener, this one with the runtime's
     let alive = true;
     const rewritten = (): boolean => {
+      let heard = false;
+      const now = (): void => void (heard = true);
       try {
+        // one added just now must hear it: a page may have replaced dispatchEvent or addEventListener
+        addEventListener("genclass-playwright", now);
         alive = false;
         dispatchEvent(new Event("genclass-playwright"));
-        return !alive;
+        removeEventListener("genclass-playwright", now);
       } catch {
         return false;
+      }
+      return heard && !alive;
+    };
+    // React drew something here and the runtime heard of no renderer or no commit: the app switched React's DevTools
+    // hook off, which is how the runtime sees React's state. Looked at when the page is asked and when it goes away.
+    let deaf = false;
+    const listenForReact = (): void => {
+      try {
+        if (typeof rt!.discoveryStats !== "function") return;
+        const react = (rt!.discoveryStats as () => { react?: { renderers?: number; commits?: number } | null } | null)()?.react;
+        deaf =
+          !(react && react.renderers && react.commits !== 0) &&
+          Array.from(document.querySelectorAll("body *"))
+            .slice(0, 300)
+            .some((el) => Object.keys(el).some((k) => /^__react(Fiber|InternalInstance)\$/.test(k)));
+      } catch {
+        /* a document of another shape */
       }
     };
     try {
       addEventListener("genclass-playwright", () => void (alive = true));
       addEventListener("pagehide", () => {
         drain();
+        listenForReact();
+        if (recorded) why = gap();
         tell(false);
       });
     } catch {
       /* ignore */
     }
-    const gap = (): string | null => (rewritten() ? "rewritten" : held() ? "hooks-held" : late ? "started-late" : null);
+    const gap = (): string | null => (rewritten() ? "rewritten" : lost ? "not-handed-over" : held() ? "hooks-held" : deaf ? "react-unseen" : late ? "started-late" : null);
     /** Says it when that has changed: the hooks can be taken, and given back, at any time. */
     const look = (): void => {
       if (!recorded) return;
@@ -267,6 +292,7 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void,
     w.__GENCLASS_PLAYWRIGHT__ = {
       collect(): Record<string, unknown> {
         drain();
+        listenForReact();
         look();
         return state();
       },
@@ -322,9 +348,12 @@ export function genclassPageScript(cfg: PageScriptConfig, runGlobal: () => void,
   if (web()) return start(false);
   // a blank window the app opened: its document may take this window over, and nothing says when
   if (!window.opener) return;
-  /** Whether a script of the page's may have run: while the document loads, one that waits for the whole of it has not. */
+  /**
+   * Whether a script of the page's may have run: while the document loads, one that waits for the whole of it has not,
+   * and one from an address has not before it arrived.
+   */
   const begun = (): boolean =>
-    Array.from(document.scripts).some((s) => !(s.noModule || /json|importmap|speculationrules/.test(s.type)) && (document.readyState !== "loading" || s.async || !(s.type === "module" || (s.defer && s.src))));
+    Array.from(document.scripts).some((s) => !(s.noModule || /json|importmap|speculationrules/.test(s.type) || (/^https?:/.test(s.src) && !performance.getEntriesByName(s.src).length)) && (document.readyState !== "loading" || s.async || !(s.type === "module" || (s.defer && s.src))));
   let rounds = 0;
   const timer = setInterval(() => {
     const there = web();

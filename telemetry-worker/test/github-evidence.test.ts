@@ -599,7 +599,7 @@ describe("github app: whether a commit's race files were all read (src/github/ev
       const run = gh.addRun(SHA1, { "genclass-races": makeZip([...clean, { name, data: big }]) });
       expect(await result(await deliver(env, "workflow_run", runEvent(run.id, SHA1), { fetch: gh.fetch })), name).toBe("nothing flagged");
       const check = gh.checksAt(SHA1).at(-1);
-      expect(check.output.title, name).toBe("Nothing flagged in 1 test");
+      expect(check.output.title, name).toBe(`Nothing flagged in 1 test${conclusion === "success" ? "" : ", 1 race file not read"}`);
       expect(check, name).toMatchObject({ status: "completed", conclusion });
       // either way the report lists the file with why it was not read
       expect(check.output.text, name).toContain(`\`genclass-races/${name}\``);

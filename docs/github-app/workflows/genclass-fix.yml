@@ -80,7 +80,7 @@ jobs:
       - run: npm ci
       # Step 1 of the brief runs a command from these two packages. A project that only added the race workflow gets them
       # here, for this run only: package.json and the lockfile stay as they are. --force: they are installed next to an
-      # older Playwright or @genclass/runtime too, and nothing the project has is removed.
+      # older Playwright too. A @genclass/runtime of another version is replaced for this run.
       - name: GenClass for Playwright, where the project does not have it
         run: |
           [ -d node_modules/@genclass/playwright ] ||

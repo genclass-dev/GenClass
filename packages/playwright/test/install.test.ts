@@ -561,6 +561,24 @@ describe("install: a page GenClass is not on", () => {
   const bare = (origin: string): Record<string, unknown> => ({ absent: true, origin });
   const settled = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
+  it("a page that two tests share hands over to the test that runs", async () => {
+    const page = new FakePage();
+    const real = page.exposeFunction.bind(page);
+    // as Playwright: a function is exposed on a page once
+    page.exposeFunction = async (name, fn) => {
+      if (page.exposed.has(name)) throw new Error(`Function "${name}" has been already registered`);
+      return real(name, fn);
+    };
+    const o = { runtimeDir, chaos: null, model: "skip" as const };
+    const first = await install(page, o);
+    page.push({ t: "witness", witness: 1 });
+    expect((await first.finish()).witnesses).toEqual([1]);
+    const second = await install(page, o);
+    page.push({ t: "witness", witness: 2 });
+    expect((await second.finish()).witnesses).toEqual([2]);
+    expect(first.snapshot().witnesses).toEqual([1]);
+  });
+
   it("the fixture's page has other pages next to it: one of the app's is said, wherever it was seen", async () => {
     const { page, context, session, other } = await fixture();
     // one that has loaded when Playwright tells of it, and one that gets its address later; the test's own page is told of too

@@ -181,7 +181,8 @@ could run on is counted apart and decides nothing: no run will ever check it, an
 otherwise never be green.
 
 **A finding is gone only where GenClass looked again.** That is where its test was checked in full under a seed the
-finding was seen with, or in every file it has (a run can use other seeds). A finding can depend on its seed, so another
+finding was seen with, or in every file it has (a run can use other seeds; not while some of the commit's files could
+not be read, nor when a file had to leave findings out). A finding can depend on its seed, so another
 seed that was checked says little about it, and nothing when the finding's own seed could not be. Another finding of the
 same test does not vouch for it either. Where its test ran and GenClass did not look again, the check is neutral and its
 title says "1 earlier finding not checked", also when the test opened no page at all: with nothing said, a test that was
