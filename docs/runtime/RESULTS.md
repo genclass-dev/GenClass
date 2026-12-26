@@ -1776,16 +1776,17 @@ stay hard for both.
 
 ### Double orders
 
-A page with an order button, pressed twice by a real mouse, one line installed.
+A page with an order button, pressed twice by a real mouse, one line installed, in `heal` or `guard`. `observe`, the default, only reports: both orders
+reach the server.
 
 | | presses | second orders that reached the server |
 |---|---|---|
-| 0.3.5 (its model loaded and ready) | up to 0.19 s apart, 62 visits (`packages/runtime/test/browser/orders.mjs`) | 61 |
-| 0.4.0 | the same 62 visits | **0** |
+| 0.3.5, `heal` (its model loaded and ready; 1 of the visits in `guard`) | up to 0.19 s apart, 62 visits (`packages/runtime/test/browser/orders.mjs`) | 61 |
+| 0.4.0, the same modes | the same 62 visits | **0** |
 | 0.4.0, more ways of writing the page (`guard`, and the same in `heal`) | up to 0.18 s apart, 204 visits | 5 |
 | the same pages | 0.24 to 0.28 s apart, 102 visits | 22 |
 
-`orders.mjs` has 6 more visits in which two orders are right (a "+" pressed twice, a second order half a second later): both builds let them through.
+`orders.mjs` has 6 more visits in which two orders are right (a "+" pressed twice, a second order half a second later, `observe`): both builds let them through.
 
 The 27 of the larger set: a form's button and labels such as "Buy", "Get it" and "Yes please" at 0.24 to 0.28 s, "Place order" at 0.28 s when the server
 answers at once, a handler that waits or reads before it sends when the presses come at 0 to 0.06 s, and "Add to order" from 0.18 s, which people press
