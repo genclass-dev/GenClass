@@ -1338,7 +1338,7 @@ export interface StoreInfo {
   readonly kind: "atom" | "guard" | "adapter" | "observed";
   /** How it was discovered: "react", "redux", "devtools" (a Redux DevTools `connect` client such as Zustand); unset when registered by the app. */
   readonly source?: string;
-  /** GenClass can write it (rollback, chain revert); false for observed-only stores. */
+  /** GenClass can write it (rollback, chain revert); false for observed-only stores and for one whose value could not be copied. */
   readonly writable: boolean;
   /** Fields (flattened paths) and the number of recorded writes. */
   readonly fields: number;
