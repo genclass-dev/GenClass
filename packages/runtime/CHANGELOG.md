@@ -58,6 +58,28 @@
 - A React store is no longer named after an `aria-label` that says what its component shows just now ("3 items",
   "Results for tea"), nor after React Router's `data-discover` attribute.
 - A rollback that cannot copy what it is about to replace now stops before it changes anything.
+- **The measured visual checks stop reporting six kinds of finding that were not problems.** A person looked at 85
+  findings from 340 public home pages on 2026-12-25: 12 of the 19 pages called seriously broken were not. genclass.dev's
+  page check was corrected that day; these are the same rules in the runtime, so your app's own reports follow them too.
+  How often apps with GenClass installed got these reports has not been measured.
+  - `scroll-lock-stuck`: not while a consent or sign-up window is open that holds the page's scroll until it is
+    answered, also when it is not marked up as a dialog. **With `visual: { on: true, fix: true }` in guard or heal mode,
+    GenClass could release that lock and let the page scroll behind the window; now it leaves it alone.** A lock such a
+    window leaves behind is still reported, and released if it appeared after the page settled, as before.
+  - `text-invisible`: not for a pale "/" or "|" between links, the fallback text inside a `video`, transparent text over
+    an ancestor's `background-clip: text`, a product mock-up's text drawn under 9 px, or pale text on a coloured
+    background at 1.25:1 or more (white on amber: poor contrast, readable). A close button whose only sign is a white
+    "×" on white is still reported.
+  - `image-broken` and `media-failed`: not for a file off screen whose address still waits in a `data-` attribute for a
+    lazy loader. An answer of 400 or above is still reported, 401, 403 and 429 included.
+  - `image-distorted`: not for a placeholder of at most 20 x 20 px shown at four times its size or more.
+  - `page-blank`: looks three times, 3, 5 and 7 s after the page settled (it was two, at 3 and 5 s), so it is reported 2 s
+    later than before; and not when the page's content is painted over an empty `main` from outside it.
+
+  What each rule can miss is in docs/runtime/VISUAL.md section 19.
+- **`scan` reports a blank page.** It read the findings before the last `page-blank` look, so a page that renders nothing
+  came back clean (seen with 0.3.5 on our own test page, at both sizes). When the page's main region shows no text, it now
+  waits 3.5 s longer per size; other pages take as long as before.
 
 ## 0.3.5 (2026-12-25)
 

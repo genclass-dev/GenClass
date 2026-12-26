@@ -5,9 +5,9 @@
 // incremental checks; GenClass's own attribute writes are not app mutations; a hidden tab waits; the settle wait
 // ends after 500 ms with nothing in flight and no DOM change, or at its 10 s cap on a page animating inline styles
 // (unless the animation is inside [data-genclass-ignore]) or with a request that never ends, and both the quiet
-// window and the cap start after the fonts wait. Text checks: the first-pass schedule in VISUAL.md, API.md and the
-// README names the delays and caps src/visual/start.ts and engine.ts use (each text is found by its heading or bold
-// lead; the rest of the wording is not pinned).
+// window and the cap start after the fonts wait; page-blank looks three times before it reports. Text checks: the
+// first-pass schedule in VISUAL.md, API.md and the README names the delays and caps src/visual/start.ts and engine.ts
+// use (each text is found by its heading or bold lead; the rest of the wording is not pinned).
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -216,6 +216,45 @@ describe("visual scheduling (VISUAL.md 8)", () => {
     await drain();
     expect(done).toBe(true);
     v.stop();
+  });
+});
+
+describe("page-blank looks (VISUAL.md 3.17)", () => {
+  type Blank = { blank(): Promise<void>; blankScan(): Promise<{ region: Element; content: boolean; elements: number }> };
+  /** The looks' times (from the first) and what was reported, with each look's result given by `content`. */
+  async function looks(content: boolean[], onLook: (n: number, h: { route: string }) => void = () => undefined): Promise<{ at: number[]; reported: string[] }> {
+    withLayout();
+    const clock = new FakeClock();
+    const reported: string[] = [];
+    const h = { route: "/" };
+    const v = new Visual({ ...host(clock), route: () => h.route, report: (f) => void reported.push(f.kind) }, { on: true }, [], false);
+    const i = v as unknown as Blank;
+    const at: number[] = [];
+    i.blankScan = () => {
+      at.push(clock.now());
+      onLook(at.length, h);
+      return Promise.resolve({ region: document.body, content: content[at.length - 1], elements: 1 });
+    };
+    void i.blank();
+    await clock.advance(20_000);
+    v.stop();
+    return { at: at.map((t) => t - at[0]), reported };
+  }
+
+  it("three looks 2 s apart, all blank: reported once, after the third", async () => {
+    expect(await looks([false, false, false])).toEqual({ at: [0, 2000, 4000], reported: ["page-blank"] });
+  });
+
+  it("content by the second or the third look: a page that rendered late, not a blank one", async () => {
+    expect(await looks([false, true])).toEqual({ at: [0, 2000], reported: [] });
+    expect(await looks([false, false, true])).toEqual({ at: [0, 2000, 4000], reported: [] });
+  });
+
+  it("a route change between looks ends them: the new route schedules its own", async () => {
+    const r = await looks([false, false, false], (n, h) => {
+      if (n === 1) h.route = "/next";
+    });
+    expect(r).toEqual({ at: [0], reported: [] });
   });
 });
 

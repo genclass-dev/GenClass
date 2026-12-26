@@ -2133,7 +2133,7 @@ answers (owner request, 2026-12-25). `src/founder-email.ts` has the texts, `src/
 - **Numbers.** `scripts/founder-numbers.sql`: welcomed, replied, stopped, apps added and first data within 14 days, and
   paying, for the accounts since the emails and the 12 weeks before. The command is at its top.
 
-Turning them on (owner steps, in this order):
+On since 2026-12-26 at 05:00 UTC, for accounts made from then on. How they were turned on, in this order:
 
 1. Migration 0050, before the deploy: `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote`. And
    genclass.dev's own `/privacy` says what PRIVACY.md says, since names are kept from the start date on.
@@ -2143,7 +2143,7 @@ Turning them on (owner steps, in this order):
 3. With a deploy that has `email()` live and `FOUNDER_INBOX` set, point the Email Routing rule for karan@genclass.dev at
    this worker (`genclass-telemetry`), and send it a test. Earlier it would lose or refuse his mail. Until it is done
    replies reach him as before, but are not counted and do not end the emails.
-4. Last, `FOUNDER_EMAILS_FROM` in `wrangler.toml` (commented out), the moment they begin, and deploy. That turns them on.
+4. Last, `FOUNDER_EMAILS_FROM` in `wrangler.toml`, the moment they begin, and deploy. That turns them on.
 
 To stop them all, take `FOUNDER_EMAILS_FROM` out and deploy. The routing rule and the migration can stay.
 

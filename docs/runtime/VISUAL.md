@@ -227,7 +227,7 @@ wrong but usable; **low** means a defect with a small visible effect.
 | 5 | `font-failed` | a web font in use that failed to load | low | no | all |
 | 6 | `icon-font-failed` | icon font failed: boxes or ligature words shown | medium or high | no | all |
 | 7 | `csp-blocked` | CSP blocked a style, font, image or media | medium or high | no | all |
-| 8 | `text-invisible` | text below 1.5:1 against a fully known solid background (rest, hover or focus; light or dark) | high | yes (colour) | all |
+| 8 | `text-invisible` | text below 1.5:1 against a fully known solid background (rest, hover or focus; light or dark), unless its colour alone sets it apart | high | yes (colour) | all |
 | 9 | `text-template-leak` | `[object Object]`, `Invalid Date`, `{{ x }}`, `$NaN` and similar | high | no | all |
 | 10 | `text-placeholder` | Lorem ipsum, placeholder-image hosts | medium | no | all |
 | 11 | `text-encoding` | mojibake, U+FFFD, double-escaped entities | medium | no | all |
@@ -262,7 +262,10 @@ suggested developer fix, and the runtime fix if any.
 - Reports when: confirmed, `visible`, rendered at least 16 x 16 CSS px, and either the image is same-site or its
   resource timing entry shows `responseStatus >= 400`.
 - Skips: `loading="lazy"` images that are not complete; `img` with no `src`/`srcset` yet; images whose `onerror`
-  swapped in a fallback that loaded (the 1 s re-check); SVGs whose `decode()` resolves; hidden and 1 x 1 images.
+  swapped in a fallback that loaded (the 1 s re-check); SVGs whose `decode()` resolves; hidden and 1 x 1 images; an
+  image off screen whose address still waits for a lazy loader: a `data-` attribute of the `img`, or of a `source` of
+  its `picture`, holds an address other than the ones in `src` and `srcset`, and what `src` loaded is not a picture (a
+  page, an empty file). An answer of 400 or above is still reported, and so is the same image on screen.
   Cross-origin failures with no resource timing entry (usually a content blocker or a privacy setting on the
   visitor's device) are counted, not reported.
 - Evidence: `selector`, `src` (local), rendered `w x h`, `alt`, cause from the matching `PerformanceResourceTiming`
@@ -298,7 +301,9 @@ suggested developer fix, and the runtime fix if any.
 - Reports when: `error.code` is 2 (`MEDIA_ERR_NETWORK`), 3 (`MEDIA_ERR_DECODE`) or 4 (`MEDIA_ERR_SRC_NOT_SUPPORTED`),
   or `networkState === 3` (`NETWORK_NO_SOURCE`), on a `video` of at least 48 x 48 px or an `audio` with `controls`.
 - Skips: `error.code` 1 (aborted); `preload="none"` media that has not started; autoplay blocked by policy (GenClass
-  never calls `play()`, so it never sees that rejection); cross-origin iframe embeds (out of reach).
+  never calls `play()`, so it never sees that rejection); cross-origin iframe embeds (out of reach); a player off
+  screen with no `src` on itself or on any of its `source` elements while a `data-` attribute of one of them holds an
+  address (a lazy loader has not started it).
 - Evidence: `selector`, code and its name, `currentSrc` (local), each `source` type with its `canPlayType()` result
   (for example `video/quicktime: ""`).
 - Severity: high for a video covering at least 25% of the viewport; medium otherwise.
@@ -384,8 +389,14 @@ The owner's first example. One check with two dimensions: the colour scheme the 
   `-webkit-text-fill-color` when it is not `currentcolor`. Background: the resolver in section 2.4. Ratio: section 2.5.
 - Reports when: the ratio is below **1.5:1** at two measurements at least 1,000 ms apart with no running animation
   on the element or its ancestors, the second one after network quiet (a loading placeholder is gone by then). A
-  fully transparent foreground counts as 1:1.
-- Skips: transparent text with `background-clip: text` or `-webkit-background-clip: text` (gradient text); any
+  fully transparent foreground counts as 1:1. The contrast formula sees luminance only, so a pair of 1.25:1 or more
+  whose colours are at least 0.1 apart in OKLab hue and chroma (white on amber) is poor contrast, not unreadable, and
+  is not reported; pale grey on white (no colour between them) and yellow on white (1.07:1) are.
+- Skips: transparent text with `background-clip: text` or `-webkit-background-clip: text` on itself or on an ancestor
+  (gradient text; an opaque background in between hides the ancestor's, so the text counts again); the fallback text
+  inside `video`, `audio`, `canvas`, `object` and `iframe`, which the browser does not show; a mark without letters or
+  digits ("/", "|") unless it is all a control visibly says (a close button's "×" counts, also next to a label only
+  screen readers get); text outside a control drawn under 9 px, transforms included (a product mock-up); any
   `-webkit-text-stroke-width` above 0; any `text-shadow` other than `none`; transparent text with another `visible`
   element of the same text stacked over the same rect (layout reservers and typewriter effects); disabled controls
   and their labels (`:disabled`, `aria-disabled="true"`); anything inside `[aria-busy="true"]` (skeletons and loading
@@ -505,7 +516,8 @@ The owner's first example. One check with two dimensions: the colour scheme the 
 - Reports when: `d > 0.05` and the mismatch on the smaller dimension is more than 2 px (Lighthouse
   `image-aspect-ratio` uses `THRESHOLD_PX = 2`), with `w` and `h` at least 48 px, persistent.
 - Skips: `object-fit` other than `fill`; SVG; natural size 5 px or less; `image-rendering: pixelated` or
-  `crisp-edges`; running animations; CSS background images (they may be sprites).
+  `crisp-edges`; running animations; CSS background images (they may be sprites); a placeholder: a file of at most
+  20 x 20 px shown at four times its size or more on either side.
 - Evidence: `selector`, natural and rendered sizes, distortion percentage, `object-fit`.
 - Severity: medium.
 - Suggested fix: `.product img { height: auto; }` when the width is set, or a fixed box with `object-fit: cover;`,
@@ -577,11 +589,15 @@ The owner's first example. One check with two dimensions: the colour scheme the 
   `background-image` whose resource loaded). A custom element or a shadow host of at least 16 x 16 px counts as
   content: web-component apps (Lit, Stencil) render inside shadow roots the walk does not enter. The walk runs in
   idle slices of 250 nodes.
-- Reports when: neither is found, again 2,000 ms later, with no request in flight, and the tab visible for the
-  whole window (a hidden tab pauses `requestAnimationFrame`, so a fade-in route stays at opacity 0 there; the check
-  starts again once the tab is visible).
+- Reports when: neither is found at three looks 2,000 ms apart (settle plus 3, 5 and 7 s), the second and the third
+  with no request in flight, the route unchanged, and the tab visible for the whole window (a hidden tab pauses
+  `requestAnimationFrame`, so a fade-in route stays at opacity 0 there; the check starts again once the tab is
+  visible).
 - Skips: requests still in flight (waits up to 10 s more, then stays silent); canvas and WebGL apps (a canvas counts
-  as content).
+  as content); an empty `main` with content painted over its visible part from outside it: at least 20 characters of
+  visible text, or one image, video, canvas, SVG or frame of 10% of the viewport or more. The page's header,
+  navigation, footer, asides, dialogs and fixed layers (a consent window) do not count; a fixed app shell that holds the
+  region itself does not make its content fixed.
 - Evidence: region checked, element count in the region, the runtime's error count for the session (read-only), and,
   when the region holds text that `checkVisibility` rejects, the property that hides it (for example
   `opacity: 0 on main`).
@@ -640,11 +656,18 @@ The owner's first example. One check with two dimensions: the colour scheme the 
   `touchmove` and `keydown` (PageDown, Space, ArrowDown, End) listeners note scroll attempts.
 - Reports when: `overflow-y` is `hidden` or `clip` on `html` or `body` (or `body` is `position: fixed` with a negative
   inline `top`, the iOS scroll-lock pattern), `scrollHeight > innerHeight + 100`, nothing in the open set of check 19
-  is `visible`, no `visible` fixed element covers 50% of the viewport or more (a drawer without ARIA), all for at least
-  1,000 ms, and at least one scroll attempt changed neither `scrollY` nor the DOM within 300 ms. An attempt counts only
+  is `visible`, no `visible` fixed element covers 50% of the viewport or more (a drawer without ARIA), no open layer
+  that holds the lock (next point), all for at least 1,000 ms, measured once more when the report is made, and at least
+  one scroll attempt changed neither `scrollY` nor the DOM within 300 ms. An attempt counts only
   when it is vertical (a wheel with `|deltaY| > |deltaX|`, a mostly vertical touch drag), the page could have moved
   that way (down with page left below the viewport, up when scrolled), and the app did not consume it
   (`defaultPrevented`: a map zoom, a slider); at most one per 300 ms.
+- A layer that holds the lock: a `visible` fixed element, found by hit testing 15 points of the viewport and through
+  open shadow roots, that has something to answer (a button, a link, a field or a frame) and either talks about cookies
+  or privacy (its text, `id`, class, `title` or `aria-label`) or paints over the middle of the screen. It needs no
+  dialog role. A custom element with a closed shadow root counts when its name, `id` or class talks about cookies or
+  privacy. While one is open the lock is taken for its own: nothing is reported and no fix runs. Once it is gone, a lock
+  it left behind is reported.
 - Skips: apps that scroll an inner container (their document `scrollHeight` equals `innerHeight`); pages that scroll by
   moving a layer (fullPage.js, Swiper and pagePiling full-page sliders, smooth-scroll libraries): an element under the
   viewport's centre at least 90% of the viewport tall that is transformed or has a running animation or transition,
@@ -1720,3 +1743,33 @@ What the build does where sections 3.25 and 3.26 were not specific, and what the
 - **Recall and false reports** are in RESULTS.md section 24 (the Chromium fixtures, and the demos and templates bench
   run on a development machine). The compat apps and the public sites were not run for these two kinds yet: they
   need the bench workflow (section 15), which loads public sites and is the owner's to start.
+
+### The hand check of 2026-12-25 (branch `fix/visual-false-findings`)
+
+A person looked at 85 findings from 340 public home pages. 12 of the 19 pages the measured checks had called
+seriously broken were not: the numbers were right, the conclusions were not. genclass.dev's page check was corrected
+the same day in the scanner; these are the same rules in the runtime's checks, so an app that installs GenClass stops
+getting them too. How often they happened in installed apps has not been measured. Each rule has a unit test ("hand-check
+regressions" in `test/visual-checks.test.ts`, `test/visual-math.test.ts`, `test/visual-scheduler.test.ts`) and a page in
+`test/browser/visual/fixtures/` with a real fault next to every pattern; the pages were run against 0.3.5 first, where
+every pattern was reported.
+
+- **`text-invisible`** (3.8): a pale "/" between breadcrumb links, a video's fallback text, transparent text whose
+  colour comes from an ancestor's clipped background, the small print of a product mock-up, white on an amber badge.
+  `regress-marks.html`.
+- **`image-broken`, `media-failed`, `image-distorted`** (3.1, 3.3, 3.13): files a lazy loader had not used yet, and the
+  small placeholder it shows until then. `regress-files.html`.
+- **`scroll-lock-stuck`** (3.20): a consent or sign-up window without a dialog role holds the page's scroll until it is
+  answered. This one mattered most: in guard mode with fixes on, the runtime would have released a lock the window
+  holds on purpose. `regress-layer-lock.html`, with fixes on.
+- **`page-blank`** (3.17): a page that rendered late, and an empty `main` with the page's content next to it in the
+  markup and over it on the screen. `regress-empty-main.html`. The report now comes at settle plus 7 s instead of 5 s.
+  `scan` waits for it when the main region shows no text (0.3.5 read the findings too early and missed the blank
+  fixture at both sizes), and the bench waits 2 s longer after planting this fault.
+- **Not carried over:** the page check also leaves out files answered with 401, 403 or 429, because there the site is
+  refusing the scanner. In a visitor's browser those answers are real failures and are still reported.
+- **What these rules can miss:** a lock left behind while a cookie banner is also open, until the banner is answered; a
+  stuck lock under a fixed bar with a link that says "Privacy"; an off-screen picture whose loader never runs; a real
+  text of 1.25 to 1.5:1 on a coloured background; an empty `main` with 20 characters of something else over it. The
+  limits (1.25:1, 9 px, 20 px and four times, 20 characters and 10%) come from one or two pages each.
+- **Not changed:** a mock-up's text drawn below 8 px is still `text-warped`'s "tiny" (3.26).
