@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.7 (2026-12-25)
 
 - **`genclass_scan` is for your own site or one you have permission to check.** The server's instructions and the
   tool's description no longer suggest auditing "a site you do not own", and say that GenClass does not check

@@ -521,7 +521,7 @@ export async function routeShopify(request: Request, url: URL, path: string, env
  * store whose version is not served. So a version is added here when SELF_RUNTIME moves on, and not taken out while a
  * store's `pushed` (shopify_shops) still names it.
  */
-export const EARLIER_RUNTIMES: readonly string[] = ["0.3.0", "0.3.3"];
+export const EARLIER_RUNTIMES: readonly string[] = ["0.3.0", "0.3.3", "0.3.4"];
 
 /** The packages and versions the mirror serves, and nothing else: what runtimeConfig names, or named before. */
 const MIRRORED: readonly string[] = [
