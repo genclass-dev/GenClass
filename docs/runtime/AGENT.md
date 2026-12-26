@@ -134,7 +134,8 @@ lists. It never writes to the event log and never feeds a situation, a decision 
 - **Errors** with their stack (read from the page's own `error` / `unhandledrejection` dispatch of that error, never
   an older one with the same message) and the causal chain (newest first: request keys and user actions).
 - **Snapshots** at quiet points (no event for `settleMs`, default 400 ms; nothing in flight or held; no pending app
-  timer of at most 1 s, so a debounced search is not snapshotted before its request): store fields (registered or
+  timer of at most 1 s, so a debounced search is not snapshotted before its request; no report still waiting for what
+  the page does with a response, for at most two seconds, CONTRACT.md section 8): store fields (registered or
   discovered) as the runtime's redacted summary, at most 1,000 of them and 96,000 characters, taken in an order that
   does not depend on when they were written (registered stores, then discovered component state, then other discovered
   stores such as Redux; shallower paths first, so a cache's deep records go last; then by path), with the count left

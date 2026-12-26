@@ -206,6 +206,7 @@ export function decision(v: unknown): DecisionRec | null {
     if (n !== undefined) d[k] = n;
   }
   if (typeof o.executed === "boolean") d.executed = o.executed;
+  if (o.wroteNothing === true) d.wroteNothing = true;
   d.facts = strs(o.facts, 12, 300);
   return d;
 }
