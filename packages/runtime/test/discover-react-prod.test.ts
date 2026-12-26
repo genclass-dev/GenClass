@@ -168,7 +168,7 @@ describe("autoState React, production build (CONTRACT §4)", () => {
     root.unmount();
   });
 
-  it("no name says what is in the component's own state, or in a field for a secret", async () => {
+  it("no name holds a number that is shown just now, or what is in a field for a secret", async () => {
     delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
     const R = loadReact(true);
@@ -180,18 +180,16 @@ describe("autoState React, production build (CONTRACT §4)", () => {
       return draw(v as never);
     };
     const types = {
-      search: part("search", "", (q) => h("section", { "aria-label": `Results for ${q}` }, h("ul", { "aria-label": "Results" }))),
       cart: part("cart", { items: [] }, (c: { items: { name: string }[] }) => h("ul", { "aria-label": `${c.items.length} items`, name: "basket" }, ...c.items.map((x, key) => h("li", { key, "aria-label": x.name })))),
       card: part("card", 0, (n) => h("div", { "data-testid": "4242 4242 4242 4242" }, n)),
     };
     const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
     root.render(h("main", null, h("input", { autoComplete: "cc-number", defaultValue: "4242424242424242" }), ...Object.entries(types).map(([key, T]) => h(T, { key }))));
     await drain(8);
-    set.search("divorce lawyer");
     set.cart({ items: [{ name: "Blue shirt" }] });
     set.card(1);
     await drain(8);
-    expect(rt.stores().map((s) => s.name).sort()).toEqual(["Component", "basket", "results"]);
+    expect(rt.stores().map((s) => s.name).sort()).toEqual(["Component", "basket"]);
     root.unmount();
   });
 

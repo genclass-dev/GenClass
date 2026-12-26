@@ -114,6 +114,42 @@ describe("DOM user-action observer", () => {
     expect(all).not.toContain("hunter2");
   });
 
+  it("a password input stays one when its text is shown, whatever its label says", async () => {
+    const actions = async (html: string, use: (pw: HTMLInputElement, type: (v: string) => void) => void) => {
+      page(html);
+      const clock = new FakeClock();
+      rt = createRuntime({ clock, global: window, decider: new ScriptedDecider(), report: "silent", observe: { ...OFF, user: true } }) as RuntimeImpl;
+      const pw = document.getElementById("pw") as HTMLInputElement;
+      const type = (v: string) => {
+        pw.value = v;
+        pw.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      document.getElementById("eye")?.addEventListener(pw.dataset.on ?? "click", () => (pw.type = "text"));
+      use(pw, type);
+      await clock.flush();
+      const all = JSON.stringify(rt.history()) + JSON.stringify([...rt.ops.byId.values()].map((o) => ({ d: o.detail, m: o.meta })));
+      expect(all).toContain('type input');
+      rt.destroy();
+      return all;
+    };
+    const eye = document.createElement("div");
+    const press = (...on: string[]) => {
+      for (const t of on) document.getElementById("eye")!.dispatchEvent(new Event(t, { bubbles: true, composed: true }));
+    };
+    eye.innerHTML = `<label for="pw">Passwort</label><input id="pw" type="password"><button id="eye">Anzeigen</button>`;
+    // shown first, by a mouse or by the keyboard, then typed
+    expect(await actions(eye.innerHTML, (_pw, type) => (press("pointerdown", "click"), type("hunter2")))).not.toContain("hunter2");
+    expect(await actions(eye.innerHTML, (_pw, type) => (press("click"), type("hunter2")))).not.toContain("hunter2");
+    // a kit that shows it as the mouse goes down
+    expect(await actions(eye.innerHTML.replace("<input", '<input data-on="mousedown"'), (_pw, type) => (press("pointerdown", "mousedown", "click"), type("hunter2")))).not.toContain("hunter2");
+    // typed, shown by the app itself, typed on
+    expect(await actions(eye.innerHTML, (pw, type) => (type("hunt"), (pw.type = "text"), type("hunter2")))).not.toContain("hunter2");
+    // two tokens (a passkey can fill it too)
+    expect(await actions(`<input id="pw" autocomplete="current-password webauthn" aria-label="Kennwort">`, (_pw, type) => type("hunter2"))).not.toContain("hunter2");
+    // a field for something else is recorded
+    expect(await actions(`<input id="pw" autocomplete="section-cc-blue street-address" aria-label="Adresse"><button id="eye">OK</button>`, (_pw, type) => (press("pointerdown", "click"), type("Main St 1")))).toContain("Main St 1");
+  });
+
   it("records submit, change and Enter", async () => {
     page(`<form aria-label="Checkout"><select id="s" aria-label="Size"><option>S</option><option>M</option></select><input id="t"><button>Pay</button></form>`);
     const clock = new FakeClock();

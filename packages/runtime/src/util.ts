@@ -19,8 +19,8 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 const STRINGIFY_CAP = 65536;
 
 /**
- * Deterministic JSON-like serialization (sorted keys, cycles and exotic values handled), capped in length (`cap`; a
- * value that points back at itself: `cyclic`).
+ * Deterministic JSON-like serialization (sorted keys, cycles and exotic values handled), capped in depth (1,000 levels)
+ * and in length (`cap`; a value that points back at itself: `cyclic`).
  */
 export function stableStringify(v: unknown, cap = STRINGIFY_CAP, cyclic = cap): string {
   const out: string[] = [];
@@ -53,6 +53,9 @@ export function stableStringify(v: unknown, cap = STRINGIFY_CAP, cyclic = cap): 
       cap = Math.min(cap, cyclic);
       return push('"[cycle]"');
     }
+    // `seen` holds the objects on the way here: deeper than this (a chain of steps, each holding the one before) the
+    // stack could overflow, in the middle of the app's own write
+    if (seen.size > 999) return push('"[deep]"');
     seen.add(x);
     if (Array.isArray(x)) {
       push("[");

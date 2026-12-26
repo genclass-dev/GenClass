@@ -53,20 +53,22 @@ function primHash(v: unknown): string {
   return v === null ? "null" : "o:" + hashValue(v);
 }
 
-/** `cyclic`: how many characters count of a value that points back at itself (of all others up to 65,536), next to its own fields. */
+/** `cyclic` (1,000): how many characters count of a value that points back at itself, next to its own fields; of all others 65,536 do. */
 function valueHash(v: unknown, cyclic?: number): string {
   if (!isObj(v)) return primHash(v);
   let s = stableStringify(v, undefined, cyclic);
-  if (cyclic && s.length > cyclic) for (const k of Object.keys(v).sort()) s += isObj((v as Record<string, unknown>)[k]) || primHash((v as Record<string, unknown>)[k]);
+  // cut that early (`…` and a length at the end: what is not cut ends with a bracket or a quote, however long it is)
+  if (!s[2_000] && /\d$/.test(s)) for (const k of Object.keys(v).sort()) s += isObj((v as Record<string, unknown>)[k]) || primHash((v as Record<string, unknown>)[k]);
   return "o:" + fnv1a(s);
 }
 
 /**
  * Elements that point at each other (a tree whose nodes know their parent) each stand for all of them: at up to 65,536
- * characters each, 1,000 are 65 million. So of more than 100 elements only the first 1,000 characters of each and its
- * own fields count, but for the sampled ones, which are how a change in place is noticed.
+ * characters each, 1,000 are 65 million. So of more than 100 such elements only the first 1,000 characters of each and
+ * its own fields count, but for the first one, which shows a change made in place in the others. Any other element has
+ * the same hash wherever it stands.
  */
-const elementHash = (v: unknown, i: number, n: number, samples: number[]): string => valueHash(v, n > 100 && !samples.includes(i) ? 1_000 : undefined);
+const elementHash = (v: unknown, i: number, n: number): string => valueHash(v, n > 100 && i ? 1_000 : undefined);
 
 /** The element's content is still what `hash` was made from (in full or not: it may have been at another position). */
 const unchanged = (v: object, hash: string | undefined): boolean => valueHash(v, 1_000) === hash || valueHash(v) === hash;
@@ -105,7 +107,6 @@ function arrayLeaf(arr: unknown[], prev: Leaf | undefined): Leaf {
     if (same && sampleClean((i) => arr[i], (i) => refs![i], (i) => p.elems![i], n)) return p;
   }
   const elems: string[] = new Array(n);
-  const samples = samplePositions(n);
   let same = !!p && refs!.length === n;
   let byRef: Map<unknown, string> | null = null;
   for (let i = 0; i < n; i++) {
@@ -128,11 +129,11 @@ function arrayLeaf(arr: unknown[], prev: Leaf | undefined): Leaf {
         continue;
       }
     }
-    elems[i] = elementHash(el, i, n, samples);
+    elems[i] = elementHash(el, i, n);
   }
   // elements that kept their reference may have been mutated in place: re-check a few of them
   if (refs && !sampleClean((i) => arr[i], (i) => refs[i], (i) => elems[i], n)) {
-    for (let j = 0; j < n; j++) if (isObj(arr[j])) elems[j] = elementHash(arr[j], j, n, samples);
+    for (let j = 0; j < n; j++) if (isObj(arr[j])) elems[j] = elementHash(arr[j], j, n);
     same = false;
   }
   if (same && p) return p;
@@ -170,7 +171,6 @@ function objectLeaf(obj: Record<string, unknown>, prev: Leaf | undefined): Leaf 
     if (same && sampleClean((i) => obj[keys[i]], (i) => old[keys[i]], (i) => p.khash!.get(keys[i]), keys.length)) return p.src === obj ? p : { ...p, src: obj };
   }
   const khash = new Map<string, string>();
-  const samples = samplePositions(keys.length);
   let same = !!p && p.keys!.length === keys.length;
   keys.forEach((k, i) => {
     const v = obj[k];
@@ -178,12 +178,12 @@ function objectLeaf(obj: Record<string, unknown>, prev: Leaf | undefined): Leaf 
       khash.set(k, p!.khash!.get(k)!);
       if (same && p!.keys![i] !== k) same = false;
     } else {
-      khash.set(k, elementHash(v, i, keys.length, samples));
+      khash.set(k, elementHash(v, i, keys.length));
       same = false;
     }
   });
   if (old && !sampleClean((i) => obj[keys[i]], (i) => old[keys[i]], (i) => khash.get(keys[i]), keys.length)) {
-    keys.forEach((k, i) => isObj(obj[k]) && khash.set(k, elementHash(obj[k], i, keys.length, samples)));
+    keys.forEach((k, i) => isObj(obj[k]) && khash.set(k, elementHash(obj[k], i, keys.length)));
     same = false;
   }
   if (same && p) return { ...p, src: obj };

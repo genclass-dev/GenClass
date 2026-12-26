@@ -183,7 +183,10 @@ export function describeElement(el: Element | null): string {
   return name ? `${role} "${name}"` : role;
 }
 
-const SENSITIVE_AUTOCOMPLETE = /^(cc-|one-time-code$|current-password$|new-password$)/i;
+const SENSITIVE_AUTOCOMPLETE = /(^|\s)(cc-|one-time-code|current-password|new-password)/i;
+
+/** Password inputs seen so far: "show password" makes one a text input, and it still holds a password. */
+const passwords = new WeakSet<Element>();
 
 /**
  * Whether a field holds a secret by its semantics: a password input, a card/one-time-code autocomplete hint, or a
@@ -191,16 +194,15 @@ const SENSITIVE_AUTOCOMPLETE = /^(cc-|one-time-code$|current-password$|new-passw
  */
 export function isSensitiveField(el: Element | null): boolean {
   if (!el || !el.tagName) return false;
-  const tag = el.tagName.toLowerCase();
-  if (tag === "input" && ((el as HTMLInputElement).type || "").toLowerCase() === "password") return true;
-  const ac = (el.getAttribute("autocomplete") ?? "").trim().split(/\s+/).pop() ?? "";
-  if (ac && SENSITIVE_AUTOCOMPLETE.test(ac)) return true;
-  const names = [el.getAttribute("name"), el.id, el.getAttribute("aria-label"), el.getAttribute("placeholder")];
-  const labels = (el as HTMLInputElement).labels;
-  if (labels) for (const l of Array.from(labels)) names.push(labelText(l));
+  if ((el as HTMLInputElement).type === "password") passwords.add(el);
+  if (passwords.has(el)) return true;
+  if (SENSITIVE_AUTOCOMPLETE.test(el.getAttribute("autocomplete") ?? "")) return true;
   const host = shadowRootOf(el)?.host;
-  if (host) names.push(host.getAttribute("label"), host.getAttribute("name"), host.getAttribute("aria-label"));
-  return names.some((n) => !!n && isSensitiveName(n));
+  return [
+    ...["name", "id", "aria-label", "placeholder"].map((k) => el.getAttribute(k)),
+    ...Array.from((el as HTMLInputElement).labels ?? [], (l) => labelText(l)),
+    ...["label", "name", "aria-label"].map((k) => host?.getAttribute(k)),
+  ].some((n) => !!n && isSensitiveName(n));
 }
 
 function asElement(t: unknown): Element | null {
@@ -383,6 +385,8 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
         for (const [t, fn] of local) sr.addEventListener(t, fn, opts);
         if (WR) shadowRoots.push(new WR(sr));
       }
+      // before the app hears of a press that shows a password: isSensitiveField remembers the input
+      if (/^(pointerdown|click)$/.test(e.type)) doc.querySelectorAll("[type=password]").forEach((x) => isSensitiveField(x));
     } catch {
       /* a root that cannot be listened on is not observed */
     }

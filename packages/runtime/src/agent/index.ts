@@ -166,6 +166,9 @@ function urlParam(g: Record<string, unknown>, name: string): string | null {
   }
 }
 
+/** Password fields seen: "show password" makes a text field of one. */
+const passwords = new WeakSet<Element>();
+
 /**
  * A field whose value never leaves the page: password, hidden and file inputs, card and one-time-code autocomplete
  * tokens, anything inside `[data-genclass-ignore]`, and names, ids, labels or placeholders that name a secret (the DOM
@@ -174,7 +177,8 @@ function urlParam(g: Record<string, unknown>, name: string): string | null {
 function secretField(el: Element): boolean {
   const i = el as HTMLInputElement;
   const type = (i.type || "").toLowerCase();
-  if (type === "password" || type === "hidden" || type === "file") return true;
+  if (type === "password") passwords.add(el);
+  if (passwords.has(el) || type === "hidden" || type === "file") return true;
   const ac = String(i.autocomplete || el.getAttribute("autocomplete") || "").toLowerCase().trim().split(/\s+/).pop() ?? "";
   if (/^(cc-|one-time-code$|current-password$|new-password$)/.test(ac)) return true;
   try {

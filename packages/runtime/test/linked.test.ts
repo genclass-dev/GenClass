@@ -1,7 +1,9 @@
 // State whose objects point at each other, a tree whose nodes know their parent for one (CONTRACT §4, src/state/fields.ts):
-// each of them stands for all the others, so hashing every one in full costs the square of their number.
+// each of them stands for all the others, so hashing every one in full costs the square of their number. What is done
+// about that must not be felt by rows that point at nothing, however long they are.
 import { describe, expect, it } from "vitest";
-import { diffLeaves, flatten } from "../src/state/fields.js";
+import { changeText, diffLeaves, flatten } from "../src/state/fields.js";
+import { setup } from "./helpers.js";
 
 interface Folder {
   id: number;
@@ -61,6 +63,17 @@ describe("state whose objects point at each other (CONTRACT §4)", () => {
     expect(added(diffLeaves(shorter, flatten("t", t, shorter))[0].delta)).toEqual([1, 0]);
   });
 
+  it.each(["a list", "a collection by id"])("the same objects sent again after one was removed by hand are no change: %s", (how) => {
+    const as = (list: Folder[]) => (how === "a list" ? list : Object.fromEntries(list.map((f) => [`f${f.id}`, f])));
+    const t = tree(300);
+    for (const i of [299, 150, 37, 1]) {
+      const all = flatten("t", as(t));
+      t.splice(i, 1);
+      const less = flatten("t", as(t), all);
+      expect([i, diffLeaves(all, less).length, diffLeaves(less, flatten("t", structuredClone(as(t)), less)).length]).toEqual([i, 1, 0]);
+    }
+  });
+
   it("one of 100 orders whose lines know their order is compared to its end", () => {
     const orders = (last: number) =>
       Array.from({ length: 100 }, (_, id) => {
@@ -92,5 +105,55 @@ describe("state whose objects point at each other (CONTRACT §4)", () => {
     const rows = (last: string) => Array.from({ length: 50 }, (_, id) => ({ id, notes: Array.from({ length: 400 }, (_, i) => `note ${i} of ${id}`), z: id === 20 ? last : "" }));
     expect(seen(rows("a"), rows("a"))).toEqual([]);
     expect(seen(rows("a"), rows("b"))).toHaveLength(1);
+  });
+});
+
+describe("long rows that point at nothing (CONTRACT §4)", () => {
+  // about 1,400 characters each, as an API sends articles, products or messages
+  const row = (id: number) => ({ id, title: `Article ${id}`, body: `${id} ${"lorem ipsum dolor sit amet ".repeat(50)}` });
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i + 1));
+  const byId = (list: { id: number }[]) => Object.fromEntries(list.map((r) => [`a${r.id}`, r]));
+  const text = (before: ReturnType<typeof flatten>, after: unknown) => diffLeaves(before, flatten("t", after, before)).map((c) => changeText(c, (_p, v) => v));
+
+  it.each([99, 100, 101, 150, 400])("%s of them: one more is one more, and another order is another order", (n) => {
+    const before = flatten("t", rows(n));
+    expect(text(before, rows(n + 1))).toEqual([expect.stringMatching(new RegExp(`^${n} → ${n + 1} items: added \\{id: ${n + 1}, [^}]*\\}$`))]);
+    expect(text(before, rows(n).reverse())).toEqual([`${n} items, reordered`]);
+    expect(text(before, rows(n).map((r) => (r.id === 60 ? { ...r, title: "New" } : r)))).toEqual([expect.stringMatching(new RegExp(`^${n} items, 1 changed: \\{id: 60[^}]*\\}$`))]);
+    expect(text(flatten("t", byId(rows(n))), byId(rows(n + 1)))).toEqual([expect.stringMatching(new RegExp(`^${n} → ${n + 1} entries: added a${n + 1}: `))]);
+  });
+
+  it.each(["a list", "a collection by id"])("an answer with what the page shows already is no change: %s", (how) => {
+    const as = (list: { id: number }[]) => (how === "a list" ? list : byId(list));
+    const all = rows(150);
+    const before = flatten("t", as(all));
+    for (const now of [all.filter((r) => r.id !== 5), all.slice(1), [row(999), ...all], [...all].reverse(), all.slice(0, 100)]) {
+      const mine = flatten("t", as(now), before);
+      expect(diffLeaves(mine, flatten("t", JSON.parse(JSON.stringify(as(now))), mine))).toEqual([]);
+    }
+  });
+});
+
+describe("a chain of steps, each holding the one before (CONTRACT §4)", () => {
+  interface Step {
+    text: string;
+    before: Step | null;
+  }
+  const chain = (n: number, last = "") => {
+    let s: Step | null = null;
+    for (let i = 0; i < n; i++) s = { text: `step ${i}${i === n - 1 ? last : ""}`, before: s };
+    return s;
+  };
+
+  it("of any length is written as the app asked, and the newest step counts", () => {
+    const { rt } = setup({ mode: "observe" });
+    const undo = rt.atom<Step | null>("undo", null);
+    for (const n of [10, 900, 3000, 50_000]) {
+      const s = chain(n);
+      undo.set(s);
+      expect(undo.get()).toBe(s);
+      expect(seen({ undo: chain(n) }, { undo: s })).toEqual([]);
+      expect(seen({ undo: chain(n, "!") }, { undo: s })).toHaveLength(1);
+    }
   });
 });

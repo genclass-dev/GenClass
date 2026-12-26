@@ -133,6 +133,79 @@ const pages: Record<string, Page> = {
     },
     use: async () => (await type($("input"), CARD), await type($("input", 1), "Ann")),
   },
+  "typed twice, beside the countries of a select": {
+    secret: "hunter2",
+    left: { state0: expect.objectContaining({ email: "", password: "[redacted]", confirm: "[redacted]", next: { again: "[redacted]" } }) },
+    page: (h, { useState }) => () => {
+      const [f, setF] = useState({ countries: Array.from({ length: 249 }, (_, i) => ({ code: `C${i}`, name: `Country ${i}` })), email: "", password: "", confirm: "", next: { again: "" } });
+      const field = (k: "password" | "confirm") => h("input", { key: k, type: "password", value: f[k], onChange: (e: E) => setF({ ...f, [k]: e.target.value, next: { again: e.target.value } }) });
+      return h("form", null, h("select", null, f.countries.map((c: { code: string; name: string }) => h("option", { key: c.code }, c.name))), field("password"), field("confirm"));
+    },
+    use: async () => (await type($("input"), "hunter2"), await type($("input", 1), "hunter2")),
+  },
+  "beside many products kept by their id": {
+    secret: "hunter2",
+    left: { state0: expect.objectContaining({ password: "[redacted]", confirm: "[redacted]" }) },
+    page: (h, { useState }) => () => {
+      const [f, setF] = useState({ byId: Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`p${i}`, { name: `Product ${i}` }])), password: "", confirm: "" });
+      return h("form", null, h("input", { type: "password", value: f.password, onChange: (e: E) => setF({ ...f, password: e.target.value, confirm: e.target.value }) }));
+    },
+    use: () => type($("input"), "hunter2"),
+  },
+  "a code in six inputs, handed over whole as they go": {
+    secret: ["483920", JSON.stringify([..."483920"])],
+    left: { state0: Array(6).fill("[redacted]"), state1: "[redacted]" },
+    page: (h, { useState }) => () => {
+      const [boxes, setBoxes] = useState(["", "", "", "", "", ""]);
+      const [code, setCode] = useState("");
+      const typed = (i: number, x: string) => {
+        const next = boxes.map((y: string, j: number) => (j === i ? x : y));
+        setBoxes(next);
+        if (next.every(Boolean)) setCode(next.join(""));
+      };
+      return code ? h("p", null, "One moment") : h("main", null, boxes.map((x: string, i: number) => h("input", { key: i, autoComplete: "one-time-code", value: x, onChange: (e: E) => typed(i, e.target.value) })));
+    },
+    use: async () => {
+      for (const [i, x] of [..."483920"].entries()) await put($("input", i), x);
+    },
+  },
+  "a new PIN after the old one, four inputs each": {
+    secret: ["1974", "8036"],
+    left: { state0: { old: "[redacted]", next: "[redacted]" } },
+    page: (h, { useState }) => () => {
+      const [, setPins] = useState({ old: "", next: "" });
+      const pin = (at: number) => [0, 1, 2, 3].map((i) => $("input", at + i).value).join("");
+      const boxes = (at: number) => [0, 1, 2, 3].map((i) => h("input", { key: at + i, "aria-label": "PIN", defaultValue: "", onChange: () => setPins({ old: pin(0), next: pin(4) }) }));
+      return h("form", null, boxes(0), boxes(4));
+    },
+    use: async () => {
+      for (const [i, x] of [..."19748036"].entries()) await put($("input", i), x);
+    },
+  },
+  "a card number in four inputs, sent as text and as a number": {
+    secret: CARD,
+    left: { state0: { number: "[redacted]", n: "[redacted]" } },
+    page: (h, { useState }) => () => {
+      const [, setSent] = useState({ number: "", n: 0 });
+      const all = () => [0, 1, 2, 3].map((i) => $("input", i).value).join("");
+      return h("main", null, ...[0, 1, 2, 3].map((i) => h("input", { key: i, autoComplete: "cc-number", defaultValue: "" })), h("button", { onClick: () => setSent({ number: all(), n: Number(all()) }) }));
+    },
+    use: async () => {
+      for (let i = 0; i < 4; i++) await type($("input", i), CARD.slice(0, 4));
+      await click();
+    },
+  },
+  "a card number behind a mask, kept as digits": {
+    secret: CARD.slice(0, 4),
+    left: { state0: "[redacted]" },
+    page: (h, { useState }) => () => {
+      const [, setDigits] = useState("");
+      return h("input", { autoComplete: "cc-number", defaultValue: "", onChange: (e: E) => setDigits(e.target.value.replace(/\D/g, "")) });
+    },
+    use: async () => {
+      for (let i = 3; i <= 16; i++) await put($("input"), CARD.slice(0, i).padEnd(16, "_").replace(/(.{4})(?=.)/g, "$1 "));
+    },
+  },
   "there when the page came, and cleared by the first change": {
     secret: "hunter2",
     left: { state0: { code: "[redacted]" } },

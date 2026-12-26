@@ -127,7 +127,7 @@ const isEmpty = (v: unknown): boolean => (Array.isArray(v) ? !v.length : isPlain
  * into a card number or a code; "" when fewer than three are left.
  */
 const keyOf = (v: unknown): string => {
-  const t = String(v).slice(0, 99).replace(/[\s()+,./-]/g, "");
+  const t = String(v).slice(0, 99).replace(/[\s()+,./_-]/g, "");
   return t[2] ? fnv1a(t) + t.length : "";
 };
 
@@ -147,17 +147,16 @@ function camel(s: string): string {
 
 /**
  * What a component instance renders, as a name: its first element's id, data-testid, first data-* attribute, aria-label
- * or name. Not an aria-label that says what it shows just now: one with a number ("3 items") or with a text the
- * instance holds in its state (`own`: "Results for tea").
+ * (not one with a number, which counts what the instance shows just now: "3 items") or name.
  */
-export function labelOf(el: Element, own: unknown[] = []): string {
+export function labelOf(el: Element): string {
   const id = el.getAttribute("id");
   if (id && !/\d{3,}|^:r|^«|^_r_/i.test(id)) return camel(id); // not React's useId ids
   const t = el.getAttribute("data-testid") ?? el.getAttribute("data-test");
   if (t) return camel(t);
   for (const { name } of Array.from(el.attributes ?? []).slice(0, 24)) if (name.startsWith("data-") && !GENERIC_DATA.test(name)) return camel(name.slice(5));
   let a = el.getAttribute("aria-label");
-  if (!a || /\d/.test(a) || own.some((x) => typeof x === "string" && x[2] && a!.includes(x))) a = el.getAttribute("name");
+  if (!a || /\d/.test(a)) a = el.getAttribute("name");
   if (a && a.length <= 40) return camel(a);
   return "";
 }
@@ -165,7 +164,7 @@ export function labelOf(el: Element, own: unknown[] = []): string {
 const HOST_COMPONENT = 5;
 
 /** The first label among the first elements a fiber renders (depth-first: up to 8 elements, 64 fibers). */
-function hostLabel(f: Fiber, own: unknown[]): string {
+function hostLabel(f: Fiber): string {
   try {
     const stack: Fiber[] = [];
     let c: Fiber | null = f.child;
@@ -174,7 +173,7 @@ function hostLabel(f: Fiber, own: unknown[]): string {
       if (c.tag === HOST_COMPONENT) {
         hosts++;
         const el = c.stateNode as Element | null;
-        const l = el && typeof el.getAttribute === "function" ? labelOf(el, own) : "";
+        const l = el && typeof el.getAttribute === "function" ? labelOf(el) : "";
         if (l) return l;
       }
       if (c.sibling) stack.push(c.sibling);
@@ -484,15 +483,17 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
    * outlives the input, or is made in the commit that takes the input away.
    */
   const held = new Set<string>();
-  /** What the input holds when it is one for a secret, else "". */
-  const secretIn = (el: HTMLInputElement): string => {
-    // looked at once, and again when it is a password input by now ("show password" makes it a text input: still one)
-    if (el.type === "password" || !sensitive.has(el)) sensitive.set(el, isSensitiveField(el));
-    const v = (sensitive.get(el) && el.value) || "";
+  const hold = (v: string): string => {
     const k = keyOf(v);
     if (held.size > 999) held.clear();
     if (k) held.add(k);
     return v;
+  };
+  /** What the input holds when it is one for a secret, else "". */
+  const secretIn = (el: HTMLInputElement): string => {
+    // looked at once, and again when it is a password input by now ("show password" makes it a text input: still one)
+    if (el.type === "password" || !sensitive.has(el)) sensitive.set(el, isSensitiveField(el));
+    return hold((sensitive.get(el) && el.value) || "");
   };
   /** The page's fields: live lists, which the browser searches the page for only after elements came or went. */
   let fields: HTMLCollectionOf<Element>[];
@@ -501,19 +502,28 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const secrets = (): Set<string> => {
     if (secretsMemo) return secretsMemo;
     const out = new Set<string>();
+    let runs: string[] = [];
     try {
       fields ??= ["input", "textarea"].map((t) => doc.getElementsByTagName(t));
-      for (const list of fields) for (const el of Array.from(list).slice(0, 300)) out.add(secretIn(el as HTMLInputElement));
+      for (const list of fields)
+        for (const el of Array.from(list).slice(0, 300)) {
+          const v = secretIn(el as HTMLInputElement);
+          if (!v) continue;
+          out.add(v);
+          // a code or a card number typed over several boxes (6 characters in each at most): what up to 8 neighbours of
+          // one length hold together
+          runs = !v[6] && v.length === runs[runs.length - 1]?.length ? [...runs.slice(-7).map((r) => hold(r + v)), v] : [v];
+        }
     } catch {
       /* no secrets known */
     }
-    out.delete("");
     return (secretsMemo = out);
   };
   /** Typed, pasted or filled in: noted before the app hears of it. */
   const onInput = (e: Event): void => {
     try {
-      if (active) secretIn((e.composedPath?.()[0] ?? e.target) as HTMLInputElement);
+      if (active && secretIn((e.composedPath?.()[0] ?? e.target) as HTMLInputElement)) secrets();
+      secretsMemo = null;
     } catch {
       /* never break an input */
     }
@@ -521,11 +531,13 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   doc.addEventListener?.("input", onInput, true);
 
   /**
-   * The value as recorded: what a sensitive input holds or held is redacted, wherever it is among the value's first 512
-   * parts, and from then on so is all that comes to the same place of this instance.
+   * The value as recorded: what a sensitive input holds or held is redacted, and from then on so is all that comes to
+   * the same place of this instance. Looked at are 512 parts of the value, an object's texts and numbers before the
+   * objects in it, and 512 more in its lists (`left`): a long one (countries) takes nothing from what stands beside it.
    */
-  const recordable = (rec: InstRec, at: string, v: unknown, depth = 0, left = { n: 512 }): unknown => {
+  const recordable = (rec: InstRec, at: string, v: unknown, depth = 0, left = [512, 512]): unknown => {
     if (rec.secret.has(at)) return REDACTED;
+    if (--left[+at.includes("[")] < 0) return v;
     const text = typeof v === "string";
     if (text || typeof v === "number") {
       // One or two characters are in much other state too: compared only where a form keeps what is typed. A number: from
@@ -537,13 +549,14 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     const list = Array.isArray(v);
     if (!(list || isPlainObject(v)) || !(secrets().size || held.size)) return v;
     let out: AnyObj | undefined;
-    // (`for in` would list all of a big array's positions first)
-    for (const k of list ? v.keys() : Object.keys(v as AnyObj)) {
-      if (--left.n < 0) break;
-      const x = (v as AnyObj)[k];
-      const y = recordable(rec, list ? `${at}[]` : `${at}.${k}`, x, list && typeof x === "string" ? 0 : depth + 1, left);
-      if (!Object.is(x, y)) (out ??= (list ? v.slice() : { ...v }) as AnyObj)[k] = y;
-    }
+    const keys = Object.keys(list ? v.slice(0, 512) : v).slice(0, 512);
+    for (const deep of [false, true])
+      for (const k of keys) {
+        const x = (v as AnyObj)[k];
+        if ((typeof x === "object") !== deep) continue;
+        const y = recordable(rec, list ? `${at}[]` : `${at}.${k}`, x, list && typeof x === "string" ? 0 : depth + 1, left);
+        if (!Object.is(x, y)) (out ??= (list ? v.slice() : { ...v }) as AnyObj)[k] = y;
+      }
     return out ?? v;
   };
 
@@ -560,9 +573,9 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     let s = 0;
     let e = 0;
     let hp = p as Hook | null;
-    for (let h = first as Hook | null, n = 0; h && typeof h === "object" && n < 128; h = h.next, hp = hp && typeof hp === "object" ? hp.next : null, n++) {
+    for (let h = first as Hook | null, n = 0; h && n < 128; h = h.next, hp = hp?.next ?? null, n++) {
       const q = h.queue as AnyObj | null;
-      if (!q || typeof q !== "object") continue;
+      if (!q) continue;
       if (typeof q.dispatch === "function" && typeof q.lastRenderedReducer === "function") {
         if (s++ < MAX_HOOK_FIELDS && !isTransitionFlag(h)) cb(`state${s - 1}`, h, hp);
       } else if (typeof q.getSnapshot === "function" && !("dispatch" in q) && e++ < MAX_HOOK_FIELDS) cb(`external${e - 1}`, h, hp);
@@ -582,7 +595,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const instOf = (f: Fiber, p: Fiber, cls: boolean, token = false): InstRec | null => {
     const key = cls ? (f.stateNode as object | null) : f;
     if (!key) return null;
-    let rec = insts.get(key) ?? (cls ? undefined : insts.get(p));
+    let rec = insts.get(key) ?? insts.get(p);
     if (rec) {
       insts.set(key, rec);
       return rec;
@@ -599,10 +612,12 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   };
 
   /** The instance's slot is free again: it unmounted, or it holds nothing that can be recorded. */
-  const release = (rec: InstRec, f: Fiber): void => {
-    const { owners } = rec.type;
-    if (owners[rec.slot] === rec) owners[rec.slot] = null;
-    for (const k of [f, f.alternate, f.stateNode]) insts.delete(k as object);
+  const release = (f: Fiber): void => {
+    for (const k of [f, f.alternate, f.stateNode] as object[]) {
+      const rec = insts.get(k);
+      if (rec) rec.type.owners[rec.slot] = null;
+      insts.delete(k);
+    }
   };
 
   const storeOf = (u: Pending): ObservedStore | null => {
@@ -614,7 +629,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     // a minified name ("e", "Xt") or none says nothing: name the store after what the instance renders (data-*, id, aria-label)
     let b = tr.base;
     if (tr.minified) {
-      const l = storeBase(hostLabel(u.fiber, Object.values(u.next)));
+      const l = storeBase(hostLabel(u.fiber));
       if (l && !held.has(keyOf(l))) b = l;
     }
     // instance slots: Name, Name_2, Name_3 (a second component type with the same name is deduplicated by the host)
@@ -646,8 +661,15 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     prev: AnyObj;
     next: AnyObj;
     /** field -> captured writer */
-    writers: Map<string, Captured | null>;
+    writers: Map<string, Captured | undefined>;
   }
+
+  /** Who called this setter or updater last, once. */
+  const take = (key: unknown): Captured | undefined => {
+    const w = pending.get(key as object);
+    pending.delete(key as object);
+    return w;
+  };
 
   const visit = (f: Fiber, p: Fiber, out: Pending[]): void => {
     if (f.memoizedState === p.memoizedState) return;
@@ -657,11 +679,10 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       if (!isPlainObject(s)) return;
       const rec = instOf(f, p, true);
       if (!rec) return;
-      const w = pending.get(f.stateNode as object) ?? null;
-      if (w) pending.delete(f.stateNode as object);
+      const w = take(f.stateNode);
       const prev = isPlainObject(p.memoizedState) ? (p.memoizedState as AnyObj) : {};
       const next = s as AnyObj;
-      const writers = new Map<string, Captured | null>();
+      const writers: Pending["writers"] = new Map();
       for (const k in next) if (!Object.is(next[k], prev[k])) writers.set(k, w);
       for (const k in prev) if (!(k in next)) writers.set(k, w);
       if (writers.size) out.push({ rec, fiber: f, prev, next, writers });
@@ -670,21 +691,18 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (tag !== FUNCTION && tag !== FORWARD_REF && tag !== SIMPLE_MEMO && tag !== INDETERMINATE) return;
     // compare the two hook lists in step
     let token = true;
-    const writers = new Map<string, Captured | null>();
+    const writers: Pending["writers"] = new Map();
     eachHook(f.memoizedState, p.memoizedState, (name, h, hp) => {
       if (hp && Object.is(h.memoizedState, hp.memoizedState)) return;
-      const setter = (h.queue as AnyObj).dispatch as object | undefined;
-      const w = (setter && pending.get(setter)) ?? null;
-      if (w) pending.delete(setter!);
       token &&= isEmpty(h.memoizedState) && isEmpty(hp?.memoizedState);
-      writers.set(name, w);
+      writers.set(name, take((h.queue as AnyObj).dispatch));
     });
     const rec = writers.size ? instOf(f, p, false, token) : null;
     if (rec) out.push({ rec, fiber: f, prev: hookFields(p.memoizedState), next: hookFields(f.memoizedState), writers });
   };
 
   const record = (list: Pending[]): void => {
-    let fallback: Captured | null | undefined;
+    let fallback: Captured | null = null;
     for (const u of list) {
       const rec = u.rec;
       // first change of this instance: its previous values are where the store starts (or what a remount overwrites)
@@ -695,20 +713,18 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       for (const [k, w] of u.writers) {
         // a value that is not app data (any more): the field keeps its last data value
         if (rec.rejected.has(k) || (!(k in nextF) && !(k in base)) || Object.is(nextF[k], base[k])) continue;
-        const ws = w ?? (fallback === undefined ? (fallback = host.capture()) : fallback);
+        const ws = w ?? (fallback ??= host.capture());
         const keys = groups.get(ws);
         if (keys) keys.push(k);
         else groups.set(ws, [k]);
       }
       if (!groups.size) {
         // nothing recordable changed: no store for it (yet), and the only slot of an extra type goes to another instance
-        if (rec.type.extra && !rec.started) release(rec, u.fiber);
+        if (rec.type.extra && !rec.started) release(u.fiber);
         continue;
       }
-      if (!rec.started) {
-        rec.started = true;
-        rec.values = base;
-      }
+      rec.started = true;
+      rec.values = base;
       const st = storeOf(u);
       if (!st) continue;
       const ordered = [...groups].sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0));
@@ -776,9 +792,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
 
   const onUnmount = (fiber: unknown): void => {
     try {
-      const f = fiber as Fiber | null;
-      const rec = f && (insts.get(f) ?? insts.get(f.alternate as object) ?? insts.get(f.stateNode as object));
-      if (rec) release(rec, f);
+      if (fiber) release(fiber as Fiber);
     } catch (e) {
       fail("an unmount", e);
     }
