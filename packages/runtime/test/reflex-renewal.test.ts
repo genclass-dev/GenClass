@@ -14,12 +14,12 @@ const nobody = () => ({ status: { state: "off" }, ready: () => Promise.reject(ne
 const PARTS = ["/api/me", "/api/cart", "/api/news"];
 
 /** How often the login is renewed when `latencies.length` parts of a page are refused, and how many of them load after it. */
-async function renewed(mode: "observe" | "guard" | "heal", latencies: number[], slow: number, presses = 1): Promise<[renewals: number, loaded: number]> {
+async function renewed(mode: "observe" | "guard" | "heal", latencies: number[], slow: number, presses = 1, requests?: object): Promise<[renewals: number, loaded: number]> {
   const clock = new FakeClock();
   const server = new FakeServer(clock);
   const g = makeGlobal(server);
   const provider = new ReflexProvider(nobody);
-  const rt = createRuntime({ clock, global: g, decider: provider, mode, report: "silent", telemetry: false, observe: OBSERVE } as never) as RuntimeImpl;
+  const rt = createRuntime({ clock, global: g, decider: provider, mode, report: "silent", telemetry: false, observe: OBSERVE, requests } as never) as RuntimeImpl;
   provider.rt = rt;
   await rt.ready;
   const fetch = g.fetch as typeof globalThis.fetch;
@@ -52,6 +52,10 @@ for (const mode of ["guard", "heal"] as const)
 it("also when two presses found it out", async () => {
   expect(await renewed("observe", [80, 95], 300, 2)).toEqual([2, 2]);
   expect(await renewed("heal", [80, 95], 300, 2)).toEqual([1, 2]);
+});
+
+it("an address under requests.protect: every renewal is sent (an access token that is good for one call)", async () => {
+  for (const mode of ["guard", "heal"] as const) expect(await renewed(mode, [80, 95], 300, 1, { protect: [/\/session$/] })).toEqual([2, 2]);
 });
 
 describe("what is no renewal is sent, however alike", () => {

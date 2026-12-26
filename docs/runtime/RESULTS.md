@@ -1923,6 +1923,8 @@ limit 100.95); `main`, whose first load still holds the situation code, has 109.
 - The 24 sealed apps were written for this test, by the people who wrote GenClass. No customer's page was part of a test.
 - Everything ran in Chromium on one machine.
 - Of 399 visits that would have ended right, 4 ended wrong with `heal` (0.3.5: 7). The goal was at most 1.
+- `guard` and `heal` send one login renewal for all requests refused at once. That is right where a second renewal ends the session, and
+  signs the visitor out of an app whose access tokens are good for one call only (switch: `requests.protect`). No app in the exam works like that.
 - Seven of eight names are right. The eighth is a real problem with the wrong name, or no problem at all.
 - Start with reports (`observe`), then `guard`.
 

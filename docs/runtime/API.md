@@ -672,7 +672,9 @@ hears it, and the browser does not follow the link, tick the box or send the for
 - *The one exception is the renewal of a login.* When several requests are refused with a 401 and each of them renews the
   login, one renewal is sent and all of them get its answer: a second one often ends the session that the first one got.
   Both renewals must come directly from requests that were refused before the new login was there, and go to another address
-  than those. A refused write that is sent again is no renewal, and is sent.
+  than those. A refused write that is sent again is no renewal, and is sent. **If your access tokens are good for one call
+  only**, each of those requests needs a renewal of its own, and sharing one signs the visitor out: name the renewal's address
+  in `requests.protect`.
 - *A twin that hangs.* A request that waits for its twin's answer gives up and is sent itself: after 8 s when a repeat
   would do its work twice (a POST without an idempotency key), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
   while there is no baseline), counted from the start of the twin, and at least 500 ms. This wait is not part of
