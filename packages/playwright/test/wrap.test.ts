@@ -13,7 +13,7 @@ import { RUNTIME_PATH } from "../src/chaos.js";
 import { AGENT_URL, BINDING, CONTEXT_BINDING, install } from "../src/install.js";
 import { parseRaces } from "../src/schema.js";
 import { REGISTER_KEY, startGenClass, type GenClassOptions, type TestInfoLike } from "../src/session.js";
-import { ATTACH_CAP_MS, hookOf, HOOK_NOTE, mergePageStates, OUTLIVED_NOTE, WRAPPED, Wrapper } from "../src/wrap.js";
+import { ATTACH_CAP_MS, hookOf, HOOK_NOTE, OUTLIVED_NOTE, WRAPPED, Wrapper } from "../src/wrap.js";
 import { fakePlaywright, fakeRuntimeDir, fakeTestInfo, PAGE_OK, type FakeContext, type FakePlaywright } from "./helpers.js";
 
 let root = "";
@@ -312,8 +312,7 @@ describe("wrap: one file per test, written before the context closes", () => {
     const page = await context.newPage();
     const popup = await context.newPage();
     popup.state = null; // about:blank: no collector
-    context.push({ t: "status", mode: "observe", model: { state: "off", name: "none" } });
-    context.push({ t: "agent", ok: true, reason: null });
+    context.push({ t: "page", first: true, ...PAGE_OK, model: { state: "off", name: "none" } });
     context.push({ t: "witness", witness: witness(1) });
     pw.log.length = 0;
     await context.close({ reason: "Test ended." });
@@ -340,7 +339,7 @@ describe("wrap: one file per test, written before the context closes", () => {
       mode: "observe",
       model: { state: "off" },
       chaos: null,
-      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false },
+      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false, recorded: 1 },
       location: { file: "tests/checkout.spec.ts", line: 7 },
     });
     expect(notes).toEqual([]);
@@ -367,7 +366,7 @@ describe("wrap: one file per test, written before the context closes", () => {
     await b.close();
     expect(files()).toEqual([FILE]);
     expect((read(FILE).signatures as { sig: string }[]).map((s) => s.sig)).toEqual(["request|duplicate|POST /api/orders", "witness|identical-in-flight|POST /api/orders", "witness|overwrote-newer|GET /api/search"]);
-    expect(read(FILE).fixture).toEqual({ model: "skip", agent: null, chaosApplied: null, serviceWorker: true });
+    expect(read(FILE).fixture).toEqual({ model: "skip", agent: null, chaosApplied: null, serviceWorker: true, recorded: 3 });
     expect(pw.log.filter((l) => l === "page.evaluate")).toHaveLength(3);
   });
 
@@ -394,16 +393,6 @@ describe("wrap: one file per test, written before the context closes", () => {
     expect(read("chromium-checkout-spec-ts-checkout-places-one-order-a1b2c3-repeat-s2.json").seed).toBe(2);
   });
 
-  it("the pages of one context count as one: the agent state is the worst of those whose runtime started", () => {
-    expect(mergePageStates([])).toBeNull();
-    expect(mergePageStates([null, undefined, 3])).toBeNull();
-    expect(mergePageStates([PAGE_OK, null])).toEqual({ mode: "observe", model: { state: "off" }, agent: null, serviceWorker: false });
-    expect(mergePageStates([PAGE_OK, { ...PAGE_OK, agent: "Failed to fetch dynamically imported module", serviceWorker: true }])).toEqual({ mode: "observe", model: { state: "off" }, agent: "Failed to fetch dynamically imported module", serviceWorker: true });
-    // a page whose runtime never started does not hide one that connected
-    expect(mergePageStates([{ mode: null, model: null, agent: "not-loaded", serviceWorker: false }, PAGE_OK])).toMatchObject({ mode: "observe", agent: null });
-    expect(mergePageStates([{ mode: null, model: null, agent: "not-loaded", serviceWorker: false }])).toEqual({ agent: "not-loaded", serviceWorker: false });
-  });
-
   it("a context whose agent entry did not connect is in the file, even when another context's did", async () => {
     start();
     current = fakeTestInfo(root);
@@ -412,7 +401,7 @@ describe("wrap: one file per test, written before the context closes", () => {
     const bad = await browser.newContext();
     const untouched = await browser.newContext(); // opened no http page: nothing started there
     await ok.newPage();
-    (await bad.newPage()).state = { ...PAGE_OK, agent: "Failed to fetch dynamically imported module" };
+    (await bad.newPage()).state = { ...PAGE_OK, agent: "Failed to fetch dynamically imported module", recorded: false };
     (await untouched.newPage()).state = null;
     await ok.close();
     await untouched.close();
@@ -479,8 +468,7 @@ describe("wrap: one file per test, written before the context closes", () => {
     current = fakeTestInfo(root);
     const context = await (await pw.chromium.launch()).newContext();
     const page = await context.newPage();
-    context.push({ t: "status", mode: "observe", model: { state: "off" } });
-    context.push({ t: "agent", ok: true, reason: null });
+    context.push({ t: "page", first: true, ...PAGE_OK });
     context.push({ t: "witness", witness: witness(1) });
     expect(w.written()).toEqual([]);
     w.flush();
@@ -591,8 +579,7 @@ describe("wrap: a context is one test's, or it is nobody's", () => {
     current = testOf("a");
     const shared = await browser.newContext(); // a worker-scoped fixture, or a variable the next tests reuse
     const page = await shared.newPage();
-    shared.push({ t: "status", mode: "observe", model: { state: "off" } });
-    shared.push({ t: "agent", ok: true, reason: null });
+    shared.push({ t: "page", first: true, ...PAGE_OK });
     shared.push({ t: "witness", witness: witnessOn("/api/a") });
     const held = send(shared, "/api/a");
     await new Promise((r) => setTimeout(r, 20));
@@ -626,7 +613,7 @@ describe("wrap: a context is one test's, or it is nobody's", () => {
     // test c is the last: the afterAll hook closes the context while c is the test running
     current = testOf("c");
     shared.push({ t: "witness", witness: witnessOn("/api/c") });
-    shared.push({ t: "agent", ok: false, reason: "a failure in test c's time" });
+    shared.push({ t: "page", first: false, ...PAGE_OK, agent: "a failure in test c's time", recorded: false });
     pw.log.length = 0;
     await shared.close({ reason: "afterAll" });
     expect(pw.log).toEqual(["context.close"]);
@@ -694,8 +681,7 @@ describe("wrap: a context is one test's, or it is nobody's", () => {
     current = testOf("a");
     const left = await browser.newContext();
     const page = await left.newPage();
-    left.push({ t: "status", mode: "observe", model: { state: "off" } });
-    left.push({ t: "agent", ok: true, reason: null });
+    left.push({ t: "page", first: true, ...PAGE_OK });
     left.push({ t: "witness", witness: witnessOn("/api/a") });
     const held = send(left, "/api/a");
     expect(files()).toEqual([]);
@@ -854,135 +840,117 @@ describe("wrap: a context is one test's, or it is nobody's", () => {
 
 describe("wrap: the pages of a context share one binding", () => {
   const name = (id: string): string => `chromium-checkout-spec-ts-checkout-places-one-order-${id}-s1.json`;
+  const PAGE = { t: "page", first: true, ...PAGE_OK };
+  const failed = (agent: string): Record<string, unknown> => ({ ...PAGE, agent, recorded: false, sent: false });
 
-  it("a page whose agent entry did not connect is in the file even when it was closed before the context, and whichever page reported last", async () => {
+  it("a page that could not be recorded is in the file even when it was closed before the context, and whichever page reported last", async () => {
     start();
     current = fakeTestInfo(root);
     const browser = await pw.chromium.launch();
     const context = await browser.newContext();
     const main = await context.newPage();
     const popup = await context.newPage();
-    context.push({ t: "status", mode: "observe", model: { state: "off" } }, main);
-    context.push({ t: "status", mode: "observe", model: { state: "off" } }, popup);
-    context.push({ t: "agent", ok: false, reason: "Failed to fetch dynamically imported module" }, popup); // a CSP, a catch-all route
-    context.push({ t: "agent", ok: true, reason: null }, main); // the main page, later
+    context.push(failed("boom"), popup);
+    context.push(PAGE, main); // the main page, later
     await popup.close();
     expect(context.pages()).toEqual([main]);
     await context.close(); // only the main page answers, with agent null
     expect(popup.evaluated).toEqual([]);
     expect(main.evaluated).toHaveLength(1);
-    expect(read(FILE)).toMatchObject({ mode: "observe", fixture: { agent: "Failed to fetch dynamically imported module" } });
+    expect(read(FILE)).toMatchObject({ mode: "observe", fixture: { agent: "boom", recorded: 1 } });
 
     // no page left to answer at the close: the same
     current = fakeTestInfo(root, { testId: "all-closed" });
     const second = await browser.newContext();
-    const failed = await second.newPage();
+    const bad = await second.newPage();
     const fine = await second.newPage();
-    second.push({ t: "status", mode: "observe", model: { state: "off" } }, failed);
-    second.push({ t: "agent", ok: false, reason: "no-connectAgent" }, failed);
-    second.push({ t: "agent", ok: true, reason: null }, fine);
-    await failed.close();
+    second.push(failed("boom"), bad);
+    second.push(PAGE, fine);
+    await bad.close();
     await fine.close();
     await second.close();
-    expect(read(name("all-closed")).fixture).toMatchObject({ agent: "no-connectAgent" });
+    expect(read(name("all-closed")).fixture).toMatchObject({ agent: "boom", recorded: 1 });
 
-    // every page connected: connected
-    current = fakeTestInfo(root, { testId: "all-connected" });
+    // every page recorded
+    current = fakeTestInfo(root, { testId: "all-recorded" });
     const third = await browser.newContext();
     const one = await third.newPage();
     const two = await third.newPage();
-    third.push({ t: "agent", ok: true, reason: null }, one);
-    third.push({ t: "agent", ok: true, reason: null }, two);
+    third.push(PAGE, one);
+    third.push(PAGE, two);
     await two.close();
     await third.close();
-    expect(read(name("all-connected")).fixture).toMatchObject({ agent: null });
+    expect(read(name("all-recorded")).fixture).toMatchObject({ agent: null, recorded: 2 });
     expect(notes).toEqual([]);
   });
 
-  it("a page counts with what it reported last, as the fixture's one page does: a first document whose agent entry was blocked, then one that connected", async () => {
+  it("a page that goes on to another document: neither takes back what the other said, whichever came first, also while the context is open", async () => {
     const w = start();
     current = fakeTestInfo(root);
     const browser = await pw.chromium.launch();
-    // the same page: a sign-in page whose Content-Security-Policy blocks the agent entry, then the app
+    // a page that could not be recorded, then one that could
     const context = await browser.newContext();
     const page = await context.newPage();
-    context.push({ t: "status", mode: "observe", model: { state: "off" } }, page);
-    context.push({ t: "agent", ok: false, reason: "Failed to fetch dynamically imported module" }, page);
-    context.push({ t: "agent", ok: true, reason: null }, page);
+    context.push(failed("boom"), page);
+    page.doc = "the next document";
+    context.push(PAGE, page);
+    w.flush();
+    expect(read(FILE).fixture).toMatchObject({ agent: "boom", recorded: 1 });
     await context.close();
-    expect(read(FILE).fixture).toMatchObject({ agent: null });
+    expect(read(FILE).fixture).toMatchObject({ agent: "boom", recorded: 1 });
 
-    // the other way round: connected first, then a document where it did not; also for a page closed since
-    current = fakeTestInfo(root, { testId: "ended-blocked" });
+    // the other way round, in a page that is closed since
+    current = fakeTestInfo(root, { testId: "ended" });
     const second = await browser.newContext();
     const ended = await second.newPage();
     const other = await second.newPage();
-    second.push({ t: "agent", ok: true, reason: null }, ended);
-    second.push({ t: "agent", ok: false, reason: "not-dev-host" }, ended);
-    second.push({ t: "agent", ok: true, reason: null }, other);
+    second.push(PAGE, ended);
+    ended.doc = "the next document";
+    second.push(failed("boom"), ended);
+    second.push(PAGE, other);
     await ended.close();
     await second.close();
-    expect(read(name("ended-blocked")).fixture).toMatchObject({ agent: "not-dev-host" });
+    expect(read(name("ended")).fixture).toMatchObject({ agent: "boom", recorded: 2 });
+  });
 
-    // the same without asking the pages (a context still open when the process ends)
-    current = fakeTestInfo(root, { testId: "still-open" });
-    const open = await browser.newContext();
-    const a = await open.newPage();
-    const b = await open.newPage();
-    open.push({ t: "status", mode: "observe", model: { state: "off" } }, a);
-    open.push({ t: "agent", ok: false, reason: "not-dev-host" }, a);
-    open.push({ t: "agent", ok: true, reason: null }, b);
-    w.flush();
-    expect(read(name("still-open"))).toMatchObject({ mode: "observe", fixture: { agent: "not-dev-host" } });
-    open.push({ t: "agent", ok: true, reason: null }, a); // page a went on to a document that connected
-    w.flush();
-    expect(read(name("still-open")).fixture).toMatchObject({ agent: null });
-
-    // a caller whose page is not known is never taken back
-    current = fakeTestInfo(root, { testId: "unknown-caller" });
-    const fourth = await browser.newContext();
-    const binding = fourth.exposed.get(CONTEXT_BINDING)!;
-    binding({}, { t: "agent", ok: false, reason: "no-connectAgent" });
-    binding(undefined, { t: "agent", ok: true, reason: null });
-    await fourth.close();
-    expect(read(name("unknown-caller")).fixture).toMatchObject({ agent: "no-connectAgent" });
+  it("a page that was open before GenClass was put on its context, or that the app opened: the file says so", async () => {
+    start();
+    current = fakeTestInfo(root);
+    const context = await (await pw.chromium.launch()).newContext();
+    context.push(PAGE, await context.newPage());
+    (await context.newPage()).state = { absent: true, origin: "http://app.test" };
+    await context.close();
+    expect(read(FILE)).toMatchObject({ mode: "observe", fixture: { agent: "absent", recorded: 1 } });
   });
 
   it("a page whose runtime did not start does not take away the mode a started page reported; alone, it leaves the file without one", async () => {
     const w = start();
+    const threw = { ...failed("not-started: the build threw on this page"), mode: null, model: null };
     current = fakeTestInfo(root);
     const browser = await pw.chromium.launch();
     const context = await browser.newContext();
     const started = await context.newPage();
     const broken = await context.newPage();
     broken.state = null;
-    context.push({ t: "status", mode: "observe", model: { state: "off", name: "none" } }, started);
-    context.push({ t: "agent", ok: true, reason: null }, started);
-    context.push({ t: "status", mode: null, model: null, error: "the build threw on this page" }, broken); // later
+    context.push({ ...PAGE, model: { state: "off", name: "none" } }, started);
+    context.push(threw, broken); // later
     await started.close(); // the started page is gone by the time the context closes
+    w.flush(); // the same without asking the pages
+    const file = { mode: "observe", model: { state: "off", name: "none" }, fixture: { agent: "not-started: the build threw on this page", recorded: 1 } };
+    expect(read(FILE)).toMatchObject(file);
     await context.close();
-    expect(read(FILE)).toMatchObject({ mode: "observe", model: { state: "off", name: "none" }, fixture: { agent: null } });
+    expect(read(FILE)).toMatchObject(file);
 
-    // the same without asking the pages
-    current = fakeTestInfo(root, { testId: "still-open" });
-    const open = await browser.newContext();
-    const one = await open.newPage();
-    const two = await open.newPage();
-    open.push({ t: "status", mode: "observe", model: { state: "off" } }, one);
-    open.push({ t: "status", mode: null, model: null }, two);
-    w.flush();
-    expect(read(name("still-open")).mode).toBe("observe");
-
-    // only a page whose runtime never started: no mode, as before
+    // only a page whose runtime never started: no mode
     current = fakeTestInfo(root, { testId: "never-started" });
     const never = await browser.newContext();
     const page = await never.newPage();
     page.state = null;
-    never.push({ t: "status", mode: null, model: null, error: "boom" }, page);
+    never.push(threw, page);
     await never.close();
-    const file = read(name("never-started"));
-    expect(file.mode).toBeUndefined();
-    expect(file.fixture).toMatchObject({ agent: "not-loaded" });
+    const alone = read(name("never-started"));
+    expect(alone.mode).toBeUndefined();
+    expect(alone).toMatchObject({ model: null, fixture: { agent: "not-started: the build threw on this page", recorded: 0 } });
   });
 });
 

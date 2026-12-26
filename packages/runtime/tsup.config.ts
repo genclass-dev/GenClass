@@ -142,7 +142,8 @@ export default defineConfig([
       // Live Watch and recordings (docs/runtime/LIVE-WATCH.md): the lazy recorder, loaded only when an app turns it on
       "watch/index": "src/watch/index.ts",
       // the coding-agent link (docs/runtime/AGENT.md): one file, no static imports of runtime code (only types), so it
-      // shares no chunk with the first load; apps import it from a development-only branch
+      // shares no chunk with the first load; apps import it from a development-only branch. @genclass/playwright runs
+      // it without a module loader: its shape is held by test/agent-file.test.ts
       agent: "src/agent/index.ts",
     },
     format: ["esm"],

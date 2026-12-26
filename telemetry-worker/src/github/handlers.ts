@@ -235,8 +235,9 @@ const str = (v: unknown, max = 200): string => (typeof v === "string" ? v.slice(
 /** Where the docs live: the app's guide in this repository (what each line means, setup, every setting). */
 export const DOCS_URL = "https://github.com/genclass-dev/GenClass/blob/main/docs/github-app/README.md#what-the-lines-mean";
 export const SETUP_URL = "https://github.com/genclass-dev/GenClass/blob/main/docs/github-app/README.md";
+export const UNCHECKED_URL = "https://github.com/genclass-dev/GenClass/blob/main/packages/playwright/README.md#what-could-not-be-checked";
 
-export const linksOf = (cfg: GithubAppConfig): ReviewLinks => ({ docs: DOCS_URL, setup: SETUP_URL, app: `${cfg.origin}/github`, origin: cfg.origin });
+export const linksOf = (cfg: GithubAppConfig): ReviewLinks => ({ docs: DOCS_URL, setup: SETUP_URL, unchecked: UNCHECKED_URL, app: `${cfg.origin}/github`, origin: cfg.origin });
 
 interface RepoRef {
   id: number;

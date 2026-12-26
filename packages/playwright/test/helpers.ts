@@ -73,7 +73,7 @@ export const FIXTURE_REPORT = [
 export function fakeRuntimeDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "genclass-rt-"));
   writeFileSync(join(dir, "genclass.global.js"), "/* the script-tag build */\n");
-  writeFileSync(join(dir, "agent.js"), "export function connectAgent() {}\n");
+  writeFileSync(join(dir, "agent.js"), "function connectAgent() {}\nexport { connectAgent };\n");
   return dir;
 }
 
@@ -95,11 +95,16 @@ export function fakeTestInfo(root: string, over: Partial<TestInfoLike> = {}): Te
 
 type RouteHandler = (route: RouteLike, request: RequestLike) => Promise<void> | void;
 
-/** What the page script's collect() answers on a page whose runtime started and whose agent entry connected. */
-export const PAGE_OK = { mode: "observe", model: { state: "off" }, agent: null, serviceWorker: false };
+/** What the page script's collect() answers on a page that was recorded and sent requests (without its `doc` and `origin`). */
+export const PAGE_OK = { mode: "observe", model: { state: "off" }, agent: null, recorded: true, sent: true, serviceWorker: false };
+/** The origin of a fake page that is given none. */
+export const APP = "http://app.test";
 
 export interface FakePage {
   closed: boolean;
+  /** The document it shows, which its answers and its pushes about itself carry, and that document's origin: change both for a navigation. */
+  doc: string;
+  origin: string;
   /** What collect() answers (null: no collector, like about:blank). */
   state: unknown;
   /** Set to make evaluate reject, or to "hang" to make it never answer. */
@@ -139,8 +144,9 @@ export interface FakeContext {
   browser(): FakeBrowser | null;
   close(...args: unknown[]): Promise<void>;
   /**
-   * A page of the context hands an item to Node through the context's binding, as the page script does: `page` when
-   * given, else the context's first page (a context that has none yet calls without one).
+   * A page of the context hands an item to Node through the context's binding, as the page script does, which says
+   * which document it is about when it speaks of itself (`{ t: "page" }`): `page` when given, else the context's first
+   * page (a context that has none yet calls without one).
    */
   push(item: unknown, page?: FakePage): void;
   /** Anything of GenClass is on it. */
@@ -182,9 +188,12 @@ export interface FakePlaywright {
 /** A fresh fake Playwright: three browser types on one prototype, as the real chromium, firefox and webkit are. */
 export function fakePlaywright(): FakePlaywright {
   const log: string[] = [];
+  let docs = 0;
 
   class Page implements FakePage {
     closed = false;
+    doc = `doc-${++docs}`;
+    origin = APP;
     state: unknown = { ...PAGE_OK };
     fail: Error | "hang" | null = null;
     evaluated: string[] = [];
@@ -214,7 +223,7 @@ export function fakePlaywright(): FakePlaywright {
       if (this.closed || this.ctx.closed) throw new Error("Target page, context or browser has been closed");
       if (this.fail === "hang") return new Promise<unknown>(() => undefined);
       if (this.fail) throw this.fail;
-      return this.state;
+      return this.state && typeof this.state === "object" ? { doc: this.doc, origin: this.origin, ...this.state } : this.state;
     }
     isClosed(): boolean {
       return this.closed;
@@ -275,7 +284,8 @@ export function fakePlaywright(): FakePlaywright {
       this.owner?.open.delete(this);
     }
     push(item: unknown, page: FakePage | undefined = this.opened[0]): void {
-      this.exposed.get(CONTEXT_BINDING)?.({ context: this, page, frame: undefined }, item);
+      const own = page && (item as { t?: unknown } | null)?.t === "page" ? { doc: page.doc, origin: page.origin, ...(item as object) } : item;
+      this.exposed.get(CONTEXT_BINDING)?.({ context: this, page, frame: undefined }, own);
     }
     instrumented(): boolean {
       return this.routes.length > 0 || this.initScripts.length > 0 || this.exposed.size > 0;

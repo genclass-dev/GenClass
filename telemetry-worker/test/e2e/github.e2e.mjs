@@ -293,7 +293,8 @@ try {
   // 4. a command
   await deliver("issue_comment", { action: "created", issue: { number: 12, state: "open", user: { id: 77, login: "ada" }, pull_request: {} }, comment: { id: 555, body: "@genclass-dev replay 1", user: { id: 77, login: "ada", type: "User" }, author_association: "MEMBER" }, repository: REPO, installation: { id: 9001 }, sender: { id: 77, login: "ada", type: "User" } });
   check("@genclass-dev replay 1 got a reaction and one reply", await until("the reply", () => seen.reactions.includes("eyes") && seen.comments.size === 2));
-  check("the reply has the command to reproduce", [...seen.comments.values()].some((c) => c.includes('npx playwright test checkout.spec.ts -g "places one order" --repeat-each 2')));
+  const again = 'checkout.spec.ts --grep="places one order" --repeat-each 2`';
+  check("the reply has both commands to reproduce", [...seen.comments.values()].some((c) => c.includes("`npx playwright test " + again) && c.includes("`npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run " + again)));
 
   // 5. the pages
   const page = await fetch(`${ORIGIN}/github`);

@@ -8,11 +8,14 @@
 //     see (the fixture sees what automatic discovery finds: React, Redux and Zustand state).
 //   - `@genclass/runtime/agent` resolves to a stub whose connectAgent does nothing: it is the link to the MCP bridge,
 //     which this check does not run (the fixture connects the agent entry itself, with every hold off).
-// The page's own logic (app.js) is untouched. `?fixed=1` serves the fixed variant (window.__FIXED__). The backend
-// answers /api/search in 40 ms, in order: on its own the race never shows; the fixture's chaos is what reorders.
+// The page's own logic (app.js) is untouched. `?fixed=1` serves the fixed variant (window.__FIXED__). `?strict=1`
+// serves the buggy page under a Content-Security-Policy that runs only scripts with the page's own nonce, and /start is
+// a page under the same policy whose button opens that one in a window (window.open). The backend answers /api/search
+// in 40 ms, in order: on its own the race never shows; the fixture's chaos is what reorders.
 //
 // Usage: node server.mjs [port]   (prints "listening <url>" on stdout; port 0 picks a free one)
 
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -42,14 +45,25 @@ const server = createServer((req, res) => {
     }, 40);
     return;
   }
+  // every script of a strict page carries the page's nonce: a script put there from outside has none
+  const nonce = randomBytes(12).toString("base64");
+  const strict = { "content-type": "text/html", "content-security-policy": `default-src 'self'; script-src 'nonce-${nonce}'` };
+  if (url.pathname === "/start") {
+    res.writeHead(200, strict);
+    res.end(`<!doctype html><meta charset="utf-8"><title>Start</title><button>Open search</button>
+<script nonce="${nonce}">document.querySelector("button").addEventListener("click", () => window.open("/?strict=1"));</script>`);
+    return;
+  }
   if (url.pathname === "/" || url.pathname === "/index.html") {
     const fixed = url.searchParams.get("fixed") === "1";
-    res.writeHead(200, { "content-type": "text/html" });
+    const only = url.searchParams.get("strict") === "1";
+    const n = only ? ` nonce="${nonce}"` : "";
+    res.writeHead(200, only ? strict : { "content-type": "text/html" });
     res.end(`<!doctype html><meta charset="utf-8"><title>Search</title>
-<script type="importmap">{"imports":{"@genclass/runtime":"/rt/index.js","@genclass/runtime/agent":"/rt/agent.js"}}</script>
-${fixed ? "<script>window.__FIXED__ = true</script>" : ""}
+<script type="importmap"${n}>{"imports":{"@genclass/runtime":"/rt/index.js","@genclass/runtime/agent":"/rt/agent.js"}}</script>
+${fixed ? `<script${n}>window.__FIXED__ = true</script>` : ""}
 <input id="q" aria-label="Search" autocomplete="off"><h2 id="for"></h2><ul id="results"></ul>
-<script type="module" src="/app.js"></script>`);
+<script type="module" src="/app.js"${n}></script>`);
     return;
   }
   const js = (body) => {

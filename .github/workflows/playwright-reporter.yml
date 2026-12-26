@@ -121,7 +121,7 @@ jobs:
         run: npx vitest run test/install.test.ts
 
       # Three Playwright runs, each a child process with a time limit: the fixture's suite (15 tests), then the
-      # unmodified suite twice through genclass-playwright-run (latency only: 2 tests; the defaults: 4 tests).
+      # unmodified suite twice through genclass-playwright-run (latency only: 2 tests; the defaults: 6 tests).
       - name: End to end (the fixture, then an unmodified suite through the command; buggy page flagged, fixed page and latency-only runs clean)
         # shell: bash runs with pipefail, so a failing run.mjs fails the step even though tee succeeds
         shell: bash
@@ -130,7 +130,7 @@ jobs:
       # The race files of this run, for genclass-dev[bot]: the GitHub App (docs/github-app/) reads artifacts whose name
       # starts with "genclass" and reviews the pull request from them. The buggy page of the e2e app is flagged on
       # purpose (it is what the check above requires), so a pull request that runs this job shows that finding once
-      # for each suite that found it: the fixture's below, and the unmodified suite's in the artifact after it.
+      # for each test that found it: the fixture's below, and the unmodified suite's two in the artifact after it.
       - name: Upload the race files
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -140,7 +140,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      # The race files genclass-playwright-run wrote for the unmodified suite on its defaults (two tests, two seeds):
+      # The race files genclass-playwright-run wrote for the unmodified suite on its defaults (three tests, two seeds):
       # the kind of files the workflow users copy (docs/github-app/workflows/genclass.yml) uploads, so the app reviews
       # this repository's pull requests from files written without the fixture too. The app puts every artifact's
       # files together and tells tests apart by name: these are "[chromium] search.spec.ts > ..." (the unmodified

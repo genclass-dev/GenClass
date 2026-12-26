@@ -83,10 +83,14 @@ export interface GenClassRacesFile {
   chaos?: { latencyMs?: [number, number]; reorder?: boolean; failRate?: number; routes?: unknown[] } | null;
   /**
    * Optional, written by the fixture: what it could and could not do on the page, so the report can tell a run it
-   * checked from one it could not. `model`: the fixture's model option. `agent`: null when the agent entry connected
-   * (witnesses recorded), else why not. `chaosApplied`: how many requests chaos held (null: chaos off). `serviceWorker`:
-   * a service worker controlled the page (page.route, and so chaos, does not see what it handles).
-   * `modeOverridden`: the mode a URL or localStorage switch had asked for, set back to observe.
+   * checked from one it could not. `model`: the fixture's model option. `agent`: null when the agent entry recorded
+   * the witnesses on every page the test went through, else why not on one of them, or what it could not see (loads.ts,
+   * AGENT, or an error message). `chaosApplied`: how many requests chaos held (null: chaos off). `serviceWorker`: a
+   * service worker controlled the page (page.route, and so chaos, does not see what it handles). `modeOverridden`: the
+   * mode a URL or localStorage switch had asked for, set back to observe. `recorded`: on how many page loads the agent
+   * entry ran (0 with an `agent` that is not null: nothing was recorded; in a file without it, `agent` speaks of the
+   * last page alone). `framed`: of the requests chaos held, how many an iframe of the app's own sent (nothing is
+   * recorded there).
    */
   fixture?: RacesFixtureInfo;
   /**
@@ -111,6 +115,8 @@ export interface RacesFixtureInfo {
   chaosApplied: number | null;
   serviceWorker: boolean;
   modeOverridden?: string;
+  recorded?: number;
+  framed?: number;
 }
 
 /** One input of the summariser: a file's name (shown in the report) and its content (JSON text or parsed). */

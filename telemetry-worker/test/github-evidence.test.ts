@@ -599,7 +599,7 @@ describe("github app: whether a commit's race files were all read (src/github/ev
       const run = gh.addRun(SHA1, { "genclass-races": makeZip([...clean, { name, data: big }]) });
       expect(await result(await deliver(env, "workflow_run", runEvent(run.id, SHA1), { fetch: gh.fetch })), name).toBe("nothing flagged");
       const check = gh.checksAt(SHA1).at(-1);
-      expect(check.output.title, name).toBe("Nothing flagged in 1 test");
+      expect(check.output.title, name).toBe(`Nothing flagged in 1 test${conclusion === "success" ? "" : ", 1 race file not read"}`);
       expect(check, name).toMatchObject({ status: "completed", conclusion });
       // either way the report lists the file with why it was not read
       expect(check.output.text, name).toContain(`\`genclass-races/${name}\``);
@@ -663,7 +663,7 @@ describe("github app: the artifacts of a run that was run again", () => {
 
 describe("github app: no address in a race file's text reaches GitHub as a link (docs/github-app/README.md, \"Security\")", () => {
   const SHA = "a".repeat(40);
-  const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
+  const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", unchecked: "https://example.test/unchecked", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
   // an issue on another repository (GitHub would leave "mentioned this" there), and plain addresses in every form it links
   const TEST = "cart.spec.ts > regression https://github.com/vercel/next.js/issues/1 www.evil.example (http://evil.example/login)";
   const EVIDENCE = "see https://github.com/some-org/some-repo/pull/2 and www.evil.example/path, _www.evil.example or HTTPS://EVIL.EXAMPLE";
@@ -721,8 +721,8 @@ describe("github app: no address in a race file's text reaches GitHub as a link 
     expect(body).toContain(`Detection, odd www${Z}.evil.example`);
     expect(body).toContain(`Note: The artifacts of the workflow run "e2e https:${Z}//evil.example www${Z}.evil.example" could not be listed.`);
     expect(check.summary).toContain(`Note: The artifacts of the workflow run "e2e https:${Z}//evil.example www${Z}.evil.example" could not be listed.`);
-    expect(check.text).toContain(`mode observe http:${Z}//evil.example`);
-    // an operation is shown as code, where GitHub links nothing, as it was written
+    // a mode that is none, and an operation, are shown as code, where GitHub links nothing, as they were written
+    expect(check.text).toContain("mode `observe http://evil.example`");
     expect(body).toContain("`POST https://api.evil.example/orders`");
     // the links the app writes itself are still links
     expect(body).toContain("[What the lines mean](https://example.test/docs)");

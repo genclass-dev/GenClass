@@ -31,8 +31,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_OUT_DIR, ENV, flagOf, isOff, type Env } from "./env.js";
 import { displayPath, readRacesDirs } from "./files.js";
-import { findRuntimeDir } from "./install.js";
-import { buildSummary } from "./summarize.js";
+import { findRuntimeDir, RuntimeVersionError } from "./install.js";
+import { buildSummary, checkedTests, filesOf, noneChecked, notCheckedLines } from "./summarize.js";
 import { RACES_SCHEMA, type RacesFileInput } from "./types.js";
 import { isModuleFile, resolveConfig, wrapperConfigName, wrapperConfigSource, type ConfigLocation } from "./wrapper.js";
 
@@ -79,9 +79,13 @@ export interface RunArgs {
   rest: string[];
 }
 
+/** Playwright's options whose value can be any text: a test's title may look like an option of this command. */
+const TEXT_OPTIONS = new Set(["-g", "--grep", "-G", "-gv", "--grep-invert"]);
+
 /**
  * Reads the command's arguments. It knows three of Playwright's (--config / -c in all their spellings, --repeat-each,
- * --help / -h) and passes everything else through; after a bare `--` nothing is read at all.
+ * --help / -h) and passes everything else through; the value of --grep is not read as one of them, and after a bare
+ * `--` nothing is read at all.
  */
 export function parseRunArgs(argv: readonly string[]): RunArgs {
   const out: RunArgs = { help: false, config: undefined, repeatEach: false, rest: [] };
@@ -91,7 +95,10 @@ export function parseRunArgs(argv: readonly string[]): RunArgs {
       out.rest.push(...argv.slice(i));
       break;
     }
-    if (a === "--help" || a === "-h") out.help = true;
+    if (TEXT_OPTIONS.has(a)) {
+      out.rest.push(...argv.slice(i, i + 2));
+      i++;
+    } else if (a === "--help" || a === "-h") out.help = true;
     else if ((a === "--config" || a === "-c") && i + 1 < argv.length) out.config = argv[++i];
     else if (a.startsWith("--config=")) out.config = a.slice("--config=".length);
     else if (/^-c./.test(a)) out.config = a.slice(2);
@@ -156,6 +163,8 @@ export interface CommandPlan {
   wrapper: { path: string; source: string };
   /** Where the race files go (absolute). */
   outDir: string;
+  /** What the summary says about the environment: a value that could not be read, and what was used instead. */
+  notes: string[];
 }
 
 /** What the command runs, without running it. */
@@ -164,12 +173,17 @@ export function planCommand(i: CommandInput): CommandPlan {
   const given = i.env[ENV.outDir]?.trim();
   const outDir = given ? (isAbsolute(given) ? given : resolve(i.cwd, given)) : resolve(i.cwd, DEFAULT_OUT_DIR);
   const env: Record<string, string> = { [ENV.outDir]: outDir, [ENV.runtimeDir]: i.runtimeDir, [ENV.notesFile]: i.notesFile };
-  if (flagOf(i.env[ENV.chaos]) === undefined) env[ENV.chaos] = "on";
+  // on unless it is turned off: a value that is neither must not turn it off, or a mistyped "on" looks like a clean run
+  const notes: string[] = [];
+  const chaos = flagOf(i.env[ENV.chaos]);
+  if (chaos === null) notes.push(`${ENV.chaos}=${JSON.stringify(i.env[ENV.chaos])} is not on or off; using on`);
+  if (typeof chaos !== "boolean") env[ENV.chaos] = "on";
   return {
     argv: [i.cli, "test", "--config", wrapperPath, ...(i.args.repeatEach ? [] : ["--repeat-each", String(DEFAULT_REPEAT_EACH)]), ...i.args.rest],
     env,
     wrapper: { path: wrapperPath, source: wrapperConfigSource({ registerUrl: pathToFileURL(i.registerPath).href, config: i.location.file, module: i.module }) },
     outDir,
+    notes,
   };
 }
 
@@ -216,7 +230,10 @@ export interface RunSummaryInput {
   report: string;
 }
 
-/** What the command prints when the run ends: where the race files are, what they hold, and what went wrong. */
+/**
+ * What the command prints when the run ends: where the race files are, what they hold, what could not be checked and
+ * why (first when that is every test: "0 signatures" would read as a clean run), and what went wrong.
+ */
 export function runSummary(i: RunSummaryInput): string {
   const s = buildSummary(i.inputs);
   const lines: string[] = [];
@@ -224,7 +241,10 @@ export function runSummary(i: RunSummaryInput): string {
     lines.push(`GenClass: no race file in ${i.dir}. One is written for each test that opens a browser context while GenClass is on.`);
   } else {
     const t = s.totals;
-    lines.push(`GenClass: ${count(s.files, "race file")} in ${i.dir} (${count(t.tests, "test")}): ${count(t.signatures, "signature")} in ${count(t.testsWithSignatures, "test")}, ${t.reproducible} reproducible (flagged in ${s.minSeeds} or more seeds of the same test).`);
+    const { none, part, noPage } = s.notChecked;
+    const where = `GenClass: ${count(s.files, "race file")} in ${i.dir} (${count(t.tests, "test")})`;
+    if (s.files > 0 && checkedTests(s) === 0) lines.push(`${where}, but ${lower(noneChecked(s))}.`);
+    else lines.push(`${where}: ${count(t.signatures, "signature")} in ${count(t.testsWithSignatures, "test")}, ${t.reproducible} reproducible (flagged in ${s.minSeeds} or more seeds of the same test).`);
     let shown = 0;
     for (const test of s.tests) {
       if (test.signatures.length === 0 || shown >= MAX_SUMMARY_SIGNATURES) continue;
@@ -236,6 +256,10 @@ export function runSummary(i: RunSummaryInput): string {
       }
     }
     if (t.signatures > shown) lines.push(`  and ${count(t.signatures - shown, "more signature")}`);
+    if (none.files) lines.push(`  Not checked: ${filesOf(none, s)}`, ...notCheckedLines(none).map((line) => `    - ${line}`));
+    if (part.files) lines.push(`  Not checked in full: ${filesOf(part, s)}`, ...notCheckedLines(part).map((line) => `    - ${line}`));
+    if (noPage.files) lines.push(`  No page GenClass could run on: ${filesOf(noPage, s)}`);
+    if (s.chaosIdle) lines.push(`  Chaos was on but held no request: nothing matched its filter (${ENV.match}), or a route of the tests or a service worker answered first.`);
     if (s.skipped.length) lines.push(`  ${count(s.skipped.length, "file")} in that directory could not be read as a race file`);
     lines.push(`  The report: ${i.report}`);
   }
@@ -245,8 +269,12 @@ export function runSummary(i: RunSummaryInput): string {
     lines.push("GenClass notes:");
     for (const [line, n] of notes) lines.push(`  - ${line}${n > 1 ? ` (${n} workers)` : ""}`);
   }
-  return `${lines.join("\n")}\n`;
+  // a test's title and a page's message are anyone's text: no control character or direction mark of theirs reaches the terminal
+  // eslint-disable-next-line no-control-regex
+  return `${lines.map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "\ufffd")).join("\n")}\n`;
 }
+
+const lower = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** How a started process ended. */
 export interface SpawnResult {
@@ -313,7 +341,9 @@ export async function runCommand(argv: readonly string[], io: RunIo): Promise<nu
       const given = io.env[ENV.runtimeDir]?.trim();
       runtimeDir = findRuntimeDir(given ? resolve(io.cwd, given) : undefined, io.cwd);
     } catch (e) {
-      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run. Install @genclass/runtime in this project, or set ${ENV.runtimeDir} to its dist/ directory. In a project that has neither @genclass/runtime nor @genclass/playwright, npx fetches both: npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run\n`);
+      const none = ` Install @genclass/runtime in this project, or set ${ENV.runtimeDir} to its dist/ directory. In a project that has neither @genclass/runtime nor @genclass/playwright, npx fetches both: npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run`;
+      // one that cannot be used is there: its own message says what to do
+      io.err(`genclass-playwright-run: ${message(e)}\nNothing was run.${e instanceof RuntimeVersionError ? "" : none}\n`);
       return 2;
     }
     const notesFile = join(io.tmpdir, `genclass-playwright-${io.id}.notes`);
@@ -355,7 +385,7 @@ export async function runCommand(argv: readonly string[], io: RunIo): Promise<nu
     }
     const dir = displayPath(plan.outDir, io.cwd);
     const report = `node ${quoted(displayPath(join(dirname(io.registerPath), "..", "bin", "genclass-playwright-report.mjs"), io.cwd))} ${quoted(dir)} --out -`;
-    io.err(`\n${runSummary({ inputs: readRacesDirs([plan.outDir], io.cwd).files, dir, notes, report })}`);
+    io.err(`\n${runSummary({ inputs: readRacesDirs([plan.outDir], io.cwd).files, dir, notes: [...plan.notes, ...notes], report })}`);
     return exitCodeOf(result);
   } catch (e) {
     io.err(`genclass-playwright-run: ${message(e)}\n`);

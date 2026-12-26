@@ -7,13 +7,16 @@
 //     - each says chaos 0 to 600 ms with reorder false, held requests, the agent connected; no signature in either:
 //       requests that leave in order come back in order, so nothing overtakes.
 //   run 2, the defaults   <command>
-//     - Playwright passes; four race files in test-results/genclass (the default, under the working directory):
-//       the buggy page and the fixed page, seeds 1 and 2 each;
+//     - Playwright passes; six race files in test-results/genclass (the default, under the working directory):
+//       the buggy page, the fixed page and the strict page (the buggy page under a Content-Security-Policy with
+//       nonces only, in a window the app opens), seeds 1 and 2 each;
 //     - each says chaos 0 to 600 ms with reorder true, held requests, the agent connected, mode observe, the model
 //       off, and where the test is declared (search.spec.ts and a line);
-//     - the buggy page has `witness|overwrote-newer|GET /api/search` in at least one of its two seeds and no other
-//       signature; the fixed page has no signature in either seed (the false-report count on the correct variant);
-//     - the command printed where the files are, the witness's line, and "1 reproducible" when it is in both seeds.
+//     - GenClass recorded both pages of the strict page's test, the one it starts on and the window;
+//     - the buggy page and the strict page have `witness|overwrote-newer|GET /api/search` in at least one of their two
+//       seeds each and no other signature; the fixed page has no signature in either seed (the false-report count on
+//       the correct variant);
+//     - the command printed where the files are, the witness's line for each, and how many are in both seeds.
 //   after each run: the generated config is gone from the project's directory: nothing is there but the project's two
 //   files, Playwright's test-results and the latency-only race files; and the command printed no "GenClass notes:"
 //   (the register entry remembers a line whenever it could not do its work on a context: none is expected here).
@@ -54,14 +57,17 @@ export function readRaces(dir) {
   });
 }
 
-/** What every file of this check must say about its run. Throws with the first thing that is wrong. */
-export function checkFile(f, reorder) {
+/**
+ * What every file of this check must say about its run. Throws with the first thing that is wrong. `late` is for a test
+ * that works in a window the app opens: GenClass may start there a moment after the window's first script, and says so.
+ */
+export function checkFile(f, reorder, late = false) {
   const c = f.file.chaos;
   if (!c || !c.latencyMs || c.latencyMs[0] !== 0 || c.latencyMs[1] !== 600 || c.reorder !== reorder) throw new Error(`${f.name}: chaos settings missing or wrong: ${JSON.stringify(c)} (expected latency 0 to 600 ms, reorder ${reorder})`);
   if (f.file.mode !== "observe") throw new Error(`${f.name}: mode ${f.file.mode}, expected observe`);
   if (!f.file.model || f.file.model.state !== "off") throw new Error(`${f.name}: model ${JSON.stringify(f.file.model)}, expected state "off" (model skipped)`);
   const fx = f.file.fixture;
-  if (!fx || fx.model !== "skip" || fx.agent !== null || fx.serviceWorker !== false || !(fx.chaosApplied > 0)) throw new Error(`${f.name}: fixture record ${JSON.stringify(fx)}, expected the agent connected and chaos applied`);
+  if (!fx || fx.model !== "skip" || !(fx.agent === null || (late && fx.agent === "started-late")) || fx.serviceWorker !== false || !(fx.chaosApplied > 0)) throw new Error(`${f.name}: fixture record ${JSON.stringify(fx)}, expected the agent connected and chaos applied`);
   const l = f.file.location;
   if (!l || !l.file.endsWith("search.spec.ts") || !(l.line >= 1)) throw new Error(`${f.name}: location ${JSON.stringify(l)}, expected search.spec.ts and a line`);
 }
@@ -83,20 +89,26 @@ export function checkLatencyOnly(files) {
 export function checkDefaults(files) {
   const buggy = files.filter((f) => f.file.test.includes("buggy page: results"));
   const fixed = files.filter((f) => f.file.test.includes("fixed page: results"));
+  const strict = files.filter((f) => f.file.test.includes("strict page in a window of its own: results"));
   const stale = (f) => f.file.signatures.some((s) => s.sig === SIG);
+  const found = (list) => ({ staleSeeds: list.filter(stale).map((f) => f.file.seed), otherSignatures: sigs(list).filter((s) => !s.endsWith(SIG)), evidence: list.filter(stale).map((f) => f.file.signatures.find((s) => s.sig === SIG).evidence) });
   const out = {
     files: files.length,
-    seeds: { buggy: seedsOf(buggy), fixed: seedsOf(fixed) },
-    buggy: { staleSeeds: buggy.filter(stale).map((f) => f.file.seed), otherSignatures: sigs(buggy).filter((s) => !s.endsWith(SIG)), evidence: buggy.filter(stale).map((f) => f.file.signatures.find((s) => s.sig === SIG).evidence) },
+    seeds: { buggy: seedsOf(buggy), fixed: seedsOf(fixed), strict: seedsOf(strict) },
+    buggy: found(buggy),
     fixed: { signatures: sigs(fixed) },
+    strict: { ...found(strict), recorded: strict.map((f) => f.file.fixture?.recorded) },
     tests: [...new Set(files.map((f) => f.file.test))].sort(),
     locations: [...new Set(files.map((f) => (f.file.location ? `${f.file.location.file}:${f.file.location.line}` : "none")))].sort(),
   };
-  if (files.length !== 4 || buggy.length !== 2 || fixed.length !== 2) throw new Error(`defaults: expected 4 race files (2 tests × 2 seeds), found buggy ${buggy.length}, fixed ${fixed.length} of ${files.length}: ${files.map((f) => f.name).join(", ") || "none"}`);
-  for (const s of Object.values(out.seeds)) if (s.join() !== "1,2") throw new Error(`defaults: expected seeds 1 and 2 for each test, found buggy ${out.seeds.buggy.join(", ")}, fixed ${out.seeds.fixed.join(", ")}`);
-  for (const f of files) checkFile(f, true);
-  if (out.buggy.staleSeeds.length === 0) throw new Error(`defaults: no overwrote-newer witness on the buggy page in either seed (expected ${SIG} in at least 1 of 2 seeds; the buggy page's files hold ${sigs(buggy).join(", ") || "no signature"})`);
-  if (out.buggy.otherSignatures.length !== 0) throw new Error(`defaults: other signatures on the buggy page: ${out.buggy.otherSignatures.join(", ")}`);
+  if (files.length !== 6 || buggy.length !== 2 || fixed.length !== 2 || strict.length !== 2) throw new Error(`defaults: expected 6 race files (3 tests × 2 seeds), found buggy ${buggy.length}, fixed ${fixed.length}, strict ${strict.length} of ${files.length}: ${files.map((f) => f.name).join(", ") || "none"}`);
+  for (const s of Object.values(out.seeds)) if (s.join() !== "1,2") throw new Error(`defaults: expected seeds 1 and 2 for each test, found buggy ${out.seeds.buggy.join(", ")}, fixed ${out.seeds.fixed.join(", ")}, strict ${out.seeds.strict.join(", ")}`);
+  for (const f of files) checkFile(f, true, strict.includes(f));
+  if (out.strict.recorded.some((n) => n !== 2)) throw new Error(`defaults: GenClass recorded ${out.strict.recorded.join(" and ")} pages of the strict page's test in its two seeds, expected 2 and 2 (the page it starts on and the window)`);
+  for (const [name, list] of [["buggy", buggy], ["strict", strict]]) {
+    if (out[name].staleSeeds.length === 0) throw new Error(`defaults: no overwrote-newer witness on the ${name} page in either seed (expected ${SIG} in at least 1 of 2 seeds; the ${name} page's files hold ${sigs(list).join(", ") || "no signature"})`);
+    if (out[name].otherSignatures.length !== 0) throw new Error(`defaults: other signatures on the ${name} page: ${out[name].otherSignatures.join(", ")}`);
+  }
   if (out.fixed.signatures.length !== 0) throw new Error(`defaults: signatures on the fixed page (false reports): ${out.fixed.signatures.join(", ")}`);
   return out;
 }
@@ -139,9 +151,10 @@ export function latencyLines() {
   return [`GenClass: 2 race files in ${LATENCY_DIR} (1 test): 0 signatures in 0 tests, 0 reproducible`];
 }
 
-/** The lines the command must print for the run on the defaults, with the witness in `n` of the two seeds. */
-export function defaultsLines(n) {
-  return [`GenClass: 4 race files in test-results/genclass (2 tests): 1 signature in 1 test, ${n === 2 ? 1 : 0} reproducible`, `    witness:overwrote-newer · GET /api/search · ${n} of 2 seeds`];
+/** The lines the command must print for the run on the defaults, with the witness in `buggy` and in `strict` of the two seeds. */
+export function defaultsLines(buggy, strict) {
+  const both = [buggy, strict].filter((n) => n === 2).length;
+  return [`GenClass: 6 race files in test-results/genclass (3 tests): 2 signatures in 2 tests, ${both} reproducible`, ...[...new Set([buggy, strict])].map((n) => `    witness:overwrote-newer · GET /api/search · ${n} of 2 seeds`)];
 }
 
 async function command(args, env) {
@@ -208,7 +221,7 @@ export async function runUnmodified(summary, fail) {
   } catch (e) {
     stop(`, ${e.message}`);
   }
-  printed("defaults", defaults, defaultsLines(u.defaults.buggy.staleSeeds.length));
+  printed("defaults", defaults, defaultsLines(u.defaults.buggy.staleSeeds.length, u.defaults.strict.staleSeeds.length));
   clean("defaults");
   // the latency-only files are still there (they are outside Playwright's outputDir)
   const kept = readRaces(join(project, LATENCY_DIR)).length;

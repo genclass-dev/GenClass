@@ -42,7 +42,7 @@ beforeEach(() => {
   runtimeDir = join(root, "rt");
   mkdirSync(runtimeDir, { recursive: true });
   writeFileSync(join(runtimeDir, "genclass.global.js"), "/* build */\n");
-  writeFileSync(join(runtimeDir, "agent.js"), "export function connectAgent() {}\n");
+  writeFileSync(join(runtimeDir, "agent.js"), "function connectAgent() {}\nexport { connectAgent };\n");
 });
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
@@ -106,7 +106,7 @@ describe("fixture: where the test is declared (the file's location)", () => {
 
   it("the fixture writes it into the race file when Playwright gives the line", async () => {
     const page = new FakePage();
-    page.evaluateResult = { mode: "observe", model: { state: "off" }, agent: null };
+    page.evaluateResult = { mode: "observe", model: { state: "off" }, agent: null, recorded: true };
     const before = process.env.GITHUB_WORKSPACE;
     process.env.GITHUB_WORKSPACE = root;
     try {
@@ -141,7 +141,7 @@ describe("fixture: startGenClass", () => {
 
   it("writes one valid file per test, named after it, with the seed from the repeat index when there is no chaos", async () => {
     const page = new FakePage();
-    page.evaluateResult = { mode: "observe", model: { state: "off", name: "none" }, agent: null };
+    page.evaluateResult = { mode: "observe", model: { state: "off", name: "none" }, agent: null, recorded: true };
     const run = await startGenClass(page, { runtimeDir }, info({ repeatEachIndex: 2 }));
     expect(page.initScripts).toHaveLength(1);
     const r = await run.finish();
@@ -156,7 +156,7 @@ describe("fixture: startGenClass", () => {
       mode: "observe",
       model: { state: "off", name: "none" },
       chaos: null,
-      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false },
+      fixture: { model: "skip", agent: null, chaosApplied: null, serviceWorker: false, recorded: 1 },
     });
     expect(r.file).toEqual(parsed.ok && parsed.file);
   });
@@ -171,7 +171,7 @@ describe("fixture: startGenClass", () => {
 
   it("with chaos: the seed is the chaos seed plus the repeat index, and the settings are in the file", async () => {
     const page = new FakePage();
-    page.evaluateResult = { mode: "observe", model: { state: "off" }, agent: null };
+    page.evaluateResult = { mode: "observe", model: { state: "off" }, agent: null, recorded: true };
     const run = await startGenClass(page, { runtimeDir, chaos: { seed: 10, delayMs: [100, 200], reorder: false, match: ["/api", /x/] }, outDir: "races" }, info({ repeatEachIndex: 1 }));
     expect(page.routes[0]).toBe("**/*");
     const r = await run.finish();
