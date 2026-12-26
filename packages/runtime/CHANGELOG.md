@@ -4,7 +4,7 @@
 
 - **An old answer that the page itself ignores is no longer reported as a likely problem.** In observe, a report about
   a response now waits for what the page does with it. If the page writes state from it, the report is what it was. If
-  it wrote nothing a second after the body was read (two seconds when it asked for something else because of it), as a
+  it wrote nothing a second after the body was read (two seconds when a request it started because of it was answered meanwhile), as a
   correct page does with an old answer, the report is a possible one that says "The page wrote nothing from this
   response." (`Decision.wroteNothing`): by default it is hidden in the console and does not reach `rt.on("detect")` or
   your `report` function. If the page writes the old answer later still, that write is judged on its own. The response
@@ -12,9 +12,10 @@
   `Decision.detection` is unset, also for a standing question's `onAnswer`. GenClass sees state, not HTML: a page that
   writes an old answer straight into its HTML now gets a possible report too. Where GenClass cannot tell, nothing
   changes. `detect: "likely"`, or `policy.thresholds.report` without `detect: "possible"`, turns the wait off. Numbers
-  in RESULTS.md section 34. The first load grows by 0.57 KB.
-- The coding-agent link's `whenSettled()` waits for such a report too, so a run closed there does not lose it, and the
-  devtools card of one says that the page wrote nothing.
+  in RESULTS.md section 34. The first load grows by 0.59 KB.
+- The coding-agent link's `whenSettled()` waits for such a report too (at most about two seconds), so a run closed there
+  does not lose it. It sends `wroteNothing` with the detection, and the devtools card of one says so.
+- A report made while the page is being left reaches a sink also when the tab had been hidden once before.
 
 ## 0.3.6 (2026-12-26)
 

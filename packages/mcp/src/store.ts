@@ -254,8 +254,8 @@ export class Store {
         run.detections.push({ at: Number(e.at) || 0, decision: d, ...(x ? { explain: x } : {}) });
         if (run.detections.length > 200) run.detections.shift();
         const subj = d.subject ?? "";
-        // a possible detection (one the page ignored, say) and a likely one are two findings: the first one's title and evidence stay
-        this.upsert(`det|${route}|${d.trigger}|${d.diagnosis}|${shape(subj)}${d.detection === "possible" ? "|possible" : ""}`, "detection", route, run, {
+        // possible, likely, and about an answer the page ignored are different findings: the first one's title and evidence stay
+        this.upsert(`det|${route}|${d.trigger}|${d.diagnosis}|${shape(subj)}${d.detection === "possible" ? "|possible" : ""}${d.wroteNothing ? "|ignored" : ""}`, "detection", route, run, {
           title: `The on-device model diagnosed ${q(d.diagnosis, 30)} (${Math.round((d.diagnosisConfidence ?? 0) * 100)}%, ${q(d.detection, 20)}) at the ${q(d.trigger, 20)} of ${q(subj, 100)}`,
           evidence: { decision: d, ...(x ? { explain: x } : {}) },
         });

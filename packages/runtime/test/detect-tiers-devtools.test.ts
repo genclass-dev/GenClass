@@ -4,6 +4,7 @@
 // "detect" event carried, from the tier the runtime recorded, not from a threshold of its own.
 import { describe, expect, it } from "vitest";
 import { mountDevtools } from "../src/devtools/index.js";
+import { repeatKey } from "../src/devtools/ui.js";
 import type { Answer, EvaluateRequest, ModelStatus } from "../src/types.js";
 import { choice, setup } from "./helpers.js";
 
@@ -79,6 +80,9 @@ describe("devtools: possible detections are secondary (CONTRACT §8)", () => {
     expect(cards).toHaveLength(1);
     expect(cards[0].textContent).toContain("The page wrote nothing from this response.");
     expect(cards[0].querySelector(".chip.poss")!.getAttribute("title")).toBe("Possible: the page wrote nothing from this response");
+    // the same kind of detection, possible by its probability only, is not folded into it
+    const d = s.rt.decisions().find((x) => x.wroteNothing)!;
+    expect(repeatKey({ ...d, wroteNothing: undefined })).not.toBe(repeatKey(d));
     dt.unmount();
     s.rt.destroy();
   });

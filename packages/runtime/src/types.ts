@@ -906,7 +906,8 @@ export interface InitOptions {
    * kept and decided later, reported at the possible tier at most (OPTIONS-SPEC §5.3); "likely" skips them, as 0.2.x
    * did. There, too, a detection about a delivered response is reported (and its "decide" event fired) once the page
    * wrote state from it, or, if it wrote none within about a second of reading it, at the possible tier with
-   * `Decision.wroteNothing`. Reporting only: no action gate changes.
+   * `Decision.wroteNothing`; when that cannot be told (the page is left, say), as decided. Reporting only: no action
+   * gate changes.
    */
   detect?: "likely" | "possible";
   policy?: PolicyOptions;

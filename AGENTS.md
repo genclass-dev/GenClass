@@ -106,7 +106,8 @@ Azure, `git push`, `npm publish`.
    Second exception (owner, 2026-12-26): in observe, a report about a delivered response waits for what the page does
    with it, and one the page wrote nothing from is lowered to the possible tier and says so (`lookAtAnswer`,
    CONTRACT.md section 8, `docs/runtime/STALE-REPORT-WAIT.md`). It can only lower a report, never make one, whatever
-   the diagnosis; it decides no action and feeds neither the facts nor the model.
+   the diagnosis (a write that comes after such a report is then triaged on its own, like any write, so the model may be
+   asked about it); it decides no action and is no part of the facts or the text the model reads.
 3. **Model-visible text is frozen** (tag `situation-v2.3`). Any change to `src/situation/*`, facts, question, action
    or diagnosis wording, `util.ts` formatting/redaction, op or event names means a new tag, regenerated data, an
    `rt.py` mirror and retraining. Do not make such a change without an explicit go-ahead; exact-text tests exist.

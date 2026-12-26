@@ -681,8 +681,10 @@ in `rt.explain(id)`; it reaches the devtools as a dimmed card left out of the co
 is reported at the possible tier at most. After 0.3.6, in
 observe, a detection about a delivered response waits for what the page does with it (the response itself never waits):
 when the page writes state from it, it is reported as decided; when it wrote nothing a second after the body was read
-(two when it asked for something else because of the response), as a correct page does with an old answer, it is a
-possible one with `decision.wroteNothing: true` and "The page wrote nothing from this response." in its line.
+(two when a request it started because of the response was answered meanwhile), as a correct page does with an old
+answer, it is a possible one with `decision.wroteNothing: true` and "The page wrote nothing from this response." in its
+line. When that cannot be told (such a request is still unanswered, the body is not JSON or was not read, the page is
+hidden or left, CONTRACT §8), it is reported as decided.
 `rt.on("decide")` and `rt.on("shadow")` fire then, once; until then `decision.detection` is unset in `rt.decisions()`
 and in a standing question's `onAnswer`. A page that writes an answer straight into its HTML looks the same, so look at
 the possible ones if yours does. `detect: "likely"`, or `policy.thresholds.report` without `detect: "possible"`, turns

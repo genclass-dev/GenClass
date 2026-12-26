@@ -119,6 +119,8 @@ type IgnoreMatcher = { match(r: { url: string }): true | undefined; size?: numbe
 type Seams = { runDelivery: Gate; answers?: { size: number }; mIgnore?: IgnoreMatcher; redactFn?: (path: string, value: unknown, kind?: string) => unknown };
 type TimerFn = (fn: unknown, ms?: number, ...args: unknown[]) => unknown;
 /** App timers up to this delay (debounces, short hops) keep a page from looking quiet; longer ones (polls) do not. */
+/** The longest a report waits (runtime.ts, twice ANSWER_WAIT_MS), copied so this entry imports no runtime code. */
+const REPORT_WAIT_MS = 2000;
 const SHORT_TIMER_MS = 1000;
 /**
  * Store fields per snapshot, and their budget in characters (paths and summaries): a snapshot stays far inside the
@@ -299,16 +301,21 @@ export function connectAgent(runtime: Runtime | null | undefined, opts: AgentOpt
   }
 
   // ------------------------------------------------------------------ quiet points and snapshots
+  /** Since when only waiting reports have kept the page from a quiet point. */
+  let waitingSince: number | null = null;
   const busy = (): boolean => {
-    // a report that waits for what the page does with an answer (CONTRACT §8) is part of the run
-    if (!sched.current || sched.held().length || seams.answers?.size) return true;
+    if (!sched.current || sched.held().length) return true;
     const now = clock.now();
     for (const op of ops.inFlight) if (NET.has(op.kind) && !op.genclass && now - op.start < LONG_RUNNING_MS) return true;
     if (pendingTimers.size) {
       timerBusySince ??= now;
       if (now - timerBusySince < LONG_RUNNING_MS) return true;
     } else timerBusySince = null;
-    return false;
+    // a report that waits for what the page does with an answer (CONTRACT §8) is part of the run; on a page where one
+    // follows another without end (a poll that ignores an old answer each time), only for as long as one can wait
+    if (!seams.answers?.size) return false;
+    waitingSince ??= now;
+    return now - waitingSince < REPORT_WAIT_MS;
   };
   const fieldValue = (label: string, v: string): string => {
     try {
@@ -397,6 +404,7 @@ export function connectAgent(runtime: Runtime | null | undefined, opts: AgentOpt
       return;
     }
     settled = true;
+    waitingSince = null;
     flushSteps();
     const snap = snapshot();
     const { t: _t, ...cmp } = snap;
@@ -548,6 +556,7 @@ export function connectAgent(runtime: Runtime | null | undefined, opts: AgentOpt
           confidence: d.confidence,
           executed: d.executed,
           detection: d.detection,
+          ...(d.wroteNothing ? { wroteNothing: true } : {}),
           ...(d.reason ? { reason: d.reason } : {}),
           facts: d.facts.slice(0, 12).map((f) => f.slice(0, 300)),
         },

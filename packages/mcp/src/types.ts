@@ -92,6 +92,8 @@ export interface DecisionRec {
   confidence?: number;
   executed?: boolean;
   detection?: string;
+  /** The page wrote no state from the response the detection is about. */
+  wroteNothing?: true;
   reason?: string;
   facts?: string[];
 }

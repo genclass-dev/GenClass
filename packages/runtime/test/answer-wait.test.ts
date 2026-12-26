@@ -55,6 +55,13 @@ function step(p: ReturnType<typeof page>, fn: () => void): () => void {
 /** `fn` under a timer that no action or request set. */
 const tick = (p: ReturnType<typeof page>, fn: () => void) => p.rt.internals.ctx.run(p.rt.internals.ops.start("timer", "tick", { t: p.clock.now(), startSeq: 0, instant: true }), fn);
 
+/** A write by a timer that a user's click set (known, but not this answer's). */
+const step2 = (p: ReturnType<typeof page>, items: () => string[]) => () => {
+  let click: number | undefined;
+  p.rt.user({ kind: "click", target: "x" }, () => void (click = p.rt.internals.ctx.op()?.id));
+  p.rt.internals.ctx.run(p.rt.internals.ops.start("timer", "tick", { t: p.clock.now(), startSeq: 0, instant: true, cause: p.rt.internals.ops.get(click) } as never), () => p.st.set({ items: items() }));
+};
+
 describe("observe: a report about a delivered response waits for what the page does with it (CONTRACT §8)", () => {
   it("the page writes it over the newer data: reported at once, as decided", async () => {
     const x = page((_q, items, p) => p.st.set({ items }));
@@ -146,8 +153,8 @@ describe("observe: a report about a delivered response waits for what the page d
   it("a write to its store that nothing known made is not proof that the page ignored it; one to another store is", async () => {
     const own = page(() => undefined);
     await own.run();
-    own.st.set({ items: ["a-1"] }); // outside any operation
-    await own.clock.advance(1);
+    own.st.set({ items: ["mine"] }); // outside any operation
+    await own.clock.advance(ANSWER_WAIT_MS + 10);
     expect(own.decided.map((e) => [e.tier, e.d.wroteNothing])).toEqual([["likely", undefined]]);
     const other = page(() => undefined);
     await other.run();
@@ -250,21 +257,112 @@ describe("observe: a report about a delivered response waits for what the page d
     expect(x.rt.destroyed).toBe(true);
   });
 
-  it("an onAnswer handler that ends the runtime: nothing is reported later", async () => {
+  it("an onAnswer handler that ends the runtime: the waiting report is made then, as decided, and nothing later", async () => {
     const x = page(() => undefined);
-    x.rt.question({ id: "q", on: ["delivery"], question: { type: "binary", question: "?" } as never, always: true, onAnswer: () => x.rt.destroy() });
+    let asked = 0;
+    // not `always`: asked about the late answer only, whose report waits
+    x.rt.question({ id: "q", on: ["delivery"], question: { type: "noul", instructions: "?" }, onAnswer: () => (asked++, x.rt.destroy()) });
     await x.run();
-    const n = x.decided.length;
+    expect([asked, x.rt.destroyed]).toEqual([1, true]);
     await x.clock.advance(3000);
-    expect(x.decided).toHaveLength(n);
-    expect(x.decided.every((e) => e.at < 2000)).toBe(true);
+    expect(x.decided.map((e) => [e.tier, e.d.wroteNothing, e.at])).toEqual([["likely", undefined, 1900]]);
+  });
+
+  it("an answer asked about only because of a standing question: a write after the mark is decided on its own too", async () => {
+    const x = page(() => undefined);
+    x.rt.question({ id: "q", on: ["delivery"], question: { type: "noul", instructions: "?" }, always: true, onAnswer: () => undefined });
+    const held: { go?: () => void } = {};
+    const load = (q: string, then: (items: string[]) => void) => x.rt.user({ kind: "type", target: 'input "Search"', value: q }, () => void x.fetch(`/api/search?q=${q}`).then((r) => r.json()).then((d) => then((d as { items: string[] }).items)));
+    load("z", (items) => x.st.set({ items }));
+    await x.clock.advance(300);
+    load("a", (items) => void (held.go = step(x, () => x.st.set({ items })))); // no newer data yet: not salient
+    await x.clock.advance(600 + ANSWER_WAIT_MS + 50);
+    expect(x.decided.at(-1)).toMatchObject({ tier: "possible", d: { trigger: "delivery", wroteNothing: true } });
+    load("ab", (items) => x.st.set({ items }));
+    await x.clock.advance(200);
+    held.go!();
+    await x.clock.advance(50);
+    expect(x.st.get().items).toEqual(["a-1"]);
+    expect(x.decided.filter((e) => e.d.trigger === "mutation").map((e) => e.tier)).toEqual(["likely"]);
+  });
+
+  it("written by a request sent together with it (Promise.all): reported as decided, transformed or not; a guarded one is not", async () => {
+    for (const how of ["as is", "transformed", "guarded"]) {
+      const x = page(() => undefined, { script: defaultScript({ delivery: { diagnosis: "stale", action: "discard" }, mutation: { diagnosis: "expected", action: "allow" } }) });
+      x.server.on("GET", "/api/counts", (r) => ({ body: { total: 7 }, latency: r.url.searchParams.get("q") === "a" ? 650 : 60 }));
+      let last = "";
+      const load = (q: string) =>
+        x.rt.user({ kind: "type", target: 'input "Search"', value: q }, () => {
+          last = q;
+          void Promise.all([`/api/search?q=${q}`, `/api/counts?q=${q}`].map((u) => x.fetch(u).then((r) => r.json()))).then(([d]) => {
+            const { items } = d as { items: string[] };
+            if (how !== "guarded" || last === q) x.st.set({ items: how === "transformed" ? items.map((i) => i.toUpperCase()) : items });
+          });
+        });
+      load("z");
+      await x.clock.advance(300);
+      load("a");
+      await x.clock.advance(20);
+      load("ab");
+      await x.clock.advance(3000);
+      const search = x.decided.filter((e) => e.d.trigger === "delivery" && e.d.subject.includes("/api/search"));
+      expect(search.map((e) => [e.tier, e.d.wroteNothing]), how).toEqual([how === "guarded" ? ["possible", true] : ["likely", undefined]]);
+    }
+  });
+
+  it("written by a timer that something else set (a throttle, a queue): the value says whose it is", async () => {
+    // the newer answer's trailing edge writes the last value it was given, which is the old answer's
+    const throttle = page((_q, items) => void (next = items));
+    let next: string[] = ["ab-1"];
+    const wrote = step2(throttle, () => next);
+    await throttle.run();
+    wrote();
+    await throttle.clock.advance(ANSWER_WAIT_MS + 10);
+    expect(throttle.st.get().items).toEqual(["a-1"]);
+    expect(throttle.decided.map((e) => [e.tier, e.d.wroteNothing])).toEqual([["likely", undefined]]);
+    // a correct page's timer writes the newer one: still ignored
+    const ok = page(() => undefined);
+    const newer = step2(ok, () => ["ab-1", "ab-2"]);
+    await ok.run();
+    newer();
+    await ok.clock.advance(ANSWER_WAIT_MS + 10);
+    expect(ok.decided.map((e) => [e.tier, e.d.wroteNothing])).toEqual([["possible", true]]);
+  });
+
+  it("the value it carried was there before it came: that is no use of it", async () => {
+    const x = page(() => undefined);
+    x.rt.user({ kind: "click", target: "x" }, () => x.st.set({ items: ["a-1"] }));
+    await x.clock.advance(50);
+    await x.run();
+    await x.clock.advance(ANSWER_WAIT_MS + 10);
+    expect(x.decided.map((e) => [e.tier, e.d.wroteNothing])).toEqual([["possible", true]]);
+  });
+
+  it("the page is left a second time: the report still reaches a sink before the page is gone", async () => {
+    const on = new Map<string, () => void>();
+    const document = { visibilityState: "visible", addEventListener: (t: string, f: () => void) => void on.set(t, f), removeEventListener: () => undefined };
+    const sent: SinkRecord[] = [];
+    const idle: (() => void)[] = [];
+    let gone = false;
+    const x = page(() => undefined, {
+      sinks: [{ send: (r) => void sent.push(...[r].flat()) }],
+      extraGlobal: { document, addEventListener: (t: string, f: () => void) => void on.set(t, f), removeEventListener: () => undefined, requestIdleCallback: (f: () => void) => (gone ? 0 : idle.push(f)) },
+    });
+    document.visibilityState = "hidden";
+    on.get("visibilitychange")!();
+    document.visibilityState = "visible";
+    on.get("visibilitychange")!();
+    await x.run();
+    gone = true;
+    on.get("pagehide")!();
+    expect(sent.filter((r) => r.kind === "detection").map((r) => r.detection)).toEqual(["likely"]);
   });
 
   it("the agent link counts a waiting report as part of the run: whenSettled() comes after it", async () => {
     const posts: string[] = [];
     const x = page(() => undefined);
     const plain = x.g.fetch as typeof fetch;
-    x.g.fetch = ((u: string, i?: RequestInit) => (String(u).includes("47357") ? (posts.push(String(i?.body ?? "")), Promise.resolve(new Response("{}"))) : plain(u, i))) as typeof fetch;
+    x.g.fetch = ((u: string, i?: RequestInit) => (String(u).includes("47357") ? (posts.push(String(i?.body ?? "")), Promise.resolve(new Response('{"run":"r1","schedule":null}'))) : plain(u, i))) as typeof fetch;
     x.g.location = { pathname: "/", hostname: "localhost", href: "http://localhost/" };
     const c = connectAgent(x.rt, { schedule: "natural", settleMs: 100 });
     await x.run();
@@ -273,6 +371,35 @@ describe("observe: a report about a delivered response waits for what the page d
     await x.clock.advance(5000);
     expect(x.decided.map((e) => e.tier)).toEqual(["possible"]);
     expect(at).toBeGreaterThanOrEqual(x.decided[0].at);
+    expect(posts.join()).toContain('"wroteNothing":true');
+    // and again for a later one
+    await x.run();
+    at = 0;
+    void c.whenSettled(10_000).then(() => (at = x.clock.now()));
+    await x.clock.advance(5000);
+    expect(x.decided.map((e) => e.tier)).toEqual(["possible", "possible"]);
+    expect(at).toBeGreaterThanOrEqual(x.decided[1].at);
+    c.disconnect?.();
+  });
+
+  it("a page that polls and ignores an old answer each time still settles", async () => {
+    const x = page(() => undefined);
+    const plain = x.g.fetch as typeof fetch;
+    x.g.fetch = ((u: string, i?: RequestInit) => (String(u).includes("47357") ? Promise.resolve(new Response("{}")) : plain(u, i))) as typeof fetch;
+    x.g.location = { pathname: "/", hostname: "localhost", href: "http://localhost/" };
+    const c = connectAgent(x.rt, { schedule: "natural" });
+    await x.run();
+    let settled: boolean | undefined;
+    void c.whenSettled(10_000).then((v) => (settled = v));
+    for (let k = 0; k < 8; k++) {
+      for (const q of ["a", "ab"]) {
+        void x.rt.op("poll", () => x.fetch(`/api/search?q=${q}`).then((r) => r.json()).then((d) => void (q === "ab" && x.st.set({ items: [...(d as { items: string[] }).items, String(k)] }))));
+        await x.clock.advance(20);
+      }
+      await x.clock.advance(1460);
+    }
+    expect(x.decided.filter((e) => e.d.wroteNothing).length).toBeGreaterThan(3); // reports kept waiting all along
+    expect(settled).toBe(true);
     c.disconnect?.();
   });
 
