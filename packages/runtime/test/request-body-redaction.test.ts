@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The short summary of a small JSON request body (src/observe/fetch.ts bodyInfo) is part of the text the model reads.
-// It is redacted by key name; a value a password, card or one-time-code input holds, sent under an ordinary key, is not
-// yet. The expected-to-fail tests state what is wanted: they turn red when it is done, and then become plain `it`.
+// It is redacted by key name, and by value: what a password, card or one-time-code input holds or held is redacted
+// under any key (the values are known to React discovery, src/discover/react.ts).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "./discover-register.js"; // registers autoState (the zero-code entries do this)
 import { createRuntime } from "../src/index.js";
@@ -81,7 +81,7 @@ describe("request body summary (CONTRACT §5: values are redacted)", () => {
     ["a one-time code", { autoComplete: "one-time-code" }, "493817", { value: "493817", plan: "basic" }],
     ["a password one object down", { type: "password" }, PASSWORD, { data: { current: PASSWORD }, plan: "basic" }],
   ];
-  it.fails.each(cases)("%s under an ordinary key is redacted", async (_, input, value, body) => {
+  it.each(cases)("%s under an ordinary key is redacted", async (_, input, value, body) => {
     const t = await send(input, value, body);
     for (const text of Object.values(t)) {
       expect(text).not.toContain(value);

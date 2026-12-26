@@ -25,4 +25,9 @@ export interface EarlyDiscovery {
   redux: ReduxDiscovery | null;
 }
 
-export const discoveryRegistry: { installers: DiscoveryInstallers | null; early: EarlyDiscovery | null } = { installers: null, early: null };
+export const discoveryRegistry: {
+  installers: DiscoveryInstallers | null;
+  early: EarlyDiscovery | null;
+  /** Whether a password, card or one-time-code input holds this value, or held it since the page loaded (React discovery sets it). */
+  held?: (v: unknown) => boolean;
+} = { installers: null, early: null };

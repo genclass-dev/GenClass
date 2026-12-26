@@ -73,7 +73,9 @@ more ([runtime.ts](../../packages/runtime/src/runtime.ts) constructor); in disco
 sensitive input holds, or held since the page loaded, is redacted, and so is from then on all that comes to the same
 place ([discover/react.ts](../../packages/runtime/src/discover/react.ts) `recordable`; best effort: not, among
 others, a longer text that contains it, a `Map` or a `Set`, a code with a leading zero kept as a number, or a field
-nothing marks as secret); a secret in a page's address is recorded where a router keeps the address in its state;
+nothing marks as secret), and so is such a value in the summary of a small JSON request body, under any key
+([observe/fetch.ts](../../packages/runtime/src/observe/fetch.ts) `summarizeText`; only with React discovery on, and not
+in form-encoded bodies, texts directly in a list, query strings or WebSocket messages); a secret in a page's address is recorded where a router keeps the address in its state;
 storage keys are recorded by name only, never values ([observe/storage.ts](../../packages/runtime/src/observe/storage.ts)).
 Everything stays in memory and is bounded (500 events, 200 decisions, 1,000 audit entries).
 
