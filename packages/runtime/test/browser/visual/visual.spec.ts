@@ -522,7 +522,7 @@ test.describe("review regressions (VISUAL.md 19): correct pages that looked brok
 
   test("a web-component app (its UI in a shadow root): no page-blank", async ({ page }) => {
     await open(page, "/f/clean-web-component.html");
-    await page.waitForTimeout(8000); // settle + 3 s and 2 s more: the page-blank window has passed
+    await page.waitForTimeout(9500); // settle + 3, 5 and 7 s: the page-blank window has passed
     expect((await seen(page)).map((f) => f.message)).toEqual([]);
   });
 
@@ -615,6 +615,89 @@ test.describe("bench regressions (VISUAL.md 19): patterns that were false report
         );
         expect(worst).toBeGreaterThan(0.25);
       }
+    });
+  }
+});
+
+// Findings on public home pages where the measurement was right and the conclusion was not (the hand check of
+// 2026-12-25, docs/runtime/VISUAL.md section 19). Each page has a real fault next to every pattern, still reported.
+test.describe("hand-check regressions (VISUAL.md 19): right measurements, wrong conclusions", () => {
+  test("text-invisible: marks, clipped backgrounds, fallback text, drawn text and white on amber are left out", async ({ page }) => {
+    await open(page, "/f/regress-marks.html");
+    exact(await settle(page), await planted(page));
+    // the patterns are real: the mock-up is drawn at half its font size, and a visitor's browser shows no fallback text
+    expect(await page.evaluate(() => Math.round(document.querySelector(".mockup p")!.getBoundingClientRect().height))).toBe(12);
+  });
+
+  test("image-broken, media-failed, image-distorted: files that still wait for a lazy loader are left out", async ({ page }) => {
+    await open(page, "/f/regress-files.html");
+    exact(await settle(page), await planted(page));
+    // three of the seven broken images are left out: the pattern happened
+    expect(await page.evaluate(() => [...document.images].filter((i) => i.complete && i.naturalWidth === 0).length)).toBe(7);
+  });
+
+  const wheel = async (page: Page, times: number, stop = false): Promise<void> => {
+    await page.mouse.move(60, 300);
+    for (let i = 0; i < times; i++) {
+      await page.mouse.wheel(0, 400);
+      await page.waitForTimeout(500);
+      if (stop && (await seen(page)).length) return;
+    }
+  };
+  type LayerPage = { openLayer(n: string): void; closeLayer(): void };
+  const openLayer = (page: Page, name: string) => page.evaluate((n) => (window as unknown as LayerPage).openLayer(n), name);
+  const overflow = (page: Page) => page.evaluate(() => document.body.style.overflow);
+
+  for (const name of ["bar", "window", "signup", "frame", "closed"]) {
+    test(`scroll-lock-stuck, fixes on: an open layer (${name}) keeps its lock; the lock it leaves behind is released`, async ({ page }) => {
+      await open(page, "/f/regress-layer-lock.html");
+      await page.waitForTimeout(2300); // a 2 s read sees the page without a lock: only a lock that appeared later is fixed
+      await openLayer(page, name);
+      await wheel(page, 11); // the second 2 s read with the lock on would report it, at most 4 s in
+      expect((await seen(page)).map((f) => f.message)).toEqual([]);
+      expect([await overflow(page), await page.evaluate(() => scrollY)]).toEqual(["hidden", 0]);
+      await page.evaluate(() => (window as unknown as LayerPage).closeLayer());
+      await wheel(page, 12, true);
+      await until(page, "scroll-lock-stuck");
+      const found = await seen(page);
+      exact(found, await planted(page));
+      expect(found[0].fix?.applied).toBe(true);
+      expect(await overflow(page)).toBe("");
+    });
+  }
+
+  for (const name of ["corner", "backdrop", "unseen"]) {
+    test(`scroll-lock-stuck: reported under a layer that holds nothing (${name})`, async ({ page }) => {
+      await open(page, "/f/regress-layer-lock.html");
+      await openLayer(page, name);
+      await wheel(page, 12, true);
+      await until(page, "scroll-lock-stuck");
+      exact(await seen(page), await planted(page));
+    });
+  }
+
+  const pastBlank = 9500; // settle + 3, 5 and 7 s, and the report
+  test("page-blank: a page that renders between the second and the third look is not blank", async ({ page }) => {
+    await open(page, "/f/regress-empty-main.html?page=late");
+    await page.waitForTimeout(5800);
+    await page.evaluate(() => (window as unknown as { fill(): void }).fill());
+    await page.waitForTimeout(pastBlank - 5800);
+    expect((await seen(page)).map((f) => f.message)).toEqual([]);
+  });
+
+  for (const name of ["beside", "picture", "shell"]) {
+    test(`page-blank: an empty main region with the page's content painted over it (${name}) is not blank`, async ({ page }) => {
+      await open(page, `/f/regress-empty-main.html?page=${name}`);
+      await page.waitForTimeout(pastBlank);
+      expect((await seen(page)).map((f) => f.message)).toEqual([]);
+    });
+  }
+
+  for (const name of ["frame", "consent", "word"]) {
+    test(`page-blank: reported when only a blank page's furniture shows (${name})`, async ({ page }) => {
+      await open(page, `/f/regress-empty-main.html?page=${name}`);
+      await until(page, "page-blank", 30_000);
+      exact(await seen(page), await planted(page));
     });
   }
 });

@@ -289,6 +289,19 @@ function atEndInPage() {
   return d.scrollTop + window.innerHeight >= d.scrollHeight - 2;
 }
 
+// Runs in the page: whether its main region shows no text, so page-blank may still be looking (VISUAL.md 3.17).
+function looksBlankInPage() {
+  const root = document.querySelector("main, [role=main]") || document.body;
+  if (!root) return false;
+  const walk = document.createTreeWalker(root, 4 /* text */);
+  for (let i = 0; i < 5000 && walk.nextNode(); i++) {
+    const el = walk.currentNode.parentElement;
+    if (!walk.currentNode.data.trim() || !el || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) continue;
+    if (el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  }
+  return true;
+}
+
 // Runs in the page: every finding the runtime kept, as plain data, and what the checks covered.
 function collectInPage() {
   const w = window;
@@ -351,6 +364,9 @@ async function interact(page, view) {
   // control-unreachable measures 500 ms after scrolling stops, in an idle callback, and confirms 1,000 ms later
   // (VISUAL.md 3.21); 2.5 s caught it on the scanner's fixture page half the time, 4 s every time
   await sleep(4000);
+  // page-blank's third look is 7 s after the page settled, about 6 s after the first pass: worth waiting for only when
+  // the page looks blank now
+  if (await page.evaluate(`(${looksBlankInPage.toString()})()`).catch(() => false)) await sleep(3500);
 }
 
 /** The phone size's user agent (a Pixel on Chrome `major`). */

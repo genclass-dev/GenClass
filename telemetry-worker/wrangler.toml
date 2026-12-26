@@ -63,10 +63,10 @@ SHOPIFY_API_KEY = "33fbfed0538e515ccf7751a37bacf3d2"
 # of whoever writes that email, so they see it before they write again. Unset: the row is saved and no notice is sent.
 UNSUBSCRIBE_NOTIFY = "mehar@genclass.dev"
 # The emails new accounts get from Karan (src/founder.ts; README "Emails from Karan"): the ISO time since when a new
-# account gets them. Unset, as now: none are sent. Two secrets go with it, never lines in this public file: FOUNDER_INBOX,
+# account gets them. Take the line out to stop them all. Two secrets go with it, never lines in this public file: FOUNDER_INBOX,
 # where mail to karan@ goes on to once its routing rule names this worker, and FOUNDER_ADDRESS, the company's postal
-# address, in the emails' last lines. Set both before the date.
-# FOUNDER_EMAILS_FROM = "2026-12-28T00:00:00Z"
+# address, in the emails' last lines. Both have been set since 2026-12-26.
+FOUNDER_EMAILS_FROM = "2026-12-26T05:00:00Z"
 # GenClass on GenClass (src/self.ts): the key of GenClass's own app, "GenClass" in the owner's account. With it set,
 # genclass.dev's dashboard and account pages load the runtime (heal mode, visual fixes, Live Watch) and report to that
 # app; the sign-in and billing pages and every private link stay as they are. Public, like every app key. Not in

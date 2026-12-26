@@ -59,6 +59,9 @@ export const KINDS: CheckKind[] = [
   "text-warped",
 ];
 
+/** page-blank's looks after the first, each this many ms after the last (VISUAL.md 3.17). */
+const BLANK_AGAIN = [2000, 2000];
+
 /** The near-free kinds: browser-reported facts and interaction hooks. Low-end and sampled-out sessions run only these. */
 export const LIGHT = new Set<CheckKind>([
   "image-broken",
@@ -1333,7 +1336,7 @@ export class Visual implements VisualController {
           const rest = this.rest.get(el);
           if (rest === undefined || rest < INVISIBLE_RATIO || r.animating(el)) continue;
           const read = T.readContrast(ctx, r, el, rootI);
-          if (read && read.v.verdict === "low") out.push({ el, read, rest });
+          if (T.unreadable(ctx, r, el, read)) out.push({ el, read, rest });
         }
         return out;
       };
@@ -1552,9 +1555,16 @@ export class Visual implements VisualController {
       this.overlayEver = true;
       judge = false;
     }
+    // a consent window or another layer with something to answer, not marked up as a dialog: the lock is its own
+    if (judge && I.openLayer(r)) judge = false;
     if (judge && l.scroll) {
       this.lockSince ??= now;
-      if (now - this.lockSince >= 1000 && this.attempts > 0) this.report([I.scrollLockDraft(ctx, l.scroll, this.attempts, this.lockSeenFree || this.overlayEver)]);
+      if (now - this.lockSince >= 1000 && this.attempts > 0) {
+        const d = I.scrollLockDraft(ctx, l.scroll, this.attempts, this.lockSeenFree || this.overlayEver);
+        // the report waits for running passes: the lock must still be there, and still nobody's, when its turn comes
+        d.recheck = (r2) => (I.lockRead(r2).scroll?.el === d.el && !I.openOverlay(r2, true) && !I.openLayer(r2) ? d : null);
+        this.report([d]);
+      }
     } else {
       this.lockSince = null;
       this.attempts = 0;
@@ -1566,32 +1576,37 @@ export class Visual implements VisualController {
   }
 
   /**
-   * VISUAL.md 3.17: settle + 3 s, again 2 s later with nothing in flight (waiting at most 10 s more), the tab visible
-   * for the whole window (a hidden tab pauses requestAnimationFrame, so a fade-in route stays at opacity 0 there).
+   * VISUAL.md 3.17: settle + 3 s, then two more looks 2 s apart, each with nothing in flight (waiting at most 10 s
+   * more), the tab visible for the whole window (a hidden tab pauses requestAnimationFrame, so a fade-in route stays at
+   * opacity 0 there) and the route unchanged (a new route schedules its own looks).
    */
   private async blank(): Promise<void> {
     if (!this.live()) return;
     await this.whenVisible();
     if (!this.live()) return;
     const sel = (el: Element) => selectorOf(el, this.win).selector;
-    const r = this.reader();
+    let r = this.reader();
     if (!this.ctx(r).on("page-blank")) return;
     const hides = this.hides;
-    const b = await this.blankScan(r, sel);
-    if (!b || b.content) return;
-    await this.sleep(2000);
-    for (let i = 0; i < 10 && this.host.inflight() > 0 && !this.dead; i++) await this.sleep(1000);
-    if (this.dead || this.host.inflight() > 0) return;
-    if (this.hides !== hides || !this.visibleNow()) {
-      // the tab was hidden during the window: start again once it is visible
-      this.scheduleBlank();
-      return;
+    const route = this.route;
+    let b = await this.blankScan(r, sel);
+    for (const wait of BLANK_AGAIN) {
+      if (!b || b.content) return;
+      await this.sleep(wait);
+      for (let i = 0; i < 10 && this.host.inflight() > 0 && !this.dead; i++) await this.sleep(1000);
+      if (this.dead || this.host.inflight() > 0) return;
+      if (this.hides !== hides || !this.visibleNow()) {
+        // the tab was hidden during the window: start again once it is visible
+        this.scheduleBlank();
+        return;
+      }
+      if (this.safeRoute() !== route) return;
+      r = this.reader();
+      b = await this.blankScan(r, sel);
     }
-    const r2 = this.reader();
-    const b2 = await this.blankScan(r2, sel);
-    if (!b2 || b2.content || this.hides !== hides) return;
-    const ctx = this.ctx(r2);
-    void this.enqueue(() => Promise.resolve(this.publish([L.blankDraft(ctx, b2, this.host.errors())])));
+    if (!b || b.content || this.hides !== hides) return;
+    const d = L.blankDraft(this.ctx(r), b, this.host.errors());
+    void this.enqueue(() => Promise.resolve(this.publish([d])));
   }
 
   private async blankScan(r: Reader, sel: (el: Element) => string): Promise<L.BlankRead | null> {

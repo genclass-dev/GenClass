@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pale marks, drawn text and text on colour</title>
+<script src="/dist/genclass.global.js" data-model="off" data-telemetry="off"></script>
+<style>
+  /* Pale text that is not unreadable text (VISUAL.md 19, the hand check of 2026-12-25), each next to a real fault that
+     looks like it: a divider and a close button's cross, a gradient clipped to a child's text and a transparent label,
+     a product mock-up and the same grey at reading size, white on amber and yellow on white. */
+  body { margin: 0; padding: 24px; font: 16px/1.5 system-ui, sans-serif; color: #111827; background: #fff; }
+  .sep { color: #eeeeee; }
+  .close { width: 40px; height: 40px; border: 1px solid #d1d5db; background: #ffffff; color: #ffffff; font: inherit; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .menu { display: inline-block; background-color: #2c3139; -webkit-background-clip: text; background-clip: text; }
+  .clear { color: transparent; }
+  .chip { display: inline-block; background-color: #ffffff; }
+  video { display: block; width: 320px; height: 120px; background: #ffffff; color: #ffffff; }
+  .mockup { width: 480px; height: 96px; transform: scale(0.5); transform-origin: 0 0; margin-bottom: -48px; color: #d2d6dc; }
+  .small { font-size: 8.5px; color: #d2d6dc; }
+  .same-grey { color: #d2d6dc; }
+  .badge { display: inline-block; padding: 2px 8px; background: #ffcf5a; color: #ffffff; }
+  .yellow { color: #ffff00; }
+</style>
+</head>
+<body>
+<p><a href="#home">Home</a> <span class="sep">/</span> <a href="#shop">Shop <span class="sep">|</span></a></p>
+<p class="sep" data-k="faint" data-expect="text-invisible">Free returns within 30 days</p>
+<p><button class="close" type="button" aria-label="Close" data-k="cross" data-expect="text-invisible">×</button>
+  <button class="close dismiss" type="button" data-k="cross2" data-expect="text-invisible"><span class="sr-only">Close</span>×</button></p>
+<p><span class="menu"><span class="clear">Advertisers</span></span></p>
+<p class="clear" data-k="clear" data-expect="text-invisible">Publishers</p>
+<p><span class="menu"><span class="chip"><span class="clear" data-k="chip" data-expect="text-invisible">Partners</span></span></span></p>
+<video>Your browser does not support the video tag.</video>
+<div class="mockup"><p>Quarterly revenue by region</p></div>
+<p class="small">Quarterly revenue by region</p>
+<p class="same-grey" data-k="grey" data-expect="text-invisible">Quarterly revenue by region</p>
+<p><button class="small" type="button" style="background: #fff; border: 1px solid #d1d5db" data-k="tiny-button" data-expect="text-invisible">Export</button></p>
+<p><span class="badge">New this week</span></p>
+<p class="yellow" data-k="yellow" data-expect="text-invisible">Only two left in stock</p>
+</body>
+</html>
