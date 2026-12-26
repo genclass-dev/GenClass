@@ -896,13 +896,20 @@ change with the operation that caused it (the response, timer or user action who
 | Zustand with the `devtools` middleware | the Redux DevTools `connect` API; off in production builds unless you pass `enabled: true` (or wrap the store with `genclass` from `@genclass/runtime/zustand`) | **observed only** |
 
 - **Names.** A component's store is named after the component (`SearchPage.state0`); in production builds, where
-  bundlers shorten or drop that name, after the element it renders (`id`, `data-testid`, `aria-label`), else `Component`.
-  There, a `forwardRef` component is recorded only if it has a `displayName`. At most 3 instances per component (1 when
-  the bundler dropped its name) and 48 component stores; a store appears on its first state change. Framework internals
-  and values that are not app data (functions, promises, DOM nodes, class instances) are skipped.
-- **Secrets.** Field names are redacted as usual, and a `useState` whose string equals what a password, card-number
-  or one-time-code input holds is redacted from then on. Discovered state reaches telemetry only if you opt into
-  sending situation text.
+  bundlers shorten or drop that name, after the element it renders (`id`, `data-testid`, `aria-label`), else what is
+  left of its name, else `Component`. A `forwardRef` component whose name the build dropped is not recorded, unless it
+  has a `displayName`. Values that are not app data (functions, promises, DOM nodes, class instances) are skipped, and
+  so are framework internals where the build keeps their names; in a production build a router's own component can
+  appear as a store.
+- **How many.** A component gets a store when its state first changes: at most 3 (one per instance), and 48 in all. A
+  component whose name the build dropped gets at most one, in one of 16 more places. The places are first come, first
+  served: on a page with many parts of a UI kit (Mantine, React Aria, shadcn, Ant Design) the kit can take the 48
+  before your own components get one. `runtime.stores()` lists what is recorded.
+- **Secrets.** Field names are redacted as usual. What someone types into a password, card or one-time-code input is
+  redacted wherever the app copies it to in its React state, inside objects and lists too, and so is from then on all
+  that comes to the same place. This compares values, so it is a best effort: not recognised are a longer text that
+  only contains the secret, a `Map` and a `Set`. Discovered state reaches telemetry only if you opt into sending
+  situation text.
 - **Turn it off:** `<meta name="genclass" content="autostate=off">`, `data-autostate="off"`,
   `window.GENCLASS_CONFIG = { autoState: false }`, or one source: `autoState: { react: false }` (also `redux`,
   `zustand`). With `GenClass.init()` it is off unless you import `@genclass/runtime/discover` first and pass
@@ -1134,8 +1141,8 @@ retraining, which has not been measured
   ([RESULTS.md §10](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#10-release-030-beta0-first-load-and-telemetry-volume-ci)).
   The interaction-analytics stub measured about 108.5 / 100.4 KB on its branch (§15); `0.3.0-beta.1` to `beta.4` are
   not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23), and `test/bundle.test.ts` keeps them
-  under 109.72 KB and 101.05 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
-  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB, and React state in production builds, +0.46 KB on
+  under 109.84 KB and 101.17 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
+  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB, and React state in production builds, +0.58 KB on
   `/auto`). The model worker, ONNX
   Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm` (3.1 MB brotli; 5.5 MB
   with WebGPU, per the install tests) is never part of your build. The script-tag file is about 129 KB gzip.

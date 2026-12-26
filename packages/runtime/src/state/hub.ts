@@ -147,7 +147,7 @@ export interface StoreRec {
   /** Suppress external-change detection while we commit through io.set. */
   committing: boolean;
   kind: "atom" | "guard" | "adapter" | "observed";
-  /** GenClass can write it directly (rollback); false for adapter stores without a setter and observed stores. */
+  /** GenClass can write it directly (rollback); false for adapter stores without a setter, observed stores and one whose value could not be copied. */
   writable: boolean;
   /** Where an automatically discovered store came from ("react", "redux", "zustand", "devtools"); unset when registered by the app. */
   source?: string;
@@ -854,7 +854,8 @@ export class StoreHub {
   /**
    * Current values of the stores GenClass can write back, deep-cloned: what a rollback restores (never observed state,
    * React's for one). A store unchanged since the last snapshot reuses its clone; for a plain-object store, top-level
-   * keys whose fields did not change reuse their previous clone.
+   * keys whose fields did not change reuse their previous clone. One that cannot be copied (cloneValue) is not tried
+   * again and not written back from then on.
    */
   snapshot(): Map<string, unknown> {
     const m = new Map<string, unknown>();
@@ -867,14 +868,19 @@ export class StoreHub {
         continue;
       }
       let clone: unknown;
-      if (c && isPlainObject(ref) && isPlainObject(c.clone)) {
-        const changedKeys = new Set<string>();
-        for (const f of s.fields.values()) if (f.seq > c.seq) changedKeys.add(f.path.split(".")[1] ?? "");
-        const prevClone = c.clone as Record<string, unknown>;
-        const out: Record<string, unknown> = {};
-        for (const k of Object.keys(ref)) out[k] = !changedKeys.has(k) && k in prevClone ? prevClone[k] : cloneValue(ref[k]);
-        clone = out;
-      } else clone = cloneValue(ref);
+      try {
+        if (c && isPlainObject(ref) && isPlainObject(c.clone)) {
+          const changedKeys = new Set<string>();
+          for (const f of s.fields.values()) if (f.seq > c.seq) changedKeys.add(f.path.split(".")[1] ?? "");
+          const prevClone = c.clone as Record<string, unknown>;
+          const out: Record<string, unknown> = {};
+          for (const k of Object.keys(ref)) out[k] = !changedKeys.has(k) && k in prevClone ? prevClone[k] : cloneValue(ref[k]);
+          clone = out;
+        } else clone = cloneValue(ref);
+      } catch {
+        s.writable = false;
+        continue;
+      }
       this.snapCache.set(s.name, { version: s.version, ref, seq: this.seq, clone });
       m.set(s.name, clone);
     }

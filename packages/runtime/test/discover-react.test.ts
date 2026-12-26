@@ -219,9 +219,7 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     expect(hub.field("Cart.state1")?.v).toBe(0);
     expect(hub.valueAt("Wizard.step")).toBe(2);
     expect(hub.valueAt("Wizard.title")).toBe("Start");
-    const names = e.rt.stores().map((s) => s.name);
-    expect(names).not.toContain("ErrorBoundary");
-    expect(names.some((n) => n.startsWith("Anon"))).toBe(false);
+    expect(e.rt.stores().map((s) => s.name).sort()).toEqual(["Cart", "Wizard"]);
   });
 
   it("caps instances per component type (Item, Item_2, Item_3) and frees a slot on unmount", async () => {
@@ -246,6 +244,45 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     await settle();
     const vals = ["Item", "Item_2", "Item_3"].map((n) => e.rt.internals.hub.valueAt(`${n}.state0`));
     expect(vals).toContain(7);
+  });
+
+  it.each(["useState", "useReducer", "a class"])("state changed in place and handed over in a new object is recorded with its writer: %s", async (how) => {
+    const e = start();
+    const { createElement: h, useState, useReducer, Component } = e.R.React;
+    let add!: () => void;
+    const pages: Record<string, unknown> = {
+      useState: function Cart() {
+        const [cart, set] = useState({ lines: [{ id: 1, qty: 1 }] });
+        add = () => (cart.lines[0].qty++, set({ ...cart }));
+        return h("p", null, cart.lines[0].qty);
+      },
+      useReducer: function Cart() {
+        const [cart, send] = useReducer((c: { lines: { qty: number }[] }) => (c.lines[0].qty++, { ...c }), { lines: [{ qty: 1 }] });
+        add = () => send();
+        return h("p", null, cart.lines[0].qty);
+      },
+      "a class": class Cart extends Component<object, { lines: { qty: number }[] }> {
+        state = { lines: [{ qty: 1 }] };
+        render() {
+          add = () => (this.state.lines[0].qty++, this.setState({ lines: [...this.state.lines] }));
+          return h("p", null, this.state.lines[0].qty);
+        }
+      },
+    };
+    e.root.render(h(pages[how]));
+    await settle();
+    const writes: (number | null | undefined)[] = [];
+    for (let i = 0; i < 4; i++) {
+      const op = e.rt.startOp("fetch", "POST /api/cart", { cause: null });
+      e.rt.internals.ctx.run(op, add);
+      e.rt.internals.ctx.clear();
+      await settle();
+      const f = e.rt.internals.hub.field(how === "a class" ? "Cart.lines" : "Cart.state0.lines");
+      if (f?.writer === op.id) writes.push(f.v);
+    }
+    expect(Number(e.container.textContent)).toBeGreaterThanOrEqual(5);
+    // the first one finds the value before it changed already, as both hold the same object: the store starts there
+    expect(writes).toEqual([1, 2, 3]);
   });
 
   it("a table whose state points at itself and holds functions (TanStack Table 9) is watched, and the page goes on", async () => {
@@ -311,7 +348,6 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     (e.container.firstChild as HTMLInputElement).value = ""; // from here on no input holds it
     set({ code: "hunter2" });
     await settle();
-    expect(e.rt.stores()).toEqual([]);
     set({ code: "" });
     await settle();
     expect(e.rt.stores().map((s) => s.name)).toEqual(["SavedLogin"]);

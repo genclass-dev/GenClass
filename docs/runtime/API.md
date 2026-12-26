@@ -279,9 +279,14 @@ but GenClass never holds, drops, reverts or rolls back its writes, so `discard` 
 React stores are named after the component (`SearchPage.state0`, `SearchPage.external0`, class state keys). In
 production builds, where a bundler shortens a component's name or drops it, they are named after the first element the
 component renders that has a name of its own (`id`, `data-testid`, `aria-label`), else after what is left of the
-component's name, else `Component`. A `forwardRef` component is recorded there only if it has a `displayName`. Opt out
-with `autoState: false` or `<meta name="genclass" content="autostate=off">`; `?genclass=off` installs nothing. With
-`GenClass.init`, import `@genclass/runtime/discover` before React / Redux / Zustand and pass `autoState: true`.
+component's name, else `Component`; that name is chosen when the store is made, at the component's first state change,
+so it can depend on what the component shows then. A `forwardRef` component whose name the build dropped is not
+recorded, unless it has a `displayName`. At most 48 component stores (3 per component), and 16 more for components
+without a name (1 each); the places are first come, first served, and `rt.stores()` lists what is recorded. What a
+password, card or one-time-code input holds, or held, is redacted where React state has a copy of it (best effort: not
+inside a longer text, a `Map` or a `Set`). Opt out with `autoState: false` or
+`<meta name="genclass" content="autostate=off">`; `?genclass=off` installs nothing. With `GenClass.init`, import
+`@genclass/runtime/discover` before React / Redux / Zustand and pass `autoState: true`.
 
 ```ts
 rt.atom<T>(name: string, initial: T, opts?: StoreOptions<T>): Atom<T>

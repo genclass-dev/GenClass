@@ -69,8 +69,10 @@ every response, and wrap `fetch` itself. What GenClass keeps is redacted when it
 (`cc-*`), one-time-code and secret-named inputs are never recorded ([observe/dom-user.ts](../../packages/runtime/src/observe/dom-user.ts)
 `isSensitiveField`); secret-named state paths and values are replaced by `[redacted]`
 ([util.ts](../../packages/runtime/src/util.ts) `defaultRedact`, `isSensitivePath`), a custom `redact` can only redact
-more ([runtime.ts](../../packages/runtime/src/runtime.ts) constructor); discovered React hooks whose string equals what a
-sensitive input holds are redacted from then on ([discover/react.ts](../../packages/runtime/src/discover/react.ts));
+more ([runtime.ts](../../packages/runtime/src/runtime.ts) constructor); in discovered React state, a value equal to what a
+sensitive input holds, or held since the page loaded, is redacted, and so is from then on all that comes to the same
+place ([discover/react.ts](../../packages/runtime/src/discover/react.ts) `recordable`; best effort: not a longer text
+that only contains it, a `Map` or a `Set`);
 storage keys are recorded by name only, never values ([observe/storage.ts](../../packages/runtime/src/observe/storage.ts)).
 Everything stays in memory and is bounded (500 events, 200 decisions, 1,000 audit entries).
 
@@ -158,7 +160,8 @@ answering, nothing is held (`expectedLatency` is infinite). A hold never exceeds
 "auto"; `test/invariants/*` "the hold budget caps"), and only guard and heal hold at all. Hidden tabs skip
 background evaluations in guard and heal; in observe (0.3.0) at most 32 situations raised while the tab is hidden
 (or the model loads) wait, and are decided within the same per-minute budget once the tab is visible; a hidden tab
-never loads or reloads the model. Inference runs off the main thread. React discovery stops after 1 ms per commit. The model
+never loads or reloads the model. Inference runs off the main thread. React discovery stops looking for changed
+components after 1 ms per commit (recording the changes it found comes on top, and depends on their size). The model
 is not loaded on devices reporting 2 GB or less nor on Save-Data connections (`model.loadIf` default), can be skipped or unloaded when idle
 (`model.unloadAfterIdleMs`).
 
@@ -256,16 +259,18 @@ state the app never handed to GenClass, including personal data; the hooks could
 
 **Mitigations.** Discovered React and Zustand state is observe-only: GenClass records it but never holds, drops,
 reverts, rolls back or resyncs it ([state/hub.ts](../../packages/runtime/src/state/hub.ts) `StoreHub.observe`;
-`test/invariants/discovery.test.ts` with a hostile model in heal mode). Values that equal a sensitive input's value,
-functions, DOM nodes, elements and class instances are not recorded; secret-named fields are redacted; the walk is
-bounded (1 ms, 20,000 fibers, 48 component stores). A real React DevTools or Redux DevTools extension keeps working
-(theirs run first). `autoState: false` (or `{ react: false }`, `{ redux: false }`, `{ zustand: false }`) turns it off;
-`?genclass=off` installs nothing.
+`test/invariants/discovery.test.ts` with a hostile model in heal mode). Functions, DOM nodes, elements and class
+instances are not recorded; secret-named fields are redacted, and so are copies of what a sensitive input holds or
+held (the best effort in T1: at most 1,000 hashes are kept in memory to compare with); the walk is bounded (1 ms,
+20,000 fibers), and so are the stores (48 of components, 16 more of components without a name). A real React DevTools
+or Redux DevTools extension keeps working (theirs run first). `autoState: false` (or `{ react: false }`,
+`{ redux: false }`, `{ zustand: false }`) turns it off; `?genclass=off` installs nothing.
 
 **Residual.** Discovered state appears in situation text, and so in telemetry only when the app opts in to situation
 text (`telemetry: { include: { situation: true } }`), unless redacted or turned off; by default a decision event
-carries only the flag `autoState: true`. Redux stores created through the DevTools compose or enhancer are full adapters: in guard/heal their writes
-can be acted on like a registered store's (INTERCEPTION.md). The DevTools hook GenClass installs stays (inert) after
+carries only the flag `autoState: true`. In production builds a component's store is named after an `id`, `data-*` or
+`aria-label` it renders, so personal data the app puts there can become a name. Redux stores created through the
+DevTools compose or enhancer are full adapters: in guard/heal their writes can be acted on like a registered store's (INTERCEPTION.md). The DevTools hook GenClass installs stays (inert) after
 `destroy()`, since React keeps a reference to it.
 
 ## T7. A wrong action on a correct app

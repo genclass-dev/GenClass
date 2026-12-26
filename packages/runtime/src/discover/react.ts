@@ -6,32 +6,34 @@
 //   replaced, and called first. GenClass must be on the page before react-dom (the one line, first).
 // - Writers: a renderer that injects before it renders gets a dispatcher tap. Its hooks dispatcher property
 //   (`ReactSharedInternals.H` in React 19, `ReactCurrentDispatcher.current` before) becomes an accessor that hands
-//   React an object inheriting from each dispatcher whose own useState/useReducer return a wrapped setter: stable per hook (the wrapper is
-//   created once per setter and React hands the same setter to every render), it calls the real setter unchanged and
-//   first notes the ambient op. Class components: the instance's `updater` is wrapped the same way. A commit that
-//   happens in a later task (React's scheduler) is thereby still attributed to the op that called setState (a fetch
-//   callback, a timer, a user handler). Writes without a captured writer use the op ambient at commit time.
+//   React an object inheriting from each dispatcher whose own useState/useReducer return a wrapped setter: stable per
+//   hook (the wrapper is created once per setter and React hands the same setter to every render), it calls the real
+//   setter unchanged and first notes the ambient op. Class components: the instance's `updater` is wrapped the same way.
+//   A commit that happens in a later task (React's scheduler) is thereby still attributed to the op that called setState
+//   (a fetch callback, a timer, a user handler). Writes without a captured writer use the op ambient at commit time.
 //   A page may hold two copies of GenClass (a test runner's next to the app's own): the copy whose tap comes second
 //   goes around the first one's, so both know the writer. Any other accessor found there is left as it was.
 // - Commits: onCommitFiberRoot walks only fibers that re-rendered (a child whose `child` pointer is unchanged was not
 //   re-rendered, as in React DevTools), skips newly mounted subtrees (a component's store is created on its first
 //   state change, with the previous values as its initial state) and stops at a per-commit time budget (1 ms).
 // - Stores: one observed-only store per component instance, named after the component (displayName or function
-//   name; in production builds, where names are minified or gone, after the first element it renders, else
-//   `Component`), made when a recorded value first changes, at most 3 instances per component type (`Name`, `Name_2`,
-//   `Name_3`; 1 when the build left the type no name) and 48 component stores in all.
+//   name; in production builds, where names are minified or gone, after the first element it renders, else what is
+//   left of its name, else `Component`), made when a recorded value first changes: at most 3 instances per component
+//   type (`Name`, `Name_2`, `Name_3`) and 48 component stores in all. A component the build left without a name of its
+//   own gets 1, and 16 places are kept for these, so that no component with a name loses its place to them.
 //   Fields: `Name.state0`, `Name.state1`, ... (useState/useReducer in hook order), `Name.external0`, ...
 //   (useSyncExternalStore snapshots); a class component's state object is the store value.
 // - Skipped: anonymous components in development builds (in production ones a component that has a name in the source
-//   can be anonymous too: bundlers inline one that is used once) and unnamed `forwardRef` ones in both (UI kits),
-//   known framework internals (development names and displayNames), values that are functions, promises, React
-//   elements, DOM nodes, class instances or objects holding them (router caches, query clients).
-// - Secrets: a hook whose string value equals what a password, card or one-time-code input holds (or a field named
-//   like a secret) is redacted from then on; field names are redacted by the default redactor as usual.
+//   can be anonymous too: bundlers inline one whose only use is at the top level of a module) and unnamed `forwardRef`
+//   ones in both (UI kits), known framework internals (development names and displayNames), values that are functions,
+//   promises, React elements, DOM nodes, class instances or objects holding them (router caches, query clients).
+// - Secrets: what a password, card or one-time-code input holds, or held since the page loaded, is redacted wherever
+//   the app copied it to in its state (the first 512 parts of a value), and so is from then on all that comes to the
+//   same place. Not seen: a text that only contains it, a Map or a Set. Field names are redacted by the default
+//   redactor as usual.
 
 import { isSensitiveField } from "../observe/dom-user.js";
-import { diffLeaves, flatten } from "../state/fields.js";
-import { REDACTED, isPlainObject } from "../util.js";
+import { REDACTED, fnv1a, isPlainObject } from "../util.js";
 import type { Captured, DiscoveryHost, ObservedStore, WalkStats } from "./types.js";
 import { storeBase } from "./types.js";
 
@@ -42,6 +44,8 @@ export const COMMIT_BUDGET_MS = 1;
 const MAX_VISIT = 20_000;
 const MAX_INSTANCES = 3;
 const MAX_COMPONENT_STORES = 48;
+/** Stores of components the build left without a name of their own (`TypeRec.extra`), next to the 48 of the others. */
+const MAX_EXTRA_STORES = 16;
 const MAX_HOOK_FIELDS = 16;
 const SAMPLES = 1024;
 const MAX_ERRORS = 5;
@@ -109,6 +113,24 @@ const INTERNAL = new Set([
 
 type AnyObj = Record<string, unknown>;
 
+/**
+ * react-dom/server's dispatcher, whose effect hooks are all one empty function (in the browser: `renderToString`). It
+ * compares the property with its own object, and its setters do nothing.
+ */
+const isServer = (d: AnyObj): boolean => !!d.useEffect && d.useEffect === d.useImperativeHandle && d.useEffect !== d.useState;
+
+/** `{}` or `[]`. */
+const isEmpty = (v: unknown): boolean => (Array.isArray(v) ? !v.length : isPlainObject(v) && !Object.keys(v).length);
+
+/**
+ * A text or number as a key to compare by: a hash of its first 99 characters without the spaces and signs people put
+ * into a card number or a code; "" when fewer than three are left.
+ */
+const keyOf = (v: unknown): string => {
+  const t = String(v).slice(0, 99).replace(/[\s()+,./-]/g, "");
+  return t[2] ? fnv1a(t) + t.length : "";
+};
+
 /** A bundler-minified identifier: 1–2 characters, or 3 with a digit, `$` or `_`. */
 export function isMinified(name: string): boolean {
   return name.length <= 2 || (name.length === 3 && /[0-9$_]/.test(name));
@@ -119,22 +141,23 @@ const GENERIC_DATA = /^data-(discover|state|slot|side|align|orientation|disabled
 
 /** camelCase of a label: "order-chip" -> "orderChip", "Add to order" -> "addToOrder". */
 function camel(s: string): string {
-  const ws = s.trim().split(/[^A-Za-z0-9]+/).filter(Boolean).slice(0, 4);
-  return ws.map((w, i) => (i === 0 ? w.charAt(0).toLowerCase() + w.slice(1) : w.charAt(0).toUpperCase() + w.slice(1))).join("");
+  const ws = s.split(/[^A-Za-z0-9]+/).filter(Boolean).slice(0, 4);
+  return ws.map((w, i) => (i ? w[0].toUpperCase() : w[0].toLowerCase()) + w.slice(1)).join("");
 }
 
-/** What a component instance renders, as a name: its first element's id, data-testid, first data-* attribute, aria-label or name. */
-export function labelOf(el: Element): string {
+/**
+ * What a component instance renders, as a name: its first element's id, data-testid, first data-* attribute, aria-label
+ * or name. Not an aria-label that says what it shows just now: one with a number ("3 items") or with a text the
+ * instance holds in its state (`own`: "Results for tea").
+ */
+export function labelOf(el: Element, own: unknown[] = []): string {
   const id = el.getAttribute("id");
   if (id && !/\d{3,}|^:r|^«|^_r_/i.test(id)) return camel(id); // not React's useId ids
   const t = el.getAttribute("data-testid") ?? el.getAttribute("data-test");
   if (t) return camel(t);
-  const attrs = el.attributes;
-  for (let i = 0; attrs && i < attrs.length && i < 24; i++) {
-    const n = attrs[i].name;
-    if (n.startsWith("data-") && !GENERIC_DATA.test(n)) return camel(n.slice(5));
-  }
-  const a = el.getAttribute("aria-label") ?? el.getAttribute("name");
+  for (const { name } of Array.from(el.attributes ?? []).slice(0, 24)) if (name.startsWith("data-") && !GENERIC_DATA.test(name)) return camel(name.slice(5));
+  let a = el.getAttribute("aria-label");
+  if (!a || /\d/.test(a) || own.some((x) => typeof x === "string" && x[2] && a!.includes(x))) a = el.getAttribute("name");
   if (a && a.length <= 40) return camel(a);
   return "";
 }
@@ -142,7 +165,7 @@ export function labelOf(el: Element): string {
 const HOST_COMPONENT = 5;
 
 /** The first label among the first elements a fiber renders (depth-first: up to 8 elements, 64 fibers). */
-function hostLabel(f: Fiber): string {
+function hostLabel(f: Fiber, own: unknown[]): string {
   try {
     const stack: Fiber[] = [];
     let c: Fiber | null = f.child;
@@ -151,7 +174,7 @@ function hostLabel(f: Fiber): string {
       if (c.tag === HOST_COMPONENT) {
         hosts++;
         const el = c.stateNode as Element | null;
-        const l = el && typeof el.getAttribute === "function" ? labelOf(el) : "";
+        const l = el && typeof el.getAttribute === "function" ? labelOf(el, own) : "";
         if (l) return l;
       }
       if (c.sibling) stack.push(c.sibling);
@@ -182,12 +205,15 @@ interface Hook {
 
 interface TypeRec {
   base: string;
-  /** The build left it no name: an app's component used in one place, or a library's. It gets one store, not three. */
-  unnamed: boolean;
+  /** A production build left it no name of its own: an app's component it inlined, or a library's. One store, not three. */
+  extra: boolean;
+  /** Stores there may still be of its kind: with a name of their own, or without. */
+  places: { free: number };
   /** The name is not the component's own (production build): stores are named after the instance's first element instead. */
   minified: boolean;
   /** Store of each instance slot (kept when its instance unmounts, so a remount writes to the same store). */
-  stores: (ObservedStore | null)[];
+  stores: ObservedStore[];
+  /** The instances recorded: 3 at most, 1 of a component without a name. */
   owners: (InstRec | null)[];
 }
 
@@ -198,9 +224,8 @@ interface InstRec {
   values: AnyObj;
   /** Field names never recorded (a value that is not app data: element, promise, class instance, ...). */
   rejected: Set<string>;
-  /** Field names redacted (they once held what a password/card input holds). */
+  /** Redacted from now on, because it held what a sensitive input held: `state0`, `state1.card.number`, `state2[]` (every element). */
   secret: Set<string>;
-  cls: boolean;
   /** A change was recorded (values hold what the store holds). */
   started: boolean;
 }
@@ -218,7 +243,8 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const stats: WalkStats = { commits: 0, overBudget: 0, visited: 0, samples: [], errors: 0 };
   let renderers = 0;
   let tapped = 0;
-  let componentStores = 0;
+  const named = { free: MAX_COMPONENT_STORES };
+  const extra = { free: MAX_EXTRA_STORES };
   const typeRecs = new WeakMap<object, TypeRec>();
   const insts = new WeakMap<object, InstRec>();
   /** setState / class updater -> the writer captured when the app called it (consumed by the next commit). */
@@ -226,9 +252,9 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const doc = g.document as Document;
 
   const fail = (where: string, e: unknown) => {
-    stats.errors++;
-    if (stats.errors === 1 || stats.errors === MAX_ERRORS) host.log(`React state discovery: ${where} failed${stats.errors >= MAX_ERRORS ? "; turned off" : ""}`, e);
-    if (stats.errors >= MAX_ERRORS) active = false;
+    const off = ++stats.errors === MAX_ERRORS;
+    if (off) active = false;
+    if (off || stats.errors === 1) host.log(`React state discovery: ${where} failed${off ? "; turned off" : ""}`, e);
   };
 
   // ------------------------------------------------------------------------------------------ dispatcher tap
@@ -237,23 +263,25 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const wrappedDispatchers = new WeakMap<object, object>();
   /** wrapped dispatcher -> React's own */
   const unwrapped = new WeakMap<object, unknown>();
-  const isWrapped = new WeakSet<object>();
   const tappedRefs = new WeakSet<object>();
+  const tappedInstances = new WeakSet<object>();
 
   /** The setter React made, kept by `keepRaw` while another copy of GenClass wraps it on its way to us. */
   let raw: object | null = null;
+
+  const note = (key: object): void => {
+    try {
+      if (active) pending.set(key, host.capture());
+    } catch {
+      /* never break a setState */
+    }
+  };
 
   const wrapSetter = (d: (...a: unknown[]) => unknown, key: object): unknown => {
     let w = dispatchWraps.get(d);
     if (w === undefined) {
       w = function (this: unknown, ...a: unknown[]) {
-        if (active) {
-          try {
-            pending.set(key, host.capture());
-          } catch {
-            /* never break a setState */
-          }
-        }
+        note(key);
         return d.apply(this, a);
       };
       dispatchWraps.set(d, w);
@@ -292,16 +320,15 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   };
 
   const wrapDispatcher = (d: unknown): unknown => {
-    if (!d || typeof d !== "object" || isWrapped.has(d)) return d;
+    if (!d || unwrapped.has(d)) return d;
     const cached = wrappedDispatchers.get(d);
     if (cached) return cached;
     const o = d as AnyObj;
-    if (typeof o.useState !== "function" || typeof o.useReducer !== "function") {
+    if (typeof o.useState !== "function" || typeof o.useReducer !== "function" || isServer(o)) {
       wrappedDispatchers.set(d, d);
       return d;
     }
     const w = hooked(o, tapResult);
-    isWrapped.add(w);
     wrappedDispatchers.set(d, w);
     unwrapped.set(w, d);
     return w;
@@ -311,10 +338,9 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const tapDispatcherRef = (ref: unknown): void => {
     if (!ref || typeof ref !== "object" || tappedRefs.has(ref)) return;
     tappedRefs.add(ref);
-    const key = "H" in ref ? "H" : "current" in ref ? "current" : null;
-    if (!key) return;
+    const key = "H" in ref ? "H" : "current";
     const desc = Object.getOwnPropertyDescriptor(ref, key);
-    if (!desc || !desc.configurable) return;
+    if (!desc?.configurable) return;
     const { get, set } = desc;
     if (get ? !set : set) return;
     let cur: unknown = get ? get.call(ref) : desc.value;
@@ -331,6 +357,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     const around = (o: unknown): unknown => {
       const known = o && wrappedDispatchers.get(o);
       if (known) return known;
+      if (o && isServer(o as AnyObj)) return o;
       if (!copy) Object.defineProperty(ref, key, desc);
       set!.call(ref, o);
       const t = get!.call(ref);
@@ -347,13 +374,13 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     };
     const ours: PropertyDescriptor = {
       configurable: true,
-      enumerable: desc.enumerable ?? true,
+      enumerable: desc.enumerable,
       // the wrapped copy even after uninstall: its setters stay the same functions (they pass through when inactive)
       get() {
         return curW;
       },
       set(d: unknown) {
-        const o = d && typeof d === "object" && unwrapped.has(d) ? unwrapped.get(d) : d;
+        const o = unwrapped.get(d as object) ?? d;
         if (o === cur) return;
         cur = o;
         try {
@@ -367,29 +394,20 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (!get) tapped++;
   };
 
-  const tapClassInstance = (inst: unknown): void => {
-    if (!inst || typeof inst !== "object") return;
-    const i = inst as AnyObj;
+  const tapClassInstance = (i: AnyObj): void => {
     const u = i.updater as AnyObj | undefined;
-    if (!u || typeof u !== "object" || isWrapped.has(u) || typeof u.enqueueSetState !== "function") return;
-    const note = () => {
-      if (!active) return;
-      try {
-        pending.set(i, host.capture());
-      } catch {
-        /* never break a setState */
-      }
-    };
-    const w: AnyObj = Object.assign(Object.create(Object.getPrototypeOf(u) as object) as object, u);
+    // once per instance: on a page with two copies of GenClass the updater there may be the other one's, around ours
+    if (typeof u?.enqueueSetState !== "function" || tappedInstances.has(i)) return;
+    tappedInstances.add(i);
+    const w = Object.create(u) as AnyObj;
     for (const k of ["enqueueSetState", "enqueueReplaceState"]) {
       const f = u[k];
       if (typeof f === "function")
-        w[k] = function (this: unknown, ...a: unknown[]) {
-          note();
+        w[k] = (...a: unknown[]) => {
+          note(i);
           return (f as (...x: unknown[]) => unknown).apply(u, a);
         };
     }
-    isWrapped.add(w);
     try {
       i.updater = w;
     } catch {
@@ -399,34 +417,37 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
 
   // ----------------------------------------------------------------------------------------------- naming
 
-  /** A component's name, and whether it is a `displayName`: a build keeps that one as it was written. */
-  const nameOf = (f: Fiber): [name: string, display: boolean] => {
-    const t = f.type as AnyObj | null;
-    const fn = f.tag === FORWARD_REF ? (t?.render as AnyObj | undefined) : t;
-    const display = (f.tag === SIMPLE_MEMO ? (f.elementType as AnyObj | null) : t)?.displayName || fn?.displayName;
-    const n = display || fn?.name;
-    return [typeof n === "string" ? n : "", !!display];
-  };
-
   const typeRecOf = (f: Fiber): TypeRec | null => {
     const key = (f.tag === SIMPLE_MEMO ? (f.elementType as object) : null) ?? (f.type as object);
-    if (!key || (typeof key !== "object" && typeof key !== "function")) return null;
+    if (!key) return null;
     let tr = typeRecs.get(key);
     if (tr !== undefined) return tr.base ? tr : null;
-    const [name, display] = nameOf(f);
-    // error boundaries hold errors, not app data (Next.js and React Router boundaries are classes like this)
     const t = f.type as AnyObj | null;
+    const fn = f.tag === FORWARD_REF ? (t?.render as AnyObj | undefined) : t;
+    const display = (key as AnyObj).displayName || fn?.displayName;
+    const given = display || fn?.name;
+    const name = typeof given === "string" ? given : "";
+    // error boundaries hold errors, not app data (Next.js and React Router boundaries are classes like this)
     const boundary = f.tag === CLASS && !!t && (typeof t.getDerivedStateFromError === "function" || typeof (t.prototype as AnyObj | undefined)?.componentDidCatch === "function");
-    // Only development fibers have _debugOwner. A production build shortens a function's name, drops it when it
-    // inlines the component (used once), or leaves it the name of the property it is in: `Component` or `component` in
-    // a route table, `Image` in a map of content blocks. None of these is the component's own name, nor a framework's.
+    // Only development fibers have _debugOwner. A production build keeps a displayName as it was written, but shortens
+    // a function's name, drops it when it inlines the component (one whose only use is at the top level of a module), or
+    // leaves it the name of the property it is in: `Component` or `component` in a route table, `Image` in a map of
+    // content blocks. None of these is the component's own name, nor a framework's.
     // Unnamed forwardRef components stay out: a UI kit's lose their names in every minified build and would fill the
-    // store cap.
+    // places.
     const prod = !("_debugOwner" in f);
     const left = prod && !display;
-    const named = name === "default" || name === "Anonymous" ? "" : storeBase(name);
-    const base = boundary || (INTERNAL.has(name) && !left) ? "" : named || (prod && f.tag !== FORWARD_REF ? "Component" : "");
-    tr = { base, unnamed: !named, minified: isMinified(base) || (left && (base === "Component" || INTERNAL.has(base) || /^[a-z]/.test(base))), stores: [], owners: [] };
+    const own = name === "default" || name === "Anonymous" ? "" : storeBase(name);
+    const base = boundary || (INTERNAL.has(name) && !left) ? "" : own || (prod && f.tag !== FORWARD_REF ? "Component" : "");
+    const noName = !own || INTERNAL.has(name);
+    tr = {
+      base,
+      extra: noName,
+      places: noName ? extra : named,
+      minified: isMinified(base) || (left && (base === "Component" || INTERNAL.has(base) || /^[a-z]/.test(base))),
+      stores: [],
+      owners: Array(noName ? 1 : MAX_INSTANCES).fill(null) as null[],
+    };
     typeRecs.set(key, tr);
     return base ? tr : null;
   };
@@ -457,143 +478,150 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     return true;
   };
 
-  /** Values of password / card / one-time-code inputs on the page right now (lazily, once per commit). */
+  const sensitive = new WeakMap<object, boolean>();
+  /**
+   * What password, card and one-time-code inputs have held since the page loaded (`keyOf`): the app's copy of it often
+   * outlives the input, or is made in the commit that takes the input away.
+   */
+  const held = new Set<string>();
+  /** What the input holds when it is one for a secret, else "". */
+  const secretIn = (el: HTMLInputElement): string => {
+    // looked at once, and again when it is a password input by now ("show password" makes it a text input: still one)
+    if (el.type === "password" || !sensitive.has(el)) sensitive.set(el, isSensitiveField(el));
+    const v = (sensitive.get(el) && el.value) || "";
+    const k = keyOf(v);
+    if (held.size > 999) held.clear();
+    if (k) held.add(k);
+    return v;
+  };
+  /** The page's fields: live lists, which the browser searches the page for only after elements came or went. */
+  let fields: HTMLCollectionOf<Element>[];
+  /** What those for a secret hold right now (lazily, once per commit). */
   let secretsMemo: Set<string> | null = null;
-  const sensitiveCache = new WeakMap<object, boolean>();
   const secrets = (): Set<string> => {
     if (secretsMemo) return secretsMemo;
     const out = new Set<string>();
     try {
-      const els = doc.querySelectorAll?.("input, textarea");
-      for (let i = 0; els && i < els.length && i < 300; i++) {
-        const el = els[i] as HTMLInputElement;
-        const v = el.value;
-        if (typeof v !== "string" || !v) continue;
-        let s = sensitiveCache.get(el);
-        if (s === undefined) {
-          s = isSensitiveField(el);
-          sensitiveCache.set(el, s);
-        }
-        if (s) out.add(v);
-      }
+      fields ??= ["input", "textarea"].map((t) => doc.getElementsByTagName(t));
+      for (const list of fields) for (const el of Array.from(list).slice(0, 300)) out.add(secretIn(el as HTMLInputElement));
     } catch {
       /* no secrets known */
     }
-    secretsMemo = out;
-    return out;
+    out.delete("");
+    return (secretsMemo = out);
   };
+  /** Typed, pasted or filled in: noted before the app hears of it. */
+  const onInput = (e: Event): void => {
+    try {
+      if (active) secretIn((e.composedPath?.()[0] ?? e.target) as HTMLInputElement);
+    } catch {
+      /* never break an input */
+    }
+  };
+  doc.addEventListener?.("input", onInput, true);
 
-  /** The value as recorded: redacted when it holds (or once held) what a sensitive input holds. */
-  const recordable = (rec: InstRec, field: string, v: unknown): unknown => {
-    if (rec.secret.has(field)) return REDACTED;
-    if (typeof v === "string") {
-      if (v && secrets().has(v)) {
-        rec.secret.add(field);
-        return REDACTED;
-      }
-      return v;
+  /**
+   * The value as recorded: what a sensitive input holds or held is redacted, wherever it is among the value's first 512
+   * parts, and from then on so is all that comes to the same place of this instance.
+   */
+  const recordable = (rec: InstRec, at: string, v: unknown, depth = 0, left = { n: 512 }): unknown => {
+    if (rec.secret.has(at)) return REDACTED;
+    const text = typeof v === "string";
+    if (text || typeof v === "number") {
+      // One or two characters are in much other state too: compared only where a form keeps what is typed. A number: from
+      // four digits on.
+      if (!(text && (depth < 2 || v[2]) && secrets().has(v)) && !((text || v > 999) && held.has(keyOf(v)))) return v;
+      rec.secret.add(at);
+      return REDACTED;
     }
-    if (isPlainObject(v)) {
-      let out: AnyObj | null = null;
-      let k = 0;
-      for (const key in v) {
-        if (++k > 64) break;
-        const x = v[key];
-        if (typeof x === "string" && x && secrets().has(x)) (out ??= { ...v })[key] = REDACTED;
-      }
-      return out ?? v;
+    const list = Array.isArray(v);
+    if (!(list || isPlainObject(v)) || !(secrets().size || held.size)) return v;
+    let out: AnyObj | undefined;
+    // (`for in` would list all of a big array's positions first)
+    for (const k of list ? v.keys() : Object.keys(v as AnyObj)) {
+      if (--left.n < 0) break;
+      const x = (v as AnyObj)[k];
+      const y = recordable(rec, list ? `${at}[]` : `${at}.${k}`, x, list && typeof x === "string" ? 0 : depth + 1, left);
+      if (!Object.is(x, y)) (out ??= (list ? v.slice() : { ...v }) as AnyObj)[k] = y;
     }
-    return v;
+    return out ?? v;
   };
 
   // ----------------------------------------------------------------------------------------------- hooks
 
-  const isStateHook = (h: Hook): boolean => {
-    const q = h.queue as AnyObj | null;
-    return !!q && typeof q === "object" && typeof q.dispatch === "function" && typeof q.lastRenderedReducer === "function";
-  };
-  const isExternalHook = (h: Hook): boolean => {
-    const q = h.queue as AnyObj | null;
-    return !!q && typeof q === "object" && typeof q.getSnapshot === "function" && !("dispatch" in q);
-  };
   /** useTransition's pending flag is a state hook followed by a hook holding the start function. */
   const isTransitionFlag = (h: Hook): boolean => {
     const n = h.next;
     return !!n && n.queue === null && typeof n.memoizedState === "function" && typeof h.memoizedState === "boolean";
   };
 
+  /** Every state hook of a function component: its field name, the hook, the same one before (`p`: the hooks before). */
+  const eachHook = (first: unknown, p: unknown, cb: (name: string, h: Hook, before: Hook | null) => void): void => {
+    let s = 0;
+    let e = 0;
+    let hp = p as Hook | null;
+    for (let h = first as Hook | null, n = 0; h && typeof h === "object" && n < 128; h = h.next, hp = hp && typeof hp === "object" ? hp.next : null, n++) {
+      const q = h.queue as AnyObj | null;
+      if (!q || typeof q !== "object") continue;
+      if (typeof q.dispatch === "function" && typeof q.lastRenderedReducer === "function") {
+        if (s++ < MAX_HOOK_FIELDS && !isTransitionFlag(h)) cb(`state${s - 1}`, h, hp);
+      } else if (typeof q.getSnapshot === "function" && !("dispatch" in q) && e++ < MAX_HOOK_FIELDS) cb(`external${e - 1}`, h, hp);
+    }
+  };
+
   /** Field name -> value for a function component's hook list. */
   const hookFields = (first: unknown): AnyObj => {
     const out: AnyObj = {};
-    let s = 0;
-    let e = 0;
-    let n = 0;
-    for (let h = first as Hook | null; h && typeof h === "object" && n < 128; h = h.next, n++) {
-      if (isStateHook(h)) {
-        const name = `state${s++}`;
-        if (isTransitionFlag(h)) continue;
-        if (s > MAX_HOOK_FIELDS) continue;
-        out[name] = h.memoizedState;
-      } else if (isExternalHook(h)) {
-        const name = `external${e++}`;
-        if (e > MAX_HOOK_FIELDS) continue;
-        out[name] = h.memoizedState;
-      }
-    }
+    eachHook(first, null, (name, h) => (out[name] = h.memoizedState));
     return out;
   };
 
   // ----------------------------------------------------------------------------------------------- stores
 
-  const instOf = (f: Fiber, p: Fiber, cls: boolean): InstRec | null => {
+  /** `token`: only empty objects took the place of empty ones (`forceUpdate({})`), which says nothing of the state. */
+  const instOf = (f: Fiber, p: Fiber, cls: boolean, token = false): InstRec | null => {
     const key = cls ? (f.stateNode as object | null) : f;
-    if (!key || typeof key !== "object") return null;
+    if (!key) return null;
     let rec = insts.get(key) ?? (cls ? undefined : insts.get(p));
     if (rec) {
-      if (!cls && !insts.has(f)) insts.set(f, rec);
+      insts.set(key, rec);
       return rec;
     }
     const tr = typeRecOf(f);
-    if (!tr) return null;
-    let slot = tr.owners.indexOf(null);
-    if (slot < 0) {
-      if (tr.owners.length >= (tr.unnamed ? 1 : MAX_INSTANCES)) return null;
-      slot = tr.owners.length;
-      tr.owners.push(null);
-      tr.stores.push(null);
-    }
-    rec = { type: tr, slot, values: {}, rejected: new Set(), secret: new Set(), cls, started: false };
+    const slot = tr && !(token && tr.extra) ? tr.owners.indexOf(null) : -1;
+    if (!tr || slot < 0) return null;
+    rec = { type: tr, slot, values: {}, rejected: new Set(), secret: new Set(), started: false };
     tr.owners[slot] = rec;
     insts.set(key, rec);
     if (!cls) insts.set(p, rec);
-    else tapClassInstance(f.stateNode);
+    else tapClassInstance(key as AnyObj);
     return rec;
   };
 
-  /** The instance's slot is free again: it unmounted, or nothing of it changed yet. */
+  /** The instance's slot is free again: it unmounted, or it holds nothing that can be recorded. */
   const release = (rec: InstRec, f: Fiber): void => {
-    if (rec.type.owners[rec.slot] === rec) rec.type.owners[rec.slot] = null;
-    insts.delete(f);
-    if (f.alternate) insts.delete(f.alternate);
-    if (rec.cls) insts.delete(f.stateNode as object);
+    const { owners } = rec.type;
+    if (owners[rec.slot] === rec) owners[rec.slot] = null;
+    for (const k of [f, f.alternate, f.stateNode]) insts.delete(k as object);
   };
 
-  const storeOf = (rec: InstRec, initial: AnyObj, f: Fiber): ObservedStore | null => {
+  const storeOf = (u: Pending): ObservedStore | null => {
+    const rec = u.rec;
     const tr = rec.type;
     const have = tr.stores[rec.slot];
     if (have) return have;
-    if (componentStores >= MAX_COMPONENT_STORES) return null;
+    if (!tr.places.free) return null;
     // a minified name ("e", "Xt") or none says nothing: name the store after what the instance renders (data-*, id, aria-label)
     let b = tr.base;
     if (tr.minified) {
-      const l = storeBase(hostLabel(f));
-      if (l) b = l;
+      const l = storeBase(hostLabel(u.fiber, Object.values(u.next)));
+      if (l && !held.has(keyOf(l))) b = l;
     }
     // instance slots: Name, Name_2, Name_3 (a second component type with the same name is deduplicated by the host)
     const base = rec.slot > 0 ? `${b}_${rec.slot + 1}` : b;
-    const st = host.observed(base, initial, "react");
+    const st = host.observed(base, rec.values, "react");
     if (!st) return null;
-    componentStores++;
+    tr.places.free--;
     tr.stores[rec.slot] = st;
     return st;
   };
@@ -640,32 +668,18 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       return;
     }
     if (tag !== FUNCTION && tag !== FORWARD_REF && tag !== SIMPLE_MEMO && tag !== INDETERMINATE) return;
-    // compare the two hook lists in step; allocate only when a state hook changed
-    let writers: Map<string, Captured | null> | null = null;
-    let s = 0;
-    let e = 0;
-    let n = 0;
-    let hp = p.memoizedState as Hook | null;
-    for (let h = f.memoizedState as Hook | null; h && typeof h === "object" && n < 128; h = h.next, hp = hp && typeof hp === "object" ? hp.next : null, n++) {
-      let name: string;
-      if (isStateHook(h)) {
-        name = `state${s++}`;
-        if (s > MAX_HOOK_FIELDS || isTransitionFlag(h)) continue;
-      } else if (isExternalHook(h)) {
-        name = `external${e++}`;
-        if (e > MAX_HOOK_FIELDS) continue;
-      } else continue;
-      if (hp && Object.is(h.memoizedState, hp.memoizedState)) continue;
-      let w: Captured | null = null;
-      if (name.charCodeAt(0) === 115 /* s */) {
-        const setter = (h.queue as AnyObj).dispatch as object;
-        w = pending.get(setter) ?? null;
-        if (w) pending.delete(setter);
-      }
-      (writers ??= new Map()).set(name, w);
-    }
-    if (!writers) return;
-    const rec = instOf(f, p, false);
+    // compare the two hook lists in step
+    let token = true;
+    const writers = new Map<string, Captured | null>();
+    eachHook(f.memoizedState, p.memoizedState, (name, h, hp) => {
+      if (hp && Object.is(h.memoizedState, hp.memoizedState)) return;
+      const setter = (h.queue as AnyObj).dispatch as object | undefined;
+      const w = (setter && pending.get(setter)) ?? null;
+      if (w) pending.delete(setter!);
+      token &&= isEmpty(h.memoizedState) && isEmpty(hp?.memoizedState);
+      writers.set(name, w);
+    });
+    const rec = writers.size ? instOf(f, p, false, token) : null;
     if (rec) out.push({ rec, fiber: f, prev: hookFields(p.memoizedState), next: hookFields(f.memoizedState), writers });
   };
 
@@ -673,38 +687,31 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     let fallback: Captured | null | undefined;
     for (const u of list) {
       const rec = u.rec;
-      const prevF = filtered(rec, u.prev);
-      const nextF = filtered(rec, u.next);
       // first change of this instance: its previous values are where the store starts (or what a remount overwrites)
-      const base = rec.started ? rec.values : prevF;
+      const base = rec.started ? rec.values : filtered(rec, u.prev);
+      const nextF = filtered(rec, u.next);
       // one write per writer, in the order the app made them
       const groups = new Map<Captured | null, string[]>();
-      // An object made anew with the same content is no change (a UI kit's cells do that at every render), by the
-      // comparison a store makes. Asked only while the instance has none and could get one.
-      let changed = !!rec.type.stores[rec.slot] || componentStores >= MAX_COMPONENT_STORES;
       for (const [k, w] of u.writers) {
         // a value that is not app data (any more): the field keeps its last data value
         if (rec.rejected.has(k) || (!(k in nextF) && !(k in base)) || Object.is(nextF[k], base[k])) continue;
-        changed ||= diffLeaves(flatten("", base[k]), flatten("", nextF[k])).length > 0;
         const ws = w ?? (fallback === undefined ? (fallback = host.capture()) : fallback);
         const keys = groups.get(ws);
         if (keys) keys.push(k);
         else groups.set(ws, [k]);
       }
-      if (!groups.size) continue; // nothing recordable changed: no store for it (yet)
-      if (!rec.started) {
-        rec.started = true;
-        rec.values = prevF;
-      }
-      // no store for that, and the slot goes to an instance that changes. Except when a part was redacted: a store
-      // starts from these values then, taken while an input held the secret.
-      if (!changed) {
-        if (Object.keys(rec.values).every((k) => Object.is(rec.values[k], u.prev[k]))) release(rec, u.fiber);
+      if (!groups.size) {
+        // nothing recordable changed: no store for it (yet), and the only slot of an extra type goes to another instance
+        if (rec.type.extra && !rec.started) release(rec, u.fiber);
         continue;
       }
-      const st = storeOf(rec, rec.values, u.fiber);
+      if (!rec.started) {
+        rec.started = true;
+        rec.values = base;
+      }
+      const st = storeOf(u);
       if (!st) continue;
-      const ordered = [...groups.entries()].sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0));
+      const ordered = [...groups].sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0));
       let cur: AnyObj = { ...rec.values };
       // fields that changed without a report (a commit skipped at the budget): brought up to date by the first write
       for (const k in nextF) if (!u.writers.has(k) && !Object.is(cur[k], nextF[k])) cur[k] = nextF[k];
@@ -725,15 +732,16 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   const now = () => host.clock.now();
 
   const onCommit = (root: unknown): void => {
-    if (!active || !root || typeof root !== "object") return;
+    if (!active) return;
     const t0 = now();
     let visited = 0;
     let over = false;
+    let mounted = false;
     secretsMemo = null;
     const out: Pending[] = [];
     try {
-      const cur = (root as AnyObj).current as Fiber | null;
-      const prev = cur?.alternate ?? null;
+      const cur = (root as { current?: Fiber } | null)?.current;
+      const prev = cur?.alternate;
       if (!cur || !prev) return;
       const stack: Fiber[] = [cur, prev];
       while (stack.length) {
@@ -746,10 +754,14 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
         visit(f, p, out);
         if (f.child !== p.child) {
           // re-rendered children: each one with an alternate is an update; one without was mounted now (skipped)
-          for (let c = f.child; c; c = c.sibling) if (c.alternate) stack.push(c, c.alternate);
+          for (let c = f.child; c; c = c.sibling) {
+            if (c.alternate) stack.push(c, c.alternate);
+            else mounted = true;
+          }
         }
       }
       if (out.length) record(out);
+      if (mounted) secrets(); // an input may come with its value: the first change can be the one that takes it away
     } catch (e) {
       fail("a commit walk", e);
     } finally {
@@ -757,19 +769,16 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       stats.visited += visited;
       if (over) stats.overBudget++;
       const d = now() - t0;
-      stats.samples.push(d);
-      if (stats.samples.length > SAMPLES) stats.samples.splice(0, stats.samples.length - SAMPLES);
+      if (stats.samples.push(d) > SAMPLES) stats.samples.shift();
       secretsMemo = null;
     }
   };
 
   const onUnmount = (fiber: unknown): void => {
-    if (!fiber || typeof fiber !== "object") return;
     try {
-      const f = fiber as Fiber;
-      const rec = insts.get(f) ?? (f.alternate ? insts.get(f.alternate) : undefined) ?? (f.tag === CLASS && f.stateNode && typeof f.stateNode === "object" ? insts.get(f.stateNode) : undefined);
-      if (!rec) return;
-      release(rec, f);
+      const f = fiber as Fiber | null;
+      const rec = f && (insts.get(f) ?? insts.get(f.alternate as object) ?? insts.get(f.stateNode as object));
+      if (rec) release(rec, f);
     } catch (e) {
       fail("an unmount", e);
     }
@@ -777,9 +786,8 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
 
   const onInject = (renderer: unknown, early: boolean): void => {
     renderers++;
-    if (!early || !renderer || typeof renderer !== "object") return;
     try {
-      tapDispatcherRef((renderer as AnyObj).currentDispatcherRef);
+      if (early) tapDispatcherRef((renderer as AnyObj | null)?.currentDispatcherRef);
     } catch (e) {
       fail("tapping a renderer", e);
     }
@@ -787,111 +795,76 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
 
   // ----------------------------------------------------------------------------------------- the hook itself
 
-  const existing = g[HOOK_KEY] as AnyObj | undefined;
-  const restore: (() => void)[] = [];
-  if (existing && typeof existing === "object") {
-    if (existing.isDisabled) return null;
-    // chain onto the page's hook (React DevTools, React Refresh): theirs run first, unchanged
-    const wrap = (k: string, ours: (...a: unknown[]) => void, after = true) => {
-      const orig = existing[k];
-      const fn = function (this: unknown, ...a: unknown[]) {
-        let r: unknown;
-        if (!after) safeCall(ours, a);
-        if (typeof orig === "function") r = (orig as (...x: unknown[]) => unknown).apply(this, a);
-        if (after) safeCall(ours, a);
-        return r;
-      };
-      try {
-        existing[k] = fn;
-        restore.push(() => {
-          if (existing[k] === fn) existing[k] = orig;
-        });
-      } catch {
-        /* a frozen hook: not chained */
-      }
-    };
-    const safeCall = (fn: (...a: unknown[]) => void, a: unknown[]) => {
-      try {
-        fn(...a);
-      } catch (e) {
-        fail("a hook callback", e);
-      }
-    };
-    // renderers that injected before us rendered already: observed, but their setters are not tapped
-    try {
-      const rs = existing.renderers as Map<unknown, unknown> | undefined;
-      if (rs && typeof rs.forEach === "function") rs.forEach((r) => onInject(r, false));
-    } catch {
-      /* ignore */
-    }
-    const origInject = existing.inject;
-    const inject = function (this: unknown, renderer: unknown) {
-      safeCall(() => onInject(renderer, true), []);
-      return typeof origInject === "function" ? (origInject as (r: unknown) => unknown).call(this, renderer) : 0;
-    };
-    try {
-      existing.inject = inject;
-      restore.push(() => {
-        if (existing.inject === inject) existing.inject = origInject;
-      });
-    } catch {
-      /* ignore */
-    }
-    wrap("onCommitFiberRoot", (_id, root) => onCommit(root));
-    wrap("onCommitFiberUnmount", (_id, fiber) => onUnmount(fiber));
-  } else if (existing === undefined) {
+  let hook = g[HOOK_KEY] as AnyObj | undefined;
+  if (hook === undefined) {
     let nextId = 0;
-    const roots = new Map<number, Set<unknown>>();
-    const hook = {
-      renderers: new Map<number, unknown>(),
+    const known = new Map<number, unknown>();
+    const roots = new Map<unknown, Set<unknown>>();
+    const getFiberRoots = (id: unknown): Set<unknown> => {
+      let set = roots.get(id);
+      if (!set) roots.set(id, (set = new Set()));
+      return set;
+    };
+    hook = {
+      renderers: known,
       supportsFiber: true,
       _genclass: true,
       inject(renderer: unknown): number {
-        const id = ++nextId;
-        hook.renderers.set(id, renderer);
-        try {
-          onInject(renderer, true);
-        } catch {
-          /* never break react-dom's evaluation */
-        }
-        return id;
+        known.set(++nextId, renderer);
+        return nextId;
       },
-      onCommitFiberRoot(id: number, root: unknown): void {
-        try {
-          let set = roots.get(id);
-          if (!set) roots.set(id, (set = new Set()));
-          if (root && typeof root === "object" && (root as AnyObj).current) set.add(root);
-          onCommit(root);
-        } catch {
-          /* never break a commit */
-        }
+      onCommitFiberRoot(id: unknown, root: { current?: unknown } | null): void {
+        if (root?.current) getFiberRoots(id).add(root);
       },
-      onCommitFiberUnmount(_id: number, fiber: unknown): void {
-        onUnmount(fiber);
-      },
+      onCommitFiberUnmount(): void {},
       onPostCommitFiberRoot(): void {},
       onScheduleFiberRoot(): void {},
       setStrictMode(): void {},
       checkDCE(): void {},
-      getFiberRoots(id: number): Set<unknown> {
-        let set = roots.get(id);
-        if (!set) roots.set(id, (set = new Set()));
-        return set;
-      },
+      getFiberRoots,
     };
     try {
-      Object.defineProperty(g, HOOK_KEY, { configurable: true, enumerable: false, writable: true, value: hook });
+      // React keeps its reference to the hook: it stays after uninstall
+      Object.defineProperty(g, HOOK_KEY, { configurable: true, writable: true, value: hook });
     } catch {
       return null;
     }
-    restore.push(() => {
-      // React keeps its reference to the hook: it stays, inert
-    });
-  } else return null;
+  }
+  if (!hook || typeof hook !== "object" || hook.isDisabled) return null;
+  const on = hook;
+  const restore: (() => void)[] = [];
+  // renderers that injected before us rendered already: observed, but their setters are not tapped
+  try {
+    (on.renderers as Map<unknown, unknown> | undefined)?.forEach((r) => onInject(r, false));
+  } catch {
+    /* ignore */
+  }
+  // chain onto it (React DevTools, React Refresh, the one just made): a commit goes to theirs first, a renderer to ours
+  const wrap = (k: string, ours: (...a: unknown[]) => void, first = false) => {
+    const orig = on[k];
+    const fn = function (this: unknown, ...a: unknown[]) {
+      if (first) ours(...a);
+      const r = typeof orig === "function" ? (orig as (...x: unknown[]) => unknown).apply(this, a) : 0;
+      if (!first) ours(...a);
+      return r;
+    };
+    try {
+      on[k] = fn;
+      restore.push(() => {
+        if (on[k] === fn) on[k] = orig;
+      });
+    } catch {
+      /* a frozen hook: not chained */
+    }
+  };
+  wrap("inject", (renderer) => onInject(renderer, true), true);
+  wrap("onCommitFiberRoot", (_id, root) => onCommit(root));
+  wrap("onCommitFiberUnmount", (_id, fiber) => onUnmount(fiber));
 
   return {
     uninstall() {
       active = false;
+      doc.removeEventListener?.("input", onInput, true);
       for (const r of restore) {
         try {
           r();
@@ -901,7 +874,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       }
     },
     stats() {
-      return { ...stats, samples: stats.samples.slice(), renderers, tapped, components: componentStores };
+      return { ...stats, samples: stats.samples.slice(), renderers, tapped, components: MAX_COMPONENT_STORES + MAX_EXTRA_STORES - named.free - extra.free };
     },
   };
 }

@@ -6,7 +6,7 @@ import "./discover-register.js"; // registers autoState (the zero-code entries d
 import { createRuntime } from "../src/index.js";
 import type { RuntimeImpl } from "../src/runtime.js";
 import { drain, FakeClock } from "./helpers.js";
-import { loadReact } from "./discover-react-load.js";
+import { loadReact, loadReactServer } from "./discover-react-load.js";
 
 const G = globalThis as unknown as Record<string, unknown>;
 let rt: RuntimeImpl | null = null;
@@ -108,56 +108,90 @@ describe("autoState React, production build (CONTRACT §4)", () => {
     root.unmount();
   });
 
-  it("a component without a name gets one store, and none while its state only looks new", async () => {
-    // nodes of a graph library, cells of a table: with three stores each they took the places of the app's components
+  it("a component without a name gets one store, for the instance whose state changes", async () => {
+    // nodes of a graph library, cells of a table that ask for a render with `forceUpdate({})`
     delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
     const R = loadReact(true);
     const { createElement: h, useState, memo } = R.React;
     const set: Record<string, ((v: unknown) => void)[]> = { node: [], cell: [], Row: [] };
-    const list = (kind: string) => (props: object) => {
+    const list = (kind: string, first: object) => (props: object) => {
       const { i } = props as { i: number };
-      const [v, s] = useState({ at: 0 });
+      const [v, s] = useState(first);
       set[kind][i] = s;
-      return h("i", null, (v as { at: number }).at);
+      return h("i", null, JSON.stringify(v));
     };
-    const types = { node: memo(list("node")), cell: memo(list("cell")), Row: Object.defineProperty(list("Row"), "name", { value: "Row" }) };
+    const types = { node: memo(list("node", { at: 0 })), cell: memo(list("cell", {})), Row: Object.defineProperty(list("Row", { at: 0 }), "name", { value: "Row" }) };
     const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
     root.render(h("main", null, ...Object.entries(types).flatMap(([k, T]) => [0, 1, 2, 3].map((i) => h(T, { key: k + i, i })))));
     await drain(8);
     for (const at of [1, 2]) {
       for (const s of [...set.node, ...set.Row]) s({ at });
-      for (const s of set.cell) s({ at: 0 });
+      for (const s of set.cell) s({});
       await drain(8);
     }
-    expect(rt.stores().map((s) => `${s.name} ${s.version}`).sort()).toEqual(["Component 2", "Row 2", "Row_2 2", "Row_3 2"]);
-    set.cell[0]({ at: 5 });
+    const seen = () => rt!.stores().map((s) => `${s.name} ${s.version}`).sort();
+    expect(seen()).toEqual(["Component 2", "Row 2", "Row_2 2", "Row_3 2"]);
+    set.cell.forEach((s, i) => s(i === 2 ? { open: true } : {}));
     await drain(8);
-    expect(rt.internals.hub.valueAt("Component_2.state0.at")).toBe(5);
+    expect(seen()).toEqual(["Component 2", "Component_2 1", "Row 2", "Row_2 2", "Row_3 2"]);
+    expect(rt.internals.hub.valueAt("Component_2.state0.open")).toBe(true);
     root.unmount();
   });
 
-  it("a list that changes in its last row only is a change, however long the list is", async () => {
+  it("components without a name take no place from those with one", async () => {
     delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
     const R = loadReact(true);
-    const rows = (last: string) => Array.from({ length: 1500 }, (_, id) => ({ id, name: id === 1499 ? last : `Customer number ${id}, of the street of the same number` }));
-    let set!: (v: unknown) => void;
-    function Customers() {
-      const [v, s] = R.React.useState(rows("waiting"));
-      set = s;
-      return R.React.createElement("i", null, String((v as unknown[]).length));
-    }
+    const { createElement: h, useState } = R.React;
+    const set: ((v: unknown) => void)[] = [];
+    const part = (i: number, name: string) =>
+      Object.defineProperty(() => {
+        const [v, s] = useState(0);
+        set[i] = s;
+        return h("i", null, v);
+      }, "name", { value: name });
+    // 60 small widgets the bundler inlined, 60 parts that kept a name, then one of the app
+    const types = Array.from({ length: 121 }, (_, i) => part(i, i < 60 ? "" : `Part${i}`));
     const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
-    root.render(R.React.createElement(Customers));
+    root.render(h("main", null, ...types.map((T, key) => h(T, { key }))));
     await drain(8);
-    set(rows("waiting"));
+    for (const s of set) {
+      s(1);
+      await drain(4);
+    }
+    const names = rt.stores().map((s) => s.name);
+    expect(names.filter((n) => n.startsWith("Part"))).toEqual(Array.from({ length: 48 }, (_, i) => `Part${60 + i}`));
+    expect(names.filter((n) => n.startsWith("Component"))).toHaveLength(16);
+    expect(rt.discoveryStats()?.react?.components).toBe(64);
+    rt.internals.ctx.clear();
+    root.unmount();
+  });
+
+  it("no name says what is in the component's own state, or in a field for a secret", async () => {
+    delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
+    const R = loadReact(true);
+    const { createElement: h, useState } = R.React;
+    const set: Record<string, (v: unknown) => void> = {};
+    const part = (key: string, first: unknown, draw: (v: never) => unknown) => () => {
+      const [v, s] = useState(first);
+      set[key] = s;
+      return draw(v as never);
+    };
+    const types = {
+      search: part("search", "", (q) => h("section", { "aria-label": `Results for ${q}` }, h("ul", { "aria-label": "Results" }))),
+      cart: part("cart", { items: [] }, (c: { items: { name: string }[] }) => h("ul", { "aria-label": `${c.items.length} items`, name: "basket" }, ...c.items.map((x, key) => h("li", { key, "aria-label": x.name })))),
+      card: part("card", 0, (n) => h("div", { "data-testid": "4242 4242 4242 4242" }, n)),
+    };
+    const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
+    root.render(h("main", null, h("input", { autoComplete: "cc-number", defaultValue: "4242424242424242" }), ...Object.entries(types).map(([key, T]) => h(T, { key }))));
     await drain(8);
-    expect(rt.stores()).toEqual([]);
-    set(rows("paid"));
+    set.search("divorce lawyer");
+    set.cart({ items: [{ name: "Blue shirt" }] });
+    set.card(1);
     await drain(8);
-    expect(rt.stores().map((s) => `${s.name} ${s.version}`)).toEqual(["Customers 1"]);
-    expect((rt.internals.hub.valueAt("Customers.state0") as { name: string }[])[1499].name).toBe("paid");
+    expect(rt.stores().map((s) => s.name).sort()).toEqual(["Component", "basket", "results"]);
     root.unmount();
   });
 
@@ -326,5 +360,70 @@ describe("autoState React, two copies of GenClass on one page (CONTRACT §4)", (
     expect(seen).toEqual([dispatcher, null]);
     expect(Object.getOwnPropertyDescriptor(ref, "H")).toEqual(theirs);
     expect(r.discoveryStats()?.react?.tapped).toBe(0);
+  });
+
+  it("an accessor without a setter is left alone", () => {
+    delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const r = copy();
+    const ref = Object.defineProperty({}, "H", { configurable: true, enumerable: true, get: () => null });
+    const before = Object.getOwnPropertyDescriptor(ref, "H");
+    (G.__REACT_DEVTOOLS_GLOBAL_HOOK__ as { inject(x: unknown): number }).inject({ currentDispatcherRef: ref });
+    expect(Object.getOwnPropertyDescriptor(ref, "H")).toEqual(before);
+    expect([r.discoveryStats()?.react?.tapped, r.discoveryStats()?.react?.errors]).toEqual([0, 0]);
+  });
+
+  it("each copy goes around a class component's updater once, however often its state is looked at", async () => {
+    delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const rts = [copy(), copy()];
+    const R = loadReact(true);
+    const { createElement: h, Component } = R.React;
+    let page!: { updater: { enqueueSetState: unknown }; setState(s: object): void };
+    // no name, and a state that is never recorded: its slot is free again after every commit
+    const Page = (() => class extends Component { state = { shown: h("i") }; render() { page = this as never; return (this as unknown as { state: { shown: unknown } }).state.shown; } })();
+    const root = R.client.createRoot(document.body.appendChild(document.createElement("div")));
+    root.render(h(Page));
+    await drain(8);
+    const updaters = new Set<unknown>();
+    for (let i = 0; i < 40; i++) {
+      page.setState({ shown: h("i", { title: String(i) }) });
+      await drain(6);
+      updaters.add(page.updater);
+    }
+    expect(document.querySelector("i")?.title).toBe("39");
+    expect(updaters.size).toBe(1);
+    expect(rts.map((r) => r.stores().length)).toEqual([0, 0]);
+    root.unmount();
+  });
+
+  it.each([1, 2])("server rendering in the browser, one inside the other, gives the same markup (%i copies)", async (n) => {
+    delete G.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const rts = Array.from({ length: n }, copy);
+    const R = loadReact(false);
+    const server = loadReactServer();
+    const { createElement: h, useState } = R.React;
+    const Icon = () => h("b", null, useState("pin")[0]);
+    const Marker = () => {
+      const [at] = useState("here");
+      return h("i", { "data-icon": server.renderToStaticMarkup(h(Icon)) }, at);
+    };
+    let html = "";
+    let set!: (v: number) => void;
+    function Plan() {
+      const [v, s] = useState(0);
+      set = s;
+      html = server.renderToString(h("div", null, h(Marker), h(Marker)));
+      return h("p", null, v);
+    }
+    const c = document.createElement("div");
+    const root = R.client.createRoot(c);
+    root.render(h(Plan));
+    await drain(8);
+    set(1);
+    await drain(8);
+    const one = '<i data-icon="&lt;b&gt;pin&lt;/b&gt;">here</i>';
+    expect(html).toBe(`<div>${one}${one}</div>`);
+    expect(c.textContent).toBe("1");
+    for (const r of rts) expect(r.internals.hub.valueAt("Plan.state0")).toBe(1);
+    root.unmount();
   });
 });
