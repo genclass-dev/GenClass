@@ -313,7 +313,10 @@ function headersOf(input: unknown, init: Record<string, unknown> | undefined, m 
 export const semantic = (h: Map<string, string>, also?: RegExp): [string, string][] =>
   [...h].filter(([k]) => !VOLATILE_HEADERS.has(k) && !also?.test(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
-export const pairsKey = (p: [string, string][]): string => (p.length ? fnv1a(p.map(([k, v]) => `${k}:${v}`).join("\n")) : "");
+/** Whether a header shows a login (Authorization, x-access-token), by its name. */
+const isPass = (k: string): boolean => /auth|jwt|session|token/i.test(k) && !/[cx]srf/i.test(k);
+/** One key for all of them; it ends in "!" where one shows a login. */
+export const pairsKey = (p: [string, string][]): string => (p.length ? fnv1a(p.map(([k, v]) => `${k}:${v}`).join("\n")) + (p.some(([k]) => isPass(k)) ? "!" : "") : "");
 
 /** Identity part for headers and options: every header except per-request tracing ids, sorted, then the options that are not the default. */
 export function headersKey(input: unknown, init: Record<string, unknown> | undefined): string {
@@ -361,6 +364,7 @@ export function parseRequest(
     bodyBytes: b.bytes,
     transport: "fetch",
   };
+  if (hdrKey.endsWith("!")) meta.pass = hdrKey;
   if (b.jsonKeys?.length) meta.bodyKeys = b.jsonKeys;
   if (b.gql) {
     meta.said = b.gql.said;
@@ -563,7 +567,7 @@ export function installFetch(host: NetHost): (() => void) | null {
       return nativeFetch(input, init);
     }
     const req = parsed.meta;
-    const op = host.startOp("fetch", req.signature, { detail: parsed.detail, method: req.method, url: req.url, part: req.part, asks: req.asks, ...(req.identity ? { identity: req.identity } : {}), ...(scope ? { scope } : {}) });
+    const op = host.startOp("fetch", req.signature, { detail: parsed.detail, method: req.method, url: req.url, part: req.part, pass: req.pass, asks: req.asks, ...(req.identity ? { identity: req.identity } : {}), ...(scope ? { scope } : {}) });
     return runRequest(op, parsed, input, init, replay, !keepalive);
   }
 
@@ -658,7 +662,7 @@ export function installFetch(host: NetHost): (() => void) | null {
         const bodyP = new Promise<Buffered | null>((r) => (settleBody = r));
         let buf: Buffered | null | undefined;
         const resolveBody = (b: Buffered | null) => settleBody((buf = b));
-        const tracked = R && req.identity ? host.cache.track(req.identity, sendOp, bodyP) : null;
+        const tracked = R && req.identity ? host.cache.track(req.identity, sendOp, bodyP, undefined, () => replay.bytes ?? (own?.init ?? init)?.body, !!signal) : null;
         // the parsed JSON body, from the buffered clone (the app's own body is never read)
         const json = tracked ? () => bodyP.then((b) => jsonOfBuffered(b)) : undefined;
         if (primary && host.gated(op)) cancelStall = host.watchStall(op, req, () => stallController());
@@ -771,6 +775,7 @@ export function installFetch(host: NetHost): (() => void) | null {
             method: req.method,
             url: req.url,
             part: req.part,
+            pass: req.pass,
             attempt: op.attempt + 1,
             cause: failedOp,
           });
@@ -856,7 +861,7 @@ export function installFetch(host: NetHost): (() => void) | null {
           }
           if (action === "hedge") {
             if (!req.replayable || !req.idempotent || !own) throw new Error("not hedgeable");
-            const hedgeOp = host.startOp("fetch", req.signature, { detail: `${op.detail ?? ""} (hedge)`.trim(), ...(req.identity ? { identity: req.identity } : {}), method: req.method, url: req.url, part: req.part, attempt: op.attempt, cause: op });
+            const hedgeOp = host.startOp("fetch", req.signature, { detail: `${op.detail ?? ""} (hedge)`.trim(), ...(req.identity ? { identity: req.identity } : {}), method: req.method, url: req.url, part: req.part, pass: req.pass, attempt: op.attempt, cause: op });
             let hp: Promise<Response>;
             try {
               // with "default" the browser keeps it waiting for the first one, the only request that may write its cache
@@ -926,7 +931,7 @@ export function installFetch(host: NetHost): (() => void) | null {
             return apart(host, within(host, shared.body, host.patience(req, other), null)).then((b) => {
               if (answered) throw new Error(`the app gave up ${opLabel(op)}`); // (no repair)
               let out: Response | null = null;
-              if (b) {
+              if (b && host.cache.does(shared, b)) {
                 try {
                   out = makeResponse(R, b, "coalesced");
                 } catch {

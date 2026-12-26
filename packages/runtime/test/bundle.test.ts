@@ -272,15 +272,22 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
     await rt.flowsReady;
     expect(rt.flows).toBeTruthy();
     // (two parts of the page find the login gone, and each renews it)
-    server.on("POST", "/api/session", ({ n }) => ({ body: { id: n }, latency: 300 }));
+    server.on("POST", "/api/session", ({ n }) => ({ body: { id: n, renew: `r_81c4e0b7d2f6a9${n}` }, latency: 300 }));
     for (const [path, latency] of [["/api/me", 80], ["/api/cart", 95]] as const) server.on("GET", path, { status: 401, body: {}, latency });
     const answers: Promise<unknown>[] = [];
+    const renew = () => (g.fetch as typeof fetch)("/api/session", { method: "POST", body: '{"renew":"r_81c4e0b7d2f6a90"}' });
+    // (first a login that does for two requests, and a renewal that uses up its token: only then does a second one wait)
+    for (const path of ["/api/shop", "/api/news"]) server.on("GET", path, { body: {}, latency: 20 });
+    const get = (path: string) => (g.fetch as typeof fetch)(path, { headers: { Authorization: "Bearer p1" } });
+    for (const path of ["/api/shop", "/api/news"]) void get(path);
+    void renew();
+    await clock.advance(3000);
     rt.user({ kind: "click", target: 'button "Open"', clicks: 1 }, () => {
-      for (const path of ["/api/me", "/api/cart"]) answers.push((g.fetch as typeof fetch)(path).then(() => (g.fetch as typeof fetch)("/api/session", { method: "POST", body: '{"renew":1}' })).then((r) => r.json()));
+      for (const path of ["/api/me", "/api/cart"]) answers.push(get(path).then(renew).then((r) => r.json()));
     });
     await clock.advance(5000);
     expect(rt.decisions().filter((x) => x.trigger === "request").map((x) => x.ran)).toContain("coalesce");
-    expect(await Promise.all(answers)).toEqual([{ id: 1 }, { id: 1 }]);
+    expect(await Promise.all(answers)).toMatchObject([{ id: 2 }, { id: 2 }]);
     rt.destroy();
   });
 

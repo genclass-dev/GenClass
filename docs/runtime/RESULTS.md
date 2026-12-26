@@ -1769,25 +1769,28 @@ Apps with real libraries: 7,842 moments of 1,384 visits, both models asked about
 | stale (381) | 5% | 6% |
 | inconsistent (191) | 0% | 2% |
 
-The question at a second press (`press`) is new in 0.4.0; without it Reflex names 53% and is right 87% of the time. `cautious` names 32% (text model 35%) and is right
+The question at a second press (`press`) is new in 0.4.0, and the text model is never asked it. Without those moments the text model names 46% and Reflex 53%, and they are right 86% and 87% of the time. `cautious` names 32% (text model 35%) and is right
 91% of the time (89%), with 0.4 false names in 100 visits (2.1); `eager` 63% (58%) and 83% (80%), with 4.1 (11.9). On the simulated apps Reflex names 57%, is
 right 91% of the time and gives 1.7 false names in 100 visits. Late answers, duplicates found only when the second request leaves, and broken state
 stay hard for both.
 
 ### Double orders
 
-A page with an order button, pressed twice within 0.3 s, in many ways of writing it, one line installed (`packages/runtime/test/browser/orders.mjs` keeps
-68 such visits):
+A page with an order button, pressed twice by a real mouse, one line installed.
 
-| | second orders that reached the server |
-|---|---|
-| 0.3.5 | 64 of 65 |
-| 0.4.0 (`guard`, and the same in `heal`) | 27 of 306 |
+| | presses | second orders that reached the server |
+|---|---|---|
+| 0.3.5 (its model loaded and ready) | up to 0.19 s apart, 62 visits (`packages/runtime/test/browser/orders.mjs`) | 61 |
+| 0.4.0 | the same 62 visits | **0** |
+| 0.4.0, more ways of writing the page (`guard`, and the same in `heal`) | up to 0.18 s apart, 204 visits | 5 |
+| the same pages | 0.24 to 0.28 s apart, 102 visits | 22 |
 
-The 27: a form's button and labels such as "Buy", "Get it" and "Yes please" at 0.24 to 0.28 s, "Place order" at 0.28 s when the server
+`orders.mjs` has 6 more visits in which two orders are right (a "+" pressed twice, a second order half a second later): both builds let them through.
+
+The 27 of the larger set: a form's button and labels such as "Buy", "Get it" and "Yes please" at 0.24 to 0.28 s, "Place order" at 0.28 s when the server
 answers at once, a handler that waits or reads before it sends when the presses come at 0 to 0.06 s, and "Add to order" from 0.18 s, which people press
 twice on purpose. No visit lost its first order. On recorded visits, each judged by a network that had not seen
-the app, 99% of the accidental second presses on form buttons were kept up to 0.14 s, about 85% up to 0.24 s and about half from there to 0.3 s. A press later than that is always heard. In the exam, with one line
+the app, 99% of the accidental second presses on form buttons were kept up to 0.14 s, about 85% up to 0.24 s and about half from there to 0.3 s. A press that comes later than 0.3 s always reaches the page, so it still makes a second order. In the exam, with one line
 installed, `guard` was asked about 346 second presses made by accident and kept 59% of them from the page, and about 176 that were
 meant, of which it kept 6 (3%).
 
@@ -1815,6 +1818,7 @@ it has seen on that page that it does harm.
 | page right in the end, where it was wrong without | 2 / 2 | 3 / 4 |
 | page wrong in the end, where it was right without | 1 / 1 of 16 | 0 / 2 of 17 |
 | good network, no bug: ended wrong | 0 / 2 of 30 | 1 / 1 of 30 |
+| good network, no bug: a false finding, `observe` / `guard` / `heal` | 2 / 2 / 2 of 30 | 4 / 3 / 2 of 30 |
 
 Few of these bugs are fixed, before and now, and the small numbers include chance: one of the fixed runs in each column is one in which GenClass did nothing. Both runs that
 `heal` ended wrong are the checkout: without GenClass its product list never loads and nobody can order; the retry loads it, and then
@@ -1850,8 +1854,11 @@ Double presses, real mouse: 79 of 79 pages as they should be, and 44 of 44 pages
 | ready to decide after, median (range) | | 519 ms (478 to 609) | 27 ms (22 to 30) |
 | one decision, median (longest) | | 81.2 ms (121.7) | 0.20 ms (2.1) |
 | memory of the page's process | 15 MB | 153 MB | 31 MB |
+| work added on the page's own thread, a small page, processor slowed down 4 times | | 42 ms | 58 ms |
 
-The script itself is smaller too: 96 KB instead of 111 (brotli). First load with `/auto`: 107.3 KB gzip, 109.8 in 0.3.6.
+The script itself is smaller too: 96 KB instead of 111 (brotli). First load, gzip: 108.0 KB with `/auto` (0.3.6: 109.8), 98.2 KB for the main entry (101.1), 111.2 KB for the script-tag file (about 129). Reflex downloads
+less, is ready sooner and needs less memory, but the page's own thread has a little more to do: the text model works in a worker. The first decisions on a page of a real app took
+3 ms (median; 8 at most), later ones less.
 
 ### Uncaught errors, and what goes wrong while Reflex loads (2026-12-25)
 
@@ -1914,17 +1921,20 @@ first one about 11; the first version: up to 22 ms each), because a page of more
 
 The 49 tests of correct apps (`test/reflex-correct-apps.test.ts`) give the same 33 lines before and now. The work for it is
 small: noting a moment takes about 0.01 ms, putting one back 0.4 to 2.1 ms on a trace of 1,200 moments (Node, one laptop), in
-slices of 8 ms; the first load grows from 96.5 to 102.0 KB (`/auto`; limit 109.2) and from 88.7 to 94.2 KB (main entry;
-limit 100.95); `main`, whose first load still holds the situation code, has 109.2 and 100.9 KB.
+slices of 8 ms; the first load grows by 5.5 KB, with `/auto` and with the main entry.
 
 ### Limits of these numbers
 
-- One thing was changed after the exam (above). It only stops GenClass from asking, and both results are told.
+- Two things were changed after the exam. One (above) only stops GenClass from asking, and both results are told. The other is when a login
+  renewal is shared; the same 910 visits, run again with it, ended the same in every count.
 - The 24 sealed apps were written for this test, by the people who wrote GenClass. No customer's page was part of a test.
 - Everything ran in Chromium on one machine.
 - Of 399 visits that would have ended right, 4 ended wrong with `heal` (0.3.5: 7). The goal was at most 1.
-- `guard` and `heal` send one login renewal for all requests refused at once. That is right where a second renewal ends the session, and
-  signs the visitor out of an app whose access tokens are good for one call only (switch: `requests.protect`).
+- When several requests are refused at once and each renews the login, `guard` and `heal` send one renewal only where an earlier one on the page
+  used up its token and the login had worked for several requests. The first time on a freshly loaded page, with a login kept in a cookie and wherever the
+  answer shows no new token, a second renewal can still end the session, as without GenClass.
+- One harm is known and left in: at such an address the second renewal waits for the first, and when the app breaks the first off meanwhile
+  (`XMLHttpRequest.abort()`), it is sent late. A server that takes two renewals at once, but no late one, refuses it then.
 - Seven of eight names are right. The eighth is a real problem with the wrong name, or no problem at all.
 - Start with reports (`observe`), then `guard`.
 
@@ -1932,8 +1942,7 @@ limit 100.95); `main`, whose first load still holds the situation code, has 109.
 
 "Before" is the released runtime 0.3.5, or 0.3.4 where a table says so: the two differ in `src/telemetry`, `src/watch`,
 one line of `src/runtime.ts` and the version, not in how state is found or judged. "After" is the runtime branch, packed
-and installed in every project. React 19.3.1 unless it says otherwise. (Sections 31 and 32 are on the `genclass-alpha`
-branch.)
+and installed in every project. React 19.3.1 unless it says otherwise.
 
 **Headline.** Vite 8.4.4 and later, webpack 5.114, Rsbuild, Parcel and Next.js 16.2 and later with Turbopack drop the
 name of some components, and 0.3.5 records no state for a component without one: on 29 small pages with the state in the

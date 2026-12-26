@@ -2,16 +2,18 @@
 
 ## 0.4.0 (2026-12-26)
 
+This is a new model: Reflex, a small network inside the package, now decides instead of the text model.
+
 - **New default: Reflex decides, in the page and at once.** A small network (about 440,000 parameters) that is part of the
-  package reads about 350 numbers and yes/no facts about the moment and answers in the same task, well under a
-  millisecond, so nothing is held while it thinks. It is plain JavaScript in two files that load after the start (about
+  package reads about 350 numbers and yes/no facts about the moment and answers in the same task (about 0.2 ms,
+  the first ones on a page a few milliseconds), so nothing is held while it thinks. It is plain JavaScript in two files that load after the start (about
   0.7 MB, 0.4 MB compressed): no ONNX Runtime, no worker, no WebAssembly, no limit per minute. It reads no names and no text: renaming a
   variable or an endpoint cannot change a decision, and it cannot tell an order from an add-to-cart by its name (only at a second press a few words
   on the button count, see `skip` below). It runs on
   small devices and Save-Data connections too. On held-out moments
   from apps built with real libraries, `heal` takes 55% of the possible improvement and `guard` 32%, touching 0.47% and
   0.08% of the healthy moments. In 910 whole visits to such apps, `heal` with one line installed
-  put 21 right that went wrong without it and broke 4 (0.3.5: 4 and 7)
+  put 21 of 511 right that went wrong without it and broke 4 of 399 that went right (0.3.5: 4 and 7)
   ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
 - **The text model loads only when words are needed** (`@genclass/runtime-model`, still 0.2.0): `rt.ask()`, `rt.decide()`,
   standing questions, custom actions, plugin diagnoses, a `vocabulary` of your own, or when Reflex's files cannot load
@@ -30,7 +32,7 @@
   its field names, and no line holds the page's address. "Flagged a duplicate error", which came once for each repeat
   from about the seventh on, also for ResizeObserver notices, is no line any more. Sinks get the new record only with
   `kinds: ["error"]`; anonymous telemetry, Live Watch and the dashboard get nothing new.
-- **Bugs that throw nothing: 13 checks of what a visitor did against what was sent and shown.** What was typed is not what the
+- **13 new checks for bugs that cause no error:** what a visitor did, held against what was sent and shown. What was typed is not what the
   request holds (`value-changed`), a late answer takes away what somebody is typing (`typing-undone`), one press created two
   things (`write-twice`), a payment was repeated under a new idempotency key (`retry-new-key`), Undo came too late
   (`undo-ignored`), and `form-refused`, `press-covered`, `enter-removes`, `focus-lost`, `fields-linked`, `old-choice-sent`,
@@ -56,8 +58,9 @@
   with `false`); `rt.learn.clear()` removes it. To replace an answer, GenClass must have seen the harm on that page itself.
 - **Merging identical requests is safer.** With Reflex, writes are all sent, however alike: two equal rows of an import
   or two presses may both be meant. The one exception is the renewal of a login, when several requests were refused with
-  a 401 and each of them renews it (an app whose access tokens are good for one call only names that address in
-  `requests.protect`). A read no longer gets an answer that was asked for before a write of the page was done (the
+  a 401 and each of them renews it: the second one waits and gets the first one's answer, because a second renewal often ends the
+  session. It does so only where the page has shown that this is right: an earlier renewal at that address brought another refresh token in
+  place of the one it was sent with, and the login had worked for several requests. Otherwise each is sent at once. A read no longer gets an answer that was asked for before a write of the page was done (the
   balance before a payment). Where the text model or your own decider decides, equal writes can still be merged, but not
   those that one piece of code sends in a row or in one go, two with another write to that address between them (on,
   off, on), an answer that already led to another write, a write the user asked for again after its answer was there, or
@@ -119,7 +122,7 @@
   and were gone, in every mode.
 - **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with Reflex instead of with
   your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
-  turns them on: `/auto` 109.2 to 106.0 KB, the main entry 100.9 to 96.6 KB, the script-tag file 129.2 to 109.1 KB (0.3.3
+  turns them on: `/auto` 109.8 to 108.0 KB, the main entry 101.1 to 98.2 KB, the script-tag file about 129 to 111.2 KB (0.3.6
   against this version, minified and gzipped). What changes: a decider of your own given to `GenClass.init()` or to the script tag is
   asked once `await rt.ready` resolves; `rt.situation()` answers with a note until the code is there. `createRuntime()` from
   the package is as before. If you host `dist/` yourself, serve all of it: `dist/situation/index.js`, `dist/reflex/`, `dist/learn/` and `dist/text-model.js` are new.

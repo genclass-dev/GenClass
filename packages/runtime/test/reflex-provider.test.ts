@@ -43,11 +43,18 @@ async function app(ms: number, more: Record<string, unknown> = {}, answer?: Para
   /** Two parts of the page find the login gone, 15 ms apart, and each renews it: how many renewals reach the server. */
   const renewals = async (): Promise<number> => {
     let n = 0;
-    server.on("POST", "/api/session", () => ({ body: { id: ++n }, latency: 300 }));
+    const renew = () => fetch("/api/session", { method: "POST", body: '{"renew":"r_81c4e0b7d2f6a90"}' });
+    server.on("POST", "/api/session", () => ({ body: { renew: `r_81c4e0b7d2f6a9${++n}` }, latency: 300 }));
     for (const [path, latency] of [["/api/me", 80], ["/api/cart", 95]] as const) server.on("GET", path, () => ({ status: n ? 200 : 401, body: {}, latency }));
-    await clock.advance(1500);
+    for (const path of ["/api/shop", "/api/news"]) server.on("GET", path, { body: {}, latency: 20 });
+    const get = (path: string) => fetch(path, { headers: { Authorization: "Bearer p1" } });
+    // (first a login that does for two requests, and a renewal that uses up its token: only then does a second one wait)
+    for (const path of ["/api/shop", "/api/news"]) void get(path);
+    void renew();
+    await clock.advance(3000);
+    n = 0;
     rt.user({ kind: "click", target: 'button "Open"', clicks: 1 }, () => {
-      for (const path of ["/api/me", "/api/cart"]) void fetch(path).then((r) => (r.status === 401 ? fetch("/api/session", { method: "POST", body: '{"renew":"r_81"}' }) : r));
+      for (const path of ["/api/me", "/api/cart"]) void get(path).then((r) => (r.status === 401 ? renew() : r));
     });
     await clock.advance(5000);
     return n;

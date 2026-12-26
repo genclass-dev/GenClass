@@ -3,7 +3,7 @@
 GenClass Runtime (`@genclass/runtime`) is a browser library. It watches what a web app does (requests, pushed
 messages, user actions, timers, state writes, errors) and, for the few situations that look risky, asks a small
 on-device model whether something is going wrong and what to do. This page explains how the parts fit together and
-why they are built this way, for `@genclass/runtime` on `main` (the 0.3 line is npm's `latest`; 0.4.0 comes next) with its
+why they are built this way, for `@genclass/runtime` 0.4 with its
 built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.2.0, which loads on demand. Items marked
 0.3.0 are in the 0.3.0 line (0.3.0-beta.0 and later) and not in
 0.2.x. How to use it: [API.md](API.md). Binding rules: [CONTRACT.md](CONTRACT.md). Every measured number:
@@ -24,7 +24,7 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
    explained after the fact, and can be undone where possible. A kill switch (`?genclass=off`) rules GenClass out
    in one step.
 4. **Cheap by default.** Facts are cheap and always on. The model runs only for salient situations. The default engine
-   answers in the same task, well under a millisecond, in plain JavaScript. The text model runs off the main thread, with
+   answers in the same task, in about 0.2 ms, in plain JavaScript. The text model runs off the main thread, with
    a situation sized to the device, and loads only when something needs it.
 5. **Train what you run.** The training data comes from the real runtime code, so the model sees exactly the numbers
    (Reflex) or the text (text model) it will see in production.
@@ -138,8 +138,8 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
   against a baseline, a broken relation, an error). Plain traffic never reaches it. Facts only decide whether to
   ask; no fact selects a diagnosis or an action.
 - **Two readings of one moment:** Reflex reads the quantities behind the facts directly, as numbers
-  (`src/reflex/features.ts`): about 280 ages, gaps, counts, version conflicts and yes/no facts, and no name, address or
-  text. The text model reads the situation text. `rt.explain()` and the console show the text either way.
+  (`src/reflex/features.ts`): about 350 ages, gaps, counts, version conflicts and yes/no facts, and no name, address or
+  text, but for a few words on a button that is pressed twice. The text model reads the situation text. `rt.explain()` and the console show the text either way.
 - **Device-sized budget (text model):** 2,400 characters (about 1,000 tokens) on WebGPU; on WASM from 1,000 characters
   with one
   thread to 2,000 with four (crossOriginIsolated pages). At 1,400 characters or less the questions are compact
@@ -160,7 +160,9 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
 - **Merging identical requests** (`coalesce`) has limits of its own (0.4.0). A request does not wait forever for a
   twin that hangs: at most 8 s where a repeat would do the work twice, else about twice as long as the endpoint usually
   needs. With Reflex, writes are not merged: two equal rows, two tickets or two presses may all be meant, and nothing in the
-  page tells. The one exception is the renewal of a login, which each request that was refused with a 401 asks for. And a
+  page tells. The one exception is the renewal of a login, which each request that was refused with a 401 asks for, and only
+  at an address where an earlier renewal on this page brought a new token in place of the one it was sent with
+  (`src/observe/renewal.ts`). And a
   read never gets an answer that was asked for before a write of the page was done, whatever address that went to. All of
   this follows the record of causes (`shareable` in `src/observe/cache.ts`).
 - **Asked at the press** (`src/reflex/second.ts`, 0.4.0, with Reflex). A press less than 0.3 s after the one before it, on the
@@ -281,7 +283,7 @@ out, and the diagnosis. Its inputs come from the runtime's own code (`src/reflex
 point. The margins of its gate are fitted on predictions for apps the predicting network had not seen, within limits on
 touching healthy situations and on harm (`calibrate.py`). `export.py` writes `src/reflex/weights.ts`. It learned from
 779,018 recorded moments (696,283 in simulated apps, 82,735 in apps built with real libraries). 120,057 of them were replayed with
-every action, most of the others teach only the diagnosis. It learned through three networks a little more than twice its size. Results: [RESULTS.md §31](RESULTS.md).
+every action, most of the others teach only the diagnosis. Three larger networks, each a little more than twice its size, were trained first, and Reflex also learned from their answers. Results: [RESULTS.md §31](RESULTS.md).
 
 **The text model** is a Jev-style typed-decision encoder: one forward pass reads the state and answers several typed
 questions (choice, yes/no, score). Each option attends only to the state and its own question, so option order

@@ -152,8 +152,10 @@ submitted) contains text meant to push the model towards an action, the way prom
 
 **Mitigations.**
 
-- Reflex reads no text at all: no address, field name, label or message reaches it, only numbers and yes/no facts
-  ([reflex/features.ts](../../packages/runtime/src/reflex/features.ts)). Words in a response cannot steer it. What
+- Reflex reads numbers and yes/no facts, no address, field name or message
+  ([reflex/features.ts](../../packages/runtime/src/reflex/features.ts)). One exception: at a second press, a few words on
+  the button (such as "order", "send" or "add") count, so a page that writes button labels from a response lets that response
+  influence whether the second press is skipped. No other word in a response can steer it. What
   somebody can influence is the facts themselves: when an answer arrives, that two requests are identical, that a request
   fails. The next point and the residual below about text are for the text model.
 - The model picks one label from a fixed set and does not follow instructions; the situation text quotes values as
@@ -182,7 +184,7 @@ request; in heal also block, retry, serve from cache, hedge, roll back. `observe
 **Threat.** A server, a page script or user-generated content makes many situations salient, to burn CPU and battery
 or to add latency through holds.
 
-**Mitigations.** Reflex answers in the task that asks, well under a millisecond, so it has no queue, no timeout and no
+**Mitigations.** Reflex answers in the task that asks, in a few milliseconds at most on a fast laptop, so it has no queue, no timeout and no
 per-minute limit; the work per salient situation is small and fixed, and `policy.actionLimits` bounds what it may do. The
 text model's evaluations are rate limited (`model.maxDecisionsPerMinute`, default 30;
 beyond it decisions fail open: [decide/decider.ts](../../packages/runtime/src/decide/decider.ts)); its queue is

@@ -496,7 +496,7 @@ export function installXHR(host: NetHost): (() => void) | null {
     const second = (over: (o: Outcome | null) => unknown): OpRec => {
       to = copy(xhr, st);
       st.at = host.clock.now();
-      const next = host.startOp("xhr", req.signature, { detail: op.detail ?? "", attempt: ++n, identity: req.identity, method: req.method, url: req.url, part: req.part, asks: req.asks, cause: op });
+      const next = host.startOp("xhr", req.signature, { detail: op.detail ?? "", attempt: ++n, identity: req.identity, method: req.method, url: req.url, part: req.part, pass: req.pass, asks: req.asks, cause: op });
       const x = to;
       const share = isRead(st) ? undefined : st.lend!(next, x);
       let calm: () => void = () => undefined;
@@ -897,7 +897,7 @@ export function installXHR(host: NetHost): (() => void) | null {
     parsed.meta.transport = "xhr";
     if (st.headers.size) parsed.meta.headers = [...st.headers.keys()];
     const req = parsed.meta;
-    const op = host.startOp("xhr", req.signature, { detail: parsed.detail, identity: req.identity, method: req.method, url: req.url, part: req.part, asks: req.asks, ...(scope ? { scope } : {}) });
+    const op = host.startOp("xhr", req.signature, { detail: parsed.detail, identity: req.identity, method: req.method, url: req.url, part: req.part, pass: req.pass, asks: req.asks, ...(scope ? { scope } : {}) });
     st.op = op;
     st.req = req;
     const headers = st.headers;
@@ -919,7 +919,7 @@ export function installXHR(host: NetHost): (() => void) | null {
     // let identical requests share this one's answer (coalesce), as fetch does
     st.lend = (o, x) => {
       let settle!: (b: Buffered | null) => void;
-      const e = host.cache.track(req.identity, o, new Promise<Buffered | null>((r) => (settle = r)), how);
+      const e = host.cache.track(req.identity, o, new Promise<Buffered | null>((r) => (settle = r)), how, always(plain ? body : null));
       return (ok, loaded) => {
         e.settledAt = host.clock.now();
         settle(ok && reads() === how ? keep(x, loaded, e.settledAt) : null);
@@ -1030,7 +1030,7 @@ export function installXHR(host: NetHost): (() => void) | null {
               lose(xhr, st, "timeout");
               return { changed: `Coalesced ${opLabel(op)} with #${other.id}; the app got its timeout.` };
             }
-            if (b?.kind !== "body" || reads() !== how) {
+            if (b?.kind !== "body" || reads() !== how || !host.cache.does(shared, b)) {
               doSend();
               throw new Error(`could not share the response of #${other.id}`);
             }

@@ -109,7 +109,7 @@ user action (#7). (stale, 0.96)
 ```
 
 With Reflex (`0.4.0`) the first line reads `[GenClass] Model ready (GenClass Reflex). Mode: observe.`: it needs no worker,
-because a decision takes well under a millisecond.
+because a decision takes about 0.2 ms (the first ones on a page a few milliseconds).
 
 The same run in guard mode (captured with text model 0.1.0; how often model 0.2.0 acts: [Model quality](#model-quality)).
 The results for "reac" stayed:
@@ -130,8 +130,8 @@ newer data (search.results). (stale, 0.97; discard 0.98)
 | Detects and acts, Reflex (default from `0.4.0`, `balanced`, held-out moments of apps built with real libraries) | names 53% of the problems rightly, right 88% of the time, 1.2 false names in 100 visits; takes 32% of the possible improvement in `guard` and 55% in `heal`; false interventions 0.08% and 0.47% |
 | Detects, text model (observe, `balanced`, held-out real apps, scored offline) | 75% of duplicate submits, 30% of stale overwrites (`situation-v2.3` slice; 21% on `situation-v2`), 6% of broken state, with the right diagnosis; report gate fitted to keep false detections at or below 2% (real apps) / 3% (simulated) of clean decisions, met on held-out test (exact rate not published) |
 | Acts, text model (guard, `balanced`) | on 7.8% of clear simulated and 7.5% of actionable real-app cases where acting would help; false interventions 0.13% (held-out simulated), 0.00% (held-out real apps) |
-| First-load JavaScript | 108.25 KB gzip with `/auto`, 100.13 KB with `GenClass.init()` (`0.3.0-beta.0`; [Performance](#performance)) |
-| Model (Reflex, `0.4.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, well under a millisecond; no worker, no WebAssembly, no download from another host |
+| First-load JavaScript | 108.0 KB gzip with `/auto`, 98.2 KB with `GenClass.init()` ([Performance](#performance)) |
+| Model (Reflex, `0.4.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, in about 0.2 ms; no worker, no WebAssembly, no download from another host |
 | Text model (only when needed from `0.4.0`: [Costs](#costs)) | 10.2 MB (q8: WASM, and WebGPU without `shader-f16`) or 13.6 MB (fp16: WebGPU with `shader-f16`), downloaded once (at idle up to `0.3.6`, on demand from `0.4.0`) and cached; about 180 ms per decision on one WASM thread (estimated in Node, not in a browser); not loaded on devices reporting 2 GB of memory or less, or on Save-Data |
 | Memory | text model: +190 to 280 MB in the renderer while it is loaded (one pilot app, `0.1.0-beta.3`); Reflex: +16 MB (the text model +138 MB on the same empty page) |
 | Browsers | measured in Chromium only |
@@ -294,7 +294,7 @@ about the moment. `balanced`, on 2,764 held-out decisions of apps built with rea
 | `heal` | 55% | 62% | 0.47% | 1.13% |
 
 It names 53% of the problems rightly in real apps and 57% in simulated ones; when it names one, the diagnosis is right 88% and 91% of
-the time. It is good at second presses, failures and slow requests, weak at late answers, writes over newer data and broken state.
+the time. It is good at second presses and failed requests. It names slow requests well but can do little about them. It is weak at late answers, writes over newer data and broken state.
 All profiles: [RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md).
 
 **The text model**, the only model up to `0.3.6`; from `0.4.0` it answers `rt.ask()`, standing questions, custom actions
@@ -347,7 +347,7 @@ value today is observe mode: plain-English detections with the evidence.
 **From `0.4.0`, with the default engine,** a page loads two files of the package after GenClass has started, about 0.7 MB
 (0.4 MB compressed), from your own origin with a bundler and from the script tag's origin otherwise. There is
 no worker, no WebAssembly and no download from another host, also on small devices and Save-Data connections. On an empty
-page in Chromium (a fast laptop, files served locally, 9 loads) Reflex is ready 25 ms after the page starts, the text model after 530 ms;
+page in Chromium (a fast laptop, files served locally, 9 loads) Reflex is ready 27 ms after the page starts, the text model after 519 ms;
 Reflex adds 16 MB to the page's process, the text model 138 MB. Neither made a task over 50 ms, also not on a processor slowed
 down four times ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
 
@@ -355,7 +355,7 @@ down four times ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob
 a standing question, a custom action, diagnosis labels of a plugin, a `vocabulary` of your own, `model: { engine: "text" }`,
 or when Reflex's files cannot load. What the rest of this section says about the model is about this one.
 
-GenClass's own tests measure the JavaScript every page loads: about 105 KB gzip for `/auto` and 95 KB for the main
+GenClass's own tests measure the JavaScript every page loads: about 108 KB gzip for `/auto` and 98 KB for the main
 entry ([Performance](#performance)). They measure no load times or memory in a browser (the visual bench measures
 only the visual checks' own long tasks, RESULTS.md §13 and §14). The numbers below come from one real app (a pilot
 app: a Next.js 16 ordering site, production build served by `next start`, Chromium, a phone-sized viewport, 4× CPU
@@ -487,7 +487,7 @@ observing with no download and no worker.
   runs on the page's main thread with a warning on each load of it. Add `worker: { format: "es" }` (the build) and
   `optimizeDeps: { exclude: ["@genclass/runtime"] }` (the dev server) to your Vite config. `npx genclass` writes both
   for you and takes them out again; `init` in this package does not yet. Vite 8 needs neither.
-- **The models are new and imperfect.** They miss problems (the text model most of them), were not evaluated on your app,
+- **The models are new and imperfect.** They miss problems, were not evaluated on your app,
   and in observe mode make some false flags ([Model quality](#model-quality)).
 - **Reflex cannot read names or text** (but for a few words on a button that is pressed twice). It cannot tell an order from an add-to-cart by its name, and what plugins add as
   text (`facts()`, `describe`, `requests.labelsToModel`) does not reach it. Use `requests.protect` for endpoints where a
@@ -636,7 +636,7 @@ or import `@genclass/runtime/discover` first and pass `autoState: true`.
 
 ### Only in some builds (Next.js)
 
-The one import ships GenClass to every page, about 105 KB gzip on each first load, even when `?genclass=off` or
+The one import ships GenClass to every page, about 108 KB gzip on each first load, even when `?genclass=off` or
 `enabled: false` keeps it from running (`model: false` only skips the model). To leave it out of some builds
 entirely, put it behind a build-time switch the bundler can remove. In Next.js 16, a `NEXT_PUBLIC_*` variable is
 inlined only when it is set at build time: an unset one stays a lookup at run time, the branch cannot be removed, and
@@ -699,7 +699,7 @@ value, or none, builds without GenClass. Like every `NEXT_PUBLIC_*` value, it is
 ## Lite install: after the page has loaded
 
 This is for a site with a strict performance budget. Every install above puts GenClass first, so its code is part of
-each page's first load (about 105 KB gzip) and runs before your app. The lite install keeps it out of the page load:
+each page's first load (about 108 KB gzip) and runs before your app. The lite install keeps it out of the page load:
 a few lines in your entry file wait for the `load` event and an idle moment, then load GenClass on a share of page
 loads (1 in 20 below). It is the same runtime, later and on fewer page loads, not a smaller one, and it sees less
 ([what it does not see](#what-the-lite-install-does-not-see)).
@@ -1224,11 +1224,11 @@ retraining, which has not been measured
   model's worker, ONNX Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm`
   (3.1 MB brotli; 5.5 MB
   with WebGPU, per the install tests) is never part of your build. In `0.4.0` the code that writes a situation down moved
-  into Reflex's file, and the text model's code and the flow expectations out of the script-tag file: 106.0 KB for
-  `/auto`, 96.6 KB for the main entry and 109.1 KB for the script-tag file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured
+  into Reflex's file, and the text model's code and the flow expectations out of the script-tag file: 108.0 KB for
+  `/auto`, 98.2 KB for the main entry and 111.2 KB for the script-tag file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured
   with Node 22 on the development Mac.
-- **Reflex** (`0.4.0`) answers in the same task, well under a millisecond, so nothing is held while it thinks, and it has
-  no per-minute limit. Measured in Chromium on that laptop: median 0.2 ms, longest 1.9 ms (the text model: 90 and 131 ms).
+- **Reflex** (`0.4.0`) answers in the same task, so nothing is held while it thinks, and it has
+  no per-minute limit. Measured in Chromium on that laptop: median 0.2 ms, longest 2.1 ms (the text model: 81 and 122 ms); the first ones on a page of a real app take a few milliseconds.
 - **Text model:** with onnxruntime-web 1.30 on single-thread WASM, a forward pass takes an estimated 182 / 330 / 599 ms at
   500 / 780 / 1,170 tokens (fitted to runs in Node on the training VM, not in a browser), so about 180 ms per decision
   at the single-thread situation budget (1,000 characters). Serving the page with

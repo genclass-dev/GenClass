@@ -30,15 +30,22 @@ function app(o: Record<string, unknown> = {}, decider: DecisionProvider = new Sc
   const fetch = g.fetch as typeof globalThis.fetch;
   let made = 0;
   let old = 0; // (another one each time)
-  server.on("POST", "/api/session", () => ({ body: { id: ++made }, latency: 300 }));
+  server.on("POST", "/api/session", () => ({ body: { id: ++made, refreshToken: `new_4e0b7d2f6a9${made}` }, latency: 300 }));
   for (const [path, latency] of [["/api/me", 80], ["/api/cart", 95]] as const) server.on("GET", path, { status: 401, body: {}, latency });
+  for (const path of ["/api/shop", "/api/news"]) server.on("GET", path, { body: {}, latency: 20 });
+  const get = (path: string) => fetch(path, { headers: { Authorization: "Bearer p1" } });
   /** Two parts of the page find the login gone, 15 ms apart, and each renews it: the answers they got, and how many renewals were made. */
   const renew = async (): Promise<{ made: number; answers: unknown[] }> => {
+    const renewal = () => ({ method: "POST", body: JSON.stringify({ refreshToken: `old_4e0b7d2f6a9${++old}` }) });
+    // (first a login that does for two requests, and a renewal that uses up its token: only then does a second one wait)
+    for (const path of ["/api/shop", "/api/news"]) void get(path);
+    void fetch("/api/session", renewal());
+    await clock.advance(1000);
     const before = made;
-    const body = JSON.stringify({ old: ++old });
+    const both = renewal();
     const answers: Promise<unknown>[] = [];
     rt.user({ kind: "click", target: 'button "Open"', clicks: 1 }, () => {
-      for (const path of ["/api/me", "/api/cart"]) answers.push(fetch(path).then(() => fetch("/api/session", { method: "POST", body })).then((r) => r.json()));
+      for (const path of ["/api/me", "/api/cart"]) answers.push(get(path).then(() => fetch("/api/session", both)).then((r) => r.json()).then(({ id }) => ({ id })));
     });
     await clock.advance(5000);
     return { made: made - before, answers: await Promise.all(answers) };
@@ -51,7 +58,7 @@ describe("the situation code arrives after the first load", () => {
     const s = app();
     expect(s.loads).toHaveBeenCalledTimes(1); // a decider that is ready asks for it at once
     const before = await s.renew();
-    expect(before).toEqual({ made: 2, answers: [{ id: 1 }, { id: 2 }] }); // as without GenClass
+    expect(before).toEqual({ made: 2, answers: [{ id: 2 }, { id: 3 }] }); // as without GenClass
     expect(s.rt.decisions()).toEqual([]);
     let ready = false;
     void s.rt.ready.then(() => (ready = true));

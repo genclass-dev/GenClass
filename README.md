@@ -115,7 +115,7 @@ Coding agents get the same as `genclass_scan` in [`@genclass/mcp`](packages/mcp)
 
 **Reflex**, the built-in decisions that are the default from `0.4.0`, on held-out moments from apps built with real
 libraries (`balanced`): it names 53% of the problems rightly, is right 88% of the time when it names one, and gives 1.2 false
-names in 100 visits. It is good at second presses, failures and slow requests and weak at late answers, writes over newer data
+names in 100 visits. It is good at second presses and failed requests, names slow requests well, and is weak at late answers, writes over newer data
 and broken state ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
 
 **The text model**, which decides everything up to `0.3.6` and from `0.4.0` only what needs words
@@ -295,7 +295,7 @@ GenClass Runtime records what the app does: user actions, async operations and t
 facts about each write, request and response, and asks the model only about salient situations and the questions you
 ask it yourself (step 3). The model answers two questions: what is happening, and which available action is best.
 From `0.4.0` this is **Reflex**, a network of about 440,000 parameters that ships with the package. It reads about 350
-numbers and yes/no facts about the moment, not text, and answers in the same task (well under a millisecond), so nothing
+numbers and yes/no facts about the moment, not text, and answers in the same task (in about 0.2 ms), so nothing
 is held while it thinks. It sees no names: renaming a variable or an endpoint cannot change a decision, and it cannot
 tell an order from an add-to-cart by its name. The larger **text model** reads the same situation as text; it loads only
 for what needs words (`rt.ask()`, standing questions, actions and labels of your own) or when you choose it

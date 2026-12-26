@@ -1,5 +1,6 @@
 // Correct apps, visited twice in a real Chromium: without GenClass, and with GenClass taking every repair it offers
 // (gc.ts). A case is harmed when the visit without GenClass ends as its app should and the one with it does not.
+// `limit`: a harm that is known and written down (RESULTS.md); it is run and counted apart.
 //   node test/browser/harm/run.mjs [words of a case's name] [--show] [--model]
 import { build } from "esbuild";
 import { existsSync, readFileSync } from "node:fs";
@@ -127,6 +128,8 @@ export async function visit(c, gc, model = false, o = {}) {
   await new Promise((f) => server.listen(0, "127.0.0.1", f));
   const base = `http://127.0.0.1:${server.address().port}`;
   const ctx = await (await open()).newContext();
+  // a page that reads a word out would do so through the speakers of whoever runs this: no sound, ever
+  await ctx.addInitScript(() => { if (self.SpeechSynthesis) SpeechSynthesis.prototype.speak = function () {}; });
   const page = await ctx.newPage();
   const slow = o.slow ?? c.slow;
   if (slow) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: slow });

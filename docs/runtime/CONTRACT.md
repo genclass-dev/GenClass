@@ -373,7 +373,7 @@ state must pack to ≤ 1,000 tokens with the GenClass tokenizer; truncate timeli
 | `discard` | guard | drop this write and keep the current state | drop; `set` caller is not notified; undo = apply it now |
 | `defer` | guard | hold this write until the related in-flight operations finish, then decide again | re-trigger when they settle (max 2 defers, then apply) |
 | `send` | passive | send the request now | pass through |
-| `coalesce` | guard | do not send; reuse the result of the identical request that is in flight or just finished | share a clone of that response; with Reflex never a write, except the renewal of a login that several requests refused with a 401 ask for, and never a read whose twin was asked for before a write of this page to its own origin was done (0.4.0); with the text model or an app's own decider not for writes one piece of code sent in a row or in one go, across another write to that address, nor an answer that already led to another write, nor a write the user asked for again after its answer was there, or one that went through before on this page (0.4.0); a twin that hangs is not waited for longer than 8 s (0.4.0: less where a repeat is safe) |
+| `coalesce` | guard | do not send; reuse the result of the identical request that is in flight or just finished | share a clone of that response; with Reflex never a write, except the renewal of a login that several requests refused with a 401 ask for, at an address where an earlier renewal on this page brought another refresh token in place of the one it was sent with (API.md), and never a read whose twin was asked for before a write of this page to its own origin was done (0.4.0); with the text model or an app's own decider not for writes one piece of code sent in a row or in one go, across another write to that address, nor an answer that already led to another write, nor a write the user asked for again after its answer was there, or one that went through before on this page (0.4.0); a twin that hangs is not waited for longer than 8 s (0.4.0: less where a repeat is safe) |
 | `delay` | guard | wait before sending, backing off so the service can recover | wait min(250 ms · 2^streak, 8 s), then send |
 | `block` | heal | do not send; fail this request immediately | resolve with a 503 `Response`, header `x-genclass: blocked` (XHR: status 503) |
 | `serve_cached` | heal | answer with the last successful response for this request instead; before a request is sent only while its endpoint is failing or the browser is offline, and no identical request is on its way (0.4.0) | cached clone, header `x-genclass: cached` |
@@ -545,7 +545,7 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
   console warning).
 - **Late answers** (`late.ts`, loaded with it): the evidence of section 4 and the `delivery` repair `discard` for answers
   that no visible state explains.
-- **Merging identical requests** (section 7, `coalesce`): of writes only the renewal of a login. No read gets an answer that was
+- **Merging identical requests** (section 7, `coalesce`): of writes only the renewal of a login that uses up its token. No read gets an answer that was
   asked for before a write of the page was done.
 - **Asked at the press** (`second.ts`, loaded with it): the trigger `press`, once for each press that comes less
   than 0.3 s after the one before it (0.2 s on a checkbox or switch). Any later press is heard and nothing is asked. One that is heard

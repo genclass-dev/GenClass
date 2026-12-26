@@ -28,6 +28,8 @@ export interface ReqMeta {
   /** A GraphQL request: the size of its variables, without the query's own text, and what stands for its operation. */
   said?: number;
   part?: string | undefined;
+  /** Stands for the login its headers show (OpRec.pass). */
+  pass?: string | undefined;
   asks?: boolean | undefined;
   transport: "fetch" | "xhr";
   /** Request header names, lower-cased (idempotency keys for `retry`). */

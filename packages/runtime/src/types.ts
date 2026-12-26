@@ -1307,15 +1307,7 @@ export type VisitCheckKind =
   | "fields-linked"
   | "old-choice-sent"
   | "choice-ignored"
-  | "request-malformed"
-  | "wait-endless"
-  | "failure-hidden"
-  | "back-ignored"
-  | "tabs-overwrite"
-  | "stream-gap"
-  | "sorted-as-text"
-  | "rows-repeated"
-  | "page-emptied";
+  | "request-malformed";
 
 /** The checks that may apply a runtime fix (opt-in, reversible, never in observe). */
 export type VisualFixKind = "text-invisible" | "pointer-events-leak" | "scroll-lock-stuck";

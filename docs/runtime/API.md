@@ -269,7 +269,7 @@ tab is visible again, reported at the possible tier at most
 (at most 32 wait; a hidden tab never loads or reloads that model; OPTIONS-SPEC §5.1, §5.3).
 
 Performance: GenClass computes cheap facts for every write and request, and asks the model only about salient ones.
-Reflex answers in the same task, well under a millisecond, with no per-minute limit, so nothing waits for the decision
+Reflex answers in the same task, in about 0.2 ms, with no per-minute limit, so nothing waits for the decision
 itself. The situation text, which the text model reads, is sized to the device (`situation.budget: "auto"`): 2,400
 characters (about 1,000
 tokens) on WebGPU, 2,000 on 4-thread WASM (crossOriginIsolated pages), 1,000 on single-thread WASM; at 1,400
@@ -669,12 +669,16 @@ hears it, and the browser does not follow the link, tick the box or send the for
   origin was done, whatever address that write went to: the balance before a payment is not the one after it.
 - *Writes* are all sent with Reflex, however alike they are. Two equal rows of one import, two tickets from one press or two
   presses may all be meant.
-- *The one exception is the renewal of a login.* When several requests are refused with a 401 and each of them renews the
-  login, one renewal is sent and all of them get its answer: a second one often ends the session that the first one got.
-  Both renewals must come directly from requests that were refused before the new login was there, and go to another address
-  than those. A refused write that is sent again is no renewal, and is sent. **If your access tokens are good for one call
-  only**, each of those requests needs a renewal of its own, and sharing one signs the visitor out: name the renewal's address
-  in `requests.protect`.
+- *The one exception is the renewal of a login that uses up its token.* When several requests are refused with a 401 and each
+  of them renews the login, the second renewal often ends the session that the first one got. Then the second one waits, and
+  gets the first one's answer. But another app needs both, so this happens only when the page has shown all of it: an
+  earlier renewal at that address brought **another refresh token in place of the one it was sent with** (`refresh_token`,
+  `refreshToken`, `refresh`, in JSON, GraphQL variables or a form), and so does this one; the login that ran out (in a header such as
+  `Authorization`) had worked for more than one request; both renewals come directly from requests that were refused before the new
+  login was there; and the first one was not sent with an `AbortSignal`. If anything of this is missing, every renewal is sent at once, as without
+  GenClass: so the first time it happens on a freshly loaded page, with a login kept in a cookie, and with a login server on another origin
+  unless `requests.crossOrigin.own` names it. This holds whatever decides. Tokens are compared in memory; none is stored,
+  logged or sent anywhere. To have every renewal sent at once, name its address in `requests.protect`.
 - *A twin that hangs.* A request that waits for its twin's answer gives up and is sent itself: after 8 s when a repeat
   would do its work twice (a POST without an idempotency key), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
   while there is no baseline), counted from the start of the twin, and at least 500 ms. This wait is not part of

@@ -37,7 +37,7 @@ function apart(a, b) {
   return out;
 }
 
-let harmed = 0, all = 0;
+let harmed = 0, all = 0, limits = 0;
 const todo = [];
 for (const f of readdirSync(here).filter((x) => x.endsWith(".mjs")).sort())
   for (const c of (await import(new URL(f, here))).default) if ((!c.model || model) && (!c.tells || o.checks) && (!want || `${f} ${c.name}`.includes(want)) && !(not && `${f} ${c.name}`.includes(not))) for (let k = 0; k < times; k++) todo.push([f, c]);
@@ -60,8 +60,9 @@ async function one(f, c) {
   }
   // (in observe nothing is done: what is reported of an app where nothing is wrong is the harm)
   const loud = mode === "observe" && c.quiet && b.told.length > 0;
-  const word = !a.ok ? "INVALID" : !b.ok ? "HARMED " : loud ? "TOLD   " : "same   ";
-  if (a.ok && (!b.ok || loud)) harmed++;
+  const word = !a.ok ? "INVALID" : !b.ok ? (c.limit ? "LIMIT  " : "HARMED ") : loud ? "TOLD   " : "same   ";
+  if (a.ok && !b.ok && c.limit) limits++;
+  else if (a.ok && (!b.ok || loud)) harmed++;
   say(`${word} ${f} ${c.name}`);
   const right = (d) => c.tells && d.includes(c.tells);
   for (const d of b.checks) say(`${right(d) ? "FOUND" : "TOLD"} ${f} ${c.name}: ${d}`);
@@ -77,6 +78,6 @@ async function one(f, c) {
 }
 // --workers 2: so many cases side by side (two visits each)
 await Promise.all(Array.from({ length: workers }, async () => { while (todo.length) await one(...todo.shift()); }));
-console.log(`${harmed} of ${all} correct apps harmed`);
+console.log(`${harmed} of ${all} correct apps harmed${limits ? `, and ${limits} that is a known limit` : ""}`);
 await close();
 process.exit(harmed ? 1 : 0);

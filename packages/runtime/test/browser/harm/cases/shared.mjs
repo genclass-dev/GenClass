@@ -106,4 +106,17 @@ export default [
     visit: twice("#b", 70, 8000),
     result: async (p) => ({ ms: +(await p.textContent("#m")) }), ok: (r) => r.ms < 100,
   },
+  // A login that ran out, renewed by each part of the page that was refused. The pass that comes back is good for one call.
+  ...["fetch", "XMLHttpRequest", "fetch, form"].flatMap((how) => ["token", "cookie"].map((kept) => ({
+    name: `renewal: two parts are refused at once, each needs a pass of its own; the ${kept} they renew with stays good (${how})`, take: coalesce,
+    html: `<button id="b">Open</button><p id="m">Signed in</p>`, state: () => ({ n: 0, passes: new Set() }),
+    app: `const $ = (s) => document.querySelector(s); const T = "rt_9f8c2e91b7d40a6e35";
+      const call = (method, url, body, type = "application/json", pass = "") => ${how === "XMLHttpRequest" ? `new Promise((yes, no) => { const x = new XMLHttpRequest(); x.open(method, url); x.setRequestHeader("content-type", type); x.setRequestHeader("authorization", pass); x.onload = () => yes({ status: x.status, body: JSON.parse(x.responseText) }); x.onerror = no; x.send(body); })` : `fetch(url, { method, body, headers: { "content-type": type, authorization: pass } }).then(async (r) => ({ status: r.status, body: await r.json() }))`};
+      const renew = () => ${kept === "cookie" ? `call("POST", "/api/session/renew")` : how === "fetch, form" ? `call("POST", "/api/oauth/token", new URLSearchParams({ grant_type: "refresh_token", refresh_token: T }), "application/x-www-form-urlencoded")` : `call("POST", "/api/session/renew", JSON.stringify({ refreshToken: T }))`};
+      const load = async (url) => { let r = await call("GET", url); if (r.status === 401) { const { body } = await renew(); r = await call("GET", url, undefined, undefined, body.accessToken); } if (r.status === 401) { $("#m").textContent = "Signed out"; throw new Error("signed out"); } };
+      $("#b").onclick = () => Promise.all([load("/api/me"), load("/api/bills")]).then(() => ($("#m").textContent += " ok"), () => 0); window.__up = true;`,
+    routes: (st, q, json) => { if (/renew|oauth/.test(q.path)) { const pass = "at_" + ++st.n; st.passes.add(pass); return json(200, { accessToken: pass, ...(kept === "token" && { refreshToken: "rt_9f8c2e91b7d40a6e35" }) }, 250); } return st.passes.delete(q.headers.authorization) ? json(200, { ok: 1 }, 60) : json(401, {}, 60); },
+    visit: async (p) => { for (let i = 0; i < 3; i++) { await W(300); await p.locator("#b").click(); await W(1500); } },
+    result: async (p, st) => ({ page: await p.textContent("#m"), renewed: st.n }), ok: (r) => r.page === "Signed in ok ok ok" && r.renewed === 6,
+  }))),
 ];

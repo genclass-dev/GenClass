@@ -3,7 +3,7 @@
 //
 //   PLAYWRIGHT_BROWSERS_PATH=… node test/browser/orders.mjs [dist] [part of a name] [--workers 5]
 //
-// Runtime 0.3.5 flagged the double order and let it through, with and without protect() (found on 2026-12-25; here 64 of 65).
+// Runtime 0.3.5, with its model loaded, lets the double order through in 61 of the 62 visits that should end with one.
 // The presses are at most 0.2 s apart: nearer to 0.3 s the network stops fewer of them (docs/runtime/RESULTS.md).
 // Exit code 1 when a page got another number of orders than it should.
 import { existsSync, readFileSync } from "node:fs";

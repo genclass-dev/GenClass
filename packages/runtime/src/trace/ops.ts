@@ -23,6 +23,8 @@ export interface OpRec extends Op {
   url?: string;
   /** GraphQL: stands for the operation (a hash), since all of them share one address. */
   part?: string | undefined;
+  /** Stands for the login that its headers show: a hash of them all. Undefined: they show none. */
+  pass?: string | undefined;
   /** GraphQL: a query, though it is a POST. */
   asks?: boolean | undefined;
   /** The visitor asks for something new with it, though it reads like the write before (src/reflex/late.ts, `asks`). */
@@ -79,6 +81,7 @@ export interface StartOpts {
   url?: string;
   asks?: boolean | undefined;
   part?: string | undefined;
+  pass?: string | undefined;
   startSeq: number;
   t: number;
 }
@@ -159,6 +162,7 @@ export class OpRegistry {
     if (o.part) op.part = o.part;
     if (o.asks) op.asks = true;
     if (o.identity) op.identity = o.identity;
+    if (o.pass) op.pass = o.pass;
     if (o.meta) op.meta = o.meta;
     if (o.method) op.method = o.method;
     if (o.url) op.url = o.url;

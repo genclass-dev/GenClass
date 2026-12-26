@@ -6,6 +6,7 @@
 
 import type { Clock } from "../types.js";
 import { isRead, type OpRec, type OpRegistry } from "../trace/ops.js";
+import { usedUp } from "./renewal.js";
 
 export const MAX_BODY = 256 * 1024;
 export const MAX_ENTRIES = 64;
@@ -27,6 +28,10 @@ export interface RecentEntry {
   bytes: number;
   /** How the request reads its answer (see `reads`); undefined for a fetch. */
   how?: string;
+  /** The app can break it off (an AbortSignal). */
+  loose?: boolean;
+  /** The renewal of a login: its answer says that the token it was made with is used up (src/observe/renewal.ts). */
+  spent?: boolean;
 }
 
 /** A write (not a GraphQL query, which is a POST too). */
@@ -45,6 +50,11 @@ export class ResponseCache {
 
   /** Requests that got one answer between them (coalesce): op id -> the request that was sent. */
   private joined = new Map<number, number>();
+
+  /** Addresses where the last renewal of a login used up the token it was made with: a second one waits for the first. */
+  private spends = new Set<string>();
+  /** Logins (OpRec.pass) and how many requests were answered with each: one that did for two is not good for one call only. */
+  private served = new Map<string, number>();
 
   constructor(
     private readonly clock: Clock,
@@ -144,11 +154,19 @@ export class ResponseCache {
   }
 
   /** Register a request whose response may be shared. */
-  track(identity: string, op: OpRec, body: Promise<Buffered | null>, how?: string): RecentEntry {
+  track(identity: string, op: OpRec, body: Promise<Buffered | null>, how?: string, sent?: () => unknown, loose = false): RecentEntry {
     this.prune(this.clock.now());
-    const e: RecentEntry = { op, body, bytes: 0, how };
+    const e: RecentEntry = { op, body, bytes: 0, how, loose };
     body.then((b) => {
       e.bytes = b && b.kind === "body" ? b.body.byteLength : 0;
+      if (b?.kind !== "body" || b.status >= 300) return;
+      if (op.pass) {
+        this.served.set(op.pass, (this.served.get(op.pass) ?? 0) + 1);
+        if (this.served.size > MAX_RECENT) this.served.delete(this.served.keys().next().value!);
+      }
+      if (!sent || !changes(op)) return;
+      e.spent = usedUp(sent(), b.body);
+      if (e.spent !== undefined) this.spends[e.spent ? "add" : "delete"](op.name);
     });
     const list = this.recent.get(identity) ?? [];
     list.push(e);
@@ -170,8 +188,10 @@ export class ResponseCache {
   /**
    * That request, when its answer may be shared. Where Reflex decides, a write is not merged: two equal rows of one
    * import, two tickets from one press or two presses may all be meant, and nothing in the page tells. (A double click is
-   * asked about at the press, src/reflex/second.ts.) One write is never meant twice: the renewal of a login that ran out,
-   * which each refused part of a page asks for, and where the second one often ends the session that the first one got.
+   * asked about at the press, src/reflex/second.ts.) One write may be: the renewal of a login that ran out, which each
+   * refused part of a page asks for, and where the second one often ends the session that the first one got. Only at an
+   * address where a renewal was seen to use up its token (`spends`), and for a login that did for more than one request
+   * before it ran out (`served`): anywhere else each part may need a renewal of its own.
    * Nor does a read get an answer that was asked for before a write of this page was done, whatever address that went to:
    * the balance before a payment is not the one after it.
    */
@@ -179,22 +199,35 @@ export class ResponseCache {
     const { ops } = this;
     const e = this.twin(identity, selfId, now, how);
     const op = e && ops.get(selfId);
-    if (!op || !this.pressesAsked()) return e;
-    if (changes(op)) {
+    if (!op) return e;
+    if (this.refused(op) || this.refused(e.op)) {
       // (refused before the new login was there: one that is refused with it is another matter. And it was not this
       // write itself, which is sent again with a new token.)
-      const refused = (o: OpRec): boolean => {
-        const c = ops.get(o.cause);
-        return c?.code === 401 && c.name !== o.name && c.start < (e.settledAt ?? Infinity);
-      };
-      return refused(op) && refused(e.op) ? e : undefined;
+      const before = e.settledAt ?? Infinity;
+      // Nor does it wait for one that the app may break off: it would be sent too late then.
+      return !e.loose && this.spends.has(op.name) && [op, e.op].every((o) => (this.served.get(this.refused(o, before)?.pass ?? "") ?? 0) > 1) ? e : undefined;
     }
+    if (!this.pressesAsked()) return e;
+    if (changes(op)) return undefined;
     for (const o of ops.byId.values()) if (changes(o) && !o.genclass && !o.scope?.crossOrigin && (o.end ?? Infinity) > e.op.start) return undefined;
     return e;
   }
 
+  /** The request that this one comes directly from, where that was refused for want of a login and sent before `t`. */
+  private refused(o: OpRec, t = Infinity): OpRec | undefined {
+    const c = this.ops.get(o.cause);
+    return c?.code === 401 && c.name !== o.name && c.start < t ? c : undefined;
+  }
+
+  /** Whether the answer `b` that `e` got does for an identical request too: that of a renewal only where it used up the token. */
+  does(e: RecentEntry, b: Buffered | null): boolean {
+    return !!b && (!this.refused(e.op) || !!e.spent);
+  }
+
   clear(): void {
     this.good.clear();
+    this.spends.clear();
+    this.served.clear();
     this.recent.clear();
     this.joined.clear();
   }
