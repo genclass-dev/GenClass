@@ -396,7 +396,7 @@ async function drive(page, fault, planted) {
       await sleep(4600);
       return;
     case "page-blank":
-      await sleep(7000);
+      await sleep(9000); // three looks, the last 7 s after the page settled (VISUAL.md 3.17)
       return;
     default:
       await sleep(1500);

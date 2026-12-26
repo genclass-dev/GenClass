@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>An empty main region</title>
+<script>
+  // ?page=<name>: an empty main region, with what the rest of the page shows (VISUAL.md 19, the hand check of
+  // 2026-12-25). "late" is empty until the test calls fill(); "beside" and "picture" paint their content over the
+  // region from outside it. "frame" and "consent" show only what a blank page shows too, and are blank.
+  const PAGES = {
+    late: '<main style="min-height:700px"></main>',
+    beside: '<main style="position:relative;height:700px"></main><div style="position:absolute;top:200px;left:300px"><h1>Make anything happen</h1><p>Build and explore.</p></div>',
+    picture: '<main style="position:relative;height:700px"></main><img src="/img/800x400.png" alt="" style="position:absolute;top:100px;left:200px">',
+    shell: '<div style="position:fixed;inset:0;overflow:auto"><main style="position:relative;height:700px"></main><div style="position:absolute;top:200px;left:300px">Make anything happen today</div></div>',
+    frame: '<header><a href="#a">Shop</a> <a href="#b">Everything we sell, all in one place</a></header><main style="min-height:500px"></main><footer>All rights reserved by the shop, every year</footer>',
+    consent: '<main style="min-height:700px"></main><div style="position:fixed;top:30%;left:30%;width:40%;background:#fff"><b>We value your privacy</b><p>We and our partners use cookies.</p><button>Accept</button></div>',
+    word: '<main style="position:relative;height:700px"></main><p style="position:absolute;top:200px;left:300px">Loading</p>',
+  };
+  const name = new URLSearchParams(location.search).get("page");
+  addEventListener("DOMContentLoaded", () => {
+    document.body.innerHTML = PAGES[name];
+    const main = document.querySelector("main");
+    main.dataset.k = "main";
+    if (["frame", "consent", "word"].includes(name)) main.dataset.expect = "page-blank";
+  });
+  window.fill = () => (document.querySelector("main").innerHTML = "<h1>Make anything happen</h1>");
+</script>
+<script src="/dist/genclass.global.js" data-model="off" data-telemetry="off"></script>
+<style>body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #111827; background: #fff; }</style>
+</head>
+<body></body>
+</html>
