@@ -1808,8 +1808,11 @@ meant, of which it kept 6 (3%).
 | double submit named (`observe`) | | 70 of 70 | 70 of 70 |
 | out-of-order response repaired | | 1 (without acting) / 0 of 53 | 0 / 4 of 55 |
 | out-of-order response named (`observe`) | | 5 of 53 | 0 of 55 |
-| correct runs broken or changed | | 0 / 0 of 440 | 0 / 0 of 440 |
-| correct runs with a false finding | | 16 / 17 | **0 / 0** |
+| correct runs broken or changed | | 0 / 0 of 440 | 0 / 0 of 439 |
+| correct runs with a false finding | | 16 / 17 of 440 | **1 / 0** of 440 |
+
+One of the 440 correct runs went wrong without GenClass too, so 439 are compared. One run in `observe` and
+one in `guard` had a false finding, all of them about slow or failing requests; the round before, on an earlier build, had none.
 
 Late answers stay unrepaired here, and are not named any more either: in these apps each race happens once, and GenClass waits until
 it has seen on that page that it does harm.
@@ -1819,14 +1822,14 @@ it has seen on that page that it does harm.
 | 360 runs | text model (0.3.3), `guard` / `heal` | 0.4.0, `guard` / `heal` |
 |---|---|---|
 | bug happened without GenClass | 44 of 60 | 43 of 60 |
-| GenClass acted, of those | 2 / 2 | 17 / 33 |
-| page right in the end, where it was wrong without | 2 / 2 | 3 / 5 |
+| GenClass acted, of those | 2 / 2 | 16 / 33 |
+| page right in the end, where it was wrong without | 2 / 2 | 3 / 4 |
 | page wrong in the end, where it was right without | 1 / 1 of 16 | 0 / 2 of 17 |
 | good network, no bug: ended wrong | 0 / 2 of 30 | 1 / 1 of 30 |
-| good network, no bug: a false finding, `observe` / `guard` / `heal` | 2 / 2 / 2 of 30 | 3 / 3 / 3 of 30 |
+| good network, no bug: a false finding, `observe` / `guard` / `heal` | 2 / 2 / 2 of 30 | 3 / 3 / 2 of 30 |
 
 Few of these bugs are fixed, before and now, and the small numbers include chance: one of the fixed runs in each column is one in which GenClass did nothing, and
-an earlier build of the same day fixed 4 in `heal`, not 5. In 4 of the 10 checkout runs the page created two or three orders without GenClass, and in none with `guard` or
+an earlier build of the same day fixed 5 in `heal`, not 4. In 4 of the 10 checkout runs the page created two or three orders without GenClass, and in none with `guard` or
 `heal`; they still count as wrong, because the demo also charges a wrong total. Both runs that
 `heal` ended wrong are the checkout: without GenClass its product list never loads and nobody can order; the retry loads it, and then
 the demo's own bug charges a wrong total. On a good network GenClass acted in 3 of 30 runs (`guard`, and the same in `heal`), all in the search page: it
@@ -1849,8 +1852,11 @@ keeps every answer in order passes 11 of the 13; it would also hold up answers o
 | the same, page loaded with `/auto` | 416 | 11 | 11 |
 | the same, slow computer | 416 | 11 | 11 |
 | the same, with the checks of a visit that only report | 423 | 11 | 11 |
-| every action the engine can take is forced, whatever the network says | 398 | 11 | 11 |
+| every action the engine can take is forced, whatever the network says | 398 | 12 | 11 |
 | `observe` | 416 | 0 |  |
+
+The twelfth page with every action forced is one where one press and a renewal of the login race, and either order can come first: repeated, the build
+before gave the other order in 2 of 9 runs and this one in 0 of 6, so it is chance and not this build.
 
 The known ones are all two renewals of a login at once (see the limits below); the lab has 99 pages on renewals, many written to find what goes wrong. With
 `eager`, on 2 more pages GenClass merged two equal GET requests to an address that hands out something new each time (the next caller in a queue, a
