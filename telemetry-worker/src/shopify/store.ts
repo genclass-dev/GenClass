@@ -4,10 +4,11 @@
 // - Uninstalling drops the Admin API tokens at once (the row stays, so a reinstall is the same app); Shopify's
 //   shop/redact, 48 hours later, also drops the sealed dashboard link and the store's name and domain.
 // - The settings are what the storefront runs: the mode, measured visual checks, recordings, interaction analytics
-//   and whether recordings hide all text. The runtime is pinned here (the version genclass.dev's own pages run), and
-//   a store whose metafield names an older pin is rewritten the next time anyone opens the app.
+//   and whether recordings hide all text. The runtime is pinned here (SHOPIFY_RUNTIME), apart from the version
+//   genclass.dev's own pages and the setup use: stores run in heal by default, on their order buttons, so a store gets
+//   a new runtime only when this pin is moved, never because src/self.ts or src/pages.ts moved. A store whose
+//   metafield names an older pin is rewritten the next time anyone opens the app.
 import type { D1Like } from "../dashboard.js";
-import { SELF_ORT, SELF_RUNTIME, SELF_RUNTIME_SRI } from "../self.js";
 
 export interface ShopRow {
   shop: string;
@@ -70,16 +71,27 @@ export function readSettings(v: unknown): Settings {
   };
 }
 
+/**
+ * The runtime every Shopify store runs: the app's stores (runtimeConfig) and the two theme lines (src/connect-ways.ts
+ * shopifyLines). With it the SRI hash of its script-tag file (`npx @genclass/runtime@<version> init --dry-run` prints
+ * it) and the onnxruntime-web version it depends on (its package.json). Change the three together, only when the
+ * owner has said yes to stores moving, and add the version they replace to routes.ts EARLIER_RUNTIMES.
+ * 0.3.5, not 1.0.0 (2026-12-27): 1.0.0 decides with a new model, and it runs on genclass.dev's own pages first.
+ */
+export const SHOPIFY_RUNTIME = "0.3.5";
+export const SHOPIFY_RUNTIME_SRI = "sha384-DqO9wfIdtvb+eIqZRDNTIiOlW0JSGyB2+A6hHDBqnjU4syuIQP67LT1Aq9gmxWzM";
+export const SHOPIFY_ORT = "1.30.0";
+
 /** The model files the runtime asks for (packages/runtime/src/model/host.ts DEFAULT_MODEL_BASE_URL's version). */
 export const SHOPIFY_MODEL = "0.2.0";
 
 /** What a store's metafield was written for: a new runtime, model or shape of the config rewrites it on the next open. */
-export const CONFIG_PIN = `${SELF_RUNTIME}+${SHOPIFY_MODEL}+c1`;
+export const CONFIG_PIN = `${SHOPIFY_RUNTIME}+${SHOPIFY_MODEL}+c1`;
 
 /**
  * Where a storefront loads the runtime from: this collector's own mirror of the pinned packages (routes.ts
  * shopifyCdn), so the app declares one origin in shopify.app.toml [network_access] (Shopify refuses shared hosts such
- * as jsDelivr there). The files are jsDelivr's, byte for byte, so the SRI hash is the one genclass.dev's pages use.
+ * as jsDelivr there). The files are jsDelivr's, byte for byte, so the SRI hash is the one of the file on npm.
  */
 export const cdnBase = (origin: string): string => `${origin}/shopify/cdn/npm`;
 
@@ -93,11 +105,11 @@ export function runtimeConfig(token: string, s: Settings, origin: string): Recor
   return {
     v: 1,
     token,
-    src: `${cdn}/@genclass/runtime@${SELF_RUNTIME}/dist/genclass.global.min.js`,
-    sri: SELF_RUNTIME_SRI,
-    ort: `${cdn}/onnxruntime-web@${SELF_ORT}/dist/`,
+    src: `${cdn}/@genclass/runtime@${SHOPIFY_RUNTIME}/dist/genclass.global.min.js`,
+    sri: SHOPIFY_RUNTIME_SRI,
+    ort: `${cdn}/onnxruntime-web@${SHOPIFY_ORT}/dist/`,
     model: `${cdn}/@genclass/runtime-model@${SHOPIFY_MODEL}/files/`,
-    runtime: SELF_RUNTIME,
+    runtime: SHOPIFY_RUNTIME,
     mode: s.mode,
     // visual fixes need guard or heal; in observe the checks only report
     visual: s.visual ? (s.mode === "observe" ? "on" : "fix") : "off",

@@ -39,7 +39,7 @@ import { monthOf } from "./usage.js";
 import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, readAnswer, recProblems, saveVitals, storyAnswer } from "./watch-heat.js";
 
 export const WATCH_SCHEMA = "genclass-watch/1";
-/** The runtime that records (InitOptions.watch). */
+/** The runtime that records (InitOptions.watch), named in "or later" lines: it moves only when recording needs a newer one. */
 export const WATCH_RUNTIME = "0.3.5";
 export const MAX_BODY = 1024 * 1024;
 export const MAX_JSON = 8 * 1024 * 1024;

@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
 import { handle } from "../src/collector.js";
 import { signSessionToken, verifySessionToken, cleanShop } from "../src/shopify/session.js";
-import { readSettings, runtimeConfig } from "../src/shopify/store.js";
+import { CONFIG_PIN, readSettings, runtimeConfig, SHOPIFY_RUNTIME, SHOPIFY_RUNTIME_SRI } from "../src/shopify/store.js";
 import { EARLIER_RUNTIMES } from "../src/shopify/routes.js";
-import { SELF_RUNTIME, SELF_RUNTIME_SRI } from "../src/self.js";
+import { shopifyLines } from "../src/connect-ways.js";
 import { call, ORIGIN, sendBatch, setup, signedIn, now, resetClock, advance, detection, type Fetch } from "./account-helpers.js";
 import { APP, KEY, SECRET, SHOP, api, claims, fakeShopify, open, tokenFor, type FakeShopify } from "./shopify-helpers.js";
 
@@ -93,7 +93,7 @@ describe("GenClass for Shopify (src/shopify): install and the admin pages", () =
     // the metafield the embed reads: the key, the runtime from GenClass's own mirror with its SRI hash
     expect(sh.metafields).toHaveLength(1);
     const m = sh.metafields[0]!;
-    expect(m).toMatchObject({ token: row.token, mode: "heal", visual: "fix", watch: "on", analytics: "on", mask: "off", sri: SELF_RUNTIME_SRI });
+    expect(m).toMatchObject({ token: row.token, mode: "heal", visual: "fix", watch: "on", analytics: "on", mask: "off", sri: SHOPIFY_RUNTIME_SRI });
     expect(String(m.src)).toMatch(/^https:\/\/genclass\.dev\/shopify\/cdn\/npm\/@genclass\/runtime@[^/]+\/dist\/genclass\.global\.min\.js$/);
     expect(String(m.ort)).toMatch(/^https:\/\/genclass\.dev\/shopify\/cdn\/npm\/onnxruntime-web@/);
     expect(String(m.model)).toMatch(/^https:\/\/genclass\.dev\/shopify\/cdn\/npm\/@genclass\/runtime-model@/);
@@ -203,6 +203,30 @@ describe("GenClass for Shopify (src/shopify): the API", () => {
     expect(sh.metafields.at(-1)).toMatchObject({ mode: "observe", visual: "on", watch: "off", analytics: "on", mask: "on" });
     expect(readSettings(w.sql.rows("SELECT settings FROM shopify_shops")[0]!.settings)).toEqual({ mode: "observe", visual: true, watch: false, analytics: true, mask: true });
     expect((await api(w.env, sh, "PUT", "/shopify/api/settings", "nope")).status).toBe(400);
+  });
+
+  // Written out on purpose, not read from the pin: moving stores to another runtime has to change this test too.
+  it("keeps every store on 0.3.5: a new one, one that opens the app and one that saves its settings", async () => {
+    const at = "/@genclass/runtime@0.3.5/dist/genclass.global.min.js";
+    const w = setup(APP);
+    const sh = fakeShopify();
+    // a new store
+    await open(w.env, sh);
+    expect(sh.metafields).toHaveLength(1);
+    expect(sh.metafields[0]).toMatchObject({ runtime: "0.3.5", mode: "heal" });
+    expect(String(sh.metafields[0]!.src)).toContain(at);
+    expect(w.sql.rows("SELECT pushed FROM shopify_shops")[0]!.pushed).toBe(CONFIG_PIN);
+    // it opens the app again: nothing is written
+    await open(w.env, sh, "/shopify/settings");
+    expect((await api(w.env, sh, "GET", "/shopify/api/state")).status).toBe(200);
+    expect(sh.metafields).toHaveLength(1);
+    // it saves its settings: the same runtime, with the hash of the same file
+    expect((await api(w.env, sh, "PUT", "/shopify/api/settings", { mode: "guard" })).status).toBe(200);
+    expect(sh.metafields).toHaveLength(2);
+    expect(sh.metafields[1]).toMatchObject({ runtime: "0.3.5", mode: "guard", sri: SHOPIFY_RUNTIME_SRI });
+    expect(String(sh.metafields[1]!.src)).toContain(at);
+    // the lines a store pastes by hand
+    expect(shopifyLines("gc_x")).toContain('src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5"');
   });
 
   it("reads settings defensively and writes the runtime's attributes", () => {
@@ -381,8 +405,8 @@ describe("GenClass for Shopify (src/shopify): the framed dashboard and the runti
       expect([v, old.status]).toEqual([v, 200]);
       expect(await old.text()).toBe("console.log('genclass')");
     }
-    expect(EARLIER_RUNTIMES).not.toContain(SELF_RUNTIME);
-    expect(String(runtimeConfig("gc_x", readSettings({}), ORIGIN).src)).toContain(`@genclass/runtime@${SELF_RUNTIME}/dist/`);
+    expect(EARLIER_RUNTIMES).not.toContain(SHOPIFY_RUNTIME);
+    expect(String(runtimeConfig("gc_x", readSettings({}), ORIGIN).src)).toContain(`@genclass/runtime@${SHOPIFY_RUNTIME}/dist/`);
   });
 
   it("mirrors only the pinned runtime, model and onnxruntime-web files, with open CORS", async () => {

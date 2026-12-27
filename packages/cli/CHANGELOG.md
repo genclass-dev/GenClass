@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.31
+
+- **Installs `@genclass/runtime` 1.0.0**, which decides with GenClass 1, a small network inside the package (its CHANGELOG says what
+  changes for an app). An app that asks for `^0.3` stays on 0.3.6 until it is set up again or its version is changed.
+- The command names the two actions that only GenClass 1 takes: "Showed the newest data again" and "Ignored a second press".
+
 ## 0.3.30
 
 - **`genclass suggest` never reads a government website, and keeps limits on the site it reads.** A government
