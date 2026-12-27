@@ -25,7 +25,7 @@ Angular, Solid and plain-HTML apps (measured in Chromium with an unpublished 0.1
 
 **Status: `@genclass/runtime@0.4.0`, the stable release (npm `latest`, 2026-12-26: `npm install @genclass/runtime`),
 with model `@genclass/runtime-model@0.2.0`.** The line began with `0.3.0` (2026-12-05), after `0.3.0-beta.0` to
-`beta.11` (2026-10-15 to 2026-12-03); the `beta` dist-tag points at `0.3.0`. `0.2.x` is the older line. From `0.4.0` it decides with Reflex, a small network inside the package, and loads that model only when something needs it. AI coding agents working on this repository: start at
+`beta.11` (2026-10-15 to 2026-12-03); the `beta` dist-tag points at `0.3.0`. `0.2.x` is the older line. From `0.4.0` it decides with GenClass 1, a small network inside the package (called Reflex in the code, the options and the technical documents), and loads that model only when something needs it. AI coding agents working on this repository: start at
 [AGENTS.md](AGENTS.md).
 
 <a id="install"></a>
@@ -113,7 +113,7 @@ Coding agents get the same as `genclass_scan` in [`@genclass/mcp`](packages/mcp)
 
 ## What it finds (measured)
 
-**Reflex**, the built-in decisions that are the default from `0.4.0`, on held-out moments from apps built with real
+**GenClass 1**, the built-in decisions that are the default from `0.4.0`, on held-out moments from apps built with real
 libraries (`balanced`): it names 53% of the problems rightly, is right 88% of the time when it names one, and gives 1.2 false
 names in 100 visits. It is good at second presses and failed requests, names slow requests well, and is weak at late answers, writes over newer data
 and broken state ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
@@ -180,7 +180,7 @@ The full tables, with every false-intervention rate next to its recall, are unde
   at 3.07 MB brotli and the tokenizer; the q8 file itself is 10.2 MB); on WebGPU with `shader-f16`, the 13.6 MB fp16
   model plus a larger ONNX Runtime build. Both are cached afterwards. The renderer process uses 190 to 280 MB more
   memory while the model is loaded. Devices that report 2 GB of memory or less, and Save-Data connections, do not
-  load it by default (from `0.4.0` Reflex still decides there; in `0.3.x` they observe without a model and say so in one
+  load it by default (from `0.4.0` GenClass 1 still decides there; in `0.3.x` they observe without a model and say so in one
   console line; `0.2.x` loads everywhere and only lazily on Save-Data). For phones and strict Content-Security-Policies see
   [self-hosting](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting)
   and [`loadIf`](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#costs).
@@ -294,7 +294,7 @@ GenClass Runtime records what the app does: user actions, async operations and t
 (fetch, XHR, WebSocket, EventSource), store writes with per-field versions, errors and timing. It computes generic
 facts about each write, request and response, and asks the model only about salient situations and the questions you
 ask it yourself (step 3). The model answers two questions: what is happening, and which available action is best.
-From `0.4.0` this is **Reflex**, a network of about 440,000 parameters that ships with the package. It reads about 350
+From `0.4.0` this is **GenClass 1**, a network of about 440,000 parameters that ships with the package. It reads about 350
 numbers and yes/no facts about the moment, not text, and answers in the same task (in about 0.2 ms), so nothing
 is held while it thinks. It sees no names: renaming a variable or an endpoint cannot change a decision, and it cannot
 tell an order from an add-to-cart by its name. The larger **text model** reads the same situation as text; it loads only
@@ -329,11 +329,11 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
    | mode | behaviour |
    |---|---|
    | `observe` (default) | reports only; never holds, delays or changes a request, a response or a state write |
-   | `guard` (opt-in) | `discard`, `defer`, `coalesce`, `delay` (not with Reflex) and, with Reflex, `skip`, only when the model's gate for that trigger says acting beats doing nothing by the margin of the chosen `aggressiveness` profile |
-   | `heal` (experimental) | also `retry`, `serve_cached`, `block`, `hedge`, `rollback`, `resync`, with Reflex `again`, and plugin actions declared with `tier: "heal"` (the default; one declared `tier: "guard"` also runs in guard), at the heal margin of the profile |
+   | `guard` (opt-in) | `discard`, `defer`, `coalesce`, `delay` (not with GenClass 1) and, with GenClass 1, `skip`, only when the model's gate for that trigger says acting beats doing nothing by the margin of the chosen `aggressiveness` profile |
+   | `heal` (experimental) | also `retry`, `serve_cached`, `block`, `hedge`, `rollback`, `resync`, with GenClass 1 `again`, and plugin actions declared with `tier: "heal"` (the default; one declared `tier: "guard"` also runs in guard), at the heal margin of the profile |
 
    Detections are reported when the top diagnosis is not `expected` with probability at or above the profile's
-   report threshold (a value per trigger with Reflex; 0.95 / 0.90 / 0.70 for cautious / balanced / eager with text model
+   report threshold (a value per trigger with GenClass 1; 0.95 / 0.90 / 0.70 for cautious / balanced / eager with text model
    0.2.0). `rt.gates(trigger)` shows what is in force.
 
 6. **Explain.**
@@ -371,7 +371,7 @@ Every recall is reported next to its false-intervention rate (FIR): the share of
 but the gate fired anyway. Source and history:
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md).
 
-**Reflex** (the default from `0.4.0`), `balanced`, share of the possible improvement taken and FIR on held-out moments:
+**GenClass 1** (the default from `0.4.0`), `balanced`, share of the possible improvement taken and FIR on held-out moments:
 `guard` 32% at 0.08% on apps built with real libraries and 20% at 0.06% on simulated ones; `heal` 55% at 0.47% and 62% at
 1.13%.
 
@@ -546,7 +546,7 @@ provenance.
 **The training format is tagged.** The current tag is `situation-v2.3`, which runtime `0.1.0-beta.0` and later
 render; the shipped model was trained on `situation-v2` data plus the `situation-v2.3` top-ups (simulated and real).
 Any change to `packages/runtime/src/situation/*` (or other text the model reads) changes the model's input and means
-a new tag and regenerated data (`training/curriculum/rt.py` mirrors the renderer and must change with it). Reflex's input
+a new tag and regenerated data (`training/curriculum/rt.py` mirrors the renderer and must change with it). GenClass 1's input
 is the list of numbers in `packages/runtime/src/reflex/features.ts`: a change there means training it again
 (`training/reflex/`).
 
@@ -574,7 +574,7 @@ is the list of numbers in `packages/runtime/src/reflex/features.ts`: a change th
 | [`packages/genclass-runtime`](packages/genclass-runtime) | `genclass-runtime`, the former short name for the CLI: no longer published, and its newest npm version installs an unsupported runtime; use `@genclass/runtime` |
 | [`sim`](sim) | Training-data simulator: random apps run on the real runtime in a deterministic virtual world, labelled by counterfactual outcomes |
 | [`realapps`](realapps) | 193 real apps (179 written for the corpus, 14 open-source RealWorld front-ends) run with the real runtime in headless Chromium, labelled the same way; the never-worse sweep covered the first 66. [README](realapps/README.md) |
-| [`training`](training) | Vocabulary pruning, curriculum (`curriculum/rt.py` mirrors the runtime's renderer), multi-node CPU training on Azure, ONNX export, evaluation ([EVAL.md](training/EVAL.md)); Reflex's training and calibration in [`training/reflex`](training/reflex) |
+| [`training`](training) | Vocabulary pruning, curriculum (`curriculum/rt.py` mirrors the runtime's renderer), multi-node CPU training on Azure, ONNX export, evaluation ([EVAL.md](training/EVAL.md)); GenClass 1's training and calibration in [`training/reflex`](training/reflex) |
 | [`telemetry-worker`](telemetry-worker) | The diagnostics collector, the dashboards, the accounts and the GitHub App, genclass-dev[bot] ([`src/github`](telemetry-worker/src/github), [guide](docs/github-app/README.md)) (Cloudflare Worker). The genclass.dev site and the page check are in a separate, private repository. |
 | [`billing`](billing) | `plans.json`, the one place the genclass.dev plans are defined; the collector and the pricing page read it |
 | [`research`](research) | Earlier GenClass/Jev research (voice-control Chrome extension, the `jev_local` encoder and server, model benchmarks); the training scripts still use `jev_local` ([README](research/README.md)) |

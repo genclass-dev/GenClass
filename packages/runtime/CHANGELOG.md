@@ -2,9 +2,10 @@
 
 ## 0.4.0 (2026-12-26)
 
-This is a new model: Reflex, a small network inside the package, now decides instead of the text model.
+This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
+options and the technical documents it is called Reflex (`model: { engine: "reflex" }`).
 
-- **New default: Reflex decides, in the page and at once.** A small network (about 440,000 parameters) that is part of the
+- **New default: GenClass 1 decides, in the page and at once.** A small network (about 440,000 parameters) that is part of the
   package reads about 350 numbers and yes/no facts about the moment and answers in the same task (about 0.2 ms,
   the first ones on a page a few milliseconds), so nothing is held while it thinks. It is plain JavaScript in two files that load after the start (about
   0.7 MB, 0.4 MB compressed): no ONNX Runtime, no worker, no WebAssembly, no limit per minute. It reads no names and no text: renaming a
@@ -16,11 +17,11 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   put 21 of 511 right that went wrong without it and broke 4 of 399 that went right (0.3.5: 4 and 7)
   ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
 - **The text model loads only when words are needed** (`@genclass/runtime-model`, still 0.2.0): `rt.ask()`, `rt.decide()`,
-  standing questions, custom actions, plugin diagnoses, a `vocabulary` of your own, or when Reflex's files cannot load
+  standing questions, custom actions, plugin diagnoses, a `vocabulary` of your own, or when GenClass 1's files cannot load
   (one console warning). `model: { engine: "text" }` brings back the old behaviour for everything. Only then do the
   download of about 13 MB, `model.loadIf`, `fetch-model`, `'wasm-unsafe-eval'` and `worker-src` matter. The first question
   waits for the download. What plugins add as text (`facts()`, a store's `describe`, `requests.labelsToModel`) reaches the
-  text model and `rt.explain()`, not Reflex.
+  text model and `rt.explain()`, not GenClass 1.
 - **Uncaught errors are reported.** An error nobody caught, a promise rejection nobody handles and `rt.reportError()`
   give one report line each (`kind: "error"`, `Report.error`), in every mode but off, also before the model is there:
   name, message (without what looks like a secret), place, and the request and the click before it. It is a fact, so
@@ -56,7 +57,7 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   app the newer answer once more in place of the late one (`x-genclass: newer`). What an endpoint's late answers did before is remembered for the tab, as counts per hashed
   endpoint, in `sessionStorage` (`genclass:learn:late`; in `localStorage` with `learn.persist: true` or `"local"`, nowhere
   with `false`); `rt.learn.clear()` removes it. To replace an answer, GenClass must have seen the harm on that page itself.
-- **Merging identical requests is safer.** With Reflex, writes are all sent, however alike: two equal rows of an import
+- **Merging identical requests is safer.** With GenClass 1, writes are all sent, however alike: two equal rows of an import
   or two presses may both be meant. The one exception is the renewal of a login, when several requests were refused with
   a 401 and each of them renews it: the second one waits and gets the first one's answer, because a second renewal often ends the
   session. It does so only where the page has shown that this is right: each earlier renewal at that address brought another refresh token in
@@ -68,7 +69,7 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   hangs: after 8 s for a write that would do its work twice (for the renewal of a login 3 s, or 2 × its usual p95 if that is longer), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
   with no baseline). Fetches are identical only when `credentials`, `cache`, `mode` and `redirect` match as well.
 - **GraphQL operations are told apart.** They share one address, so a mutation used to inherit the history of every query,
-  and the query's text made it look like a big order. Reflex takes each operation for an endpoint of its own and counts the
+  and the query's text made it look like a big order. GenClass 1 takes each operation for an endpoint of its own and counts the
   variables only.
 - **"Prevented a stale response" is told and counted when something was dropped.** GenClass said so, and counted it, for
   every late answer it was ready to drop writes of, also in an app that leaves late answers out by itself and writes
@@ -88,15 +89,15 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   PUT or DELETE, the old one is not sent and the app gets the failure. An abort during that pause reaches the app at once.
   When the second copy is told that the first one did the work (412, or 404 and 410 for a DELETE), the app gets the first
   failure, not that answer.
-- **Failed writes are saved, not only reads.** With Reflex, `retry` sends a failed write again, twice at most and within 8 s,
+- **Failed writes are saved, not only reads.** With GenClass 1, `retry` sends a failed write again, twice at most and within 8 s,
   over fetch and XHR: a write with an idempotency key; and, where the server says when to come back (a 429 or 503 with
   Retry-After), a PUT or PATCH that sets fields of a thing the app had read to new values, or a DELETE of one entry of a list
-  it had read. With Reflex no other write is sent again, also no other PUT or DELETE, as `retry` did before. A repeat ends,
+  it had read. With GenClass 1 no other write is sent again, also no other PUT or DELETE, as `retry` did before. A repeat ends,
   and the app has its first failure at once, when the visitor presses or types anything, for a newer write, another login, an
   abort, or a page that is left. A newer write waits for one that is on its way, but never a protected one, one to another
   origin or one on a route in observe: that goes at once, and the repeat is broken off.
 - **A second request no longer waits for the first one's place in the browser's cache.** `hedge` sent an identical GET that
-  Chrome kept back for up to 20 s; it asks with `cache: "reload"` now. With Reflex it is offered only where the server lets
+  Chrome kept back for up to 20 s; it asks with `cache: "reload"` now. With GenClass 1 it is offered only where the server lets
   its answers be kept (`Cache-Control`), since a GET can also hand out the next ticket. An error never wins over the first
   request.
 - **Turning GenClass off ends what it holds at once**: `pause()`, `observe`, `enabled: false`, the breaker and `destroy()` also
@@ -121,21 +122,21 @@ This is a new model: Reflex, a small network inside the package, now decides ins
 - **Request headers given as an iterator** (`map.entries()`, a generator) reach the server; they used to be read by GenClass
   and were gone, in every mode.
 - **Leaving a page is no failure.** The browser breaks off the requests that are still open, and the page hears "Failed to
-  fetch". Reflex is fast enough to judge that before the page is gone, so GenClass looks whether the page is being left:
+  fetch". GenClass 1 is fast enough to judge that before the page is gone, so GenClass looks whether the page is being left:
   such a request is in no report, console line, sink, event or count, in any mode. A request that failed before is
   still told, also when the visitor leaves then. To know the difference, a network error is told a moment later than before: on the next
   task, in Safari after one second, and in the first second of a navigation once the page has stayed for 10
   seconds (a download, a navigation that was called off).
-- **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with Reflex instead of with
+- **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with GenClass 1 instead of with
   your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
   turns them on: `/auto` 109.8 to 109.2 KB, the main entry 101.1 to 99.3 KB, the script-tag file about 129 to 112.4 KB (0.3.6
   against this version, minified and gzipped). What changes: a decider of your own given to `GenClass.init()` or to the script tag is
   asked once `await rt.ready` resolves; `rt.situation()` answers with a note until the code is there. `createRuntime()` from
   the package is as before. If you host `dist/` yourself, serve all of it: `dist/situation/index.js`, `dist/reflex/`, `dist/learn/` and `dist/text-model.js` are new.
-- **New actions, for Reflex only.** `again` shows the newest data once more when the page fell back to older data. `resync`
+- **New actions, for GenClass 1 only.** `again` shows the newest data once more when the page fell back to older data. `resync`
   also answers a change the page showed before it was saved, when the save failed, with the `resync` handler of a store. They
   appear under these names in reports, `rt.explain()`, the devtools, telemetry and the dashboard; nothing else new is sent.
-- **The second press of a double click can be kept from the page** (`skip`, guard, for Reflex only; new trigger `press`). A
+- **The second press of a double click can be kept from the page** (`skip`, guard, for GenClass 1 only; new trigger `press`). A
   press that comes less than 0.3 s after the one before it, on the same control or on what stands in its place now, is asked
   about before any listener of the page hears it, and only when the first press made the app send something. Every later press
   is heard and nothing is asked. A press is judged once: one that is heard goes on untouched, one that is skipped is gone,
@@ -145,10 +146,10 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   (scrolled, went back, another key), after a write that failed, a press of the same control after one that only read something ("Next month",
   unless the button sends a form or says that it orders, pays or sends), or on a key of a keypad the page draws. A browser test that
   presses that fast sees what a visitor would. The `click` and
-  `submit` listeners on `window` are no longer passive for this. Reflex tells a press on "Place order" from one on "+1" by a few words that the button says
+  `submit` listeners on `window` are no longer passive for this. GenClass 1 tells a press on "Place order" from one on "+1" by a few words that the button says
   ([what is never skipped](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)).
 - **A slow device gets the same decisions as a fast one.** A page that is busy hears of a press late. How far apart two
-  presses are is now told to Reflex by when the visitor pressed, without the time the app's own code took.
+  presses are is now told to GenClass 1 by when the visitor pressed, without the time the app's own code took.
 - **An old answer that the page itself ignores is no longer reported as a likely problem.** In observe, a report about
   a response now waits for what the page does with it. If the page writes state from it, the report is what it was. If
   it wrote nothing a second after the body was read (two seconds when a request it started because of it was answered meanwhile), as a
@@ -156,7 +157,7 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   response." (`Decision.wroteNothing`): by default it is hidden in the console and does not reach `rt.on("detect")` or
   your `report` function. If the page writes the old answer later still, that write is judged on its own. The response
   is not delayed; only the report, and the `decide` and `shadow` events with it, come later, and until then
-  `Decision.detection` is unset, also for a standing question's `onAnswer`. Reflex by itself names an old answer only
+  `Decision.detection` is unset, also for a standing question's `onAnswer`. GenClass 1 by itself names an old answer only
   once the page shows it, so this is mostly about its other findings, the text model and your own decider. A page that
   writes an old answer straight into its HTML gets a possible report where GenClass could not see that on the page. Where GenClass cannot tell, nothing
   changes. `detect: "likely"`, or `policy.thresholds.report` without `detect: "possible"`, turns the wait off. Numbers
@@ -172,10 +173,10 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   risk). `policy.thresholds` still wins; `rt.gates(trigger)` shows the values in force.
 - **`requests.crossOrigin: { own: ["api.example.com"] }`** names the hosts that are your own API: requests to them are
   treated as the page's own origin. Every other origin stays observe-only, as before.
-- **The hold budget "auto" is 800 ms with Reflex**, all of it for what the chosen action waits for. With the text model it
+- **The hold budget "auto" is 800 ms with GenClass 1**, all of it for what the chosen action waits for. With the text model it
   stays 1.5 × its median latency, 150 to 800 ms.
 - **XHR gets repairs too.** `coalesce` shares an answer between XHRs that read it the same way, and an asynchronous GET or
-  HEAD that failed with 502, 503, 504, a network error or a timeout can be retried once (with Reflex up to three times, also
+  HEAD that failed with 502, 503, 504, a network error or a timeout can be retried once (with GenClass 1 up to three times, also
   after another 5xx, 408 or 429), before the app hears of the failure (README, Known limitations, has the exact conditions). Listeners of a held XHR see the `xhr` as
   `e.currentTarget`; before it was `null`.
 - **A held fetch is sent as it was at the call.** GenClass copies the options, headers and body during the call, so an app
@@ -186,7 +187,7 @@ This is a new model: Reflex, a small network inside the package, now decides ins
   failed on its own within the last 30 s no longer counts towards the breaker.
 - **GenClass can load before zone.js** (Angular): an XHR listener whose call waited for a decision runs in the zone it would
   have run in, and GenClass's own listeners are no tasks of the app's zone.
-- **In observe, Reflex decides in hidden tabs too**, at once. The text model still waits until the tab is visible.
+- **In observe, GenClass 1 decides in hidden tabs too**, at once. The text model still waits until the tab is visible.
 - **Telemetry volume.** Nothing new is sent, but the limit of 30 decisions a minute belonged to the text model: a busy page
   makes more decisions, all counted. To keep what is sent where it was, at most 30 detections a minute are sent with their
   records ([TELEMETRY.md](TELEMETRY.md)); actions and vetoes always are.

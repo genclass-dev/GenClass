@@ -62,7 +62,7 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
 **Versions:** this README describes `0.4.0`. From `0.4.0` the
-built-in decisions, Reflex, are the default; the text model `@genclass/runtime-model@0.2.0`, which decides everything up
+built-in decisions, GenClass 1 (called Reflex in the code and the options), are the default; the text model `@genclass/runtime-model@0.2.0`, which decides everything up
 to `0.3.6`, loads only when it is needed ([Model quality](#model-quality)). `0.4.0` is the
 stable release, npm's `latest` since 2026-12-26 (the line began with `0.3.0` on 2026-12-05, after `0.3.0-beta.0` to
 `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
@@ -108,7 +108,7 @@ started (version 1 → 3), last 0.69s ago by GET /api/search?q=reac (#8), which 
 user action (#7). (stale, 0.96)
 ```
 
-With Reflex (`0.4.0`) the first line reads `[GenClass] Model ready (GenClass Reflex). Mode: observe.`: it needs no worker,
+With GenClass 1 (`0.4.0`) the first line reads `[GenClass] Model ready (GenClass Reflex). Mode: observe.`: it needs no worker,
 because a decision takes about 0.2 ms (the first ones on a page a few milliseconds).
 
 The same run in guard mode (captured with text model 0.1.0; how often model 0.2.0 acts: [Model quality](#model-quality)).
@@ -127,13 +127,13 @@ newer data (search.results). (stale, 0.97; discard 0.98)
 |---|---|
 | Default | `observe`: reports only; never holds, delays or changes a request, response or state write |
 | Opt-in | `guard`: drop a stale response's writes, reuse a duplicate's result, defer, back off. `heal` (experimental): also retry, serve cached, block, hedge, roll back, resync |
-| Detects and acts, Reflex (default from `0.4.0`, `balanced`, held-out moments of apps built with real libraries) | names 53% of the problems rightly, right 88% of the time, 1.2 false names in 100 visits; takes 32% of the possible improvement in `guard` and 55% in `heal`; false interventions 0.08% and 0.47% |
+| Detects and acts, GenClass 1 (default from `0.4.0`, `balanced`, held-out moments of apps built with real libraries) | names 53% of the problems rightly, right 88% of the time, 1.2 false names in 100 visits; takes 32% of the possible improvement in `guard` and 55% in `heal`; false interventions 0.08% and 0.47% |
 | Detects, text model (observe, `balanced`, held-out real apps, scored offline) | 75% of duplicate submits, 30% of stale overwrites (`situation-v2.3` slice; 21% on `situation-v2`), 6% of broken state, with the right diagnosis; report gate fitted to keep false detections at or below 2% (real apps) / 3% (simulated) of clean decisions, met on held-out test (exact rate not published) |
 | Acts, text model (guard, `balanced`) | on 7.8% of clear simulated and 7.5% of actionable real-app cases where acting would help; false interventions 0.13% (held-out simulated), 0.00% (held-out real apps) |
 | First-load JavaScript | 109.2 KB gzip with `/auto`, 99.3 KB with `GenClass.init()` ([Performance](#performance)) |
-| Model (Reflex, `0.4.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, in about 0.2 ms; no worker, no WebAssembly, no download from another host |
+| Model (GenClass 1, `0.4.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, in about 0.2 ms; no worker, no WebAssembly, no download from another host |
 | Text model (only when needed from `0.4.0`: [Costs](#costs)) | 10.2 MB (q8: WASM, and WebGPU without `shader-f16`) or 13.6 MB (fp16: WebGPU with `shader-f16`), downloaded once (at idle up to `0.3.6`, on demand from `0.4.0`) and cached; about 180 ms per decision on one WASM thread (estimated in Node, not in a browser); not loaded on devices reporting 2 GB of memory or less, or on Save-Data |
-| Memory | text model: +190 to 280 MB in the renderer while it is loaded (one pilot app, `0.1.0-beta.3`); Reflex: +16 MB (the text model +138 MB on the same empty page) |
+| Memory | text model: +190 to 280 MB in the renderer while it is loaded (one pilot app, `0.1.0-beta.3`); GenClass 1: +16 MB (the text model +138 MB on the same empty page) |
 | Browsers | measured in Chromium only |
 | Data sent | anonymous diagnostics without page text, on by default on public hosts, off on local hosts; `telemetry: false` turns them off |
 | License | Apache-2.0, the model package too |
@@ -147,14 +147,14 @@ Sources: [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/ru
 | mode | what it does | non-passive actions |
 |---|---|---|
 | `observe` (**default**) | Finds and reports what it sees and what it would have done. Never holds a request or a response, never runs an action. | none |
-| `guard` (opt-in) | Also prevents failures with minimal guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with Reflex) and, with Reflex, `skip` (drop a stale response's writes, reuse a duplicate's result, back off, keep a double click from counting twice). Only when the model's gain gate says acting beats doing nothing by the profile's margin and the top diagnosis is not `expected` ([model card](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md) of the text model). | guard tier |
-| `heal` (**experimental**) | Also recovers: `retry`, `serve_cached`, `block`, `hedge`, `rollback`, `resync` and, with Reflex, `again` ([what each does](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)), plus your own actions. The guard-tier actions may need a lower margin here than in guard (`gate.guardInHeal`, `0.4.0`): you chose heal, so you accept more risk. | guard + heal tier |
+| `guard` (opt-in) | Also prevents failures with minimal guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with GenClass 1) and, with GenClass 1, `skip` (drop a stale response's writes, reuse a duplicate's result, back off, keep a double click from counting twice). Only when the model's gain gate says acting beats doing nothing by the profile's margin and the top diagnosis is not `expected` ([model card](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md) of the text model). | guard tier |
+| `heal` (**experimental**) | Also recovers: `retry`, `serve_cached`, `block`, `hedge`, `rollback`, `resync` and, with GenClass 1, `again` ([what each does](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)), plus your own actions. The guard-tier actions may need a lower margin here than in guard (`gate.guardInHeal`, `0.4.0`): you chose heal, so you accept more risk. | guard + heal tier |
 
 `GenClass.init()` with no `mode`, `/auto` and the script tag without `data-mode` observe only (`0.1.0-alpha.0` and
 `0.1.0-beta.1` defaulted to `guard`). Pass `mode: "guard"` or `init --mode guard` to let it act.
 
 **Detections in observe (`0.3.0`).** A detection is *likely* when the model's top diagnosis is not `expected` and its
-probability reaches the report gate (0.90 at `balanced` with model 0.2.0; Reflex has a value per trigger,
+probability reaches the report gate (0.90 at `balanced` with model 0.2.0; GenClass 1 has a value per trigger,
 `rt.gates(trigger).report`): one console line with its evidence. Observe
 also reports *possible* detections, from the `eager` report value (0.70 with model 0.2.0) up to the gate: on
 `console.debug`, counted
@@ -162,7 +162,7 @@ apart (`summary().possibleDetections`) and sent in the anonymous diagnostics as 
 `rt.on("detect")` and `report` get them only when you set `detect: "possible"` explicitly, sinks only with
 `possible: true`; `detect: "likely"` turns them off. What goes wrong while the model loads is let through at once and
 reported once the model is there, in every mode (`0.4.0`; at most 32 wait, and nothing is done about them later). With
-the text model, situations of a hidden tab are decided when it is visible again, at the possible tier at most; Reflex
+the text model, situations of a hidden tab are decided when it is visible again, at the possible tier at most; GenClass 1
 decides them at once (`0.4.0`)
 ([RESULTS.md §11](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#11-observe-mode-detection-in-030-the-possible-tier-and-deferred-situations)).
 In `0.4.0`, a report about a response waits for what your page does with it: when the page writes nothing from it, as
@@ -189,8 +189,8 @@ GenClass.runtime.setAggressiveness("eager");   // change it later (the devtools 
 
 `cautious` acts less often; `eager` fixes more at a higher risk of acting when it did not need to (numbers under
 [Model quality](#model-quality)). In observe, aggressiveness only moves the report gate: 0.95 / 0.90 / 0.70 for
-cautious / balanced / eager with the text model, and a value per trigger with Reflex. The thresholds ship with the model
-(in Reflex's weights file, in the text model's `meta.json`), fitted on held-out dev data.
+cautious / balanced / eager with the text model, and a value per trigger with GenClass 1. The thresholds ship with the model
+(in GenClass 1's weights file, in the text model's `meta.json`), fitted on held-out dev data.
 `policy.thresholds` overrides them (with a gain gate, which both models have, `guard` and `heal` are margins in cost
 units, not probabilities); `rt.gates(trigger)` shows what is in force. A margin you set replaces every margin of that
 tier, also where the model's own says never to act.
@@ -208,11 +208,11 @@ Actions other than flagging need `guard` or `heal`:
 |---|---|---|
 | Stale response | an old search response lands after a newer one | deliver it but drop its writes over newer data, or defer it (guard); from `0.4.0` also without visible state: give the app the newer answer again (guard) |
 | Race / conflict | a server echo would overwrite what the user just typed | drop the stale part, defer (guard) |
-| Duplicate | a double click sends the same order twice | keep the second press from the page (`skip`, guard, with Reflex), or, with the text model, reuse the first response (`coalesce`, guard; [its limits](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)) |
+| Duplicate | a double click sends the same order twice | keep the second press from the page (`skip`, guard, with GenClass 1), or, with the text model, reuse the first response (`coalesce`, guard; [its limits](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)) |
 | Inconsistent state | the cart total no longer equals the sum of the lines | roll back or resync (heal) |
 | Failure pattern | an endpoint fails 5 times in a row | serve the last good response (heal) |
 | Transient failure | a one-off 503 | retry (heal) |
-| Slow or flooding | 8× slower than usual; a render loop hammering an API | hedge (heal), delay (guard, not with Reflex) |
+| Slow or flooding | 8× slower than usual; a render loop hammering an API | hedge (heal), delay (guard, not with GenClass 1) |
 | Unusual behaviour | an operation writes different fields than it usually does | flag; roll back (heal) |
 | Your own question | "is now a good moment to start the upload?" | `rt.ask()` / `rt.decide()` |
 
@@ -228,9 +228,9 @@ action. The runtime has no list of known bugs: triage picks the situations, the 
 **Delivery decisions.** In guard and heal, GenClass decides about responses *at the network boundary*, before the app
 sees them (observe decides in the background), and never holds or reorders the app's store writes. A delivery is
 salient only when a field it is predicted to write already holds **newer applied data**, or it would **revert a
-pending local change** or **replace text the user typed**; from `0.4.0`, with Reflex, also when another request of its
+pending local change** or **replace text the user typed**; from `0.4.0`, with GenClass 1, also when another request of its
 endpoint or a write overlapped it and no state GenClass can see explains it. The text model then reads facts such as
-these (Reflex reads about 350 numbers and yes/no facts about the same moment, no names and no text, so renaming a
+these (GenClass 1 reads about 350 numbers and yes/no facts about the same moment, no names and no text, so renaming a
 variable or an endpoint cannot change a decision, and it cannot tell an order from an add-to-cart by its name; only at a second
 press it is told whether the button's words mean one order or one more):
 
@@ -288,7 +288,7 @@ These hold for the runtime; whether the model's decisions are good is under [Mod
 
 ## Model quality
 
-**Reflex**, the default from `0.4.0`: a network of about 440,000 parameters that reads about 350 numbers and yes/no facts
+**GenClass 1**, the default from `0.4.0`: a network of about 440,000 parameters that reads about 350 numbers and yes/no facts
 about the moment. `balanced`, on 2,764 held-out decisions of apps built with real libraries and 4,843 of simulated ones:
 
 | | improvement taken, real | simulated | false interventions, real | simulated |
@@ -351,13 +351,13 @@ value today is observe mode: plain-English detections with the evidence.
 **From `0.4.0`, with the default engine,** a page loads two files of the package after GenClass has started, about 0.7 MB
 (0.4 MB compressed), from your own origin with a bundler and from the script tag's origin otherwise. There is
 no worker, no WebAssembly and no download from another host, also on small devices and Save-Data connections. On an empty
-page in Chromium (a fast laptop, files served locally, 9 loads) Reflex is ready 27 ms after the page starts, the text model after 519 ms;
-Reflex adds 16 MB to the page's process, the text model 138 MB. Neither made a task over 50 ms, also not on a processor slowed
+page in Chromium (a fast laptop, files served locally, 9 loads) GenClass 1 is ready 27 ms after the page starts, the text model after 519 ms;
+GenClass 1 adds 16 MB to the page's process, the text model 138 MB. Neither made a task over 50 ms, also not on a processor slowed
 down four times ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
 
 **The text model** (the only model up to `0.3.6`) loads from `0.4.0` only when it is needed: `rt.ask()` or `rt.decide()`,
 a standing question, a custom action, diagnosis labels of a plugin, a `vocabulary` of your own, `model: { engine: "text" }`,
-or when Reflex's files cannot load. What the rest of this section says about the model is about this one.
+or when GenClass 1's files cannot load. What the rest of this section says about the model is about this one.
 
 GenClass's own tests measure the JavaScript every page loads: about 108 KB gzip for `/auto` and 98 KB for the main
 entry ([Performance](#performance)). They measure no load times or memory in a browser (the visual bench measures
@@ -406,10 +406,10 @@ stop work, not the download. To keep it out of the page load and still run it on
 **On phones** the text model's memory and download are what matter. **By default it is not loaded on devices that
 report 2 GB of memory or less, nor on Save-Data connections** (since `0.3.0`; `model.loadIf` defaults to
 `{ minDeviceMemoryGB: 4, saveData: "skip" }`; Safari and Firefox do not report device memory and load). The runtime
-then keeps deciding with Reflex, and your questions reject; with `engine: "text"` it observes without a model (nothing is
+then keeps deciding with GenClass 1, and your questions reject; with `engine: "text"` it observes without a model (nothing is
 detected or prevented on that device). It says why in one console line. `model.loadIf` also takes a function, such as
 `(env) => !env.mobile` for no model on phones;
-`model.preload: "lazy"` downloads on the first salient situation (Reflex's files too), and `model.unloadAfterIdleMs`
+`model.preload: "lazy"` downloads on the first salient situation (GenClass 1's files too), and `model.unloadAfterIdleMs`
 frees the worker's
 memory (guard and heal actions after a reload: FIR not measured, RESULTS.md §11). `model: false` turns both models off
 and keeps the runtime
@@ -485,7 +485,7 @@ observing with no download and no worker.
 ## Known limitations
 
 - **Vite 7 and earlier need two settings** (measured on Vite 7.3.8, 2026-11-12), for the text model's worker; the first
-  also when only Reflex decides, because the build bundles the worker file either way. Their default worker format is one
+  also when only GenClass 1 decides, because the build bundles the worker file either way. Their default worker format is one
   classic script, which the model's worker cannot be, so `vite build` stops with
   `Invalid value "iife" for option "worker.format"`; and the dev server's pre-bundle has no worker file, so the model
   runs on the page's main thread with a warning on each load of it. Add `worker: { format: "es" }` (the build) and
@@ -493,7 +493,7 @@ observing with no download and no worker.
   for you and takes them out again; `init` in this package does not yet. Vite 8 needs neither.
 - **The models are new and imperfect.** They miss problems, were not evaluated on your app,
   and in observe mode make some false flags ([Model quality](#model-quality)).
-- **Reflex cannot read names or text** (but for a few words on a button that is pressed twice). It cannot tell an order from an add-to-cart by its name, and what plugins add as
+- **GenClass 1 cannot read names or text** (but for a few words on a button that is pressed twice). It cannot tell an order from an add-to-cart by its name, and what plugins add as
   text (`facts()`, `describe`, `requests.labelsToModel`) does not reach it. Use `requests.protect` for endpoints where a
   repeat is deliberate. It is not a substitute for tests. Watch observe mode
   before turning on `guard` or `heal`.
@@ -517,11 +517,11 @@ observing with no download and no worker.
   `e.eventPhase` is 0.
 - **`retry` (heal) with the text model trusts HTTP semantics.** It is offered for idempotent methods, and for POST / PATCH
   only with an idempotency key (`policy.idempotencyHeaders`). An endpoint that is not idempotent despite its method (a `PUT`
-  that appends) can still be retried. With Reflex (`0.4.0`) a write without a key is sent again only when the server said when
+  that appends) can still be retried. With GenClass 1 (`0.4.0`) a write without a key is sent again only when the server said when
   to come back and what is sent is a new value ([API.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions), "Failed writes with Reflex"). A 502 is described to the model as a status usually returned without processing the
   request, which is not always true behind proxies. `hedge` and failure/stall `serve_cached` are fetch-only.
 - **XHR gets fewer repairs than fetch.** Only an asynchronous XHR is retried: with the text model once, a GET or HEAD that
-  failed with 502, 503 or 504; with Reflex as a fetch is, writes too. Never when the app read any of the failing answer, nor
+  failed with 502, 503 or 504; with GenClass 1 as a fetch is, writes too. Never when the app read any of the failing answer, nor
   after a network error or a timeout when it has a `readystatechange` listener or handler (zone.js, loaded after GenClass,
   adds one to every XHR). `coalesce` shares an
   answer only between XHRs with the same `responseType` and `withCredentials`, never with a `fetch`; requests with
@@ -589,7 +589,7 @@ up the page. GenClass then starts once the page is parsed: before your `defer` a
 `DOMContentLoaded`, but after classic scripts that have neither `defer` nor `async`, so requests and errors those
 scripts cause while the page is still loading are not seen, and a library loaded that way before GenClass (a UMD
 React from a CDN) is not discovered; a click handler's `fetch` is seen either way, and the model still loads after
-that (Reflex right after the start, the text model at idle after `load`). `--sync` writes the blocking tag of earlier
+that (GenClass 1 right after the start, the text model at idle after `load`). `--sync` writes the blocking tag of earlier
 versions, which runs before every script. `remove` takes
 the tag out whatever attributes you add to it (`defer`, `async`, `nonce`). When a project looks mostly static (no
 `fetch`, XHR, WebSocket or EventSource call in its sources, or a plain HTML page with one script), `init` says so in
@@ -784,7 +784,7 @@ loaded in these runs) and slow phones, where that script time is longer.
 - **The first situation of a page load, at once.** With `preload: "lazy"` the model starts downloading at the first
   situation worth a decision, so that one is reported a moment later ([Modes](#modes)), and not at all when the page is
   left before. Leave the option out and the model loads on every sampled page load instead: about 0.7 MB with
-  Reflex (`0.4.0`); with the text model about 13 MB on a first visit and its memory ([Costs](#costs)).
+  GenClass 1 (`0.4.0`); with the text model about 13 MB on a first visit and its memory ([Costs](#costs)).
 
 Measured in observe mode, in Chromium, on that one app; `guard` and `heal` started late are not measured, and
 neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
@@ -1224,14 +1224,14 @@ retraining, which has not been measured
   The interaction-analytics stub measured about 108.5 / 100.4 KB on its branch (§15); `0.3.0-beta.1` to `beta.4` are
   not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23), and `test/bundle.test.ts` keeps them
   under 109.2 KB and 100.95 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
-  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB). Reflex (`0.4.0`), the text
+  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB). GenClass 1 (`0.4.0`), the text
   model's worker, ONNX Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm`
   (3.1 MB brotli; 5.5 MB
   with WebGPU, per the install tests) is never part of your build. In `0.4.0` the code that writes a situation down moved
-  into Reflex's file, and the text model's code and the flow expectations out of the script-tag file: 109.2 KB for
+  into GenClass 1's file, and the text model's code and the flow expectations out of the script-tag file: 109.2 KB for
   `/auto`, 99.3 KB for the main entry and 112.4 KB for the script-tag file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured
   with Node 22 on the development Mac.
-- **Reflex** (`0.4.0`) answers in the same task, so nothing is held while it thinks, and it has
+- **GenClass 1** (`0.4.0`) answers in the same task, so nothing is held while it thinks, and it has
   no per-minute limit. Measured in Chromium on that laptop: median 0.2 ms, longest 2.1 ms (the text model: 81 and 122 ms); the first ones on a page of a real app take a few milliseconds.
 - **Text model:** with onnxruntime-web 1.30 on single-thread WASM, a forward pass takes an estimated 182 / 330 / 599 ms at
   500 / 780 / 1,170 tokens (fitted to runs in Node on the training VM, not in a browser), so about 180 ms per decision
@@ -1239,23 +1239,23 @@ retraining, which has not been measured
   `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` enables WASM threads
   (about 3× faster with 4 threads in headless Chromium, measured with GenClass 0.1's 32M-parameter model; not
   re-measured for model 0.2.0; model card).
-- **Holds are bounded.** A held response or request waits at most the hold budget (by default 800 ms with Reflex, all of it
+- **Holds are bounded.** A held response or request waits at most the hold budget (by default 800 ms with GenClass 1, all of it
   for what the action waits for; with the text model 1.5 × the median of
   the last 20 model latencies, clamped to 150 to 800 ms), then proceeds unchanged. What an action itself waits for can be
-  longer: `delay` up to 8 s, a pause before `retry` up to 5 s (with Reflex up to 8 s where the server says so with `Retry-After`), `coalesce` up to 8 s for a twin that hangs
+  longer: `delay` up to 8 s, a pause before `retry` up to 5 s (with GenClass 1 up to 8 s where the server says so with `Retry-After`), `coalesce` up to 8 s for a twin that hangs
   ([API.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)). Background
   decisions have a 5 s
   deadline.
 
 ## Content-Security-Policy and self-hosting
 
-**With the default engine (`0.4.0`) only `script-src` matters:** Reflex's two files are scripts, from your own origin with a
+**With the default engine (`0.4.0`) only `script-src` matters:** GenClass 1's two files are scripts, from your own origin with a
 bundler, from the script tag's origin otherwise. No `connect-src`, no `'wasm-unsafe-eval'`, no `worker-src` and no model
 files to host. The anonymous diagnostics and a webhook sink need the `connect-src` entries at the end of the list below.
 
 **The text model** needs more, and only when your app uses it ([when](#costs)). Its files and ONNX Runtime's wasm come from
 `https://cdn.jsdelivr.net`, fetched by a worker. A policy
-whose `connect-src` does not allow that origin blocks them: Reflex then keeps deciding, your questions reject (with
+whose `connect-src` does not allow that origin blocks them: GenClass 1 then keeps deciding, your questions reject (with
 `engine: "text"` GenClass keeps observing without a model), and it prints
 **one** console warning naming the blocked origin and the fix. Either allow `https://cdn.jsdelivr.net` in
 `connect-src`, or self-host (no third-party origin):

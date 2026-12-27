@@ -13,10 +13,10 @@ other documents use.
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device,
-and each report comes with its evidence. Since 0.4.0 that is Reflex, a network inside the package that runs in plain
+and each report comes with its evidence. Since 0.4.0 that is GenClass 1, a network inside the package that runs in plain
 JavaScript and answers at once; a larger text model (a Web Worker on WebGPU or WASM) is loaded only for an app's own
 questions, actions and labels. By default it only reports (`observe`): it never holds, delays or changes a
-request, a response or a state write. The opt-in `guard` mode may act on a few of them. With Reflex,
+request, a response or a state write. The opt-in `guard` mode may act on a few of them. With GenClass 1,
 held-out moments from apps built with real libraries: `guard` takes 32% of the possible improvement and touches 0.08% of the
 healthy moments, `heal` takes 55% and touches 0.47% ([RESULTS.md §31](RESULTS.md)).
 With the text model, on held-out data it acted on
@@ -49,7 +49,7 @@ false-intervention rate next to each recall figure.
 | [AGENT.md](AGENT.md) | How does my coding agent see a race, replay it and prove the fix? `@genclass/runtime/agent` and the `@genclass/mcp` server, its tools and its threat model | reference (from `0.3.0-beta.1`; `@genclass/mcp` is on npm) | |
 | [../github-app/README.md](../github-app/README.md) | What does genclass-dev[bot], the GitHub App, put on my pull request, and what may it read? Setup, what the lines mean, commands, settings | guide (install it at https://genclass.dev/github) | |
 | [GenClass for Playwright](../../packages/playwright/README.md) | How do I put GenClass on every page my Playwright tests open, with seeded network chaos, and get one pull-request report of what it flagged? | reference (`@genclass/playwright` on npm: the fixture, the command for an unmodified suite, and the reporter) | |
-| [Model card](../../packages/runtime-model/MODEL_CARD.md) | What is the text model: size, training data, gate profiles, accuracy | reference (model 0.2.0; not about Reflex) | |
+| [Model card](../../packages/runtime-model/MODEL_CARD.md) | What is the text model: size, training data, gate profiles, accuracy | reference (model 0.2.0; not about GenClass 1) | |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How do the parts fit together, and why are they built this way? | design | [/docs/architecture](https://genclass.dev/docs/architecture) |
 | [VISUAL.md](VISUAL.md) | How the measured visual checks work: every check, threshold and exclusion | design; v1 built in 0.3.0 | [/visual](https://genclass.dev/visual) |
 | [EXPECTATIONS.md](EXPECTATIONS.md) | How flow expectations learn what each user action usually does | design; built in 0.3.0, opt-in, false-report rate not measured | |
@@ -66,17 +66,17 @@ and the rules for coding agents working on GenClass itself.
 - **observe**: the default mode. GenClass watches and reports what the model finds; it never holds, delays or
   changes a request, a response or a state write, and no action runs.
 - **guard**: an opt-in mode. GenClass may also run guard-tier actions when the gate clears: `discard`, `defer`,
-  `coalesce`, `delay` (not with Reflex) and, with Reflex, `skip`. They withhold, deduplicate or slow something down; they never invent data or fail a
+  `coalesce`, `delay` (not with GenClass 1) and, with GenClass 1, `skip`. They withhold, deduplicate or slow something down; they never invent data or fail a
   request.
 - **heal**: the experimental mode. It adds the heal-tier actions `block`, `serve_cached`, `retry`, `hedge`,
-  `rollback`, `resync`, with Reflex `again`, and plugin actions.
-- **Reflex**: the default decision engine (0.4.0). A small network (about 440,000 parameters of 6 bits) inside
+  `rollback`, `resync`, with GenClass 1 `again`, and plugin actions.
+- **GenClass 1**: the default decision engine (0.4.0), called Reflex in the code, the options and the technical documents. A small network (about 440,000 parameters of 6 bits) inside
   `@genclass/runtime`, loaded right after start. It reads about 350 numbers and yes/no facts about the moment, never a
   name or a text, and answers in the same task. Renaming a variable or an endpoint cannot change its decision; it cannot
   tell an order from an add-to-cart by its name either.
 - **text model**: `@genclass/runtime-model`, 8.8M parameters, ONNX Runtime in a Web Worker. The only engine up to 0.3.x.
   Since 0.4.0 it loads only for `rt.ask()`, `rt.decide()`, standing questions, custom actions, plugin diagnoses, a
-  customised vocabulary, `model.engine: "text"`, or when Reflex cannot load.
+  customised vocabulary, `model.engine: "text"`, or when GenClass 1 cannot load.
 - **trigger**: the kind of moment at which the runtime may ask the model: `delivery` (a response or pushed message
   is about to reach the app), `mutation` (a state write), `request` (a request is about to be sent), `failure`,
   `stall`, `inconsistency` (a learned relation between fields broke), `transition` (an operation changed state
@@ -86,7 +86,7 @@ and the rules for coding agents working on GenClass itself.
 - **situation**: what the runtime knows about one trigger, also written as a short text (sections `app`, `trigger`,
   `facts`, `in_flight`,
   `timeline`, `state`, `stats`), with two standing questions: the diagnosis and the action. Its format is frozen
-  under the tag `situation-v2.3`. The text model reads this text, and `rt.explain()` shows it; Reflex reads numbers about
+  under the tag `situation-v2.3`. The text model reads this text, and `rt.explain()` shows it; GenClass 1 reads numbers about
   the same moment. By default (`triage: "salient"`) only salient situations (at least one
   non-neutral fact) reach the model; the app's own `rt.ask()` and `rt.decide()` questions, and plugin questions
   marked `always`, are asked regardless.
@@ -101,8 +101,8 @@ and the rules for coding agents working on GenClass itself.
 - **gate**: the policy check before any non-passive action. It applies protected and cross-origin requests, the
   route rule an operation started under (`off` or `observe` rules block it), the mode, `allow` and `deny`, the
   diagnosis (never `expected`), the model's gate for the active profile, the action limits and the app's
-  `onBeforeAction` veto ([API.md, Policy](API.md#policy)). Reflex and model 0.2.0 ship a gain gate: the estimated gain
-  of the best permitted action over doing nothing must clear a margin per tier and trigger. Reflex's also has a report
+  `onBeforeAction` veto ([API.md, Policy](API.md#policy)). GenClass 1 and model 0.2.0 ship a gain gate: the estimated gain
+  of the best permitted action over doing nothing must clear a margin per tier and trigger. GenClass 1's also has a report
   threshold per trigger (`reportBy`) and lower margins for guard-tier actions in heal mode (`guardInHeal`). A model
   without a gate of its
   own uses a summed probability of 0.9 (guard) or 0.8 (heal) at `balanced`; `cautious` adds 0.05 to both and
@@ -119,7 +119,7 @@ and the rules for coding agents working on GenClass itself.
   doing nothing) on which the gate acted, and on real apps the share of actionable cases on which it acted
   ([RESULTS.md §1](RESULTS.md#1-model-stages-compared-held-out-simulated-apps)).
 - **hold budget**: the longest GenClass may hold a response, message or request in guard and heal while the model
-  decides or a `defer` waits (`policy.holdBudgetMs`; by default 800 ms with Reflex, which spends none of it
+  decides or a `defer` waits (`policy.holdBudgetMs`; by default 800 ms with GenClass 1, which spends none of it
   on the decision, and with the text model 1.5 times its recent median latency, between 150 and 800 ms).
   Observe holds nothing.
 - **late revert**: in guard and heal, a state write that already applied and that the model then answers `discard`

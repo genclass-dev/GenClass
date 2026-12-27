@@ -11,7 +11,7 @@ attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genc
 2026-12-05, after `0.3.0-beta.0` to `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` runtime ignores a token and its CLI
 has no `login`, `connect`, `whoami`, `logout`, `dashboard`, `--token` or `--sink`: `npx @genclass/runtime init`
 upgrades it. Up to `0.3.x` every install loads the text model `@genclass/runtime-model@0.2.0`. From `0.4.0` the built-in
-decisions come from Reflex, a small engine inside `@genclass/runtime` itself (about 0.7 MB, loaded after start), and that
+decisions come from GenClass 1, a small engine inside `@genclass/runtime` itself (about 0.7 MB, loaded after start), and that
 text model is loaded only when something needs it ([`model.engine`](API.md#options)).
 
 Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.4.0`): the unversioned URL serves
@@ -185,7 +185,7 @@ During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 ```
 
 It exposes `window.GenClass` (since `0.3.0` also `window.GenClass.protect`), discovers the app's state like the
-import does, and loads the default decision engine (Reflex, `dist/reflex/`) from the same version on the CDN right after
+import does, and loads the default decision engine (GenClass 1, `dist/reflex/`) from the same version on the CDN right after
 it starts. The text model's worker and ONNX Runtime Web come from there too, only when something needs them (and the
 devtools overlay, only with `data-devtools`).
 Its `data-*` attributes configure it ([every attribute](#which-attributes-does-the-script-tag-take)). Keep the
@@ -238,7 +238,7 @@ the same keys (with `/auto` too). Later sources win: the meta tag, then the scri
 | `data-autostate="off"` | `autostate=off` | no automatic state discovery (an opt-out only) |
 | `data-visual` | `visual` | measured visual checks: `on`, `off`, `local`, or `fix` (on, with runtime fixes in guard or heal mode) (`0.3.0`) |
 | `data-analytics` | `analytics` | interaction analytics `on` (off by default; they need telemetry and the app's token; `0.3.0-beta.1`) |
-| `data-model` | `model` | a self-hosted directory URL for the text model, or `off` for no model at all (Reflex neither) |
+| `data-model` | `model` | a self-hosted directory URL for the text model, or `off` for no model at all (GenClass 1 neither) |
 | `data-ort` | `ort` | the directory of ONNX Runtime Web's wasm files (text model) |
 | `data-device` | `device` | `auto`, `webgpu` or `wasm` (text model) |
 | `data-preload` | `preload` | `lazy`: load the engine at the first moment worth a decision instead of right after start. `eager` and `idle` say when the text model downloads where it is used for everything |
