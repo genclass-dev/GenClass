@@ -2,7 +2,7 @@
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
 and what remains. It covers the runtime on `main` (the 0.3 line is npm's `latest`), its built-in decision engine
-(Reflex, 0.4.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
+(Reflex, 1.0.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
 and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:
 [INTERCEPTION.md](../../packages/runtime/INTERCEPTION.md) (the full list of what GenClass wraps and what each action
@@ -14,7 +14,7 @@ The gate guidance (T2, T3, residual 2, the recommended setup), the telemetry and
 telemetry row, T5's forwarding paragraph, T6's residual, T8's local and private hosts, residuals 5, 8 and 10) and
 T10 to T12 were written on 2026-10-22 against the code on `main` at commit 902f529: the measured visual checks
 (0.3.0, T10), interaction analytics (0.3.0-beta.1, T11) and the CLI account commands (0.3.0, T12). T13, the
-coding-agent bridge (0.3.0-beta.1), was written on 2026-10-22 with that feature (commit d20d64e). What 0.4.0 changes (the
+coding-agent bridge (0.3.0-beta.1), was written on 2026-10-22 with that feature (commit d20d64e). What 1.0.0 changes (the
 Reflex engine, late answers, merged requests) was added on 2026-12-24 to the trust table, T1 to T4, T7 and T9.
 
 ## Contents
@@ -191,7 +191,7 @@ beyond it decisions fail open: [decide/decider.ts](../../packages/runtime/src/de
 bounded (32) and stale items are dropped; each evaluation times out (10 s, `model.timeoutMs`); while it is not
 answering, nothing is held (`expectedLatency` is infinite). A hold never exceeds the hold budget (at most 800 ms with
 "auto"; `test/invariants/*` "the hold budget caps"), and only guard and heal hold at all. Hidden tabs skip
-background evaluations in guard and heal; at most 32 situations raised while the model loads (every mode, 0.4.0) or, in
+background evaluations in guard and heal; at most 32 situations raised while the model loads (every mode, 1.0.0) or, in
 observe with the text model, while the tab is hidden wait, and are decided for the report once the model is there and the
 tab is visible (with the text model within the same per-minute budget; put back from the trace in slices of about 8 ms); a hidden tab
 never loads or reloads the text model, whose inference runs off the main thread. React discovery stops looking for changed

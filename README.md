@@ -23,9 +23,9 @@ Angular, Solid and plain-HTML apps (measured in Chromium with an unpublished 0.1
 2026-10-10, not re-run on 0.2.2 or 0.3.0:
 [compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
 
-**Status: `@genclass/runtime@0.4.0`, the stable release (npm `latest`, 2026-12-26: `npm install @genclass/runtime`),
-with model `@genclass/runtime-model@0.2.0`.** The line began with `0.3.0` (2026-12-05), after `0.3.0-beta.0` to
-`beta.11` (2026-10-15 to 2026-12-03); the `beta` dist-tag points at `0.3.0`. `0.2.x` is the older line. From `0.4.0` it decides with GenClass 1, a small network inside the package (called Reflex in the code, the options and the technical documents), and loads that model only when something needs it. AI coding agents working on this repository: start at
+**Status: `@genclass/runtime@1.0.0`, the stable release (npm `latest`, 2026-12-27: `npm install @genclass/runtime`),
+with model `@genclass/runtime-model@0.2.0`.** The releases before it are `0.3.0` (2026-12-05) to `0.3.6`, after `0.3.0-beta.0` to
+`beta.11` (2026-10-15 to 2026-12-03); the `beta` dist-tag points at `0.3.0`. `0.2.x` is the older line. From `1.0.0` it decides with GenClass 1, a small network inside the package (called Reflex in the code, the options and the technical documents), and loads that model only when something needs it. AI coding agents working on this repository: start at
 [AGENTS.md](AGENTS.md).
 
 <a id="install"></a>
@@ -76,7 +76,7 @@ import "@genclass/runtime/auto";
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.4.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>
 ```
 
 - **That covers network, user actions, errors and timing in the whole app, and its state where it can be found.**
@@ -113,12 +113,12 @@ Coding agents get the same as `genclass_scan` in [`@genclass/mcp`](packages/mcp)
 
 ## What it finds (measured)
 
-**GenClass 1**, the built-in decisions that are the default from `0.4.0`, on held-out moments from apps built with real
+**GenClass 1**, the built-in decisions that are the default from `1.0.0`, on held-out moments from apps built with real
 libraries (`balanced`): it names 53% of the problems rightly, is right 88% of the time when it names one, and gives 1.2 false
 names in 100 visits. It is good at second presses and failed requests, names slow requests well, and is weak at late answers, writes over newer data
 and broken state ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
 
-**The text model**, which decides everything up to `0.3.6` and from `0.4.0` only what needs words
+**The text model**, which decides everything up to `0.3.6` and from `1.0.0` only what needs words
 ([how it works](#how-it-works)). Every model number in the rest of this section is about it:
 model `@genclass/runtime-model@0.2.0` at the default profile, `balanced`, on held-out data never used in training
 ([RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) §1, §11; every headline number is under
@@ -164,23 +164,23 @@ The full tables, with every false-intervention rate next to its recall, are unde
   counts, no page text) to improve the model. Opt out: …`). From `0.2.2` it does not appear on `localhost` or other
   local hosts; earlier versions (`0.1.0-beta.3` to `0.2.1`) send from them too.
 - `[GenClass] Model ready (GenClass 1). Mode: observe.` right after the start (from
-  `0.4.0`; up to `0.3.6`, and with `model: { engine: "text" }`, `[GenClass] Model ready (genclass-runtime-r17, wasm, q8,
+  `1.0.0`; up to `0.3.6`, and with `model: { engine: "text" }`, `[GenClass] Model ready (genclass-runtime-r17, wasm, q8,
   0.4s). Mode: observe.` once the text model has loaded at idle).
 - Then possibly nothing for a while. Observe mode reports only salient situations (a response landing over newer
   data, a repeat, a failure streak, a broken relation, an error), and the first response of each kind after a page
   load is never a delivery decision: the runtime first has to see what that request writes.
 - Nothing on the page itself: GenClass draws nothing there.
-- The first-visit cost with the default engine (`0.4.0`): two files of the package, about 0.7 MB (0.4 MB compressed), loaded after the start,
+- The first-visit cost with the default engine (`1.0.0`): two files of the package, about 0.7 MB (0.4 MB compressed), loaded after the start,
   from your own origin or the script tag's. No worker, no WebAssembly, and nothing more for a Content-Security-Policy than
   the script itself.
-- The first-visit cost of the text model, which from `0.4.0` loads only for your own questions (`rt.ask()`), actions and
+- The first-visit cost of the text model, which from `1.0.0` loads only for your own questions (`rt.ask()`), actions and
   labels, or with `engine: "text"`, measured on one pilot app with runtime 0.1.0-beta.3 and model 0.2.0
   ([RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) §17): about 13 MB
   downloaded from jsDelivr on WASM (12.7 MB measured, with the q8 model at 9.45 MB as recorded, ONNX Runtime's wasm
   at 3.07 MB brotli and the tokenizer; the q8 file itself is 10.2 MB); on WebGPU with `shader-f16`, the 13.6 MB fp16
   model plus a larger ONNX Runtime build. Both are cached afterwards. The renderer process uses 190 to 280 MB more
   memory while the model is loaded. Devices that report 2 GB of memory or less, and Save-Data connections, do not
-  load it by default (from `0.4.0` GenClass 1 still decides there; in `0.3.x` they observe without a model and say so in one
+  load it by default (from `1.0.0` GenClass 1 still decides there; in `0.3.x` they observe without a model and say so in one
   console line; `0.2.x` loads everywhere and only lazily on Save-Data). For phones and strict Content-Security-Policies see
   [self-hosting](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting)
   and [`loadIf`](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#costs).
@@ -282,9 +282,9 @@ export const submitOrder = protect("checkout submit", (cart) => fetch("/api/orde
 - **More sensitive observe mode.** Observe also reports *possible* detections, below the report gate at the `eager`
   profile's value: one `console.debug` line each, ending in `(possible)`. Your `rt.on("detect")` and report function
   get them only with `detect: "possible"`; `detect: "likely"` turns them off. What goes wrong while the model loads is
-  reported once it is there (`0.4.0`: in every mode; nothing is held or done late for it). With the text model,
+  reported once it is there (`1.0.0`: in every mode; nothing is held or done late for it). With the text model,
   situations of a hidden tab are decided when it is visible again, as possible ones at most.
-- **Uncaught errors, as facts** (`0.4.0`). An error nobody caught and a promise rejection nobody handles give one line
+- **Uncaught errors, as facts** (`1.0.0`). An error nobody caught and a promise rejection nobody handles give one line
   each: what, where, and the click and request before it. No model is asked and nothing is done about them.
   [Package README](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#modes).
 
@@ -294,7 +294,7 @@ GenClass Runtime records what the app does: user actions, async operations and t
 (fetch, XHR, WebSocket, EventSource), store writes with per-field versions, errors and timing. It computes generic
 facts about each write, request and response, and asks the model only about salient situations and the questions you
 ask it yourself (step 3). The model answers two questions: what is happening, and which available action is best.
-From `0.4.0` this is **GenClass 1**, a network of about 440,000 parameters that ships with the package. It reads about 350
+From `1.0.0` this is **GenClass 1**, a network of about 440,000 parameters that ships with the package. It reads about 350
 numbers and yes/no facts about the moment, not text, and answers in the same task (in about 0.2 ms), so nothing
 is held while it thinks. It sees no names: renaming a variable or an endpoint cannot change a decision, and it cannot
 tell an order from an add-to-cart by its name. The larger **text model** reads the same situation as text; it loads only
@@ -317,7 +317,7 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
 4. **Decide at the network boundary.** In `guard` and `heal`, responses and push messages are judged *before the app
    sees them*; in `observe` they reach the app at once and are judged in the background:
    - `deliver` (passive);
-   - `discard` (deliver, but drop the writes it makes over newer data; from `0.4.0`, where GenClass sees no state, give the
+   - `discard` (deliver, but drop the writes it makes over newer data; from `1.0.0`, where GenClass sees no state, give the
      app the newer answer again in place of the late one);
    - `defer` (wait for related in-flight work).
 
@@ -371,14 +371,14 @@ Every recall is reported next to its false-intervention rate (FIR): the share of
 but the gate fired anyway. Source and history:
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md).
 
-**GenClass 1** (the default from `0.4.0`), `balanced`, share of the possible improvement taken and FIR on held-out moments:
+**GenClass 1** (the default from `1.0.0`), `balanced`, share of the possible improvement taken and FIR on held-out moments:
 `guard` 32% at 0.08% on apps built with real libraries and 20% at 0.06% on simulated ones; `heal` 55% at 0.47% and 62% at
 1.13%.
 
 **The text model** (all of what follows in this section): `genclass-runtime-r17` 2.0.0-rc4t
 (`@genclass/runtime-model@0.2.0`, run `r17-v2dT`, gain gate),
 10.2 MB q8, about 180 to 600 ms per model pass at 500 to 1,170 tokens on one WASM thread (estimated from runs in Node,
-not in a browser), loaded from jsDelivr (at idle up to `0.3.6`, on demand from `0.4.0`) and cached. The model and the
+not in a browser), loaded from jsDelivr (at idle up to `0.3.6`, on demand from `1.0.0`) and cached. The model and the
 situation text it reads (`situation-v2.3`) are the same in `0.2.2` and in every `0.3.0` release so far
 (`0.3.0-beta.0` to `0.3.0-beta.5`; each CHANGELOG entry says no model-visible text changed). On held-out data (§1):
 
@@ -428,7 +428,7 @@ rows and 837,623 real-browser rows (§6). Recall is the open problem.
 - **By default no text from your page is sent.** Sent: a random per-page session id, versions, mode, device class,
   the page's hostname and id-normalised path, and per decision the trigger, the diagnosis and its confidence, the
   action and gate, the outcome and latency (every action and veto; detections, possible ones too, and other
-  decisions whose diagnosis is not `expected`, from `0.4.0` at most 30 a minute; routine decisions one in four, at most
+  decisions whose diagnosis is not `expected`, from `1.0.0` at most 30 a minute; routine decisions one in four, at most
   200 per page load; the summary counts all; `0.2.2` and earlier send every decision). The collector adds a
   coarse country (two letters) and stores no IP address or user agent.
 - **Opt out:** `GenClass.init({ telemetry: false })` (script tag: `data-telemetry="off"`; meta tag:

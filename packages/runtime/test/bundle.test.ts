@@ -114,7 +114,7 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // copy of state that ends and cheaper hashes of objects that point at each other (src/state/fields.ts), add 0.58 KB
   // to /auto and 0.17 KB to the main entry over 0.3.5 (Node 22.24 on this Mac: 109.20 -> 109.78 KB and 100.94 ->
   // 101.11 KB; 0.3.5 itself was less than 0.01 KB under both limits). 0.3.6 went out with limits 0.06 KB over that.
-  // 0.4.0 (branch feat/model-v3, limits unchanged; Node 22.23 on this Mac): the default model's chunk and the actions on
+  // 1.0.0 (branch feat/model-v3, limits unchanged; Node 22.23 on this Mac): the default model's chunk and the actions on
   // XHR brought them to 110.57 / 102.35 KB. The model and the flow expectations are builds of their own now
   // (tsup.config.ts `ownFiles`): importing the runtime's helpers had split those out of the first load into files
   // compressed alone (-1.49 / -1.66 KB); the sentences about a text model that is not there load when there is
@@ -123,7 +123,7 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
   // or as a file of its own (src/situation/index.ts): 109.26 -> 94.8 KB and 101.50 -> 87.0 KB before the new senses' hooks,
   // 106.0 / 96.6 KB with them. The script tag's file: 134.7 -> 109.1 KB without the text model's code and the flow expectations.
   // Reports about a delivered response that wait for what the page does with it (observe; CONTRACT §8) added 0.59 KB to both
-  // over 0.3.6; its raised limits (110.42 / 101.72 KB) are not needed here: with it 0.4.0 has 108.74 / 98.87 KB.
+  // over 0.3.6; its raised limits (110.42 / 101.72 KB) are not needed here: with it 1.0.0 has 108.74 / 98.87 KB.
   const LIMIT_KB: Record<string, number> = { "auto.js": 109.2, "index.js": 100.95 };
   it("first-load cost of /auto and the main entry, minified + gzip: under the limits", async () => {
     const { build } = await import("esbuild");
@@ -168,7 +168,7 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
       expect(kb, entry).toBeLessThan(LIMIT_KB[entry]);
       // the model's tokenizer, packer and engine are not in it (the worker has them; the inline path loads them lazily)
       expect(code, entry).not.toContain("BPE dropout is not supported at inference"); // src/model/tokenizer.ts
-      // the text model's host (src/model/host.ts) is a lazy chunk since 0.4.0: apps that use the default engine never load it
+      // the text model's host (src/model/host.ts) is a lazy chunk since 1.0.0: apps that use the default engine never load it
       expect(code, entry).not.toContain("new Worker(");
       // the default engine is a lazy chunk too (src/reflex/), its weights another
       expect(code, entry).toContain("reflex");

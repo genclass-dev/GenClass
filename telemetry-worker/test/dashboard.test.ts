@@ -907,7 +907,7 @@ describe("interaction analytics: runtime `interactions` events (docs/runtime/ANA
   });
 });
 
-describe("actions only the Reflex model can choose (runtime 0.4.0: again, skip)", () => {
+describe("actions only the Reflex model can choose (runtime 1.0.0: again, skip)", () => {
   it("are counted and listed like any other action, never as measured checks", async () => {
     const { sql } = setup();
     const NAMES = ["again", "skip"];

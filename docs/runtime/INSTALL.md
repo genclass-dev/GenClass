@@ -2,19 +2,19 @@
 
 How to add `@genclass/runtime` to a web app and take it out again: the `init` and `remove` commands with every
 flag, the app token and dashboard that `init` creates, the zero-code options, the import, the script tag and its
-attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.4.0 (npm
-`latest` since 2026-12-26). The short version is in the [package README](../../packages/runtime/README.md#install).
+attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 1.0.0 (npm
+`latest` since 2026-12-27). The short version is in the [package README](../../packages/runtime/README.md#install).
 
 ## Which version should I install?
 
-`0.4.0`, npm's `latest` since 2026-12-26: every npm and npx command here installs it (the line began with `0.3.0` on
-2026-12-05, after `0.3.0-beta.0` to `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` runtime ignores a token and its CLI
+`1.0.0`, npm's `latest` since 2026-12-27: every npm and npx command here installs it (the releases before it are `0.3.0`,
+2026-12-05, to `0.3.6`, after `0.3.0-beta.0` to `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` runtime ignores a token and its CLI
 has no `login`, `connect`, `whoami`, `logout`, `dashboard`, `--token` or `--sink`: `npx @genclass/runtime init`
-upgrades it. Up to `0.3.x` every install loads the text model `@genclass/runtime-model@0.2.0`. From `0.4.0` the built-in
+upgrades it. Up to `0.3.x` every install loads the text model `@genclass/runtime-model@0.2.0`. From `1.0.0` the built-in
 decisions come from GenClass 1, a small engine inside `@genclass/runtime` itself (about 0.7 MB, loaded after start), and that
 text model is loaded only when something needs it ([`model.engine`](API.md#options)).
 
-Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.4.0`): the unversioned URL serves
+Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0`): the unversioned URL serves
 the `latest` dist-tag, and the CDN cache may serve an older release.
 
 **Older versions.** `0.1.0-beta.3` has these problems, fixed in `0.2.0`: app builds carried 41 MB of unused ONNX
@@ -44,7 +44,7 @@ npx @genclass/runtime remove             # undo exactly what init added
 
 `init` also says that telemetry is on by default and how to turn it off, and when your app sets a
 Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta http-equiv>`, helmet, `vercel.json`,
-`_headers`, ...) it prints the steps to self-host the text model (needed only if your app uses what loads it; from `0.4.0`
+`_headers`, ...) it prints the steps to self-host the text model (needed only if your app uses what loads it; from `1.0.0`
 the default engine comes with your own bundle and needs no CSP change)
 ([Content-Security-Policy and self-hosting](../../packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
@@ -181,7 +181,7 @@ During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 **One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.4.0" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` (since `0.3.0` also `window.GenClass.protect`), discovers the app's state like the
@@ -273,7 +273,7 @@ Tested end to end on fresh projects from each framework's own generator (a local
 version string was `0.1.0-alpha.0`, 2026-10-08; the published `0.1.0-alpha.0` has no `init`; model files served
 locally; not re-run since): Vite 8 (React with npm and pnpm, Vue, Svelte), Next.js 16.4 (App and Pages Router, plus
 the paths for Next < 15.3), Create React App 5, SvelteKit, Astro, Nuxt 4.6, React Router 8 (framework mode), Angular
-20 and plain HTML. These runs, and the matrix below, were made with the text model as the only engine, before `0.4.0`. In
+20 and plain HTML. These runs, and the matrix below, were made with the text model as the only engine, before `1.0.0`. In
 all 15 projects:
 
 - the app built and ran in Chromium after `init` (production build where the project has one);

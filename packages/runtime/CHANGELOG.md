@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.4.0 (2026-12-26)
+## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
-options and the technical documents it is called Reflex (`model: { engine: "reflex" }`).
+options and the technical documents it is called Reflex (`model: { engine: "reflex" }`). The version goes from 0.3.6 to 1.0.0 for the new model; an app that asks for `^0.3` stays on 0.3.6
+until you change that.
 
 - **New default: GenClass 1 decides, in the page and at once.** A small network (about 440,000 parameters) that is part of the
   package reads about 350 numbers and yes/no facts about the moment and answers in the same task (about 0.2 ms,

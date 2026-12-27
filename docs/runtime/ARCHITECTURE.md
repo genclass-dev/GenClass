@@ -4,7 +4,7 @@ GenClass Runtime (`@genclass/runtime`) is a browser library. It watches what a w
 messages, user actions, timers, state writes, errors) and, for the few situations that look risky, asks a small
 on-device model whether something is going wrong and what to do. This page explains how the parts fit together and
 why they are built this way, for `@genclass/runtime` 0.4 with its
-built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.2.0, which loads on demand. Items marked
+built-in engine, Reflex (1.0.0), and the text model `@genclass/runtime-model` 0.2.0, which loads on demand. Items marked
 0.3.0 are in the 0.3.0 line (0.3.0-beta.0 and later) and not in
 0.2.x. How to use it: [API.md](API.md). Binding rules: [CONTRACT.md](CONTRACT.md). Every measured number:
 [RESULTS.md](RESULTS.md). Terms: the [glossary](README.md#glossary).
@@ -90,7 +90,7 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
   no hold is possible (no permitted action, the model not ready or not expected to answer within the hold budget),
   the delivery is released at once, exactly as without GenClass, and decided in the background (`runDelivery` in
   `runtime.ts`).
-- **Late answers without visible state** (`src/reflex/late.ts`, 0.4.0, with Reflex). Many apps keep their data where
+- **Late answers without visible state** (`src/reflex/late.ts`, 1.0.0, with Reflex). Many apps keep their data where
   GenClass cannot see it. For overlapping GET requests of one endpoint GenClass compares the words of the answers with the
   page's text and remembers, per endpoint, whether a late answer took the newer one off the page or the app kept it out.
   With that evidence a late answer can be replaced by the newer one (`discard`). Two more repairs were built and measured,
@@ -157,7 +157,7 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
   - The two that only Reflex can choose come from its senses (`src/reflex/senses.ts`), small observers in its lazy file. A
     sense says what is possible at this moment and gives numbers; the network chooses. When a sense fails, it is switched
     off and everything passes.
-- **Merging identical requests** (`coalesce`) has limits of its own (0.4.0). A request does not wait forever for a
+- **Merging identical requests** (`coalesce`) has limits of its own (1.0.0). A request does not wait forever for a
   twin that hangs: at most 8 s where a repeat would do the work twice, else about twice as long as the endpoint usually
   needs. With Reflex, writes are not merged: two equal rows, two tickets or two presses may all be meant, and nothing in the
   page tells. The one exception is the renewal of a login, which each request that was refused with a 401 asks for, and only
@@ -165,7 +165,7 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
   (`src/observe/renewal.ts`). And a
   read never gets an answer that was asked for before a write of the page was done, whatever address that went to. All of
   this follows the record of causes (`shareable` in `src/observe/cache.ts`).
-- **Asked at the press** (`src/reflex/second.ts`, 0.4.0, with Reflex). A press less than 0.3 s after the one before it, on the
+- **Asked at the press** (`src/reflex/second.ts`, 1.0.0, with Reflex). A press less than 0.3 s after the one before it, on the
   same control or on what stands in its place, is asked about before the app hears of it (trigger `press`): `skip` keeps it
   from the app. Nobody has read an answer that fast. Every later press is heard and nothing is asked. A press is judged once.
   One that is heard goes on as if nobody had asked, and its request is judged like any other; one that is skipped is gone,
@@ -193,13 +193,13 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
   median latency, between 150 and 800 ms.
 - **Breaker.** After 2 undos, or 3 errors that follow actions, the session drops to `observe`. An action on something
   that had already failed in the 30 s before it, such as a retry during an outage, is not blamed for the next failure
-  (0.4.0).
+  (1.0.0).
 - **Detections.** A decision whose top diagnosis is not `expected` is reported when its probability reaches the
   profile's report gate (likely; Reflex has one per trigger), or, in observe from 0.3.0, the `eager` profile's lower
   report value (possible).
   The detection tiers are reporting only: no action gate reads them.
 
-### Reflex, the default engine (`src/reflex`, 0.4.0)
+### Reflex, the default engine (`src/reflex`, 1.0.0)
 
 - **Engine:** a small fully connected network (about 440,000 parameters of 6 bits) in plain JavaScript (`net.ts`): no worker,
   no WebAssembly, no ONNX Runtime. It answers the diagnosis and the action in the caller's task, so there is no queue, no
@@ -222,7 +222,7 @@ built-in engine, Reflex (0.4.0), and the text model `@genclass/runtime-model` 0.
 
 ### Text model host (`src/model`)
 
-Since 0.4.0 this loads only when something needs it: `rt.ask()`, `rt.decide()`, standing questions, custom actions, plugin
+Since 1.0.0 this loads only when something needs it: `rt.ask()`, `rt.decide()`, standing questions, custom actions, plugin
 diagnoses, a customised `vocabulary`, `model.engine: "text"`, or when Reflex cannot load.
 
 - **Engine:** a TypeScript port of the GenClass engine (byte-level BPE tokenizer, packer, calibration). It is
@@ -237,7 +237,7 @@ diagnoses, a customised `vocabulary`, `model.engine: "text"`, or when Reflex can
   It is not loaded on devices reporting 2 GB of memory or less, nor on Save-Data connections (`model.loadIf`;
   0.3.0; 0.2.x loads lazily on Save-Data and has no memory floor). While a model loads, everything
   fails open at once (the passive action runs), and up to 32 salient situations are kept as they were, then decided for
-  the report only once the model is ready, in every mode (0.4.0; [situation/past.ts](../../packages/runtime/src/situation/past.ts),
+  the report only once the model is ready, in every mode (1.0.0; [situation/past.ts](../../packages/runtime/src/situation/past.ts),
   OPTIONS-SPEC §5.3).
 
 ## What runs outside the model?
@@ -278,7 +278,7 @@ decision.
 
 There are two, trained on the same kind of data.
 
-**Reflex** (0.4.0, `training/reflex/`) learns, for each action, how much better or worse than doing nothing it turned
+**Reflex** (1.0.0, `training/reflex/`) learns, for each action, how much better or worse than doing nothing it turned
 out, and the diagnosis. Its inputs come from the runtime's own code (`src/reflex/features.ts`) at each recorded decision
 point. The margins of its gate are fitted on predictions for apps the predicting network had not seen, within limits on
 touching healthy situations and on harm (`calibrate.py`). `export.py` writes `src/reflex/weights.ts`. It learned from

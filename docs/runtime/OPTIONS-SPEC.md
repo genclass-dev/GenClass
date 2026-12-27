@@ -7,11 +7,11 @@ installs the newest 0.3 release (npm's `latest`). Items marked 0.3.0 are not in 
 
 Status: built. Most options here shipped in 0.1.0-beta.1 (the CHANGELOG's "Batch 12, 19 options") and are in every
 later release. New in 0.3.0, not in 0.2.x: `detect` (§4.19), `visual` (§4.20), `learn.expectations` (§4.14),
-the deferred situations (§5.1, §5.3; in every mode since 0.4.0), the `model.loadIf` device-floor default and `inlineFallback: false`
+the deferred situations (§5.1, §5.3; in every mode since 1.0.0), the `model.loadIf` device-floor default and `inlineFallback: false`
 skipping the model (§4.15; 0.2.x defaulted to `{ saveData: "lazy" }` and ignored `inlineFallback: false`), the
 sink adapters, sinks by name and the sink `possible` flag (§4.11), and, from 0.3.0-beta.2 (2026-10-25, issue 94),
 `rt.summary().requests` (§4.11) and the `request-stalled` check with `visual.checks.stallMs` (§4.20).
-New in 0.4.0: `model.engine` (§4.14b), `requests.crossOrigin: { own }` (§4.4), and what follows from the default engine
+New in 1.0.0: `model.engine` (§4.14b), `requests.crossOrigin: { own }` (§4.4), and what follows from the default engine
 answering at once (§4.9, §4.17, §5.1, §5.3).
 `aggressiveness` (0.1.0-beta.1, runtime batch 11) is specified in API.md, not here; its default is `"balanced"`.
 
@@ -59,7 +59,7 @@ order: off < observe < guard < heal
 | 12 | `session` + `rt.setSession()` | telemetry | random id, `{}` | new |
 | 13 | `report` | telemetry | `"console"` | extended (`"interventions"`) |
 | 14 | `learn` (+ `rt.learn.clear()`; `rt.learned()` and `expectations` 0.3.0) | persistence | `{persist:unset, expectations:false}`: nothing stored; with `expectations: true`, flows stored, profiles in memory (EXPECTATIONS.md §4) | extended |
-| 14b | `model.engine` (0.4.0) | load | `"reflex"` | new (§4.14b); rows 15 to 18 are about the text model only |
+| 14b | `model.engine` (1.0.0) | load | `"reflex"` | new (§4.14b); rows 15 to 18 are about the text model only |
 | 15 | `model.loadIf`, `model.inlineFallback` | load | `{minDeviceMemoryGB:4, saveData:"skip"}` (0.3.0; 0.2.x: `{saveData:"lazy"}`), `true` | new |
 | 16 | `model.threads`, `model.timeoutMs` | load | `"auto"`, `10000` | promoted from internal |
 | 17 | `model.maxDecisionsPerMinute` | load | `30` | new |
@@ -92,7 +92,7 @@ export interface RouteRule {
 export interface RequestScope {
   ignore?: RequestMatcher[];                    // pass-through, no OpRec
   protect?: RequestMatcher[];                   // never held/retried/replayed/cached/discarded
-  crossOrigin?: "observe" | "ignore" | { own: string[] }; // default "observe": always passive; own (0.4.0): your own API's hosts
+  crossOrigin?: "observe" | "ignore" | { own: string[] }; // default "observe": always passive; own (1.0.0): your own API's hosts
   labels?: Array<{ match: RequestMatcher; label: string }>; // names only: [A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars
   labelsToModel?: boolean;                      // default false (labels only in reports/sinks)
   correlate?: (r: { url: string; method: string; headers: Record<string,string> }) => string | undefined;
@@ -117,7 +117,7 @@ export interface ActionRequest {
   route?: string; label?: string;
 }
 
-export type SinkKind = "detection" | "intervention" | "undo" | "breaker" | "summary" | "error" | "expectation" | "check"; // "error" (0.4.0: uncaught errors) and "check" only to sinks whose `kinds` lists them
+export type SinkKind = "detection" | "intervention" | "undo" | "breaker" | "summary" | "error" | "expectation" | "check"; // "error" (1.0.0: uncaught errors) and "check" only to sinks whose `kinds` lists them
 
 export interface SinkRecord {
   schema: 1;
@@ -180,7 +180,7 @@ Additions to existing interfaces:
 ```ts
 export interface ModelOptions {
   // existing: baseUrl, device, worker, preload, ortWasmPaths, cacheName
-  engine?: "reflex" | "text";         // default "reflex" (0.4.0): the built-in decisions; "text": the text model for everything
+  engine?: "reflex" | "text";         // default "reflex" (1.0.0): the built-in decisions; "text": the text model for everything
   loadIf?: { minDeviceMemoryGB?: number; saveData?: "skip" | "lazy" | "ignore" }
          | ((env: DeviceEnv) => boolean | "lazy");
   inlineFallback?: boolean;           // default true
@@ -297,7 +297,7 @@ Runtime API:
 **Semantics.**
 - **`ignore`**: the request is pure pass-through. There is no OpRec, no hold, no budget count, and no added microtask before the native call. The docs must warn that an ignored request can no longer be seen as a cause.
 - **`protect`**: the request is observed and reported but, in every mode, it is **never held, delayed, retried, replayed, hedged, coalesced, answered from cache or discarded**. Its hold is skipped at the network boundary, so it adds zero latency. Any action that targets it goes in `notOffered`, and the gate reason is `protected`. A throwing predicate counts as protected. `onBeforeAction` is never called for it. Writes to the store caused by delivering its response are gated normally. *(Changed 2026-10-10, SAFETY, pending the owner's confirmation; recorded deviation: ops created while a protected op is ambient inherit the protection, so the writes, timers and follow-up requests its response causes are never acted on either. Presets for money and identity flows: `protectPreset("payments", "auth")`, or `"preset:payments"` / `"preset:auth"` strings; see packages/runtime/INTERCEPTION.md.)*
-- **`crossOrigin`**: cross-origin requests are always passive. `"ignore"` treats all of them as `ignore`d. `{ own: ["api.example.com"] }` (0.4.0) names hosts of your own: requests to them are treated as the page's own origin (exact host names, over the page's protocol). There is no wildcard and no "same site" rule: two names under `co.uk` or `vercel.app` belong to different people.
+- **`crossOrigin`**: cross-origin requests are always passive. `"ignore"` treats all of them as `ignore`d. `{ own: ["api.example.com"] }` (1.0.0) names hosts of your own: requests to them are treated as the page's own origin (exact host names, over the page's protocol). There is no wildcard and no "same site" rule: two names under `co.uk` or `vercel.app` belong to different people.
 - **`labels`**: the first match is attached as `scope.label`. Labels are sanitised to `[A-Za-z0-9 _-]`, at most 5 words and 40 chars. Anything else is stripped, with one warning. They appear in reports and sinks. They reach the model as `label (METHOD /path)` **only when `labelsToModel:true`**. Labels are names only. Only `policy.idempotencyHeaders` affects whether `retry` is offered, and no label text has any policy meaning.
 - **`correlate`**: it is called once per op. Its result is redacted with `kind:"header"`, capped at 128 chars, and stored on `SinkRecord.correlationId` and `Report.correlationId`. **It never reaches the model or the gate.** A throw gives `undefined`.
 
@@ -326,7 +326,7 @@ Runtime API:
 
 **Semantics.** The breaker trips when either count is reached within `windowMs`:
 - **`undos`** counts app or user calls to `ActionRecord.undo()`, plus late reverts the runtime flags itself. Undos from `rt.disable({undo:true})` and from the sim harness do not count.
-- **`errorsAfterAction`** counts uncaught errors, unhandled rejections and failed requests (≥500 or a network error) on the **same subject** within `attributionMs` after a non-passive action on it. It correlates by subject and time only, which is a demotion signal and not a bug rule. An action on a subject that had failed in the 30 s before it (a retry during an outage) is not blamed for what that subject does next (0.4.0). Only a failure that no action explains marks a subject as failing: an error blamed on GenClass does not excuse the next action.
+- **`errorsAfterAction`** counts uncaught errors, unhandled rejections and failed requests (≥500 or a network error) on the **same subject** within `attributionMs` after a non-passive action on it. It correlates by subject and time only, which is a demotion signal and not a bug rule. An action on a subject that had failed in the 30 s before it (a retry during an outage) is not blamed for what that subject does next (1.0.0). Only a failure that no action explains marks a subject as failing: an error blamed on GenClass does not excuse the next action.
 
 On a trip:
 - The mode is capped at `downgradeTo`, and holds are released unchanged.
@@ -412,8 +412,8 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 **Semantics.**
 - The value is a **hard ceiling on total added latency per held item**, including deferred re-decisions and the time spent in `onBeforeAction`.
 - The defer path computes `remaining = budget - elapsedHeld`. When `remaining ≤ 0`, the item is released unchanged with reason `limit:hold`.
-- `"auto"` keeps its 150–800 ms clamp, and 800 ms becomes an absolute ceiling. With an engine that answers at once (Reflex, 0.4.0) `"auto"` is 800 ms: no time goes to the decision, all of it is there for the action (`defer`). The clamp on 1.5 × the median latency is for the text model.
-- Not counted (0.4.0, as before for `delay` and `retry`): the times of the actions themselves. `coalesce` waits for the identical request's answer up to 8 s where a repeat would do the work twice, else 2 × the endpoint's usual p95 (at least 1 s; 3 s without a baseline) from the start of that request, at least 500 ms; then the request is sent.
+- `"auto"` keeps its 150–800 ms clamp, and 800 ms becomes an absolute ceiling. With an engine that answers at once (Reflex, 1.0.0) `"auto"` is 800 ms: no time goes to the decision, all of it is there for the action (`defer`). The clamp on 1.5 × the median latency is for the text model.
+- Not counted (1.0.0, as before for `delay` and `retry`): the times of the actions themselves. `coalesce` waits for the identical request's answer up to 8 s where a repeat would do the work twice, else 2 × the endpoint's usual p95 (at least 1 s; 3 s without a baseline) from the start of that request, at least 500 ms; then the request is sent.
 - A held item is released at `min(remaining, model.timeoutMs)`.
 
 **Hooks.** The `exec.ts` defer path, `policy.ts holdBudget()`, and the observe hold release.
@@ -488,7 +488,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 ### 4.13 `report` (extended)
 **Type** `"console" | "interventions" | "silent" | fn`. **Default** `"console"`.
 
-**Semantics.** `"interventions"` prints only actions, undos, breaker trips and uncaught errors (0.4.0). **The filter applies to the console printer only.** `report: fn` and sinks always receive every record. `debug:true` adds every decision. There is no environment sniffing.
+**Semantics.** `"interventions"` prints only actions, undos, breaker trips and uncaught errors (1.0.0). **The filter applies to the console printer only.** `report: fn` and sinks always receive every record. `debug:true` adds every decision. There is no environment sniffing.
 
 **Tests.**
 - A detection is not printed under `"interventions"`, but sinks still receive it.
@@ -515,7 +515,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 - Changing the release tag after init → no reload.
 
 ### 4.14b `model.engine`
-**Default** `"reflex"` (0.4.0). Up to 0.3.x there was only the text model.
+**Default** `"reflex"` (1.0.0). Up to 0.3.x there was only the text model.
 
 **Semantics.**
 - `"reflex"`: the built-in decisions (what is this, and what should happen) are answered by Reflex, a small network in two lazy files of the package itself (`dist/reflex/index.js` and `dist/reflex/weights.js`, about 0.7 MB). They load right after init, or at the first salient situation with `preload: "lazy"`. It reads the runtime's own numbers instead of a text about them, runs in plain JavaScript in the caller's task, and needs no worker, no ONNX Runtime and no download from another host. A held request or answer therefore waits for the decision for no measurable time, and `maxDecisionsPerMinute` does not apply to it.
@@ -529,7 +529,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 **Tests.** `test/reflex.test.ts`: default, 2 GB phone, `engine: "text"`, reworded vocabulary, chunk that cannot load, slow text model under `rt.ask()`, no per-minute limit.
 
 ### 4.15 `model.loadIf` and `model.inlineFallback`
-Since 0.4.0 this is about the text model only (§4.14b).
+Since 1.0.0 this is about the text model only (§4.14b).
 
 **Defaults** `loadIf: { minDeviceMemoryGB: 4, saveData: "skip" }` (0.3.0; 0.2.x: `{ saveData: "lazy" }`), `inlineFallback: true`.
 
@@ -600,9 +600,9 @@ Text model only (§4.14b): Reflex is not unloaded.
 **Type** `"likely" | "possible"`. **Default** `"possible"` where the subject's effective mode is `observe` and the app set no `policy.thresholds.report`; `"likely"` otherwise.
 
 **Semantics.** Reporting only; no action gate reads it.
-- A decision whose top diagnosis is not `expected` is a **likely** detection when its probability is at least the report gate (`gates().report`: the aggressiveness profile's `report` from the model meta, 0.90 at balanced with model 0.2.0, or its `reportBy` value for the trigger, which Reflex has for each kind (0.4.0); `policy.thresholds.report` when set), as before 0.3.0.
+- A decision whose top diagnosis is not `expected` is a **likely** detection when its probability is at least the report gate (`gates().report`: the aggressiveness profile's `report` from the model meta, 0.90 at balanced with model 0.2.0, or its `reportBy` value for the trigger, which Reflex has for each kind (1.0.0); `policy.thresholds.report` when set), as before 0.3.0.
 - With `"possible"`, it is a **possible** detection when its probability is at least the eager profile's `report` (or `reportBy`) from the same meta (0.70 with model 0.2.0; `gates().possible`) and below the report gate. No possible tier when the meta has no lower eager value.
-- `Decision.detection` records the tier when the decision is made, or when the wait below ends; `explain()`, the console, the devtools (live, from `decide`, and backfill) and telemetry read it. A decision that waited for a hidden tab (§5.3) is possible at most; one about the time the model was loading has the tier it would have had then (0.4.0).
+- `Decision.detection` records the tier when the decision is made, or when the wait below ends; `explain()`, the console, the devtools (live, from `decide`, and backfill) and telemetry read it. A decision that waited for a hidden tab (§5.3) is possible at most; one about the time the model was loading has the tier it would have had then (1.0.0).
 - In observe, unless this option is `"likely"` or defaults to it (also at `eager`), a detection about a delivered response is reported once the page wrote state from it or was seen to show it in place of a newer answer (Reflex's look at the page), unchanged, or a second after its body was read (two when a request its handler started was answered meanwhile) as a possible one with `Decision.wroteNothing`; when that cannot be told, as decided (CONTRACT §8, [STALE-REPORT-WAIT.md](STALE-REPORT-WAIT.md)). `"likely"`, and `policy.thresholds.report` without `detect: "possible"`, turn the wait off: every report comes at once, as decided. `test/answer-wait.test.ts`.
 - Likely: the console line and group, the `detect` event, `report` listeners and a `report` function exactly as before. Possible: the same line ending in `(possible)`, with `console.debug` only (hidden at Chrome's default level; repeats fold per tier), a dimmed devtools card left out of the badge counts and without the pill's pulse, `summary().possibleDetections`, the telemetry `detect` event with `tier: "possible"` (`summary.counts.possibleDetections`), and `rt.on("decide")` with `detection: "possible"`. The `detect` event, `report` listeners and a `report` function get possible ones only when `detect: "possible"` is set explicitly; sinks only with `possible: true` (§4.11), whatever `detect` says.
 - The meta tag and `data-*` attributes take `detect=likely` / `detect=possible`.
@@ -693,12 +693,12 @@ depends on the telemetry fields above.
 1. **Hidden tabs.** While the tab is hidden:
    - guard and heal: background situations are neither built nor evaluated, and `summary.model.hiddenSkipped` counts them;
    - **held items are released unchanged at once, without evaluation**, so nothing waits behind a throttled worker;
-   - observe (0.3.0; nothing is held there), where the possible tier is in force (§4.19): each salient situation is built at once, from the state at its trigger, and kept (§5.3) until the tab is visible again (`visibilitychange`), then decided in order, at the possible tier at most. Only the ones dropped from the full queue count in `summary.model.hiddenSkipped`. A hidden tab never starts loading or reloading the text model; the tab becoming visible does. With Reflex loaded there is nothing to wait for: such a situation is decided at once, in the hidden tab, as in a visible one (0.4.0). Before 0.3.0 observe skipped them like guard does, and with `detect: "likely"` it still does;
+   - observe (0.3.0; nothing is held there), where the possible tier is in force (§4.19): each salient situation is built at once, from the state at its trigger, and kept (§5.3) until the tab is visible again (`visibilitychange`), then decided in order, at the possible tier at most. Only the ones dropped from the full queue count in `summary.model.hiddenSkipped`. A hidden tab never starts loading or reloading the text model; the tab becoming visible does. With Reflex loaded there is nothing to wait for: such a situation is decided at once, in the hidden tab, as in a visible one (1.0.0). Before 0.3.0 observe skipped them like guard does, and with `detect: "likely"` it still does;
    - observers keep recording.
 
    Test: hidden polling in guard → zero model calls, holds released in about 0 ms, timeline still recorded; in observe → decided, in order, after `visibilitychange` (`test/deferred.test.ts`).
 2. Internal buffers stay bounded by `historySize`.
-3. **Deferred situations (0.3.0; every mode since 0.4.0).** A salient situation that cannot be decided yet goes its way at once and is kept, in a queue of at most 32 (`DEFERRED_MAX`), to be decided for the report only:
+3. **Deferred situations (0.3.0; every mode since 1.0.0).** A salient situation that cannot be decided yet goes its way at once and is kept, in a queue of at most 32 (`DEFERRED_MAX`), to be decided for the report only:
    - **the model is loading** (or reloading, §4.18; a lazy model starts loading then, from a visible tab only): in every mode and at every `detect`, reported at the tier it would have had then. In guard and heal a delivery is not kept when its chain's writes can act: they are kept on their own, as in §4.10's order for a delivery that does not wait. A hidden tab in guard and heal keeps its skipping (§5.1);
    - **the tab is hidden**, with the text model: only in observe where the possible tier is in force (§4.19; not with `detect: "likely"` or an explicit `policy.thresholds.report`), and reported at the possible tier at most (a likely one is recorded as possible): timers of a hidden tab are late by themselves.
 
@@ -706,7 +706,7 @@ depends on the telemetry fields above.
 
    When the model is ready and the tab visible (the `ready` resolution, `visibilitychange`, `resume()`) they are decided one at a time, oldest first, as background decisions with a detection-only deadline (30 s from submission, `DEFERRED_DEADLINE_MS`; the provider timeout still applies); a fresh situation is submitted before them. In guard and heal a model that takes time for its answers gets the next one a second later. A deferred situation never acts, whatever the mode is by then; one whose subject's effective mode is off is dropped. `Decision.loading` marks one from the loading time and `Decision.at` is when it happened (a sink's record has that time too). When the same thing (trigger, subject, diagnosis) went wrong several times while the model loaded, there is one report a minute; what goes wrong once the model is there is always reported, and by then "keeps failing" is often what it is. `rt.on("decide")`, `rt.on("detect")` and the summary's counts have each. A delivery covers its chain's writes while it waits, like any background delivery decision.
 
-   The oldest is dropped when the queue is full (first a write not read yet); all are dropped when the model fails (`error`, `skipped`), and those of the loading time when the page is left. **Telemetry, Live Watch and the summary's `denied`, `shadow` and latencies hear only of what they heard of before 0.4.0** (`detections` and `model.decisions` of `rt.summary()` count every one): in observe with the possible tier, the situations that could be read at their trigger, as possible ones decided when the model was ready, with the page path at the trigger; dropped ones as failOpen `not-ready` (or `hiddenSkipped`, for one that waited for the tab). An `unloaded` model is consultable like a lazy `off` one: the first salient situation after an idle unload fails open as `not-ready` (held items are released), starts the reload and is reported after it.
+   The oldest is dropped when the queue is full (first a write not read yet); all are dropped when the model fails (`error`, `skipped`), and those of the loading time when the page is left. **Telemetry, Live Watch and the summary's `denied`, `shadow` and latencies hear only of what they heard of before 1.0.0** (`detections` and `model.decisions` of `rt.summary()` count every one): in observe with the possible tier, the situations that could be read at their trigger, as possible ones decided when the model was ready, with the page path at the trigger; dropped ones as failOpen `not-ready` (or `hiddenSkipped`, for one that waited for the tab). An `unloaded` model is consultable like a lazy `off` one: the first salient situation after an idle unload fails open as `not-ready` (held items are released), starts the reload and is reported after it.
 
 ## 6. Precedence cheat-sheet
 
@@ -814,7 +814,7 @@ status.mode = requested; status.effectiveMode / Report.mode / SinkRecord.mode = 
   2. New `perSubject:10` (per rolling minute) and `perSession:200` limits. Opt out with `Infinity`. This may suppress frequent retries on polling endpoints.
   3. `holdBudgetMs` is now a hard ceiling that includes defers and `onBeforeAction` time.
   4. `model.loadIf` defaults to a device floor: no model on devices reporting 2 GB or less or on Save-Data connections (`{ minDeviceMemoryGB: 4, saveData: "skip" }`, from 0.3.0; 0.1.0-beta.1 to 0.2.x shipped `{ saveData: "lazy" }`).
-  5. Hidden tabs skip background evaluation and release held items immediately (counted in `summary.model.hiddenSkipped`). 0.3.0: in observe they are deferred and decided when the tab is visible again (§5.1, §5.3). What was raised while the model loaded is kept in every mode (0.4.0, §5.3).
+  5. Hidden tabs skip background evaluation and release held items immediately (counted in `summary.model.hiddenSkipped`). 0.3.0: in observe they are deferred and decided when the tab is visible again (§5.1, §5.3). What was raised while the model loaded is kept in every mode (1.0.0, §5.3).
   6. Query and fragment values in recorded URLs are now `…` in situation text. **Model input changes, so add this to the eval plan and re-measure accuracy before release.** Sent URLs are unchanged.
   7. URL overrides can no longer raise mode or aggressiveness without `debug:true` (and, since 0.2.3 and 0.3.0-beta.2, not with it either: §1 URL overrides).
   8. Ops created under `off`/`observe` route scope can no longer be action targets.

@@ -1,7 +1,7 @@
 # Should a "stale" report wait until the answer has written something?
 
 Proposal and measurement, 2026-12-26. The owner chose "build it, mark them" the same day (sections 5 and 6). It was built
-and measured on 0.3.6 with the text model, and is released with 0.4.0; section 9 says what is different with Reflex. Sections 1 to 4 are the proposal as measured by
+and measured on 0.3.6 with the text model, and is released with 1.0.0; section 9 says what is different with Reflex. Sections 1 to 4 are the proposal as measured by
 replay, where a report that is held back counts as gone; what was built, and what it does, are in sections 6 and 7.
 CONTRACT.md section 8 is the binding text.
 
@@ -175,7 +175,7 @@ model's probability depends on names the minifier picks, and those change with e
 - Vue, Svelte and other frameworks, Firefox, WebKit, WebGPU; slow bodies in a real browser.
 - "Stale" reports about a write (not a response) are not touched: 2 wrong ones on the loading-count page remain.
 
-## 9. With Reflex (0.4.0)
+## 9. With Reflex (1.0.0)
 
 - **Reflex waits by itself for the commonest case.** It decides in the same task as the answer, before the page has done
   anything with it. Its report gate for an old answer is 1 at that moment, so it reports none then. It looks at the page

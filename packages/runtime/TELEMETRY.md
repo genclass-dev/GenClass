@@ -173,7 +173,7 @@ withheld ([Volume](#volume)).
 telemetry started (the device floor of the text model, 0.3.0: `state` `skipped`, `reason` `device-memory` / `save-data` / `loadIf`;
 with `model.inlineFallback: false` and no worker, also 0.3.0, `reason` `worker-unavailable`). On 0.2.x the model is
 skipped only when the app sets `model.loadIf` to skip, and a skip before telemetry started shows only as
-`modelState` on the `session` event, with no `model` event. With the default engine (Reflex, 0.4.0) the event carries
+`modelState` on the `session` event, with no `model` event. With the default engine (Reflex, 1.0.0) the event carries
 `state`, `version`, `model` (`GenClass 1`), `worker: false` and `bytes`; the fields about devices, threads, WebGPU,
 ONNX Runtime, load times and attempts are the text model's.
 
@@ -222,7 +222,7 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 - `answers` (per question: calibrated `probabilities` per label, `choice`, `confidence`; or `p` / `score`)
 - `diagnosis`
 - `diagnosisConfidence`
-- `action` (chosen: a built-in name such as `discard` or `retry`, in 0.4.0 also `again` and `skip`, or the
+- `action` (chosen: a built-in name such as `discard` or `retry`, in 1.0.0 also `again` and `skip`, or the
   name of an action of the app's own)
 - `confidence`
 - `tier`
@@ -245,7 +245,7 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 
 **When:** a decision reported as a detection: never sampled, at most 30 a minute, with its `decision` record; since
 0.3.0 also observe's "possible" ones (`InitOptions.detect`: below the report gate, at or above the eager profile's
-report value). In observe (0.4.0), one about a delivered response is sent, with its `decision` record, once the page
+report value). In observe (1.0.0), one about a delivered response is sent, with its `decision` record, once the page
 wrote state from the response, or a second or two later (CONTRACT.md section 8).
 
 **Fields:**
@@ -259,10 +259,10 @@ wrote state from the response, or a second or two later (CONTRACT.md section 8).
   profile's report value (`gates().possible`, 0.70 with model 0.2.0), which the record does not carry, so `tier` says
   which side of that threshold a near-miss fell on. A decision deferred until the model loaded or the tab was visible
   again is `"possible"` whatever its `p`. In observe, so is one about a delivered response that the page wrote no state
-  from and was not seen to show (0.4.0), whatever its `p`. The event does not say which
+  from and was not seen to show (1.0.0), whatever its `p`. The event does not say which
   of the three it is, but a `"possible"` one whose `p` is at or above `gates.report` was either decided late or about a
   response the page ignored. (What the app itself is told about the time the model was loading is more since
-  0.4.0, in every mode and at its own tier: none of that is sent, nor are uncaught errors, their text or their count.) Nothing about
+  1.0.0, in every mode and at its own tier: none of that is sent, nor are uncaught errors, their text or their count.) Nothing about
   the page)
 
 #### `summary` event
@@ -324,7 +324,7 @@ Counts are deltas since the view's previous event.
 
 ### Volume
 
-The text model takes up to 30 decisions a minute (`model.maxDecisionsPerMinute`). Reflex, the default engine since 0.4.0,
+The text model takes up to 30 decisions a minute (`model.maxDecisionsPerMinute`). Reflex, the default engine since 1.0.0,
 has no such limit: it decides every salient situation, and counts them all. What is sent stays within the measurements
 below, which were made at 30 a minute. In `0.2.2` and earlier every decision
 was sent as a `decision` record with its answers, gates and shadow fields, so a busy tab left open kept uploading for as

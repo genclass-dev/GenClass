@@ -901,7 +901,7 @@ reason is a measurement of boxes (`Range.getClientRects()` line boxes, `getBound
   `font-size: 12px;` or remove the scale.
 - Runtime fix: none.
 
-## 3a. Checks of a visit (0.4.0)
+## 3a. Checks of a visit (1.0.0)
 
 Some bugs throw nothing and break nothing about the page's looks, but leave a fact behind that can be checked: what was
 typed is not what was sent, a press landed on something nobody can see. `src/visit/` compares what the visitor did, what

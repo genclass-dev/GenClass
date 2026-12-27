@@ -6,7 +6,7 @@ Guide for coding agents working in GenClass-lib. The code is the source of truth
 
 `@genclass/runtime` (`packages/runtime/`) is a browser library that observes a web app (fetch/XHR/WebSocket/
 EventSource, user actions, timers, stores, errors, causality), computes generic facts, and for salient situations
-asks a small local model for a diagnosis and an action. By default (0.4.0) that is Reflex (`packages/runtime/src/reflex/`):
+asks a small local model for a diagnosis and an action. By default (1.0.0) that is Reflex (`packages/runtime/src/reflex/`):
 plain JavaScript, about 440,000 parameters, reads numbers and not text, answers in the caller's task. The text model
 (`packages/runtime-model/`, ONNX in a Web Worker on WebGPU or WASM) loads only for the app's own questions, custom actions
 and labels, with `model.engine: "text"`, or when Reflex cannot load. Decisions happen at the network boundary (the

@@ -4,7 +4,7 @@ This is the index of the GenClass Runtime documentation: which document answers 
 is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the 0.3 line;
 its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
 `@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in
-the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x; items marked 0.4.0 are new in the current release.
+the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x; items marked 1.0.0 are new in the current release.
 The [glossary](#glossary) at the end defines the terms the
 other documents use.
 
@@ -13,7 +13,7 @@ other documents use.
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device,
-and each report comes with its evidence. Since 0.4.0 that is GenClass 1, a network inside the package that runs in plain
+and each report comes with its evidence. Since 1.0.0 that is GenClass 1, a network inside the package that runs in plain
 JavaScript and answers at once; a larger text model (a Web Worker on WebGPU or WASM) is loaded only for an app's own
 questions, actions and labels. By default it only reports (`observe`): it never holds, delays or changes a
 request, a response or a state write. The opt-in `guard` mode may act on a few of them. With GenClass 1,
@@ -70,12 +70,12 @@ and the rules for coding agents working on GenClass itself.
   request.
 - **heal**: the experimental mode. It adds the heal-tier actions `block`, `serve_cached`, `retry`, `hedge`,
   `rollback`, `resync`, with GenClass 1 `again`, and plugin actions.
-- **GenClass 1**: the default decision engine (0.4.0), called Reflex in the code, the options and the technical documents. A small network (about 440,000 parameters of 6 bits) inside
+- **GenClass 1**: the default decision engine (1.0.0), called Reflex in the code, the options and the technical documents. A small network (about 440,000 parameters of 6 bits) inside
   `@genclass/runtime`, loaded right after start. It reads about 350 numbers and yes/no facts about the moment, never a
   name or a text, and answers in the same task. Renaming a variable or an endpoint cannot change its decision; it cannot
   tell an order from an add-to-cart by its name either.
 - **text model**: `@genclass/runtime-model`, 8.8M parameters, ONNX Runtime in a Web Worker. The only engine up to 0.3.x.
-  Since 0.4.0 it loads only for `rt.ask()`, `rt.decide()`, standing questions, custom actions, plugin diagnoses, a
+  Since 1.0.0 it loads only for `rt.ask()`, `rt.decide()`, standing questions, custom actions, plugin diagnoses, a
   customised vocabulary, `model.engine: "text"`, or when GenClass 1 cannot load.
 - **trigger**: the kind of moment at which the runtime may ask the model: `delivery` (a response or pushed message
   is about to reach the app), `mutation` (a state write), `request` (a request is about to be sent), `failure`,

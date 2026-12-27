@@ -20,7 +20,7 @@ reports are in `training/EVAL.md`, `sim/SEPARABILITY.md`, `realapps/README.md`, 
 
 ## Current numbers in one place
 
-**From 0.4.0 the runtime decides with another engine, Reflex: its numbers are in [§31](#31-reflex-the-new-default-decision-engine-040-development-mac-node-22-chromium-153-and-159-2026-12-26).**
+**From 1.0.0 the runtime decides with another engine, Reflex: its numbers are in [§31](#31-reflex-the-new-default-decision-engine-100-development-mac-node-22-chromium-153-and-159-2026-12-26).**
 Everything in this table is about the text model.
 
 The headline numbers for the current releases, each checked against the section it names. On npm (dist-tags on
@@ -522,12 +522,12 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | 0.3.5 as released (main `37a8179b`; local, Node 22.24, 2026-12-25, `test/first-load-size.mjs`) | 109.20 KB | 100.94 KB | not measured |
 | + React state in production builds that drop component names, two copies of GenClass on one page, secrets copied into state, a copy of state that ends (`src/discover/react.ts`, `src/state/fields.ts`; branch `fix/react-unnamed-components`, §33; same measurement) | **109.78 KB** (+0.58) | **101.06 KB** (+0.12) | not measured |
 | limit in `bundle.test.ts` for that fix, **pending the owner's OK in the pull request** | 109.84 KB | 101.17 KB | none |
-| + 0.4.0, the code that writes a situation down (facts, texts, questions) comes with Reflex's file or as `dist/situation/index.js` (local, Node 22, 2026-12-24, before round 2's actions; the same method on the state before it: 109.26 / 101.50 / 138.83 KB) | **94.84 KB** (-14.42) | **87.06 KB** (-14.44) | **124.81 KB** (-14.0) |
-| + round 2 of 0.4.0 (repeats of failed writes, a second press, pushed messages, uncaught errors, moments while the engine loads), and the text model's code and the flow expectations out of the script-tag file (local, 2026-12-25, `test/first-load-size.mjs` and gzip -9; limits unchanged) | **105.97 KB** (+11.13) | **96.57 KB** (+9.51) | **109.14 KB** (-15.67) |
+| + 1.0.0, the code that writes a situation down (facts, texts, questions) comes with Reflex's file or as `dist/situation/index.js` (local, Node 22, 2026-12-24, before round 2's actions; the same method on the state before it: 109.26 / 101.50 / 138.83 KB) | **94.84 KB** (-14.42) | **87.06 KB** (-14.44) | **124.81 KB** (-14.0) |
+| + round 2 of 1.0.0 (repeats of failed writes, a second press, pushed messages, uncaught errors, moments while the engine loads), and the text model's code and the flow expectations out of the script-tag file (local, 2026-12-25, `test/first-load-size.mjs` and gzip -9; limits unchanged) | **105.97 KB** (+11.13) | **96.57 KB** (+9.51) | **109.14 KB** (-15.67) |
 | the same on 0.3.6: reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.36 KB** (+0.59) | **101.66 KB** (+0.59) | not measured |
 | limit in `bundle.test.ts` for it, owner OK 2026-12-26 | 110.42 KB | 101.72 KB | none |
-| 0.4.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | 108.74 KB (+0.54 over 0.4.0 before) | 98.87 KB (+0.54) | 111.92 KB (+0.58) |
-| + 0.4.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.19 KB** (+0.45) | **99.34 KB** (+0.47) | **112.41 KB** (+0.49) |
+| 1.0.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | 108.74 KB (+0.54 over 1.0.0 before) | 98.87 KB (+0.54) | 111.92 KB (+0.58) |
+| + 1.0.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.19 KB** (+0.45) | **99.34 KB** (+0.47) | **112.41 KB** (+0.49) |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -553,7 +553,7 @@ about 4 KB (by difference, not measured on its own) out of every first load. The
 splitting and carries the flow layer inline.
 
 **Telemetry volume** (`packages/runtime/test/telemetry.test.ts`, "an hour at the built-in model's maximum rate"; the
-setup of §8, up to 0.3.3: 0.4.0 sends at most 30 detections a minute with their records and counts all; one page, 1,800 decisions from a scripted decider at p = 0.97, observe mode, situation text off, every
+setup of §8, up to 0.3.3: 1.0.0 sends at most 30 detections a minute with their records and counts all; one page, 1,800 decisions from a scripted decider at p = 0.97, observe mode, situation text off, every
 request body counted). Since `738a05b` detections, near-misses (a top diagnosis other than `expected`), actions and
 vetoes are never sampled or capped; only routine decisions are (`decisionSample: 0.25`, `maxDecisions: 200`
 routine records per page load):
@@ -1702,9 +1702,12 @@ package versions flagged, 4/4 KEV-listed ones marked exploited, 8/8 attacked pro
 releases, 0/4 made-up products. Lead time before CISA confirmation: median 1 day (n = 3). Details: `docs/cyber-safe/README.md`.
 
 
-## 31. Reflex, the new default decision engine (0.4.0; development Mac, Node 22, Chromium 153 and 159, 2026-12-26)
+## 31. Reflex, the new default decision engine (1.0.0; development Mac, Node 22, Chromium 153 and 159, 2026-12-26)
 
-"0.4.0" decides with Reflex 1.1.0, the network in `packages/runtime/src/reflex` (439,552 parameters of 6 bits, 351 numbers as input).
+The runs of this section were made while this release was still numbered 0.4.0. 1.0.0 is the same code: apart from the version
+itself every file of the package's `dist/` is the same.
+
+"1.0.0" decides with Reflex 1.1.0, the network in `packages/runtime/src/reflex` (439,552 parameters of 6 bits, 351 numbers as input).
 "0.3.5" decides with the text model (`r17-0.2.0`, 8.8M parameters). Training code: `training/reflex/`.
 
 **What the numbers are of.** Whole visits are played in Chromium with a simulated visitor, server and network, the same visit once
@@ -1725,12 +1728,12 @@ that only read something. That takes nothing but skips away. The tables are of t
 | build, mode | end wrong without GenClass, right with it | end right without, wrong with it | damage |
 |---|---|---|---|
 | 0.3.5, `heal`, one line installed | 4 of 511 | 7 of 399 | −0.2% (−1.2 to +0.9) |
-| 0.4.0, `guard`, one line installed | 8 | 3 | −2.3% (−3.8 to −0.8) |
-| 0.4.0, `heal`, one line installed | **21** | 4 | **−9.6%** (−12.5 to −6.6) |
+| 1.0.0, `guard`, one line installed | 8 | 3 | −2.3% (−3.8 to −0.8) |
+| 1.0.0, `heal`, one line installed | **21** | 4 | **−9.6%** (−12.5 to −6.6) |
 | 0.3.5, `heal`, stores handed over | 4 | 7 | −0.2% (−1.9 to +1.5) |
-| 0.4.0, `guard`, stores handed over | 10 | 3 | −2.7% (−4.3 to −1.1) |
-| 0.4.0, `heal`, stores handed over | 23 | 3 | −10.9% (−14.1 to −7.6) |
-| 0.4.0, `heal`, `eager`, stores handed over | 24 | 4 | −10.7% (−13.7 to −7.7) |
+| 1.0.0, `guard`, stores handed over | 10 | 3 | −2.7% (−4.3 to −1.1) |
+| 1.0.0, `heal`, stores handed over | 23 | 3 | −10.9% (−14.1 to −7.6) |
+| 1.0.0, `heal`, `eager`, stores handed over | 24 | 4 | −10.7% (−13.7 to −7.7) |
 
 None of the 57 visits that needed no help got worse. Most visits that end wrong still end wrong: what is left is hard to see from
 outside, or would need a change to the app. The text model's row is kinder than life: its answers came from Node 100 ms after each
@@ -1758,7 +1761,7 @@ Where it is good and where it is not (balanced, `heal`, share of the improvement
 
 Apps with real libraries: 7,842 moments of 1,384 visits, both models asked about the same ones, each with the thresholds it ships with.
 
-| | text model (0.3.5) | Reflex (0.4.0) |
+| | text model (0.3.5) | Reflex (1.0.0) |
 |---|---|---|
 | problems named rightly | 45% | **53%** (6 to 12 points more) |
 | right when it names one | 86% | 88% (−0.5 to +3.2 points) |
@@ -1773,7 +1776,7 @@ Apps with real libraries: 7,842 moments of 1,384 visits, both models asked about
 | stale (381) | 5% | 6% |
 | inconsistent (191) | 0% | 2% |
 
-The question at a second press (`press`) is new in 0.4.0, and the text model is never asked it. Without those moments the text model names 46% and Reflex 53%, and they are right 86% and 87% of the time. `cautious` names 32% (text model 35%) and is right
+The question at a second press (`press`) is new in 1.0.0, and the text model is never asked it. Without those moments the text model names 46% and Reflex 53%, and they are right 86% and 87% of the time. `cautious` names 32% (text model 35%) and is right
 91% of the time (89%), with 0.4 false names in 100 visits (2.1); `eager` 63% (58%) and 83% (80%), with 4.1 (11.9). On the simulated apps Reflex names 57%, is
 right 91% of the time and gives 1.7 false names in 100 visits. Late answers, duplicates found only when the second request leaves, and broken state
 stay hard for both.
@@ -1786,8 +1789,8 @@ reach the server.
 | | presses | second orders that reached the server |
 |---|---|---|
 | 0.3.5, `heal` (its model loaded and ready; 1 of the visits in `guard`) | up to 0.19 s apart, 62 visits (`packages/runtime/test/browser/orders.mjs`) | 61 |
-| 0.4.0, the same modes | the same 62 visits | **0** |
-| 0.4.0, more ways of writing the page (`guard`, and the same in `heal`) | up to 0.18 s apart, 204 visits | 5 |
+| 1.0.0, the same modes | the same 62 visits | **0** |
+| 1.0.0, more ways of writing the page (`guard`, and the same in `heal`) | up to 0.18 s apart, 204 visits | 5 |
 | the same pages | 0.24 to 0.28 s apart, 102 visits | 22 |
 
 `orders.mjs` has 6 more visits in which two orders are right (a "+" pressed twice, a second order half a second later, `observe`): both builds let them through.
@@ -1801,7 +1804,7 @@ meant, of which it kept 6 (3%).
 
 ### Framework apps (`compat/`: React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML; 5 seeds; never used for training)
 
-| | without GenClass | text model (0.3.3), `guard` / `heal` | 0.4.0, `guard` / `heal` |
+| | without GenClass | text model (0.3.3), `guard` / `heal` | 1.0.0, `guard` / `heal` |
 |---|---|---|---|
 | double submit: two orders on the server | 70 of 70 | 70 / 65 of 70 | **0 / 0** |
 | double submit: server and page both right | 0 | 0 / 5 | **70 / 70 of 70** |
@@ -1819,7 +1822,7 @@ it has seen on that page that it does harm.
 
 ### Demos (`demos/`, six pages with a timing bug; never used for training)
 
-| 360 runs | text model (0.3.3), `guard` / `heal` | 0.4.0, `guard` / `heal` |
+| 360 runs | text model (0.3.3), `guard` / `heal` | 1.0.0, `guard` / `heal` |
 |---|---|---|
 | bug happened without GenClass | 44 of 60 | 43 of 60 |
 | GenClass acted, of those | 2 / 2 | 16 / 33 |
@@ -1866,7 +1869,7 @@ Double presses, real mouse: 79 of 79 pages as they should be, and 44 of 44 pages
 
 ### What it costs a visitor (headless Chromium, an empty page with 12 requests, 9 loads each, a fast laptop, files served locally)
 
-| | no GenClass | 0.3.6 (text model) | 0.4.0 (Reflex) |
+| | no GenClass | 0.3.6 (text model) | 1.0.0 (Reflex) |
 |---|---|---|---|
 | downloaded, brotli | 0 | 12,213 KB | 456 KB |
 | ready to decide after, median (range) | | 519 ms (478 to 609) | 27 ms (22 to 30) |
@@ -2137,7 +2140,7 @@ bodies in a real browser. The new pages were written by the author of the rule.
 ## 35. Leaving a page with requests open (GitHub's Linux machines and the development Mac, Chromium 153, Firefox 155 and WebKit 26.6 through Playwright 1.63.0, 2026-12-26)
 
 When a visitor leaves, the browser breaks off the requests that are still open, and the page hears a network error. Reflex decides in
-the same task, so the first builds of 0.4.0 judged that before the page was gone: a page with a long poll said "Flagged a transient
+the same task, so the first builds of 1.0.0 judged that before the page was gone: a page with a long poll said "Flagged a transient
 request failure" each time somebody followed a link or reloaded. The rule is in CONTRACT §8, the code in `src/runtime.ts` (`brokeOff`,
 `whenStaying`).
 

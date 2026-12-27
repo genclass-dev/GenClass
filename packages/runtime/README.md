@@ -53,7 +53,7 @@ import "@genclass/runtime/auto"; // first line of your entry file (Next.js 15.3+
 Or with no build step, first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.4.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>
 ```
 
 That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
@@ -61,10 +61,10 @@ React component state, Redux and Redux Toolkit stores, and Zustand stores with `
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).
 
-**Versions:** this README describes `0.4.0`. From `0.4.0` the
+**Versions:** this README describes `1.0.0`. From `1.0.0` the
 built-in decisions, GenClass 1 (called Reflex in the code and the options), are the default; the text model `@genclass/runtime-model@0.2.0`, which decides everything up
-to `0.3.6`, loads only when it is needed ([Model quality](#model-quality)). `0.4.0` is the
-stable release, npm's `latest` since 2026-12-26 (the line began with `0.3.0` on 2026-12-05, after `0.3.0-beta.0` to
+to `0.3.6`, loads only when it is needed ([Model quality](#model-quality)). `1.0.0` is the
+stable release, npm's `latest` since 2026-12-27 (the releases before it are `0.3.0`, 2026-12-05, to `0.3.6`, after `0.3.0-beta.0` to
 `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` has no token, dashboard, interaction analytics, visual checks or agent link
 and ignores those options without a word (a TypeScript app gets a type error for `analytics` and `token`), and its CLI
 has no `login`, `dashboard`, `scan` or `--sink`: upgrade with `npx @genclass/runtime init`. Pin the script tag: the
@@ -108,7 +108,7 @@ started (version 1 → 3), last 0.69s ago by GET /api/search?q=reac (#8), which 
 user action (#7). (stale, 0.96)
 ```
 
-With GenClass 1 (`0.4.0`) the first line reads `[GenClass] Model ready (GenClass 1). Mode: observe.`: it needs no worker,
+With GenClass 1 (`1.0.0`) the first line reads `[GenClass] Model ready (GenClass 1). Mode: observe.`: it needs no worker,
 because a decision takes about 0.2 ms (the first ones on a page a few milliseconds).
 
 The same run in guard mode (captured with text model 0.1.0; how often model 0.2.0 acts: [Model quality](#model-quality)).
@@ -127,12 +127,12 @@ newer data (search.results). (stale, 0.97; discard 0.98)
 |---|---|
 | Default | `observe`: reports only; never holds, delays or changes a request, response or state write |
 | Opt-in | `guard`: drop a stale response's writes, reuse a duplicate's result, defer, back off. `heal` (experimental): also retry, serve cached, block, hedge, roll back, resync |
-| Detects and acts, GenClass 1 (default from `0.4.0`, `balanced`, held-out moments of apps built with real libraries) | names 53% of the problems rightly, right 88% of the time, 1.2 false names in 100 visits; takes 32% of the possible improvement in `guard` and 55% in `heal`; false interventions 0.08% and 0.47% |
+| Detects and acts, GenClass 1 (default from `1.0.0`, `balanced`, held-out moments of apps built with real libraries) | names 53% of the problems rightly, right 88% of the time, 1.2 false names in 100 visits; takes 32% of the possible improvement in `guard` and 55% in `heal`; false interventions 0.08% and 0.47% |
 | Detects, text model (observe, `balanced`, held-out real apps, scored offline) | 75% of duplicate submits, 30% of stale overwrites (`situation-v2.3` slice; 21% on `situation-v2`), 6% of broken state, with the right diagnosis; report gate fitted to keep false detections at or below 2% (real apps) / 3% (simulated) of clean decisions, met on held-out test (exact rate not published) |
 | Acts, text model (guard, `balanced`) | on 7.8% of clear simulated and 7.5% of actionable real-app cases where acting would help; false interventions 0.13% (held-out simulated), 0.00% (held-out real apps) |
 | First-load JavaScript | 109.2 KB gzip with `/auto`, 99.3 KB with `GenClass.init()` ([Performance](#performance)) |
-| Model (GenClass 1, `0.4.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, in about 0.2 ms; no worker, no WebAssembly, no download from another host |
-| Text model (only when needed from `0.4.0`: [Costs](#costs)) | 10.2 MB (q8: WASM, and WebGPU without `shader-f16`) or 13.6 MB (fp16: WebGPU with `shader-f16`), downloaded once (at idle up to `0.3.6`, on demand from `0.4.0`) and cached; about 180 ms per decision on one WASM thread (estimated in Node, not in a browser); not loaded on devices reporting 2 GB of memory or less, or on Save-Data |
+| Model (GenClass 1, `1.0.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, in about 0.2 ms; no worker, no WebAssembly, no download from another host |
+| Text model (only when needed from `1.0.0`: [Costs](#costs)) | 10.2 MB (q8: WASM, and WebGPU without `shader-f16`) or 13.6 MB (fp16: WebGPU with `shader-f16`), downloaded once (at idle up to `0.3.6`, on demand from `1.0.0`) and cached; about 180 ms per decision on one WASM thread (estimated in Node, not in a browser); not loaded on devices reporting 2 GB of memory or less, or on Save-Data |
 | Memory | text model: +190 to 280 MB in the renderer while it is loaded (one pilot app, `0.1.0-beta.3`); GenClass 1: +16 MB (the text model +138 MB on the same empty page) |
 | Browsers | measured in Chromium only |
 | Data sent | anonymous diagnostics without page text, on by default on public hosts, off on local hosts; `telemetry: false` turns them off |
@@ -148,7 +148,7 @@ Sources: [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/ru
 |---|---|---|
 | `observe` (**default**) | Finds and reports what it sees and what it would have done. Never holds a request or a response, never runs an action. | none |
 | `guard` (opt-in) | Also prevents failures with minimal guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with GenClass 1) and, with GenClass 1, `skip` (drop a stale response's writes, reuse a duplicate's result, back off, keep a double click from counting twice). Only when the model's gain gate says acting beats doing nothing by the profile's margin and the top diagnosis is not `expected` ([model card](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md) of the text model). | guard tier |
-| `heal` (**experimental**) | Also recovers: `retry`, `serve_cached`, `block`, `hedge`, `rollback`, `resync` and, with GenClass 1, `again` ([what each does](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)), plus your own actions. The guard-tier actions may need a lower margin here than in guard (`gate.guardInHeal`, `0.4.0`): you chose heal, so you accept more risk. | guard + heal tier |
+| `heal` (**experimental**) | Also recovers: `retry`, `serve_cached`, `block`, `hedge`, `rollback`, `resync` and, with GenClass 1, `again` ([what each does](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)), plus your own actions. The guard-tier actions may need a lower margin here than in guard (`gate.guardInHeal`, `1.0.0`): you chose heal, so you accept more risk. | guard + heal tier |
 
 `GenClass.init()` with no `mode`, `/auto` and the script tag without `data-mode` observe only (`0.1.0-alpha.0` and
 `0.1.0-beta.1` defaulted to `guard`). Pass `mode: "guard"` or `init --mode guard` to let it act.
@@ -161,15 +161,15 @@ also reports *possible* detections, from the `eager` report value (0.70 with mod
 apart (`summary().possibleDetections`) and sent in the anonymous diagnostics as `detect` events with `tier: "possible"`.
 `rt.on("detect")` and `report` get them only when you set `detect: "possible"` explicitly, sinks only with
 `possible: true`; `detect: "likely"` turns them off. What goes wrong while the model loads is let through at once and
-reported once the model is there, in every mode (`0.4.0`; at most 32 wait, and nothing is done about them later). With
+reported once the model is there, in every mode (`1.0.0`; at most 32 wait, and nothing is done about them later). With
 the text model, situations of a hidden tab are decided when it is visible again, at the possible tier at most; GenClass 1
-decides them at once (`0.4.0`)
+decides them at once (`1.0.0`)
 ([RESULTS.md §11](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#11-observe-mode-detection-in-030-the-possible-tier-and-deferred-situations)).
-In `0.4.0`, a report about a response waits for what your page does with it: when the page writes nothing from it, as
+In `1.0.0`, a report about a response waits for what your page does with it: when the page writes nothing from it, as
 a correct page does with an old answer, and is not seen to show it, it is a possible one that says so (`decision.wroteNothing`), whatever its
 probability.
 
-**Uncaught errors (`0.4.0`).** An error nobody caught, a promise rejection nobody handles and what you give to
+**Uncaught errors (`1.0.0`).** An error nobody caught, a promise rejection nobody handles and what you give to
 `rt.reportError()` are reported as the facts they are, in every mode and also before the model is there: what, where,
 and the request and the click before it. No model is asked and nothing is done about them. The same error gives one
 line a minute with its count, a page at most 20. Errors your own handler or an error boundary takes, rejections
@@ -206,7 +206,7 @@ Actions other than flagging need `guard` or `heal`:
 
 | situation | example | what GenClass can do |
 |---|---|---|
-| Stale response | an old search response lands after a newer one | deliver it but drop its writes over newer data, or defer it (guard); from `0.4.0` also without visible state: give the app the newer answer again (guard) |
+| Stale response | an old search response lands after a newer one | deliver it but drop its writes over newer data, or defer it (guard); from `1.0.0` also without visible state: give the app the newer answer again (guard) |
 | Race / conflict | a server echo would overwrite what the user just typed | drop the stale part, defer (guard) |
 | Duplicate | a double click sends the same order twice | keep the second press from the page (`skip`, guard, with GenClass 1), or, with the text model, reuse the first response (`coalesce`, guard; [its limits](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)) |
 | Inconsistent state | the cart total no longer equals the sum of the lines | roll back or resync (heal) |
@@ -228,7 +228,7 @@ action. The runtime has no list of known bugs: triage picks the situations, the 
 **Delivery decisions.** In guard and heal, GenClass decides about responses *at the network boundary*, before the app
 sees them (observe decides in the background), and never holds or reorders the app's store writes. A delivery is
 salient only when a field it is predicted to write already holds **newer applied data**, or it would **revert a
-pending local change** or **replace text the user typed**; from `0.4.0`, with GenClass 1, also when another request of its
+pending local change** or **replace text the user typed**; from `1.0.0`, with GenClass 1, also when another request of its
 endpoint or a write overlapped it and no state GenClass can see explains it. The text model then reads facts such as
 these (GenClass 1 reads about 350 numbers and yes/no facts about the same moment, no names and no text, so renaming a
 variable or an endpoint cannot change a decision, and it cannot tell an order from an add-to-cart by its name; only at a second
@@ -288,7 +288,7 @@ These hold for the runtime; whether the model's decisions are good is under [Mod
 
 ## Model quality
 
-**GenClass 1**, the default from `0.4.0`: a network of about 440,000 parameters that reads about 350 numbers and yes/no facts
+**GenClass 1**, the default from `1.0.0`: a network of about 440,000 parameters that reads about 350 numbers and yes/no facts
 about the moment. `balanced`, on 2,764 held-out decisions of apps built with real libraries and 4,843 of simulated ones:
 
 | | improvement taken, real | simulated | false interventions, real | simulated |
@@ -300,7 +300,7 @@ It names 53% of the problems rightly in real apps and 57% in simulated ones; whe
 the time. It is good at second presses and failed requests. It names slow requests well but can do little about them. It is weak at late answers, writes over newer data and broken state.
 All profiles: [RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md).
 
-**The text model**, the only model up to `0.3.6`; from `0.4.0` it answers `rt.ask()`, standing questions, custom actions
+**The text model**, the only model up to `0.3.6`; from `1.0.0` it answers `rt.ask()`, standing questions, custom actions
 and labels of your own, or everything with `model: { engine: "text" }`. Every number in the rest of this section, in the
 matrix above and in the demos below is the text model's. It is `genclass-runtime-r17` 2.0.0-rc4t
 (`@genclass/runtime-model@0.2.0`, training run `r17-v2dT`): an
@@ -348,14 +348,14 @@ value today is observe mode: plain-English detections with the evidence.
 
 ## Costs
 
-**From `0.4.0`, with the default engine,** a page loads two files of the package after GenClass has started, about 0.7 MB
+**From `1.0.0`, with the default engine,** a page loads two files of the package after GenClass has started, about 0.7 MB
 (0.4 MB compressed), from your own origin with a bundler and from the script tag's origin otherwise. There is
 no worker, no WebAssembly and no download from another host, also on small devices and Save-Data connections. On an empty
 page in Chromium (a fast laptop, files served locally, 9 loads) GenClass 1 is ready 27 ms after the page starts, the text model after 519 ms;
 GenClass 1 adds 16 MB to the page's process, the text model 138 MB. Neither made a task over 50 ms, also not on a processor slowed
 down four times ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
 
-**The text model** (the only model up to `0.3.6`) loads from `0.4.0` only when it is needed: `rt.ask()` or `rt.decide()`,
+**The text model** (the only model up to `0.3.6`) loads from `1.0.0` only when it is needed: `rt.ask()` or `rt.decide()`,
 a standing question, a custom action, diagnosis labels of a plugin, a `vocabulary` of your own, `model: { engine: "text" }`,
 or when GenClass 1's files cannot load. What the rest of this section says about the model is about this one.
 
@@ -427,7 +427,7 @@ observing with no download and no worker.
   Worker writing to a private R2 bucket) and are used to improve the model. One console notice per page says it is on.
 - **By default no text from your page is sent.** Sent: a random per-page session id, versions, mode, device class,
   the app's hostname and id-normalised path, and per decision (every action and veto; detections and other decisions whose
-  diagnosis is not `expected`, from `0.4.0` at most 30 a minute; of the routine ones, one in four and at most 200 per page
+  diagnosis is not `expected`, from `1.0.0` at most 30 a minute; of the routine ones, one in four and at most 200 per page
   load; the summary counts all of them) the trigger, the diagnosis and its confidence, the action and gate, the outcome and latency. The collector
   adds the visitor's coarse country (two letters) and stores no IP address or user agent.
 - **Opt out:** `GenClass.init({ telemetry: false })`, `?genclass=no-telemetry`,
@@ -517,7 +517,7 @@ observing with no download and no worker.
   `e.eventPhase` is 0.
 - **`retry` (heal) with the text model trusts HTTP semantics.** It is offered for idempotent methods, and for POST / PATCH
   only with an idempotency key (`policy.idempotencyHeaders`). An endpoint that is not idempotent despite its method (a `PUT`
-  that appends) can still be retried. With GenClass 1 (`0.4.0`) a write without a key is sent again only when the server said when
+  that appends) can still be retried. With GenClass 1 (`1.0.0`) a write without a key is sent again only when the server said when
   to come back and what is sent is a new value ([API.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions), "Failed writes with Reflex"). A 502 is described to the model as a status usually returned without processing the
   request, which is not always true behind proxies. `hedge` and failure/stall `serve_cached` are fetch-only.
 - **XHR gets fewer repairs than fetch.** Only an asynchronous XHR is retried: with the text model once, a GET or HEAD that
@@ -577,10 +577,10 @@ on npm, with the command that runs it:
 
 ```
   ✔ Version    @genclass/runtime 0.3.0-beta.11 (npm dist-tag beta)
-  ▲ Newer      @genclass/runtime 0.4.0 is on npm (dist-tag latest): run npx @genclass/runtime init instead
+  ▲ Newer      @genclass/runtime 1.0.0 is on npm (dist-tag latest): run npx @genclass/runtime init instead
 ```
 
-It installs its own version (`@genclass/runtime@^0.4.0` today), and a project that already has an older one (a
+It installs its own version (`@genclass/runtime@^1.0.0` today), and a project that already has an older one (a
 `0.2.x`) is upgraded, after the same diff and question. While a version is a prerelease, every command it prints
 names its dist-tag (`@beta`).
 
@@ -610,10 +610,10 @@ Options go in `window.GENCLASS_CONFIG = { ... }` (any `InitOptions`, set before 
 **3. One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.4.0" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-mode="observe"></script>
 ```
 
-It exposes `window.GenClass` and loads the model's files (`0.4.0`), the text model's worker and the overlay on demand from
+It exposes `window.GenClass` and loads the model's files (`1.0.0`), the text model's worker and the overlay on demand from
 the same version; `data-mode`,
 `data-devtools`, `data-telemetry`, `data-token`, `data-scope`, `data-sink` and more configure it
 ([every attribute](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/INSTALL.md#which-attributes-does-the-script-tag-take)).
@@ -732,7 +732,7 @@ The bundler puts the runtime in files of its own, which only those page loads fe
 ```js
 const start = () => {
   const s = document.createElement("script");
-  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@0.4.0"; // keep the version pinned
+  s.src = "https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"; // keep the version pinned
   s.setAttribute("data-mode", "observe");
   s.setAttribute("data-preload", "lazy");
   document.head.appendChild(s);
@@ -784,7 +784,7 @@ loaded in these runs) and slow phones, where that script time is longer.
 - **The first situation of a page load, at once.** With `preload: "lazy"` the model starts downloading at the first
   situation worth a decision, so that one is reported a moment later ([Modes](#modes)), and not at all when the page is
   left before. Leave the option out and the model loads on every sampled page load instead: about 0.7 MB with
-  GenClass 1 (`0.4.0`); with the text model about 13 MB on a first visit and its memory ([Costs](#costs)).
+  GenClass 1 (`1.0.0`); with the text model about 13 MB on a first visit and its memory ([Costs](#costs)).
 
 Measured in observe mode, in Chromium, on that one app; `guard` and `heal` started late are not measured, and
 neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
@@ -1033,7 +1033,7 @@ const prefs = rt.guard("prefs", { get: () => store.prefs, set: (v) => store.setP
 
 | protection | how | works with |
 |---|---|---|
-| delivery `discard` | the response is delivered; its chain's writes to the protected fields are dropped synchronously inside each write, and its other fields apply, and so do steps of the app's own bookkeeping (`0.4.0`: a count of open requests that goes down by one, a list that only gets longer or shorter) | atoms, `rt.guard`, `useGenClassState`, Redux and Zustand adapters, discovered Redux stores. Not offered when every field the response would write is observed only: `defer` still is |
+| delivery `discard` | the response is delivered; its chain's writes to the protected fields are dropped synchronously inside each write, and its other fields apply, and so do steps of the app's own bookkeeping (`1.0.0`: a count of open requests that goes down by one, a list that only gets longer or shorter) | atoms, `rt.guard`, `useGenClassState`, Redux and Zustand adapters, discovered Redux stores. Not offered when every field the response would write is observed only: `defer` still is |
 | late revert | a background `mutation` decision to `discard` reverts the write if it was decided at most 800 ms after the write applied (`LATE_REVERT_MS`), its fields are unchanged since, and no later write of the same chain followed | any GenClass-aware store |
 | `rollback` (heal) | restores the last settled snapshot where every learned relation held | stores GenClass can write |
 | `resync` (heal) | calls your `resync` handler | stores registered with `{ resync }` |
@@ -1144,11 +1144,11 @@ tell the model what a bug looks like.
   allowed to act).
 - **Scope**: `routes` (per-route mode, which can only be lowered), `requests.ignore`, `requests.protect` (endpoints
   never held, retried, cached or discarded), `requests.labels`, `requests.crossOrigin` (requests to
-  another origin are never acted on; `{ own: ["api.example.com"] }`, `0.4.0`, names the hosts that are your own API).
+  another origin are never acted on; `{ own: ["api.example.com"] }`, `1.0.0`, names the hosts that are your own API).
 - **Safety**: `breaker` (automatic downgrade after undos or errors), `shadow` (records what a higher mode would have
   done), `onBeforeAction` (a synchronous veto), `policy.actionLimits`, `policy.holdBudgetMs`.
 - **Reporting and loading**: `sinks`, `session` (tags, never shown to the model), `report: "interventions"`,
-  `rt.summary()`; `model.engine` (`"reflex"`, the default, or `"text"`; `0.4.0`), `model.preload`, and for the text model
+  `rt.summary()`; `model.engine` (`"reflex"`, the default, or `"text"`; `1.0.0`), `model.preload`, and for the text model
   `model.loadIf`, `model.maxDecisionsPerMinute`, `model.unloadAfterIdleMs`.
 
 URL overrides can only lower settings. `?genclass=observe|guard|heal` and `localStorage.genclass` may also raise the
@@ -1186,7 +1186,7 @@ its response callbacks cause. `protectPreset("payments", "auth")` (in JSON confi
 
 ## Ask it questions
 
-The text model answers typed questions about what is happening now. From `0.4.0` the first question loads it (about 13 MB
+The text model answers typed questions about what is happening now. From `1.0.0` the first question loads it (about 13 MB
 on a first visit, [Costs](#costs)) and waits for it, so ask an early one ahead of the moment you need the answer:
 
 ```ts
@@ -1224,14 +1224,14 @@ retraining, which has not been measured
   The interaction-analytics stub measured about 108.5 / 100.4 KB on its branch (§15); `0.3.0-beta.1` to `beta.4` are
   not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23), and `test/bundle.test.ts` keeps them
   under 109.2 KB and 100.95 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
-  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB). GenClass 1 (`0.4.0`), the text
+  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB). GenClass 1 (`1.0.0`), the text
   model's worker, ONNX Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm`
   (3.1 MB brotli; 5.5 MB
-  with WebGPU, per the install tests) is never part of your build. In `0.4.0` the code that writes a situation down moved
+  with WebGPU, per the install tests) is never part of your build. In `1.0.0` the code that writes a situation down moved
   into GenClass 1's file, and the text model's code and the flow expectations out of the script-tag file: 109.2 KB for
   `/auto`, 99.3 KB for the main entry and 112.4 KB for the script-tag file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured
   with Node 22 on the development Mac.
-- **GenClass 1** (`0.4.0`) answers in the same task, so nothing is held while it thinks, and it has
+- **GenClass 1** (`1.0.0`) answers in the same task, so nothing is held while it thinks, and it has
   no per-minute limit. Measured in Chromium on that laptop: median 0.2 ms, longest 2.1 ms (the text model: 81 and 122 ms); the first ones on a page of a real app take a few milliseconds.
 - **Text model:** with onnxruntime-web 1.30 on single-thread WASM, a forward pass takes an estimated 182 / 330 / 599 ms at
   500 / 780 / 1,170 tokens (fitted to runs in Node on the training VM, not in a browser), so about 180 ms per decision
@@ -1249,7 +1249,7 @@ retraining, which has not been measured
 
 ## Content-Security-Policy and self-hosting
 
-**With the default engine (`0.4.0`) only `script-src` matters:** GenClass 1's two files are scripts, from your own origin with a
+**With the default engine (`1.0.0`) only `script-src` matters:** GenClass 1's two files are scripts, from your own origin with a
 bundler, from the script tag's origin otherwise. No `connect-src`, no `'wasm-unsafe-eval'`, no `worker-src` and no model
 files to host. The anonymous diagnostics and a webhook sink need the `connect-src` entries at the end of the list below.
 

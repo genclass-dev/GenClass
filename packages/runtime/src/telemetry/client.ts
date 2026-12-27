@@ -629,7 +629,7 @@ export class TelemetryClient implements TelemetryStatus {
             heldMs: { total: Math.round(rs.heldMs.total), max: Math.round(rs.heldMs.max) },
             denied: { ...rs.denied },
             shadow: { ...rs.shadow },
-            // rt.summary() counts the app's uncaught errors since 0.4.0; that count is not sent (it was always 0 here)
+            // rt.summary() counts the app's uncaught errors since 1.0.0; that count is not sent (it was always 0 here)
             errors: 0,
           }
         : undefined,

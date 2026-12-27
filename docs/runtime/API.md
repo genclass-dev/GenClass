@@ -7,7 +7,7 @@ marked 0.3.0 are not in 0.2.x; an item marked with a beta number (0.3.0-beta.1, 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device,
-and each report comes with its evidence. Since 0.4.0 that is Reflex, a network inside the package that runs in plain
+and each report comes with its evidence. Since 1.0.0 that is Reflex, a network inside the package that runs in plain
 JavaScript and answers at once; the text model (a Web Worker on WebGPU or WASM) is loaded only for questions, actions and
 labels of your own ([Options](#options), `model.engine`). By default it only reports (`observe`): it never holds, delays
 or changes a
@@ -50,8 +50,8 @@ isValidToken(v: unknown): v is string
 | mode | what it does |
 |---|---|
 | `observe` (default) | Watches and reports detections. Never changes execution: nothing is held, no action runs. |
-| `guard` (opt-in) | Also takes *guard-tier* actions at very high confidence: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), and with Reflex `skip` (0.4.0). These withhold, deduplicate or slow something down; they never invent data or fail a request. |
-| `heal` (experimental) | Also takes *heal-tier* actions: `block`, `serve_cached`, `retry`, `hedge`, `rollback`, `resync`, with Reflex `again` (0.4.0), plugin actions. |
+| `guard` (opt-in) | Also takes *guard-tier* actions at very high confidence: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), and with Reflex `skip` (1.0.0). These withhold, deduplicate or slow something down; they never invent data or fail a request. |
+| `heal` (experimental) | Also takes *heal-tier* actions: `block`, `serve_cached`, `retry`, `hedge`, `rollback`, `resync`, with Reflex `again` (1.0.0), plugin actions. |
 
 Kill switch, for "is my app broken or did GenClass change something?":
 
@@ -131,7 +131,7 @@ visitor agrees, `stop()` stops and forgets the tab's recording). Also `data-watc
 interface InitOptions {
   mode?: "observe" | "guard" | "heal";                 // default "observe"; "guard" is opt-in, "heal" experimental; any other value runs as observe, with a warning
   model?: {                                             // or false: no model at all, Reflex neither (observe only)
-    engine?: "reflex" | "text";                         // (0.4.0) default "reflex": the built-in decisions; "text": the text model for everything
+    engine?: "reflex" | "text";                         // (1.0.0) default "reflex": the built-in decisions; "text": the text model for everything
     preload?: "eager" | "idle" | "lazy";                // default "idle": Reflex loads right after init, the text model (engine "text") at idle;
                                                         // "lazy": at the first salient situation, Reflex too
     baseUrl?: string;                                   // text model: directory with model.json (default: jsDelivr CDN)
@@ -139,7 +139,7 @@ interface InitOptions {
     worker?: boolean;                                   // text model: default true
   } | false;
   decider?: DecisionProvider | null;                   // bring your own decision provider instead of the model; it is asked once
-                                                        // `await rt.ready` resolves (0.4.0: a small file is loaded first)
+                                                        // `await rt.ready` resolves (1.0.0: a small file is loaded first)
   report?: "console" | "silent" | ((r: Report) => void); // default "console"
   observe?: Partial<Record<"fetch"|"xhr"|"user"|"errors"|"nav"|"storage"|"perf"|"websocket"|"eventsource"|"timers"|"untrustedEvents", boolean>>;
                                                         // untrustedEvents (default false): record synthetic DOM events (isTrusted false) as user actions (test harnesses)
@@ -194,14 +194,14 @@ interface InitOptions {
                                                         // a throwing predicate = protected; "preset:payments" / "preset:auth" = protectPreset(...)
                                                         // ignore and protect match the URL as sent or with its path as a server routes on it
                                                         // (percent-decoded, no ;params, dot segments and // resolved): /api/check%6Fut is /api/checkout
-    crossOrigin?: "observe" | "ignore" | { own: string[] }; // ["observe"]: passive; own (0.4.0): your own API's hosts, treated as the page's
+    crossOrigin?: "observe" | "ignore" | { own: string[] }; // ["observe"]: passive; own (1.0.0): your own API's hosts, treated as the page's
     labels?: { match: RequestMatcher; label: string }[];// names for reports/sinks ([A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars)
     labelsToModel?: boolean;                            // [false] labels appear in situation text only when true
     correlate?: (r: { url: string; method: string; headers: Record<string, string> }) => string | undefined; // redacted, ≤ 128 chars
   };
   breaker?: { undos?: number; errorsAfterAction?: number; attributionMs?: number; windowMs?: number; downgradeTo?: "observe" | "guard"; persist?: "session" | false } | false;
                                                         // [{2, 3, 5000, 600000, "observe", "session"}]; an action on a subject that had already
-                                                        // failed on its own in the 30 s before is not blamed (0.4.0)
+                                                        // failed on its own in the 30 s before is not blamed (1.0.0)
   shadow?: "guard" | "heal" | false;                    // [false] dry-run gate at a higher mode; Decision.shadow, "shadow" event
   onBeforeAction?: (a: ActionRequest) => boolean | void;// final sync veto (false or throw); counts against the hold budget
   vetoMode?: "enforce" | "report";                      // ["enforce"]; "report" records would-veto and runs the action
@@ -214,7 +214,7 @@ interface InitOptions {
   report?: "console" | "interventions" | "silent" | ((r: Report) => void);    // "interventions": console prints interventions, undos, breaker trips and uncaught errors only
   learn?: { persist?: boolean | "local" | "session"; key?: string; version?: string; maxBytes?: number; // persist [unset: profiles in memory; flows in localStorage when expectations are on; evidence about late answers in sessionStorage; true/"local"/"session": all; false: nothing]; key ["genclass:learn"]; version [session.tags.release]: mismatch discards; maxBytes [200000]
             expectations?: boolean; minSupport?: number; minShare?: number; minSessions?: number }; // [false: opt-in until its false-report rate is measured], [8 in one page load, 20 with stored counts], [0.95], [3 with localStorage, else 1] (docs/runtime/EXPECTATIONS.md)
-  // model: engine ["reflex" (0.4.0): the built-in decisions in the page's own task, from two files of the package itself (about
+  // model: engine ["reflex" (1.0.0): the built-in decisions in the page's own task, from two files of the package itself (about
   //        0.7 MB, loaded after start); "text": the text model for everything]; the rest is about the text model, which "reflex"
   //        loads only for rt.ask(), rt.decide(), standing questions, custom actions and plugin diagnoses, or when its own files
   //        cannot load: loadIf [0.3.0: { minDeviceMemoryGB: 4, saveData: "skip" }: no text model on devices reporting ≤ 2 GB or on Save-Data; () => true forces;
@@ -264,7 +264,7 @@ PayPal, Braintree, Adyen, Klarna, Square; `auth`: login/logout, sign-in/up/out, 
 SAML, OIDC, MFA, 2FA, OTP, passwords, verify). Recommended for payment, checkout and sign-in flows in every mode
 (packages/runtime/INTERCEPTION.md, "Money and identity flows"). Hidden tabs release held items unevaluated; in
 guard and heal they skip background evaluation. In observe (0.3.0, where the possible tier is in force) Reflex decides
-each salient situation at once, as in a visible tab (0.4.0); with the text model it is built at once and decided when the
+each salient situation at once, as in a visible tab (1.0.0); with the text model it is built at once and decided when the
 tab is visible again, reported at the possible tier at most
 (at most 32 wait; a hidden tab never loads or reloads that model; OPTIONS-SPEC §5.1, §5.3).
 
@@ -363,7 +363,7 @@ field, or per item cell of a list joined by id), replace text the user typed sin
 preview centred on the difference), or reload a list without the item a recent create returned.
 
 Many apps keep their data where GenClass cannot see it. For those Reflex also compares overlapping GET requests of one
-endpoint (0.4.0): the words of recent answers with the page's text, also inside open shadow roots, in memory only. When
+endpoint (1.0.0): the words of recent answers with the page's text, also inside open shadow roots, in memory only. When
 it has seen, since this page loaded, that a late answer to this field takes a newer one off the page, a later one can be
 answered with the newer answer (`discard`). Reading the page is limited to about 2% of the time; a page that is too big, or
 may not be read at that moment, gives no evidence.
@@ -544,7 +544,7 @@ type Question =
 rt.on("detect", (d: Detection) => void)      // the model diagnosed a problem: d.detection "likely" (diagnosis != expected, p >= the report gate);
                                              // "possible" ones (0.3.0: p >= gates().possible, below the report gate) only with detect: "possible"
                                              // set explicitly (every decision, with detection set, is on "decide")
-rt.on("decide", (d: Decision) => void)       // every model decision (0.4.0: a second press that is heard, when it is known whether
+rt.on("decide", (d: Decision) => void)       // every model decision (1.0.0: a second press that is heard, when it is known whether
                                              // it or its request is the finding: within 1 s, or when the page is left)
 rt.on("act", (a: ActionRecord) => void)      // every non-passive action that ran (delivery discard: once it dropped a write)
 rt.on("event", (e: RtEvent) => void)         // every traced event
@@ -560,10 +560,10 @@ rt.on("check", (f: CheckFinding) => void)    // a measured visual check was conf
 ```ts
 rt.status: ModelStatus             // { state: "off"|"loading"|"ready"|"error", progress?, device?, variant?, threads?, phase?, error?, ... }
 rt.ready: Promise<void>            // resolves when the model that decides is ready (immediately with no model); reading it starts a lazy load.
-                                   // 0.4.0: also waits for the file that writes a situation down (below), and rejects when it cannot load
+                                   // 1.0.0: also waits for the file that writes a situation down (below), and rejects when it cannot load
 rt.mode: "observe" | "guard" | "heal"
 rt.situation(trigger?): Situation  // what the text model would read: { trigger, subject, state, questions, actions, salient, facts };
-                                   // 0.4.0: until its code is there, a note in `state.trigger` and no facts (await rt.ready first)
+                                   // 1.0.0: until its code is there, a note in `state.trigger` and no facts (await rt.ready first)
 rt.explain(id): Explanation | null // a decision ("d3") or action ("a1") id -> { message, decision, situationText, facts, timeline, answers, action?, changed? }
 rt.holdBudgetMs(): number          // the current hold budget
 rt.situationBudget(): number       // the current situation size in characters
@@ -589,15 +589,15 @@ every observer and restores the globals it wrapped.
 
 | trigger | when | actions (passive first) |
 |---|---|---|
-| `delivery` | a response (fetch/XHR) or a WebSocket/EventSource message is about to reach the app and, judged from its body (read from a clone), would change newer data already applied (no newer request of the same signature in flight), put back the value of an unconfirmed local change, or replace text the user typed since the request started; or, with Reflex (0.4.0), another request of its endpoint or a write overlapped it and no visible state explains it | `deliver`, `discard`, `defer` (only where visible state is at stake); Reflex only: `again` |
+| `delivery` | a response (fetch/XHR) or a WebSocket/EventSource message is about to reach the app and, judged from its body (read from a clone), would change newer data already applied (no newer request of the same signature in flight), put back the value of an unconfirmed local change, or replace text the user typed since the request started; or, with Reflex (1.0.0), another request of its endpoint or a write overlapped it and no visible state explains it | `deliver`, `discard`, `defer` (only where visible state is at stake); Reflex only: `again` |
 | `mutation` | a salient state write not covered by a delivery decision (decided in the background unless `holdWrites`) | `apply`, `discard`, `defer` |
 | `request` | a fetch/XHR is about to be sent | `send`, `coalesce`, `delay`, `block`, `serve_cached` |
 | `failure` | a request failed (network, timeout, 5xx, 429, 408) before the app sees it | `deliver`, `retry`, `serve_cached` |
 | `stall` | a request has been in flight longer than max(4 × median, 2 × p95, 500 ms) of its signature's successful completions in this page load (a baseline needs 5), or 10 s while it has no baseline yet | `wait`, `hedge`, `serve_cached` |
-| `inconsistency` | a learned relation between fields broke; or, with Reflex (0.4.0), a write failed after the page had already shown its change, and the page still shows it | `ignore`, `rollback`, `resync` |
+| `inconsistency` | a learned relation between fields broke; or, with Reflex (1.0.0), a write failed after the page had already shown its change, and the page still shows it | `ignore`, `rollback`, `resync` |
 | `transition` | an operation changed state unlike it usually does | `ignore`, `rollback`, `resync` |
 | `error` | an uncaught error or unhandled rejection (reported as the fact it is in any case, without a decision: [below](#reports-explain-and-undo)); the question is only whether to roll back what it left half done | `ignore`, `rollback` |
-| `press` | Reflex only (0.4.0): the visitor presses the same control again within 0.3 s, or what stands in its place now, and the first press made the app send something | `hear`; Reflex only: `skip` |
+| `press` | Reflex only (1.0.0): the visitor presses the same control again within 0.3 s, or what stands in its place now, and the first press made the app send something | `hear`; Reflex only: `skip` |
 
 A slow request is asked about through `stall`, not `delivery`. A `delivery` decision is about a response overwriting
 newer, pending or typed state: a response with no such conflict is delivered without a decision however long it took
@@ -611,24 +611,24 @@ threshold is at least twice it.
 
 | action | tier | effect |
 |---|---|---|
-| `discard` | guard | delivery: deliver it, but drop the state changes its operation makes over newer data (`ActionRecord.dropped` lists them; undo: apply them now; 0.4.0: reported and counted when the first write is dropped, and not at all when the app leaves the late answer out by itself); steps of the app's own bookkeeping go through (0.4.0: a count of open requests that goes down by one, a sum of what the answers cost, a list that only gets longer or shorter or loses its oldest entry, a part of a list or an object that nobody else changed since the request was sent). mutation: revert exactly that write, but for such steps, if decided ≤ 800 ms after it applied, nothing overwrote it and its operation wrote nothing else since (undo: re-apply); with `holdWrites`, drop the held write. delivery without visible state (0.4.0): the app gets the newer answer once more in place of the late older one (`x-genclass: newer`; no undo), only for a fetch GET and only after it was seen, since this page loaded, on this route and in this field, that a late answer takes the newer one off the page |
+| `discard` | guard | delivery: deliver it, but drop the state changes its operation makes over newer data (`ActionRecord.dropped` lists them; undo: apply them now; 1.0.0: reported and counted when the first write is dropped, and not at all when the app leaves the late answer out by itself); steps of the app's own bookkeeping go through (1.0.0: a count of open requests that goes down by one, a sum of what the answers cost, a list that only gets longer or shorter or loses its oldest entry, a part of a list or an object that nobody else changed since the request was sent). mutation: revert exactly that write, but for such steps, if decided ≤ 800 ms after it applied, nothing overwrote it and its operation wrote nothing else since (undo: re-apply); with `holdWrites`, drop the held write. delivery without visible state (1.0.0): the app gets the newer answer once more in place of the late older one (`x-genclass: newer`; no undo), only for a fetch GET and only after it was seen, since this page loaded, on this route and in this field, that a late answer takes the newer one off the page |
 | `defer` | guard | hold the response/message (or held write) until related requests finish, then decide again (twice at most); a response only where visible state is at stake |
 | `coalesce` | guard | do not send; reuse the response of the identical request in flight or just finished (`x-genclass: coalesced`). See "Merging identical requests" below |
-| `delay` | guard | wait min(250 ms · 2^failure streak, 8 s), then send. Never offered to Reflex (0.4.0): it waits for a time nobody named |
+| `delay` | guard | wait min(250 ms · 2^failure streak, 8 s), then send. Never offered to Reflex (1.0.0): it waits for a time nobody named |
 | `block` | heal | do not send; answer 503 (`x-genclass: blocked`) |
-| `serve_cached` | heal | answer with the last good response for this GET (`x-genclass: cached`; ≤ 256 KB, ≤ 64 entries, memory only). Before a request is sent only while its endpoint is failing or the browser is offline, and not while the same request is already on its way (0.4.0) |
-| `retry` | heal | re-send after min(200 ms · 2^(attempt-1), 5 s) when the body can be replayed and repeating is safe by HTTP semantics: GET, HEAD, OPTIONS, PUT, DELETE, or another method (POST, PATCH, ...) only when the request carries an idempotency key header (`policy.idempotencyHeaders`; request ids and tracing headers are not keys) or, opt-in, a JSON body field named in `policy.idempotencyBodyFields`. When the second copy is told that the first one did the work (412; 404 or 410 for a DELETE), the app gets the first failure (0.4.0, event `retry.first`). With Reflex a read waits for `Retry-After` when that is longer (up to 8 s), and fewer writes are sent again, see "Failed writes with Reflex" below |
-| `hedge` | heal | send a second identical GET and use whichever answers first (`cache: "reload"` unless the app set `cache`: with the default Chrome lets it wait up to 20 s for the first one; 0.4.0). With Reflex only where the server lets its answers be kept (`Cache-Control: max-age` and its kind): another GET may do something of its own, such as handing out the next ticket |
+| `serve_cached` | heal | answer with the last good response for this GET (`x-genclass: cached`; ≤ 256 KB, ≤ 64 entries, memory only). Before a request is sent only while its endpoint is failing or the browser is offline, and not while the same request is already on its way (1.0.0) |
+| `retry` | heal | re-send after min(200 ms · 2^(attempt-1), 5 s) when the body can be replayed and repeating is safe by HTTP semantics: GET, HEAD, OPTIONS, PUT, DELETE, or another method (POST, PATCH, ...) only when the request carries an idempotency key header (`policy.idempotencyHeaders`; request ids and tracing headers are not keys) or, opt-in, a JSON body field named in `policy.idempotencyBodyFields`. When the second copy is told that the first one did the work (412; 404 or 410 for a DELETE), the app gets the first failure (1.0.0, event `retry.first`). With Reflex a read waits for `Retry-After` when that is longer (up to 8 s), and fewer writes are sent again, see "Failed writes with Reflex" below |
+| `hedge` | heal | send a second identical GET and use whichever answers first (`cache: "reload"` unless the app set `cache`: with the default Chrome lets it wait up to 20 s for the first one; 1.0.0). With Reflex only where the server lets its answers be kept (`Cache-Control: max-age` and its kind): another GET may do something of its own, such as handing out the next ticket |
 | `rollback` | heal | inconsistency: restore the involved stores to their last consistent snapshot; error/transition: restore only the fields the operation's own chain wrote to their earlier values (undo: restore the replaced values) |
-| `resync` | heal | call the store's `resync` handler, also for a change that was shown before it was saved, when the save failed (Reflex, 0.4.0) |
-| `again` | heal | Reflex only (0.4.0): let the older data through and, when the page falls back to it, show the newest once more |
-| `skip` | guard | Reflex only (0.4.0): keep the second press of a double click from the page, because it was not meant. See "Second presses" below |
+| `resync` | heal | call the store's `resync` handler, also for a change that was shown before it was saved, when the save failed (Reflex, 1.0.0) |
+| `again` | heal | Reflex only (1.0.0): let the older data through and, when the page falls back to it, show the newest once more |
+| `skip` | guard | Reflex only (1.0.0): keep the second press of a double click from the page, because it was not meant. See "Second presses" below |
 
 The two marked "Reflex only" need what its lazy files see on the page. `REFLEX_ACTIONS` lists them by trigger. The text
 model and a decider of your own are never offered them. `policy.allow`, `policy.deny`, `onBeforeAction`, the limits and
 the breaker treat them like the others.
 
-**Second presses** (`skip`, 0.4.0). A double click can make a page do everything twice. It can also do what nobody asked
+**Second presses** (`skip`, 1.0.0). A double click can make a page do everything twice. It can also do what nobody asked
 for: take the like back, or delete the row that moved up under the pointer. So Reflex is asked about the second press
 itself, before the page hears of it. A skipped press ends in GenClass's own listener on `window`: no listener of the page
 hears it, and the browser does not follow the link, tick the box or send the form.
@@ -662,7 +662,7 @@ hears it, and the browser does not follow the link, tick the box or send the for
 - The app's own actions and standing questions cannot be `on: ["press"]`: they need the text model, and a press cannot wait.
   They are left out.
 
-**Merging identical requests** (`coalesce`, 0.4.0):
+**Merging identical requests** (`coalesce`, 1.0.0):
 
 - *Reads* can share one answer when they are identical and the second is sent while the first is under way, or up to 2 s
   after it was answered. With Reflex, a read never gets an answer that was asked for before a write of this page to its own
@@ -684,7 +684,7 @@ hears it, and the browser does not follow the link, tick the box or send the for
   while there is no baseline), counted from the start of the twin, and at least 500 ms. This wait is not part of
   `policy.holdBudgetMs`.
 - *Where the text model or your own decider decides*, no press is asked about, and two alike writes may be merged, as before
-  0.4.0. Not when the same code sent both, one after the other or in one go; when another write to that address went out in
+  1.0.0. Not when the same code sent both, one after the other or in one go; when another write to that address went out in
   between; when the answer already led to another write; when the visitor asked for it again after its answer was there; or
   when the same write went through before on this page (+1, +1, +1). Both callers get the one answer, so an app without a
   guard of its own still adds the row twice on the page. Name addresses where repeats are deliberate, and those where one
@@ -724,7 +724,7 @@ arrived or the app has a `readystatechange` listener or handler. Where the mode 
 at all. The second request goes out on an XHR of GenClass's own; until it ends the app's XHR looks under way
 (`readyState` 1, status 0), then it reads through to that one.
 
-**Failed writes with Reflex (0.4.0; fetch and asynchronous XHR).** `retry` sends the write again 400 ms after the failure,
+**Failed writes with Reflex (1.0.0; fetch and asynchronous XHR).** `retry` sends the write again 400 ms after the failure,
 and once more 800 ms after that (later when Retry-After says so), all of it within 8 s; the app gets the first good answer,
 otherwise the first failure, also when a repeat is told 401, 404, 409 or 412. It is possible only for these:
 
@@ -752,12 +752,12 @@ browser is offline, for a kind of write the app was seen to send again by itself
 were in vain. What is known about writes stays in memory.
 
 Two requests are "identical" when method, URL, headers (tracing ids such as `traceparent` or `x-request-id`
-excluded) and body content match, and for fetch also `credentials`, `cache`, `mode` and `redirect` (0.4.0). Bodies
+excluded) and body content match, and for fetch also `credentials`, `cache`, `mode` and `redirect` (1.0.0). Bodies
 GenClass cannot read cheaply (streams, files, bodies over 64 KB) never
 match anything.
 
 A fetch that goes out after your call returned (held, retried, hedged, asked again) is sent as it was at the call: GenClass
-copies the options, headers and body then, so an app may reuse its `URLSearchParams` or `FormData` at once (0.4.0). What
+copies the options, headers and body then, so an app may reuse its `URLSearchParams` or `FormData` at once (1.0.0). What
 cannot be copied cheaply (a stream, a buffer over 1 MB) is neither held nor sent again. When an `AbortSignal.timeout()` of
 your own runs out only because GenClass held an answer that was there in time, you get that answer, marked
 `x-genclass: held`.
@@ -782,7 +782,7 @@ interface PolicyOptions {
 ```
 
 Thresholds: the model's action probabilities are calibrated against the gate it ships with (`gate` in Reflex's weights
-file or the text model's meta.json, visible as `runtime.status.gate`). Reflex, the default since 0.4.0, and the text
+file or the text model's meta.json, visible as `runtime.status.gate`). Reflex, the default since 1.0.0, and the text
 model 0.2.0 both ship a
 gain gate with three profiles (the text model's margins and report values are in the
 [model card](../../packages/runtime-model/MODEL_CARD.md)). Two gate kinds exist:
@@ -794,13 +794,13 @@ gain gate with three profiles (the text model's margins and report values are in
   probable permitted action a, ĝ(a) = tauGain · ln(p(a) / p(passive)) estimates its gain over the passive action in
   cost units; a runs when ĝ(a) is above its tier's margin (defaults 2 / 2; tauGain default 1). Probabilities are
   clamped to ≥ 1e-6; when the model gives no probability for the passive action, the mass it left over is used.
-`report` is the probability from which a named problem is reported. `reportBy: { [trigger]: p }` (0.4.0) replaces it
+`report` is the probability from which a named problem is reported. `reportBy: { [trigger]: p }` (1.0.0) replaces it
 for a kind of moment: a failed request is never healthy, a write that is about to be applied nearly always is, so one
 number for both names too little of the first or too much of the second. `reportOwn: { ["trigger/diagnosis"]: p }`
-(0.4.0) replaces it for one name in one kind of moment: "failing" about a request is mostly right where "overload" is
+(1.0.0) replaces it for one name in one kind of moment: "failing" about a request is mostly right where "overload" is
 wrong as often as right. Reflex sets `reportBy` to 1 for the kinds of moments that may be healthy, so that there only the
 names with a limit of their own are told. `policy.thresholds.report` overrides all of them.
-`guardInHeal: { default, byTrigger? }` (0.4.0) is the value the guard-tier actions (`discard`, `defer`, `coalesce`,
+`guardInHeal: { default, byTrigger? }` (1.0.0) is the value the guard-tier actions (`discard`, `defer`, `coalesce`,
 `delay`) need while the effective mode is heal: an app that chose heal accepts more risk, so it can be lower than `guard`
 and never raises it. Your own `policy.thresholds.guard` still wins. `runtime.gates(trigger)` shows the value in force for
 the mode you are in. A margin may be set so high that no answer reaches it: that action does not run in that tier on that
@@ -828,7 +828,7 @@ action is above its tier's margin); the model's top diagnosis is not
 minute, 10 per subject a minute, 200 per session); the `onBeforeAction` hook, if any, does not veto it; the
 decision arrived within the hold budget (a late `discard` may still revert the write, see State). While the model
 (Reflex: its two files) is loading, everything proceeds unchanged: nothing is held and nothing is acted on later. What
-went wrong then is still reported, in every mode and at the normal report level (0.4.0): a salient situation is kept as
+went wrong then is still reported, in every mode and at the normal report level (1.0.0): a salient situation is kept as
 it was at its trigger and decided once the model is ready, for the report only (`decision.loading`; `decision.at` is the
 time it happened, and `ran` the passive action). At most 32 wait, the oldest is dropped; all are dropped when the model
 does not come or the page is left. A lazy model starts loading at the first one, and an idle-unloaded one
@@ -858,14 +858,14 @@ in `rt.explain(id)`; it reaches the devtools as a dimmed card left out of the co
 `decision.detection: "possible"`. It reaches `rt.on("detect")`, `rt.on("report")` and a `report` function only when
 `detect: "possible"` is set explicitly (so an app wired to them gets what it got in 0.2.x), and sinks only with
 `possible: true`. A situation decided late because the tab was hidden (OPTIONS-SPEC §5.3) is reported at the possible
-tier at most; one that happened while the model loaded has the tier it would have had then (0.4.0).
-In observe (0.4.0), a detection about a delivered response waits for what the page does with it (the response itself never waits):
+tier at most; one that happened while the model loaded has the tier it would have had then (1.0.0).
+In observe (1.0.0), a detection about a delivered response waits for what the page does with it (the response itself never waits):
 when the page writes state from it, or was seen to show it in place of a newer answer, it is reported as decided; when it did neither a second after the body was read
 (two when a request it started because of the response was answered meanwhile), as a correct page does with an old
 answer, it is a possible one with `decision.wroteNothing: true` and "The page wrote nothing from this response." in its
 line. When that cannot be told (such a request is still unanswered, the body is not JSON or was not read, the page is
 hidden or left, CONTRACT §8), it is reported as decided.
-Requests the browser breaks off because the visitor leaves the page are not failures and are not reported (0.4.0). A network error
+Requests the browser breaks off because the visitor leaves the page are not failures and are not reported (1.0.0). A network error
 right after a navigation began is therefore reported once the page has stayed for 10 seconds, and any network error in Safari after one second (CONTRACT §8).
 `rt.on("decide")` and `rt.on("shadow")` fire then, once; until then `decision.detection` is unset in `rt.decisions()`
 and in a standing question's `onAnswer`. A page that writes an answer straight into its HTML looks the same, so look at
@@ -894,7 +894,7 @@ report (a learned step that did not happen) carries no decision: its evidence is
 `report.expectation` and the console group prints them. A `check` report (a measured visual check, see "Measured
 visual checks") carries no decision either: `report.check` is the finding.
 
-**Uncaught errors** (0.4.0) are facts, so no model is asked and nothing is done about them. An error that reaches the
+**Uncaught errors** (1.0.0) are facts, so no model is asked and nothing is done about them. An error that reaches the
 window, a promise rejection nobody handles, and what you give to `rt.reportError()` each give one `error` report, in
 every mode but off, also while the model loads or where there is none:
 
@@ -958,7 +958,7 @@ created on, normalised as telemetry sends it: id-like and email segments as `:id
 (paths), `reason`, `shadow`, `correlationId`, and with `evidence: true` the redacted `message`,
 `subject` and `timeline` (URL query and fragment values as `…`; timeline lines can hold short fragments of app data,
 as the console does: a store value summary, an error message, text typed into an ordinary input). Records of kind
-`error` (0.4.0; `error`: how, name, source, count, and with `evidence: true` the message) and `check` come only to a sink
+`error` (1.0.0; `error`: how, name, source, count, and with `evidence: true` the message) and `check` come only to a sink
 whose `kinds` lists them. Two vendor-neutral
 adapters keep the records on your side, with no dependencies, each a function returning that sink shape, never
 throwing, and sending nothing beyond the record. Each takes `kinds`, `sampleRate`, `evidence` (default true; false
@@ -1399,7 +1399,7 @@ interface Decision {
   gateKind?: "mass" | "gain"; threshold?: number /* mass gate: what mass was compared with */;
   gain?: number; margin?: number /* gain gate: ĝ of the candidate and its tier margin */; thresholdSource?: "policy" | "model" | "default";
   detection?: "likely" | "possible" /* 0.3.0: set on detections (see "Reports, explain and undo") */;
-  wroteNothing?: true /* 0.4.0, observe: the page wrote no state from the delivered response, nor was seen to show it; "possible" at most */;
+  wroteNothing?: true /* 1.0.0, observe: the page wrote no state from the delivered response, nor was seen to show it; "possible" at most */;
 }
 type Detection = Decision;
 interface ActionRecord { id: string; decisionId: string; action: string; tier; trigger; subject: string; at: number; ok: boolean; error?: string; changed: string; undo?: () => void; late?: boolean; dropped?: string[] /* delivery discard: fields dropped */ }

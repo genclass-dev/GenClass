@@ -51,7 +51,7 @@ export type TriggerKind =
   | "transition"
   | "error"
   | "ask"
-  /** The same thing pressed once more (0.4.0; only the Reflex model decides about these). */
+  /** The same thing pressed once more (1.0.0; only the Reflex model decides about these). */
   | "press";
 
 export interface ModelStatus {
@@ -1660,7 +1660,7 @@ export interface Decision {
   diagnosisProbabilities: Record<string, number>;
   /**
    * The action the model chose (highest probability): a built-in name (BUILTIN_ACTIONS; `again` and
-   * `skip` are Reflex's own, 0.4.0) or one of the app's.
+   * `skip` are Reflex's own, 1.0.0) or one of the app's.
    */
   action: string;
   /** probabilities[action]. */

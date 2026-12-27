@@ -4,7 +4,7 @@ GenClass Runtime is a client-side intelligence layer for web apps. It runs entir
 observes what the app is doing (user actions, async operations, network, state changes, errors, timing,
 causality, recent history), turns the current situation into a typed-question request for a local GenClass
 model, and acts on the answer through safe, generic, extensible
-actions. Since 0.4.0 the built-in questions are answered by Reflex, a small network inside the package (section 10.1); the
+actions. Since 1.0.0 the built-in questions are answered by Reflex, a small network inside the package (section 10.1); the
 text model (ONNX on WebGPU/WASM, cached in the browser) is loaded only for questions that need words (section 10).
 
 ```ts
@@ -53,7 +53,7 @@ positives.** Three things kill the product, and the design answers each:
    action also requires the model's own diagnosis to say something is wrong; false-intervention rate on clean
    runs is a first-class metric in the sim test split and in every demo.
 2. **Performance.** Tiered detection: generic facts and learned baselines run always and cost ~nothing; the
-   model is consulted only for salient situations (triage). The default engine (Reflex, 0.4.0) answers in the same task,
+   model is consulted only for salient situations (triage). The default engine (Reflex, 1.0.0) answers in the same task,
    in plain JavaScript, so nothing waits for it. The text model runs in a worker, loads only when something needs it, and
    is cached. Its target: a small runtime-specialist model (pruned vocabulary + int8 embeddings, ≤ 25 MB q8).
 3. **Magic without observability.** Developers must see exactly what GenClass observed and what it changed:
@@ -93,7 +93,7 @@ packages/runtime/            @genclass/runtime (the library)          owner: COR
   src/plugins.ts             plugin API
   src/adapters/              react.ts, redux.ts, zustand.ts                       owner: CORE
   src/devtools/              in-page overlay panel (shadow DOM, vanilla)          owner: CORE
-  src/reflex/                the default engine (0.4.0): start.ts (first-load stub), index.ts, net.ts, features.ts,
+  src/reflex/                the default engine (1.0.0): start.ts (first-load stub), index.ts, net.ts, features.ts,
                              weights.ts (generated), senses.ts and the senses: late.ts (overlapping answers),
                              press.ts (changes shown before they were saved), second.ts (the second press of a
                              button), writes.ts (failed writes); lazy files  owner: MODEL
@@ -124,7 +124,7 @@ export function createRuntime(options?: CreateOptions): Runtime;   // advanced/h
 interface InitOptions {
   mode?: "observe" | "guard" | "heal";       // default "observe" (§13, 2026-10-08). observe never changes execution.
   model?: {
-    engine?: "reflex" | "text";              // 0.4.0: default "reflex" (section 10.1); the fields below are the text
+    engine?: "reflex" | "text";              // 1.0.0: default "reflex" (section 10.1); the fields below are the text
                                              // model's, except that preload "lazy" delays Reflex too
     baseUrl?: string;                        // directory holding model.json (default: CDN of @genclass/runtime-model@<pinned>)
     device?: "auto" | "webgpu" | "wasm";     // default auto (webgpu+fp16 if shader-f16, else wasm+q8)
@@ -318,13 +318,13 @@ Trigger kinds and their **applicable built-in actions** (the first is the passiv
 |---|---|---|
 | `mutation` | a state write about to apply (held) | `apply`, `discard`, `defer` |
 | `request` | a fetch/XHR about to be sent | `send`, `coalesce`*, `delay` (not with Reflex), `block`, `serve_cached`* |
-| `delivery` | a response or message about to reach the app | `deliver`, `discard`*, `defer`*, with Reflex `again`* (0.4.0) |
+| `delivery` | a response or message about to reach the app | `deliver`, `discard`*, `defer`*, with Reflex `again`* (1.0.0) |
 | `failure` | a request failed (network error, timeout, 5xx, 429, 408) before the app sees it | `deliver`, `retry`*, `serve_cached`* |
 | `stall` | an in-flight request is far past its learned latency | `wait`, `hedge`* , `serve_cached`* |
 | `inconsistency` | a learned invariant broke at a settled point | `ignore`, `rollback`*, `resync`* |
 | `transition` | a completed op's state transition differs from its learned profile | `ignore`, `rollback`*, `resync`* |
-| `error` | uncaught error / unhandled rejection (0.4.0: also a report line of its own, a fact without a decision) | `ignore`, `rollback`* |
-| `press` | with Reflex (0.4.0): the visitor presses the same control again within 0.3 s and the first press made the app send something | `hear`, `skip`* |
+| `error` | uncaught error / unhandled rejection (1.0.0: also a report line of its own, a fact without a decision) | `ignore`, `rollback`* |
+| `press` | with Reflex (1.0.0): the visitor presses the same control again within 0.3 s and the first press made the app send something | `hear`, `skip`* |
 | `ask` | developer question | (no actions) |
 
 `*` = only offered when applicable (an identical request exists; a cached good response exists; the body is
@@ -373,20 +373,20 @@ state must pack to ≤ 1,000 tokens with the GenClass tokenizer; truncate timeli
 | `discard` | guard | drop this write and keep the current state | drop; `set` caller is not notified; undo = apply it now |
 | `defer` | guard | hold this write until the related in-flight operations finish, then decide again | re-trigger when they settle (max 2 defers, then apply) |
 | `send` | passive | send the request now | pass through |
-| `coalesce` | guard | do not send; reuse the result of the identical request that is in flight or just finished | share a clone of that response; with Reflex never a write, except the renewal of a login that several requests refused with a 401 ask for, at an address where each earlier renewal on this page brought another refresh token in place of the one it was sent with (API.md), and never a read whose twin was asked for before a write of this page to its own origin was done (0.4.0); with the text model or an app's own decider not for writes one piece of code sent in a row or in one go, across another write to that address, nor an answer that already led to another write, nor a write the user asked for again after its answer was there, or one that went through before on this page (0.4.0); a twin that hangs is not waited for longer than 8 s (0.4.0: less where a repeat is safe) |
+| `coalesce` | guard | do not send; reuse the result of the identical request that is in flight or just finished | share a clone of that response; with Reflex never a write, except the renewal of a login that several requests refused with a 401 ask for, at an address where each earlier renewal on this page brought another refresh token in place of the one it was sent with (API.md), and never a read whose twin was asked for before a write of this page to its own origin was done (1.0.0); with the text model or an app's own decider not for writes one piece of code sent in a row or in one go, across another write to that address, nor an answer that already led to another write, nor a write the user asked for again after its answer was there, or one that went through before on this page (1.0.0); a twin that hangs is not waited for longer than 8 s (1.0.0: less where a repeat is safe) |
 | `delay` | guard | wait before sending, backing off so the service can recover | wait min(250 ms · 2^streak, 8 s), then send |
 | `block` | heal | do not send; fail this request immediately | resolve with a 503 `Response`, header `x-genclass: blocked` (XHR: status 503) |
-| `serve_cached` | heal | answer with the last successful response for this request instead; before a request is sent only while its endpoint is failing or the browser is offline, and no identical request is on its way (0.4.0) | cached clone, header `x-genclass: cached` |
+| `serve_cached` | heal | answer with the last successful response for this request instead; before a request is sent only while its endpoint is failing or the browser is offline, and no identical request is on its way (1.0.0) | cached clone, header `x-genclass: cached` |
 | `deliver` | passive | pass the failure to the application as it is | pass through |
 | `retry` | heal | retry the request after a short backoff | re-issue (same input), backoff min(200 ms · 2^attempt, 5 s); the retry is a new attempt |
 | `wait` | passive | keep waiting for the request | none |
 | `hedge` | heal | send a second identical request and use whichever answers first | idempotent GETs only |
 | `ignore` | passive | leave the state as it is | none |
 | `rollback` | heal | restore the affected state to its last consistent snapshot | write snapshot back (cause = genclass op); undo = restore the pre-rollback values |
-| `resync` | heal | reload the affected state from its source | call the store's `resync` handler, also for a change shown before it was saved (0.4.0) |
-| `again` | heal | (Reflex only, 0.4.0) let it through and, when the page falls back to older data, show the newest once more | hand the newest over once more |
-| `hear` | passive | (Reflex only, 0.4.0) pass the press on to the page | none |
-| `skip` | guard | (Reflex only, 0.4.0) keep this second press from the page: it was not meant | end the event in the capture phase of `window`, before its listener returns. The press is gone: GenClass never presses anything itself, whatever becomes of the first one. Asked only about a press less than 0.3 s after the one before it; every later one is heard |
+| `resync` | heal | reload the affected state from its source | call the store's `resync` handler, also for a change shown before it was saved (1.0.0) |
+| `again` | heal | (Reflex only, 1.0.0) let it through and, when the page falls back to older data, show the newest once more | hand the newest over once more |
+| `hear` | passive | (Reflex only, 1.0.0) pass the press on to the page | none |
+| `skip` | guard | (Reflex only, 1.0.0) keep this second press from the page: it was not meant | end the event in the capture phase of `window`, before its listener returns. The press is gone: GenClass never presses anything itself, whatever becomes of the first one. Asked only about a press less than 0.3 s after the one before it; every later one is heard |
 
 "Reflex only": offered when the decider has senses (`decider.senses`), never in a text model's situation, whose text is
 frozen (section 0).
@@ -425,19 +425,19 @@ interface ModelGate {
   kind?: "mass" | "gain";      // "mass" (default): the summed probability above; "gain": tauGain · ln(p(action) / p(passive))
   tauGain?: number;            // the scale of the estimated gain, in cost units
   report?: number;             // probability a diagnosis needs to be a likely detection
-  reportBy?: { [trigger]: number };                           // 0.4.0: the same per trigger; wins over `report`
+  reportBy?: { [trigger]: number };                           // 1.0.0: the same per trigger; wins over `report`
   guard?: { default?: number; byTrigger?: { [trigger]: number } };  // probability (mass) or margin (gain)
   heal?: { default?: number; byTrigger?: { [trigger]: number } };
-  guardInHeal?: { default?: number; byTrigger?: { [trigger]: number } };   // 0.4.0, see below
-  reportOwn?: { ["trigger/diagnosis"]: number };              // 0.4.0: the same for one name in one kind of moment; wins over both
-  reportFlip?: number;         // 0.4.0: the report threshold after an older answer was seen to take the newer one off the page
-  price?: { guard?: number; heal?: number; [trigger]?: number };   // 0.4.0, gain, per mode or for one trigger: this times p(expected) is added to the margin
-  own?: { guard?: { ["trigger/action"]: number }; heal?: { ... } };   // 0.4.0, gain, per mode: a higher margin of one action
+  guardInHeal?: { default?: number; byTrigger?: { [trigger]: number } };   // 1.0.0, see below
+  reportOwn?: { ["trigger/diagnosis"]: number };              // 1.0.0: the same for one name in one kind of moment; wins over both
+  reportFlip?: number;         // 1.0.0: the report threshold after an older answer was seen to take the newer one off the page
+  price?: { guard?: number; heal?: number; [trigger]?: number };   // 1.0.0, gain, per mode or for one trigger: this times p(expected) is added to the margin
+  own?: { guard?: { ["trigger/action"]: number }; heal?: { ... } };   // 1.0.0, gain, per mode: a higher margin of one action
   profiles?: { cautious?; balanced?; eager? };                // the same fields per aggressiveness profile
 }
 ```
 
-`guardInHeal` (0.4.0) is the value the guard-tier actions (`discard`, `defer`, `coalesce`, `delay`) need while the
+`guardInHeal` (1.0.0) is the value the guard-tier actions (`discard`, `defer`, `coalesce`, `delay`) need while the
 effective mode is `heal`: an app that chose heal accepts more risk, so it may be lower than `guard`. It only ever lowers
 (the smaller of the two counts), and an app's own `policy.thresholds.guard` wins over both. `rt.gates()` returns the
 values in force, `rt.gates(trigger)` those of one trigger.
@@ -468,7 +468,7 @@ mutation of its own. Until the report the decision is in
 `decisions()`, and passed to `onAnswer`, without `detection`. The response is never delayed, and no action gate reads
 any of it.
 
-**A request the browser breaks off because the page is left is no failure** (0.4.0; every mode). The page hears a network
+**A request the browser breaks off because the page is left is no failure** (1.0.0; every mode). The page hears a network
 error then: Chromium does this in the task that fires `pagehide`, before or after it; WebKit, and Firefox before version 164,
 as soon as the navigation starts, long before `pagehide`. So between `pagehide` and `pageshow` a network error ends its
 request as `aborted`: no decision, no failure in what is learned, and the app gets its error as it is. For every other
@@ -500,7 +500,7 @@ interface DecisionProvider {
   evaluate(req: { trigger: TriggerKind; state: JevState; questions: Record<string, Question> }): Promise<Record<string, Answer>>;
   onStatus?(fn: (s: ModelStatus) => void): () => void;
   dispose?(): void;
-  // 0.4.0, optional: an engine that answers in the same task (Reflex). `live` gives it the runtime's own numbers.
+  // 1.0.0, optional: an engine that answers in the same task (Reflex). `live` gives it the runtime's own numbers.
   read?(live: LiveTrace): unknown;
   now?(req: EvaluateRequest, live: LiveTrace): Record<string, Answer> | null;   // null: ask `evaluate` instead
   asks?(): Promise<void>;                                // what an app's own question waits for (the text model)
@@ -527,7 +527,7 @@ interface StandingQuestion { id: string; on: TriggerKind[]; question: Question; 
 
 ## 10. Text model (`src/model/**`, owner MODEL)
 
-Since 0.4.0 it is loaded only when something needs words (section 10.1) or with `model.engine: "text"`.
+Since 1.0.0 it is loaded only when something needs words (section 10.1) or with `model.engine: "text"`.
 
 Port of the GenClass extension engine (`research/extension/genclass/src/core/{engine,packer,tokenizer,serialize,pyutil,runtime}.js`,
 read-only reference) to TypeScript,
@@ -544,7 +544,7 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
 - Preload modes (`eager` | `idle` via `requestIdleCallback` with a timeout fallback | `lazy` on the first
   `evaluate`/`ready`; these are the modes with `engine: "text"`); a decision requested while the model is still loading fails open immediately (passive). A
   salient situation raised while the model loads or reloads is kept as it was and decided once the model is ready, for the
-  report only, in every mode (0.4.0); in observe with the possible tier in force, one raised while the tab is hidden is
+  report only, in every mode (1.0.0); in observe with the possible tier in force, one raised while the tab is hidden is
   kept until the tab is visible, at the possible tier at most (0.3.0). At most 32 wait, oldest first. Such a decision
   never acts. A hidden tab never loads or reloads the model (OPTIONS-SPEC §5.3).
 - Size target for the runtime model: ≤ 25 MB q8 (lead prunes the vocabulary and quantises embeddings at export;
@@ -553,7 +553,7 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
 - Until the runtime model exists, develop against the v0.1 GenClass ONNX
   (`https://github.com/MeharPro/GenClass/releases/download/v0.1.0/`, files listed in `research/extension/genclass/src/model/model.json`).
 
-### 10.1 Reflex, the default engine (`src/reflex/**`, 0.4.0)
+### 10.1 Reflex, the default engine (`src/reflex/**`, 1.0.0)
 
 - **What it is.** A small fully connected network (about 440,000 parameters of 6 bits) in plain JavaScript. It answers the two
   built-in questions (`action`, `diagnosis`) in the caller's task: no worker, no WebAssembly, no ONNX Runtime, no queue,

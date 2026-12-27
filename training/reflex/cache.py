@@ -34,7 +34,7 @@ def old_rules(x, t, adv, sight):
 
 
 def old_merges(x, adv, login):
-    """Rows made before 0.4.0 was done: GenClass still gave equal writes one answer. Now only the renewals of a login that
+    """Rows made before 1.0.0 was done: GenClass still gave equal writes one answer. Now only the renewals of a login that
     ran out are merged (`login`: the app has one, and nothing else in it was ever sent twice by one cause); that a write is a
     repeat, the network is told on its own (t.repeat)."""
     if x.get("t.n") and "t.repeat" not in x: x["t.repeat"] = x.get("can.coalesce", 0)

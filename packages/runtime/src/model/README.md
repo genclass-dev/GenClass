@@ -2,7 +2,7 @@
 
 Owner: MODEL. This directory turns a Jev request (`state` + typed `questions`) into calibrated answers with the
 local GenClass ONNX model (the text model), in a module Worker. The runtime's default `DecisionProvider` is Reflex
-(`src/reflex/`) since 0.4.0; this one answers what needs words, or everything with `model.engine: "text"`.
+(`src/reflex/`) since 1.0.0; this one answers what needs words, or everything with `model.engine: "text"`.
 
 | file | what |
 |---|---|
