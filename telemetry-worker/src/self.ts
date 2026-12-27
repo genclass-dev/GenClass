@@ -39,7 +39,7 @@
  * prints it) and the onnxruntime-web version that runtime depends on (its package.json). Change the three together.
  * Shopify stores have their own pin (src/shopify/store.ts SHOPIFY_RUNTIME) and do not move with this one. */
 export const SELF_RUNTIME = "1.0.0";
-export const SELF_RUNTIME_SRI = "sha384-NWT/lPZTipj2W21eqjWDgH137HJyawPqi9ZHDb35WF7De2lN4NLATUudEsNtnxAz";
+export const SELF_RUNTIME_SRI = "sha384-kIJdjkAhW7Ph6Yglrbdl6Jh3LJAqrdqXIZvMjgOkBKxBdrLGUIDOsrHMLe9HmuSD";
 export const SELF_ORT = "1.30.0";
 
 const CDN = "https://cdn.jsdelivr.net/npm";
