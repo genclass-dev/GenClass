@@ -16,6 +16,8 @@ options and the technical documents it is called Reflex (`model: { engine: "refl
   0.08% of the healthy moments. In 910 whole visits to such apps, `heal` with one line installed
   put 21 of 511 right that went wrong without it and broke 4 of 399 that went right (0.3.5: 4 and 7)
   ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
+- **`status.model` is `"GenClass 1"`**, and so is the name in the console line `Model ready`. It was `"genclass-runtime-r17"`, and still is with
+  `model: { engine: "text" }`.
 - **The text model loads only when words are needed** (`@genclass/runtime-model`, still 0.2.0): `rt.ask()`, `rt.decide()`,
   standing questions, custom actions, plugin diagnoses, a `vocabulary` of your own, or when GenClass 1's files cannot load
   (one console warning). `model: { engine: "text" }` brings back the old behaviour for everything. Only then do the

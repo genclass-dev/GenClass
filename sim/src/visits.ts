@@ -60,7 +60,7 @@ if (which === "reflex") {
   setSenses(c as never);
   late = !process.argv.includes("--no-late");
   const now = (r: EvaluateRequest, x: { env: unknown; spec: unknown }) => c.decide(c.reflexFeatures(x.env, x.spec), r.trigger, r.questions);
-  model = { status: { state: "ready", model: "GenClass Reflex", ...info }, ready: () => Promise.resolve(), senses: true, now, evaluate: async () => ({}) } as unknown as DecisionProvider;
+  model = { status: { state: "ready", model: "GenClass 1", ...info }, ready: () => Promise.resolve(), senses: true, now, evaluate: async () => ({}) } as unknown as DecisionProvider;
 } else if (which !== "none") {
   const { loadModelDecider } = await import("./run/onpolicy.js");
   model = (await loadModelDecider(which)).host;

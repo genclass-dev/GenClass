@@ -233,7 +233,7 @@ route: `mode` is the effective mode there (equal to `effectiveMode`: the request
 and the matching `routes[]` rule) and `aggressiveness` the effective level; with a matching rule it also has `rule`
 (its index) and `ceiling` (the mode that rule caps the route at; rules only lower the mode). Before 0.2.0,
 `scope.mode` was that ceiling ("heal" when no rule matched). `rt.gates()` carries `mode` (the same effective mode).
-`status` is Reflex's by default: `model` is `"GenClass Reflex"`, with `version`, `bytes`, `gate` and `worker: false`; if its
+`status` is Reflex's by default: `model` is `"GenClass 1"`, with `version`, `bytes`, `gate` and `worker: false`; if its
 files cannot load, one console warning says so and `status` is the text model's from then on. The fields below are the
 text model's.
 `status.blocked` (state "error"): `{ url, origin, csp, directive? }` when the browser blocked a model or ORT download.

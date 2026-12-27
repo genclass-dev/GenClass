@@ -267,7 +267,7 @@ describe.skipIf(!built)("dist as an app bundles it", () => {
     const g = makeGlobal(server);
     const rt = createRuntime({ clock, global: g, mode: "guard", model: {}, learn: { persist: false, expectations: true }, report: "silent", telemetry: false, observe: { fetch: true, timers: false } } as never) as import("../src/runtime.js").RuntimeImpl;
     await rt.ready;
-    expect(rt.status).toMatchObject({ state: "ready", model: "GenClass Reflex" });
+    expect(rt.status).toMatchObject({ state: "ready", model: "GenClass 1" });
     // request order (src/reflex/late.ts) came with the same file
     expect((rt as unknown as { late: unknown }).late).toBeTruthy();
     await clock.advance(1);

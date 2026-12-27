@@ -130,7 +130,7 @@ describe("status report: why there is no text model (src/model/why.ts, a file lo
     reflexRegistry.loader = () => Promise.reject(new Error("blocked"));
     const { rt, lines, warned } = start(createRuntime, { model: {} });
     await vi.waitFor(() => expect(lines).not.toEqual([]));
-    expect(warned).toEqual(["[GenClass] Reflex could not load (blocked); using the text model."]);
+    expect(warned).toEqual(["[GenClass] GenClass 1 could not load (blocked); using the text model."]);
     expect(lines).toEqual([expect.stringMatching(/^\[GenClass\] Model not loaded: this device reports 2 GB of memory and model\.loadIf asks for at least 4 GB\./)]);
     rt.destroy();
   });

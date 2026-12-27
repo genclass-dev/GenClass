@@ -108,7 +108,7 @@ started (version 1 → 3), last 0.69s ago by GET /api/search?q=reac (#8), which 
 user action (#7). (stale, 0.96)
 ```
 
-With GenClass 1 (`0.4.0`) the first line reads `[GenClass] Model ready (GenClass Reflex). Mode: observe.`: it needs no worker,
+With GenClass 1 (`0.4.0`) the first line reads `[GenClass] Model ready (GenClass 1). Mode: observe.`: it needs no worker,
 because a decision takes about 0.2 ms (the first ones on a page a few milliseconds).
 
 The same run in guard mode (captured with text model 0.1.0; how often model 0.2.0 acts: [Model quality](#model-quality)).

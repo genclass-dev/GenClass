@@ -11,7 +11,7 @@ import { blockedMessage } from "./blocked.js";
  * deciding, and only what the app asks in its own words has no answer.
  */
 export function why(s: ModelStatus, env: DeviceEnv, floorGB: number | undefined, reflex?: boolean): string {
-  const rest = "Reflex keeps deciding; questions of your own (rt.ask, standing questions) get no answer";
+  const rest = "GenClass 1 keeps deciding; questions of your own (rt.ask, standing questions) get no answer";
   if (s.blocked) return blockedMessage(s.blocked, reflex ? `${rest}.` : undefined);
   if (s.state === "error") return `The text model could not load (${s.error ?? "unknown"}). ${rest}.`;
   // the worker could not start and the app said never to run the model on the main thread (model.inlineFallback: false)

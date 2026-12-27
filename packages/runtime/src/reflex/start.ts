@@ -95,7 +95,7 @@ export class ReflexProvider implements DecisionProvider {
         }
         return c.decide((x.seen as FeatureMap | undefined) ?? this.read!(x), r.trigger, r.questions);
       };
-      this.set({ state: "ready", model: "GenClass Reflex", version: i.version, gate: i.gate, bytes: i.bytes, worker: false });
+      this.set({ state: "ready", model: "GenClass 1", version: i.version, gate: i.gate, bytes: i.bytes, worker: false });
     } catch (e) {
       if (this.gone) return;
       this.failed = true;

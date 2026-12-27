@@ -73,7 +73,7 @@ describe("reflex: the provider", () => {
     expect(p.status.state).toBe("loading");
     expect(p.now).toBeUndefined();
     await p.ready();
-    expect(p.status).toMatchObject({ state: "ready", model: "GenClass Reflex", gate: { kind: "gain" } });
+    expect(p.status).toMatchObject({ state: "ready", model: "GenClass 1", gate: { kind: "gain" } });
     expect(typeof p.now).toBe("function");
     expect(mk).not.toHaveBeenCalled();
   });
@@ -123,7 +123,7 @@ describe("reflex: in the runtime", () => {
   it("is the default, and also runs where the text model is not loaded (a 2 GB phone)", async () => {
     const rt = mk({ deviceMemory: 2 });
     await rt.ready;
-    expect(rt.status).toMatchObject({ state: "ready", model: "GenClass Reflex" });
+    expect(rt.status).toMatchObject({ state: "ready", model: "GenClass 1" });
     rt.destroy();
   });
   it("steps aside for engine: \"text\" and for a reworded vocabulary", () => {

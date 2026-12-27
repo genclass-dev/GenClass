@@ -2827,7 +2827,7 @@ export class RuntimeImpl implements Runtime {
 
   /** The Reflex chunk could not load (blocked, offline, an old deploy): say why once; the text model takes over. */
   modelFallback(e: unknown, s: ModelStatus): void {
-    this.warnOnce("reflex-load", `Reflex could not load (${(e as Error)?.message ?? e}); using the text model.`);
+    this.warnOnce("reflex-load", `GenClass 1 could not load (${(e as Error)?.message ?? e}); using the text model.`);
     // the text model cannot read what the senses know
     for (const x of [this.late, this.press, this.second, this.writes]) x?.off();
     this.late = this.press = this.second = this.writes = null;

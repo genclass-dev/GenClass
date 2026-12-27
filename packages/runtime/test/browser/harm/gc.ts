@@ -39,7 +39,7 @@ const p = load().then((i) => {
   const { profiles: _, ...open } = i.gate as any;
   open.heal = { ...open.heal, byTrigger: { ...open.heal.byTrigger, delivery: 30 } };
   const gate = w.__model ? i.gate : open;
-  decider.status = { state: "ready", model: "GenClass Reflex", gate };
+  decider.status = { state: "ready", model: "GenClass 1", gate };
   subs.forEach((f) => f(decider.status));
 });
 // (--model: the network decides in every case)

@@ -163,7 +163,7 @@ The full tables, with every false-intervention rate next to its recall, are unde
 - One console line saying anonymous diagnostics are on (`[GenClass] Sends anonymous diagnostics (decisions and
   counts, no page text) to improve the model. Opt out: …`). From `0.2.2` it does not appear on `localhost` or other
   local hosts; earlier versions (`0.1.0-beta.3` to `0.2.1`) send from them too.
-- `[GenClass] Model ready (GenClass Reflex). Mode: observe.` right after the start (from
+- `[GenClass] Model ready (GenClass 1). Mode: observe.` right after the start (from
   `0.4.0`; up to `0.3.6`, and with `model: { engine: "text" }`, `[GenClass] Model ready (genclass-runtime-r17, wasm, q8,
   0.4s). Mode: observe.` once the text model has loaded at idle).
 - Then possibly nothing for a while. Observe mode reports only salient situations (a response landing over newer

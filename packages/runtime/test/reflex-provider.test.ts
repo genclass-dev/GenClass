@@ -269,7 +269,7 @@ describe("a text model that cannot come while Reflex decides", () => {
       for (let i = 0; i < 2; i++) await expect(p.evaluate({ questions: {}, trigger: "request" } as never)).rejects.toThrow("no");
       if (status.state === "error") s.rt.textGone(status); // the host tells it on its own time
       await vi.waitFor(() => expect(said).toHaveBeenCalled());
-      expect(said.mock.calls.filter((c) => /Reflex keeps deciding/.test(String(c[0])))).toHaveLength(1);
+      expect(said.mock.calls.filter((c) => /GenClass 1 keeps deciding/.test(String(c[0])))).toHaveLength(1);
       expect(p.status.state).toBe("ready");
       spies.forEach((x) => x.mockRestore());
       s.rt.destroy();

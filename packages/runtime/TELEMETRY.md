@@ -174,7 +174,7 @@ telemetry started (the device floor of the text model, 0.3.0: `state` `skipped`,
 with `model.inlineFallback: false` and no worker, also 0.3.0, `reason` `worker-unavailable`). On 0.2.x the model is
 skipped only when the app sets `model.loadIf` to skip, and a skip before telemetry started shows only as
 `modelState` on the `session` event, with no `model` event. With the default engine (Reflex, 0.4.0) the event carries
-`state`, `version`, `model` (`GenClass Reflex`), `worker: false` and `bytes`; the fields about devices, threads, WebGPU,
+`state`, `version`, `model` (`GenClass 1`), `worker: false` and `bytes`; the fields about devices, threads, WebGPU,
 ONNX Runtime, load times and attempts are the text model's.
 
 **Fields:**
