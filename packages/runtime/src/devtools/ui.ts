@@ -134,6 +134,8 @@ const LEAD: Record<string, string> = {
   hedge: "Worked around",
   rollback: "Repaired",
   resync: "Repaired",
+  again: "Repaired",
+  skip: "Ignored",
 };
 const NOUN: Record<string, string> = {
   mutation: "write",
@@ -145,11 +147,16 @@ const NOUN: Record<string, string> = {
   transition: "state change",
   error: "error",
   ask: "question",
+  press: "press",
 };
 const ADJ: Record<string, string> = { conflict: "conflicting", overload: "excessive" };
 
+/** How the subject of a change the page showed before it was saved begins, as in src/decide/report.ts. */
+const UNSAVED = "change shown before it was saved";
+
 /** "stale write", "slow request", "inconsistent state", "duplicate request" … */
-export function phrase(diagnosis: string | undefined, trigger: string | undefined): string {
+export function phrase(diagnosis: string | undefined, trigger: string | undefined, subject?: string): string {
+  if (trigger === "inconsistency" && subject?.startsWith(`a ${UNSAVED}`)) return UNSAVED;
   const n = NOUN[trigger ?? ""] ?? trigger ?? "event";
   if (!diagnosis || diagnosis === "expected") return n;
   if (trigger === "failure" && diagnosis === "failing") return "failing request";
@@ -160,14 +167,14 @@ export function phrase(diagnosis: string | undefined, trigger: string | undefine
 const article = (p: string): string => (/(^|\s)state$/.test(p) ? p : `${/^[aeiou]/i.test(p) ? "an" : "a"} ${p}`);
 
 /** Intervention headline, e.g. "Prevented a stale write", "Slowed down a failing request". */
-export function actTitle(action: string, diagnosis?: string, trigger?: string, late = false): string {
+export function actTitle(action: string, diagnosis?: string, trigger?: string, late = false, subject?: string): string {
   const lead = late ? "Reverted" : LEAD[action];
   if (!lead) return `Ran ${action.replace(/_/g, " ")}`;
-  return `${lead} ${article(phrase(diagnosis, trigger))}`;
+  return `${lead} ${article(phrase(diagnosis, trigger, subject))}`;
 }
 
 /** Detection headline, e.g. "Unusual state change", "Slow request". */
-export const diagTitle = (diagnosis: string | undefined, trigger?: string): string => cap(phrase(diagnosis, trigger));
+export const diagTitle = (diagnosis: string | undefined, trigger?: string, subject?: string): string => cap(phrase(diagnosis, trigger, subject));
 
 /** The fact the runtime leads its console line with: the first that is not plain provenance. */
 export function topFact(facts: string[] | undefined): string {

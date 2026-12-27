@@ -796,7 +796,7 @@ export class Visual implements VisualController {
       yield* A.failedMedia(ctx, rts, drafts);
       if (full) {
         yield* A.failedStylesheets(ctx, env, drafts);
-        yield* A.failedFonts(ctx, env, drafts);
+        yield* A.failedFonts(ctx, drafts);
         yield* A.failedIconFonts(ctx, env, drafts);
         yield;
         A.cspBlocked(ctx, env, drafts);

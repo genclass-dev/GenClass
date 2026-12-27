@@ -51,6 +51,19 @@ describe("element descriptions: nested labels and shadow DOM (batch 5)", () => {
     expect(describeElement(document.querySelector("label"))).toBe('label "Stops"');
   });
 
+  it("a click on a big part of the page: its first words, and nobody has the browser put all its text together", () => {
+    page(`<section id="big"><h2>Orders today</h2>${"<p>Ada <b>12</b></p>".repeat(40)}</section><p id="small">Two <b>pieces</b></p>`);
+    const read: string[] = [];
+    for (const id of ["big", "small"]) {
+      const el = document.getElementById(id)!;
+      const text = el.textContent!;
+      Object.defineProperty(el, "innerText", { get: () => (read.push(id), text) });
+    }
+    expect(describeElement(document.getElementById("big"))).toMatch(/"Orders today Ada 12 /);
+    expect(describeElement(document.getElementById("small"))).toMatch(/"Two pieces"/);
+    expect(read).toEqual(["small"]);
+  });
+
   it("elements inside open shadow roots: labels, aria-labelledby and slotted text resolve in their own tree", () => {
     page(`<inbox-app id="app"></inbox-app><x-field id="xf" label="Email"></x-field><fancy-button id="fb">Save draft</fancy-button>`);
     const app = document.getElementById("app")!.attachShadow({ mode: "open" });

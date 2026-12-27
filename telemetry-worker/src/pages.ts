@@ -1281,6 +1281,7 @@ const DASH_JS = `
   var SLOTS = ["duplicate", "stale", "failing", "slow", "conflict"], BASE_SLOTS = SLOTS;
   var ACTIONS = { coalesce: "Merged a repeated request", discard: "Dropped a stale write", defer: "Waited for related requests", delay: "Delayed a request",
     retry: "Retried a failed request", serve_cached: "Answered from cache", block: "Blocked a request", hedge: "Sent a backup request", rollback: "Rolled back a write", resync: "Re-synced state",
+    again: "Showed the newest data again", skip: "Ignored a second press",
     check_fix: "Fixed a measured check" };
   // a card shows the usual fix's first sentence; the copied prompts and the Markdown keep all of it
   function first(s){ var i = (s || "").search(/\\. [A-Z]/); return i < 0 ? s || "" : s.slice(0, i + 1); }

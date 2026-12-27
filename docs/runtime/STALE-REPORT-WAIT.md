@@ -1,7 +1,7 @@
 # Should a "stale" report wait until the answer has written something?
 
-Proposal and measurement, 2026-12-26. The owner chose "build it, mark them" the same day (sections 5 and 6). It is built
-on the branch `design/stale-report-wait`, on top of 0.3.6; not released. Sections 1 to 4 are the proposal as measured by
+Proposal and measurement, 2026-12-26. The owner chose "build it, mark them" the same day (sections 5 and 6). It was built
+and measured on 0.3.6 with the text model, and is released with 1.0.0; section 9 says what is different with Reflex. Sections 1 to 4 are the proposal as measured by
 replay, where a report that is held back counts as gone; what was built, and what it does, are in sections 6 and 7.
 CONTRACT.md section 8 is the binding text.
 
@@ -174,3 +174,18 @@ model's probability depends on names the minifier picks, and those change with e
 - Guard: recorded on the 29 pages only (3 wrong reports wrote nothing, 3 right ones wrote). Not changed.
 - Vue, Svelte and other frameworks, Firefox, WebKit, WebGPU; slow bodies in a real browser.
 - "Stale" reports about a write (not a response) are not touched: 2 wrong ones on the loading-count page remain.
+
+## 9. With Reflex (1.0.0)
+
+- **Reflex waits by itself for the commonest case.** It decides in the same task as the answer, before the page has done
+  anything with it. Its report gate for an old answer is 1 at that moment, so it reports none then. It looks at the page
+  as it changes, at most 120 ms, and names the old answer when the page shows it in place of the newer one (`reportFlip`).
+  An old answer that the page leaves out gives no report at all.
+- **The wait is there for the rest:** Reflex's other findings about a response, the text model (`model: { engine: "text" }`)
+  and a decider of your own.
+- **A page that shows the answer used it.** What Reflex sees on the page ends the wait like a write does, and such an
+  answer is never called ignored. So the page of section 4 that writes every answer with `innerHTML` keeps its likely
+  report wherever that look at the page was possible: a newer answer of the same endpoint was there, and its words were
+  on the page.
+- Tests: `test/answer-wait-reflex.test.ts`. The counts of sections 4 and 7 are the text model's; those pages were not run
+  again with Reflex.

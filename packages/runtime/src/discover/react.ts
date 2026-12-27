@@ -23,6 +23,9 @@
 //   own gets 1, and 16 places are kept for these, so that no component with a name loses its place to them.
 //   Fields: `Name.state0`, `Name.state1`, ... (useState/useReducer in hook order), `Name.external0`, ...
 //   (useSyncExternalStore snapshots); a class component's state object is the store value.
+// - Views: a change of a useSyncExternalStore hook that a store GenClass follows already told of (Redux, Zustand's
+//   devtools, a store the app registered) is not recorded a second time, and the hook has no field while that is so
+//   (src/discover/views.ts has the rule). Every other hook has the number it always had.
 // - Skipped: anonymous components in development builds (in production ones a component that has a name in the source
 //   can be anonymous too: bundlers inline one whose only use is at the top level of a module) and unnamed `forwardRef`
 //   ones in both (UI kits), known framework internals (development names and displayNames), values that are functions,
@@ -35,8 +38,10 @@
 
 import { isSensitiveField, labelText } from "../observe/dom-user.js";
 import { REDACTED, fnv1a, isPlainObject, isSensitiveName } from "../util.js";
+import type { Setter } from "../reflex/redo.js";
 import type { Captured, DiscoveryHost, ObservedStore, WalkStats } from "./types.js";
 import { storeBase } from "./types.js";
+import { createViews, isData, type Hook } from "./views.js";
 
 const HOOK_KEY = "__REACT_DEVTOOLS_GLOBAL_HOOK__";
 /** Per-commit time budget (ms): the walk stops there and the rest of this commit is not looked at. */
@@ -203,12 +208,6 @@ interface Fiber {
   alternate: Fiber | null;
 }
 
-interface Hook {
-  memoizedState: unknown;
-  queue: unknown;
-  next: Hook | null;
-}
-
 interface TypeRec {
   base: string;
   /** A production build left it no name of its own: an app's component it inlined, or a library's. One store, not three. */
@@ -275,9 +274,9 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
   /** The setter React made, kept by `keepRaw` while another copy of GenClass wraps it on its way to us. */
   let raw: object | null = null;
 
-  const note = (key: object): void => {
+  const note = (key: object, set?: Setter, args?: unknown[]): void => {
     try {
-      if (active) pending.set(key, host.capture());
+      if (active) pending.set(key, host.capture(set, args));
     } catch {
       /* never break a setState */
     }
@@ -287,7 +286,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     let w = dispatchWraps.get(d);
     if (w === undefined) {
       w = function (this: unknown, ...a: unknown[]) {
-        note(key);
+        note(key, w as Setter, a);
         return d.apply(this, a);
       };
       dispatchWraps.set(d, w);
@@ -295,9 +294,10 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     return w;
   };
 
-  const tapResult = (r: unknown): unknown => {
+  /** The setter knows what React last showed of its state, and the reducer behind it (src/reflex/redo.ts). */
+  const tapResult = (r: unknown, reducer?: unknown): unknown => {
     try {
-      if (Array.isArray(r) && typeof r[1] === "function") r[1] = wrapSetter(r[1] as (...a: unknown[]) => unknown, raw ?? (r[1] as object));
+      if (Array.isArray(r) && typeof r[1] === "function") Object.assign((r[1] = wrapSetter(r[1] as (...a: unknown[]) => unknown, raw ?? (r[1] as object))) as object, { s: r, r: reducer });
     } catch {
       /* the result goes back to React unchanged */
     }
@@ -314,12 +314,12 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
    * A dispatcher whose useState/useReducer results pass through `seen`. It inherits every other hook from React's
    * (also when that is React DevTools' inspection Proxy, whose traps then still see each lookup).
    */
-  const hooked = (o: AnyObj, seen: (r: unknown) => unknown): AnyObj => {
+  const hooked = (o: AnyObj, seen: (r: unknown, reducer?: unknown) => unknown): AnyObj => {
     const w = Object.create(o) as AnyObj;
     for (const k of ["useState", "useReducer"]) {
       const f = o[k] as (...a: unknown[]) => unknown;
       w[k] = function (this: unknown, ...a: unknown[]) {
-        return seen(f.apply(this, a));
+        return seen(f.apply(this, a), k === "useReducer" ? a[0] : undefined);
       };
     }
     return w;
@@ -460,30 +460,6 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
 
   // ---------------------------------------------------------------------------------------- value filters
 
-  /** App data: primitives, arrays, plain objects, dates, maps, sets, without elements/promises/nodes/instances inside. */
-  const isData = (v: unknown, depth = 0, budget = { n: 64 }): boolean => {
-    if (v === null || typeof v !== "object") return typeof v !== "function" && typeof v !== "symbol";
-    if (--budget.n < 0) return true;
-    const o = v as AnyObj;
-    if ("$$typeof" in o || typeof (o as { then?: unknown }).then === "function" || typeof (o as { nodeType?: unknown }).nodeType === "number") return false;
-    if (Array.isArray(v)) {
-      if (depth >= 2) return true;
-      for (let i = 0; i < v.length && i < 16; i++) if (!isData(v[i], depth + 1, budget)) return false;
-      return true;
-    }
-    if (v instanceof Date || v instanceof Map || v instanceof Set) return true;
-    if (!isPlainObject(v)) return false;
-    if (depth >= 2) return true;
-    let k = 0;
-    for (const key in o) {
-      if (++k > 64) break;
-      const x = o[key];
-      if (typeof x === "function") continue; // callbacks kept in state objects are dropped by flatten as "f"
-      if (!isData(x, depth + 1, budget)) return false;
-    }
-    return true;
-  };
-
   /** Inputs for a secret, for good: "show password" makes one a text input, and its label may go. */
   const sensitive = new WeakSet<object>();
   /**
@@ -595,14 +571,37 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     }
   };
 
-  /** Field name -> value for a function component's hook list. */
-  const hookFields = (first: unknown): AnyObj => {
+  const views = createViews(
+    () => host.hub,
+    () => host.clock.now(),
+  );
+
+  /** Field name -> value for a function component's hook list; `skip`: fields left out. */
+  const hookFields = (first: unknown, skip: (name: string, h: Hook) => boolean): AnyObj => {
     const out: AnyObj = {};
-    eachHook(first, null, (name, h) => (out[name] = h.memoizedState));
+    eachHook(first, null, (name, h) => {
+      if (!skip(name, h)) out[name] = h.memoizedState;
+    });
     return out;
   };
 
   // ----------------------------------------------------------------------------------------------- stores
+
+  const known = (f: Fiber, p: Fiber): InstRec | undefined => insts.get(f) ?? insts.get(p);
+  /** Components without a record that were asked about in this commit. */
+  let asked = new Map<TypeRec, number>();
+  /**
+   * This component is recorded, or could be: only then is it worth asking what its hooks show. At most 3 instances are
+   * recorded, so no more than 3 others are asked in a commit: of a thousand rows that read one store, the first say it.
+   */
+  const counts = (f: Fiber, p: Fiber): boolean => {
+    if (known(f, p)) return true;
+    const tr = typeRecOf(f);
+    if (!tr?.owners.includes(null)) return false;
+    const n = asked.get(tr) ?? 0;
+    asked.set(tr, n + 1);
+    return n < MAX_INSTANCES;
+  };
 
   /** `token`: only empty objects took the place of empty ones (`forceUpdate({})`), which says nothing of the state. */
   const instOf = (f: Fiber, p: Fiber, cls: boolean, token = false): InstRec | null => {
@@ -679,6 +678,8 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     next: AnyObj;
     /** field -> captured writer */
     writers: Map<string, Captured | undefined>;
+    /** Fields that a followed store tells of now. */
+    views?: Set<string>;
   }
 
   /** Who called this setter or updater last, once. */
@@ -708,20 +709,53 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (tag !== FUNCTION && tag !== FORWARD_REF && tag !== SIMPLE_MEMO && tag !== INDETERMINATE) return;
     // compare the two hook lists in step
     let token = true;
+    let ask: boolean | undefined;
+    const first = f.memoizedState as Hook;
+    const shown = new Set<string>();
     const writers: Pending["writers"] = new Map();
-    eachHook(f.memoizedState, p.memoizedState, (name, h, hp) => {
+    eachHook(first, p.memoizedState, (name, h, hp) => {
       if (hp && Object.is(h.memoizedState, hp.memoizedState)) return;
+      if (name[0] === "e") {
+        if (!(ask ??= counts(f, p))) return;
+        if (views.changed(first, h, hp?.memoizedState)) return void shown.add(name);
+      }
       token &&= isEmpty(h.memoizedState) && isEmpty(hp?.memoizedState);
       writers.set(name, take((h.queue as AnyObj).dispatch));
     });
-    const rec = writers.size ? instOf(f, p, false, token) : null;
-    if (rec) out.push({ rec, fiber: f, prev: hookFields(p.memoizedState), next: hookFields(f.memoizedState), writers });
+    const have = known(f, p);
+    const rec = writers.size || (have && [...shown].some((k) => k in have.values)) ? instOf(f, p, false, token) : null;
+    if (!rec) return;
+    // a hook that did not change: as it was recorded, or, for a component not recorded yet, unless a store tells of it
+    const left = new Set<string>();
+    const next = hookFields(first, (name, h) => {
+      const no = shown.has(name) || (!writers.has(name) && (rec.started ? !(name in rec.values) : name[0] === "e" && views.holds(first, h)));
+      if (no) left.add(name);
+      return no;
+    });
+    out.push({ rec, fiber: f, prev: hookFields(p.memoizedState, (name) => left.has(name)), next, writers, views: shown });
+  };
+
+  /**
+   * The fields of a recorded function component: without the hooks a followed store tells of now, with those it does not
+   * (any more), as they stood when nobody asked.
+   */
+  const fit = (u: Pending): void => {
+    const rec = u.rec;
+    const gone = [...u.views!].filter((k) => k in rec.values);
+    const back = [...u.writers.keys()].filter((k) => !(k in rec.values) && k in u.prev);
+    if (!gone.length && !back.length) return;
+    const values = { ...rec.values };
+    for (const k of gone) delete values[k];
+    const was = filtered(rec, Object.fromEntries(back.map((k) => [k, u.prev[k]])));
+    rec.values = Object.assign(values, was);
+    rec.type.stores[rec.slot]?.shape(rec.values);
   };
 
   const record = (list: Pending[]): void => {
     let fallback: Captured | null = null;
     for (const u of list) {
       const rec = u.rec;
+      if (rec.started && u.views) fit(u);
       // first change of this instance: its previous values are where the store starts (or what a remount overwrites)
       const base = rec.started ? rec.values : filtered(rec, u.prev);
       const nextF = filtered(rec, u.next);
@@ -746,6 +780,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       rec.values = base;
       const st = storeOf(u);
       if (!st) continue;
+      if (u.views) st.shape(base); // a component that is back may show other hooks than the one before it did
       if (taken) st.write(base, null);
       const ordered = [...groups].sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0));
       let cur = { ...base };
@@ -774,6 +809,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     let over = false;
     let mounted = false;
     secretsMemo = null;
+    asked = new Map();
     const out: Pending[] = [];
     try {
       const cur = (root as { current?: Fiber } | null)?.current;
@@ -807,6 +843,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
       const d = now() - t0;
       if (stats.samples.push(d) > SAMPLES) stats.samples.shift();
       secretsMemo = null;
+      views.done();
     }
   };
 

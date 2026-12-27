@@ -69,6 +69,8 @@ const DID: Record<string, string> = {
   hedge: "GenClass sent a second request and used the faster answer.",
   rollback: "GenClass put the page back to how it was.",
   resync: "GenClass loaded it again.",
+  again: "GenClass showed the newest answer again.",
+  skip: "GenClass kept the second press from the page.",
 };
 const own = (o: Record<string, string>, k: string | undefined): string | undefined => (k && Object.hasOwn(o, k) ? o[k] : undefined);
 

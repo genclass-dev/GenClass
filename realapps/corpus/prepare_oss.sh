@@ -65,7 +65,7 @@ while read -r name repo commit build deps; do
   fi
   if [[ "$build" == vite-* ]]; then
     out="$RA/dist/apps/$name"
-    (cd "$d" && RW_SRC="$d" RW_OUT="$out" RW_RT="${RW_RUNTIME_SRC:-$RA/../packages/runtime/src}" RW_SHARED="$RA/apps/_shared/genclass.ts" RW_KIND="$build" \
+    (cd "$d" && RW_SRC="$d" RW_OUT="$out" RW_RT="${RW_RUNTIME_SRC:-$RA/../packages/runtime/src}" RW_KIND="$build" \
       timeout 600 node "$d/node_modules/vite/bin/vite.js" build --config "$HERE/vite.oss.config.mjs")
     ls -la "$out" | head -5
   fi

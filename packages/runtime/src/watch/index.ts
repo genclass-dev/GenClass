@@ -2203,8 +2203,10 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
       /* ignore */
     }
   });
-  const offDetect = rt.on("detect", (d) => {
+  const offDetect = rt.on("detect", (x) => {
     try {
+      const d = rt.told(x, "detect");
+      if (!d) return;
       const w = ctx.maskText ? "" : said(d?.subject, 120);
       flag("finding", { ...(typeof d?.diagnosis === "string" ? { d: cap(d.diagnosis, 40) } : {}), ...(w ? { w } : {}), ...(d?.detection === "possible" ? { p: "1" } : {}) });
     } catch {

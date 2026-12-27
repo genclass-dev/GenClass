@@ -39,6 +39,34 @@ afterEach(() => {
 const text = (sel: string): string | null | undefined => container.querySelector(sel)?.textContent;
 const withRt = (rt: Runtime | null, ...children: ReactNode[]) => createElement(GenClassProvider, { runtime: rt }, ...children);
 
+describe("useAtom", () => {
+  it("takes any Atom, also one written as a class", () => {
+    const inner = new MockRuntime().atom("count", 1);
+    class Logged {
+      constructor(private readonly a: typeof inner) {}
+      get name() {
+        return this.a.name;
+      }
+      get() {
+        return this.a.get();
+      }
+      set(v: number) {
+        this.a.set(v);
+      }
+      update(f: (v: number) => number) {
+        this.a.update(f);
+      }
+      subscribe(f: () => void) {
+        return this.a.subscribe(f);
+      }
+    }
+    const atom = new Logged(inner) as unknown as typeof inner;
+    render(createElement(() => createElement("i", { id: "n" }, String(useAtom(atom)[0]))));
+    act(() => atom.set(2));
+    expect(text("#n")).toBe("2");
+  });
+});
+
 describe("useGenClassState", () => {
   it("shares one runtime atom per name and re-renders every user of it", () => {
     const rt = new MockRuntime();
