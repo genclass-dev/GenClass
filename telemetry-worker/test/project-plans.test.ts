@@ -851,7 +851,7 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(made.split('id="wz-p-shop"')[0]).not.toMatch(/--mode heal|data-mode=(?:"|&#34;)heal/);
     // what every way turns on is said on the card, with the privacy page and the way off
     expect(made).toContain("Live Watch comes on and records visits, with what people type hidden. Say so in your privacy page.");
-    expect(made).toContain("Visits from the EU, the UK, Switzerland and Quebec are never recorded. To turn Live Watch off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
+    expect(made).toContain("Visits from the EU, the EEA, the UK, Switzerland and Quebec are never recorded. To turn Live Watch off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
     expect(made).toContain('aria-label="Copy the prompt for your coding agent"');
     // waiting for the first visit, which the page follows; the command's whole setup folded under it
     expect(made).toContain(`<section class="wz wz-wait gl" id="wz-wait" data-app="${shop.id}"`);

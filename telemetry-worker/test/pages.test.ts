@@ -1330,7 +1330,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(g).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "heal", visual: { on: true, fix: true }, watch: true });`);
     expect(g).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="heal" data-visual="fix" data-watch="on" data-devtools></script>`);
     expect(g).toContain(`npx ${RUNTIME_PKG} init --token ${t} --mode heal --yes does steps 1 and 2`);
-    expect(g).toContain("3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos.");
+    expect(g).toContain("3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos.");
     // the mode is an option the script tag carries: no GENCLASS_CONFIG line, and no aggressiveness anywhere
     expect(g).not.toContain("GENCLASS_CONFIG");
     expect(g).not.toContain("aggressiveness");
@@ -1344,7 +1344,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(gd).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "guard", visual: { on: true, fix: true }, watch: true });`);
     expect(gd).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="guard" data-visual="fix" data-watch="on" data-devtools="local"></script>`);
     expect(gd).toContain(`npx ${RUNTIME_PKG} init --token ${t} --mode guard --yes does steps 1 and 2`);
-    expect(gd).toContain("3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response or fixes a CSS bug on the page) and never changes a response.");
+    expect(gd).toContain("3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page) and never changes a response.");
     // neither is observe, with no mode flag; heal only with guard
     expect(installPrompt(t)).toContain("3. Mode observe, as chosen on the dashboard: GenClass reports and never changes what the app does.");
     expect(installPrompt(t)).not.toContain("--mode");
@@ -1863,7 +1863,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(p.indexOf('import "@genclass/runtime/discover"')).toBeLessThan(p.indexOf('import { GenClass } from "@genclass/runtime"'));
     // the diagnostics stay on, and the public files come from jsDelivr unless the app serves them; the prompt says so
     expect(p).toContain(
-      "with GenClass's anonymous diagnostics on (the default: its decisions and counts go to genclass.dev from public hosts, never from local ones); the browser downloads its model and onnxruntime-web, public files, from cdn.jsdelivr.net",
+      "with GenClass's anonymous diagnostics on (the default: its decisions and counts go to genclass.dev from public hosts, never from local ones); its model, GenClass 1, is part of the package and runs in the page",
     );
     expect(p).toContain(`<script src="${CDN_SCRIPT}" data-devtools="local"></script>`);
     expect(p).toContain(`npx ${RUNTIME_PKG} init --yes does steps 1 and 2`);
@@ -1876,7 +1876,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(h).toContain(`npx ${RUNTIME_PKG} init --mode heal --yes does steps 1 and 2`);
     expect(h).toContain('and adds step 3\'s dev-only overlay; the handle is then GenClass.runtime; add visual: { on: true, fix: true } to the option file it writes (data-visual="fix" on the tag it writes; Astro gets a <meta name="genclass"> line instead: add visual=fix to its content).)');
     expect(h).toContain(
-      "3. Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos. In development builds also mount the devtools overlay",
+      "3. Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos. In development builds also mount the devtools overlay",
     );
     expect(h.split("\n").length).toBe(p.split("\n").length);
     // nothing turns the diagnostics off, and no aggressiveness or GENCLASS_CONFIG line is left
@@ -1898,7 +1898,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(p).toContain("In your next conversation, reload a dev page and genclass_status lists it.");
     // discovery covers React state, Redux through its DevTools hooks and Zustand with devtools; the prompt says so
     expect(p).toContain("Zustand stores made with the devtools middleware are found automatically");
-    expect(p).toContain("(about 13 MB, 18 MB on WebGPU devices, then cached)");
+    expect(p).toContain("its model, GenClass 1, is part of the package");
     // nothing that needs an account, a token to paste or the hosted dashboard
     expect(p).not.toMatch(/token: "|data-token|--token|gc_[A-Za-z0-9]/);
     expect(p).not.toContain("GENCLASS_DASHBOARD=");
@@ -1927,7 +1927,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     // --no-telemetry means no token: init creates no project
     expect(p).toContain(`npx ${RUNTIME_PKG} init --no-telemetry --mode heal --yes does steps 1 and 2`);
     // no data is sent, but the public files still come from jsDelivr unless the app serves them; the prompt says so
-    expect(p).toContain("with GenClass's anonymous diagnostics off (telemetry: false), so it sends no data anywhere; the browser still downloads its model and onnxruntime-web, public files, from cdn.jsdelivr.net");
+    expect(p).toContain("with GenClass's anonymous diagnostics off (telemetry: false), so it sends no data anywhere; its model, GenClass 1, is part of the package and runs in the page");
     expect(p).not.toContain("sends nothing anywhere");
     expect(p).toContain("3. Mode heal, as chosen: when GenClass is sure");
     expect(p).toMatch(/\n8\. Tell me what you changed, that the app sets no GenClass token and has telemetry off, what it downloads from outside this network, and that a new conversation with you has the GenClass tools\./);
@@ -1961,13 +1961,13 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(g).toContain(`<script src="${CDN_SCRIPT}" data-mode="guard" data-visual="fix" data-devtools="local"></script>`);
     expect(g).toContain(`npx ${RUNTIME_PKG} init --mode guard --yes does steps 1 and 2`);
     expect(g).toContain('; add visual: { on: true, fix: true } to the option file it writes (data-visual="fix" on the tag it writes; Astro gets a <meta name="genclass"> line instead: add visual=fix to its content).)');
-    expect(g).toContain("3. Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response or fixes a CSS bug on the page) and never changes a response. In development builds");
+    expect(g).toContain("3. Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page) and never changes a response. In development builds");
     expect(p).toContain("the webhook sink sends batched POSTs there instead");
     expect(p).toContain('sinks: [webhook({ url: "<the endpoint>" })], requests: { ignore: ["<the endpoint>"] }');
     expect(p).toContain(`npx ${RUNTIME_PKG} fetch-model public/genclass-model`);
     expect(p).toContain('run fetch-model public/genclass-model --variant q8 --ort wasm instead and add device: "wasm" to the model option (data-device="wasm" on the script tag');
     // the model served by the app: no jsDelivr download for it to mention
-    expect(p).not.toContain("downloads its model");
+    expect(p).not.toContain("is part of the package");
     expect(p).toContain("Deploy it, as chosen");
     expect(p).toMatch(/\n11\. Tell me what you changed and where it is deployed/);
     // neither mode choice is observe, with no mode flag; heal only with guard

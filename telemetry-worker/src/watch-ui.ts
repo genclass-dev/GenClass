@@ -1782,7 +1782,7 @@ function watchClient(): void {
     else {
       if (!(j.recordings || []).length && !j.plan.used_here) {
         $("lw-emptyt").textContent = "No visits recorded yet";
-        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included.";
+        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on. Visits from the EU, the EEA, the UK, Switzerland and Quebec are never recorded, yours included.";
         $("lw-setup").classList.remove("hidden");
       }
       await refreshLive();
@@ -1907,7 +1907,7 @@ function watchClient(): void {
       (P.token || "") +
       " (on a script tag: data-watch=\"on\"). It needs @genclass/runtime " +
       runtime +
-      " or later: npm install @genclass/runtime. GenClass records no visitor in the EU, the UK, Switzerland or Quebec. If the app asks visitors for consent anywhere else, leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
+      " or later: npm install @genclass/runtime. GenClass records no visitor in the EU, the EEA, the UK, Switzerland or Quebec. If the app asks visitors for consent anywhere else, leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
     );
   }
   function renderSetup(j: any): void {
@@ -1934,7 +1934,7 @@ function watchClient(): void {
     const line = mk("pre", "", code + "\n\n<!-- or on the script tag -->\ndata-watch=\"on\"");
     line.setAttribute("data-genclass-block", "");
     box.appendChild(line);
-    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included."));
+    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. Visits from the EU, the EEA, the UK, Switzerland and Quebec are never recorded, yours included."));
     body.appendChild(box);
   }
   function renderSampleList(): void {

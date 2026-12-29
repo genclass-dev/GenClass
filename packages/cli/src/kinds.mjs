@@ -23,7 +23,7 @@ export const TYPES = {
   duplicate: {
     name: "Double submits",
     what: "The same request was sent again with no new intent behind it. Usually a second click on a button that stays enabled while the first request is still running.",
-    fix: "Disable the control while the request is in flight, or send an idempotency key so the server ignores the repeat. In guard mode GenClass can merge the repeat into the request already running.",
+    fix: "Disable the control while the request is in flight, or send an idempotency key so the server ignores the repeat. In guard mode GenClass can ignore the second press.",
   },
   stale: {
     name: "Stale responses",

@@ -577,7 +577,7 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       // version 10: Free 3 apps and 90 days, Solo Dev 10 and 180, Startup and Enterprise any number and a year
       expect(page).toContain('<tr><th scope="row">Apps</th><td class="cur">3</td><td>10</td><td>Any number</td><td>Any number</td></tr>');
       expect(page).toContain('<tr><th scope="row">People</th><td class="cur">Just you</td><td>Just you</td><td>5 to 200 seats</td><td>Your whole team</td></tr>');
-      expect(page).toContain('<tr><th scope="row">History kept</th><td class="cur">90 days</td><td>180 days</td><td>1 year</td><td>1 year</td></tr>');
+      expect(page).toContain('<tr><th scope="row">History</th><td class="cur">90 days</td><td>180 days</td><td>1 year</td><td>1 year</td></tr>');
       expect(page.match(/<th scope="row">A custom model trained by GenClass/g)).toHaveLength(1);
       // nothing is priced per developer; only Business asks how many seats (5 at least) and how it is billed
       expect(visible(page)).not.toMatch(/per developer|\/ developer|a developer/);

@@ -1179,7 +1179,7 @@ ${VIBE_FOOT}
     parts.forEach(function(p){ p.classList.toggle("vh", (" " + p.getAttribute("data-v") + " ").indexOf(" " + v + " ") < 0); });
     [].slice.call(document.querySelectorAll(".snav a")).forEach(function(a){ var h = a.getAttribute("href") || ""; a.setAttribute("aria-current", String(h === "/account#" + v)); });
     [].slice.call(document.querySelectorAll(".sb-pm a")).forEach(function(a){ a.setAttribute("aria-current", String(a.getAttribute("href") === "#" + id)); });
-    document.title = (v === "settings" ? "Account settings" : "Projects") + " | GenClass";
+    document.title = (v === "settings" ? "Account settings" : "Apps") + " | GenClass";
     if (jump) { var t = document.getElementById(id); if (t && id !== v && t.scrollIntoView) t.scrollIntoView(); else if (window.scrollTo) window.scrollTo(0, 0); }
     if (document.body) document.body.classList.remove("sb-open");
     return true;
