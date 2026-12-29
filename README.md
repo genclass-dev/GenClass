@@ -65,9 +65,9 @@ Every other way to install it is in the [install guide](docs/runtime/INSTALL.md)
 
 | Bug | What your user sees | How GenClass does today |
 |---|---|---|
-| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps (six frameworks and plain HTML), and 59% of the accidental second presses in a harder test. Presses more than 0.3 seconds apart always count as meant |
+| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps (six frameworks and plain HTML), and 59% of the accidental second presses in a harder test. Presses more than 0.3 seconds apart always count as meant. Of all repeated requests, second press or not, it names only 21% |
 | Failed and slow requests | The page gave up when the server had a bad moment | Names 83% of the requests that keep failing, 56% of those that fail for a moment and 97% of the slow ones. `heal` retries failed ones when that's safe, and rarely helps a slow one |
-| Old answer on top of a new one | They searched for "mint" and got the results for "mi" | Hard to see from inside the page, and it misses most of them. Your [coding agent](#have-your-coding-agent-fix-it-for-good) can find these with it |
+| Old answer on top of a new one | They searched for "mint" and got the results for "mi" | Hard to see from inside the page: it names only 6% of them. Your [coding agent](#have-your-coding-agent-fix-it-for-good) can find these with it |
 | Uncaught error | Something broke | You get the error with the click and the request that came before it |
 | Frozen page, unreadable text | A closed popup left the page ignoring every click, or a button is white on white | Measured checks, on your own machine by default. `visual: true` turns them on for your live site ([how they work](docs/runtime/VISUAL.md)) |
 
