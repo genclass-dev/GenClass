@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`GenClass.init({ telemetry: false })` turns the diagnostics off while GenClass runs.** The console notice names it,
+  but after the one-line import (`/auto`), the script tag or an earlier `init()` it was ignored, like every option of a
+  second call. Now nothing more is sent, what was waiting is dropped, interaction analytics and Live Watch stop with it, and
+  the console says `Diagnostics are off.` Other options of a second call are still ignored.
+- **`runtime.watch.stop()` drops the part of a recording that is being packed.** It was still sent.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the

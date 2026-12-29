@@ -717,6 +717,12 @@ Any one of these turns telemetry off for the page:
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |
 | **Global Privacy Control**: `navigator.globalPrivacyControl === true` | the user's browser setting |
 
+**After GenClass has started** (from the release after `1.0.0`): `GenClass.init({ telemetry: false })` also works later,
+for example in an app that starts GenClass with the one line (`/auto`) or the script tag. From then on nothing more is
+sent, what was waiting is dropped, and interaction analytics and Live Watch stop. The first batch leaves about 10 s after
+the start, or when the page is hidden or closed, so a call while the app starts means that nothing is sent at all. It
+lasts for this page load, so call it on every one. In `1.0.0` and earlier a later call changes nothing.
+
 **Global Privacy Control (GPC).** California law (CCPA as amended by the CPRA, and its regulations) requires
 businesses to treat a GPC signal as a valid request to opt out of the sale or sharing of personal information, and
 other US state laws (e.g. Colorado, Connecticut) recognise universal opt-out signals. GenClass honours GPC for every
