@@ -28,7 +28,7 @@
 import { opLabel } from "../situation/describe.js";
 import type { SubjectSpec } from "../situation/env.js";
 import type { OpRec } from "../trace/ops.js";
-import type { UserAction } from "../types.js";
+import type { Decision, UserAction } from "../types.js";
 import { eventTime } from "../trace/acts.js";
 import { around, counted, isKey, plain, ROW, SET, STATES, WAIT, wordsOn } from "./control.js";
 import { words } from "./press.js";
@@ -52,6 +52,17 @@ export interface SecondPress {
   numbers: Record<string, number | boolean | undefined>;
 }
 
+/** A second press that the app heard, and that may have been one too many: what the runtime reports of it (RuntimeImpl.extra). */
+export interface HeardPress {
+  /** Its user ops. */
+  ids: Set<number>;
+  d: Decision;
+  /** Reports it, as a finding or not; null once that is done. */
+  tell: ((found?: boolean) => void) | null;
+}
+
+/** A press that the app heard is reported this much later: a finding about what it sends may be surer, or what is done about that the report. */
+const REPORT_MS = 1000;
 /** From here on it is a press of its own: nobody presses twice by accident so slowly, and there was time to look. */
 const TWICE_MS = 300;
 /** Sooner for what is on or off: people flick a switch and see it move, and a flick that is lost leaves it the wrong way round. */
@@ -421,6 +432,30 @@ export class Second implements Sense {
   by(o: OpRec): Set<number> | undefined {
     const h = this.last;
     return h && this.led(h, o) ? h.ids : undefined;
+  }
+
+  /**
+   * The app heard this press: report it when there was time to see what came of it. If nothing did, the page is probably right,
+   * and it is a possible finding at most, as a late answer that nobody uses is (`possible`: where that tier is in force).
+   */
+  follow(x: HeardPress, possible: boolean): void {
+    this.host.clock.setTimeout(() => {
+      if (x.tell && possible && this.idle(x.ids)) {
+        x.d.detection = "possible";
+        x.d.wroteNothing = true;
+      }
+      x.tell?.();
+    }, REPORT_MS);
+  }
+
+  /** Nothing came of a press (its user ops): no request, not even one that nobody caused since, and no state it wrote. */
+  private idle(ids: Set<number>): boolean {
+    const { ops } = this.host.env;
+    for (let id = Math.min(...ids), end = Math.min(ops.peekNextId, id + MAX_IDS); id < end; id++) {
+      const o = ops.get(id);
+      if (ids.has(id) ? o?.chainWrites : o?.method && !o.genclass && (o.cause === undefined || ids.has(ops.userOf(o)?.id ?? 0))) return false;
+    }
+    return true;
   }
 
   /** The pointer has not moved. */

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **A double click that a page already handles is no likely finding any more (observe).** When the button waits for the answer, or
+  has given way to a spinner, the second press leads to no request and to no change of state. It was reported as a
+  duplicate all the same, with 1.00, also after the bug it named was fixed. It is a possible one now, with
+  `Decision.wroteNothing: true` and "The page wrote nothing from this press." in its line, as a late answer that the page
+  ignores already is. A press that sends something, or changes state GenClass can see, is reported as before.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the

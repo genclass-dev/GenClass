@@ -96,7 +96,7 @@ import { installEventSource } from "./observe/eventsource.js";
 import { opLabel } from "./situation/describe.js";
 import type { Asking, Late, LateHandle, LateHost, LateInfo } from "./reflex/late.js";
 import type { Press } from "./reflex/press.js";
-import type { Second } from "./reflex/second.js";
+import type { HeardPress, Second } from "./reflex/second.js";
 import type { SenseHost } from "./reflex/sense.js";
 import type { Senses } from "./reflex/senses.js";
 import type { Visit } from "./visit/index.js";
@@ -144,9 +144,7 @@ export const BACKGROUND_DEADLINE_MS = 5000;
 const DISCARD_MARK_MS = 10_000;
 /** A salient delivery waits at most this long for its body (a buffered clone) before deciding without it. */
 const BODY_WAIT_MS = 100;
-/** A press that the app heard is reported this much later: a finding about what it sends may be surer, or what is done about that the report. */
-const PRESS_REPORT_MS = 1000;
-/** So many wait for that at most, and so many are known, for what they send later. */
+/** So many presses that the app heard wait to be told of at most (Second.follow), and so many are known, for what they send later. */
 const PRESSES_UNTOLD = 10;
 const PRESSES_KEPT = 100;
 /**
@@ -2604,7 +2602,7 @@ export class RuntimeImpl implements Runtime {
       this.extra.push(x);
       this.extra.at(-1 - PRESSES_UNTOLD)?.tell?.();
       if (this.extra.length > PRESSES_KEPT) this.extra.shift();
-      this.clock.setTimeout(() => !this.destroyed && x.tell?.(), PRESS_REPORT_MS);
+      this.second?.follow(x, this.defers(effMode));
       return;
     }
     // execute the non-passive action
@@ -2819,7 +2817,7 @@ export class RuntimeImpl implements Runtime {
    * The last presses that were one too many, and that the app heard: their user ops, the decision that says so, and, until
    * that is out, what tells everybody who counts of it: as a finding, or not (false: what it sent is the finding, or was merged).
    */
-  private extra: { ids: Set<number>; d: Decision; tell: ((found?: boolean) => void) | null }[] = [];
+  private extra: HeardPress[] = [];
   private tellPresses(): void {
     for (const x of this.extra) x.tell?.();
   }
