@@ -109,10 +109,12 @@ function planVite(p, o) {
     const dirs = p.details.others.map((d) => posix(relative(p.dir, d)));
     return { changes: [], manual: `there is more than one app here (${dirs.slice(0, 4).join(", ")}${dirs.length > 4 ? ", ..." : ""})`, place: "page" };
   }
+  const { lost } = p.details;
   // every page of the app that starts a module of its own (index.html, admin.html): the home page's entry first
-  const pages = [join(root, "index.html"), ...pagesOf(root).filter((f) => !/[\\/]index\.html$/i.test(f)), ...configPages(p.dir, root)];
+  const pages = lost ? configPages(p.dir, join(p.dir, lost)) : [join(root, "index.html"), ...pagesOf(root).filter((f) => !/[\\/]index\.html$/i.test(f)), ...configPages(p.dir, root)];
   const entries = [...new Set(pages.map((f) => moduleEntryOf(f, root)).filter(Boolean))];
   if (!entries.length) entries.push(...configInputs(p.dir));
+  if (!entries.length && lost) return { changes: [], manual: `Vite's root (${lost}) has no index.html that was found from here`, place: "page" };
   const usual = [...withExts("src/main"), ...withExts("src/index"), ...withExts("resources/js/app"), ...withExts("app/frontend/entrypoints/application")];
   if (!entries.length) entries.push(...[firstFile(root, usual) ?? firstFile(p.dir, usual)].filter(Boolean));
   const nodeOnly = entries.length === 1 ? nodeOnlyImport(readText(entries[0])) : null;
@@ -577,18 +579,19 @@ export const configFileChange = (file, cfg) => createFile(file, [CONFIG_COMMENT,
 
 /**
  * Why `ch` may not be made, or null: init only touches what `remove` finds again. `remove` reads the project's sources
- * (walkSources): not dependencies or build output, not what is outside the folder or behind a link, not a file
+ * (walkSources): not dependencies or build output, not what is outside the folder or behind a link that leads out of
+ * it (one inside the project is fine: the walk finds the file itself), not a file
  * larger than maxSource. A line put there would stay for good.
  */
 function outOfReach(ch, dir, sources) {
   const rel = posix(relative(dir, ch.file));
-  if (rel.startsWith("../") || isAbsolute(rel)) return `${rel} is outside this folder`;
-  if (rel.split("/").includes("node_modules")) return `${rel} belongs to a package`;
   let at = ch.file;
   while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
-  if (realpathSync(at) !== join(realpathSync(dir), relative(dir, at))) return `${rel} is behind a link to another place`;
+  const real = posix(relative(realpathSync(dir), realpathSync(at)));
+  if (/^\.\.(?:\/|$)/.test(real) || isAbsolute(real)) return `${rel} is outside this folder, or a link that leads out of it`;
+  if (`${rel}/${real}`.split("/").includes("node_modules")) return `${rel} belongs to a package`;
   // package.json ("sideEffects") is put back by name, not found by its marker
-  if (ch.kind !== "modify" || rel === "package.json" || sources().has(ch.file)) return null;
+  if (ch.kind !== "modify" || rel === "package.json" || sources().has(join(dir, real))) return null;
   return `${rel} is ${statSync(ch.file).size > maxSource(ch.file) ? "too large to edit" : "in a folder of generated files"}`;
 }
 

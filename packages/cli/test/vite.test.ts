@@ -175,15 +175,13 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     expect(plan(dir)).toBeNull();
     expect(planViteRemoval(dir)).toMatchObject({ file: "config/vite.prod.js", after: MULTI });
     // more than one, or one that is not there: named, and nothing is created beside them
-    write(dir, { "package.json": scripts({ build: "npm run a && npm run b", a: "vite build -c a.js", b: "vite build --config=b.js" }) });
-    expect(plan(dir)).toMatchObject({ why: "your build reads a.js and b.js" });
+    write(dir, { "package.json": scripts({ build: "vite build -c vite.a.js && vite build --config=vite.b.js" }) });
+    expect(plan(dir)).toMatchObject({ why: "your build names its own Vite config: vite.a.js, vite.b.js" });
     expect(plan(dir)!.change).toBeUndefined();
     // a second build of a library beside the app's own is no reason to leave the app's config
     write(dir, { "package.json": scripts({ build: "vite build", lib: "vite build --config lib.js" }) });
     expect(plan(dir)!.change!.file).toBe("vite.config.js");
-    // nor is a widget's, whose script the build does not run; a package's config is never edited
-    write(dir, { "package.json": scripts({ build: "webpack", widget: "vite build --config config/vite.prod.js" }) });
-    expect(plan(dir)!.change!.file).toBe("vite.config.js");
+    // a package's config is never edited
     write(dir, { "package.json": scripts({ build: "vite build -c node_modules/@acme/b/vite.config.js" }), "node_modules/@acme/b/vite.config.js": MULTI });
     expect(plan(dir)!.change).toBeUndefined();
     // both files have them (the script was changed since): remove takes them out of both
@@ -198,20 +196,27 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     const merged = (inside: string) => `import { mergeConfig } from "vite";\nimport base from "./base.js";\nexport default mergeConfig(base, { ${inside} });\n`;
     expect(plan(app("^7.0.0", { "vite.config.js": merged('worker: { format: "es" }'), "base.js": "export default {};\n" }))).toBeNull();
     expect(plan(app("^7.0.0", { "vite.config.js": merged('/* worker: { format: "es" } */'), "base.js": "export default {};\n" }))!.why).toContain("was left alone");
+    expect(plan(app("^7.0.0", { "vite.config.js": merged('worker: { /* format: "es" */ format: "iife" }'), "base.js": "export default {};\n" }))!.why).toContain("was left alone");
     // what the file next to it holds may be set again here: it is shown, not taken as done
     expect(plan(app("^7.0.0", { "vite.config.js": merged(""), "base.js": 'export default { worker: { format: "es" } };\n' }))!.why).toContain("was left alone");
   });
 
   it.each([
-    ["npm-run-all build:*", { "build:app": "vite build -c vite.prod.js" }, "vite.prod.js"],
-    ["concurrently \"npm:build:*\"", { "build:app": "vite build -c vite.prod.js" }, "vite.prod.js"],
-    ["concurrently \"tsc -w\" \"vite build -c vite.prod.js\"", {}, "vite.prod.js"],
-    ["node build.mjs && cp README.md docs", { docs: "vite build -c vite.prod.js" }, "vite.config.js"],
-    ["npm run again", { again: "npm run build" }, "vite.config.js"],
+    ["tsc && vite build --config=vite.prod.js --mode x", {}, "vite.prod.js"],
+    ["vite build && vite build -c vite.prod.js", {}, "vite.config.js"],
+    ["vite build & rollup -c rollup.config.js", {}, "vite.config.js"],
+    // not said plainly: the lines go in by hand, and no file is picked
+    ["npm-run-all build:*", { "build:app": "vite build -c vite.prod.js" }, null],
+    ["turbo run build:app", { "build:app": "vite build -c vite.prod.js" }, null],
+    ["concurrently \"tsc -w\" \"vite build -c vite.prod.js\"", {}, null],
+    ["concurrently \"vite build\" \"rollup -c rollup.config.js\"", {}, null],
+    ["node build.mjs && cp README.md docs", { docs: "vite build -c vite.prod.js" }, null],
+    ["vite build -c build/app.js", {}, null],
   ])("which config the build reads: %s", (build, more, file) => {
-    const dir = app("^7.0.0", { "vite.config.js": MULTI, "vite.prod.js": MULTI });
+    const dir = app("^7.0.0", { "vite.config.js": MULTI, "vite.prod.js": MULTI, "rollup.config.js": MULTI });
     write(dir, { "package.json": JSON.stringify({ name: "a", scripts: { build, ...more }, devDependencies: { vite: "^7.0.0" } }) });
-    expect(plan(dir)!.change!.file).toBe(file);
+    expect(plan(dir)!.change?.file ?? null).toBe(file);
+    if (!file) expect(plan(dir)!.why).toContain("your build names its own Vite config");
   });
 
   it.each([

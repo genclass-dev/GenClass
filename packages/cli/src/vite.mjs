@@ -243,25 +243,24 @@ function editConfig(before, key, path) {
 }
 
 /**
- * The config files the app's production build names (`vite build --config config/vite.prod.js`): in the script called
- * "build" and the scripts it runs. Empty when one of its builds reads the config in the folder, as most do. Another
- * script's config (a widget, a library) is not the app's.
+ * The config the app's production build names (`vite build --config config/vite.prod.js`): null when it reads the one in
+ * the folder, as most do, else { names, file }. `file` only when the script called "build" says it plainly; a build
+ * that other scripts, a runner or a quoted command start is not followed, and the lines go in by hand.
  */
-function namedConfigs(cwd) {
+function namedConfig(cwd) {
   const scripts = readJson(join(cwd, "package.json"))?.scripts ?? {};
-  const names = [];
-  const seen = new Set(["build"]);
-  for (const name of seen) {
-    for (const cmd of String(scripts[name] ?? "").split(/&&|\|\|?|;/)) {
-      for (const m of cmd.matchAll(/(?:^|[\s/"'])vite\s+build\b((?:(?!\bvite\s+build\b).)*)/g)) names.push(/\s(?:--config|-c)(?:=|\s+)["']?([^\s"']+)/.exec(m[1])?.[1] ?? null);
-      // only what a script runner is given is a script's name: `npm run a`, `run-s a b`, `npm-run-all build:*`
-      if (!/(?:^|[\s/])(?:npm|pnpm|yarn|bun|run-s|run-p|npm-run-all2?|concurrently)\s/.test(cmd)) continue;
-      for (const word of cmd.split(/[\s"']+/).map((x) => x.replace(/^(?:npm|pnpm|yarn|bun):/, "")).filter(Boolean)) {
-        for (const key of Object.keys(scripts)) if (key === word || (/[^*]\*+$/.test(word) && key.startsWith(word.replace(/\*+$/, "")))) seen.add(key);
-      }
-    }
-  }
-  return names.includes(null) ? [] : [...new Set(names.map((n) => n.replace(/^\.\//, "")))];
+  /** For each `vite build` of a script: null (no config named), its config, or "" (not plainly one). */
+  const builds = (script) =>
+    (typeof script === "string" ? script : "").split(/&&?|\|\|?|;/).filter((x) => /(?:^|[\s/"'])vite\s+build\b/.test(x)).map((x) => {
+      if (!/\s["']?(?:--config|-c)\b/.test(x)) return null;
+      const name = /["']/.test(x) ? "" : (/\s(?:--config|-c)(?:=|\s+)(\S+)/.exec(x)?.[1] ?? "");
+      return /vite[^\\/]*$/i.test(name) ? name.replace(/^\.\//, "") : "";
+    });
+  const own = builds(scripts.build);
+  const found = own.length ? own : Object.values(scripts).flatMap(builds);
+  if (!found.length || found.includes(null)) return null;
+  const names = [...new Set(found)];
+  return { names: names.filter(Boolean), file: own.length && names.length === 1 && names[0] ? names[0] : null };
 }
 
 /**
@@ -273,11 +272,11 @@ function configOf(cwd, project) {
   if (electron) return { home: ELECTRON, path: electron };
   const home = HOME[project?.framework];
   if (!home || (project.framework === "remix" && !project.details?.vite)) return null;
-  const named = project.framework === "vite" ? namedConfigs(cwd) : [];
-  if (named.length) {
-    const path = join(cwd, named[0]);
-    const there = named.length === 1 && !/^\.\.|node_modules/.test(relative(cwd, path)) && existsSync(path);
-    return { home: { ...home, key: undefined }, path, ...(there ? {} : { why: `your build reads ${named.join(" and ")}` }) };
+  const named = project.framework === "vite" ? namedConfig(cwd) : null;
+  if (named) {
+    const path = join(cwd, named.file ?? named.names[0] ?? home.files[0]);
+    const there = named.file && !/^\.\.|node_modules/.test(relative(cwd, path)) && existsSync(path);
+    return { home: { ...home, key: undefined }, path, ...(there ? {} : { why: `your build names its own Vite config${named.names.length ? `: ${named.names.join(", ")}` : ""}` }) };
   }
   // `vite build client` reads client/vite.config
   const root = project.details?.root;
@@ -310,7 +309,7 @@ export function planViteSettings(cwd, project) {
   if (r.why) {
     // the settings may be there in a shape that is not followed: found as text, nothing is asked for
     const code = blank(before);
-    const there = [...before.matchAll(new RegExp(`\\bworker\\s*:\\s*\\{[^}]*${loose(FORMAT)}`, "g"))].some((m) => code[m.index] === "w");
+    const there = [...before.matchAll(new RegExp(loose(FORMAT), "g"))].some((m) => code[m.index] === before[m.index] && /\bworker\s*:\s*\{[^}]*$/.test(code.slice(0, m.index)));
     return there ? null : byHand(`${file} was left alone: ${r.why}`);
   }
   if (r.after === null) return null;
@@ -326,7 +325,7 @@ export function planViteSettings(cwd, project) {
 export function viteRemovals(cwd) {
   const all = [];
   const names = [...new Set([...Object.values(HOME), ELECTRON].flatMap((h) => h.files))];
-  const found = [...new Set([...names, ...namedConfigs(cwd)])].map((n) => join(cwd, n)).filter((p) => existsSync(p));
+  const found = [...new Set([...names, namedConfig(cwd)?.file ?? names[0]])].map((n) => join(cwd, n)).filter((p) => existsSync(p));
   // a config in the folder Vite's root is (`vite build client`), or one a script named
   if (!found.some((p) => (read(p) ?? "").includes(VITE_MARK))) found.push(...walkSources(cwd, 4000).filter((f) => /vite[^\\/]*\.[cm]?[jt]s$/.test(f)));
   for (const path of found) {

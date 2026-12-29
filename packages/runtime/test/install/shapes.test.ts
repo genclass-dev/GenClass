@@ -267,8 +267,28 @@ describe("only the person's own app is edited, and only what remove finds again 
     rmSync(join(dir, "src"), { recursive: true });
     symlinkSync(elsewhere, join(dir, "src"));
     const r = init(dir);
-    expect(r.out).toContain("src/main.jsx is behind a link to another place");
+    expect(r.out).toContain("src/main.jsx is outside this folder, or a link that leads out of it");
     expect(bytes(elsewhere)).toEqual({ "main.jsx": MAIN });
+  });
+
+  it("a link to a folder of the project is fine: the file itself is edited, and remove gives it back", () => {
+    const dir = project({ ...vite8(MAIN), "web/src/main.jsx": MAIN });
+    rmSync(join(dir, "src"), { recursive: true });
+    symlinkSync(join("web", "src"), join(dir, "src"));
+    expect(init(dir).code).toBe(0);
+    expect(readFileSync(join(dir, "web/src/main.jsx"), "utf8")).toContain("genclass:init");
+    expect(cli(dir, "remove", "--yes", "--no-install").code).toBe(0);
+    expect(readFileSync(join(dir, "web/src/main.jsx"), "utf8")).toBe(MAIN);
+    expect(readdirSync(join(dir, "web/src"))).toEqual(["main.jsx"]);
+  });
+
+  it.each(['"nowhere"', '"../elsewhere"', "findRoot()"])("Vite's root that is not found is not guessed: %s", (root) => {
+    const dir = project({ "package.json": pkg({ vite: "^8.0.0" }), "vite.config.js": `export default { root: ${root} };\n`, "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" });
+    const before = bytes(dir);
+    const r = init(dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("has no index.html that was found from here");
+    expect(bytes(dir)).toEqual(before);
   });
 });
 

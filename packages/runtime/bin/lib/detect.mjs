@@ -370,13 +370,16 @@ function pageRoots(dir) {
 /**
  * Where a Vite app's index.html is: Vite's `root` (vite.config, or the folder named in a package.json script, `vite
  * build client`), else this folder, else the only folder below it with an index.html that starts a module of the
- * project. `{ root, others }`: `others` are the other such folders when there is no telling which one is meant.
+ * project. `{ root, others }`: `others` are the other such folders when there is no telling which one is meant. `lost`:
+ * vite.config sets a root that has no page here (outside the folder, a function's result): then nothing is guessed.
  */
 function viteRoot(dir, pkg) {
   const conf = firstFile(dir, VITE_CONFIGS);
   const named = [configPath(conf && readText(conf), "root"), ...Object.values(pkg?.scripts ?? {}).map((x) => /\bvite(?:\s+(?:build|dev|serve|preview))?\s+(?!-)([\w./-]+)/.exec(String(x))?.[1])];
   for (const n of named) if (n && isFile(join(dir, n, "index.html"))) return { root: join(dir, n), others: [] };
+  if (named[0]?.startsWith("..")) return { root: dir, others: [], lost: named[0].split(sep).join("/") };
   if (isFile(join(dir, "index.html"))) return { root: dir, others: [] };
+  if (/(?:^|[\s{,])root\s*:/.test((conf && readText(conf)) || "")) return { root: dir, others: [], lost: named[0] ? named[0].split(sep).join("/") : "set in vite.config" };
   const below = pageRoots(dir);
   return below.length === 1 ? { root: below[0], others: [] } : { root: dir, others: below };
 }
@@ -470,10 +473,10 @@ export function detectProject(cwd) {
   if (has("react-scripts")) return { ...p, framework: "cra", label: "Create React App" };
   if (has("vite") || firstFile(dir, VITE_CONFIGS)) {
     const flavor = VITE_FLAVORS.find(([n]) => has(n))?.[1] ?? "vanilla";
-    const { root, others } = viteRoot(dir, pkg);
+    const { root, others, lost } = viteRoot(dir, pkg);
     const lib = viteLibrary(dir, pkg, root);
     if (lib) return { ...p, refused: asLibrary("it is built with Vite", lib) };
-    return { ...p, framework: "vite", label: `Vite + ${flavor}`, details: { flavor, root, others } };
+    return { ...p, framework: "vite", label: `Vite + ${flavor}`, details: { flavor, root, others, lost } };
   }
   if (has("react-native") || has("expo")) return { ...p, refused: "this is a React Native app, and GenClass runs in web pages. Its website, if it has one, is where GenClass goes" };
   const bundler = ["webpack", "@rspack/core", "@rsbuild/core", "parcel", "esbuild", "rollup"].find((n) => has(n));
