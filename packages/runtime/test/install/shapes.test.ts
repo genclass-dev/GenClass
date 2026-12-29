@@ -271,6 +271,16 @@ describe("only the person's own app is edited, and only what remove finds again 
     expect(bytes(elsewhere)).toEqual({ "main.jsx": MAIN });
   });
 
+  it("no new file is made behind a link to the folder above", () => {
+    const parent = project({ "app/layout.tsx": "export default ({ children }) => <html><body>{children}</body></html>;\n", "site/package.json": pkg({ next: "^16.0.0", ...REACT }) });
+    symlinkSync("..", join(parent, "site", "src"));
+    const r = init(join(parent, "site"));
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("is outside this folder, or a link that leads out of it");
+    expect(readdirSync(parent).sort()).toEqual(["app", "site"]);
+    expect(readdirSync(join(parent, "site")).sort()).toEqual(["package.json", "src"]);
+  });
+
   it("a link to a folder of the project is fine: the file itself is edited, and remove gives it back", () => {
     const dir = project({ ...vite8(MAIN), "web/src/main.jsx": MAIN });
     rmSync(join(dir, "src"), { recursive: true });
