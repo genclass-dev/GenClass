@@ -1,21 +1,22 @@
 # GenClass visual checks: design (v1, with v2 and v3 outlined)
 
 GenClass measured visual checks find visual and CSS bugs that throw no error, such as unreadable text, broken images,
-fonts and stylesheets, sideways scrolling on phones, and invisible layers that swallow clicks (23 kinds, section 3).
+fonts and stylesheets, sideways scrolling on phones, and invisible layers that swallow clicks (26 kinds, section 3), and
+since 1.0.0 what a visit shows to be wrong (13 kinds, section 3a).
 They are deterministic measurements with documented thresholds; the model is not involved and does not look at
 pixels. In `@genclass/runtime` 0.3.0-beta.0 they are on by default on development hosts (`visual: "local"`), three
 narrow runtime fixes run only when the app opts in and the mode is guard or heal, and the measurements are in
 RESULTS.md, [section 13](RESULTS.md#visual-checks) and [section 14](RESULTS.md#visual-bench).
 
-Status: v1 shipped in 0.3.0-beta.0 (npm `beta`). Design written 2026-10-13 and implemented the same day on branch
-`wave2/visual` (`packages/runtime/src/visual/`), with the differences listed in
-[section 19](#19-v1-implementation-notes); measured the same day by the bench of section 15, which tightened four
-checks; then a review of the checks (section 19, "Review of 2026-10-13") found correct pages that looked broken and
-costs outside the slices, and the code changed again (measured as run 5). The open owner decisions are in
-[section 17](#17-owner-decisions-and-open-questions). [CONTRACT.md](CONTRACT.md) section 14,
-[API.md](API.md), [OPTIONS-SPEC.md](OPTIONS-SPEC.md) section 4.20 and the CHANGELOG have the matching entries.
-Two checks were added on 2026-10-25 at the owner's request for "strange sites": `ad-heavy` (section 3.25) and
-`text-warped` (section 3.26), with their implementation notes at the end of section 19.
+Status: v1 shipped in 0.3.0-beta.0 and is in npm's `latest` since 0.3.0. Design written 2026-10-13 and implemented the
+same day on branch `wave2/visual` (`packages/runtime/src/visual/`), with the differences listed in [section
+19](#19-v1-implementation-notes); measured the same day by the bench of section 15, which tightened four checks; then a
+review of the checks (section 19, "Review of 2026-10-13") found correct pages that looked broken and costs outside the
+slices, and the code changed again (measured as run 5). The open owner decisions are in [section
+17](#17-owner-decisions-and-open-questions). [CONTRACT.md](CONTRACT.md) section 14, [API.md](API.md),
+[OPTIONS-SPEC.md](OPTIONS-SPEC.md) section 4.20 and the CHANGELOG have the matching entries. Two checks were added on
+2026-10-25 at the owner's request for "strange sites": `ad-heavy` (section 3.25) and `text-warped` (section 3.26), with
+their implementation notes at the end of section 19.
 
 The owner asked on 2026-10-13 for GenClass to find visual and CSS bugs that never throw an error (white text on a
 white background, broken images, "so much more") and to fix them. Many generated ("vibecoded") sites and company
@@ -1007,7 +1008,7 @@ Until v3, the model never sees visual checks and visual checks never see model o
 
 ### 7.1 Surface
 
-```ts
+```ts reference
 interface InitOptions {
   /**
    * Measured visual checks (docs/runtime/VISUAL.md). Default: off in createRuntime(); "local" in GenClass.init()
@@ -1020,8 +1021,8 @@ interface InitOptions {
 interface VisualOptions {
   /** Same values as the shorthand. Default "local" in GenClass.init(), false in createRuntime(). */
   on?: boolean | "local";
-  /** Turn single kinds on or off. Default: every v1 kind on. */
-  checks?: Partial<Record<CheckKind, boolean>>;
+  /** Turn single kinds on or off. Default: every kind on. stallMs: when `request-stalled` reports (default 15,000). */
+  checks?: Partial<Record<CheckKind, boolean>> & { stallMs?: number };
   /** Runtime fixes (section 11). Default false. true = the v1 fix kinds; or a list of them. */
   fix?: boolean | Array<"text-invisible" | "pointer-events-leak" | "scroll-lock-stuck">;
   /** Selectors (and hosts, for text-placeholder) never checked, for example third-party widgets. */
@@ -1049,14 +1050,14 @@ Zero-code paths use the existing merge in `cdn/config.ts`:
 - URL: `?genclass-visual=off` always turns checks off. `?genclass-visual=on` turns on report-only checks on any host
   (the cost lands only on the person who opened the link, and nothing on the page changes). A URL can never turn on
   fixes. `?genclass=off` installs nothing, as today.
-- CLI: `genclass-runtime init --no-visual` writes `visual=off` into the tag it adds.
+- CLI: `init` has no flag for it. Set `visual: false`, `data-visual="off"` or `visual=off` in the meta tag by hand.
 
 ### 7.2 Defaults and the reasoning
 
 | entry | public host | development host (`devHost`) or devtools mounted |
 |---|---|---|
 | `createRuntime()` | off | off |
-| `GenClass.init()` / `/auto` / script tag | off | on, report-only |
+| `GenClass.init()` / `/auto` / script tag | only the checks of a visit (section 3a, 1.0.0), report-only | on, report-only |
 | with `visual: true` | on, report-only | on, report-only |
 | with `visual: { fix: true }` and `mode: "guard"` or `"heal"` | on, v1 fixes allowed | on, v1 fixes allowed |
 | any, with `mode: "observe"` | never fixes | never fixes |
@@ -1188,13 +1189,14 @@ tier.
 
 ### 9.1 Finding
 
-```ts
+```ts reference
 type CheckKind =
   | "image-broken" | "image-css-broken" | "media-failed" | "stylesheet-failed" | "font-failed"
   | "icon-font-failed" | "csp-blocked" | "text-invisible" | "text-template-leak" | "text-placeholder"
   | "text-encoding" | "css-var-undefined" | "image-distorted" | "page-overflow-x" | "viewport-meta-missing"
   | "layout-shift" | "page-blank" | "click-blocked" | "pointer-events-leak" | "scroll-lock-stuck"
-  | "control-unreachable" | "focus-obscured" | "dialog-covered" | "ad-heavy" | "text-warped";
+  | "control-unreachable" | "focus-obscured" | "dialog-covered" | "request-stalled" | "ad-heavy" | "text-warped"
+  | VisitCheckKind; // the 13 kinds of section 3a (1.0.0)
 
 interface CheckFinding {
   /** "c1", "c2", ... per runtime (a counter). */
@@ -1574,7 +1576,7 @@ What to say about v1, which shipped in 0.3.0-beta.0 (README and genclass.dev), i
 > colour, a leaked `pointer-events: none`, a stuck scroll lock); each is reversible, and observe mode never changes
 > the page.
 
-What it catches today (after v1): the 23 kinds in section 3, in the visitor's own colour scheme, viewport and
+What it catches today (after v1): the 26 kinds in section 3, in the visitor's own colour scheme, viewport and
 browser, on development hosts by default and in production when the app turns it on.
 
 What it does not catch yet, said plainly:
@@ -1661,7 +1663,7 @@ What the code does where it differs from the design above (2026-10-13, branch `w
 - **`pause()`** undoes fixes at the next 2 s periodic read rather than at once (no first-load code for it), also while
   the tab is hidden; `setMode("observe")`, the breaker, `disable()` and `destroy()` undo them at once.
 - **One summary key.** `SessionSummary.visual` holds `checks`, `checksByRoute`, `fixes` and the cost fields, instead
-  of separate `checks`, `fixes` and `visual` keys. Telemetry sends none of it (section 10).
+  of separate `checks`, `fixes` and `visual` keys. Telemetry sends counts from it since 0.3.0-beta.5 (section 10).
 - **Folding** is by finding key: elements of the same kind with the same selector fold into one finding.
 - **`csp-blocked`** names the element that requested a blocked URL when the event does not.
 - **`control-unreachable`** only counts covers up to 40% of the viewport tall (a full-screen invisible layer is
@@ -1677,7 +1679,7 @@ What the code does where it differs from the design above (2026-10-13, branch `w
   (two runs), a longest slice of 8.5 ms and no partial pass. On the fixture pages every planted fault was found and
   nothing else was reported (35 faults, 23 kinds; written by the checks' author, so this is not a precision figure).
 - **Not built yet:** the explain step (likely source rule, 2.6), the "inserted content" cause tag of `layout-shift`,
-  `genclass-runtime init --no-visual`, Firefox and WebKit in the browser job (it runs Chromium only), v2 and v3.
+  an `init` flag that turns the checks off, Firefox and WebKit in the browser job (it runs Chromium only), v2 and v3.
 
 What the bench (section 15, [RESULTS.md section 14](RESULTS.md#visual-bench)) changed, 2026-10-13. Every finding on
 a public site was looked at from its element crop; each check error led to an exclusion with a unit test in

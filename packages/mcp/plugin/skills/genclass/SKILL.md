@@ -60,10 +60,11 @@ shows which pages and endpoints the GenClass dashboard flagged.
 
 `genclass_scan {url}` (the dev server's page, e.g. `http://localhost:5173/pricing`) loads it headless at desktop and
 phone sizes and lists what the measured visual checks found: unreadable text, broken images, fonts and stylesheets,
-sideways scrolling on a phone, controls under fixed bars, covered dialogs, template leaks. It works on sites you do not
-own too. If the user only asked what is wrong, report the list and wait for a yes before changing anything. If they
-asked for a fix, or this is a change you are making for them, fix each high-severity problem in the source, reload and
-scan again until it reports none.
+sideways scrolling on a phone, controls under fixed bars, covered dialogs, template leaks. It works on
+any page of the user's own site or one they have permission to check, never a government website. If the user only
+asked what is wrong, report the list and wait for a yes before changing anything. If they asked for a fix, or this is a
+change you are making for them, fix each high-severity problem in the source, reload and scan again until it reports
+none.
 
 When it says Playwright's Chromium is missing, ask which they want and wait for a yes: `npx playwright install chromium`
 (a browser download on their machine, with `npm i -D playwright` first if the project has no Playwright, which edits

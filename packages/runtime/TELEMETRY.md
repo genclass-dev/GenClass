@@ -4,9 +4,9 @@ GenClass Runtime (`@genclass/runtime`), an open-source browser library that repo
 sends anonymous diagnostics about its own decisions to its maintainers, by default on public websites; this page lists
 every event and field it sends, where they are stored and for how long, and every way to turn it off.
 
-> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`; the exact version is in `package.json`
+> **Version.** Written for `@genclass/runtime` 1.0 as it is on GitHub `main`; the exact version is in `package.json`
 > and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
-> `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`; 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11).
+> `npm i @genclass/runtime` installs the newest release (npm's `latest`; 1.0.0 is from 2026-12-27, 0.3.0 from 2026-12-05).
 > Items
 > marked 0.3.0 are not in 0.2.x; interaction analytics are marked 0.3.0-beta.1, visits and navigation paths
 > 0.3.0-beta.2.
@@ -24,7 +24,7 @@ Details under [Opting out](#opting-out).
 | how GenClass starts | default |
 |---|---|
 | `GenClass.init()`, `import "@genclass/runtime/auto"` (and `/auto/*`), the CDN script tag, `npx @genclass/runtime init` setups | **on** in a browser on a public host |
-| the same, on a local or private host (`localhost`, `*.localhost`, `*.local`, `*.test`, `*.internal`, `127.0.0.1`, `::1`, `10/8`, `172.16/12`, `192.168/16`, link-local, `file:`) | off unless `telemetry: true` / `{ ... }` (`0.1.0-beta.3` to `0.2.0`: on, with no local-host rule yet; `0.2.1`: on, by mistake; fixed in `0.2.2`, see the CHANGELOG) |
+| the same, on a local or private host (`localhost`, `*.localhost`, `*.local`, `*.test`, `*.internal`, `127.0.0.1`, `::1`, `10/8`, `172.16/12`, `192.168/16`, `100.64/10`, link-local, private IPv6, `*.home.arpa`, a name without a dot such as `intranet`, `file:`) | off unless `telemetry: true` / `{ ... }` (`0.1.0-beta.3` to `0.2.0`: on, with no local-host rule yet; `0.2.1`: on, by mistake; fixed in `0.2.2`, see the CHANGELOG) |
 | `GenClass.init()` outside a browser (Node, SSR, workers) | off unless `telemetry: true` / `{ ... }` |
 | `createRuntime()` (headless, tests, the simulator) | off unless `telemetry: true` / `{ ... }` |
 
@@ -38,9 +38,15 @@ When it is on, the console shows one notice per page:
 [GenClass] Sends anonymous diagnostics (decisions and counts, no page text) to improve the model. Opt out: GenClass.init({ telemetry: false }) or ?genclass=no-telemetry.
 ```
 
+Under it, once per page and only while `report` is `"console"` (the default), a second line says what GenClass is:
+
+```
+[GenClass] Finds bugs: https://genclass.dev/?src=console
+```
+
 `runtime.telemetry` reports `{ enabled, reason?, endpoint?, sessionId?, token?, flush() }`; `reason` says why it is off
 (`option`, `headless`, `local`, `url`, `localStorage`, `gpc`, `sampled-out`, `no-crypto`, `no-transport`,
-`kill-switch`, `disabled`).
+`kill-switch`, `disabled`, `error`).
 
 ## What is sent
 
@@ -82,8 +88,9 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   fixes were applied and undone (`counts.fixes`), and how many passes ran, their check time in ms, how many ran out
   of their budget and the tier (`runtime.visual`). The findings themselves stay in the page (the console,
   `rt.checks()`, your own sinks): never a selector, element text, colour, URL, size or one event per finding. The
-  checks are off on public hosts unless the app turns them on (`visual: true`), so most pages send `visual: "local"`
-  and no counts. When they start with telemetry on, the console says so once:
+  checks that look at the page are off on public hosts unless the app turns them on (`visual: true`), so most pages send
+  `visual: "local"` and no counts. The checks of a visit (1.0.0, VISUAL.md section 3a) run on public hosts too; they are
+  neither counted nor sent. When they start with telemetry on, the console says so once:
 
   ```
   [GenClass] The diagnostics also carry the measured visual checks' counts: findings per check and page, runtime fixes applied and undone, never selectors, page text, colours or URLs.
@@ -106,8 +113,8 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   "token": "gc_…",           // only when the app configured a valid token (InitOptions.token); see "App tokens"
   "sid": "3f9c…",            // 24 hex chars from crypto.getRandomValues, new on every page load, never stored
   "sent": 12034,             // ms since this page's GenClass started (no wall-clock time is sent)
-  "runtime": "0.3.0-beta.5", // @genclass/runtime version
-  "model": "2.0.0-rc4t",     // the version of the model that decides (Reflex's, or the text model's card), or null without a model
+  "runtime": "1.0.0",        // @genclass/runtime version
+  "model": "1.1.0",          // the version of the model that decides (Reflex's, or the text model's card), or null without a model
   "events": [ /* ≤ 100 events, ≤ 60 KB per request */ ]
 }
 ```
@@ -261,7 +268,9 @@ wrote state from the response, or a second or two later (CONTRACT.md section 8).
   again is `"possible"` whatever its `p`. In observe, so is one about a delivered response that the page wrote no state
   from and was not seen to show (1.0.0), whatever its `p`. The event does not say which
   of the three it is, but a `"possible"` one whose `p` is at or above `gates.report` was either decided late or about a
-  response the page ignored. (What the app itself is told about the time the model was loading is more since
+  response the page ignored. With the engine of 1.0.0 `gates.report` is the trigger's own value; values set for one
+  diagnosis (`gates(trigger).reportOwn`, `reportFlip`) are not in the record, so there only `tier` tells the two apart.
+  (What the app itself is told about the time the model was loading is more since
   1.0.0, in every mode and at its own tier: none of that is sent, nor are uncaught errors, their text or their count.) Nothing about
   the page)
 
@@ -277,7 +286,7 @@ and on destroy.
   actions applied/failed, late reverts, undos, vetoes, breaker trips, per trigger / diagnosis / action ran, detections
   per diagnosis, action limits hit, model errors per code, fail-opens per reason and trigger)
 - `runtime` (model state, p50/p95 latency, decisions, dropped, hidden-tab skips; held time total and max; denied and
-  shadow counts; error count)
+  shadow counts; an error count that is always 0)
 - from `0.3.0-beta.5`, once the measured visual checks have run on the page (their own file adds them, so first load
   carries no code for them): `counts.checks` (findings per check kind), `counts.checksByRoute`
   (`{ [path]: { [kind]: n } }`, at most 20 paths, normalised as on `session`), `counts.fixes` (`applied`, `undone`)
@@ -390,6 +399,8 @@ ceilings, not typical volumes. With Reflex the limit of 30 detections a minute k
 New in `0.3.0-beta.1`. **Off by default.** An app turns them on for its own dashboard:
 
 ```ts
+import { GenClass } from "@genclass/runtime";
+
 GenClass.init({ token: "gc_…", analytics: true });
 ```
 
@@ -483,10 +494,10 @@ only when analytics are on), outside GenClass's event log, and change nothing on
 maintainers use `interactions` events only to show the app's owner their own app (the dashboard, the email reports, the
 `genclass` command and the export), never for model training or evaluation.
 
-**After consent:** `runtime.analytics.start()` turns them on later (for example once a visitor accepts analytics in
-your consent banner), `runtime.analytics.stop()` turns them off, drops the counts not sent yet and removes the visit
-flag from `localStorage`.
-`runtime.analytics` reports `{ enabled, reason? }` (`option`, `telemetry-off`, `no-token`, `stopped`, `error`).
+**After consent:** `runtime.analytics.start()` (`runtime.analytics?.start()` in TypeScript) turns them on later (for
+example once a visitor accepts analytics in your consent banner), `runtime.analytics.stop()` turns them off, drops the
+counts not sent yet and removes the visit flag from `localStorage`. `runtime.analytics` reports `{ enabled, reason? }`
+(`option`, `telemetry-off`, `no-token`, `stopped`, `error`).
 
 ### Live Watch and recordings (beta)
 
@@ -526,7 +537,8 @@ counting them. An error's flag carries the error's name, the first 120 character
 words it (`GET /api/search was answered.`) and whether it was a possible one. **An error's message is text your app
 wrote**: it goes through the recorder's masking (e-mail addresses, runs of 9 or more digits and, after `0.3.2`, what
 was typed on this page are dots, what looks like a token or follows a secret's name is `•••`, query values are `…`),
-and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
+and with `watch: { maskText: true }` an error is its name and its place, without the message, and a finding its
+diagnosis and whether it was a possible one, without the subject.
 
 From `0.3.5`: **a live fix that ran is marked in the recording**, with two words from GenClass's own lists: what it did
 (`discard`, `coalesce`, ...) and the problem it answered (`stale`, `duplicate`, ...). No page text. `observe` fixes
@@ -636,14 +648,14 @@ or at https://genclass.dev/start.
   used; session records; and the apps it owns. Deleting the account on its account page deletes the apps created in
   it with their dashboard data.
 - The CLI's account commands send nothing until they are run. `login` sends `POST https://genclass.dev/api/device/code`
-  with `{ "client_name": "genclass-runtime <version>" }` (the approval page shows that name and the account page lists
-  the CLI session under it), then polls `POST /api/device/token` with the code until the sign-in is approved, denied
-  or expires. `whoami` and `connect` read the account's apps (`GET /api/me`); `connect` creates an app with
-  `POST /api/account/projects` and its name (after the developer approved the changes), or adds an existing
-  dashboard with `POST /api/account/projects/claim` and its link from `.genclass.local`; `logout` sends
-  `DELETE /api/account/sessions/current`. Signed in, `init` asks whether a new app goes into the account and then
-  creates it with `POST /api/account/projects` instead of `/api/projects`. These account requests carry
-  `user-agent: genclass-runtime-cli/<version>`.
+  with `{ "client_name": "genclass-runtime <version>" }` (`genclass <version>` from the `genclass` command; the
+  approval page shows that name and the account page lists the CLI session under it), then polls `POST
+  /api/device/token` with the code until the sign-in is approved, denied or expires. `whoami` and `connect` read the
+  account's apps (`GET /api/me`); `connect` creates an app with `POST /api/account/projects` and its name (after the
+  developer approved the changes), or adds an existing dashboard with `POST /api/account/projects/claim` and its link
+  from `.genclass.local`; `logout` sends `DELETE /api/account/sessions/current`. Signed in, `init` asks whether a new
+  app goes into the account and then creates it with `POST /api/account/projects` instead of `/api/projects`. These
+  account requests carry `user-agent: genclass-runtime-cli/<version>`.
 
 ### What a coding agent reports (opt-in, from the developer's machine)
 
@@ -682,9 +694,11 @@ section 4.5.
   Enterprise), and at once when the app or its account is deleted. The maintainers may change this later; changes are
   recorded in the [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md).
 - **Your own endpoint (private mode):** `telemetry: { endpoint: "https://…" }` sends the same batches to a
-  collector you run instead, so nothing reaches GenClass: the worker in `telemetry-worker/` deploys to any Cloudflare
-  account with `wrangler.selfhost.toml`, dashboards and accounts included (telemetry-worker/README.md,
-  ["Self-host the collector (private mode)"](https://github.com/genclass-dev/GenClass/blob/main/telemetry-worker/README.md#self-host-the-collector-private-mode)).
+  collector you run instead, so nothing reaches GenClass. The address must start with `https://` or `http://`: any other
+  value, such as `/api/telemetry`, is ignored without a warning and the batches go to genclass.dev. The worker in
+  `telemetry-worker/` deploys to any Cloudflare account with `wrangler.selfhost.toml`, dashboards and accounts included
+  (telemetry-worker/README.md, ["Self-host the collector (private
+  mode)"](https://github.com/genclass-dev/GenClass/blob/main/telemetry-worker/README.md#self-host-the-collector-private-mode)).
 
 ## Options
 

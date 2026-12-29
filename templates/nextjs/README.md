@@ -67,6 +67,8 @@ In a browser, GenClass sends anonymous, redacted diagnostics by default
 To turn that off, add a meta tag through the root layout's metadata:
 
 ```ts
+import type { Metadata } from "next";
+
 export const metadata: Metadata = { title: "…", other: { genclass: "telemetry=off" } };
 ```
 

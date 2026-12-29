@@ -7,8 +7,8 @@ installs an unsupported runtime.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double
-submits, inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on WebGPU
-or WASM, and each report comes with its evidence. By default it only reports (`observe`): since `0.2.0` it never
+submits, inconsistent state and failure storms. A small model runs on the user's device, in plain JavaScript
+(from `1.0.0`), and each report comes with its evidence. By default it only reports (`observe`): since `0.2.0` it never
 holds, delays or changes a request, a response or a state write. The opt-in `guard` mode can prevent a few of these
 failures, and `heal` is experimental.
 
@@ -16,20 +16,21 @@ failures, and `heal` is experimental.
 
 ```bash
 npx @genclass/runtime init
-npx @genclass/runtime init --token gc_...   # use a token you already have (no call to genclass.dev)
+npx @genclass/runtime init --token gc_...   # use a token you already have (creates no app)
 npx @genclass/runtime init --no-token       # no token, no call to genclass.dev
 ```
 
-`@genclass/runtime` 0.3 is the stable line (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
-`npx genclass-runtime init` runs that old CLI unless the project already has `@genclass/runtime` installed (see
-below).
+`@genclass/runtime` `1.0.0` is the stable release (npm's `latest`). npm's `genclass-runtime` is still at
+`0.1.0-beta.3`, so `npx genclass-runtime init` runs that old CLI unless the project already has `@genclass/runtime`
+installed (see below).
 
 `init` finds your framework, shows you the diff first, then installs `@genclass/runtime` and adds one line to your
 entry file. From `0.3.0`, once you approve the diff, it also creates your app's token and private dashboard link at
 genclass.dev (sending your `package.json` name), writes the token into what it adds and saves the link in
 `.genclass.local` (keep that link private: anyone with it sees your app's dashboard, and it is the only way to open
-it). `--token gc_...` uses a token you already have and `--no-token` skips the token; neither contacts genclass.dev,
-though the package manager still installs from its registry. Docs:
+it). `--token gc_...` uses a token you already have and creates no app; it only tells genclass.dev that the app is
+installed (`--no-network` sends nothing). `--no-token` skips the token and never contacts genclass.dev. With either,
+the package manager still installs from its registry. Docs:
 [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime).
 
 ## What does this package install?
@@ -47,10 +48,11 @@ a project, `npx genclass-runtime` downloads this deprecated package.
 ## Privacy
 
 `@genclass/runtime` sends **anonymous diagnostics by default** on public hosts: GenClass's decisions and counts, no
-text from your page unless the app opts in, to the GenClass maintainers to improve the model; with an app token the
-same diagnostics also feed your app's private dashboard. They are off on `localhost` and other local hosts from
-`0.2.2`; earlier versions (`0.1.0-beta.3` to `0.2.1`) send from them too, and `0.1.0-beta.3` to `0.2.0` include the
-redacted situation text by default. Opt out with `GenClass.init({ telemetry: false })`, `?genclass=no-telemetry`,
+text from your page unless the app opts in or turns Live Watch on (`init` does with a new app and says so first;
+`--no-watch` leaves it out), to the GenClass maintainers to improve the model; with an app token the same diagnostics
+also feed your app's private dashboard. They are off on `localhost` and other local hosts from `0.2.2`; earlier
+versions (`0.1.0-beta.3` to `0.2.1`) send from them too, and `0.1.0-beta.3` to `0.2.0` include the redacted situation
+text by default. Opt out with `GenClass.init({ telemetry: false })`, `?genclass=no-telemetry`,
 `localStorage.setItem("genclass.telemetry", "off")` or `init --no-telemetry` (which also skips the token); browsers
 sending Global Privacy Control are never collected. Details:
 [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).

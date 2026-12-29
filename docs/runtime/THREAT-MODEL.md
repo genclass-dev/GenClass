@@ -1,7 +1,7 @@
 # GenClass threat model
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
-and what remains. It covers the runtime on `main` (the 0.3 line is npm's `latest`), its built-in decision engine
+and what remains. It covers the runtime on `main` (1.0.0 is npm's `latest`), its built-in decision engine
 (Reflex, 1.0.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
 and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:
@@ -87,8 +87,9 @@ Everything stays in memory and is bounded (500 events, 200 decisions, 1,000 audi
 Not redacted, and in memory only: buffered responses (T9), up to five recent answers per endpoint while overlapping
 requests are compared with the page's text, open shadow roots included
 ([reflex/late.ts](../../packages/runtime/src/reflex/late.ts)), and the numbers the page showed at the last 16 writes that
-presses sent ([observe/page.ts](../../packages/runtime/src/observe/page.ts)). The body of a request is not kept once the request is over:
-its identity is a hash.
+presses sent ([observe/page.ts](../../packages/runtime/src/observe/page.ts)). With Reflex, the bodies of
+recent requests stay as well (residual 9 below; [reflex/writes.ts](../../packages/runtime/src/reflex/writes.ts),
+[visit/notes.ts](../../packages/runtime/src/visit/notes.ts)), until newer ones replace them.
 
 **Residual.** Inside the origin there is no isolation from a hostile script. A script can raise the mode with
 `setMode("heal")` and then rely on the model to act; it could equally perform those effects itself.
@@ -212,14 +213,15 @@ repeat would do the work twice, else about 2 × the endpoint's usual p95 (at lea
 **Mitigations.** Telemetry (on by default for `GenClass.init` in a browser on a public host; off by default on localhost
 and private networks, where only an explicit `telemetry: true` or options object sends) sends only what [TELEMETRY.md](../../packages/runtime/TELEMETRY.md) lists: decisions, action
 outcomes and counts, the hostname and id-normalised route; no page text unless the app opts in with
-`telemetry: { include: { situation: true } }`, and never input values of sensitive fields, cookies, headers, bodies
-or the sentences describing changes. With situation text opted in, it can carry request names with query strings,
-route changes, the page title, short error messages, short typed values and short store values (see TELEMETRY.md).
-It is off with `telemetry: false`, `?genclass=no-telemetry`, `localStorage["genclass.telemetry"]="off"`, Global
-Privacy Control, and in `createRuntime()`. The transport omits
-credentials and the referrer ([telemetry/transport.ts](../../packages/runtime/src/telemetry/transport.ts)); the
-collector stores no IP address or user agent. Query values are redacted in situation text and replaced with "…" in
-sink evidence and audit entries ([runtime.ts](../../packages/runtime/src/runtime.ts) `redactUrlText`).
+`telemetry: { include: { situation: true } }` or turns Live Watch on (`watch: true`, which `init` writes with an app's
+first token; it sends what the page shows, masked as TELEMETRY.md says), and never input values of sensitive fields,
+cookies, headers, bodies or the sentences describing changes. With situation text opted in, it can carry request names
+with query strings, route changes, the page title, short error messages, short typed values and short store values (see
+TELEMETRY.md). It is off with `telemetry: false`, `?genclass=no-telemetry`, `localStorage["genclass.telemetry"]="off"`,
+Global Privacy Control, and in `createRuntime()`. The transport omits credentials and the referrer
+([telemetry/transport.ts](../../packages/runtime/src/telemetry/transport.ts)); the collector stores no IP address or
+user agent. Query values are redacted in situation text and replaced with "…" in sink evidence and audit entries
+([runtime.ts](../../packages/runtime/src/runtime.ts) `redactUrlText`).
 
 **Residual.** Redaction is by name and by the sensitive inputs it saw: a personal value in a field with an ordinary
 name (an email in `profile.contact`, a search term, an address) can appear in the situation text and so in telemetry
@@ -416,11 +418,13 @@ a heavy page, and findings could carry page text out of the page.
 
 **Mitigations.**
 
-- On by default only on local development URLs (http(s) on `localhost`, `127.0.0.1`, `[::1]` or `*.localhost` with
-  a port, and `*.test` names; `devHost` in [visual/start.ts](../../packages/runtime/src/visual/start.ts), narrower
-  than the local or private hosts of T8) and when the devtools overlay mounts (`visual: "local"`), and report-only.
-  Fixes need `visual: { on: true, fix: true }` and an effective mode of guard or heal; a URL never turns them on, and in
-  `observe` the checks write nothing to the page (VISUAL.md section 1).
+- The checks of a visit (1.0.0, VISUAL.md section 3a) run on every host unless `visual` is off, and only report. The
+  others are on by default only on local development URLs (http(s) on `localhost`, `127.0.0.1`, `[::1]` or
+  `*.localhost` with a port, and `*.test` names; `devHost` in
+  [visual/start.ts](../../packages/runtime/src/visual/start.ts), narrower than the local or private hosts of T8) and
+  when the devtools overlay mounts (`visual: "local"`), and report-only. Fixes need `visual: { on: true, fix: true }`
+  and an effective mode of guard or heal; a URL never turns them on, and in `observe` the checks write nothing to the
+  page (VISUAL.md section 1).
 - A fix is either one rule in an adopted stylesheet GenClass owns, keyed by a `data-genclass-fix` attribute, whose
   values are colours the chunk generates, never page text, so the rule cannot inject CSS; or the removal of one
   leaked inline `pointer-events: none` or `overflow: hidden` on `html` or `body`. Each fix is re-measured 50 ms later
@@ -429,10 +433,11 @@ a heavy page, and findings could carry page text out of the page.
   Content-Security-Policy violation during a fix removes all fixes for the session (VISUAL.md sections 11 and 12).
 - The checks never feed situations, facts, the event log, the gate or the model, and never fire `detect`
   (AGENTS.md rule 2 exception). Page reads run in idle slices of 8 ms, and nothing is measured in a hidden tab.
-- Nothing about the checks is sent in telemetry (VISUAL.md section 10). A sink that lists `"check"` in its `kinds`
-  receives the check kind, its severity, whether it was fixed and the normalised route; with `evidence: true` also
-  `message`, `target` and `selector` ([visual/bridge.ts](../../packages/runtime/src/visual/bridge.ts)). Otherwise
-  selectors, element text, colours and URLs stay in the page.
+- Telemetry sends counts only: findings per check and per normalised route, fixes applied and undone, passes, check time
+  and tier (since 0.3.0-beta.5, VISUAL.md section 10); nothing of the checks of a visit. A sink that lists `"check"` in
+  its `kinds` receives the check kind, its severity, whether it was fixed and the normalised route; with `evidence:
+  true` also `message`, `target` and `selector` ([visual/bridge.ts](../../packages/runtime/src/visual/bridge.ts)).
+  Otherwise selectors, element text, colours and URLs stay in the page.
 
 **Residual.**
 
@@ -445,18 +450,20 @@ a heavy page, and findings could carry page text out of the page.
 
 ## T11. Interaction analytics
 
-**Threat.** Interaction analytics (from 0.3.0-beta.1, npm dist-tag `beta`; [ANALYTICS.md](ANALYTICS.md)) send counts of page
+**Threat.** Interaction analytics (from 0.3.0-beta.1; [ANALYTICS.md](ANALYTICS.md)) send counts of page
 views, engaged time, scroll depth and clicks per element key to the collector. The keys could identify a person or
 carry personal data, and in some jurisdictions the collection needs the visitor's consent.
 
 **Mitigations.** Off by default: it needs `analytics: true` and the app's token (or a custom `telemetry.endpoint`),
 and without them records nothing. Every telemetry opt-out and Global Privacy Control turn it off;
 `rt.analytics.stop()` turns it off and drops the counts not sent yet. It sends counts per page view, never element
-text, input values, mouse coordinates, the order of clicks, the query string, the referrer or a visitor id, and
-writes nothing to cookies or storage. Element keys come from markup only, and each part read from an attribute is
-dropped when it looks like data (an e-mail address, a URL, 4 or more digits in a row, 12 or more hex digits;
-[analytics/index.ts](../../packages/runtime/src/analytics/index.ts) `keyOf`). Its listeners are passive and outside
-the event log: nothing reaches a situation, a decision or the model.
+text, input values, mouse coordinates, the order of clicks or the query string. Since 0.3.0-beta.2 it also sends a
+random visit id, the referring site's host and three campaign values (`utm_source`, `utm_medium`, `utm_campaign`), and
+keeps the visit id, a time and a visited-before flag in `localStorage` (`genclass.analytics.<token>`); no cookies.
+Element keys come from markup only, and each part read from an attribute is dropped when it looks like data (an e-mail
+address, a URL, 4 or more digits in a row, 12 or more hex digits;
+[analytics/index.ts](../../packages/runtime/src/analytics/index.ts) `keyOf`). Its listeners are passive and outside the
+event log: nothing reaches a situation, a decision or the model.
 
 **Residual.** Element keys are built from markup (`data-genclass-name`, `data-testid`, ids, a link's same-site path
 or another site's origin, class names). Values that look like data are skipped, but a readable name in an id, a test
@@ -537,8 +544,8 @@ tools ([AGENT.md](AGENT.md) section 6).
    URLs); on a development host (http(s) on a loopback name with an explicit port, or `*.test`) `?genclass=` and
    `localStorage.genclass` raise the mode, so a production app served that way (an Electron app with an embedded
    server, a self-hosted local tool) can have its mode raised by a link (T8).
-9. `serve_cached` ignores cookies (cross-user responses in a long-lived SPA session, heal only). The bodies of the last
-   16 writes stay in the page's memory, unredacted, until newer writes replace them (T1).
+9. `serve_cached` ignores cookies (cross-user responses in a long-lived SPA session, heal only). The bodies of recent
+   requests (up to 40 writes and 40 reads) stay in the page's memory, unredacted, until newer ones replace them (T1).
 10. Telemetry and sink routes keep path segments that are neither id-like nor hold an `@` (usernames, names, search
     terms in the path), and forwarded records carry the same routes to the destinations an account owner turned on;
     app tokens are public, so anyone can post forged batches to an app's dashboard, raise its counts and an alert with

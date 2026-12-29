@@ -19,6 +19,7 @@ noticed: one plain-English `[GenClass]` line per finding.
 `astro.config.mjs`:
 
 ```js
+import { defineConfig } from "astro/config";
 import genclass from "@genclass/astro";
 
 export default defineConfig({ integrations: [genclass()] });

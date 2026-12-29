@@ -74,7 +74,7 @@ listed above. Findings stay in `.genclass/agent/` in your
 project (gitignored by the server) and in the bridge's memory.
 
 The lines `genclass_setup` prints start the runtime in development builds only, and a production build drops them. On a
-local or private address the runtime sends no diagnostics (it does fetch its on-device model from jsDelivr). Running it
+local or private address the runtime sends no diagnostics. Running it
 in production is a separate choice this plugin does not need: outside the check `GenClass.init()` runs for every visitor
 and sends anonymous diagnostics from public hosts by default, which `GenClass.init({ telemetry: false })` turns off
 ([PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md)).

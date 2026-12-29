@@ -29,7 +29,8 @@ merging it with the servers already there:
 }
 ```
 
-Keep the version pinned as shown. No environment variables are required. Optional ones: `GENCLASS_AGENT_PORT` (the
+Keep the version pinned as shown, then reload the client's MCP servers (or restart the client) so it starts this one. No
+environment variables are required. Optional ones: `GENCLASS_AGENT_PORT` (the
 bridge's port, default 47357), `GENCLASS_STATE_DIR` (default `.genclass/agent` in the server's working directory, which is
 the project when the client starts servers there; `none` keeps findings in memory).
 
@@ -51,7 +52,7 @@ the root layout), development builds only:
 import { GenClass } from "@genclass/runtime";
 import { connectAgent } from "@genclass/runtime/agent";
 
-// Next.js: process.env.NODE_ENV === "development"
+// Next.js: process.env.NODE_ENV === "development"; webpack and others: process.env.NODE_ENV !== "production"
 if (import.meta.env.DEV) {
   const rt = GenClass.init();
   connectAgent(rt);
@@ -70,8 +71,9 @@ and sends anonymous diagnostics from public hosts by default (`GenClass.init({ t
    in development; a mock service worker must let that address through) and that the page is served from
    `localhost`, `127.0.0.1` or `*.localhost` (other dev hosts need `connectAgent(rt, { anyHost: true })` and
    `GENCLASS_AGENT_ORIGINS=http://host:port` in the server's environment).
-3. If the server cannot start because port 47357 is taken by another program, set `GENCLASS_AGENT_PORT` in its
-   environment and pass the same URL to the page: `connectAgent(rt, { url: "http://127.0.0.1:<port>" })`.
+3. If `genclass_status` says the bridge is not running because port 47357 is taken by another program, set
+   `GENCLASS_AGENT_PORT` in its environment and pass the same URL to the page: `connectAgent(rt, { url:
+   "http://127.0.0.1:<port>" })`.
 
 ## 5. Use
 
@@ -82,7 +84,10 @@ visual bugs before calling a UI change done (it needs Playwright's Chromium: `np
 no Playwright, after the user says yes; the same audit from a terminal is `npx @genclass/runtime@1.0.0 scan <url> --local`). When the
 user only asked what broke, wait for a yes before writing a fix or a test. The server's instructions and each tool's
 description say when to use what; the procedure (explore arguments, how to read a report, what to say when done) is
-the `genclass` skill: `npx -y @genclass/mcp@0.2.8 init` writes it to `.claude/skills/genclass/SKILL.md` for Claude
-Code (`--no-skill` leaves it out), and `npx skills add genclass-dev/GenClass` installs the repository-root copy
-(`skills/genclass/SKILL.md`) through a skill directory, with no server. More:
+the `genclass` skill: `npx -y @genclass/mcp@0.2.8 init --no-link` writes it to `.claude/skills/genclass/SKILL.md` for
+Claude Code and adds the server to `.mcp.json` (`--no-skill` leaves the skill out). Without `--no-link` it also runs
+`npx @genclass/runtime@1.0.0 init --agent-link` in the app, which shows its diff and asks first. In an app without
+GenClass that is the full `init`: it adds GenClass to production builds too, with diagnostics and Live Watch on, and
+creates an app at genclass.dev, so ask the user before you run it. `npx skills add genclass-dev/GenClass` installs the
+repository-root copy (`skills/genclass/SKILL.md`) through a skill directory, with no server. More:
 https://github.com/genclass-dev/GenClass/tree/main/packages/mcp

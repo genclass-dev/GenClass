@@ -2,7 +2,7 @@
 
 How an app's diagnostics reach a dashboard at genclass.dev: the app token (project key), the private dashboard link,
 GenClass accounts, the CLI's `login`, `connect`, `whoami`, `logout` and `dashboard`, and the `.genclass.local` file. For
-`@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`); `0.2.x` ignores a token and has none of these
+`@genclass/runtime` 0.3.0 and later (first in `0.3.0-beta.0`); `0.2.x` ignores a token and has none of these
 commands. What is sent is in [TELEMETRY.md](../../packages/runtime/TELEMETRY.md); the privacy policy for the
 diagnostics and for accounts (what is collected and stored, how long it is kept, your rights) is
 [PRIVACY.md](../../PRIVACY.md).
@@ -100,27 +100,33 @@ new app goes into your account instead of getting a private link (`--yes`: it do
 |---|---|---|
 | `--yes`, `-y` | login, connect | no questions: `login` connects this folder's app; `connect` uses your app named like `package.json` (or creates it) and applies the changes |
 | `--no-browser` | login | print the link only, do not open a browser (it works from any device) |
+| `--open` | dashboard | also open the link in your browser |
 | `--no-connect` | login | do not offer to connect the app in this folder |
 | `--app <id\|name>` | login, connect | use this app of your account |
 | `--name <name>` | login, connect | create a new app with this name (default: `package.json`'s name) |
 | `--dry-run` | connect | show what would change; it reads your app list, and creates and writes nothing |
 | `--no-install` | login, connect | do not run the package manager (when connect sets GenClass up) |
-| `--cwd <dir>` | all four | the project directory (default: the current directory) |
+| `--no-watch` | login, connect | leave Live Watch out (it comes on with the app's first key) |
+| `--cwd <dir>` | all five | the project directory (default: the current directory) |
 
 `npx @genclass/runtime login --help` prints the same list.
 
 ## What does the CLI send to genclass.dev?
 
 Nothing until you run one of these commands (or approve `init`'s changes). `init` creates a dashboard only after you
-approve its diff (it sends the `name` from `package.json`). `login` asks genclass.dev for a sign-in code with
-`client_name: "genclass-runtime <version>"` (the approval page shows that name and your account page lists the
-session under it), and polls until you approve it, then reads your account's apps. `whoami`, `connect` and (signed
-in, without a private link here) `dashboard` read your account's apps; creating an app sends its name, and adding an existing dashboard sends its link from
-`.genclass.local`. `logout` ends the CLI session. The account requests carry
-`user-agent: genclass-runtime-cli/<version>`.
+approve its diff (it sends the `name` from `package.json`), and once its changes are written it tells genclass.dev that
+the app is installed: the token, the framework, its version and the mode (`--no-network` leaves this out). `login` asks
+genclass.dev for a sign-in code with `client_name: "genclass-runtime <version>"` (the approval page shows that name and
+your account page lists the session under it), and polls until you approve it, then reads your account's apps.
+`whoami`, `connect` and (signed in, without a private link here) `dashboard` read your account's apps; creating an app
+sends its name, and adding an existing dashboard sends its link from `.genclass.local`. `logout` ends the CLI session.
+The account requests carry `user-agent: genclass-runtime-cli/<version>`.
 
-A CLI session can read your account's apps, create apps, add an app from its private link and end itself; it cannot
-read stats, end other sessions or change how you sign in.
+A CLI session lasts 90 days and can do what the approval page lists: show your account's apps with their dashboards,
+visitor analytics, stored events and recordings (as text), create apps, add an app from its private link, ask GenClass's
+model about an app, change where an app's alerts go, its funnels and its private link, show your plan and team, and make a
+team invite link. It cannot change how you sign in, pay for anything, remove people, or delete an app or your account.
+You can revoke it on your account page.
 
 ## How do I pass a token myself?
 
@@ -136,7 +142,8 @@ WASM) and latency, runtime and model versions, and recent detections. With `anal
 `0.3.0-beta.0` does not have it; off by default), also how visitors use the app: page
 views, time on page and scroll depth per page, the most clicked elements, and rage and dead clicks
 ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md#interaction-analytics)). Put `data-genclass-name="pricing-cta"` on
-an element to give it a readable name there. Dashboard data is kept for 90 days (a year on a paid plan).
+an element to give it a readable name there. How far back it goes depends on the plan: 90 days on Free, longer on a paid
+plan ([genclass.dev/pricing](https://genclass.dev/pricing)).
 
 ## Why does my dashboard show no data?
 

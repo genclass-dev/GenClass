@@ -10,10 +10,11 @@ recorder in `@genclass/runtime`, off by default in the library and turned on by 
 
 Status: built 2026-11-29 on branch `feat/live-watch` (the owner's request that day: "a tab called God's Eye View ...
 call it Live Watch", a beta, with a Recordings tab where Free keeps 5 recordings and Live Watch is paid with the 7-day
-trial). Not released, not deployed. Widening what telemetry sends needs the owner's OK (AGENTS.md rule 8); section 8
-lists what this sends for that OK. The heatmap, the stories and the terminal and agent reads were built 2026-12-02 on
-branch `feat/heatmap` (the owner's request that day: "a HeatMap page ... where they click the most, and exact LCP and
-FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every page"). Not released, not deployed.
+trial). Released in 0.3.0-beta.8 (2026-11-30). Widening what telemetry sends needs the owner's OK (AGENTS.md rule 8);
+section 8 lists what this sends for that OK. The heatmap, the stories and the terminal and agent reads were built
+2026-12-02 on branch `feat/heatmap` (the owner's request that day: "a HeatMap page ... where they click the most, and
+exact LCP and FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every page"). Released in
+0.3.0-beta.11 (2026-12-03).
 
 | | Free | Solo Dev | Startup | Enterprise |
 |---|---|---|---|---|
@@ -341,11 +342,11 @@ characters of its message (as the runtime's event log already holds them) and it
 flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime words it (`GET /api/search was
 answered.`) and whether it was a possible one. **An error's message is text the app wrote, and can hold what the app
 put in it.** It goes through the recorder's own masking (e-mail addresses, runs of 9 or more digits and, after 0.3.2, what was typed
-on this page become dots, query values become `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis
-only. Only an app with `watch` on sends it, with the same opt-outs; it is kept and deleted with the recording, never
-fed to a decision or the model.
+on this page become dots, query values become `…`), and with `watch: { maskText: true }` an error is its name and its
+place and a finding its diagnosis and whether it was a possible one. Only an app with `watch` on sends it, with the
+same opt-outs; it is kept and deleted with the recording, never fed to a decision or the model.
 
-Added 2026-12-25, **not released, waiting for the owner's OK**: a live fix that ran is one event, `G`, with two words
+Added 2026-12-25, released in 0.3.5: a live fix that ran is one event, `G`, with two words
 from the runtime's own lists (the action and the diagnosis). No page text, nothing about the visitor. Only an app with
 `watch` on, in `guard` or `heal`, sends it, with the same opt-outs. And a recording can now leave the account: its
 owner can make a public link to a few seconds of one (section 15). Nothing is shared unless they press the button.
@@ -365,11 +366,10 @@ Not yet:
 - Fonts on hosts that send no CORS header (a font from another origin needs one; a proxy through the collector would
   fix it), and another site's stylesheets the page cannot read and that are behind a login.
 - The R2 lifecycle rule, migration 0028 on production D1, the Durable Object migration (applied by `wrangler deploy`),
-  a runtime release, the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
+  the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
   setup step.
-- For the heatmap: migration 0029 on production D1, the collector deploy, runtime 0.3.0-beta.11 (`HEAT_RUNTIME` in
-  `src/watch-heat.ts` must name the release that carries the recorder's paint timings), `CLI_WATCH_FROM` in
-  `src/cli.ts` moved to the deploy's time or later, and releases of `genclass` and `@genclass/mcp`.
+- For the heatmap: migration 0029 on production D1, the collector deploy, and `CLI_WATCH_FROM` in
+  `src/cli.ts` moved to the deploy's time or later. (Released: runtime 0.3.0-beta.11, `genclass`, `@genclass/mcp`.)
 - The heatmap's limits: a page that scrolls inside an element (not the window) shows its first screen only; page
   changes inside a single-page app are measured only where the browser reports soft navigations (recent Chrome and
   Edge), elsewhere such a view has clicks and no timings; a browser that reports no largest contentful paint gives

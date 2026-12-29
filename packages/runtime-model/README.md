@@ -7,9 +7,11 @@ or WASM. Inference happens on the user's device and the model itself sends nothi
 diagnostics are separate (see [Privacy](#privacy)).
 
 This page covers `@genclass/runtime-model@0.2.0` (model `genclass-runtime-r17` 2.0.0-rc4t, training run
-`r17-v2dT`), the default model of `@genclass/runtime` 0.1.0-beta.1 and later, including `0.2.3` and the 0.3 line (npm's
-`latest`). Training data, held-out results, thresholds and limits are in the
-[model card](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md).
+`r17-v2dT`), the default model of `@genclass/runtime` 0.1.0-beta.1 to 0.3.6. Since 1.0.0 (npm's `latest`) the runtime
+decides with an engine of its own, and loads this model only when an app needs it: for `rt.ask`, `rt.decide`, standing
+questions, custom actions, a plugin's diagnoses, a `vocabulary`, or `model: { engine: "text" }`. Training data,
+held-out results, thresholds and limits are in the [model
+card](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md).
 
 ## At a glance
 
@@ -32,7 +34,8 @@ and [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime
 
 ## Do I need to install it?
 
-No. `@genclass/runtime` loads the model from jsDelivr when the browser is idle after page load, caches it in Cache
+No. `@genclass/runtime` loads the model from jsDelivr when something first needs it (up to 0.3.6, and with
+`model: { engine: "text" }`: when the browser is idle after page load), caches it in Cache
 Storage and checks every file's sha256. From `0.3.0` it skips the model on devices that report 2 GB of memory or
 less and on Save-Data connections. This is the default model URL:
 
@@ -82,6 +85,8 @@ npx @genclass/runtime fetch-model public/genclass-model   # model + ONNX Runtime
 ```
 
 ```ts
+import { GenClass } from "@genclass/runtime";
+
 GenClass.init({ model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" } });
 ```
 

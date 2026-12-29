@@ -1,12 +1,11 @@
 # GenClass documentation
 
 This is the index of the GenClass Runtime documentation: which document answers which question, how current each one
-is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the 0.3 line;
-its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
-`@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in
-the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x; items marked 1.0.0 are new in the current release.
-The [glossary](#glossary) at the end defines the terms the
-other documents use.
+is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the
+1.0 line; its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
+`@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x;
+items marked 1.0.0 are new in the current release. The [glossary](#glossary) at the end defines the terms the other
+documents use.
 
 ## What is GenClass Runtime?
 
@@ -31,7 +30,7 @@ false-intervention rate next to each recall figure.
 
 | document | the question it answers | status | on genclass.dev |
 |---|---|---|---|
-| [Package README](../../packages/runtime/README.md) | What does it do, and how do I install and use it? | current (0.3.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
+| [Package README](../../packages/runtime/README.md) | What does it do, and how do I install and use it? | current (1.0.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
 | [FAQ](../../FAQ.md) | Short answers to the common questions, with links to the details | current | |
 | [INSTALL.md](INSTALL.md) | Every `init` and `remove` flag, the app token, the tested project setups | reference (0.3.0) | |
 | [DASHBOARD.md](DASHBOARD.md) | How do I see my app's reports on genclass.dev, and what do `login`, `connect`, `whoami`, `logout` and `dashboard` do? | reference (0.3.0) | [/docs/dashboard](https://genclass.dev/docs/dashboard) |
@@ -53,7 +52,8 @@ false-intervention rate next to each recall figure.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How do the parts fit together, and why are they built this way? | design | [/docs/architecture](https://genclass.dev/docs/architecture) |
 | [VISUAL.md](VISUAL.md) | How the measured visual checks work: every check, threshold and exclusion | design; v1 built in 0.3.0 | [/visual](https://genclass.dev/visual) |
 | [EXPECTATIONS.md](EXPECTATIONS.md) | How flow expectations learn what each user action usually does | design; built in 0.3.0, opt-in, false-report rate not measured | |
-| [ANALYTICS.md](ANALYTICS.md) | How interaction analytics count page views, time on page, scrolls and clicks | design; built in 0.3.0-beta.1 (npm dist-tag `beta`) | |
+| [ANALYTICS.md](ANALYTICS.md) | How interaction analytics count page views, time on page, scrolls and clicks | design; built in 0.3.0 | |
+| [LIVE-WATCH.md](LIVE-WATCH.md) | What Live Watch and recordings record, what they leave out, and where it goes | design; built in 0.3.0, off in the library, turned on by `init` with an app's first token | |
 | [QUERY-CACHE-ADAPTERS.md](QUERY-CACHE-ADAPTERS.md) | Should GenClass ship TanStack Query and SWR adapters? | proposal, not built | |
 | [CONTRACT.md](CONTRACT.md) | The rules for people changing the runtime and its training pipeline | binding, for contributors | |
 | [CHANGELOG](../../packages/runtime/CHANGELOG.md) | What changed in each release | current | |
@@ -80,8 +80,9 @@ and the rules for coding agents working on GenClass itself.
 - **trigger**: the kind of moment at which the runtime may ask the model: `delivery` (a response or pushed message
   is about to reach the app), `mutation` (a state write), `request` (a request is about to be sent), `failure`,
   `stall`, `inconsistency` (a learned relation between fields broke), `transition` (an operation changed state
-  unlike it usually does), `error`, and `ask` (a question the app asks itself with `rt.ask()` or `rt.decide()`,
-  which offers no actions). Each of the other eight has its own passive action and its own set of actions
+  unlike it usually does), `error`, `press` (1.0.0, only with GenClass 1: the same control pressed again within 0.3 s,
+  when the first press made the app send something), and `ask` (a question the app asks itself with `rt.ask()` or
+  `rt.decide()`, which offers no actions). Each of the other nine has its own passive action and its own set of actions
   ([API.md, Triggers and actions](API.md#triggers-and-actions)).
 - **situation**: what the runtime knows about one trigger, also written as a short text (sections `app`, `trigger`,
   `facts`, `in_flight`,
@@ -131,7 +132,8 @@ and the rules for coding agents working on GenClass itself.
   intranet or VPN-only production app is on one. Not the same as a **development host** (`src/devhost.ts`: http(s) on
   `localhost`, `127.0.0.1`, `[::1]` or `*.localhost` with an explicit port, or `*.test`), the narrower set where
   `?genclass=` or `localStorage.genclass` may raise the mode and where the measured visual checks are on by default
-  ([THREAT-MODEL.md T8](THREAT-MODEL.md#t8-configuration-by-url-storage-and-meta-tags)).
+  (the checks of a visit, 1.0.0, run on every host) ([THREAT-MODEL.md
+  T8](THREAT-MODEL.md#t8-configuration-by-url-storage-and-meta-tags)).
 - **protected request**: a request matched by `requests.protect` (for example `protectPreset("payments", "auth")`).
   It is observed and reported but never acted on, nor is anything its response causes.
 - **measured visual check**: a deterministic measurement of a visual or CSS bug (unreadable text, a broken image, a

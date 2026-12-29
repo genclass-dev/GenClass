@@ -543,7 +543,7 @@ skipped files), and `validateRaces` / `parseRaces` check one file.
 
 One JSON file per test and seed in `test-results/genclass/`, format `genclass-races/1`:
 
-```ts
+```ts reference
 interface GenClassRacesFile {
   schema: "genclass-races/1";
   test: string;                  // "[chromium] checkout.spec.ts > checkout > places one order"

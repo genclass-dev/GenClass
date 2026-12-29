@@ -2,7 +2,7 @@
 
 How to send GenClass's detections, interventions and other records to your own side: the `console-json` and
 `webhook` adapters, sinks by name in the zero-code setups, a sink of your own, what a record holds and what the webhook
-sends. For `@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`). The option reference is in
+sends. For `@genclass/runtime` 0.3.0 and later. The option reference is in
 [API.md](API.md#see-it-where-you-already-look) and [OPTIONS-SPEC.md](OPTIONS-SPEC.md) (§4.11).
 
 ## Which versions have sinks?
@@ -16,11 +16,12 @@ failed" for a sink name in `GENCLASS_CONFIG.sinks`. Pin `0.3.0-beta.0` or later 
 ## Why use a sink?
 
 In production the `[GenClass]` console lines print in your users' browsers, not yours. Sinks send every detection,
-intervention, undo, breaker trip and runtime error to your own side as well: one JSON line per record on the console
-for a log shipper (`console-json`), batched POSTs to an endpoint you own (`webhook`), or a function or `{ send }`
-object of yours. The records go only where you point them. The console default does not change. Sinks are separate
-from GenClass's anonymous diagnostics ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)): turning those off does
-not turn a sink off, and a sink sends nothing to GenClass.
+intervention, undo and breaker trip to your own side as well, and uncaught errors when a sink's `kinds` lists
+`"error"`: one JSON line per record on the console for a log shipper (`console-json`), batched POSTs to an endpoint you
+own (`webhook`), or a function or `{ send }` object of yours. The records go only where you point them. The console
+default does not change. Sinks are separate from GenClass's anonymous diagnostics
+([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)): turning those off does not turn a sink off, and a sink sends
+nothing to GenClass.
 
 ## How do I add a sink without code?
 
@@ -33,6 +34,7 @@ npx @genclass/runtime init --sink webhook:/genclass   # or console-json; repeat 
 ```html
 <meta name="genclass" content="sink=webhook:/genclass+console-json">     <!-- + joins names: commas separate the meta keys -->
 <script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-sink="webhook:/genclass,console-json"></script>
+<!-- or, before the script tag or your bundle: -->
 <script>window.GENCLASS_CONFIG = { sinks: ["webhook:https://collector.example/genclass"] };</script>
 ```
 
@@ -62,19 +64,19 @@ GenClass.init({
 ```
 
 `@genclass/runtime/sinks` exports both. Neither adds a dependency or ever throws into your app. Both forward every
-record kind except the visual checks' `check` records (below), the per-session `summary` record included, with the
+record kind except `check` and `error` records (below), the per-session `summary` record included, with the
 redacted evidence unless you pass `evidence: false`; the webhook caps repeats of one bug at 10 per page load
 (`maxPerSignature`, `0` for no cap). Both take `kinds`, `sampleRate`, `possible` and `evidence`. A sink's
 `sampleRate` below 1 can drop detections.
 
 A sink of your own is a function or a `{ send }` object. A plain function gets likely detections and every other
-record kind except `check`, without evidence. A `{ send }` object takes `kinds`, `sampleRate`, `possible` and
+record kind except `check` and `error`, without evidence. A `{ send }` object takes `kinds`, `sampleRate`, `possible` and
 `evidence` (default false, unlike the adapters):
 
 ```ts
 GenClass.init({
   sinks: [
-    { send: (r) => navigator.sendBeacon("/genclass", JSON.stringify(r)),
+    { send: (r) => void navigator.sendBeacon("/genclass", JSON.stringify(r)),
       kinds: ["intervention", "undo", "breaker", "summary"] },
     { send: (r) => myLogger.info("genclass", r), sampleRate: 0.2 },
   ],
@@ -82,18 +84,18 @@ GenClass.init({
 ```
 
 Observe mode's *possible* detections reach a sink only with `possible: true`; the measured visual checks only when
-its `kinds` lists `"check"`.
+its `kinds` lists `"check"`, and uncaught errors (1.0.0) only when it lists `"error"`.
 
 ## What does a sink receive?
 
 The record the runtime built and nothing else: `kind`, `route` (the page path with id-like segments and segments
-holding an `@`, such as an e-mail address, as `:id`, as telemetry sends it from 0.3.0), `diagnosis` and its
-probability `p`, `action`, `tier`, `trigger`, `mode`, `label`, `reason`, `changed` (state paths), `sessionId` and your
-session `tags`, plus the evidence: the console line, the subject and the timeline, with URL query and fragment values
-replaced by `…`. Timeline lines can hold short fragments of app data, as the console does (a store value summary, an
-error message, text typed into an ordinary input; secret-named fields are `[redacted]`). `evidence: false` on an
-adapter sends the structured fields only. A sink never gets the full situation text the model read, request or
-response bodies, headers or cookies.
+holding an `@`, such as an e-mail address, as `:id`, as telemetry sends it from 0.3.0), `diagnosis`, `p` (the
+probability of the action the model chose, not of the diagnosis), `action`, `tier`, `trigger`, `mode`, `label`,
+`reason`, `changed` (state paths), `sessionId` and your session `tags`, plus the evidence: the console line, the
+subject and the timeline, with URL query and fragment values replaced by `…`. Timeline lines can hold short fragments
+of app data, as the console does (a store value summary, an error message, text typed into an ordinary input;
+secret-named fields are `[redacted]`). `evidence: false` on an adapter sends the structured fields only. A sink never
+gets the full situation text the model read, request or response bodies, headers or cookies.
 
 ## What does the webhook send?
 

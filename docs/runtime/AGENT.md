@@ -40,7 +40,7 @@ results are in section 7 and in [RESULTS.md](RESULTS.md) section 18.
 ## 1. Setup
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.8   # or: npx -y @genclass/mcp@0.2.8 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md)
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.8   # or: npx -y @genclass/mcp@0.2.8 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md, then offers the agent link)
 ```
 
 Or as a Claude Code plugin from this repository's marketplace (`.claude-plugin/marketplace.json`; the plugin is
@@ -80,13 +80,15 @@ production, where `GenClass.init()` would run for every visitor and send anonymo
 
 An app that already has GenClass gets the link written for it: `npx @genclass/runtime init --agent-link`
 (`bin/lib/agent-link.mjs`; `npx -y @genclass/mcp@0.2.8 init` and the `genclass` command's coding agent step run it) puts
-three lines right after the `/auto` import, or after a top-level `const rt = GenClass.init(...)`, with init's marker:
-`import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from "@genclass/runtime/agent"` and
-`if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)` (Next.js and webpack:
-`process.env.NODE_ENV === "development"`; on that `rt` when there is one). It shows the diff and asks first, `remove`
-takes the lines out, and a project whose build has no known development check (Angular, Nuxt, Astro, plain HTML) is
-told the lines instead. A Vite production build of the react-vite starter with them has no agent code and no bridge
-address in any chunk, the same chunks as without them (2026-11-25).
+three lines right after the `/auto` import, or two (the first is there already) after a top-level `const rt =
+GenClass.init(...)`, with init's marker: `import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from
+"@genclass/runtime/agent"` and `if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)` (Next.js
+and webpack: `process.env.NODE_ENV === "development"`; on that `rt` when there is one). It shows the diff and asks
+first, `remove` takes the lines out, and a project whose build has no known development check (Angular, Nuxt, Astro,
+plain HTML) is told the lines instead. In an app without GenClass the same command is the full setup (the `/auto`
+import, a new app and token on genclass.dev, telemetry and Live Watch on) plus these lines; `init --no-link` of
+`@genclass/mcp` leaves the app alone. A Vite production build of the react-vite starter with them has no agent code and
+no bridge address in any chunk, the same chunks as without them (2026-11-25).
 
 It runs only on pages served from this machine (`localhost`, `127.x`, `[::1]`, `*.localhost`: names the browser itself
 resolves to loopback) and talks only to a loopback URL; elsewhere it returns an inert connection. A page on a `*.test`
@@ -217,7 +219,7 @@ after 30 minutes and are not restored after a restart.
 | `genclass_sessions` | `{id?, live?, limit?}`: what real visitors did, read from the dashboard (`GENCLASS_DASHBOARD`; `docs/runtime/LIVE-WATCH.md`): the recorded visits newest first, who is on the site now (`live: true`, where the plan has Live Watch), and with `id` (a visit's id, the start of one, or `latest`) one visit as a story: pages in order, each click with its element and whether anything changed, what did not answer, errors, then the selector of each clicked element |
 | `genclass_heatmap` | `{days?, route?, device?}`: every recorded visit added up, read from the same dashboard: per page the loads, FCP and LCP in milliseconds at p75 with the share of good, slow and poor loads (rated from 5 loads), the largest element and where the time went; for one page the elements clicked most (selector, clicks, clicks that changed nothing, rage clicks) and how far down views got; the findings with what to do, or one line naming the plan when the app's plan leaves the how-to-fix lines out |
 | `genclass_setup` | the pinned install line and the lines to add for this project's framework (read from `package.json`), all behind a development check; changes no file, and tells the agent to show them and wait for a yes |
-| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audits any page (no `connectAgent` needed; never a government website, refused before anything runs by the runtime's rule, copied into `packages/mcp/src/government.ts`) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it has the command, else the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, which `npx -y` fetches and Node then runs) in the project's folder (a site the machine does not run only with a runtime newer than 0.3.4, which has the scan's safeguards: docs/runtime/SCANNING.md section 3); the address is one argument of Node's and never reaches a shell, npx's own included (`packages/mcp/src/runtime-cli.ts`; on Windows npm's `npx-cli.js` is run with Node, and when npm cannot be found the tool says what to install instead): headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks. `maxLoads`, `concurrency` and `delay` become `--max-loads`, `--concurrency` and `--delay` only when given (they need a runtime newer than 0.3.4) |
+| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audits any page (no `connectAgent` needed; never a government website, refused before anything runs by the runtime's rule, copied into `packages/mcp/src/government.ts`) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it is newer than 0.3.4, else the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, which `npx -y` fetches and Node then runs) in the project's folder (a site the machine does not run only with a runtime newer than 0.3.4, which has the scan's safeguards: docs/runtime/SCANNING.md section 3); the address is one argument of Node's and never reaches a shell, npx's own included (`packages/mcp/src/runtime-cli.ts`; on Windows npm's `npx-cli.js` is run with Node, and when npm cannot be found the tool says what to install instead): headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks. `maxLoads`, `concurrency` and `delay` become `--max-loads`, `--concurrency` and `--delay` only when given (they need a runtime newer than 0.3.4) |
 | `genclass_clear` | forget runs and/or findings (runs findings still need are kept) |
 
 The server's `instructions` (sent at initialize, under 4,096 characters; the one piece of guidance every MCP client
@@ -226,11 +228,11 @@ the symptom words in the first 500 characters ("sometimes", "randomly", "only in
 value that "flips back", stale or old results, lost edits, double submits, sideways scrolling) and `genclass_findings`
 then `genclass_explain`; after changing code that fetches, submits, autosaves, polls, debounces, paginates or listens
 to a socket, `genclass_explore`; before fixing a finding, `genclass_replay`, and again after the fix; before calling a
-UI change done (also after CSS or layout changes and on sites the agent does not own), `genclass_scan`; to build around
-what visitors do instead of guessing, `genclass_sessions` and `genclass_heatmap`. They name the
-`genclass` skill so a client that has it loads it. They also carry what waits for the user's yes, the same steps as the
-skill: running or adding what `genclass_setup` prints, `npx playwright install chromium`, `hosted: true`, and a fix or a
-test when the user only asked what broke.
+UI change done (also after CSS or layout changes, and on the user's own site or one they have permission to check),
+`genclass_scan`; to build around what visitors do instead of guessing, `genclass_sessions` and `genclass_heatmap`. They
+name the `genclass` skill so a client that has it loads it. They also carry what waits for the user's yes, the same
+steps as the skill: running or adding what `genclass_setup` prints, `npx playwright install chromium`, `hosted: true`,
+and a fix or a test when the user only asked what broke.
 
 The skill (`packages/mcp/plugin/skills/genclass/SKILL.md`; the plugin installs it, `genclass-mcp init` writes it to
 `.claude/skills/genclass/SKILL.md`, and `skills/genclass/SKILL.md` at the repository root is the identical copy skill
@@ -255,11 +257,13 @@ start), `clear`. Local processes of the same user only (section 6).
 
 - `genclass-mcp` is the command inside `@genclass/mcp`, run as `npx -y @genclass/mcp@0.2.8 <command>`: give npx
   the package's name, as in that line.
-- `genclass-mcp` runs the server on stdio. `genclass-mcp init [--hook] [--no-skill]` adds it to `.mcp.json`
-  (merging), writes the `genclass` skill to `.claude/skills/genclass/SKILL.md` (the package's copy with a
+- `genclass-mcp` runs the server on stdio. `genclass-mcp init [--hook] [--no-skill] [--no-link] [--yes]` adds it to
+  `.mcp.json` (merging), writes the `genclass` skill to `.claude/skills/genclass/SKILL.md` (the package's copy with a
   `genclass:init` marker line after the frontmatter; a rerun replaces a file that carries the marker and leaves one
   that does not, saying which; `--no-skill` leaves it out) and, with `--hook`, a `UserPromptSubmit` hook to
-  `.claude/settings.json`. `genclass-mcp status` prints the bridge's status.
+  `.claude/settings.json`. Then it runs `@genclass/runtime init --agent-link` in the project (section 1; `--no-link`
+  skips it, `--yes` adds the lines without asking). `genclass-mcp status` prints the bridge's status (exit code 1 when
+  none runs) and `genclass-mcp config <client>` the install block for a client.
 - **Push.** New findings are sent as Claude Code channel events (`notifications/claude/channel`, the experimental
   `claude/channel` capability; research preview, enabled with
   `claude --dangerously-load-development-channels server:genclass`), at most 3 every 3 s. Without channels, the
@@ -269,9 +273,9 @@ start), `clear`. Local processes of the same user only (section 6).
 ### 4.5 Reporting to the dashboard (opt-in): the closed loop on the dashboard
 
 Everything above stays on the developer's machine. The app's GenClass dashboard has a Closed-loop development view
-(Fig. 3 there) that draws every issue's path, found, reproduced, fix proven, closed, or round again, with the period's
-counts on each stage, lists the agent's log under it (Table 15) and, below that, the app's production problems with what
-the agent does with each (Fig. 6); by default the dashboard cannot know what the agent did, and says so. With
+that draws every issue's path, found, reproduced, fix proven, closed, or round again, with the period's
+counts on each stage, lists the agent's log under it (Agent log) and, below that, the app's production problems with what
+the agent does with each (By problem); by default the dashboard cannot know what the agent did, and says so. With
 `GENCLASS_REPORT` set, the MCP server mirrors its own log of the loop there.
 
 - **Off by default.** `GENCLASS_REPORT=on` reports to the dashboard named by `GENCLASS_DASHBOARD` (the private link);
@@ -300,16 +304,16 @@ the agent does with each (Fig. 6); by default the dashboard cannot know what the
   limited per token (`SESSION_LIMIT`), 16 KB a request. Nothing in it feeds a decision: the runtime never reads the
   dashboard. Events the dashboard does not know are dropped, so an older dashboard keeps working with a newer server and
   the other way round.
-- **How it is shown.** Fig. 3 counts, over the findings changed in the period: found (every finding reported),
+- **How it is shown.** The stage drawing counts, over the findings changed in the period: found (every finding reported),
   reproduced (a replay reproduced it), fix proven (a replay no longer reproduces it after one that did), closed (fix
   proven and a regression test written), open (found and not closed), and round again (replays that still reproduced a
   finding already reproduced once: a fix was tried and the bug was still there); the two back edges, round again and
-  the loop back to production, are dashed. Table 15 lists the log newest first: the time, the step, the finding and
-  its kind, the page and the outcome ("not reproduced: the fix holds", "8 page loads compared, 1 race found"). Fig. 6
-  matches reports to its problem rows by kind (`stale-write` and `race` answer stale responses and write races,
-  `duplicate-request` double submits, `error` the failure kinds) and by page, and puts one line on the row ("Agent: f3
-  on /search reproduced, test written, fix proven 42 min ago"); Fix says how many tests the agent wrote in the period,
-  Prove names the last fix proven. Disclosed in TELEMETRY.md and the package README.
+  the loop back to production, are dashed. Agent log lists the latest 50 steps, newest first: the time, the step, the
+  finding and its kind, the page and the outcome ("not reproduced: the fix holds", "8 page loads compared, 1 race
+  found"). By problem matches reports to its problem rows by kind (`stale-write` and `race` answer stale responses and
+  write races, `duplicate-request` double submits, `error` the failure kinds) and by page, and puts one line on the row
+  ("Agent: f3 on /search reproduced, test written, fix proven 42 min ago"); Fix says how many tests the agent wrote in
+  the period, Prove names the last fix proven. Disclosed in TELEMETRY.md and the package README.
 
 ## 5. Explore and replay
 
@@ -486,7 +490,9 @@ or an API's response controls those strings.
   and the prompt hook carry the finding's id and kind first and quote the rest. The server's instructions say the
   same to the model. Generated test code gets page strings only as string literals. None of this makes a string safe
   to obey; it keeps it short, printable and visibly quoted.
-- **What leaves the machine.** Nothing: the page talks to a loopback address; the bridge writes only its state
+- **What leaves the machine.** Nothing by default. Two exceptions you turn on: `GENCLASS_REPORT` sends the log of the
+  loop to your own dashboard (ids, kinds, page paths and verdicts), and `genclass_scan` with `hosted: true` sends the URL
+  to the genclass.dev page check. Else the page talks to a loopback address; the bridge writes only its state
   directory (`state.json`, its own `.gitignore`, the hook's cursor; fresh temporary names, mode 0600) and its token
   file, and `init` merges into `.mcp.json` and `.claude/settings.json`. `genclass_analytics` `production` reads the
   developer's own dashboard with the link they configured. The agent link is not telemetry and does not change what
@@ -518,7 +524,7 @@ measurements above were taken again after all fixes. The first pass also found a
 whose aborted held delivery could release the next request's listeners early, a defect of the runtime's own holds as
 well, fixed in `src/observe/xhr.ts`.
 
-Tests: 36 in `packages/runtime/test/agent.test.ts`, 104 in `packages/mcp/test/`; the runtime's whole suite passes, and
+Tests: `packages/runtime/test/agent.test.ts` and `packages/mcp/test/`; the runtime's whole suite passes, and
 the first load stays within its limits.
 
 False reports on real apps (RESULTS.md section 22, the Strapi admin with the hunt harness and two small apps on Redux
@@ -593,5 +599,5 @@ This is one page and one bug class, a proof of the mechanism, not a recall figur
   `performance.now` or global `setTimeout` (it wraps the page's `setTimeout` to observe pending timers, and schedules
   nothing with it).
 - **Rule 7 (dependencies).** None added: `@genclass/mcp` has no runtime dependencies.
-- **Rule 8 (telemetry).** Nothing is sent off the machine; telemetry is unchanged. (`genclass_scan` sends a URL to the
-  genclass.dev page check only when the agent passes `hosted: true`.)
+- **Rule 8 (telemetry).** Telemetry is unchanged. Nothing else is sent off the machine unless the developer sets
+  `GENCLASS_REPORT` or the agent passes `hosted: true` to `genclass_scan` (section 6).
