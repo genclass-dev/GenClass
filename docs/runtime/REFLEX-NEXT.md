@@ -67,11 +67,12 @@ wants two of the thing.
 - **Apps:** the 35 held-out apps of 1.0.0's exam (`splitOf(app, []) === "test"`). They are in no training row, no margin and no
   table on this page.
 - **Visits:** 1.0.0's own 910 (`--rounds 26 --seed 990000000`), and 910 that no network was ever scored on (`--seed 995000000`).
-- **Conditions, in one run:** `none`, `guard` and `heal` as installed, with this version and with 1.0.0 (`@old`).
+- **Conditions:** `none`, `guard` and `heal` as installed, with this version and with 1.0.0 (`@old`), by one harness. A visit
+  is the same whenever it is played, so 1.0.0's half is recorded first; `none` in both halves shows that they are the same visits.
 - **First number:** visits mended and good visits broken, `heal`, one line installed, against `none`, over all 1,820; next to it the same for 1.0.0.
 - **Better** means: mended less broken is higher than 1.0.0's, with the 90% interval over apps above zero, and no more good visits
   broken than 1.0.0 breaks. Anything else is reported as "not shown to be better".
-- **Meant presses:** the same apps, 910 visits with people who count at a slower pace (`VISITOR_PACE=3`): the share of meant presses that
+- **Meant presses:** the same apps, 910 visits with people who count at a slower pace (`VISITOR_PACE=3 --seed 996000000`): the share of meant presses that
   are kept from the page, next to 1.0.0's.
 - **Once.** The network, the margins and the rules are frozen before. What the exam shows is not repaired and scored again.
 - **Hand checks:** a real order button pressed twice on an empty page, a "+1" pressed five times, plain and GraphQL, and the
