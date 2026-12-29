@@ -238,10 +238,13 @@ describe("platform stack: limits", () => {
       // 100 copies of the line, as a V8 stack and as the other kind, and one string far over every limit
       const block = Array.from({ length: STACK_LINES_MAX }, () => line).join("\n");
       for (const stack of [block, `Error: x\n    at a (/a.js:1:1)\n${block}`, line.repeat(2000), `${line}\n`.repeat(20_000)]) {
-        const t0 = performance.now();
-        const frames = parseStack(stack);
-        const ms = performance.now() - t0;
-        expect(frames.length).toBeLessThanOrEqual(STACK_LINES_MAX);
+        // the quickest of three: a busy machine can hold one run up, a pattern that goes back and forth is slow each time
+        let ms = Infinity;
+        for (let k = 0; k < 3 && ms >= 100; k++) {
+          const t0 = performance.now();
+          expect(parseStack(stack).length).toBeLessThanOrEqual(STACK_LINES_MAX);
+          ms = Math.min(ms, performance.now() - t0);
+        }
         expect(ms, `${line.slice(0, 24)}... took ${ms.toFixed(1)} ms`).toBeLessThan(100);
       }
     }
