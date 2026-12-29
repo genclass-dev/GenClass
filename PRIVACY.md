@@ -340,10 +340,11 @@ to write the comment and do not store them. If the artifact holds other files, w
 
 When a pull request's race files show a finding, we also read the race files that your default branch's own test
 runs uploaded, for the latest commit that has them, to tell which findings are already there. We read them the same
-way, in memory. For up to two minutes we keep, in memory only, which commit they were for, a one-way fingerprint of
-each finding in them and the names of the tests, so that the next review of the same repository does not ask GitHub
-again. You can turn this comparison off with `baseline: false` in the settings file; the default branch's files are
-then not read.
+way, in memory. For two minutes we keep, in memory only, which commit they were for, a one-way fingerprint of each
+finding in them and the names of the tests, so that the next review of the same repository does not ask GitHub again.
+After that they are not used, and the server that holds them drops them when it next handles an event from GitHub or
+its own regular check. You can turn this comparison off with `baseline: false` in the settings file; the default
+branch's files are then not read.
 
 **What we store:**
 
