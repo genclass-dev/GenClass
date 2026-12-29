@@ -2175,3 +2175,30 @@ in WebKit 1 s, and one in the first second of a navigation after 10 s, if the pa
 
 **Not checked:** Safari itself and iPhones. Where WebKit says nothing before (an address that is typed, the way back), a next page
 that takes longer than 1 s can still give such a line.
+
+## 38. What a click costs (development Mac, Chromium through Playwright 1.63.0, 2026-12-29, branch `perf/runtime-main-thread` on 1.0.0)
+
+A page of our own, 60 rows that are drawn anew by each answer, script tag in `heal`, telemetry off. Main-thread time (Chromium's own
+counter, processor slowed down four times) over the same page without GenClass, visited at the same moment in the same browser; the median of three rounds
+on a Mac that was busy with other work, so read these as rough.
+
+| added, ms | 0.3.4 | 1.0.0 |
+|---|---|---|
+| loading, ordinary hostname | 44 | 55 |
+| ten clicks that load the list | 22 | 78 |
+| ten clicks that save, 260 ms apart | 22 | 84 |
+| loading, on 127.0.0.1 (the visual checks are on) | 83 | 89 |
+| ten clicks that load the list, on 127.0.0.1 | 29 | 84 |
+| ten clicks that save, on 127.0.0.1 | 27 | 86 |
+
+In one visit 0.3.4's model was still loading. Saves 260 ms apart count as a second press, which 1.0.0 looks at more closely.
+
+A CPU profile of the ten clicks that load the list, not slowed down: 26 ms of JavaScript with 1.0.0, 11 ms with 0.3.4. The largest items were
+the check for an ignored Undo (`visit/undone.ts`, 3.7 ms), what a press changed (`reflex/press.ts`, 2.9) and the second press (`reflex/second.ts`, 2.2).
+
+This branch leaves out most of the first item. 100 seeded visits, replayed on a fake clock in happy-dom against both builds, give the same
+output line for line: reports, events, every number and text the model is given, its answers and the page. The replay notices when rows that go
+with their button are no longer remembered; it does not notice when what other presses move is forgotten, which tests in
+`test/visit-press.test.ts` cover.
+
+**Not measured yet:** the times above after the change.
