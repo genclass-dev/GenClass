@@ -18,7 +18,7 @@
 
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
-import { forgetAlerts } from "./alerts.js";
+import { forgetAlerts } from "./alert-rows.js";
 import { forgetIssues, sweepIssues } from "./issues.js";
 import { forgetLogs, sweepLogs } from "./logs.js";
 import { forgetMetrics, sweepMetrics } from "./metrics.js";

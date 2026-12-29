@@ -175,7 +175,8 @@ function npm(args, cwd) {
  * Throws Unpublished when npm does not serve that version. */
 export function fetchPackage(version) {
   const tmp = mkdtempSync(join(tmpdir(), "genclass-plugin-server-"));
-  const r = npm(["install", `${PACKAGE}@${version}`, "--prefix", tmp, "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--no-save"], tmp);
+  // the folder by its short name: on Windows npm starts through a shell, which would split a path at a space
+  const r = npm(["install", `${PACKAGE}@${version}`, "--prefix", ".", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--no-save"], tmp);
   if (r.code !== "ok") {
     rmSync(tmp, { recursive: true, force: true });
     if (UNPUBLISHED.has(r.code)) throw new Unpublished(`npm does not serve ${PACKAGE}@${version} (${r.code}); after the release, the sync vendors it`);

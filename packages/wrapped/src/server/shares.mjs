@@ -12,7 +12,7 @@
 //   anything, and no referrer, so the address bar of /wrapped/me never leaves the page.
 
 import { validatePublic, describePublic } from "../core/share.mjs";
-import { renderCard, esc, SIZES } from "../core/cards.mjs";
+import { renderCard, insightsHtml, esc, SIZES } from "../core/cards.mjs";
 
 const MAX_PNG = 1_500_000;
 const ID_RE = /^[A-Za-z0-9]{10}$/;
@@ -273,6 +273,7 @@ export function sharePage(id, rec, origin, v = "") {
     <h1>${esc(d.title)}</h1>
     <p>${esc(d.text)}</p>
     <div id="gw-tools"></div>
+    ${insightsHtml(pub)}
     ${est ? `<p class="small">Water, electricity and carbon are estimates with ranges. <a href="/wrapped#method">How they are calculated</a>.</p>` : ""}
     <p class="small">The owner chose exactly what is on this card. Nothing else about their year was sent to GenClass.</p>
   </div>

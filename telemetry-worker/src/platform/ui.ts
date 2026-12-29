@@ -1232,8 +1232,8 @@ function platformClient(): void {
             wn.setAttribute("role", "status");
             var at0 = isNum(rec.at) ? Math.max(0, rec.at - 5000) : 0;
             wb.addEventListener("click", function () {
-              // Live Watch's player opens only a recording in its list (src/watch-ui.ts playAt): the list is read
-              // first, a recording not in it is said here, and the list read is handed to the player with the id
+              // the list with this recording in it, however old (?rec=, src/watch.ts watchList), is read first: one that
+              // is not there is said here, and the list read is handed to the player with the id (src/watch-ui.ts playAt)
               if (typeof gw.getJSON !== "function" || !gw.API) {
                 try {
                   gw.play(rec.id, at0);
@@ -1249,7 +1249,7 @@ function platformClient(): void {
               };
               var p: any;
               try {
-                p = gw.getJSON(gw.API);
+                p = gw.getJSON(gw.API + "?rec=" + encodeURIComponent(rec.id));
               } catch (x) {
                 p = null;
               }
@@ -1262,7 +1262,7 @@ function platformClient(): void {
                   if (!found) return said("This recording is not in Live Watch's list.");
                   wb.disabled = false;
                   try {
-                    gw.play(rec.id, at0, j);
+                    gw.play(rec.id, at0, false, j);
                   } catch (x) {}
                 },
                 function () {

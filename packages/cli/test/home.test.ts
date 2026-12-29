@@ -68,6 +68,7 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
   it("a run through npx on a terminal installs the command itself and says so; a failure waits a day; never in CI", async () => {
     const before = process.env.CI;
     delete process.env.CI;
+    delete process.env.GENCLASS_NO_INSTALL;
     try {
       const ran: string[] = [];
       const yes = await at58(async () => expect(await installShortName({ interactive: () => true, install: async (v: string) => (ran.push(v), { ok: true, text: "" }), works: () => false })).toBe("installed"));
@@ -97,6 +98,7 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
   it("the installed command stays current: npx replaces an older copy, the installed one asks npm once a day (the 0.3.7 walk)", async () => {
     const before = process.env.CI;
     delete process.env.CI;
+    delete process.env.GENCLASS_NO_INSTALL;
     try {
       const ran: string[] = [];
       const install = async (v: string) => (ran.push(v), { ok: true, text: "" });
@@ -130,6 +132,7 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
   it("every command keeps an installed copy current, once per process; a failed update says how by hand (the 2026-11-25 sandbox run)", async () => {
     const before = process.env.CI;
     delete process.env.CI;
+    delete process.env.GENCLASS_NO_INSTALL;
     try {
       const ran: string[] = [];
       let asked = 0;
@@ -197,7 +200,7 @@ describe("genclass: the home (src/home.mjs)", () => {
 
   it("a row keeps its number: commands added later come after every older row (people type these numbers)", () => {
     // the full list as it stood before the platform's commands, in order: each keeps its number
-    const before = ["dashboard", "problems", "analytics", "events", "fix", "ask", "connections", "suggest", "profile", "recordings", "heatmap", "live", "health", "report", "export", "agent", "funnels", "scan <url>", "site <url>", "apps", "plan", "upgrade", "team", "status", "setup", "login", "remove", "wrapped"];
+    const before = ["dashboard", "problems", "analytics", "events", "fix", "ask", "connections", "suggest", "profile", "recordings", "sessions", "heatmap", "live", "health", "report", "export", "agent", "funnels", "scan <url>", "site <url>", "apps", "plan", "upgrade", "team", "status", "setup", "login", "remove", "wrapped"];
     expect(COMMANDS.slice(0, before.length).map(([n]) => n)).toEqual(before);
     before.forEach((name, i) => expect(read(String(i + 1)), `${i + 1}`).toEqual({ command: [name.split(" ")[0]] }));
     // the platform's come after them, each with a number of its own

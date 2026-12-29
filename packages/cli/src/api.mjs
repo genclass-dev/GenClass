@@ -7,9 +7,11 @@
 // - None of them rejects: each resolves { ok: true, ... } or { ok: false, reason, status?, missing? }. `missing` is
 //   true when the server has no such route (an older or self-hosted collector): the caller then says what it cannot
 //   check instead of failing.
-// - Text from the server is data. Whoever prints it passes it through tui.mjs clean() first.
+// - Text from the server is data. Whoever prints it passes it through tui.mjs clean() first; the sentences about what
+//   went well (goodOf) are cleaned here, field by field, because they are printed whole.
 
 import { cleanProject, failure, request } from "../../runtime/bin/lib/account.mjs";
+import { clean } from "./tui.mjs";
 
 const str = (v, max = 200) => (typeof v === "string" ? v.slice(0, max) : null);
 /** The server's 402 for an account without Pro (the genclass command is Pro's since 2026-11-13), as cliOf reads it. */
@@ -37,6 +39,11 @@ export async function fetchOverview(creds, opts = {}) {
   if (!r.ok) return { ok: false, status: r.status, reason: failure(r) };
   const j = r.json ?? {};
   const projects = (Array.isArray(j.projects) ? j.projects : []).map((p) => withPlan(cleanProject(p, creds.host), p, creds.host)).filter(Boolean);
+  // whether init ever reported the app's install (a newer server says it): actions.mjs appFor
+  for (const p of Array.isArray(j.projects) ? j.projects : []) {
+    const mine = typeof p?.installed === "boolean" ? projects.find((x) => x.token === p.token) : null;
+    if (mine) mine.installed = p.installed;
+  }
   // team_plan (a newer server): the plan of a paying team the account is in, whose account its new apps go into
   const tp = j.account?.team_plan;
   const account = j.account && typeof j.account === "object" ? { id: String(j.account.id ?? ""), email: str(j.account.email), github_login: str(j.account.github_login, 60), ...(tp && typeof tp === "object" && str(tp.id, 40) ? { teamPlan: { id: str(tp.id, 40), name: str(tp.name, 40) ?? str(tp.id, 40) } } : {}) } : creds.account;
@@ -231,6 +238,37 @@ function liveUsage(u) {
 }
 
 /**
+ * What went well, in the server's own words (telemetry-worker/src/wins.ts Good): the first line, the numbers on top, at
+ * most two good things, what to say when there are none, one next step and one question about a page. Null when the server
+ * sends none (an older one, the recorded demo). Every string is cleaned; a part that is not what it should be is left out.
+ */
+function goodOf(g) {
+  if (!g || typeof g !== "object" || Array.isArray(g)) return null;
+  const say = (v, max) => clean(str(v, 2000), max);
+  const list = (v, max) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === "object").slice(0, max);
+  const latest = (l) => {
+    const who = say(l?.who, 160);
+    if (!who) return {};
+    const rec = str(l.rec, 80);
+    return { latest: { who, at: say(l.at, 40), ...(rec && /^[A-Za-z0-9_-]{1,64}$/.test(rec) ? { rec } : {}) } };
+  };
+  const text = g.ask && typeof g.ask === "object" ? say(g.ask.text, 240) : "";
+  return {
+    counted: g.counted === true,
+    line: say(g.line, 160) || null,
+    tiles: list(g.tiles, 4)
+      .map((x) => ({ key: say(x.key, 40), label: say(x.label, 60), value: count(x.value), change: say(x.change, 60) }))
+      .filter((x) => x.label),
+    items: list(g.items, 2)
+      .map((x) => ({ key: say(x.key, 40), title: say(x.title, 200), detail: say(x.detail, 300), ...latest(x.latest) }))
+      .filter((x) => x.title),
+    empty: say(g.empty, 300),
+    next: say(g.next, 300) || null,
+    ask: text ? { kind: say(g.ask.kind, 20), step: say(g.ask.step, 120), views: count(g.ask.views), text } : null,
+  };
+}
+
+/**
  * One app's dashboard as data, for `genclass dashboard`: the counts the browser dashboard shows, for the period.
  * `reauth` is true when this sign-in was approved before the command could show dashboards (sign in again);
  * `missing` when the server has no such route; `locked` when the app's plan leaves the dashboard out.
@@ -265,7 +303,9 @@ export async function fetchApp(creds, id, range = "7d", opts = {}) {
       .filter((x) => x && typeof x === "object")
       .slice(0, 20)
       .map((x) => ({ at: str(x.t, 40), kind: str(x.diagnosis, 60), route: str(x.route, 200), handled: x.acted === 1 || x.acted === true })),
-    visitors: lock ? null : { visits: count(v.sessions), pages: count(v.pages), bounces: count(v.bounces), entry: pairs(v.entry, 25) },
+    // `kept`: past a day's limit a visit is only counted (telemetry-worker/src/rows.ts); one-page visits, entry and exit
+    // pages and funnels are then of this many. Absent when they are of all of them
+    visitors: lock ? null : { visits: count(v.sessions), ...(v.kept === undefined ? {} : { kept: count(v.kept) }), pages: count(v.kept === undefined ? v.pages : t.ix_views), bounces: count(v.bounces), entry: pairs(v.entry, 25) },
     visitorsPlan: lock ? { plan: str(lock.plan, 40), upgradeUrl: sameOrigin(lock.upgrade_url, creds.host) } : null,
     agent: { found: count(st.found), reproduced: count(st.reproduced), fixed: count(st.fixed), closed: count(st.closed), open: count(st.open), last: str(j.agent?.last, 40) },
     dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
@@ -281,6 +321,12 @@ export async function fetchApp(creds, id, range = "7d", opts = {}) {
     planUrl: sameOrigin(j.plan_url, creds.host),
     /** the recorded demo's numbers stand in for measured ones (the server's sample app) */
     demo: j.demo === true,
+    /** how many problems only the app's recordings show (not cosmetic); null: this server does not say, or could not read them */
+    recorded: Number.isFinite(j.recorded) ? count(j.recorded) : null,
+    /** rage clicks are among those: they are not counted a second time */
+    recordedRage: j.recorded_rage === true,
+    /** what went well, in the server's words; null: this server sends none, and nothing is said about it */
+    good: goodOf(j.good),
     // The rest of what the dashboard page reads, for the other views (views.mjs): every total and breakdown by the
     // server's own key, the buckets, the latest events as they are stored, the visits' exit pages and the funnels.
     more: {
@@ -510,7 +556,8 @@ export async function makeAgentLink(creds, id, opts = {}) {
 
 /**
  * A question about an app, answered by genclass.dev's model from the app's dashboard numbers. `answer` is null
- * with `why` when there is none: "no-model" (this server has none), "limit" (the day's runs are used) or "failed".
+ * with `why` when there is none: "no-model" (this server has none), "limit" (the day's runs are used), "busy" (the
+ * server's own day of model calls is used up; no run was taken) or "failed".
  * @param {{ id: string, range?: string, question: string, history?: { q: string, a: string }[] }} q
  */
 export async function askModel(creds, q, opts = {}) {
@@ -520,7 +567,7 @@ export async function askModel(creds, q, opts = {}) {
   return {
     ok: true,
     answer: typeof j.answer === "string" && j.answer.trim() ? j.answer.slice(0, 3000) : null,
-    why: ["no-model", "limit", "failed"].includes(j.why) ? j.why : null,
+    why: ["no-model", "limit", "busy", "failed"].includes(j.why) ? j.why : null,
     range: str(j.range, 8),
     remainingToday: numOrNull(j.remaining_today),
     perDay: numOrNull(j.per_day),
@@ -580,7 +627,7 @@ const visitOf = (r) => ({
  * limit, and who is on the site now (`live`: recordings' ids, or null when the app's plan has no Live Watch).
  */
 export async function fetchRecordings(creds, id, opts = {}) {
-  const r = await request(`/api/cli/watch?id=${encodeURIComponent(id)}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 30_000 });
+  const r = await request(`/api/cli/watch?id=${encodeURIComponent(id)}${opts.before ? `&before=${encodeURIComponent(opts.before)}` : ""}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 30_000 });
   if (!r.ok) return refused(r, creds.host);
   const j = r.json ?? {};
   const recordings = (Array.isArray(j.recordings) ? j.recordings : []).slice(0, 200).map(visitOf).filter((v) => v.rec);
@@ -592,6 +639,8 @@ export async function fetchRecordings(creds, id, opts = {}) {
     plan: { name: str(j.plan?.name, 40), liveWatch: j.plan?.live_watch === true, limit: numOrNull(j.plan?.limit), used: count(j.plan?.used), resets: str(j.plan?.resets, 40) },
     upgrade: up ? { plan: str(up.plan, 40), trialDays: numOrNull(up.trial_days), limit: numOrNull(up.limit), upgradeUrl: sameOrigin(up.url, creds.host) } : null,
     recordings,
+    // where the next, older page of the list begins; null at its end, undefined from a server without pages
+    older: j.older === undefined ? undefined : /^[\w:.-]{10,40}~[0-9a-f]{16}$/.test(j.older) ? j.older : null,
     live: Array.isArray(j.live) ? j.live.map(hex16).filter(Boolean) : null,
     dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
   };

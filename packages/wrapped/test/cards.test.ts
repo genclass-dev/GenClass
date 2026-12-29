@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { CHAPTERS, buildWrapped } from "../src/core/index.mjs";
 import { INTENSITIES } from "../src/core/roast-engine.mjs";
-import { CHAR_POSITIONS, FORMATS, PRESETS, THEMES, buildPublic, defaultSelection, validatePublic } from "../src/core/share.mjs";
+import { CHAR_POSITIONS, FORMATS, IMPACT, PRESETS, STATS, THEMES, buildPublic, defaultSelection, validatePublic } from "../src/core/share.mjs";
 import { SIZES, renderCard, renderSingle, renderVersus, stampSample } from "../src/core/cards.mjs";
 import { environment, bill, ENERGY_WH, WATER_L_PER_KWH, CO2_KG_PER_KWH } from "../src/core/estimate.mjs";
 import { PRICES_AS_OF, priceOf, priceReply } from "../src/core/pricing.mjs";
@@ -72,6 +72,78 @@ describe("cards: every format, theme and character position", () => {
     }
     if (pub.roasts?.length) expectSvg(renderSingle(pub, "roast", 0), `${name}/single roast`);
     if (pub.achievements?.length) expectSvg(renderSingle(pub, "achievement", 0), `${name}/single achievement`);
+  });
+
+  it("the first message the person shared goes on the story, square, portrait and print cards, whole", () => {
+    // 211 characters, the length of a real report; plus markup that must come out escaped
+    const long = "ok so the checkout total still shows the old price after I change the quantity and press back, and the <b>coupon</b> box clears itself when I tab out, can you please look at both before the demo tomorrow ok";
+    for (const name of PERSONAS) {
+      const v = buildWrapped(persona(name), { intensity: "cook", seed: 5 });
+      const full = { ...defaultSelection(v), stats: STATS.map((x: any) => x.key), impact: IMPACT.map((x: any) => x.key) };
+      for (const sel of [defaultSelection(v), full]) {
+        const base = validatePublic(buildPublic(v, sel)).value!;
+        expect(base.insights, name).toBeUndefined();
+        const pub = validatePublic({ ...base, insights: { quotes: [{ text: long }, { text: "second one stays off the cards" }] } }).value!;
+        for (const format of ["story", "square", "portrait"]) {
+          const svg = renderCard(pub, format);
+          expectSvg(svg, `${name}/${format}`);
+          expect(svg, `${name}/${format}`).toContain('<g class="msg">');
+          expect(svg).toContain("ACTUAL MESSAGE");
+          expect(svg, `${name}/${format}: the last words are on the card`).toContain("demo tomorrow ok”");
+          expect(svg).toContain("&lt;b&gt;coupon&lt;/b&gt;");
+          expect(svg).not.toContain("second one stays off");
+          // without a message there is no bubble
+          expect(renderCard(base, format), `${name}/${format}`).not.toContain('class="msg"');
+        }
+      }
+      // the printable report too, with every stat and cost ticked (the stats then go in a grid)
+      for (const sel of [defaultSelection(v), full]) {
+        const base = validatePublic(buildPublic(v, sel)).value!;
+        const print = renderCard(validatePublic({ ...base, insights: { quotes: [{ text: long }] } }).value!, "print");
+        expectSvg(print, `${name}/print`);
+        expect(print, `${name}/print`).toContain("IN THEIR OWN WORDS");
+        expect(print, `${name}/print`).toContain("demo tomorrow ok”");
+        expect(renderCard(base, "print"), `${name}/print`).not.toContain("IN THEIR OWN WORDS");
+      }
+    }
+    // the link preview and the character poster stay as they were
+    const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
+    const base = validatePublic(buildPublic(v, defaultSelection(v))).value!;
+    const pub = validatePublic({ ...base, insights: { quotes: [{ text: long }] } }).value!;
+    for (const format of ["landscape", "poster"]) expect(renderCard(pub, format)).toBe(renderCard(base, format));
+  });
+
+  it("a message the person shared gets its own card", () => {
+    const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
+    const base = validatePublic(buildPublic(v, defaultSelection(v))).value!;
+    const pub = validatePublic({ ...base, insights: { quotes: [{ text: "please fix the <div> & make it pop" }] } }).value!;
+    const svg = renderSingle(pub, "quote", 0)!;
+    expectSvg(svg, "single quote");
+    expect(svg).toContain("AN ACTUAL MESSAGE");
+    expect(svg).toContain("&lt;div&gt;");
+    expect(renderSingle(pub, "quote", 1)).toBeNull();
+    expect(renderSingle(base, "quote", 0)).toBeNull();
+  });
+
+  it("an estimate's range that would run past its column goes on a line of its own, and stays on the card", () => {
+    // the owner's electricity range ran past the story card's right edge (2026-12-06); measured in Chrome over every
+    // persona, theme and format: 402 strip lines past their column before, 0 after
+    const v = buildWrapped(persona("heavy"), { intensity: "cook", seed: 5 });
+    const base = validatePublic(buildPublic(v, { ...defaultSelection(v), impact: IMPACT.map((x: any) => x.key) })).value!;
+    const impact = { cost: 61.2, water: { low: 210, mid: 1100, high: 9800 }, energy: { low: 116, mid: 560, high: 2703 }, carbon: { low: 45, mid: 220, high: 1050 } };
+    const pub = validatePublic({ ...base, impact }).value!;
+    for (const theme of THEMES) {
+      // story and portrait: three estimates a row, the electricity range on its own line
+      for (const format of ["story", "portrait"]) {
+        const svg = renderCard({ ...pub, theme }, format);
+        expectSvg(svg, `${theme}/${format}`);
+        expect(svg, `${theme}/${format}`).toContain(">ELECTRICITY (EST.)</text>");
+        expect(svg, `${theme}/${format}`).toContain(">116 to 2,703 kWh</text>");
+        expect(svg, `${theme}/${format}`).not.toContain("ELECTRICITY (EST.)  116");
+      }
+      // square: two estimates in wide columns, so the water range still fits next to its label, unchanged
+      expect(renderCard({ ...pub, theme }, "square"), theme).toContain(">WATER (EST.)  210 to 9,800 L</text>");
+    }
   });
 
   it("a card is drawn at its format's size", () => {

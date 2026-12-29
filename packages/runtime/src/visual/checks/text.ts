@@ -1,11 +1,12 @@
 // Text checks (docs/runtime/VISUAL.md 3.8 to 3.12): text-invisible (contrast against a fully known solid
 // background), text-template-leak, text-placeholder, text-encoding (one shared walk over text nodes) and
-// css-var-undefined. judgeContrast, undefinedVarRefs and cssVarJudgeable are pure and unit-tested with fixtures.
+// css-var-undefined. judgeContrast, onlyMarks, undefinedVarRefs and cssVarJudgeable are pure and unit-tested with
+// fixtures.
 
 import type { Ctx, Draft } from "../draft.js";
 import { fixed2, named } from "../draft.js";
-import { AA_LARGE_RATIO, composite, contrast, DARK_CANVASES, INVISIBLE_RATIO, isLargeText, luminance, over, parseColor, suggestColor, targetRatio, toHex, toRgb, WHITE, type RGBA } from "../math.js";
-import { containsDeep, inShadow, layersAt, rootInfo, safeMatches, skippedLayer, textPoints, type Layer, type Reader, type RootInfo } from "../measure.js";
+import { AA_LARGE_RATIO, composite, contrast, DARK_CANVASES, INVISIBLE_RATIO, isLargeText, luminance, over, parseColor, suggestColor, targetRatio, toHex, toldApartByColour, toRgb, WHITE, type RGBA } from "../math.js";
+import { containsDeep, inShadow, layersAt, parentOf, rootInfo, safeMatches, skippedLayer, textPoints, type Layer, type Reader, type RootInfo } from "../measure.js";
 import { excerpt, placeholderHost, SCAN_CHARS, scanText, WEAK_VALUES, type TextPattern } from "../patterns.js";
 
 // ------------------------------------------------------------------------------------------- contrast verdict
@@ -15,7 +16,7 @@ export interface ContrastInput {
   fg: string;
   /** Computed `-webkit-text-fill-color`, when it differs from `color`. */
   fill?: string;
-  /** background-clip: text (gradient text). */
+  /** Transparent text that shows a background clipped to it (`background-clip: text` on the element or an ancestor). */
   clipText?: boolean;
   /** -webkit-text-stroke-width in px. */
   stroke?: number;
@@ -44,7 +45,8 @@ const sameColor = (a: RGBA, b: RGBA) => Math.abs(a[0] - b[0]) <= 1 && Math.abs(a
  * VISUAL.md 2.4 and 3.8: the contrast of text against its fully resolved background. "unknown" (abstain) whenever the
  * background is not a known solid colour: an image or gradient, a replaced element, a filter or blend mode, a pseudo
  * layer, partial opacity, a text shadow or stroke, sample points that disagree, a dark canvas the verdict depends on,
- * or light text on a canvas whose colour scheme cannot be read.
+ * or light text on a canvas whose colour scheme cannot be read. Pale text its background's own colour sets apart
+ * (toldApartByColour) is "ok" with its ratio: css-var-undefined judges the ratio against 3:1.
  */
 export function judgeContrast(i: ContrastInput): ContrastVerdict {
   if (i.shadow && i.shadow !== "none") return { verdict: "unknown", reason: "text-shadow" };
@@ -88,7 +90,7 @@ export function judgeContrast(i: ContrastInput): ContrastVerdict {
     if (usedCanvas && i.root.canvasUnknown && luminance(shown) > 0.179) return { verdict: "unknown", reason: "canvas-unknown" };
     const ratio = transparent ? 1 : contrast(shown, bg);
     const v: ContrastVerdict = {
-      verdict: ratio < INVISIBLE_RATIO ? "low" : "ok",
+      verdict: ratio < INVISIBLE_RATIO && !toldApartByColour(ratio, shown, bg) ? "low" : "ok",
       ratio,
       fg: shown,
       bg,
@@ -218,6 +220,19 @@ export function patternDrafts(ctx: Ctx, scan: TextScan, out: Draft[]): void {
 
 // --------------------------------------------------------------------------------------------- text-invisible
 
+/**
+ * Transparent text shows a background that is clipped to it. That background may be an ancestor's: the clip covers the
+ * text of the whole subtree. An opaque background in between paints over it.
+ */
+function clippedToText(r: Reader, el: Element): boolean {
+  for (let x: Element | null = el; x; x = parentOf(x)) {
+    const s = r.cs(x) as CSSStyleDeclaration & { webkitBackgroundClip?: string };
+    if (/\btext\b/.test(`${s.backgroundClip} ${s.webkitBackgroundClip}`)) return true;
+    if ((parseColor(s.backgroundColor)?.[3] ?? 0) >= 1) return false;
+  }
+  return false;
+}
+
 /** The input judgeContrast needs, read from the page for one element (null: skipped before measuring). */
 export function contrastInput(r: Reader, el: Element, rootI: RootInfo): ContrastInput | null {
   const s = r.cs(el);
@@ -241,11 +256,10 @@ export function contrastInput(r: Reader, el: Element, rootI: RootInfo): Contrast
     }
   }
   if (!chains.length) return null;
-  const clip = (s as CSSStyleDeclaration & { webkitBackgroundClip?: string }).webkitBackgroundClip;
   return {
     fg: s.color,
     ...(fill && fill !== s.color ? { fill } : {}),
-    clipText: s.backgroundClip === "text" || clip === "text",
+    clipText: !!fg && fg[3] === 0 && clippedToText(r, el),
     stroke: parseFloat((s as CSSStyleDeclaration & { webkitTextStrokeWidth?: string }).webkitTextStrokeWidth ?? "0") || 0,
     shadow: s.textShadow,
     fontPx,
@@ -265,15 +279,55 @@ export function emojiOnly(text: string): boolean {
   return EMOJI_ONLY.test(text) && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(text);
 }
 
+/** The element's own text, without its children's. */
+const ownText = (el: Element): string => [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => (c as Text).data).join("").trim();
+
+/** Text with no letter, digit or currency sign: "/", "|", "·", an arrow, a cross. */
+export function onlyMarks(text: string): boolean {
+  return !!text.trim() && !/[\p{L}\p{N}\p{Sc}]/u.test(text);
+}
+
+/** Text drawn smaller than this, outside a control, belongs to a drawn picture of a page (a product mock-up). */
+export const MINIATURE_PX = 9;
+/** Controls whose text is what a visitor presses. Not INTERACTIVE_SEL: a focusable region is not one control. */
+const CONTROL_SEL = 'a[href], button, summary, label, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]';
+
+/** A visitor sees a word in the control: a letter, digit or currency sign in shown text (at most 50 text nodes read). */
+function saysMore(r: Reader, control: Element): boolean {
+  const tw = r.doc.createTreeWalker(control, 0x4);
+  let n = 0;
+  for (let t = tw.nextNode() as Text | null; t && n < 50; t = tw.nextNode() as Text | null, n++)
+    if (t.data.trim() && !onlyMarks(t.data) && t.parentElement && r.visible(t.parentElement)) return true;
+  return false;
+}
+
+/**
+ * Why text with a low verdict is not reported as text-invisible (null: it is):
+ * - "separator": only marks ("/" between links, drawn to be pale), unless the mark is all a control shows (a close
+ *   button's cross);
+ * - "miniature": drawn under MINIATURE_PX outside a control. The scale is the larger of the box's two sides over its
+ *   layout size, so a rotation never makes text count as smaller than it is.
+ */
+export function leftOut(r: Reader, el: Element, fontPx: number): "separator" | "miniature" | null {
+  const control = el.closest(CONTROL_SEL);
+  if (onlyMarks(ownText(el)) && !(control && !saysMore(r, control))) return "separator";
+  if (control) return null;
+  const rc = r.rect(el);
+  const { offsetWidth: w, offsetHeight: h } = el as HTMLElement;
+  const scale = w > 0 && h > 0 ? Math.max(rc.width / w, rc.height / h) : 1;
+  return fontPx * scale < MINIATURE_PX ? "miniature" : null;
+}
+
 /**
  * Elements text-invisible never judges: disabled controls and their labels, SVG text, a single icon glyph, text made
- * only of emoji, and anything inside `[aria-busy="true"]` (skeletons and loading placeholders).
+ * only of emoji, anything inside `[aria-busy="true"]` (skeletons and loading placeholders), and fallback text inside a
+ * video, audio, canvas, object or iframe (a browser shows it only when it cannot show the element itself).
  */
 export function skipText(el: Element): boolean {
-  if (safeMatches(el, ":disabled, [aria-disabled=true]") || el.closest(':disabled, [aria-disabled="true"], svg, [aria-busy="true"]')) return true;
+  if (safeMatches(el, ":disabled, [aria-disabled=true]") || el.closest(':disabled, [aria-disabled="true"], svg, [aria-busy="true"], video, audio, canvas, object, iframe')) return true;
   const label = el.closest("label") as HTMLLabelElement | null;
   if (label && (label.control as HTMLInputElement | null)?.disabled) return true;
-  const t = [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => (c as Text).data).join("").trim();
+  const t = ownText(el);
   if ([...t].length === 1) {
     const cp = t.codePointAt(0) ?? 0;
     if (cp >= 0xe000 && cp <= 0xf8ff) return true;
@@ -306,6 +360,14 @@ export function hiddenLayer(ctx: Ctx, r: Reader, el: Element, input: ContrastInp
   if (!h) return false;
   ctx.abstain(`text-invisible:${h === "unknown" ? "layer-search-limit" : "pointer-events-layer"}`);
   return true;
+}
+
+/** The read is a text-invisible finding; what is left out is counted by reason. */
+export function unreadable(ctx: Ctx, r: Reader, el: Element, read: ContrastRead | null): read is ContrastRead {
+  if (!read || read.v.verdict === "unknown") return false;
+  const why = read.v.verdict === "low" ? leftOut(r, el, read.input.fontPx) : read.v.ratio < INVISIBLE_RATIO ? "coloured" : null;
+  if (why) ctx.abstain(`text-invisible:${why}`);
+  return !why && read.v.verdict === "low";
 }
 
 /** A text-invisible draft for a low verdict (state: rest unless measured on hover or focus). */
@@ -358,8 +420,7 @@ export function* measureContrast(ctx: Ctx, cands: Element[], out: Draft[], rest:
     const read = readContrast(ctx, ctx.r, el, rootI);
     if (!read || read.v.verdict === "unknown") continue;
     rest.set(el, read.v.ratio);
-    if (read.v.verdict !== "low") continue;
-    if (ctx.r.animating(el)) continue;
+    if (!unreadable(ctx, ctx.r, el, read) || ctx.r.animating(el)) continue;
     const d = contrastDraft(ctx, el, read, "rest");
     d.persistMs = 1000;
     // re-measured after network quiet: a loading placeholder (transparent or low-contrast text while a request runs)
@@ -368,7 +429,7 @@ export function* measureContrast(ctx: Ctx, cands: Element[], out: Draft[], rest:
     d.recheck = (r) => {
       if (r.animating(el)) return null;
       const again = readContrast(ctx, r, el, rootInfo(r));
-      return again && again.v.verdict === "low" ? contrastDraft(ctx, el, again, "rest") : null;
+      return unreadable(ctx, r, el, again) ? contrastDraft(ctx, el, again, "rest") : null;
     };
     out.push(d);
   }

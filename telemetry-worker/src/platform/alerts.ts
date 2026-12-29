@@ -22,7 +22,7 @@
 //   worse than with the release before by REGRESSION_PCT (20%) and REGRESSION_STEP_MS (100 ms; 0.05 for CLS), each
 //   release with at least REGRESSION_MIN_SAMPLES (50) samples in REGRESSION_DAYS (30) (perf.ts regressions).
 //
-// Quiet periods (platform_alerts, migration 0039), claimed in one statement per alert, so two requests at once send
+// Quiet periods (platform_alerts, migration 0059), claimed in one statement per alert, so two requests at once send
 // one alert: an issue rule at most once per (app, rule, issue) per QUIET_MS (an hour); a job's problem once per change
 // of the job's own state, as monitors.ts read it in the statement that changed it (MonitorChange.was; failed and
 // timed-out are both "failing", missed its own): monitors.ts reports those once per run, so a run in the state the
@@ -77,10 +77,13 @@ import { ownerOf, type Owner } from "../paid.js";
 import { entitled, hasDashboard, hasProblems, planGatesOpen, projectAccess, stripeMode } from "../plans.js";
 import { renderReport } from "../report-email.js";
 import { ACCOUNT_REPORT_COLUMNS, alertReport, originOf, sendReport, type AccountRow, type Item } from "../report.js";
+import { alertRetention } from "./alert-rows.js";
 import type { IssueChange } from "./issues.js";
 import type { MonitorChange } from "./monitors.js";
 import { regressions, REGRESSION_DAYS, type PerfRegression } from "./perf.js";
 import type { PlatformChange } from "./stores.js";
+
+export { alertRetention, forgetAlerts, forgetMonitorAlerts } from "./alert-rows.js";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -719,28 +722,4 @@ export async function dailyAlerts(env: Env, now: Date, f: Fetch = globalFetch): 
   }
   await alertRetention(db, now).catch(() => undefined);
   return out;
-}
-
-/**
- * The daily retention: an issue rule's rows 2 days after their last alert, a job's or an uptime check's 30 days after
- * its last change, any row after 90 days, and the rows of apps that no longer exist. One db.batch of 4 statements.
- */
-export async function alertRetention(db: D1Like, now: Date): Promise<void> {
-  const t = now.getTime();
-  await db.batch([
-    db.prepare("DELETE FROM platform_alerts WHERE rule IN ('issue.new', 'issue.regressed', 'issue.spike') AND sent < ?1").bind(iso(t - 2 * DAY_MS)),
-    db.prepare("DELETE FROM platform_alerts WHERE rule IN ('job', 'uptime') AND sent < ?1").bind(iso(t - 30 * DAY_MS)),
-    db.prepare("DELETE FROM platform_alerts WHERE sent < ?1").bind(iso(t - 90 * DAY_MS)),
-    db.prepare("DELETE FROM platform_alerts WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.token = platform_alerts.token)"),
-  ]);
-}
-
-/** Delete an app's alert rows (its project key), with the app. One statement. */
-export async function forgetAlerts(db: D1Like, token: string): Promise<void> {
-  await db.prepare("DELETE FROM platform_alerts WHERE token = ?1").bind(token).run();
-}
-
-/** Delete the alert rows of one job or uptime check of an app (its name), with the monitor. One statement. */
-export async function forgetMonitorAlerts(db: D1Like, token: string, slug: string): Promise<void> {
-  await db.prepare("DELETE FROM platform_alerts WHERE token = ?1 AND rule IN ('job', 'uptime') AND subject = ?2").bind(token, slug).run();
 }

@@ -1,7 +1,8 @@
 // Browser-facing network classes on top of Network: fetch (with a pass-through accessor that lets the probe
 // correlate the runtime's ops with the requests that reach the mock server), XMLHttpRequest and WebSocket.
 
-import { makeResponseClass, type Network, type Outcome, type VWebSocketLike } from "./net.js";
+import { hashAll } from "./server.js";
+import { makeResponseClass, type Network, type Outcome, type SocketLike } from "./net.js";
 
 type AnyFn = (...a: unknown[]) => unknown;
 
@@ -45,7 +46,7 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
       } else if (input instanceof RealRequest && bodies.has(input)) bodies.set(this, bodies.get(input)!);
     }
     override clone(): Request {
-      const c = super.clone();
+      const c = Object.setPrototypeOf(super.clone(), VRequest.prototype) as Request; // (else fetch(clone) asks for "/[object Request]")
       if (bodies.has(this)) bodies.set(c, bodies.get(this)!);
       return c;
     }
@@ -322,7 +323,51 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
   g.XMLHttpRequestUpload = VXMLHttpRequestUpload;
 
   // ---------------------------------------------------------------------------------------------- WebSocket
-  class VWebSocket extends EventTarget implements VWebSocketLike {
+  const topicsOf = (url: string, at: string): { topics: Set<string>; since?: string } => {
+    const topics = new Set<string>();
+    let since: string | null = null;
+    let topic = "";
+    try {
+      const u = new URL(url, origin.replace(/^http/, "ws") + "/");
+      const p = decodeURIComponent(u.pathname);
+      topic = p.includes(at) ? p.slice(p.indexOf(at) + at.length) : p.replace(/^\/+/, "");
+      const qt = u.searchParams.get("topic") ?? u.searchParams.get("topics");
+      if (qt) for (const x of qt.split(",")) topics.add(x);
+      since = u.searchParams.get("since");
+    } catch {
+      /* ignore */
+    }
+    if (topic) topics.add(topic);
+    return { topics, ...(since ? { since } : {}) };
+  };
+  const wants = (topics: Set<string>, topic: string): boolean => {
+    if (topics.has("*") || topics.has(topic)) return true;
+    for (const t of topics) if (topic.startsWith(t + "/") || t.startsWith(topic + "/")) return true;
+    return false;
+  };
+  class VChannel extends EventTarget {
+    override dispatchEvent(e: Event): boolean {
+      // `on<type>` is a listener too: one before it can stop the event (GenClass does, to hold a message)
+      let stopped = false;
+      const stop = e.stopImmediatePropagation;
+      e.stopImmediatePropagation = () => {
+        stopped = true;
+        stop.call(e);
+      };
+      const r = super.dispatchEvent(e);
+      if (stopped) return r;
+      const h = (this as unknown as Record<string, unknown>)[`on${e.type}`];
+      if (typeof h === "function") {
+        try {
+          (h as AnyFn).call(this, e);
+        } catch (err) {
+          w.reportError?.(err);
+        }
+      }
+      return r;
+    }
+  }
+  class VWebSocket extends VChannel implements SocketLike {
     static readonly CONNECTING = 0;
     static readonly OPEN = 1;
     static readonly CLOSING = 2;
@@ -339,7 +384,8 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
     readyState = 0;
     sid: number;
     lastDelivery = 0;
-    topics = new Set<string>();
+    topics: Set<string>;
+    since?: string;
     onopen: ((e: Event) => void) | null = null;
     onmessage: ((e: MessageEvent) => void) | null = null;
     onclose: ((e: CloseEvent) => void) | null = null;
@@ -348,17 +394,9 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
       super();
       this.url = String(url);
       this.sid = net.nextSocketId();
-      let topic = "";
-      try {
-        const u = new URL(this.url, origin.replace(/^http/, "ws") + "/");
-        const p = decodeURIComponent(u.pathname);
-        topic = p.includes("/ws/") ? p.slice(p.indexOf("/ws/") + 4) : p.replace(/^\/+/, "");
-        const qt = u.searchParams.get("topic") ?? u.searchParams.get("topics");
-        if (qt) for (const x of qt.split(",")) this.topics.add(x);
-      } catch {
-        /* ignore */
-      }
-      if (topic) this.topics.add(topic);
+      const at = topicsOf(this.url, "/ws/");
+      this.topics = at.topics;
+      if (at.since !== undefined) this.since = at.since;
       const connectMs = net.ideal ? 0 : 25 + (net.seed % 7) * 8 + (this.sid % 5) * 7;
       net.loop.schedule(connectMs, () => {
         if (this.readyState !== 0) return;
@@ -370,25 +408,12 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
         }
         this.readyState = 1;
         net.sockets.add(this);
+        net.streams?.opened(this); // known before the page hears of it: its open handler may say where to go on from
         this.dispatchEvent(new Event("open"));
       }, "ws");
     }
-    override dispatchEvent(e: Event): boolean {
-      const r = super.dispatchEvent(e);
-      const h = (this as unknown as Record<string, unknown>)[`on${e.type}`];
-      if (typeof h === "function") {
-        try {
-          (h as AnyFn).call(this, e);
-        } catch (err) {
-          w.reportError?.(err);
-        }
-      }
-      return r;
-    }
     wants(topic: string): boolean {
-      if (this.topics.has("*") || this.topics.has(topic)) return true;
-      for (const t of this.topics) if (topic.startsWith(t + "/") || t.startsWith(topic + "/")) return true;
-      return false;
+      return wants(this.topics, topic);
     }
     receive(data: string): void {
       this.dispatchEvent(new MessageEvent("message", { data, origin }));
@@ -397,6 +422,7 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
       if (this.readyState === 3) return;
       this.readyState = 3;
       net.sockets.delete(this);
+      net.streams?.closed(this);
       this.dispatchEvent(new Event("error"));
       this.dispatchEvent(new CloseEvent("close", { code: 1006, wasClean: false, reason: "" }));
     }
@@ -405,8 +431,12 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
       if (typeof data === "string") {
         try {
           const m = JSON.parse(data) as { type?: string; topic?: string; action?: string };
-          if ((m.type === "subscribe" || m.action === "subscribe") && m.topic) this.topics.add(m.topic);
+          if ((m.type === "subscribe" || m.action === "subscribe") && m.topic) {
+            this.topics.add(m.topic);
+            net.streams?.opened(this, m.topic);
+          }
           if ((m.type === "unsubscribe" || m.action === "unsubscribe") && m.topic) this.topics.delete(m.topic);
+          net.streams?.heard(this, m);
         } catch {
           /* plain text */
         }
@@ -416,6 +446,7 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
       if (this.readyState >= 2) return;
       this.readyState = 2;
       net.sockets.delete(this);
+      net.streams?.closed(this);
       net.loop.schedule(0, () => {
         this.readyState = 3;
         this.dispatchEvent(new CloseEvent("close", { code: code ?? 1000, wasClean: true, reason: reason ?? "" }));
@@ -423,7 +454,73 @@ export function installNetApi(w: Window & typeof globalThis, net: Network): NetA
     }
   }
   g.WebSocket = VWebSocket;
-  g.EventSource = undefined;
+
+  // -------------------------------------------------------------------------------------------- EventSource
+  // as in browsers: a lost connection is an error event and a new try after a while, which names the last id it got
+  class VEventSource extends VChannel implements SocketLike {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSED = 2;
+    readonly CONNECTING = 0;
+    readonly OPEN = 1;
+    readonly CLOSED = 2;
+    readonly url: string;
+    readonly withCredentials: boolean;
+    readyState = 0;
+    sid = net.nextSocketId();
+    lastDelivery = 0;
+    since?: string;
+    onopen: ((e: Event) => void) | null = null;
+    onmessage: ((e: MessageEvent) => void) | null = null;
+    onerror: ((e: Event) => void) | null = null;
+    private topics: Set<string>;
+    constructor(url: string | URL, init?: EventSourceInit) {
+      super();
+      this.url = new URL(String(url), origin + "/").href;
+      this.withCredentials = !!init?.withCredentials;
+      const at = topicsOf(this.url, "/events/");
+      this.topics = at.topics;
+      if (at.since !== undefined) this.since = at.since;
+      this.connect(net.ideal ? 0 : 25 + (net.seed % 7) * 8 + (this.sid % 5) * 7);
+    }
+    private connect(ms: number): void {
+      net.loop.schedule(ms, () => {
+        if (this.readyState !== 0) return;
+        if (net.wsDownUntil > net.loop.now) return this.again();
+        this.readyState = 1;
+        net.sockets.add(this);
+        net.streams?.opened(this);
+        this.dispatchEvent(new Event("open"));
+      }, "ws");
+    }
+    private again(): void {
+      this.dispatchEvent(new Event("error"));
+      if (this.readyState !== 0) return;
+      // a connection of its own on the server
+      this.sid = net.nextSocketId();
+      this.connect(1000 + (hashAll(net.seed, "sse-retry", this.sid) % 2000));
+    }
+    wants(topic: string): boolean {
+      return wants(this.topics, topic);
+    }
+    receive(data: string, f?: { id?: string; event?: string }): void {
+      if (f?.id !== undefined) this.since = f.id;
+      this.dispatchEvent(new MessageEvent(f?.event ?? "message", { data, origin, lastEventId: this.since ?? "" }));
+    }
+    drop(): void {
+      if (this.readyState !== 1) return;
+      this.readyState = 0;
+      net.sockets.delete(this);
+      net.streams?.closed(this);
+      this.again();
+    }
+    close(): void {
+      this.readyState = 2;
+      net.sockets.delete(this);
+      net.streams?.closed(this);
+    }
+  }
+  g.EventSource = VEventSource;
 
   return { currentInit: () => pendingInit, MockResponse };
 }

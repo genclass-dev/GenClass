@@ -109,7 +109,7 @@ describe("genclass command on version 9's plans (Free without forwarding): /api/
     expect(await json(get(env, `/api/cli/connections?id=${app.id}`, me.bearer))).toEqual({
       forwarding: false,
       integrations: [],
-      kinds: ["sentry", "posthog", "datadog", "slack", "webhook"],
+      kinds: ["sentry", "posthog", "datadog", "slack", "discord", "webhook"],
       private_link: false,
       upgrade_url: "https://genclass.dev/account/billing",
       plan: "Solo Dev",

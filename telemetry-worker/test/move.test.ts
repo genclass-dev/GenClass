@@ -6,7 +6,7 @@ import { resetOwnerCache } from "../src/paid.js";
 import { clearUpstreamCache } from "../src/platform/upstream.js";
 import { FREE } from "../src/plans.js";
 import type { EmailMessage } from "../src/report.js";
-import { advance, call, cliToken, createApp, now, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
+import { advance, call, cliToken, confirmMailbox, createApp, now, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
 
 // Moving a project to another account (src/move.ts): the owner asks with the other account's ID, GenClass emails that
 // account a link, and the project moves when that account, signed in, accepts.
@@ -28,6 +28,7 @@ function world(over: Record<string, unknown> = {}) {
 async function two(w: ReturnType<typeof world>) {
   const a = await signedIn(w.env, "ada@example.com");
   const b = await signedIn(w.env, "bea@daybot.ca");
+  for (const x of [a, b]) confirmMailbox(w.sql, x.account.id);
   const app = await createApp(w.env, a.cookie, "Polar Parts");
   return { a, b, app };
 }
@@ -216,7 +217,8 @@ describe("moving a project to another account (src/move.ts)", () => {
     // the app's old errors were copied into issues once: that is the app's, and moves with it
     w.sql.db.prepare("UPDATE platform_settings SET backfilled = '2026-10-01T00:00:00.000Z' WHERE token = ?").run(app.token);
     await ask(w, a.cookie, app.id, b.account.id);
-    expect((await call(w.env, "POST", "/api/account/moves/accept", { body: { code: codeOf(w.sent[0]!) }, cookie: b.cookie })).status).toBe(200);
+    // (the newest email: with a key to sign links, both accounts were first asked to confirm their addresses)
+    expect((await call(w.env, "POST", "/api/account/moves/accept", { body: { code: codeOf(w.sent.at(-1)!) }, cookie: b.cookie })).status).toBe(200);
     expect(w.sql.rows("SELECT upstream, upstream_account, upstream_host, upstream_project, upstream_set, backfilled FROM platform_settings WHERE token = ?", app.token)).toEqual([
       { upstream: null, upstream_account: null, upstream_host: null, upstream_project: null, upstream_set: null, backfilled: "2026-10-01T00:00:00.000Z" },
     ]);
@@ -225,7 +227,7 @@ describe("moving a project to another account (src/move.ts)", () => {
     expect(seen.upstream).toMatchObject({ set: false, host: null });
   });
 
-  it("a database without the platform's settings table (migration 0038 not applied) still moves the project", async () => {
+  it("a database without the platform's settings table (migration 0058 not applied) still moves the project", async () => {
     const w = world();
     const { a, b, app } = await two(w);
     w.sql.db.exec("DROP TABLE platform_settings");

@@ -76,8 +76,8 @@ Differences to know, all as measured above:
 | `@genclass/runtime`, `init({ token, monitor: true })` | 101.4 KB | monitor 9.2 KB; other chunks, likewise, 145.1 KB |
 
 GenClass's first load is larger: it is the whole runtime (observation of requests, sockets, timers, stores and user
-actions, the situation engine and the policy gate), not error monitoring alone. The monitor itself adds 0.49 KB to
-the first load (`docs/runtime/RESULTS.md` section 30) and 9.2 KB loaded after the page starts, only when the app
+actions, the situation engine and the policy gate), not error monitoring alone. The monitor itself adds 0.47 KB to
+the first load (measured again on 2026-12-29; `docs/runtime/RESULTS.md` section 36) and 9.2 KB loaded after the page starts, only when the app
 turns it on.
 
 ## Server overhead (2026-12-06, Apple M6, 12 cores, Node 22.23.4)

@@ -1,16 +1,20 @@
 // Worker entry point. Only the default export and the Durable Object class live here: the Workers runtime treats every
 // named export of the main module as an entrypoint, so the collector and dashboard code (and their constants) live in
 // collector.ts.
+import { insightSweep } from "./cluks-insights.js";
+import { installRetention } from "./installs.js";
 import { authRetention } from "./auth.js";
 import { handle, reply, type Env } from "./collector.js";
 import { githubSweep, SWEEP_CRON } from "./github/handlers.js";
 import { githubRetention } from "./github/store.js";
 import { suggestRetention } from "./suggest.js";
 import { planRetention, stripeMode } from "./plans.js";
+import { founderInbox, type IncomingEmail } from "./founder.js";
 import { REPORT_CRON } from "./report.js";
 import { reportRetention, reportSweep } from "./report-sweep.js";
-import { watchRetention } from "./watch.js";
+import { recordingSweep, watchRetention } from "./watch.js";
 import { storySweep } from "./watch-heat.js";
+import { shareSweep } from "./share-store.js";
 import { MONITOR_CRON, platformMinute, platformRetention, platformSweeps } from "./platform/lifecycle.js";
 import { dailyAlerts, monitorAlerts } from "./platform/alerts.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
@@ -30,6 +34,10 @@ export default {
       reply(500, { ok: false, error: "internal error" }),
     );
   },
+  /** Mail to karan@genclass.dev, once its Email Routing rule names this worker: on to his inbox (src/founder.ts). */
+  email(message: IncomingEmail, env: Env): Promise<void> {
+    return founderInbox(message, env, new Date());
+  },
   /**
    * Four cron triggers (wrangler.toml `crons`), told apart by the trigger's own expression (`event.cron`).
    *
@@ -41,14 +49,16 @@ export default {
    * most a fixed number of rows per call (src/platform/lifecycle.ts platformSweeps; the daily run has them too).
    *
    * Every 20 minutes (SWEEP_CRON): the GitHub App's owed reviews (src/github/handlers.ts githubSweep), which is what
-   * finishes a check that an unfinished job left in progress, and the stories of recordings that ended or went quiet
-   * (src/watch-heat.ts storySweep), so the Heatmap and the lists find them made.
+   * finishes a check that an unfinished job left in progress, a share of the recordings past their 30 days
+   * (src/watch.ts recordingSweep: the daily run alone could not keep up with what the plans record), and the stories of
+   * recordings that ended or went quiet (src/watch-heat.ts storySweep), so the Heatmap and the lists find them made.
    *
    * Daily, and for any other trigger (a collector whose configuration has only the daily one): delete dashboard rows,
    * export copies and their index past each plan's retention (src/plans.ts; R2's lifecycle rules expire events/ after
-   * 90 days and export/ after a year), and expired sign-in challenges, device codes and sessions, and what the GitHub
-   * App no longer needs (handled delivery ids, closed pull requests' rows), and the platform's records past their
-   * retention (src/platform/lifecycle.ts). Then the GitHub App's owed reviews, as above, and the alerts for page speed
+   * 90 days and export/ after a year), and expired sign-in challenges, device codes and sessions, what the GitHub
+   * App no longer needs (handled delivery ids, closed pull requests' rows), installs of apps that are gone, shared
+   * clips whose link ended (src/share-store.ts), and the platform's records past their retention
+   * (src/platform/lifecycle.ts). Then the GitHub App's owed reviews, as above, and the alerts for page speed
    * and request times that got worse with a release, and their quiet periods' retention (src/platform/alerts.ts
    * dailyAlerts). Every one of them runs to its end; the run fails afterwards when one failed.
    */
@@ -57,8 +67,12 @@ export default {
     if (!db) return;
     if (event?.cron === SWEEP_CRON) {
       ctx.waitUntil(githubSweep(env).catch(() => undefined));
+      // recordings past their 30 days, the oldest first (src/watch.ts recordingSweep)
+      if (env.BUCKET) ctx.waitUntil(recordingSweep(db, env.BUCKET, new Date()).catch(() => undefined));
       // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them
       if (env.BUCKET) ctx.waitUntil(storySweep(db, env.BUCKET, new Date()).catch(() => undefined));
+      // Cluks's suggestions from recordings, made ahead for the accounts that have them (src/cluks-insights.ts)
+      ctx.waitUntil(insightSweep(env, (u, i) => fetch(u, i), new Date()).catch(() => 0));
       return;
     }
     if (event?.cron === MONITOR_CRON) {
@@ -87,8 +101,10 @@ export default {
         suggestRetention(db, now).catch(() => undefined),
         reportRetention(db, now).catch(() => undefined),
         watchRetention(db, env.BUCKET, now).catch(() => undefined),
+        shareSweep(db, env.BUCKET, now).catch(() => undefined),
         platformRetention(db, env.BUCKET, now),
         githubSweep(env).catch(() => undefined),
+        installRetention(db),
         dailyAlerts(env, now).catch(() => undefined),
       ]),
     );

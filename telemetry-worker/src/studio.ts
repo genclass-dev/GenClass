@@ -14,13 +14,17 @@
 // fonts from Google Fonts only; no style attributes (the CSP allows styles by nonce only). Server-rendered text goes
 // through esc(); the frame's script inserts text with textContent and never throws into the page (every lookup is
 // null-checked, so the page scripts run the same in tests that render only <main>).
-// Imports only escape.ts and cluks-ui.ts (which imports nothing), so pages.ts, account-pages.ts and billing-pages.ts can
-// all use it without an import cycle. Every signed-in page (an organization and a person) gets Cluks, the helper:
+// Imports only escape.ts, cluks-ui.ts and help.ts (which import nothing) and source.ts (whose one import is a type), so
+// pages.ts, account-pages.ts and billing-pages.ts can all use it without an import cycle. Every signed-in page (an organization and a person) gets Cluks, the helper:
 // its button at the bottom right and its panel (src/cluks-ui.ts).
 
 import { CLUKS_CSS, CLUKS_JS, cluksHtml } from "./cluks-ui.js";
 import { esc } from "./escape.js";
+import { DISCORD_URL, HELP_URL } from "./help.js";
 import { markSvg } from "./mark.js";
+import { modeSwitch, MODE_CSS, MODE_HEAD_JS, MODE_JS } from "./mode.js";
+import { SOURCE_JS } from "./source.js";
+import { simpleNav, VIBE_CSS, type SimpleLink } from "./vibe-ui.js";
 
 // --------------------------------------------------------------------------------------------- icons
 
@@ -106,34 +110,30 @@ export const ICON_LINKS =
 export const THEME_KEY = "gc-theme";
 
 /**
- * Runs first in <head>, before paint: `data-theme` on <html> is the saved choice ("light" or "dark"), else the system's,
+ * Runs first in <head>, before paint: `data-theme` on <html> is the saved choice ("light" or "dark"), else dark, whatever
+ * the system says (the owner, 2026-12-22: "make sure the dark one is default"; the site does the same),
  * and the `js` class marks a page whose scripts run. Every page this worker serves includes it under its nonce.
  */
-export const THEME_HEAD_JS = `(function(){var d=document.documentElement,t=null;d.classList.add("js");try{t=localStorage.getItem("${THEME_KEY}")}catch(e){}if(t!=="light"&&t!=="dark")t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";d.setAttribute("data-theme",t)})();`;
+export const THEME_HEAD_JS = `(function(){var d=document.documentElement,t=null;d.classList.add("js");try{t=localStorage.getItem("${THEME_KEY}")}catch(e){}if(t!=="light")t="dark";d.setAttribute("data-theme",t)})();`;
 
-/** The theme-color metas for both themes (the browser picks by the system's theme). */
-export const THEME_COLOR_METAS = (dark: string, light: string): string =>
-  `<meta name="theme-color" content="${dark}" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="${light}" media="(prefers-color-scheme: light)">`;
+/** The theme-color meta: the dark ground (the default), with the light one for THEME_JS to swap in. */
+export const THEME_COLOR_METAS = (dark: string, light: string): string => `<meta name="theme-color" content="${dark}" data-dark="${dark}" data-light="${light}">`;
 
 /**
- * The theme button's behaviour, for every page: a click on [data-theme-toggle] flips the theme and saves it; with no
- * saved choice the page follows the system's theme as it changes.
+ * The theme button's behaviour, for every page: a click on [data-theme-toggle] flips the theme and saves it. The
+ * browser's own bar (theme-color) takes the ground of the theme that shows.
  */
 export const THEME_JS = `
 (function(){
   var d = document.documentElement;
-  function label(){ var t = d.getAttribute("data-theme"); [].slice.call(document.querySelectorAll("[data-theme-toggle]")).forEach(function(b){ b.setAttribute("aria-label", t === "light" ? "Switch to dark mode" : "Switch to light mode"); b.title = t === "light" ? "Dark mode" : "Light mode"; }); }
+  function label(){ var t = d.getAttribute("data-theme"); [].slice.call(document.querySelectorAll("[data-theme-toggle]")).forEach(function(b){ b.setAttribute("aria-label", t === "light" ? "Switch to dark mode" : "Switch to light mode"); b.title = t === "light" ? "Dark mode" : "Light mode"; }); var c = document.querySelector("meta[name=theme-color]"); if (c) c.setAttribute("content", d.getAttribute("data-mode") === "vibe" ? "#FFFFFF" : c.getAttribute("data-" + (t === "light" ? "light" : "dark")) || c.getAttribute("content")); }
   document.addEventListener("click", function(e){
     var b = e.target && e.target.closest ? e.target.closest("[data-theme-toggle]") : null; if (!b) return;
     var t = d.getAttribute("data-theme") === "light" ? "dark" : "light";
     d.setAttribute("data-theme", t); try { localStorage.setItem("${THEME_KEY}", t); } catch (x) {}
     label();
   });
-  try {
-    var mq = window.matchMedia("(prefers-color-scheme: light)");
-    var follow = function(){ var saved = null; try { saved = localStorage.getItem("${THEME_KEY}"); } catch (x) {} if (saved !== "light" && saved !== "dark") { d.setAttribute("data-theme", mq.matches ? "light" : "dark"); label(); } };
-    if (mq.addEventListener) mq.addEventListener("change", follow);
-  } catch (x) {}
+  document.addEventListener("gc-mode", label);
   label();
 })();
 `;
@@ -316,23 +316,13 @@ body.sb{min-height:100vh}
 .sb-cr .ic{color:var(--ink3)}
 .sb-cr.static{cursor:default}.sb-cr.static:hover{background:none}
 .sb-acts{display:flex;align-items:center;gap:8px;margin-left:10px;flex:none}
-/* AI Wrapped '26 (WRAPPED_BUTTON): colours that keep moving, a glow that changes hue, dots rising out of it */
-.sb-wr{position:relative;display:inline-flex;align-items:center;gap:.28em;height:30px;padding:0 13px;margin-left:10px;flex:none;border-radius:999px;font:700 13px var(--sans);letter-spacing:-.01em;color:#160B3A;text-decoration:none;white-space:nowrap;background:linear-gradient(90deg,#FF4D8D,#FFB627,#5BD46A,#3FA9FF,#C38BFF,#FF4D8D);background-size:300% 100%;animation:sb-wr-shift 6s linear infinite,sb-wr-glow 3.6s ease-in-out infinite}
-.sb-wr::before,.sb-wr::after{content:"";position:absolute;bottom:3px;width:3px;height:3px;border-radius:50%;pointer-events:none;opacity:0;animation:sb-wr-dot 2.4s ease-out infinite}
-.sb-wr::before{left:14%;background:#FFB627;box-shadow:24px 2px 0 #FF4D8D,52px -2px 0 #3FA9FF,80px 1px 0 #5BD46A}
-.sb-wr::after{left:24%;background:#C38BFF;box-shadow:22px -1px 0 #FFB627,48px 2px 0 #FF4D8D,70px -2px 0 #3FA9FF;animation-delay:1.2s}
-.sb-wr:hover{filter:brightness(1.08)}
-.sb-wr:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
-@keyframes sb-wr-shift{to{background-position:300% 0}}
-@keyframes sb-wr-glow{0%,100%{box-shadow:0 0 12px 0 #FF4D8D99}33%{box-shadow:0 0 16px 1px #FFB62799}66%{box-shadow:0 0 16px 1px #3FA9FF99}}
-@keyframes sb-wr-dot{0%{opacity:0;transform:translateY(0)}25%{opacity:1}100%{opacity:0;transform:translateY(-24px)}}
-@media (prefers-reduced-motion:reduce){.sb-wr{animation:none;box-shadow:0 0 12px #FF4D8D66}.sb-wr::before,.sb-wr::after{display:none}}
 .sb-right{display:flex;align-items:center;gap:8px;flex:none}
 /* the search, in the middle of the header: wide, easy to see */
 .sb-mid{flex:1 1 auto;display:flex;justify-content:center;min-width:0;padding:0 20px}
 .sb-search{display:flex;align-items:center;gap:10px;width:100%;max-width:440px;height:36px;padding:0 8px 0 12px;border-radius:0;border:1px solid var(--cb);background:var(--ctl);color:var(--ink3);font:13.5px var(--sans);cursor:pointer;transition:border-color .15s,background .15s}
 .sb-search:hover{border-color:var(--cb-h);color:var(--ink)}
 .sb-search .ic{color:var(--ink3)}
+.sb-search span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb-search kbd{margin-left:auto;font:11px var(--mono);color:var(--ink3);padding:2px 6px;border:1px solid var(--cb);background:var(--paper)}
 .sb-lk{display:inline-flex;align-items:center;color:var(--accent)}
 .sb-lk .ic{width:13px;height:13px}
@@ -413,7 +403,7 @@ body.sb{min-height:100vh}
 .sb-rail a.sb-app .dot{width:7px;height:7px;border-radius:50%;background:var(--ink3);flex:none;margin:0 5px}
 .sb-rail a.sb-app .dot.live{background:var(--accent)}
 .sb-rail a.sb-add{color:var(--ink3);font-size:13.5px}
-/* the foot: the plan card (filled from /api/account/glance) and Documentation */
+/* the foot: the plan card (filled from /api/account/glance), Documentation and Help */
 .sb-foot{flex:none;padding:10px 12px 14px;border-top:1px solid var(--rule);display:grid;gap:6px}
 .sb-plan{border:1px solid var(--cb);background:var(--ctl);padding:12px;display:grid;gap:8px}
 .sb-plan-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
@@ -503,13 +493,12 @@ main.wrap{flex:1;min-width:0}
   .sb-cr .nm{max-width:140px}
   .sb-acts .btn span{display:none}
   .sb-acts .btn{padding:0 8px}
-  .sb-wr .l{display:none}
 }
 @media (max-width:767px){.sb-page{padding:20px 16px 48px}.sb-crumbs .bdg{display:none}}
 /* a phone: the header's groups closer together, so they fit from 360px without pushing the page sideways */
-@media (max-width:480px){.sb-wr{display:none}.sb-top{gap:2px;padding-right:8px}.sb-acts{margin-left:4px;gap:4px}.sb-right{gap:4px}.sb-mid{padding:0 2px}}
-/* the narrowest phones: the theme follows the phone's own setting, so its button gives its room to Sign in and the menus */
-@media (max-width:400px){.sb-right>span:first-child{display:none}}
+@media (max-width:480px){.sb-top{gap:2px;padding-right:8px}.sb-acts{margin-left:4px;gap:4px}.sb-right{gap:4px}.sb-mid{padding:0 2px}}
+/* the narrowest phones: the theme button gives its room to Sign in and the menus */
+@media (max-width:400px){.sb-right>.sb-th{display:none}}
 /* a phone: fields at 16px so iOS does not zoom the page on focus, small labels at 12px */
 @media (max-width:560px){
   .sb-acts .bdg{display:none}
@@ -552,9 +541,11 @@ function gcLegacyCopy(text){
   }
 }
 function gcCopy(b, text, node){
-  var label = b.getAttribute("data-label") || b.textContent;
+  // a button with an icon keeps it: only its [data-say] part says "Copied"
+  var out = (b.querySelector && b.querySelector("[data-say]")) || b;
+  var label = b.getAttribute("data-label") || out.textContent;
   b.setAttribute("data-label", label);
-  function say(t){ b.textContent = t; clearTimeout(b.gcT); b.gcT = setTimeout(function(){ b.textContent = label; }, 2000); }
+  function say(t){ out.textContent = t; b.classList.toggle("copied", t === "Copied"); clearTimeout(b.gcT); b.gcT = setTimeout(function(){ out.textContent = label; b.classList.remove("copied"); }, 2000); }
   function fallback(){
     if (node && node.tagName === "TEXTAREA") { node.hidden = false; node.focus(); node.select(); say("Selected, now copy"); return; }
     say(node && gcSelect(node) ? "Selected, now copy" : "Could not copy");
@@ -608,7 +599,7 @@ function gcUnmodal(){
   var open = [].slice.call(document.querySelectorAll(".sb-modal.open")); if (!open.length) return false;
   open.forEach(function(m){ m.classList.remove("open"); });
   // a dialog opened from the address (#connect) closes back to the page under it
-  if (location.hash === "#connect") try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  if (location.hash === "#connect" || location.hash === "#shopify") try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   if (gcLastFocus && gcLastFocus.focus) try { gcLastFocus.focus(); } catch (e) {}
   return true;
 }
@@ -706,6 +697,8 @@ document.addEventListener("keydown", function(e){
     if (rail) rail.classList.remove("tour");
     document.removeEventListener("keydown", key, true); window.removeEventListener("resize", place);
     var d = D(); if (d && d.tourEnd) try { d.tourEnd(); } catch (e) {}
+    // the side panel the tour closed (suggestions from recordings) comes back
+    try { if (window.gcCluks && window.gcCluks.resume) window.gcCluks.resume(); } catch (e) {}
     try { window.scrollTo(0, 0); } catch (e) {}
     if (back && back.focus) try { back.focus({ preventScroll: true }); } catch (e) {}
   }
@@ -784,7 +777,7 @@ document.addEventListener("keydown", function(e){
   window.gcTour = start;
   document.addEventListener("click", function(e){ var t = e.target && e.target.closest ? e.target.closest("[data-tour-start]") : null; if (t) { e.preventDefault(); start(); } });
   var seenTour = "done"; try { seenTour = localStorage.getItem(KEY); } catch (e) {}
-  if (kind && !seenTour && window.innerWidth >= 768) setTimeout(function(){ if (!document.querySelector(".sb-modal.open")) start(); }, 700);
+  if (kind && !seenTour && window.innerWidth >= 768 && document.documentElement.getAttribute("data-mode") !== "vibe") setTimeout(function(){ if (!document.querySelector(".sb-modal.open")) start(); }, 700);
 })();
 (function(){
   // the Protect dialog of an open private link: a passkey or a password, then the page again (now protected)
@@ -856,6 +849,8 @@ export interface StudioOptions {
   title: string;
   /** An account page: the referrer policy `same-origin` (pages.ts securityHeaders), which the meta tag repeats. */
   account?: boolean;
+  /** Cluks as a side panel with suggestions from recordings: the project's insights address (src/cluks-insights.ts). */
+  cluksInsights?: string;
   /** The organization crumb (the account, its plan) or null on a private link. */
   org: { name: string; plan: string | null; href: string } | null;
   /** The account's projects (apps), for the project switcher and the command menu. */
@@ -891,6 +886,10 @@ export interface StudioOptions {
    * into the page).
    */
   link?: { locked: boolean } | null;
+  /** An app's dashboard has one look: no Dev / Vibe Coder switch, whatever was picked elsewhere (the owner, 2026-12-23). */
+  noMode?: boolean;
+  /** The page lies on a painting under glass panes (src/glass.ts: GLASS_BACK, GLASS_CSS). */
+  glass?: boolean;
   /** Which workspace link is the page's own: Get started, Home (the apps), or none (an app's pages mark the app). */
   here?: "start" | "home" | null;
 }
@@ -931,15 +930,24 @@ function workspace(o: StudioOptions): string {
     : `<div class="sb-ws"><span class="sb-cr static sb-org">${o.link?.locked ? `<span class="sb-lk" title="Protected">${icon("lock", 13)}</span>` : ""}<span class="nm">Private link</span>${badge("Free")}</span></div>`;
 }
 
-/**
- * GenClass AI Wrapped 2026 (genclass.dev/wrapped, lib packages/wrapped): a signed-in header's one coloured, moving
- * thing, by the owner's request (a glowing button whose colours shift, with a few rising dots). Still under reduced
- * motion; phones under 481px keep it in the account menu instead, so the header still fits from 360px.
- */
+/** GenClass AI Wrapped 2026 (genclass.dev/wrapped): a plain line in the account menu (the header button went, owner 2026-12-06). */
 const WRAPPED_URL = "https://genclass.dev/wrapped";
-const WRAPPED_BUTTON = `<a class="sb-wr" href="${WRAPPED_URL}"><span class="l">AI</span><span>Wrapped '26</span></a>\n`;
 
-/** The header: the project switcher (or the page's name), Connect; search, the theme, help and the account. */
+/**
+ * The simple mode's links (src/mode.ts): the account's three pages; none where nobody is signed in.
+ */
+function simpleLinks(o: StudioOptions): SimpleLink[] {
+  const at = o.rail.flat().concat(o.railEnd ?? []).find((r) => r.current)?.href ?? "";
+  return o.org
+    ? [
+        { label: "Apps", href: "/account", current: o.here === "home" && !at.includes("#settings") },
+        { label: "Plan", href: "/account/billing", current: at === "/account/billing" },
+        { label: "Settings", href: "/account#settings", current: at.includes("#settings") },
+      ]
+    : [];
+}
+
+/** The header: the project switcher (or the page's name), Connect; search, the switch, the theme, help and the account. */
 function header(o: StudioOptions): string {
   const p = o.project;
   let projectMenu = "";
@@ -962,10 +970,10 @@ function header(o: StudioOptions): string {
     ? `<button class="btn sm${o.connect === "primary" ? "" : " ghost"}" type="button" data-open="m-connect" id="hconnect">${icon("plug", 14)}<span>Connect</span></button>`
     : "";
   const acts = connect || o.status || protect ? `<div class="sb-acts">${o.status ?? ""}${protect}${connect}</div>` : "";
-  const help = `<div class="dd"><button class="sb-ib" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Help">${icon("help", 15)}</button><div class="dd-m end" role="menu" hidden><button type="button" data-tour-start>${icon(
+  const help = `<div class="dd sb-help"><button class="sb-ib" type="button" data-dd aria-haspopup="menu" aria-expanded="false" aria-label="Help">${icon("help", 15)}</button><div class="dd-m end" role="menu" hidden><button type="button" data-tour-start>${icon(
     "compass",
     14,
-  )}Take the tour</button><a href="https://genclass.dev/docs">${icon("book", 14)}Docs</a><a href="https://discord.gg/KyKbg6HR76">${icon("message", 14)}Discord</a><a href="https://github.com/genclass-dev/GenClass/issues/new">${icon(
+  )}Take the tour</button><a href="https://genclass.dev/docs">${icon("book", 14)}Docs</a><a href="${HELP_URL}">${icon("help", 14)}Help</a><a href="${DISCORD_URL}">${icon("message", 14)}Discord</a><a href="https://github.com/genclass-dev/GenClass/issues/new">${icon(
     "sparkles",
     14,
   )}Send feedback</a><a href="https://github.com/genclass-dev/GenClass/issues/new?title=False%20detection%3A%20">${icon("alert", 14)}Report a false detection</a>${
@@ -977,16 +985,18 @@ function header(o: StudioOptions): string {
       )}${o.user.sub ? `<small>${esc(o.user.sub)}</small>` : ""}</div><hr><a href="/account">${icon("box", 14)}All apps</a><a href="${WRAPPED_URL}">${icon("sparkles", 14)}AI Wrapped 2026</a><a href="/account#settings">${icon("settings", 14)}Account settings</a><a href="/account/billing">${icon(
         "receipt",
         14,
-      )}Billing</a><hr><form method="post" action="/logout"><button type="submit">${icon("logout", 14)}Sign out</button></form></div></div>`
+      )}Billing</a><a href="${HELP_URL}" data-vibe>${icon("help", 14)}Help</a><hr><form method="post" action="/logout"><button type="submit">${icon("logout", 14)}Sign out</button></form></div></div>`
     : `<a class="btn sm ghost sb-in" href="/login" aria-label="Sign in">${icon("user", 14)}<span>Sign in</span></a>`;
   return `<header class="sb-top">
 <button class="sb-ib sb-burger" type="button" data-burger aria-label="Menu" aria-expanded="false">${icon("menu", 15)}</button>
 <a class="sb-home" href="${o.user ? "/account" : "https://genclass.dev/"}" aria-label="${o.user ? "All apps" : "GenClass"}">${MARK}</a>
 <nav class="sb-crumbs" aria-label="Breadcrumb">${projectMenu}</nav>
-${o.user ? WRAPPED_BUTTON : ""}${acts}
+${acts}
+${o.noMode ? "" : simpleNav(simpleLinks(o), esc)}
 <div class="sb-mid"><button class="sb-search" type="button" data-open="m-cmd" aria-label="Search">${icon("search", 15)}<span>Search pages, problems, settings…</span><kbd>⌘K</kbd></button></div>
 <div class="sb-right">
-<span>${themeButton("sb-ib")}</span>
+${o.noMode ? "" : modeSwitch()}
+<span class="sb-th">${themeButton("sb-ib")}</span>
 ${help}
 ${me}
 </div>
@@ -1071,7 +1081,9 @@ const sizesOnly = (css: string): string =>
 /**
  * The whole document: head (fonts, the frame's CSS, the page's CSS), the header, the rail, the product menus, <main>
  * with the page, the command menu, and one script (the copy helpers, the frame, the page). On a window SCALE_FROM_PX
- * wide or wider, every <style> in it is drawn FRAME_SCALE larger than written (scaleStyles).
+ * wide or wider, every <style> in it is drawn FRAME_SCALE larger than written (scaleStyles). With nobody signed in (a
+ * private link, the sample dashboard) the script starts with SOURCE_JS (src/source.ts): the tab keeps where the visitor
+ * came from and the page's Sign in, New dashboard and plan links carry it.
  */
 export function studioPage(nonce: string, o: StudioOptions): string {
   const rail = o.rail.map((g) => g.map(railLink).join("")).join("<hr>");
@@ -1088,9 +1100,10 @@ export function studioPage(nonce: string, o: StudioOptions): string {
     ? `<div class="sb-plan" id="sb-plan"><div class="sb-plan-h"><b id="sbp-n">${esc(o.org.plan ?? "Free")}</b><span id="sbp-s">plan</span></div><div class="sb-meter" id="sbp-m" hidden><i></i></div><p id="sbp-p" hidden></p><a class="btn sm ghost" id="sbp-a" href="/account/billing">Plans and billing</a></div>`
     : "";
   const side = `<div class="sb-side"><a class="sb-brand" href="${o.user ? "/account" : "https://genclass.dev/"}">${MARK}<span>GenClass</span></a>
+${o.noMode ? "" : modeSwitch()}
 ${workspace(o)}
 <div class="sb-scroll">${work}${o.project ? `<span class="sb-gl">${esc(o.project.name)}</span>` : ""}<nav class="snav" id="snav" aria-label="${esc(o.railLabel)}">${rail}${end}</nav></div>
-<div class="sb-foot">${plan}<nav aria-label="Help"><a class="sb-doc" href="https://genclass.dev/docs" target="_blank" rel="noopener">${icon("book", 18)}<span class="lbl">Documentation</span><span class="ext">${icon("external", 13)}</span></a></nav></div>
+<div class="sb-foot">${plan}<nav aria-label="Help"><a class="sb-doc" href="https://genclass.dev/docs" target="_blank" rel="noopener">${icon("book", 18)}<span class="lbl">Documentation</span><span class="ext">${icon("external", 13)}</span></a><a class="sb-doc" href="${HELP_URL}" target="_blank" rel="noopener">${icon("help", 18)}<span class="lbl">Help</span><span class="ext">${icon("external", 13)}</span></a></nav></div>
 </div>`;
   const menus = o.menus?.length ? `<aside class="sb-menu">${o.menus.map(productMenu).join("")}</aside>` : "";
   // Cluks, on a signed-in page only: it answers about the account, so a private link (no account) has none
@@ -1105,12 +1118,12 @@ ${workspace(o)}
 <title>${esc(o.title)}</title>
 ${ICON_LINKS}
 ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
-<script nonce="${nonce}">${THEME_HEAD_JS}</script>
+<script nonce="${nonce}">${THEME_HEAD_JS}${o.noMode ? "" : MODE_HEAD_JS}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${STUDIO_FONTS}">
-<style nonce="${nonce}">${STUDIO_CSS}${o.css ?? ""}${cluks ? CLUKS_CSS : ""}</style>
+<style nonce="${nonce}">${STUDIO_CSS}${o.css ?? ""}${cluks ? CLUKS_CSS : ""}${MODE_CSS}${o.noMode ? "" : VIBE_CSS}</style>
 </head>
-<body class="sb"${o.tour ? ` data-tour-auto="${esc(o.tour)}"` : ""}>
+<body class="sb"${o.tour ? ` data-tour-auto="${esc(o.tour)}"` : ""}${cluks && o.cluksInsights ? ` data-ck-ins="${esc(o.cluksInsights)}"` : ""}>
 <a class="skip" href="#mc">Skip to content</a>
 <div class="sb-shell">
 <div class="sb-rail">${side}</div>
@@ -1118,14 +1131,14 @@ ${THEME_COLOR_METAS("#0C0E12", "#FAF8F4")}
 ${header(o)}
 <div class="sb-body">
 ${menus}
-<main class="wrap" id="main">${o.body}</main>
+<main class="wrap${o.glass ? " gl-main" : ""}" id="main">${o.body}</main>
 </div>
 </div>
 </div>
 ${commandMenu(o)}
 ${o.link && !o.link.locked ? protectDialog() : ""}
 ${cluks ? cluksHtml(icon) : ""}
-<script nonce="${nonce}">${COPY_JS}${THEME_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}${cluks ? CLUKS_JS : ""}</script>
+<script nonce="${nonce}">${o.user ? "" : SOURCE_JS}${COPY_JS}${THEME_JS}${o.noMode ? "" : MODE_JS}${o.link && !o.link.locked ? LOCK_JS : ""}${STUDIO_JS}${o.script}${cluks ? CLUKS_JS : ""}</script>
 </body>
 </html>`);
 }

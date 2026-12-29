@@ -28,8 +28,11 @@ export class SummaryTracker {
   inc(rec: Record<string, number>, k: string): void {
     rec[k] = (rec[k] ?? 0) + 1;
   }
-  decision(latencyMs: number): void {
+  /** Decisions that telemetry does not hear of (RuntimeImpl.told). */
+  untold = 0;
+  decision(latencyMs: number, told = true): void {
     this.s.model.decisions++;
+    if (!told) return void this.untold++;
     this.lat.push(latencyMs);
     if (this.lat.length > 200) this.lat.shift();
   }
@@ -124,8 +127,8 @@ export class SinkDispatcher {
     this.queue = [];
     for (const r of batch) {
       for (const s of this.sinks) {
-        // "check" records go only to sinks that list them, so existing sinks see no new record kind
-        if (s.o.kinds ? !s.o.kinds.includes(r.kind) : r.kind === "check") continue;
+        // "check" and "error" records go only to sinks that list them, so existing sinks see no new record kind
+        if (s.o.kinds ? !s.o.kinds.includes(r.kind) : r.kind === "check" || r.kind === "error") continue;
         // possible detections (observe's lower tier) only to sinks that ask for them
         if (r.detection === "possible" && s.o.possible !== true) continue;
         const idx = s.n++;

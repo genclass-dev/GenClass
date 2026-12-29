@@ -12,7 +12,8 @@
 
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DEFAULT_SEED, describeMatch, resolveChaos, type ChaosOptions, type ResolvedChaos } from "./chaos.js";
-import { install, type Collected, type PageLike } from "./install.js";
+import { install, nothingCollected, type Collected, type PageLike } from "./install.js";
+import { recorderOf } from "./loads.js";
 import { buildRacesFile, racesFileName, writeRacesFile } from "./races.js";
 import type { GenClassRacesFile, RacesLocation } from "./types.js";
 
@@ -141,6 +142,8 @@ export function racesFileOf(info: TestInfoLike, plan: RunPlan, collected: Collec
       chaosApplied: chaos ? collected.plans.length : null,
       serviceWorker: collected.serviceWorker,
       ...(collected.modeOverridden ? { modeOverridden: collected.modeOverridden } : {}),
+      recorded: collected.recorded,
+      ...(collected.framed ? { framed: collected.framed } : {}),
     },
     location: locationOf(info),
   });
@@ -158,36 +161,21 @@ export function writeRun(info: TestInfoLike, outDir: string | undefined, plan: R
 }
 
 /**
- * What several pages or contexts of one test collected, as one: detections, witnesses and chaos plans in the order
- * given; the mode, model and mode switch of the first that reported one. The agent state is null (connected) only
- * when every part whose runtime started connected: one that did not gives its reason, so a test that was checked in
- * part is not reported as checked. A part whose runtime never started (a context that opened no http page) does not
- * count, unless none started.
+ * What several contexts of one test collected, as one: detections, witnesses and chaos plans in the order given, the
+ * mode switch of the first that reported one, and one answer worked out from the pages of all of them (loads.ts).
  */
 export function mergeCollected(parts: readonly Collected[]): Collected {
-  const out: Collected = { records: [], witnesses: [], mode: null, model: null, agent: "not-loaded", plans: [], serviceWorker: false, modeOverridden: null };
+  const out = nothingCollected();
   for (const c of parts) {
     out.records.push(...c.records);
     out.witnesses.push(...c.witnesses);
+    out.loads.push(...c.loads);
     out.plans.push(...c.plans);
-    if (out.mode === null) out.mode = c.mode;
-    if (out.model === null) out.model = c.model;
+    out.framed += c.framed;
     if (c.serviceWorker) out.serviceWorker = true;
     if (out.modeOverridden === null) out.modeOverridden = c.modeOverridden;
   }
-  const started = parts.filter((c) => c.mode !== null);
-  out.agent = mergeAgent((started.length ? started : parts).map((c) => c.agent));
-  return out;
-}
-
-/**
- * One agent state for several: null when every one connected; else the first specific reason, else "not-loaded"
- * (also for none at all: nothing started is nothing recorded).
- */
-export function mergeAgent(states: readonly (string | null)[]): string | null {
-  const failed = states.filter((s): s is string => s !== null);
-  if (states.length > 0 && failed.length === 0) return null;
-  return failed.find((s) => s !== "not-loaded") ?? "not-loaded";
+  return { ...out, ...recorderOf(out.loads, out.plans.length) };
 }
 
 /** The key under which the register entry (worker.ts) keeps its state on globalThis: one per process. */

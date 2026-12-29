@@ -23,11 +23,15 @@
 //   a table (a migration not applied yet) or a failure there never undoes or fails the move.
 // - A project with its own subscription (bought per project) does not move: its billing is the old owner's.
 // - The accept checks again that the project is still the asking owner's, in the same statement that moves it.
+// - Both emails go only to an address Google vouched for or whose mailbox confirmed it (src/report-confirm.ts): the
+//   project's name in them is the asker's own words, so an account made with a stranger's address must not make GenClass
+//   write them to that stranger. An account that has not confirmed its address cannot be asked, and the asker is told so
+//   in the words used for an ID nobody has.
 // - The old owner gets a short email when it moves. Without the EMAIL binding a request is refused (503): the email
 //   is the confirmation. A command line session is refused on every route, like billing and teams.
 // - Never throws into the request: every failure is a JSON answer or a page.
 
-import { accountContext, fail, page, readJson, redirect, webSession, type C } from "./auth.js";
+import { accountContext, entryRedirect, fail, page, readJson, webSession, type C } from "./auth.js";
 import { messagePage, moveOtherAccountPage, movePage } from "./account-pages.js";
 import { browserRead, browserWrite, overBudget, tooMany } from "./billing.js";
 import type { Env, HandleOptions } from "./collector.js";
@@ -38,6 +42,7 @@ import { json } from "./http.js";
 import { forgetOwner } from "./paid.js";
 import { removeUpstream } from "./platform/upstream.js";
 import { coverage, planGatesOpen, stripeMode } from "./plans.js";
+import { mailOf, mayNotify } from "./report-confirm.js";
 
 export const MOVE_MS = 7 * 86_400_000;
 /** The code in a move link (/account/move/<code>). */
@@ -180,8 +185,11 @@ async function askMove(c: C, id: string): Promise<Response> {
   if (!c.env.EMAIL) return fail(503, "this GenClass server does not send email, so the other account cannot confirm");
   if (await overBudget(c.env.AUTH_LIMIT, "project-move", a.account.id)) return tooMany();
   const to = await account(c.db, toId);
-  // an unknown ID and an account without an address read alike to the asker: an ID tells nobody whose it is
-  if (!to || !to.email) return fail(404, "no GenClass account with that ID can confirm by email; check the ID on their Account settings");
+  // an unknown ID, an account without an address and one whose address nobody confirmed read alike to the asker: an ID
+  // tells nobody whose it is
+  if (!to || !to.email || !mayNotify(await mailOf(c.db, to.id, to.email))) {
+    return fail(404, "no GenClass account with that ID can confirm by email; check the ID on their Account settings, and that they confirmed their email address there");
+  }
   const code = randomBase62(32);
   const expires = new Date(c.now.getTime() + MOVE_MS).toISOString();
   // one request per project: a new one replaces the old, whose link stops working
@@ -214,7 +222,7 @@ async function linkPage(c: C, code: string): Promise<Response> {
     page(404, (n) => messagePage(n, { title: "This move link does not work", text: "The project was accepted or declined already, the request was cancelled or replaced, or it is older than 7 days. Ask the project's owner to send a new one.", links: [["Your apps", "/account"]] }));
   if (!MOVE_CODE_RE.test(code)) return gone();
   const a = await webSession(c);
-  if (!a) return redirect(`/login?next=${encodeURIComponent(`/account/move/${code}`)}`);
+  if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/move/${code}`)}`);
   const row = await moveByCode(c.db, code, c.now);
   if (!row) return gone();
   const [p, from, to] = await Promise.all([project(c.db, row.project_id), account(c.db, row.from_account), account(c.db, row.to_account)]);
@@ -261,12 +269,12 @@ async function answerMove(c: C, what: "accept" | "decline"): Promise<Response> {
     c.db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(p.id),
   ]).catch(() => undefined);
   await unlinkProject(c.db, p.id).catch(() => undefined);
-  // the old owner's sealed Sentry DSN (platform_settings, migration 0038) is not kept for the new owner; on its own,
+  // the old owner's sealed Sentry DSN (platform_settings, migration 0058) is not kept for the new owner; on its own,
   // so that a database without the table still moves the project
   await removeUpstream(c.db, p.token).catch(() => undefined);
   forgetOwner(p.token);
   const from = await account(c.db, row.from_account);
-  if (from?.email && c.env.EMAIL) {
+  if (from?.email && c.env.EMAIL && mayNotify(await mailOf(c.db, from.id, from.email))) {
     const mail = movedEmail({ project: p.name, to: maskEmail(a.account.email), at: c.now.toISOString() });
     const send = c.env.EMAIL.send({ to: from.email, from: FROM, subject: mail.subject, html: mail.html, text: mail.text, headers: { "X-GenClass-Move": p.id } }).then(() => undefined, () => undefined);
     if (c.opts.waitUntil) c.opts.waitUntil(send);

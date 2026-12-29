@@ -11,7 +11,11 @@
 // plugin folder byte for byte except the two Claude Code launchers, which there run the server vendored under
 // server/ (the package's bin and dist/cli.js: from `--server <package dir>` here, this package when it is built and a
 // stub otherwise; from npm in the daily sync), and nothing Anthropic's directory holds a plugin for: no package.json,
-// no lockfile, nothing to install.
+// no lockfile, nothing to install. The sync also writes src/government.ts, the runtime's government rule
+// (packages/runtime/bin/lib/safeguards.mjs, between its government:start and government:end markers) as TypeScript,
+// so genclass_scan refuses a government site itself whichever runtime it runs (with isPrivateHost, which says when a
+// runtime without the scan's safeguards may still run); test/government.test.ts runs the runtime's refused/passed
+// table against that copy.
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -58,7 +62,42 @@ function section(cur: string, body: string): string {
   return `${cur.slice(0, open)}\n\n${body}\n\n${cur.slice(b)}`;
 }
 
+/**
+ * packages/mcp/src/government.ts: the code between safeguards.mjs's government markers, as it is, with the four types
+ * TypeScript needs. Throws when a line it types is gone (then change this function with the rule).
+ */
+function governmentTs(): string {
+  const src = read("packages/runtime/bin/lib/safeguards.mjs");
+  const a = src.indexOf("// government:start");
+  const b = src.indexOf("// government:end");
+  if (a < 0 || b < a) throw new Error("packages/runtime/bin/lib/safeguards.mjs has no government:start ... government:end markers");
+  let body = src.slice(src.indexOf("\n", a) + 1, b).trim();
+  const typed: [string, string][] = [
+    ["const SHORT_GOV = {", "const SHORT_GOV: Record<string, Set<string>> = {"],
+    ["export const GOV_DOMAINS = [", "export const GOV_DOMAINS: string[] = ["],
+    ["export function normaliseHost(input) {", "export function normaliseHost(input: unknown): string {"],
+    ["export function isGovernmentHost(input) {", "export function isGovernmentHost(input: unknown): boolean {"],
+    ["export function isPrivateHost(input) {", "export function isPrivateHost(input: unknown): boolean {"],
+  ];
+  for (const [from, to] of typed) {
+    if (!body.includes(from)) throw new Error(`safeguards.mjs no longer has "${from}": update governmentTs in test/manifests.test.ts`);
+    body = body.replace(from, to);
+  }
+  return [
+    "// GenClass does not check government websites: the rule genclass_scan refuses one by (src/scan.ts runScan), before",
+    "// anything runs, and the test of a site on this machine or its network (isPrivateHost), which says when a runtime",
+    "// without the scan's safeguards may still run. Generated: a copy of packages/runtime/bin/lib/safeguards.mjs (between",
+    "// its government:start and government:end markers) written by `npm run sync -w @genclass/mcp`",
+    "// (test/manifests.test.ts). Do not edit it here; change the rule there and sync. test/government.test.ts runs the",
+    "// runtime's refused/passed table against this copy.",
+    "",
+    body,
+    "",
+  ].join("\n");
+}
+
 const PINS: Pin[] = [
+  { file: "packages/mcp/src/government.ts", text: () => governmentTs() },
   { file: "packages/mcp/src/http.ts", text: (s) => s.replace(/export const VERSION = "[^"]*";/, `export const VERSION = "${V}";`) },
   { file: "packages/mcp/src/clients.ts", text: (s) => s.replace(/export const RUNTIME_VERSION = "[^"]*";/, `export const RUNTIME_VERSION = "${RT}";`) },
   {
@@ -92,10 +131,13 @@ function read(file: string): string {
   return readFileSync(join(repo, file), "utf8");
 }
 
+/** A file that the sync writes may not exist yet: read as empty, so the sync writes it (and the check says it is missing). */
+const readOrEmpty = (file: string): string => (existsSync(join(repo, file)) ? read(file) : "");
+
 describe("versions and pinned launchers (every manifest names package.json's version)", () => {
   for (const p of PINS) {
     it(p.file, () => {
-      const cur = read(p.file);
+      const cur = readOrEmpty(p.file);
       if (p.json) {
         const want = p.json(JSON.parse(cur));
         if (SYNC && JSON.stringify(want) !== JSON.stringify(JSON.parse(cur))) writeFileSync(join(repo, p.file), `${JSON.stringify(want, null, 2)}\n`);

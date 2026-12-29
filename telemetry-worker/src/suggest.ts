@@ -11,7 +11,8 @@
 //   each inspired by a real site it names. They are kept apart from the checks and always shown as the model's ideas,
 //   never as measured; a design whose site does not answer over HTTPS is dropped.
 // - The digest lives for one request. What is kept: a count per account and UTC day (suggest_usage), for the plan's
-//   daily number, which goes after 3 days; and the last answer per account and app (suggest_results: the plan, the
+//   daily number, which goes after 3 days (runKeys: for an account that shows who it is, also under a hash of that,
+//   which stays when the account is deleted, so deleting it and making it again starts no new day); and the last answer per account and app (suggest_results: the plan, the
 //   ideas and the designs, not the digest), so a plan that shows part of it (suggestions.shown; Free until plans.json
 //   version 10) can be shown it again, and a plan out of runs for the day its last one (a plan that shows every item
 //   otherwise gets a new answer on every run).
@@ -22,11 +23,15 @@
 // - The key (OPENAI_API_KEY, a Worker secret) is read here and nowhere else, sent only to the model's API over HTTPS,
 //   and never returned, logged or put into an error. Without it, when the day's runs are used up, or when the model
 //   fails or answers something that does not pass the checks here, the answer says `source: "checks"`.
+// - Every request to the model's API, whoever asks (suggest, ask, Cluks, the suggestions from recordings, the reports'
+//   summary), is made in postModel here, and only after src/model-budget.ts counted it under the server's ceiling for the
+//   day. test/model-budget.test.ts fails when another file in src/ names that API.
 // - Evidence lines are text from someone's repository or site. The model is told they are data, and whatever it
 //   writes is shown in that same person's terminal and nowhere else.
 
 import type { Env } from "./collector.js";
-import type { D1Like } from "./dashboard.js";
+import { sha256Hex, type D1Like } from "./dashboard.js";
+import { claimModelCall, fits, MAX_REQUEST_BYTES, type BudgetEnv, type KnownBy, type ModelCaller } from "./model-budget.js";
 import type { Plan } from "./plans.js";
 
 /** The largest request body read. */
@@ -43,7 +48,7 @@ export const SUGGEST_TIMEOUT_MS = 90_000;
 /** The most ideas and design ideas one answer holds. */
 export const MAX_IDEAS = 20;
 export const MAX_DESIGNS = 4;
-/** Days a usage row is kept. */
+/** The daily sweep deletes a usage row once its UTC day is more than this many days back: 4 days and a few hours after that day began. */
 export const USAGE_KEEP_DAYS = 3;
 
 export interface DigestCheck {
@@ -191,6 +196,9 @@ const SCHEMA = {
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
+/** What asking the model reads of the server's settings: its key, its name, and the day's ceiling. */
+export type ModelEnv = Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL"> & BudgetEnv;
+
 /** The model's name from the server's settings, when it is a plausible one. */
 export const modelName = (env: Pick<Env, "SUGGEST_MODEL">): string => (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test((env.SUGGEST_MODEL ?? "").trim()) ? env.SUGGEST_MODEL!.trim() : DEFAULT_MODEL);
 
@@ -291,14 +299,15 @@ const standIns = new Map<string, string>();
 export const resetStandIns = (): void => standIns.clear();
 
 /**
- * One question to the model, and the text of its answer. `body(model)` is the request without the key; `tag` starts
- * every log line ("suggest", "ask"). Null when there is no key, the request failed or timed out, or the answer holds
- * no text. When the key has no model of the configured name, the newest model it has of the same family and tier is
+ * One question to the model, and the text of its answer. `who` says whose share of the day's ceiling the call takes
+ * (src/model-budget.ts); `body(model)` is the request without the key; `tag` starts every log line ("suggest", "ask").
+ * Null when there is no key, the request failed or timed out, the answer holds no text, or the day's calls are used up
+ * (then `who.busy` is set and nothing was sent). When the key has no model of the configured name, the newest model it has of the same family and tier is
  * asked instead (standIn), and the log says which; the configured name is tried again by the next isolate, so a key
  * that gains it starts using it without a change here. The key is never logged, nor is anything sent or answered.
  */
-export async function modelText(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<string | null> {
-  const m = await modelMessage(env, f, tag, body, timeoutMs);
+export async function modelText(env: ModelEnv, f: Fetch, who: ModelCaller, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<string | null> {
+  const m = await modelMessage(env, f, who, tag, body, timeoutMs);
   return m && typeof m.content === "string" ? m.content : null;
 }
 
@@ -313,8 +322,8 @@ export interface ModelToolCall {
  * it only calls tools, and the function calls it asked for, as written (at most 8; the caller checks every one).
  * Null as modelText is. The calls are only returned: nothing here runs them.
  */
-export async function modelMessage(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<{ content: string | null; tool_calls: ModelToolCall[] } | null> {
-  const res = await postModel(env, f, tag, MODEL_URL, body, timeoutMs);
+export async function modelMessage(env: ModelEnv, f: Fetch, who: ModelCaller, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<{ content: string | null; tool_calls: ModelToolCall[] } | null> {
+  const res = await postModel(env, f, who, tag, MODEL_URL, body, timeoutMs);
   if (!res) return null;
   try {
     const j = (await res.json().catch(() => null)) as { choices?: { message?: { content?: unknown; tool_calls?: unknown } }[] } | null;
@@ -342,8 +351,8 @@ export const RESPONSES_URL = "https://api.openai.com/v1/responses";
  * flat function `tools`, `max_output_tokens`). The answer's text is its output_text parts joined; the function calls
  * are its function_call items, as written (at most 8, unchecked). Null as modelMessage is.
  */
-export async function modelResponse(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<{ content: string | null; tool_calls: ModelToolCall[] } | null> {
-  const res = await postModel(env, f, tag, RESPONSES_URL, body, timeoutMs);
+export async function modelResponse(env: ModelEnv, f: Fetch, who: ModelCaller, tag: string, body: (model: string) => Record<string, unknown>, timeoutMs = MODEL_TIMEOUT_MS): Promise<{ content: string | null; tool_calls: ModelToolCall[] } | null> {
+  const res = await postModel(env, f, who, tag, RESPONSES_URL, body, timeoutMs);
   if (!res) return null;
   try {
     const j = (await res.json().catch(() => null)) as { output?: unknown } | null;
@@ -371,21 +380,35 @@ export async function modelResponse(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_M
 /**
  * One request to a model API at `url`, with the key: the response when it answered 2xx, else null (logged). When the
  * key has no model of the configured name, the newest one it has of the same family and tier is asked instead
- * (standIn), and the log says which. The key is never logged, nor is anything sent or answered.
+ * (standIn), and the log says which. Each request made takes one of the day's calls first (claimModelCall): the second
+ * one too, and with none left nothing is sent. Nor is a request over MAX_REQUEST_BYTES, which bounds what one can cost.
+ * The key is never logged, nor is anything sent or answered.
  */
-async function postModel(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, tag: string, url: string, body: (model: string) => Record<string, unknown>, timeoutMs: number): Promise<Response | null> {
+async function postModel(env: ModelEnv, f: Fetch, who: ModelCaller, tag: string, url: string, body: (model: string) => Record<string, unknown>, timeoutMs: number): Promise<Response | null> {
   const key = (env.OPENAI_API_KEY ?? "").trim();
   if (!key) return null;
   const wanted = modelName(env);
-  const call = (model: string) =>
-    f(url, {
+  // null: the day's calls are used up, or could not be counted
+  const call = async (model: string): Promise<Response | null> => {
+    const sent = JSON.stringify(body(model));
+    if (!fits(sent)) {
+      console.log(`${tag}: no model was asked: the request is over ${MAX_REQUEST_BYTES} bytes`);
+      return null;
+    }
+    if (!(await claimModelCall(env, f, who))) {
+      console.log(`${tag}: no model was asked: ${who?.busy ? "the day's calls are used up" : "the call could not be counted"}`);
+      return null;
+    }
+    return f(url, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify(body(model)),
+      body: sent,
       signal: AbortSignal.timeout(timeoutMs),
     });
+  };
   try {
     let res = await call(standIns.get(wanted) ?? wanted);
+    if (!res) return null;
     if (!res.ok) {
       const why = await modelError(res);
       console.log(`${tag}: the model answered HTTP ${res.status}${why}`);
@@ -397,6 +420,7 @@ async function postModel(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: 
       if (!other) return null;
       console.log(`${tag}: asking ${other} in place of ${wanted}`);
       res = await call(other);
+      if (!res) return null;
       if (!res.ok) {
         console.log(`${tag}: the model answered HTTP ${res.status}${await modelError(res)}`);
         return null;
@@ -487,14 +511,15 @@ export async function liveDesigns(f: Fetch, designs: Design[]): Promise<Design[]
 
 /**
  * Asks the model for the whole answer: the failed checks in order with reasons, its own ideas and the website design
- * ideas. Null when there is no key, the request failed or timed out, or the checks part was not the JSON asked for:
- * the caller then uses the checks' own order and has no ideas or designs.
+ * ideas. Null when there is no key, the request failed or timed out, the day's calls are used up (`who.busy`), or the
+ * checks part was not the JSON asked for: the caller then uses the checks' own order and has no ideas or designs.
  */
-export async function askModel(env: Pick<Env, "OPENAI_API_KEY" | "SUGGEST_MODEL">, f: Fetch, digest: Digest): Promise<SuggestAnswer | null> {
+export async function askModel(env: ModelEnv, f: Fetch, digest: Digest, who: ModelCaller): Promise<SuggestAnswer | null> {
   if (!hasModel(env)) return null;
   const text = await modelText(
     env,
     f,
+    who,
     "suggest",
     (model) => ({
       model,
@@ -546,10 +571,30 @@ export async function keepAnswer(db: D1Like, accountId: string, key: string, a: 
 
 const dayOf = (now: Date): string => now.toISOString().slice(0, 10);
 
-/** Model runs this account has used today (0 when the table is not there yet). */
-export async function usedToday(db: D1Like, accountId: string, now: Date): Promise<number> {
+/**
+ * The names an account's runs of a day are counted under, for claimRun, usedToday and giveBackRun: its own id, and for
+ * an account that shows who it is one more for each thing that shows it (its Google or GitHub id, its verified email).
+ * The account's own row goes when it is deleted; the others stay until the sweep, so neither deleting the account nor
+ * unlinking a sign-in and making a new account with it gives one person a new day of runs. They hold a hash of the day
+ * and that id, never the id. The hash has no secret in it: whoever can read the table and has an id or an address, or
+ * counts through GitHub's ids, can work out its rows for every day (PRIVACY.md says so). An email nobody checked is not
+ * counted: anyone can type another person's. `kind` keeps the features' counts apart ("cluks:", "insights:").
+ */
+export async function runKeys(a: KnownBy & { id: string }, now: Date, kind: "" | "cluks:" | "insights:" = ""): Promise<string[]> {
+  const shows = [a.google_sub ? `google:${a.google_sub}` : null, a.github_id ? `github:${a.github_id}` : null, a.email_verified && a.email ? `email:${a.email.toLowerCase()}` : null].filter((x): x is string => x !== null);
+  return [`${kind}${a.id}`, ...(await Promise.all(shows.map(async (x) => `${kind}person:${(await sha256Hex(`genclass-runs:${dayOf(now)}:${x}`)).slice(0, 32)}`)))];
+}
+
+/** One name, or the names of runKeys: a run counts under each of them, and the one that is used most decides. */
+export type RunNames = string | string[];
+const namesOf = (of: RunNames): string[] => (typeof of === "string" ? [of] : of);
+const marks = (names: string[]): string => names.map(() => "?").join(", ");
+
+/** Model runs used today under these names (0 when the table is not there yet). */
+export async function usedToday(db: D1Like, of: RunNames, now: Date): Promise<number> {
+  const names = namesOf(of);
   try {
-    const r = await db.prepare("SELECT runs FROM suggest_usage WHERE account_id = ? AND day = ?").bind(accountId, dayOf(now)).first<{ runs: number }>();
+    const r = await db.prepare(`SELECT MAX(runs) AS runs FROM suggest_usage WHERE day = ? AND account_id IN (${marks(names)})`).bind(dayOf(now), ...names).first<{ runs: number | null }>();
     return Number(r?.runs ?? 0);
   } catch {
     return 0;
@@ -557,20 +602,37 @@ export async function usedToday(db: D1Like, accountId: string, now: Date): Promi
 }
 
 /**
- * Takes one of the account's model runs for today. The number of runs used, this one included, or null when the
- * day's runs are used up or the count cannot be kept (the table of migration 0015 is not there): no count, no model.
+ * Takes one of the day's model runs, under all of these names or none, in one statement. The number of runs used, this
+ * one included, or null when the day's runs are used up or the count cannot be kept (the table of migration 0015 is not
+ * there): no count, no model.
  */
-export async function claimRun(db: D1Like, accountId: string, now: Date, perDay: number): Promise<number | null> {
+export async function claimRun(db: D1Like, of: RunNames, now: Date, perDay: number): Promise<number | null> {
   if (perDay <= 0) return null;
+  const names = namesOf(of);
+  const day = dayOf(now);
   try {
     const r = await db
-      .prepare("INSERT INTO suggest_usage (account_id, day, runs) VALUES (?, ?, 1) ON CONFLICT (account_id, day) DO UPDATE SET runs = runs + 1 WHERE runs < ? RETURNING runs")
-      .bind(accountId, dayOf(now), perDay)
-      .first<{ runs: number }>();
-    return r ? Number(r.runs) : null;
+      .prepare(
+        `INSERT INTO suggest_usage (account_id, day, runs) SELECT v.id, ?, 1 FROM (${names.map(() => "SELECT ? AS id").join(" UNION ALL ")}) v ` +
+          `WHERE NOT EXISTS (SELECT 1 FROM suggest_usage u WHERE u.day = ? AND u.account_id IN (${marks(names)}) AND u.runs >= ?) ` +
+          "ON CONFLICT (account_id, day) DO UPDATE SET runs = runs + 1 RETURNING runs",
+      )
+      .bind(day, ...names, day, ...names, perDay)
+      .all<{ runs: number }>();
+    return r.results?.length ? Math.max(...r.results.map((x) => Number(x.runs))) : null;
   } catch {
     return null;
   }
+}
+
+/** Gives back a run claimRun took when no model was asked for it: the server's day was full (src/model-budget.ts). */
+export async function giveBackRun(db: D1Like, of: RunNames, now: Date): Promise<void> {
+  const names = namesOf(of);
+  await db
+    .prepare(`UPDATE suggest_usage SET runs = runs - 1 WHERE day = ? AND account_id IN (${marks(names)}) AND runs > 0`)
+    .bind(dayOf(now), ...names)
+    .run()
+    .catch(() => undefined);
 }
 
 /** The daily sweep: usage rows older than USAGE_KEEP_DAYS go. */

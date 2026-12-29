@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { generateTrajectory } from "../src/gen/trajectory.js";
 import { transformQuestions } from "../src/run/transform.js";
 import { Rng } from "../src/rng.js";
-import { TRIGGER_ACTIONS, type Row } from "../src/types.js";
+import { REFLEX_ACTIONS, TRIGGER_ACTIONS, type Row } from "../src/types.js";
 import { buildScenario, splitOf } from "../src/world/scenario.js";
 import { testFactory } from "./helpers.js";
 
@@ -59,7 +59,7 @@ describe("rows", () => {
       const offered = r.questions.action ? Object.keys((r.questions.action as { criteria: object }).criteria) : ["deliver"];
       if (!m.request.idempotent && !m.request.idempotencyKey) {
         expect(offered, r.id).not.toContain("retry");
-        expect(m.not_offered?.retry, r.id).toMatch(/not idempotent/);
+        expect(m.not_offered?.retry, r.id).toMatch(/not idempotent|not sent again/); // fetch, XHR
       }
       if (m.not_offered) for (const a of Object.keys(m.not_offered)) expect(offered, r.id).not.toContain(a);
     }
@@ -72,8 +72,11 @@ describe("rows", () => {
   it("the sim's TRIGGER_ACTIONS copy matches the runtime's", async () => {
     const { name } = await testFactory();
     if (name !== "real") return;
-    const mod = (await import(process.env.GENCLASS_RUNTIME ?? "@genclass/runtime")) as { TRIGGER_ACTIONS?: Record<string, string[]> };
-    for (const [t, a] of Object.entries(TRIGGER_ACTIONS)) expect(mod.TRIGGER_ACTIONS?.[t], t).toEqual(a);
+    const mod = (await import(process.env.GENCLASS_RUNTIME ?? "@genclass/runtime")) as { TRIGGER_ACTIONS?: Record<string, string[]>; REFLEX_ACTIONS?: Record<string, string[]> };
+    // (a runtime that does not ask about second presses yet: run/presses.ts does it in its place)
+    const known = (x: Record<string, string[]>) => Object.fromEntries(Object.entries(x).filter(([t]) => t !== "press" || t in (mod.TRIGGER_ACTIONS ?? {})));
+    for (const [t, a] of Object.entries(known(TRIGGER_ACTIONS))) expect(mod.TRIGGER_ACTIONS?.[t], t).toEqual(a);
+    expect(mod.REFLEX_ACTIONS).toEqual(known(REFLEX_ACTIONS));
   });
 
   it("splits hold out domains and families; transform renormalises dropped options", () => {

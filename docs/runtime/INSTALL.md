@@ -2,17 +2,19 @@
 
 How to add `@genclass/runtime` to a web app and take it out again: the `init` and `remove` commands with every
 flag, the app token and dashboard that `init` creates, the zero-code options, the import, the script tag and its
-attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 0.3.0 (npm
-`latest` since 2026-12-05). The short version is in the [package README](../../packages/runtime/README.md#install).
+attributes, `GenClass.init()`, and the projects `init` was tested on. For `@genclass/runtime` 1.0.0 (npm
+`latest` since 2026-12-27). The short version is in the [package README](../../packages/runtime/README.md#install).
 
 ## Which version should I install?
 
-`0.3.0`, npm's `latest` since 2026-12-05: every npm and npx command here installs it (`0.3.0-beta.0` to `beta.11`
-came before it, and the `beta` dist-tag points at `0.3.0` too). The older `0.2.x` runtime ignores a token and its CLI
+`1.0.0`, npm's `latest` since 2026-12-27: every npm and npx command here installs it (the releases before it are `0.3.0`,
+2026-12-05, to `0.3.6`, after `0.3.0-beta.0` to `beta.11`; the `beta` dist-tag points at `0.3.0`). The older `0.2.x` runtime ignores a token and its CLI
 has no `login`, `connect`, `whoami`, `logout`, `dashboard`, `--token` or `--sink`: `npx @genclass/runtime init`
-upgrades it. Both lines load model `@genclass/runtime-model@0.2.0` by default.
+upgrades it. Up to `0.3.x` every install loads the text model `@genclass/runtime-model@0.2.0`. From `1.0.0` the built-in
+decisions come from GenClass 1, a small engine inside `@genclass/runtime` itself (about 0.7 MB, loaded after start), and that
+text model is loaded only when something needs it ([`model.engine`](API.md#options)).
 
-Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0`): the unversioned URL serves
+Pin the script tag's version (`https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0`): the unversioned URL serves
 the `latest` dist-tag, and the CDN cache may serve an older release.
 
 **Older versions.** `0.1.0-beta.3` has these problems, fixed in `0.2.0`: app builds carried 41 MB of unused ONNX
@@ -42,7 +44,8 @@ npx @genclass/runtime remove             # undo exactly what init added
 
 `init` also says that telemetry is on by default and how to turn it off, and when your app sets a
 Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta http-equiv>`, helmet, `vercel.json`,
-`_headers`, ...) it prints the steps to self-host the model
+`_headers`, ...) it prints the steps to self-host the text model (needed only if your app uses what loads it; from `1.0.0`
+the default engine comes with your own bundle and needs no CSP change)
 ([Content-Security-Policy and self-hosting](../../packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
 ### Every `init` and `remove` flag
@@ -56,7 +59,9 @@ Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta 
 | `--telemetry` | init | undo `--no-telemetry`: back to the default (on, but never from local hosts); init takes the opt-out out and writes no telemetry option of its own |
 | `--analytics` | init | turn on [interaction analytics](../../packages/runtime/TELEMETRY.md#interaction-analytics) for the app's dashboard (off by default; they need the app's token and telemetry on; from 0.3.0-beta.8). Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), leave them off and call `runtime.analytics.start()` once the visitor agrees |
 | `--no-analytics` | init | undo `--analytics`: init takes the option out again |
-| `--model-url <url>` | init | use a self-hosted model directory (made with `fetch-model`), with ONNX Runtime from `<url>ort/` |
+| `--watch` | init | turn on [Live Watch](../../packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta) in an app that has a token (visits recorded for Live Watch, Recordings and the heatmap; what people type is dots). With an app's **first** token `init` does this by itself and says so first (from 0.3.2) |
+| `--no-watch` | init | leave Live Watch out, or take it out again |
+| `--model-url <url>` | init | use a self-hosted directory for the text model (made with `fetch-model`), with ONNX Runtime from `<url>ort/` |
 | `--sink <name>` | init | also send findings to your own side: `console-json`, `console-json:noevidence` or `webhook:<url>`; repeat the flag or comma-separate ([SINKS.md](SINKS.md)) |
 | `--yes`, `-y` | both | apply without asking |
 | `--dry-run` | both | show what would change; write nothing, send nothing |
@@ -88,7 +93,7 @@ These also work on a project `init` already set up; `remove` takes them out too:
 
 ```bash
 npx @genclass/runtime init --no-telemetry                # anonymous diagnostics off (--telemetry: explicitly on)
-npx @genclass/runtime init --model-url /genclass-model/  # a self-hosted model
+npx @genclass/runtime init --model-url /genclass-model/  # a self-hosted text model
 npx @genclass/runtime init --sink webhook:/genclass     # findings to your own endpoint too; also console-json
 ```
 
@@ -97,6 +102,15 @@ imported right before the `/auto` import (an ES module's imports run before its 
 above the import in the same file). Any `GenClass.init()` option works in that file. Plain HTML gets
 `data-telemetry="off"` (and `data-model`, `data-ort`, `data-sink`) on the script tag, Astro a `<meta name="genclass">`
 line.
+
+**`"sideEffects"` in your `package.json`.** With `"sideEffects": false`, or a list that does not name the file, a
+production build leaves `genclass.config.ts` out, and your app's key with it: GenClass runs, but your dashboard stays
+empty. From `0.3.5`, `init` lists that one file in `"sideEffects"` (you see it in the diff), and
+running `init` again repairs an app that was set up before. By hand, the line is:
+
+```json
+"sideEffects": ["./src/genclass.config.ts"]
+```
 
 ## How does `init` create a token and a dashboard?
 
@@ -167,11 +181,12 @@ During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 **One script tag** (no build step), first in `<head>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0" data-mode="observe"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-mode="observe"></script>
 ```
 
 It exposes `window.GenClass` (since `0.3.0` also `window.GenClass.protect`), discovers the app's state like the
-import does, and loads the model worker and ONNX Runtime Web on demand from the same version on the CDN (and the
+import does, and loads the default decision engine (GenClass 1, `dist/reflex/`) from the same version on the CDN right after
+it starts. The text model's worker and ONNX Runtime Web come from there too, only when something needs them (and the
 devtools overlay, only with `data-devtools`).
 Its `data-*` attributes configure it ([every attribute](#which-attributes-does-the-script-tag-take)). Keep the
 version pinned in production; the plain-HTML path of `init` writes a pinned jsDelivr URL with SRI.
@@ -223,11 +238,11 @@ the same keys (with `/auto` too). Later sources win: the meta tag, then the scri
 | `data-autostate="off"` | `autostate=off` | no automatic state discovery (an opt-out only) |
 | `data-visual` | `visual` | measured visual checks: `on`, `off`, `local`, or `fix` (on, with runtime fixes in guard or heal mode) (`0.3.0`) |
 | `data-analytics` | `analytics` | interaction analytics `on` (off by default; they need telemetry and the app's token; `0.3.0-beta.1`) |
-| `data-model` | `model` | a self-hosted model directory URL, or `off` for no model |
-| `data-ort` | `ort` | the directory of ONNX Runtime Web's wasm files |
-| `data-device` | `device` | `auto`, `webgpu` or `wasm` |
-| `data-preload` | `preload` | when the model downloads: `eager`, `idle` or `lazy` |
-| `data-worker="off"` | `worker=off` | run the model on the main thread instead of a Web Worker |
+| `data-model` | `model` | a self-hosted directory URL for the text model, or `off` for no model at all (GenClass 1 neither) |
+| `data-ort` | `ort` | the directory of ONNX Runtime Web's wasm files (text model) |
+| `data-device` | `device` | `auto`, `webgpu` or `wasm` (text model) |
+| `data-preload` | `preload` | `lazy`: load the engine at the first moment worth a decision instead of right after start. `eager` and `idle` say when the text model downloads where it is used for everything |
+| `data-worker="off"` | `worker=off` | run the text model on the main thread instead of a Web Worker |
 | `data-report` | `report` | `console` or `silent` |
 | `data-debug` | `debug` | console logging of every decision |
 | `data-triage` | `triage` | `salient` (the default) or `always` |
@@ -237,6 +252,15 @@ the same keys (with `/auto` too). Later sources win: the meta tag, then the scri
 A meta tag only takes same-origin URLs for `model`, `ort` and a `webhook:` sink, and only inside `<head>`; put a
 cross-origin URL in the script tag's attributes or `window.GENCLASS_CONFIG` instead. The source of this list is
 [`src/cdn/config.ts`](../../packages/runtime/src/cdn/config.ts).
+
+## pnpm
+
+pnpm 11 and later run no package's install script until you say yes or no, and until then every `pnpm install` ends with
+an error (`ERR_PNPM_IGNORED_BUILDS`), in a fresh clone and in a deploy too. GenClass brings one such package:
+`protobufjs`, through `onnxruntime-web` (the text model's; it is installed with the package, whether or not your app
+uses it). Its script only prints a version warning and GenClass does not need it, so say
+no: run `pnpm approve-builds`, leave `protobufjs` off, press Enter, and commit `pnpm-workspace.yaml`. Without a terminal,
+`pnpm approve-builds '!protobufjs'` does the same. `init` says so when it applies and never answers for you.
 
 ## ESM only, and Jest
 
@@ -249,13 +273,18 @@ Tested end to end on fresh projects from each framework's own generator (a local
 version string was `0.1.0-alpha.0`, 2026-10-08; the published `0.1.0-alpha.0` has no `init`; model files served
 locally; not re-run since): Vite 8 (React with npm and pnpm, Vue, Svelte), Next.js 16.4 (App and Pages Router, plus
 the paths for Next < 15.3), Create React App 5, SvelteKit, Astro, Nuxt 4.6, React Router 8 (framework mode), Angular
-20 and plain HTML. In all 15 projects:
+20 and plain HTML. These runs, and the matrix below, were made with the text model as the only engine, before `1.0.0`. In
+all 15 projects:
 
 - the app built and ran in Chromium after `init` (production build where the project has one);
 - the model loaded in a worker and a warm load had no console errors; the overlay appeared only in development
   (plain HTML: wherever `data-devtools="local"` sees a local host, so also in its production run on `127.0.0.1`; the
   dev server of the Pages Router `--strategy pages` variant was not run);
 - `remove` left every file byte-identical to the scaffold (node_modules, lockfiles and build output excluded).
+
+TanStack Start (added in `0.3.5`) was checked on one shop app on 2026-12-23, `@tanstack/react-start` 1.170.3 with
+Vite: after `init`, the production build ran in Chromium with the app's key and no page errors, and `remove` put every
+file back.
 
 Remix, Solid, Preact and Next.js before 15.3 are detected but were not scaffolded with their own generators. Those
 scaffold runs predate the `init` / `remove` changes since (`--mode`, formatter handling, server and library

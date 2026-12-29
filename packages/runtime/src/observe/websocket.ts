@@ -7,9 +7,7 @@ import type { OpRec } from "../trace/ops.js";
 import type { EndOpts } from "../decide/exec.js";
 import type { OpStatus } from "../types.js";
 import { normalizePath, parseUrl } from "../util.js";
-import { lazyMessage, MessageGate, type MsgHost } from "./messages.js";
-
-export type WsHost = MsgHost;
+import { LazyMessage, MessageGate, type MsgHost } from "./messages.js";
 
 export function installWebSocket(h: MsgHost): (() => void) | null {
   const g = h.global;
@@ -68,18 +66,8 @@ export function installWebSocket(h: MsgHost): (() => void) | null {
       const send = this.send;
       this.send = (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {
         try {
-          const msg = lazyMessage(data, h.redact());
-          const m = h.startOp(`WS send ${path}`, { instant: true, detail: msg.summary });
-          h.event(
-            "ws.send",
-            {
-              path,
-              get summary() {
-                return msg.summary();
-              },
-            },
-            m,
-          );
+          const msg = new LazyMessage(path, data, h.redact());
+          h.event("ws.send", msg.data(), h.startOp(`WS send ${path}`, { instant: true, detail: msg.detail }));
         } catch {
           /* ignore */
         }

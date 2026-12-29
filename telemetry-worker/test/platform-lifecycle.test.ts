@@ -150,3 +150,17 @@ describe("the daily trigger (index.ts scheduled): one failing task cuts no other
     expect(sql.rows("SELECT subject FROM platform_alerts")).toEqual([]);
   });
 });
+
+describe("the platform's imports", () => {
+  it("report.ts loaded first: report-email.ts finds its exports (auth.ts reaches lifecycle.ts, which imports no email code)", async () => {
+    vi.resetModules();
+    const { alertReport } = await import("../src/report.js");
+    const { renderReport } = await import("../src/report-email.js");
+    const account = { id: "acc", email: "ada@example.com", email_verified: 1, created: "2026-12-01T00:00:00.000Z", report_every: "daily", report_alerts: 1, report_next: null, report_sent: null };
+    const item = { p: 0 as const, rule: "platform:issue.new", appId: "app", app: "Acme shop", title: "New error: TypeError", detail: "First seen.", pages: [], prompt: null, link: { label: "Open the dashboard", href: "https://genclass.dev/account" }, section: "problems" as const };
+    const r = await alertReport({} as Env, account as never, [item], new Date(T));
+    // a report's subject reads the measured apps (report.ts measuredApps); an alert's does not
+    expect(renderReport({ ...r!, kind: "report" }).subject).toBeTruthy();
+    expect(renderReport(r!).subject).toContain("New error: TypeError");
+  });
+});

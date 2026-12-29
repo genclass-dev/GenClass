@@ -1,4 +1,4 @@
-// The platform's alert engine (src/platform/alerts.ts; migration 0039): what the stores saw becomes an alert to the
+// The platform's alert engine (src/platform/alerts.ts; migration 0059): what the stores saw becomes an alert to the
 // app's Slack and webhook destinations and, for what says something is broken, an email to the account's own address
 // (AGENTS.md rule 13). End to end through the worker's own handler for ingest and through index.ts scheduled() for the
 // crons, with a stubbed fetch and a stubbed EMAIL binding: the measured rules and their thresholds, the quiet periods,
@@ -36,7 +36,7 @@ import { INGEST_SCHEMA, readIngest } from "../src/platform/model.js";
 import { deleteMonitor, recordCheckIns, upsertUptime } from "../src/platform/monitors.js";
 import type { PerfRegression } from "../src/platform/perf.js";
 import { REPORT_DAILY_CAP, type EmailMessage } from "../src/report.js";
-import { call, createApp, now, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
+import { call, confirmMailbox, createApp, now, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
 const KEY = Buffer.from(new Uint8Array(32).map((_, i) => i * 5 + 3)).toString("base64");
@@ -90,10 +90,13 @@ function recorder(answer: (url: string) => number | "throw" = () => 200) {
 }
 
 /** An account (alerts on by default), its app "Acme shop", and its Slack and webhook destinations. */
-async function world(o: { slack?: boolean; webhook?: boolean; failMail?: boolean; env?: Partial<Env> } = {}) {
+async function world(o: { slack?: boolean; webhook?: boolean; failMail?: boolean; confirmed?: boolean; env?: Partial<Env> } = {}) {
   const box = mailbox(o.failMail);
   const t = setup({ EMAIL: box.binding, INTEGRATIONS_KEY: KEY, ...o.env });
   const a = await signedIn(t.env, OWNER);
+  // the address is confirmed unless a test says otherwise (src/report-confirm.ts); the email that asked is not looked at
+  if (o.confirmed !== false) confirmMailbox(t.sql, a.account.id);
+  box.sent.length = 0;
   const app = await createApp(t.env, a.cookie, "Acme shop");
   let secret = "";
   const put = async (kind: string, body: unknown) => {
@@ -371,6 +374,17 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect((await x.ingest(errors())).status).toBe(202);
     expect(x.rows("SELECT COUNT(*) AS n FROM issues")).toEqual([{ n: 1 }]);
     expect(x.out.sent).toEqual([]);
+  });
+
+  it("nobody confirmed the account's address: forwarded, not emailed, and the rule is free once the address is", async () => {
+    const w = await world({ webhook: false, confirmed: false });
+    expect((await w.ingest(errors())).status).toBe(202);
+    expect(w.out.slack()).toHaveLength(1);
+    expect(w.box.sent).toEqual([]);
+    expect(w.rows("SELECT rule FROM report_alerts")).toEqual([]);
+    confirmMailbox(w.sql, w.account.id);
+    expect((await w.ingest(errors({ type: "RangeError" }))).status).toBe(202);
+    expect(w.box.sent.map((m) => m.subject)).toEqual([expect.stringContaining("New error: RangeError")]);
   });
 
   it("an email needs its one-click unsubscribe: none without INTEGRATIONS_KEY to sign it", async () => {
@@ -712,7 +726,7 @@ describe("alerts: a slow destination, the reads per call and the email's items (
 
 // --------------------------------------------------------------------------------------------- retention
 
-describe("platform_alerts retention (migration 0039)", () => {
+describe("platform_alerts retention (migration 0059)", () => {
   it("issue rows after 2 days, job and uptime rows after 30, any after 90, and the rows of apps that no longer exist", async () => {
     const w = await world();
     const put = (token: string, rule: string, subject: string, ago: number) =>

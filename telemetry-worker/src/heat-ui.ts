@@ -1008,15 +1008,19 @@ function heatClient(): void {
   let rpSig = "";
   // Overview's "Nothing broke" speaks of GenClass's own findings: while the recordings hold problems it says so
   // (the line is written again on every refresh and change of period, so it is watched)
+  // and the line on top (src/good-ui.ts ovLine) no longer says that there is nothing to fix; no count in its place, since
+  // the seven days may not be the period on screen
   const advisor = document.getElementById("advisor") as any;
+  const topLine = document.getElementById("ovline") as any;
   let recorded = 0;
   const soften = (): void => {
+    if (recorded && topLine && / ?Nothing to fix\.$/.test(topLine.textContent || "")) topLine.textContent = topLine.textContent.replace(/ ?Nothing to fix\.$/, "");
     const p = advisor && advisor.querySelector(".none p");
     if (!p || !recorded || !/^Nothing broke/.test(p.textContent || "")) return;
     p.textContent = p.textContent.replace(/^Nothing broke/, "GenClass reported nothing") + " Recordings of the last 7 days show " + many(recorded, "problem") + ", listed below.";
   };
   const Watcher = (window as any).MutationObserver;
-  if (advisor && typeof Watcher === "function") new Watcher(soften).observe(advisor, { childList: true, subtree: true });
+  if (typeof Watcher === "function") for (const e of [advisor, topLine]) if (e) new Watcher(soften).observe(e, { childList: true, subtree: true });
   async function loadElsewhere(): Promise<void> {
     if (!elsewhere.length) return;
     const j: any = await W.getJSON(HEAT + "?part=problems&days=7");
@@ -1092,7 +1096,7 @@ function heatClient(): void {
         p.appendChild(document.createTextNode(x));
         li.appendChild(p);
       }
-      const seen = (f.kind === "error" || f.kind === "finding") && !st.sample ? (j.problems || []).find((p: any) => p.kind === f.kind && p.route === f.route && f.title === p.route + ": " + (p.named ? p.what : p.kind === "error" ? "JavaScript errors" : "GenClass findings")) : null;
+      const seen = (f.kind === "error" || f.kind === "finding") && !st.sample ? (j.problems || []).find((p: any) => p.kind === f.kind && p.route === f.route && p.what === f.what) : null;
       if (seen && W.play) {
         const b = mk("button", "btn sm ghost", "Watch the visit");
         b.type = "button";
@@ -1185,10 +1189,10 @@ function heatClient(): void {
     });
     for (let c = 0; c < 20; c++) points.push([Math.round(40 + rnd() * (w - 80)), Math.round(80 + rnd() * 600), w, -1, -1, -1]);
     const findings = [
-      { kind: "rage", route: "/", severity: "poor", title: "/: visitors rage-click “Add to cart”", detail: ["4 clicks on it ended a run of three or more quick clicks in one place (44 clicks in 31 visits in all).", "Element: body > div > div:nth(3) > button (button)."], fix: ["Find what this control does when clicked and why a visitor sees no result: a handler that fails, a slow request with no loading state, a control that looks enabled and is not. Make every click show a result within a second."] },
-      { kind: "lcp", route: "/", severity: "needs-improvement", title: "/: the largest element paints slowly", detail: ["75% of 158 page loads showed their largest element within 3,820 ms (good is 2,500 ms or less). 22% of loads took over 4,000 ms.", "The largest element is usually body > section > h1 (83% of loads).", "Where the time goes on a middle load: first byte from the server 390 ms, wait before the image was requested 0 ms, the image's download 0 ms, wait until it was drawn 2,920 ms."], fix: ["The largest part is the wait until the element was drawn. The element is ready before the page draws it. Take render-blocking stylesheets and scripts out of the head, render the element on the server instead of after JavaScript runs, and use font-display: swap when it is text."] },
-      { kind: "dead", route: "/", severity: "needs-improvement", title: "/: clicks on “Ready for the first snow” change nothing", detail: ["41 of 58 clicks on it changed nothing on the page within a second, in 37 visits.", "Element: body > section > h1 (h1)."], fix: ["If it is meant to do something, wire it up and show the result at once. If it is not, stop it from looking clickable (cursor, underline, button styling), or make it a link to what visitors expect there."] },
-      { kind: "lcp", route: "/products/:id", severity: "needs-improvement", title: "/products/:id: the largest element paints slowly", detail: ["75% of 86 page loads showed their largest element within 2,890 ms (good is 2,500 ms or less). 9% of loads took over 4,000 ms.", "The largest element is usually img.product-photo (94% of loads), the image https://store.example/img/tire-205.jpg.", "Where the time goes on a middle load: first byte from the server 300 ms, wait before the image was requested 1,150 ms, the image's download 980 ms, wait until it was drawn 120 ms."], fix: ['The largest part is the wait before the image was requested. The browser finds the image late. Put it in the HTML as an <img> (not a CSS background, not added by a script), give it fetchpriority="high", preload it, and never loading="lazy" on it.'] },
+      { kind: "rage", route: "/", severity: "poor", title: "/: visitors rage-click “Add to cart”", detail: ["4 clicks on it ended a run of three or more quick clicks in one place (44 clicks in 31 visits in all).", 'Element: "body > div > div:nth(3) > button" (button).'], fix: ["Find what this control does when clicked and why a visitor sees no result: a handler that fails, a slow request with no loading state, a control that looks enabled and is not. Make every click show a result within a second."] },
+      { kind: "lcp", route: "/", severity: "needs-improvement", title: "/: the largest element paints slowly", detail: ["75% of 158 page loads showed their largest element within 3,820 ms (good is 2,500 ms or less). 22% of loads took over 4,000 ms.", 'The largest element is usually "body > section > h1" (83% of loads).', "Where the time goes on a middle load: first byte from the server 390 ms, wait before the image was requested 0 ms, the image's download 0 ms, wait until it was drawn 2,920 ms."], fix: ["The largest part is the wait until the element was drawn. The element is ready before the page draws it. Take render-blocking stylesheets and scripts out of the head, render the element on the server instead of after JavaScript runs, and use font-display: swap when it is text."] },
+      { kind: "dead", route: "/", severity: "needs-improvement", title: "/: clicks on “Ready for the first snow” change nothing", detail: ["41 of 58 clicks on it changed nothing on the page within a second, in 37 visits.", 'Element: "body > section > h1" (h1).'], fix: ["If it is meant to do something, wire it up and show the result at once. If it is not, stop it from looking clickable (cursor, underline, button styling), or make it a link to what visitors expect there."] },
+      { kind: "lcp", route: "/products/:id", severity: "needs-improvement", title: "/products/:id: the largest element paints slowly", detail: ["75% of 86 page loads showed their largest element within 2,890 ms (good is 2,500 ms or less). 9% of loads took over 4,000 ms.", 'The largest element is usually "img.product-photo" (94% of loads), the image "https://store.example/img/tire-205.jpg".', "Where the time goes on a middle load: first byte from the server 300 ms, wait before the image was requested 1,150 ms, the image's download 980 ms, wait until it was drawn 120 ms."], fix: ['The largest part is the wait before the image was requested. The browser finds the image late. Put it in the HTML as an <img> (not a CSS background, not added by a script), give it fetchpriority="high", preload it, and never loading="lazy" on it.'] },
     ];
     return {
       sample: true,

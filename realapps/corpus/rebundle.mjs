@@ -9,6 +9,7 @@ import * as esbuild from "esbuild";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lazyParts, runtimeAlias } from "../runtime-alias.mjs";
 
 const RA = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // the runtime source, as in build.mjs: RW_RUNTIME_SRC (a frozen tag export) or the working tree
@@ -16,7 +17,6 @@ const RT = process.env.RW_RUNTIME_SRC ?? resolve(RA, "../packages/runtime/src");
 
 /** Bundle `entry` into `<out>/bundle.js` and write `<out>/index.html` from the app's page `html`. */
 export async function rebundle({ entry, out, html, plugins = [], nodePaths = [] }) {
-  const stub = join(RA, "apps/_shared/onnx-stub.ts");
   mkdirSync(out, { recursive: true });
   const t0 = Date.now();
   await esbuild.build({
@@ -28,17 +28,8 @@ export async function rebundle({ entry, out, html, plugins = [], nodePaths = [] 
     target: "es2022",
     outfile: join(out, "bundle.js"),
     nodePaths: [...nodePaths, join(RA, "node_modules")],
-    alias: {
-      "@genclass/runtime/react": join(RT, "adapters/react.ts"),
-      "@genclass/runtime/redux": join(RT, "adapters/redux.ts"),
-      "@genclass/runtime/zustand": join(RT, "adapters/zustand.ts"),
-      "@genclass/runtime": join(RT, "index.ts"),
-      "@realapps/genclass": join(RA, "apps/_shared/genclass.ts"),
-      "onnxruntime-web/webgpu": stub,
-      "onnxruntime-web/wasm": stub,
-      "onnxruntime-web": stub,
-    },
-    plugins,
+    alias: runtimeAlias(RT),
+    plugins: [...plugins, lazyParts],
     conditions: ["browser", "import", "module", "default"],
     mainFields: ["browser", "module", "main"],
     loader: { ".css": "empty", ".svg": "text", ".png": "empty" },
@@ -76,7 +67,8 @@ export async function concatScripts({ dir, out }) {
     platform: "browser",
     target: "es2022",
     nodePaths: [join(RA, "node_modules")],
-    alias: { "@genclass/runtime": join(RT, "index.ts"), "@realapps/genclass": join(RA, "apps/_shared/genclass.ts"), "onnxruntime-web/webgpu": join(RA, "apps/_shared/onnx-stub.ts"), "onnxruntime-web/wasm": join(RA, "apps/_shared/onnx-stub.ts"), "onnxruntime-web": join(RA, "apps/_shared/onnx-stub.ts") },
+    alias: runtimeAlias(RT),
+    plugins: [lazyParts],
     define: { "process.env.NODE_ENV": '"production"', global: "globalThis" },
     logLevel: "error",
     legalComments: "none",

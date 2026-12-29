@@ -4,17 +4,16 @@ GenClass Runtime (`@genclass/runtime`), an open-source browser library that repo
 sends anonymous diagnostics about its own decisions to its maintainers, by default on public websites; this page lists
 every event and field it sends, where they are stored and for how long, and every way to turn it off.
 
-> **Version.** Written for `@genclass/runtime` 0.3.0 (2026-12-05), the version on GitHub `main`, in `package.json`
+> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`; the exact version is in `package.json`
 > and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
-> `npm i @genclass/runtime` installs 0.3.0 (npm `latest` since 2026-12-05; 0.3.0-beta.0 to beta.11 came before it).
+> `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`; 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11).
 > Items
 > marked 0.3.0 are not in 0.2.x; interaction analytics are marked 0.3.0-beta.1, visits and navigation paths
 > 0.3.0-beta.2.
 
 Since **`0.1.0-beta.3`**, `GenClass.init()` in a browser sends **anonymous diagnostics** about GenClass's own
 decisions to the GenClass maintainers (GenClass, Inc.). We use them to measure and improve the GenClass
-model (accuracy, false interventions, latency, which situations it sees in real apps), and to show combined totals
-on genclass.dev's home page (see **Use** below).
+model (accuracy, false interventions, latency, which situations it sees in real apps).
 
 **Turn it off:** `GenClass.init({ telemetry: false })` (or `npx @genclass/runtime init --no-telemetry`), `?genclass=no-telemetry` in the URL, or
 `localStorage.setItem("genclass.telemetry", "off")`. Browsers that send Global Privacy Control are never collected.
@@ -55,8 +54,8 @@ decision events carry the trigger kind, the diagnosis and its confidence, the ch
 latency and counts, plus the app's hostname and the id-normalised route (no query or fragment; from 0.3.0 a path
 segment holding an `@`, such as an e-mail address, is `:id` too).
 
-- **The situation text the model read is sent only with `include: { situation: true }`** (default off since
-  `0.2.1`). It is the text exactly as built for the model, after the redactor (`InitOptions.redact`, default:
+- **The situation text is sent only with `include: { situation: true }`** (default off since
+  `0.2.1`). It is the text exactly as built for the text model, after the redactor (`InitOptions.redact`, default:
   secret-named fields such as passwords, tokens, card numbers, API keys are replaced by `[redacted]`; see the
   README's [Privacy](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#privacy-and-telemetry) section for the rules and their known gaps). It describes
   operations (e.g. `GET /api/items/:id`), store fields and short value summaries, timing and the facts GenClass
@@ -90,7 +89,8 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   [GenClass] The diagnostics also carry the measured visual checks' counts: findings per check and page, runtime fixes applied and undone, never selectors, page text, colours or URLs.
   ```
 - **Never, in either setting:** typed values of password, payment (`cc-*`), one-time-code or secret-named inputs
-  (the runtime never records them in the first place), cookies, request or response headers, request or response
+  (the runtime never records them in the first place; where your app copies one into its own React state, the copy is
+  redacted on a best effort: one inside a longer text, a `Map` or a `Set`, for example, can reach the situation text above), cookies, request or response headers, request or response
   bodies (with situation text on, the text can hold a short redacted summary of a small JSON request body or of a
   WebSocket or EventSource message, at most 60 characters each; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
   selectors, element text, colours, URLs, sizes and messages (only their counts, above), IP addresses or user agents
@@ -107,7 +107,7 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   "sid": "3f9c…",            // 24 hex chars from crypto.getRandomValues, new on every page load, never stored
   "sent": 12034,             // ms since this page's GenClass started (no wall-clock time is sent)
   "runtime": "0.3.0-beta.5", // @genclass/runtime version
-  "model": "2.0.0-rc4t",     // model card version, or null without a model
+  "model": "2.0.0-rc4t",     // the version of the model that decides (Reflex's, or the text model's card), or null without a model
   "events": [ /* ≤ 100 events, ≤ 60 KB per request */ ]
 }
 ```
@@ -120,7 +120,7 @@ Every event has `t` (type), `seq` (0, 1, 2, … per page) and `at` (ms since sta
 | `model` | model state changes, and (0.3.0) once right after `session` when the model was skipped or failed before telemetry started | see [`model` event](#model-event) |
 | `status` | mode, aggressiveness or breaker changes | `mode`, `effectiveMode`, `aggressiveness`, `breaker` |
 | `decision` | a model decision: always when its top diagnosis is not `expected`, it acted, it would have acted in shadow mode or it was vetoed; a sample of the routine ones (0.3.0; [Volume](#volume)) | see [`decision` event](#decision-event) |
-| `detect` | a decision reported as a detection (from 0.3.0 also a "possible" one): every one, never sampled or capped | see [`detect` event](#detect-event) |
+| `detect` | a decision reported as a detection (from 0.3.0 also a "possible" one): never sampled, at most 30 a minute | see [`detect` event](#detect-event) |
 | `action` | an action ran, failed or was undone | `id`, `decision`, `action`, `tier`, `trigger`, `outcome` (`applied` / `failed` / `undone`), `late` (a late revert), `reversible`, `droppedFields` (count) |
 | `veto` | `onBeforeAction` vetoed an action (every one) | `decision`, `action`, `enforced` |
 | `breaker` | the breaker tripped or reset | `tripped`, `reason`, `undos`, `errors`, `decisions` (ids) |
@@ -170,10 +170,12 @@ withheld ([Volume](#volume)).
 #### `model` event
 
 **When:** model state changes, and (0.3.0) once right after `session` when the model was skipped or failed before
-telemetry started (the device floor, 0.3.0: `state` `skipped`, `reason` `device-memory` / `save-data` / `loadIf`;
+telemetry started (the device floor of the text model, 0.3.0: `state` `skipped`, `reason` `device-memory` / `save-data` / `loadIf`;
 with `model.inlineFallback: false` and no worker, also 0.3.0, `reason` `worker-unavailable`). On 0.2.x the model is
 skipped only when the app sets `model.loadIf` to skip, and a skip before telemetry started shows only as
-`modelState` on the `session` event, with no `model` event.
+`modelState` on the `session` event, with no `model` event. With the default engine (Reflex, 1.0.0) the event carries
+`state`, `version`, `model` (`GenClass 1`), `worker: false` and `bytes`; the fields about devices, threads, WebGPU,
+ONNX Runtime, load times and attempts are the text model's.
 
 **Fields:**
 
@@ -220,7 +222,8 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 - `answers` (per question: calibrated `probabilities` per label, `choice`, `confidence`; or `p` / `score`)
 - `diagnosis`
 - `diagnosisConfidence`
-- `action` (chosen)
+- `action` (chosen: a built-in name such as `discard` or `retry`, in 1.0.0 also `again` and `skip`, or the
+  name of an action of the app's own)
 - `confidence`
 - `tier`
 - `candidate`
@@ -240,9 +243,10 @@ load (0.3.0; 0.2.x sends every decision record; [Volume](#volume)); all are coun
 
 #### `detect` event
 
-**When:** a decision reported as a detection: every one, never sampled or capped, with its `decision` record; since
+**When:** a decision reported as a detection: never sampled, at most 30 a minute, with its `decision` record; since
 0.3.0 also observe's "possible" ones (`InitOptions.detect`: below the report gate, at or above the eager profile's
-report value).
+report value). In observe (1.0.0), one about a delivered response is sent, with its `decision` record, once the page
+wrote state from the response, or a second or two later (CONTRACT.md section 8).
 
 **Fields:**
 
@@ -254,7 +258,11 @@ report value).
   derived from the decision record: a possible detection is one whose `p` is below `gates.report` and at least the eager
   profile's report value (`gates().possible`, 0.70 with model 0.2.0), which the record does not carry, so `tier` says
   which side of that threshold a near-miss fell on. A decision deferred until the model loaded or the tab was visible
-  again is `"possible"` whatever its `p`, until the false-report rate of those late decisions is measured. Nothing about
+  again is `"possible"` whatever its `p`. In observe, so is one about a delivered response that the page wrote no state
+  from and was not seen to show (1.0.0), whatever its `p`. The event does not say which
+  of the three it is, but a `"possible"` one whose `p` is at or above `gates.report` was either decided late or about a
+  response the page ignored. (What the app itself is told about the time the model was loading is more since
+  1.0.0, in every mode and at its own tier: none of that is sent, nor are uncaught errors, their text or their count.) Nothing about
   the page)
 
 #### `summary` event
@@ -316,14 +324,16 @@ Counts are deltas since the view's previous event.
 
 ### Volume
 
-The built-in model takes up to 30 decisions a minute (`model.maxDecisionsPerMinute`), and in `0.2.2` and earlier
-every one of them was sent as a `decision` record with its answers, gates and shadow fields, so a busy tab left open kept
-uploading for as long as it stayed open. Two defaults bound the routine part of that. Neither changes a count, and
-neither ever drops a detection:
+The text model takes up to 30 decisions a minute (`model.maxDecisionsPerMinute`). Reflex, the default engine since 1.0.0,
+has no such limit: it decides every salient situation, and counts them all. What is sent stays within the measurements
+below, which were made at 30 a minute. In `0.2.2` and earlier every decision
+was sent as a `decision` record with its answers, gates and shadow fields, so a busy tab left open kept uploading for as
+long as it stayed open. Three limits bound that, with either model. None changes a count:
 
-- **Detections are never sampled or capped.** Every `detect` event is sent with the `decision` record it points to,
-  and so is every decision whose top diagnosis is not `expected` (a near-miss below the report gate included), every
-  decision that ran an action or would have in shadow mode, and every veto.
+- **Detections are never sampled.** Every `detect` event is sent with the `decision` record it points to, and so is every
+  decision whose top diagnosis is not `expected` (a near-miss below the report gate included), up to **30 a minute**, as
+  many as the text model ever decided; the rest of that minute is counted only. Every decision that ran an action or would
+  have in shadow mode, and every veto, is always sent.
 - **`decisionSample` (default `0.25`):** of the routine decisions (top diagnosis `expected`, passive action, no veto),
   one in four is sent. The draw is a hash of the session id and the decision id (mixed, so every page sends close to
   that share), not a random number at decision time.
@@ -333,19 +343,19 @@ neither ever drops a detection:
   their cost grows with how long a busy tab stays open, not with how many decisions it takes (see the table).
 
 `summary.counts` count every decision, detection, action and veto whatever was sampled, and `summary.telemetry`
-says how many decisions' records were sent (`decisionRecords`), and how many routine ones were sampled out
-(`decisionsSampledOut`) and capped (`decisionsCapped`), so a collector can scale what it received.
-`telemetry: { decisionSample: 1, maxDecisions: Infinity }` sends every record (your own collector, debugging).
+says how many decisions' records were sent (`decisionRecords`), how many routine ones were sampled out
+(`decisionsSampledOut`), and how many were over a limit (`decisionsCapped`), so a collector can scale what it received.
+`telemetry: { decisionSample: 1, maxDecisions: Infinity }` sends every routine record too (your own collector, debugging).
 
 How much that is, measured in CI ([RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#10-release-030-beta0-first-load-and-telemetry-volume-ci) §10)
-by `test/telemetry.test.ts` "an hour at the built-in model's maximum rate": one page, 30 decisions a minute for a
+by `test/telemetry.test.ts` "an hour at the built-in model's maximum rate" (the text model's limit): one page, 30 decisions a minute for a
 simulated hour (1,800 decisions from a scripted decider, not the model; situation text off), all bytes of all
 request bodies counted:
 
 | decisions | defaults (`0.3.0-beta.0`: CI run 38471973596 with the detection tiers, and the release candidate's runs 38485063587, 38485289326 and 38488753971) | `decisionSample: 1, maxDecisions: Infinity` (every record, as in `0.2.2` and earlier) |
 |---|---|---|
 | all routine | 250.9 to 252.2 KB in 157 to 167 requests (which routine decisions are sampled, and so how many requests, follows the random session id) | not measured |
-| every one a detection | 2,068.5 KB in 361 requests: every record (detections are never sampled or capped) | 2,068.5 KB in 361 requests |
+| every one a detection | 2,068.5 KB in 361 requests: every record (30 a minute is the limit) | 2,068.5 KB in 361 requests |
 | of which `summary` events | 61 summaries, 40.7 KB (routine) and 42.2 KB (detections) | 61 summaries, 42.2 KB |
 
 The summaries are 1.4 KB an hour larger than in CI run 38465242176 (39.3 / 40.8 KB): each carries the new
@@ -354,8 +364,8 @@ The summaries are 1.4 KB an hour larger than in CI run 38465242176 (39.3 / 40.8 
 A page where every decision is a detection sends every record, as `0.2.2` did: the detections are what the
 diagnostics are for. A page whose decisions are routine costs about 40 KB an hour in summaries after the cap, plus
 the batch envelopes, for as long as it stays open and keeps deciding; the test fails if that case reaches 300 KB. A
-real page takes far fewer decisions than this (only salient situations go to the model), so these are ceilings, not
-typical volumes.
+real page takes far fewer decisions than this (only salient situations go to the model), so with the text model these are
+ceilings, not typical volumes. With Reflex the limit of 30 detections a minute keeps them ceilings.
 
 ### Transport
 
@@ -429,24 +439,36 @@ New in `0.3.0-beta.2` (2026-10-25). A **visit** is a run of page views with no g
   `genclass.analytics.endpoint` with your own endpoint and no token), holding `{ "v": <visit id>, "t": <time of the
   last page view or event, ms>, "r": 1 }`. The visit id is 16 random hex characters (`crypto.getRandomValues`). A page
   view more than 30 minutes after `t`, or a page load that comes from another site or from a link with utm values,
-  starts a new visit with a new id. `r` only says that this browser had a visit before, which is all "new or
+  starts a new visit with a new id. From `0.3.4`, coming back from a payment or sign-in page (Stripe,
+  PayPal, Google sign-in, GitHub and others in a fixed list, or an address that starts with `auth.`, `login.`,
+  `checkout.` or the like) within those 30 minutes goes on with the visit, and so does reloading a page.
+  `r` only says that this browser had a visit before, which is all "new or
   returning" means: there is no visitor id. It is written only while analytics run (so never with any opt-out below,
   GPC or on a local host by default) and `runtime.analytics.stop()` removes it. With storage blocked, a visit lasts
   the page load and `returning` is not sent.
 - **Where a visit came from**, on the view that opened it: the referring site's host only (`google.com`, never its
   path or query; your own site is not a source), and the `utm_source`, `utm_medium` and `utm_campaign` values of the
-  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). No other query
-  parameter is read.
+  page's URL, cleaned (the rules are under the [`interactions` event](#interactions-event) above). From
+  `0.3.4`, a value with an `@` in it, an e-mail address, is not sent. No other query parameter is read.
 - **The device class, browser family and OS family**, from the user agent and its hints, as one of the buckets listed
   under the [`interactions` event](#interactions-event) above. The user agent string itself is never sent.
 - **The country** is the collector's own coarse `request.cf.country` (two letters), as for every batch, counted once
-  per visit.
+  per visit and kept with it (below).
 
-The collector keeps per visit only a hash of the app's token and the visit id (never the id itself), when it started
-and was last seen, its entry and exit page, its number of page views and the routes of its first 50 page views in
-order, and deletes it 90 days after the visit started. That is what the dashboard's entry and exit pages, pages per
+The collector's row for a visit holds only a hash of the app's token and the visit id (never the id itself), when it
+started and was last seen, its entry and exit page, its number of page views, the routes of its first 50 page views in
+order and of the pages it reached for the first time after those, whether the first of them was a reloaded tab, where it
+came from (the `utm_source` value, one with a dot only when it is a site GenClass knows, since it may be an e-mail
+address; else the referring host, else direct; or that it was a script, not a person), its country and whether the
+browser had visited before; never the visitor's e-mail address, IP address or city, and no name unless the app puts one
+in a page's path or a link. It is deleted 90 days after the visit started.
+That is what the dashboard's entry and exit pages, pages per
 visit and **funnels** come from: an app defines up to 5 funnels of 2 to 6 routes on its dashboard (stored with the
-app), and each step counts the visits that reached the steps before it in that order.
+app), and each step counts the visits that reached the steps before it in that order. The app's owner can also mark
+pages that mean a purchase, a sign-up, a sent form or a booking, or a key page: the visits that reached them are
+counted, and the latest are described ("a new visitor from ChatGPT, in Canada"). When exactly one recording
+([Live Watch](#live-watch-and-recordings-beta)) fits such a visit (the same page reached, the same country where both
+are known, started within 3 minutes) and no other such visit from that country was going on, the dashboard links it.
 
 **Never recorded:** element text, labels, `alt`, `title`, placeholders, input values or what was typed, mouse
 coordinates, the order or timing of clicks, the query string or fragment (beyond the three utm values), the
@@ -458,8 +480,8 @@ events inside `[data-genclass-ignore]` are not counted.
 
 They never reach the model or a decision: they are recorded by their own listeners (a separate file the runtime loads
 only when analytics are on), outside GenClass's event log, and change nothing on the page in any mode. The
-maintainers use `interactions` events only for the app's dashboard and its export, never for model training or
-evaluation.
+maintainers use `interactions` events only to show the app's owner their own app (the dashboard, the email reports, the
+`genclass` command and the export), never for model training or evaluation.
 
 **After consent:** `runtime.analytics.start()` turns them on later (for example once a visitor accepts analytics in
 your consent banner), `runtime.analytics.stop()` turns them off, drops the counts not sent yet and removes the visit
@@ -468,14 +490,19 @@ flag from `localStorage`.
 
 ### Live Watch and recordings (beta)
 
-New in `0.3.0-beta.8`. **Off by default.** An app turns it on for its own dashboard's Live Watch
-and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
+New in `0.3.0-beta.8`. **Off by default in the library; the setup turns it on**, for the app's own dashboard's Live
+Watch and Recordings ([docs/runtime/LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)):
 
 ```ts
 GenClass.init({ token: "gc_…", watch: true });
 ```
 
-(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). **Unlike the
+(also `data-watch="on"`, `<meta name="genclass" content="watch=on">`, `window.GENCLASS_CONFIG.watch`). From `0.3.2`,
+`npx @genclass/runtime init` (and `npx genclass`, from genclass 0.3.28) writes that option when it gives an app its
+first token, and says so before it writes anything. `--no-watch` leaves it out, and `npx genclass live off` (or
+`init --no-watch`) takes it out later. The prompts and script tags on genclass.dev have it too. An app that was set up
+before stays as it is, also when its package is updated, until its developer adds the option (`npx genclass live on`).
+Say in your privacy page that visits are recorded. **Unlike the
 rest of this page, it sends page text.** It records what the visitor's screen shows, as structure, not video: the
 page's elements, attributes, text and styles, image and stylesheet addresses, the text of each stylesheet the page
 can read (once per recording, so a replay never loads it from the app again) and the page's address without its query,
@@ -497,14 +524,43 @@ Also new in `0.3.0-beta.11`: **a flag says what it was**, so the dashboard can n
 counting them. An error's flag carries the error's name, the first 120 characters of its message and its place as
 `file:line`; a GenClass finding's flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime
 words it (`GET /api/search was answered.`) and whether it was a possible one. **An error's message is text your app
-wrote**: it goes through the recorder's masking (e-mail addresses and runs of 9 or more digits are dots, query values
-are `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
+wrote**: it goes through the recorder's masking (e-mail addresses, runs of 9 or more digits and, after `0.3.2`, what
+was typed on this page are dots, what looks like a token or follows a secret's name is `•••`, query values are `…`),
+and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis only.
+
+From `0.3.5`: **a live fix that ran is marked in the recording**, with two words from GenClass's own lists: what it did
+(`discard`, `coalesce`, ...) and the problem it answered (`stale`, `duplicate`, ...). No page text. `observe` fixes
+nothing, so it never sends one.
+
+The app's owner can make **a public link to a few seconds of a recording**. By default its words are dots except on
+buttons, its images are grey boxes, and nothing says whose app it is; the owner sees exactly that clip before the link
+exists. A link ends when they delete it or its recording, and after 30 days at most
+([LIVE-WATCH.md, section 15](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)).
 
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
-value, anything in a password, card or one-time-code field, the query string or fragment. Typed values are dots of the
-same length (at most 24) unless a field or an ancestor has `data-genclass-unmask`; e-mail addresses and runs of 9 or
-more digits in any text are dots; `data-genclass-mask` makes an element's text dots, `data-genclass-block` keeps only
-its box, and `watch: { maskText: true }` makes every text dots. `watch: { sample: 0.25 }` records a share of visits.
+value, anything in a password, card or one-time-code field (with `data-genclass-unmask` too). **What someone types is
+dots** of the same length (at most 24) unless the field or an ancestor has `data-genclass-unmask`: a field's value,
+the text in an editor (`contenteditable`, `role="textbox"`, `designMode`, the lines Monaco, CodeMirror, Ace and xterm
+draw), and what the app shows again of a text typed on the same page, as text, in an attribute or in an error. One
+typed word inside a longer text, a short piece (under 12 letters) of a longer one, other capitals, what is typed in an
+iframe, and what is shown after the next page load are page text, and so is a password, a card or a code that your app
+shows outside its field (a card preview): put `data-genclass-mask` on them. E-mail addresses and runs of 9 or more
+digits in any text, a phone number with its area code in brackets included, are dots; `data-genclass-mask` makes an
+element's text dots, `data-genclass-block` keeps only its box, and `watch: { maskText: true }` makes every text dots.
+`watch: { sample: 0.25 }` records a share of visits.
+
+A link and a form keep where they lead, without query and fragment (of `mailto:`, `tel:` and `sms:` the scheme only).
+Images and styles keep the query their service reads, without the parameters that look like a secret or an e-mail
+address; one that needs its signature does not load in the replay. In links and in the page's own address the parts of
+a path that look like a token are `•••`; an image's or a style's path is sent, because the replay loads it. Of
+`<meta>`, only the contents a replay needs (`viewport`, `color-scheme`, `theme-color`); in other attributes tokens,
+long texts and JSON are hidden, but names and ids (`id`, `class`, `name`, `for`, `role`, `aria-controls`) are sent as
+they are. What looks like a token is a best effort: a short secret under a harmless name is sent. **Up to `0.3.2`**
+only a field's own value was dots: text typed in an editor, whole addresses with their query, `<meta>` contents and
+`data-*` values were sent as the page had them. Update to stop it; recordings made before keep what they hold until
+they are deleted (30 days, or by you on the dashboard).
+([LIVE-WATCH.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md) section 1 has the
+whole list.)
 
 It needs telemetry on and the app's token (or your own `telemetry.endpoint`); every opt-out below and Global Privacy
 Control turn it off. One `sessionStorage` entry (`genclass.watch.<token>`) keeps the tab's recording id for 30 idle
@@ -578,7 +634,9 @@ or at https://genclass.dev/start.
   token is created) can see aggregated diagnostics for that token (decisions, detections by diagnosis, possible
   detections (the `detect` events with `tier: "possible"`, shown apart), actions, the app's hostnames, top routes and
   protected functions, model load, backend and latency, versions; with interaction analytics on, page views, visits,
-  their sources, devices, countries, entry and exit pages and the app's funnels) and its recent detections. Dashboard
+  their sources, devices, countries, entry and exit pages, the app's funnels, how many visits reached the pages its
+  owner marked, and for the latest of those visits when it was, its source, its country, whether the browser had
+  visited before and the recording that fits it) and its recent detections. Dashboard
   data is also deleted after 90 days (visits after 90 days on every plan). From runtime `0.3.0-beta.5` it also shows
   the measured visual checks' counts per check and page and their runtime fixes, as their own kind ("measured
   check"), never as model detections.
@@ -595,10 +653,21 @@ or at https://genclass.dev/start.
   approved its changes (or passed `--yes`): it sends one request, `POST https://genclass.dev/api/projects` with
   `{ "name": <package.json name, at most 80 characters> }`. The collector keeps one record per project: the token,
   that name, the creation time, the times of the first and the last batch, a SHA-256 hash of the dashboard secret
-  (never the secret itself) and, when the app belongs to a genclass.dev account, that account. Project records have
+  (never the secret itself) and, when the app belongs to a genclass.dev account, that account; with interaction
+  analytics on, also its funnels, the pages its owner marked, and the firsts and round numbers it reached (its first
+  purchase, 100 visits).
+  Project records have
   no automatic expiry; the aggregated dashboard data does (90 days). To delete a project and its dashboard data,
   write to the contact in [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) with the
   token.
+- Since `0.3.1`, once `init` has written its changes into an app with a token (any token: `--token`, one it created,
+  one already in `.genclass.local`), it sends one more request, `POST https://genclass.dev/api/v1/installed` with
+  `{ "token", "framework", "runtime", "mode" }`: the token, the framework it found (its label, at most 40
+  characters), this CLI's version and the `--mode` given, if any. Nothing of the app's code, files or pages. The app's
+  Get started page and dashboard then say "Installed. Now publish it" instead of waiting with no word of why: a page
+  on a local host sends nothing (above). The collector keeps one record per app (those fields, the first and newest
+  report's times and a count), deleted with the app. Not sent with `--dry-run`, `--no-network`, or on a run that had
+  nothing to write; a failed request changes nothing about the run.
 - An app can also belong to an optional **genclass.dev account** (a passkey, Google, an email and password, or GitHub
   sign-in), which opens its
   dashboard at `https://genclass.dev/account/apps/<id>` for the signed-in owner; an existing dashboard link can be
@@ -646,17 +715,14 @@ section 4.5.
   batch and the visitor's coarse **country** (two letters, from Cloudflare). It does not store IP addresses, user
   agents, cookies or any request header, and it drops unknown fields.
 - **Use:** model evaluation and training by the GenClass maintainers (never `interactions` events: those are only for
-  the app's dashboard and export), and, for batches that carry a token, that app's dashboard. For an app in a
-  genclass.dev account (any plan, Free included), also what that account's owner turns on: an export of the app's stored
-  batches, and forwarding of each likely detection (problem type, confidence, trigger, page route, versions, time; never
-  page text) to the services the owner chose. Combined totals across the apps in genclass.dev accounts are shown on
-  genclass.dev's home page and updated once a day: how many problems GenClass found, how many of its actions ran and
-  were not undone, and the share of problems that were the same request or change repeated. They are counts only, from
-  public hosts, with test and preview hosts left out; no app, site, page or visitor is named. Not sold, not used for
+  the app's dashboard and export), and, for batches that carry a token, that app's dashboard. For an app in a genclass.dev account (any plan, Free included), also what that account's owner
+  turns on: an export of the app's stored batches, and forwarding of each likely detection (problem type, confidence,
+  trigger, page route, versions, time; never page text) to the services the owner chose. Not sold, not used for
   advertising.
 - **Retention:** 90 days. An R2 lifecycle rule (`expire-90d`, prefix `events/`) deletes every stored batch 90 days after it
   was written. For an app on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise), a copy of
-  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days), and
+  each batch is kept for its export under `export/<token>/` for up to 1 year (another lifecycle rule, 366 days; for the
+  other apps in an account only its name, the time received and the versions, for the same 90 days), and
   its dashboard data for up to 1 year; both are deleted 30 days after a paid period ends (when a grant ends, for
   Enterprise), and at once when the app or its account is deleted. The maintainers may change this later; changes are
   recorded in the [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md).
@@ -673,7 +739,7 @@ GenClass.init({
     endpoint: "https://…",          // default DEFAULT_TELEMETRY_ENDPOINT
     sample: 0.25,                    // fraction of page loads that send (default 1)
     decisionSample: 1,               // 0.3.0: share of routine decisions whose record is sent (default 0.25; counts stay exact)
-    maxDecisions: 1_000,             // 0.3.0: most routine decisions' records per page load (default 200; Infinity: no cap; detections never capped; 0.2.x sends every record)
+    maxDecisions: 1_000,             // 0.3.0: most routine decisions' records per page load (default 200; Infinity: no cap; 0.2.x sends every record)
     flushMs: 10_000,                 // batch interval
     maxBatch: 100,                   // events per request
     include: { situation: true },    // also send the redacted situation text (default: off)

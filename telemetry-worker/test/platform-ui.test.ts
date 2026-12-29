@@ -1366,7 +1366,7 @@ describe("platform views: what the review found", () => {
             read.push(u);
             return list;
           },
-          play: async (id: string, at: number, given?: unknown) => {
+          play: async (id: string, at: number, _share?: boolean, given?: unknown) => {
             played.push([id, at]);
             passed.push(given);
           },
@@ -1398,7 +1398,8 @@ describe("platform views: what the review found", () => {
     await until(() => note().textContent!.startsWith("Could not"), "the failure");
     expect(note().textContent).toBe("Could not read Live Watch's list of recordings. Try again.");
     expect(played).toHaveLength(1);
-    expect(read).toEqual([API, API, API]);
+    // asked for by its id, so a recording past the list's first page is found too
+    expect(read).toEqual(Array(3).fill(`${API}?rec=${REC}`));
     await p.close();
   });
 

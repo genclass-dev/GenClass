@@ -201,7 +201,7 @@ export function sfc32(seed: number): () => number {
 /**
  * Install virtual time on `w` (the page window). Returns the loop. Must run before any page script (init script).
  */
-export function installTime(w: Window & typeof globalThis, opts: { epoch: number; randomSeed: number }): VirtualLoop {
+export function installTime(w: Window & typeof globalThis, opts: { epoch: number; /** How far the visitor's clock is off, as far as the runtime can tell (ms). */ skew: number; randomSeed: number }): VirtualLoop {
   const g = w as unknown as Record<string, unknown>;
   const RealMC = w.MessageChannel;
   const loop = new VirtualLoop(RealMC);
@@ -404,6 +404,7 @@ export function installTime(w: Window & typeof globalThis, opts: { epoch: number
   const perfNow = () => loop.now;
   try {
     Object.defineProperty(w.performance, "now", { value: perfNow, configurable: true, writable: true });
+    Object.defineProperty(w.performance, "timeOrigin", { value: epoch + opts.skew, configurable: true });
   } catch {
     /* ignore */
   }
@@ -461,6 +462,8 @@ export function installTime(w: Window & typeof globalThis, opts: { epoch: number
   track(w.Response?.prototype, ["json", "text", "arrayBuffer", "blob", "formData", "bytes"]);
   track(w.Request?.prototype, ["json", "text", "arrayBuffer", "blob", "formData", "bytes"]);
   track(w.Blob?.prototype, ["text", "arrayBuffer", "bytes"]);
+  // axios (since 1.2x) reads its XSRF cookie through the Cookie Store before it sends an XMLHttpRequest
+  track((w as unknown as { CookieStore?: { prototype: object } }).CookieStore?.prototype, ["get", "getAll", "set", "delete"]);
   track((w as unknown as { ReadableStreamDefaultReader?: { prototype: object } }).ReadableStreamDefaultReader?.prototype, ["read"]);
 
   // FileReader completes on real time: count each read as native work until its loadend
@@ -502,7 +505,7 @@ export function installTime(w: Window & typeof globalThis, opts: { epoch: number
     const focus = HP.focus!;
     HP.focus = function (this: HTMLElement, o?: FocusOptions) {
       return focus.call(this, { ...(o ?? {}), preventScroll: true });
-    };
+    } as AnyFn;
     const EP = w.Element.prototype as unknown as Record<string, unknown>;
     for (const n of ["scrollIntoView", "scrollIntoViewIfNeeded", "scrollTo", "scroll", "scrollBy"]) if (typeof EP[n] === "function") EP[n] = () => undefined;
     const WG = w as unknown as Record<string, unknown>;

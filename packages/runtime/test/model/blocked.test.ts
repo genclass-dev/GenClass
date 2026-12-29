@@ -2,13 +2,13 @@
 // load error (plus the page's and the worker's securitypolicyviolation events), the host puts it in status.blocked,
 // and the runtime prints one warning that names the blocked origin and the fix (Troy trial, 2026-10-09: the model
 // failed with a bare "Failed to fetch" at info level under `connect-src 'self'`).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRuntime } from "../../src/index.js";
 import { blockedFetch, blockedMessage, violationOf } from "../../src/model/blocked.js";
 import { createModelHost, type WorkerLike } from "../../src/model/host.js";
 import type { FromWorker, ToWorker } from "../../src/model/protocol.js";
 import type { DecisionProvider, ModelStatus } from "../../src/types.js";
-import { FakeClock, FakeServer, makeGlobal } from "../helpers.js";
+import { drain, FakeClock, FakeServer, makeGlobal } from "../helpers.js";
 
 const CARD = "https://cdn.jsdelivr.net/npm/@genclass/runtime-model@0.2.0/files/model.json";
 const CARD_ERR = `model card download failed for ${CARD}: Failed to fetch`;
@@ -131,11 +131,13 @@ describe("runtime warning", () => {
     return { decider, warn, info };
   };
 
-  it("a blocked model download prints ONE warning naming the origin and the fix (and no bare 'Model unavailable')", () => {
+  it("a blocked model download prints ONE warning naming the origin and the fix (and no bare 'Model unavailable')", async () => {
     const { decider, warn, info } = run();
     const blocked = { url: CARD, origin: "https://cdn.jsdelivr.net", csp: true, directive: "connect-src" };
     decider.set({ state: "error", error: CARD_ERR, blocked });
     decider.set({ state: "error", error: CARD_ERR, blocked }); // a retry fails the same way
+    await vi.waitFor(() => expect(warn).not.toEqual([])); // the sentence is a lazy file (src/model/why.ts)
+    await drain();
     expect(warn.length).toBe(1);
     expect(warn[0]).toContain("[GenClass] The model could not load: https://cdn.jsdelivr.net was blocked by this page's Content-Security-Policy (connect-src)");
     expect(warn[0]).toContain("fetch-model");
