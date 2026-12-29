@@ -296,7 +296,7 @@ being green, and `check.fail_on_baseline: true` makes it count like any other.
   and a workflow with path filters does not run at all. So the app looks run by run, the most recent first, starting
   with the workflow that uploaded the pull request's own race files, and takes the first commit whose race files it
   can read. A workflow whose two most recent runs uploaded none is not asked further back; a cancelled run does not
-  count as one of the two.
+  count as one of the two, and at most two cancelled runs of a workflow without race files are asked.
 - **What it costs.** Nothing for a pull request with nothing flagged: the default branch is only read to compare.
   Otherwise two lists of the branch's last finished runs (those a push started, and its schedule's), at most ten of
   them asked for their artifacts, and the race files of one commit under the same limits as a pull request's own
@@ -508,7 +508,7 @@ uninstalls goes up by one, and says nothing about who left.
 | Workflow runs per commit | The first 100 GitHub lists are looked at. The artifacts of at most 30 finished runs are asked for: the most recently finished first, and one run of every workflow before a second run of any. The workflow of the run whose end started the review is asked first, also when that run is not among the 100. Of two runs of one workflow that uploaded the same artifact name, the one that finished last is read |
 | Findings remembered per pull request | 100. A finding that is flagged keeps its number. With more than 100 flagged at once, the rest are counted in the comment and the check ("N more findings flagged at this commit are not listed") and count for `check.fail_on` |
 | Tests named per finding | 5 kept, the first 3 in its row; the rest are counted. The race report in the fold lists every test |
-| The baseline | Two lists of the default branch's finished workflow runs: the last 100 a push started, and the last 100 its schedule started. At most 10 are asked for their artifacts, the most recent first and the workflow of the pull request's own race files before the others; a workflow is passed over after two of its runs that were not cancelled showed none. The first commit with race files that can be read is used. At most 20 requests, and for the commit that is read the same limits as above on artifacts, race files and signatures. Kept in memory for 2 minutes. Not read in the last 9 seconds of a webhook's 20 |
+| The baseline | Two lists of the default branch's finished workflow runs: the last 100 a push started, and the last 100 its schedule started. At most 10 are asked for their artifacts, the most recent first and the workflow of the pull request's own race files before the others; a workflow is passed over after two of its runs that were not cancelled showed none, and its cancelled runs after two of those did. The first commit with race files that can be read is used. At most 20 requests, and for the commit that is read the same limits as above on artifacts, race files and signatures. Kept in memory for 2 minutes. Not read in the last 9 seconds of a webhook's 20 |
 | `ignore` | 30 entries; a kind of at most 80 characters and an operation of at most 160, with at most one `*` |
 | Comment and check size | 60,000 characters; a longer report is shortened and says so |
 | Settings file | 16 KB |

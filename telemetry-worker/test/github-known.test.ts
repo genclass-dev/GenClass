@@ -693,7 +693,7 @@ describe("github app: what the default branch has too (src/github/review.ts head
 
   it("a comparison that is not whole says so; one that finds nothing says that; one finding is spoken of as one", async () => {
     const part = await review(HEAD, { base: { sha: BASE1, inputs: ON_BASE, incomplete: true } });
-    expect(renderSummary(part.m)).toContain("They are not counted as new and get no inline comment. Not all of the default branch's race files could be read: a finding that is there may be listed as new, and one already fixed there as still there.");
+    expect(renderSummary(part.m)).toContain("They are not counted as new and get no inline comment. Some of the default branch's race files may not have been read: a finding that is there may be listed as new, and one already fixed there as still there.");
     const nothing = await review(seeds(T_CART, 2, [FAILING]), { base: { sha: BASE1, inputs: ON_BASE } });
     expect(renderSummary(nothing.m)).toContain("Compared with the default branch's race files at `ddddddd`: this finding is not flagged there.");
     expect(nothing.state.base).toBe(BASE1);
@@ -1077,11 +1077,26 @@ describe("github app: the race files of the default branch (src/github/evidence.
     const real = skipped.addBaseRun(BASE1, undefined, { created_at: minute(1) });
     expect((await baseline(skipped).read()).sha).toBe(BASE1);
     expect(asked(skipped)).toEqual([real.id, real.id]);
-    // a cancelled run may have ended before its upload: it is asked, and is not one of the two
-    const stopped = fakeGithub();
-    for (let i = 5; i < 9; i++) stopped.addBaseRun(`${i}`.repeat(40), {}, { created_at: minute(i), conclusion: "cancelled" });
-    stopped.addBaseRun(BASE1, undefined, { created_at: minute(1) });
-    expect(await baseline(stopped).read()).toMatchObject({ sha: BASE1, incomplete: false });
+  });
+
+  it("a cancelled run may have ended before its upload: it is not one of the two, and a branch full of them does not use up the asking", async () => {
+    const few = fakeGithub();
+    for (let i = 5; i < 7; i++) few.addBaseRun(`${i}`.repeat(40), {}, { created_at: minute(i), conclusion: "cancelled" });
+    few.addBaseRun(BASE1, undefined, { created_at: minute(1) });
+    expect(await baseline(few).read()).toMatchObject({ sha: BASE1, incomplete: false });
+    // each merge cancelled the run before it: two of the twelve are asked, then the runs that were not cancelled
+    const many = fakeGithub();
+    for (let i = 10; i < 22; i++) many.addBaseRun(BASE2.slice(2) + i, {}, { created_at: minute(i), conclusion: "cancelled" });
+    const whole = many.addBaseRun(BASE1, undefined, { created_at: minute(1) });
+    expect(await baseline(many).read()).toMatchObject({ sha: BASE1, incomplete: true });
+    expect(asked(many)).toHaveLength(BASELINE_WORKFLOW_MISSES + 2);
+    expect(asked(many).slice(-2)).toEqual([whole.id, whole.id]);
+    // nothing found, and cancelled runs that were not asked: it is not said that there is none
+    many.runs.set(REPO.full_name, many.runs.get(REPO.full_name)!.filter((r) => r !== whole));
+    expect(await baseline(many).read()).toEqual({ sha: null, ci: null, incomplete: true });
+    // a cancelled run that did upload counts like any other
+    many.addBaseRun(BASE3, undefined, { created_at: minute(30), conclusion: "cancelled" });
+    expect(await baseline(many).read()).toMatchObject({ sha: BASE3, incomplete: false });
   });
 
   it("a busy branch: runs that other events start do not hide the push that has race files, and a list GitHub cut is not taken for all there is", async () => {
@@ -1103,6 +1118,23 @@ describe("github app: the race files of the default branch (src/github/evidence.
     // found among them, what is older does not matter
     deep.addBaseRun(BASE3, undefined, { created_at: at(130), workflow_id: 2 });
     expect(await baseline(deep).read()).toMatchObject({ sha: BASE3, incomplete: false });
+  });
+
+  it("one list ends long before the other: a run GitHub did not list may be more recent than the commit that was read, and the read is not whole", async () => {
+    const at = (i: number): string => `2026-10-13T${String(8 + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00Z`;
+    const gh = fakeGithub();
+    gh.addBaseRun(BASE1, undefined, { created_at: at(0) });
+    // the nightly run has more recent race files, behind a hundred runs of a schedule of every few minutes
+    gh.addBaseRun(BASE2, undefined, { created_at: at(5), workflow_id: 2, event: "schedule" });
+    for (let i = 10; i < 110; i++) gh.addBaseRun(BASE2, OTHER(), { created_at: at(i), workflow_id: 3, event: "schedule" });
+    expect(await baseline(gh).read()).toMatchObject({ sha: BASE1, incomplete: true });
+    // a push after the oldest run on that list: nothing that is missing is more recent
+    gh.addBaseRun(BASE3, undefined, { created_at: at(60) });
+    expect(await baseline(gh).read()).toMatchObject({ sha: BASE3, incomplete: false });
+    // GitHub counts runs and lists none of them
+    const empty = fakeGithub({ answer: (c) => (c.query.get("event") === "schedule" ? json({ total_count: 3, workflow_runs: [] }) : undefined) });
+    empty.addBaseRun(BASE1);
+    expect(await baseline(empty).read()).toMatchObject({ sha: BASE1, incomplete: true });
   });
 });
 

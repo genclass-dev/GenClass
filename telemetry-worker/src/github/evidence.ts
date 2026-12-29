@@ -127,6 +127,8 @@ type Run = WorkflowRunInfo & { workflow: number; at: string; ended: string };
 const NO_JOBS: readonly string[] = ["skipped", "action_required", "startup_failure"];
 /** Two of GitHub's timestamps (ISO 8601 in UTC, so the order of the text is the order in time), the later one first. */
 const later = (a: string, b: string): number => (a < b ? 1 : a > b ? -1 : 0);
+/** In the place of a timestamp GitHub did not give: later than every one it gives. */
+const UNKNOWN_TIME = "9999";
 /** A failure that ends the whole job, not the reading of one run or one artifact. */
 const fatal = (e: unknown): boolean => e instanceof GithubError && (e.kind === "rate_limited" || e.kind === "unauthorized" || e.kind === "budget");
 const megabytes = (bytes: number): number => Math.round(bytes / 1024 / 1024);
@@ -456,7 +458,8 @@ export interface BaselineEvidence {
   /**
    * Some of the default branch's race files may have gone unread: of the commit that was read, or of a more recent
    * one whose files could not be read (an expired artifact, a failed download), or because the looking stopped at
-   * its limit on requests. With no commit read, also when GitHub has older runs than it listed.
+   * its limit on requests or left out cancelled runs. Also when GitHub has runs it did not list, if one of those may
+   * be more recent than the commit that was read or no commit was read.
    */
   incomplete: boolean;
 }
@@ -475,9 +478,11 @@ export interface BaselineEvidence {
  * MAX_BASELINE_PROBES of them. Most commits of a default branch have none: a docs-only merge runs lint and no
  * end-to-end job, and a workflow with path filters does not run at all. So the looking follows workflows, not
  * commits: a workflow whose BASELINE_WORKFLOW_MISSES most recent runs showed no artifact with the name is passed over
- * from there on (a cancelled run is not one of them: it may have ended before its upload), and the runs of `o.prefer`
- * come first: the workflows whose runs uploaded the pull request's own race files, which on most repositories are the
- * ones that upload them for the default branch too.
+ * from there on, and the runs of `o.prefer` come first: the workflows whose runs uploaded the pull request's own race
+ * files, which on most repositories are the ones that upload them for the default branch too. A cancelled run may have
+ * ended before its upload, so it is not one of those misses. After as many cancelled runs without the artifact only
+ * the workflow's other runs are asked (`incomplete` says so): on a busy branch, where each merge cancels the run
+ * before it, they would use up the asking.
  *
  * The first run that shows such an artifact names the commit. That commit's runs are then read by ciEvidence itself,
  * so the same caps hold (artifacts, bytes, files, signatures) and the same rule picks one artifact of two with one
@@ -495,12 +500,15 @@ export async function baselineEvidence(gh: GithubClient, repo: string, base: { b
   const left = (): number => MAX_BASELINE_CALLS - (gh.calls() - before);
   const runs: { id: number; sha: string; workflow: number; at: string; raw: Obj }[] = [];
   const ids = new Set<number>();
-  // GitHub has older runs than it listed
-  let cut = false;
+  // GitHub has older runs than it listed: the unlisted ones are from before this time ("": every run is listed)
+  let unlisted = "";
   for (const event of BASELINE_EVENTS) {
     const listed = obj(await gh.get(`${repo}/actions/runs`, { query: { branch: base.branch, event, status: "completed", per_page: MAX_BASELINE_RUNS, exclude_pull_requests: true }, maxBytes: 4 * 1024 * 1024 }));
     const all = Array.isArray(listed.workflow_runs) ? listed.workflow_runs : [];
-    if (typeof listed.total_count === "number" && listed.total_count > all.length) cut = true;
+    if (typeof listed.total_count === "number" && listed.total_count > all.length) {
+      const oldest = all.map((x) => text(obj(x).created_at, 30)).sort(later).at(-1) || UNKNOWN_TIME;
+      if (oldest > unlisted) unlisted = oldest;
+    }
     for (const r0 of all) {
       const r = obj(r0);
       const id = posInt(r.id);
@@ -517,11 +525,18 @@ export async function baselineEvidence(gh: GithubClient, repo: string, base: { b
   // a run in which no job ran uploaded nothing: it is not asked
   const order = [...runs.filter((r) => prefer.has(r.workflow)), ...runs.filter((r) => !prefer.has(r.workflow))].filter((r) => !NO_JOBS.includes(text(r.raw.conclusion, 20)));
   const misses = new Map<number, number>();
+  const stopped = new Map<number, number>();
   const tried = new Set<string>();
   let probes = 0;
   let incomplete = false;
   for (const r of order) {
     if (tried.has(r.sha) || (misses.get(r.workflow) ?? 0) >= BASELINE_WORKFLOW_MISSES) continue;
+    const without = r.raw.conclusion === "cancelled" ? stopped : misses;
+    if ((without.get(r.workflow) ?? 0) >= BASELINE_WORKFLOW_MISSES) {
+      // a cancelled run that is not asked: it may have race files all the same
+      incomplete = true;
+      continue;
+    }
     // Reading a commit's race files asks its run again and downloads its artifacts: those requests are kept back.
     // When the looking stops here, race files may be in a run that was not asked.
     if (probes >= MAX_BASELINE_PROBES || left() <= MAX_ARTIFACTS + 2) {
@@ -540,16 +555,19 @@ export async function baselineEvidence(gh: GithubClient, repo: string, base: { b
       continue;
     }
     if (!named) {
-      if (r.raw.conclusion !== "cancelled") misses.set(r.workflow, (misses.get(r.workflow) ?? 0) + 1);
+      without.set(r.workflow, (without.get(r.workflow) ?? 0) + 1);
       continue;
     }
     tried.add(r.sha);
     const ci = await ciEvidence(gh, repo, r.sha, settings, { runs: runs.filter((x) => x.sha === r.sha).map((x) => x.raw), maxCalls: left() });
-    if (ci.inputs.some((i) => !i.error && typeof i.content === "string" && parseRaces(i.content).ok)) return { sha: r.sha, ci, incomplete: incomplete || ci.incomplete };
+    if (ci.inputs.some((i) => !i.error && typeof i.content === "string" && parseRaces(i.content).ok)) {
+      // (one list may end long before the other: a run GitHub did not list can be more recent than this one)
+      return { sha: r.sha, ci, incomplete: incomplete || ci.incomplete || r.at < unlisted };
+    }
     // race files that could not be read are not a commit without race files: an older commit may stand in, and the review says so
     incomplete = incomplete || ci.incomplete;
   }
-  return { sha: null, ci: null, incomplete: incomplete || cut };
+  return { sha: null, ci: null, incomplete: incomplete || unlisted !== "" };
 }
 
 // --------------------------------------------------------------------------------------------- production

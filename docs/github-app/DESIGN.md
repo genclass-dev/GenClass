@@ -174,11 +174,15 @@ default, for a failing check. It still keeps a check from being green: something
   merge, a workflow with path filters: on this repository the race files were five commits back the day this was
   written), so counting commits back does not find it. The looking follows workflows instead: runs are asked for their
   artifacts by recency, at most ten, those of the workflow that uploaded the pull request's own race files first, and
-  a workflow whose two most recent runs showed none is passed over (a cancelled run does not count: it may have ended
-  before its upload). When none is found and GitHub had more runs than it listed, the review says that it may have
+  a workflow whose two most recent runs showed none is passed over. A cancelled run does not count as one of them: it
+  may have ended before its upload. After two cancelled runs without race files, a workflow's other cancelled runs are
+  left out, so that a branch whose merges cancel each other's runs does not use up the ten. When none is found and runs
+  were left out that may have them (cancelled ones, or ones GitHub did not list), the review says that it may have
   missed some, not that there are none. A commit whose artifact has expired is not a commit without findings: an older
-  one may stand in, and the review says what that can get wrong, both ways: a finding that is there listed as new, and
-  one already fixed there listed as still there.
+  one may stand in. The same goes for a cancelled run that was left out, and for a run GitHub did not list that may be
+  more recent than the commit that was read (a schedule of every few minutes fills its list in hours, and the pushes'
+  list goes back weeks). The review then says what that can get wrong, both ways: a finding that is there listed as
+  new, and one already fixed there listed as still there.
 - *Same reader.* The commit's files go through `ciEvidence` itself: the same caps, the same validator, the same
   choice between two artifacts of one name. A baseline is as untrusted as a pull request's artifact.
 - *Read only to compare.* Not at all when nothing is flagged, so a clean pull request costs nothing more. A client

@@ -929,7 +929,7 @@ function baselineLine(m: Pick<ReviewModel, "findings" | "unlisted" | "baseline" 
       ? `The default branch's race files were not read this time: what was compared with them at ${at} stands, and a finding first flagged since then is listed like any other.`
       : `No baseline was read: the default branch's race files could not be read this time, so ${alike}.`;
   }
-  const part = b.incomplete ? " Not all of the default branch's race files could be read: a finding that is there may be listed as new, and one already fixed there as still there." : "";
+  const part = b.incomplete ? " Some of the default branch's race files may not have been read: a finding that is there may be listed as new, and one already fixed there as still there." : "";
   // flagged there too, and still the pull request's own: reproducible here in a test that was checked there without it
   const spread = m.findings
     .filter((f) => open(f) && f.now?.beyond)
