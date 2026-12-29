@@ -136,7 +136,7 @@ opt in, changes how requests, responses and state writes proceed.
 
 genclass.dev is always the current version: we fix it in place, so there is nothing to upgrade. For the published
 packages, security fixes go into the newest release (and, for the runtime, the newest `0.2.x` release); upgrade to
-receive them. GenClass is pre-1.0.
+receive them.
 
 | package | supported |
 |---|---|

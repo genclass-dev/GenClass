@@ -39,7 +39,7 @@ import { monthOf } from "./usage.js";
 import { forgetHeat, heatAnswer, heatRetention, problemsAnswer, problemsOf, readAnswer, recProblems, saveVitals, storyAnswer } from "./watch-heat.js";
 
 export const WATCH_SCHEMA = "genclass-watch/1";
-/** The runtime that records (InitOptions.watch). */
+/** The runtime that records (InitOptions.watch), named in "or later" lines: it moves only when recording needs a newer one. */
 export const WATCH_RUNTIME = "0.3.5";
 export const MAX_BODY = 1024 * 1024;
 export const MAX_JSON = 8 * 1024 * 1024;
@@ -501,16 +501,24 @@ export interface RecordingRow {
   chunks: number;
   ended: number;
 }
+/** Visits per page of the list, and the visit an older page comes after (`last_at~rec`, the list's `older`). */
+const LIST_PAGE = 200;
+const BEFORE_RE = /^(\d{4}-\d\d-\d\dT[\d:.]+Z)~([0-9a-f]{16})$/;
 const COLS = "rec, started, last_at, device, w, h, country, city, entry, dur_ms, pages, clicks, flags, chunks, ended";
 
 /** What the Recordings and Live Watch tabs read first: the plan's answer, this month's count, the list, who is on now. */
-export async function watchList(db: D1Like, token: string, plan: Plan, now: Date, o: { upgradeUrl: string; bucket?: BucketLike; rec?: string | null }): Promise<Record<string, unknown>> {
+export async function watchList(db: D1Like, token: string, plan: Plan, now: Date, o: { upgradeUrl: string; bucket?: BucketLike; rec?: string | null; before?: string | null }): Promise<Record<string, unknown>> {
   const limit = recordingsLimit(plan);
   const since = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
+  // an older page of the list (`genclass sessions` reads all of them): what comes after the visit `before` names
+  const page = BEFORE_RE.exec(o.before ?? "");
   const [{ used, here }, rows] = await Promise.all([
     monthCount(db, token, now),
-    db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND last_at >= ? ORDER BY last_at DESC LIMIT 200`).bind(token, since).all<RecordingRow>(),
+    page
+      ? db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND last_at >= ? AND last_at <= ? AND (last_at < ? OR rec < ?) ORDER BY last_at DESC, rec DESC LIMIT ${LIST_PAGE}`).bind(token, since, page[1]!, page[1]!, page[2]!).all<RecordingRow>()
+      : db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND last_at >= ? ORDER BY last_at DESC, rec DESC LIMIT ${LIST_PAGE}`).bind(token, since).all<RecordingRow>(),
   ]);
+  const end = rows.results.length === LIST_PAGE ? rows.results[LIST_PAGE - 1]! : null;
   // a link to one recording (?rec=) that is older than the list goes: its row comes last, so the player can open it
   if (o.rec && REC_RE.test(o.rec) && !rows.results.some((r) => r.rec === o.rec)) {
     const one = await db.prepare(`SELECT ${COLS} FROM watch_recordings WHERE token = ? AND rec = ? AND last_at >= ?`).bind(token, o.rec, since).first<RecordingRow>();
@@ -523,7 +531,7 @@ export async function watchList(db: D1Like, token: string, plan: Plan, now: Date
   // `problems_pending`: recordings whose story the next read makes. Never a reason for the list to fail.
   // the first page's address is what a visitor's browser sent: cleaned like every page's name (src/names.mjs)
   for (const r of rows.results) if (r.entry) r.entry = pageName(r.entry);
-  const told = o.bucket ? await problemsOf(db, o.bucket, token, rows.results, since, now).catch(() => null) : null;
+  const told = o.bucket && !page ? await problemsOf(db, o.bucket, token, rows.results, since, now).catch(() => null) : null;
   const recordings = told ? rows.results.map((r) => (told.by.has(r.rec) ? { ...r, problems: recProblems(told.by.get(r.rec)!) } : r)) : rows.results;
   return {
     schema: WATCH_SCHEMA,
@@ -532,6 +540,7 @@ export async function watchList(db: D1Like, token: string, plan: Plan, now: Date
     plan: { id: plan.id, name: plan.name, live_watch: live, limit, used, used_here: here, resets: monthOf(now).resets },
     upgrade: live ? null : { plan: upsell?.name ?? null, trial_days: upsell?.trial_days ?? null, limit: upsell ? recordingsLimit(upsell) : null, url: o.upgradeUrl },
     recordings,
+    older: end ? `${end.last_at}~${end.rec}` : null,
     ...(told ? { problems_pending: told.pending } : {}),
     // who is on the site now, for Live Watch (only on a plan with it)
     live: live ? rows.results.filter((r) => r.last_at >= active && !r.ended).map((r) => r.rec) : null,
@@ -643,7 +652,7 @@ export async function watchApi(
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   }
   if (!get) return json(405, { ok: false, error: "method not allowed" });
-  if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl, bucket: env.BUCKET, rec: url.searchParams.get("rec") }));
+  if (sub === "") return json(200, await watchList(db, token, plan, now, { upgradeUrl, bucket: env.BUCKET, rec: url.searchParams.get("rec"), before: url.searchParams.get("before") }));
   if (sub === "/heat" && url.searchParams.get("part") === "problems") return json(200, await problemsAnswer(db, env.BUCKET, token, plan, now, url.searchParams));
   if (sub === "/heat" && url.searchParams.get("part") === "read") return json(200, await readAnswer(db, env.BUCKET, token, now, url.searchParams));
   if (sub === "/heat") return json(200, await heatAnswer(db, env.BUCKET, token, plan, now, url.searchParams, { upgradeUrl }));

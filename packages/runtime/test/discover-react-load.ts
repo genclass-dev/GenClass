@@ -22,3 +22,8 @@ export function loadReact(prod: boolean): ReactMods {
     process.env.NODE_ENV = env;
   }
 }
+
+/** react-dom/server for the React that loadReact loaded last (development build). */
+export function loadReactServer(): { renderToString(n: unknown): string; renderToStaticMarkup(n: unknown): string } {
+  return req("react-dom/server");
+}

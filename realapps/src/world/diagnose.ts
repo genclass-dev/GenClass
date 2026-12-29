@@ -7,6 +7,7 @@
 // relations, so they are finished in Node (src/harness/labels.ts) and flagged here with `why`.
 
 import type { NetRec } from "../shared/types.js";
+import type { Pushed } from "./net.js";
 import { keysOverlap, type Probe, type UserOpInfo } from "./probe.js";
 
 export interface Diag {
@@ -18,11 +19,20 @@ export interface Diag {
 
 const NOISE = /ResizeObserver loop|Script error\.|Non-Error promise rejection captured|AbortError|The operation was aborted|signal is aborted/i;
 
+/** What a data library's hook tells of a query beside its data ("Library.external0.dataUpdatedAt"): it changes with every
+ * answer, whoever's. */
+const OF_QUERY = /^\w+\.(state|external)\d+\.(is[A-Z]\w*|(data|error)UpdatedAt|(started|fulfilled)TimeStamp|fetchStatus|requestId|failure(Count|Reason)|errorUpdateCount)$/;
+
 /** Manifest weight of a "store.field..." path (top-level field, else store, else 1). */
 function weightOf(p: Probe, path: string): number {
   const w = p.cfg.weights ?? {};
-  const [store, field] = path.split(".");
-  return w[`${store}.${field}`] ?? w[store!] ?? 1;
+  const [store, field, ...more] = path.split(".");
+  const x = w[`${store}.${field}`] ?? w[store!];
+  if (x !== undefined || p.wired || p.own.names().includes(store!)) return x ?? 1;
+  // a store GenClass found by itself ("Search.state0.loading"): by the name of the field
+  if (OF_QUERY.test(path)) return 0.1;
+  const k = Object.keys(w).find((k) => k.includes(".") && [field, ...more].includes(k.split(".")[1]));
+  return k ? w[k]! : 1;
 }
 
 function superseded(p: Probe, u: UserOpInfo, now: number): boolean {
@@ -66,7 +76,17 @@ function failureOf(p: Probe, r: NetRec | undefined, now: number): string {
   }
   if (r.cause === "ratelimit" || r.cause === "overload") return clientRate(p, r.sig, now) >= 3 ? "overload" : "failing";
   if (r.cause === "bug") return "unusual";
+  if (r.cause === "refused") return "expected"; // the business said no: nothing is broken
   return streak >= 2 ? "failing" : "transient";
+}
+
+/** A message of a topic with marks: the page has it already, or has a later one about the same thing. */
+function pushed(ws: Pushed): Diag | undefined {
+  const f = ws.facts;
+  if (f?.copy) return { label: "duplicate", why: "message-copy" };
+  if (f?.older) return { label: "stale", why: "older-message" };
+  if (f?.held && ws.msg.type === "created") return { label: "duplicate", why: "message-in-list-already" };
+  return undefined;
 }
 
 /** Entity ids named in a WebSocket message. */
@@ -79,7 +99,16 @@ function msgEntity(m: Record<string, unknown>): string[] {
   return out;
 }
 
-export function diagnose(p: Probe, trigger: string, subject: Record<string, unknown>, now: number): Diag {
+/** What a decision is about, finer than its trigger: a pushed message, a failed write, a change shown before it was saved. */
+export function aboutOf(p: Pick<Probe, "ops">, trigger: string, subject: Record<string, unknown> | undefined): string {
+  const op = subject?.op === undefined ? undefined : p.ops.get(subject.op as number);
+  if (trigger === "delivery" && op?.kind === "ws") return "delivery.message";
+  if (trigger === "failure" && op?.method && op.method !== "GET") return "failure.write";
+  if (trigger === "inconsistency" && op) return "inconsistency.press";
+  return trigger;
+}
+
+export function diagnose(p: Probe, trigger: string, subject: Record<string, unknown>, now: number, actions: string[] = []): Diag {
   switch (trigger) {
     case "mutation": {
       const mid = subject.mutation as number | undefined;
@@ -93,6 +122,8 @@ export function diagnose(p: Probe, trigger: string, subject: Record<string, unkn
       if (st?.accidental) return { label: "duplicate", why: "accidental-step" };
       if (nets.some((r) => r.cause === "replica-lag")) return { label: "stale", why: "replica-lag" };
       const ws = p.rootWs(cause);
+      const known = ws && !nets.length ? pushed(ws) : undefined;
+      if (known) return known;
       const fromAsync = nets.length > 0 || !!ws;
       if (u && fromAsync && superseded(p, u, now)) return { label: "stale", why: "superseded-intent" };
       let trace = "";
@@ -205,8 +236,14 @@ export function diagnose(p: Probe, trigger: string, subject: Record<string, unkn
       if (r.slowCause === "overload") return { label: "overload", why: "overload" };
       return { label: "slow", why: `slow ${r.slowCause ?? ""}` };
     }
-    case "inconsistency":
-      return { label: "expected", why: "rel-check" };
+    case "inconsistency": {
+      // a change shown before it was saved, and its write failed: wrong only when it was not saved after all
+      const opId = subject.op as number | undefined;
+      const r = opId !== undefined ? p.netOfOp.get(opId) : undefined;
+      if (!r) return { label: "expected", why: "rel-check" };
+      const saved = r.committed || p.net.log.some((x) => x.id > r.id && x.method === r.method && x.url === r.url && x.bodyKey === r.bodyKey && x.committed);
+      return saved ? { label: "expected", why: "shown-and-saved" } : { label: "inconsistent", why: "press-check", trace: String(r.t0) };
+    }
     case "transition": {
       const opId = subject.op as number | undefined;
       if (opId === undefined) return { why: "uncorrelated" };
@@ -230,6 +267,12 @@ export function diagnose(p: Probe, trigger: string, subject: Record<string, unkn
       if (/JSON|Unexpected token|is not valid JSON/i.test(msg)) return { label: "unusual", why: "parse" };
       return { label: "failing", why: "handler-threw" };
     }
+    case "press": {
+      const u = p.rootUser(subject.op as number | undefined);
+      if (!u) return { why: "uncorrelated" };
+      const st = p.stepOf(u.step);
+      return st?.accidental ? { label: "duplicate", why: "accidental-step" } : { label: "expected", why: `meant${st?.again ? `-${st.again.how}` : ""}` };
+    }
     case "delivery":
     default: {
       // situation-v2 `delivery` (a response or message about to reach the app) and any trigger whose subject is an
@@ -247,12 +290,16 @@ export function diagnose(p: Probe, trigger: string, subject: Record<string, unkn
       if (u && superseded(p, u, now)) return { label: "stale", why: "superseded-intent" };
       const ws = p.rootWs(opId);
       if (ws) {
+        const known = nets.length ? undefined : pushed(ws);
+        if (known) return known;
         const ids = msgEntity(ws.msg);
         for (const r of p.net.log) {
           if (r.td !== undefined || r.method === "GET" || r.step === undefined) continue;
           if (ids.some((id) => r.url.split("?")[0]!.split("/").includes(id))) return { label: "conflict", why: "push-vs-pending-local" };
         }
       }
+      // an older answer went to the app, and the page lost what a newer one had shown
+      if (actions.includes("again")) return { label: "stale", why: "fell-back" };
       return { label: "expected", why: "rel-check" };
     }
   }

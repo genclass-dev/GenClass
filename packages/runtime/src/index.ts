@@ -3,10 +3,11 @@
 //   import { GenClass } from "@genclass/runtime";
 //   GenClass.init();
 
-import type { Clock, CreateOptions, DecisionProvider, DeviceEnv, EvaluateRequest, InitOptions, Mode, ModelOptions, ModelStatus, ObserverName, Runtime } from "./types.js";
-import { browserClock } from "./clock.js";
+import type { Clock, CreateOptions, DecisionProvider, InitOptions, Mode, ModelOptions, ModelStatus, ObserverName, Runtime } from "./types.js";
 import { RuntimeImpl } from "./runtime.js";
-import { createModelHost } from "./model/host.js";
+import { TextProvider, textCode } from "./model/start.js";
+import { ReflexProvider } from "./reflex/start.js";
+import { situationCode, type SituationCode } from "./situation/index.js";
 import { deviceEnv, evalLoadIf } from "./model/device.js";
 import { startTelemetry } from "./telemetry/index.js";
 import { telemetryOff } from "./telemetry/client.js";
@@ -20,7 +21,7 @@ import { startWatch } from "./watch/start.js";
 export * from "./types.js";
 export { browserClock } from "./clock.js";
 export { GenClassUnavailableError } from "./errors.js";
-export { createModelHost, DEFAULT_MODEL_BASE_URL } from "./model/host.js";
+export { createModelHost, DEFAULT_MODEL_BASE_URL } from "./model/start.js";
 export type { ModelHost, ModelHostOptions, ModelHostStatus, ModelHostStats, ModelEvaluateRequest } from "./model/host.js";
 export {
   GenClassModelError,
@@ -35,10 +36,10 @@ export {
   ModelLoadError,
   ModelIntegrityError,
   ModelInferenceError,
-} from "./model/errors.js";
-export type { ModelErrorCode, LoadAttempt } from "./model/errors.js";
+} from "./model/error-types.js";
+export type { ModelErrorCode, LoadAttempt } from "./model/error-types.js";
 export { stateText, stateChars, sectionLimits, STATE_CHAR_BUDGET, COMPACT_BUDGET } from "./situation/serialize.js";
-export { BUILTIN_ACTIONS, TRIGGER_ACTIONS, PASSIVE, DEFAULT_DIAGNOSES } from "./situation/questions.js";
+export { BUILTIN_ACTIONS, TRIGGER_ACTIONS, REFLEX_ACTIONS, PASSIVE, DEFAULT_DIAGNOSES } from "./situation/questions.js";
 export { describeElement } from "./observe/dom-user.js";
 export { RuntimeImpl } from "./runtime.js";
 export { DEFAULT_TELEMETRY_ENDPOINT, TELEMETRY_SCHEMA, TELEMETRY_NOTICE } from "./telemetry/index.js";
@@ -70,17 +71,6 @@ function skippedProvider(reason: string): DecisionProvider {
 
 export { deviceEnv, evalLoadIf, DEFAULT_LOAD_IF } from "./model/device.js";
 
-function hostOptions(m: ModelOptions, env: DeviceEnv): Record<string, unknown> {
-  const { loadIf: _l, inlineFallback: _i, threads, timeoutMs, maxDecisionsPerMinute: _d, unloadAfterIdleMs: _u, ...rest } = m;
-  const out: Record<string, unknown> = { ...rest };
-  if (typeof threads === "number" && threads >= 1) out.maxThreads = Math.floor(threads);
-  else if (threads === "auto" && typeof env.cores === "number") out.maxThreads = Math.min(4, Math.max(1, env.cores - 1));
-  if (typeof timeoutMs === "number" && timeoutMs > 0) out.timeoutMs = timeoutMs;
-  // inlineFallback:false: the host then never runs the model on the main thread (status "skipped", worker-unavailable)
-  if (m.inlineFallback === false) out.inlineFallback = false;
-  return out;
-}
-
 function makeHost(m: ModelOptions, fetchFn: typeof fetch | undefined, clock: Clock | undefined, g: Record<string, unknown> = globalThis as never): DecisionProvider {
   try {
     const env = deviceEnv(g);
@@ -88,92 +78,19 @@ function makeHost(m: ModelOptions, fetchFn: typeof fetch | undefined, clock: Clo
     const li = evalLoadIf(m, env, warn);
     if (typeof li === "object") return skippedProvider(li.skip);
     const mo: ModelOptions = li === "lazy" ? { ...m, preload: "lazy" } : m;
-    const create = () => createModelHost({ ...(hostOptions(mo, env) as ModelOptions), ...(fetchFn ? { fetch: fetchFn } : {}), ...(clock ? { clock } : {}) });
-    const idle = m.unloadAfterIdleMs;
-    if (typeof idle === "number" && idle > 0) return new IdleUnloadProvider(create, idle, clock ?? browserClock);
-    return create();
+    return new TextProvider(() => textCode().then((x) => x.createText(mo, env, fetchFn, clock)), mo.preload === "lazy");
   } catch (e) {
     return failedProvider(`model host unavailable: ${(e as Error)?.message ?? e}`);
   }
 }
 
 /**
- * model.unloadAfterIdleMs (OPTIONS-SPEC §4.18): tears the host down after `idleMs` without an evaluation (state
- * "unloaded"); `ready()` or the next evaluation starts a reload from the cache (an evaluation that finds it unloaded is
- * itself rejected: fail open, released unchanged). The runtime asks for `ready()` at the next salient situation
- * (runtime.ts consultable / trigger), which in observe is then decided once the model is back.
- */
-export class IdleUnloadProvider implements DecisionProvider {
-  private host: DecisionProvider | null;
-  private timer: unknown = null;
-  private subs = new Set<(s: ModelStatus) => void>();
-  private unsub: (() => void) | null = null;
-  constructor(
-    private readonly create: () => DecisionProvider,
-    private readonly idleMs: number,
-    private readonly clock: Clock,
-  ) {
-    this.host = this.attach(create());
-    this.arm();
-  }
-  private attach(h: DecisionProvider): DecisionProvider {
-    this.unsub = h.onStatus?.((s) => this.subs.forEach((f) => f(s))) ?? null;
-    return h;
-  }
-  private arm(): void {
-    if (this.timer !== null) this.clock.clearTimeout(this.timer);
-    this.timer = this.clock.setTimeout(() => this.unload(), this.idleMs);
-  }
-  private unload(): void {
-    this.timer = null;
-    const h = this.host;
-    if (!h) return;
-    this.host = null;
-    this.unsub?.();
-    this.unsub = null;
-    h.dispose?.();
-    const s = this.status;
-    this.subs.forEach((f) => f(s));
-  }
-  get status(): ModelStatus {
-    return this.host ? this.host.status : { state: "unloaded" };
-  }
-  ready(): Promise<void> {
-    // a reload asked for (the runtime's next salient situation, rt.ready): idle from now on until it is used
-    if (!this.host) {
-      this.host = this.attach(this.create());
-      this.arm();
-    }
-    return this.host.ready();
-  }
-  evaluate(req: EvaluateRequest): ReturnType<DecisionProvider["evaluate"]> {
-    this.arm();
-    if (!this.host) {
-      this.host = this.attach(this.create());
-      return Promise.reject(new Error("model reloading after idle unload"));
-    }
-    return this.host.evaluate(req);
-  }
-  onStatus(fn: (s: ModelStatus) => void): () => void {
-    this.subs.add(fn);
-    return () => this.subs.delete(fn);
-  }
-  dispose(): void {
-    if (this.timer !== null) this.clock.clearTimeout(this.timer);
-    this.timer = null;
-    this.unsub?.();
-    this.host?.dispose?.();
-    this.host = null;
-  }
-}
-
-
-/**
  * Advanced/headless runtime (sim, tests, SSR). No model unless `model` options or a `decider` are given. No
  * telemetry unless `telemetry` is set (GenClass.init turns it on by default in a browser).
  */
 export function createRuntime(options: CreateOptions = {}): Runtime {
-  return buildRuntime(options, false);
+  // decides from its first moment: it brings along what GenClass.init() loads after an app's first load
+  return buildRuntime(options, false, situationCode);
 }
 
 /** The valid token each runtime started with (GenClass.init's "already running" warning compares against it). */
@@ -184,16 +101,23 @@ const tokenOf = new WeakMap<Runtime, string>();
  * "on, except where the default stays off" (local and private hosts, see resolveTelemetry). Passing `telemetry: true`
  * instead would read as an explicit opt-in and send from localhost too.
  */
-function buildRuntime(options: CreateOptions, telemetryDefaultOn: boolean): Runtime {
+function buildRuntime(options: CreateOptions, telemetryDefaultOn: boolean, code?: SituationCode): Runtime {
   let decider: DecisionProvider | null | undefined = options.decider;
   let owns = false;
+  let reflex: ReflexProvider | undefined;
   if (decider === undefined && options.model && typeof options.model === "object") {
     owns = true;
     const g = (options.global ?? globalThis) as { fetch?: typeof fetch };
     const nf = options.global ? (typeof g.fetch === "function" ? g.fetch.bind(g) : undefined) : NATIVE_FETCH;
-    decider = makeHost(options.model, nf, options.clock, (options.global ?? globalThis) as never);
+    const m = options.model;
+    const text = (o: ModelOptions = m) => makeHost(o, nf, options.clock, (options.global ?? globalThis) as never);
+    // reworded or added answers are words: only the text model can read them
+    const v = options.vocabulary;
+    reflex = m.engine !== "text" && !v?.diagnoses && !v?.actions ? new ReflexProvider(() => text({ ...m, preload: "lazy" }), m.preload === "lazy") : undefined;
+    decider = reflex ?? text();
   }
-  const rt = new RuntimeImpl({ ...options, decider: decider ?? null, ownsDecider: owns });
+  const rt = new RuntimeImpl({ ...options, decider: decider ?? null, ownsDecider: owns, ...(code ? { situationCode: code } : {}) });
+  if (reflex) reflex.rt = rt;
   const con = () => (rt.global.console as Console | undefined) ?? (globalThis as { console?: Console }).console;
   const token = resolveToken(options.token, (m) => con()?.warn?.(`[GenClass] ${m}`));
   if (token) tokenOf.set(rt, token);
@@ -258,6 +182,9 @@ function killSwitch(g: Record<string, unknown>): string | null {
   return v ? v.trim().toLowerCase() : null;
 }
 
+/** A runtime that watches nothing and asks nobody. */
+const inert = (): Runtime => buildRuntime({ observe: ALL_OFF, decider: null, report: "silent", mode: "observe", telemetry: false }, false);
+
 let current: Runtime | null = null;
 let warnedIgnored: Runtime | null = null;
 
@@ -282,7 +209,7 @@ export const GenClass = {
     } catch (e) {
       const g = globalThis as unknown as Record<string, unknown>;
       (g.console as Console | undefined)?.warn?.(`[GenClass] Could not start (${(e as Error)?.message ?? e}); running without it.`);
-      current = createRuntime({ observe: ALL_OFF, decider: null, report: "silent", mode: "observe", telemetry: false });
+      current = inert();
       return current;
     }
   },
@@ -333,7 +260,7 @@ function initUnsafe(options: InitOptions): Runtime {
     const ks = killSwitch(g);
     if (ks === "off") {
       (g.console as Console | undefined)?.info?.('[GenClass] Disabled by ?genclass=off or localStorage.genclass = "off": nothing is installed.');
-      current = createRuntime({ observe: ALL_OFF, model: false, decider: null, report: "silent", mode: "observe", telemetry: false });
+      current = inert();
       (current as RuntimeImpl).telemetry = telemetryOff("kill-switch");
       return current;
     }
@@ -352,7 +279,7 @@ function initUnsafe(options: InitOptions): Runtime {
     const mode = ks && (MODES as readonly string[]).includes(ks) && (dev || rank(ks) <= rank(base)) ? (ks as Mode) : options.mode;
     if (typeof g.window !== "object" || typeof g.document !== "object") {
       // Not a browser (SSR, Node, workers): never instrument a server's fetch or load the model there.
-      current = createRuntime({ ...options, observe: ALL_OFF, model: false, decider: options.decider ?? null, report: options.report ?? "silent", ...(mode ? { mode } : {}) });
+      current = buildRuntime({ ...options, observe: ALL_OFF, model: false, decider: options.decider ?? null, report: options.report ?? "silent", ...(mode ? { mode } : {}) }, false);
       return current;
     }
     const o: CreateOptions = { ...options };

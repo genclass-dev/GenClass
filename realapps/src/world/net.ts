@@ -7,7 +7,8 @@
 
 import type { NetProfile, NetRec } from "../shared/types.js";
 import type { VirtualLoop } from "./loop.js";
-import { hashAll, type MockServer, type Publish, type SReq } from "./server.js";
+import { contentKey, hashAll, type MockServer, type Publish, type SReq } from "./server.js";
+import { Streams, type Frame, type MessageFacts } from "./streams.js";
 
 const u01 = (...k: (string | number | undefined)[]) => hashAll(...k) / 4294967296;
 function normal(...k: (string | number | undefined)[]): number {
@@ -33,6 +34,12 @@ export interface SendCtx {
   xhr?: object;
 }
 
+/** What a body says, without the ids the page makes up (drawn anew in every run). */
+function said(x: unknown): unknown {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return x;
+  return Object.fromEntries(Object.entries(x).filter(([, v]) => !(typeof v === "string" && /^(?=.*[0-9])(?=.*[a-z])[a-z0-9_-]{8,}$/i.test(v))));
+}
+
 export class Network {
   log: NetRec[] = [];
   /** Future salt (set when the counterfactual decision is answered). */
@@ -44,13 +51,18 @@ export class Network {
   /** Time of the latest user step (ideal exactly-once rule). */
   lastStepT = -1;
   wsDownUntil = -1;
-  sockets = new Set<VWebSocketLike>();
+  sockets = new Set<SocketLike>();
+  /** Topics with a StreamSpec (streams.ts). */
+  readonly streams: Streams | null;
+  /** The page has no network (NetProfile.offline). */
+  offline = false;
+  private open = new Map<NetRec, () => void>();
   private pubSeq = 0;
   private sockSeq = 0;
   onSend: ((rec: NetRec, ctx: SendCtx) => void) | null = null;
   onSettle: ((rec: NetRec) => void) | null = null;
-  /** Called right before a WebSocket message is dispatched (probe correlation). */
-  onWsMessage: ((m: { topic: string; msg: Record<string, unknown>; t: number } | null) => void) | null = null;
+  /** Called right before a WebSocket or EventSource message is dispatched (probe correlation). */
+  onWsMessage: ((m: Pushed | null) => void) | null = null;
 
   constructor(
     readonly loop: VirtualLoop,
@@ -60,6 +72,7 @@ export class Network {
     readonly ideal: boolean,
     readonly origin: string,
   ) {
+    this.streams = server.spec.streams && Object.keys(server.spec.streams).length ? new Streams(this, server) : null;
     server.onPublish = (p) => this.publish(p);
   }
 
@@ -119,6 +132,8 @@ export class Network {
         if (rec.outcome === "pending") rec.outcome = o.status >= 400 ? "http-error" : "ok";
       } else if (o.kind === "neterr") rec.outcome = "neterr";
       else rec.outcome = o.timeout ? "timeout" : "aborted";
+      if (this.streams && method === "GET" && rec.status === 200 && rec.ta !== undefined && !rec.cause && m) this.streams.read(this.topicOf(path), rec.ta);
+      if (this.P.offline) this.open.delete(rec);
       this.onSettle?.(rec);
       deliver(o);
     };
@@ -146,8 +161,13 @@ export class Network {
       status,
       statusText: STATUS_TEXT[status] ?? "",
       headers: { "content-type": html ? "text/html" : "application/json", ...hdrs },
-      body: status === 204 || body === null ? (status === 204 ? null : "null") : html ? String(body) : JSON.stringify(body),
+      body: status === 204 || body === undefined ? null : body === null ? "null" : html ? String(body) : JSON.stringify(body),
     });
+
+    // the business says no, in every run alike: the same request is refused each time
+    const R = this.P.refusals;
+    const no = R && kind === "write" && m && u01(this.seed, "refuse-at", sig) < 0.5 && u01(this.seed, "refuse", method, url.pathname, contentKey(said(parsed))) < R.p ? R.kinds[hashAll(this.seed, sig) % R.kinds.length] : undefined;
+    const answer = (asOf: number) => (no ? { status: no.status, body: { error: no.message, message: no.message }, wrote: false, list: false, headers: undefined } : this.server.handle(sreq, asOf));
 
     // ------------------------------------------------------------------------------------------ ideal
     if (this.ideal) {
@@ -171,7 +191,8 @@ export class Network {
         loop.schedule(0, () => {
           rec.ta = loop.now;
           this.server.bulkFail = null;
-          const res = this.server.handle(sreq, Infinity);
+          const res = answer(Infinity);
+          if (no) rec.cause = "refused";
           rec.committed = res.wrote;
           const out = respond(res.status, res.body, res.headers);
           if (!idempotent) {
@@ -187,6 +208,18 @@ export class Network {
 
     // ------------------------------------------------------------------------------------------ chaos
     const P = this.P;
+    if (P.offline) {
+      const dead = () => {
+        rec.cause = "offline";
+        for (const t of tasks) t.cancelled = true;
+        tasks.push(loop.schedule(2 + Math.floor(this.key(identity, n, "offline") * 8), () => finish({ kind: "neterr", message: "Failed to fetch" }), "net"));
+      };
+      if (this.offline) {
+        dead();
+        return pending;
+      }
+      this.open.set(rec, dead);
+    }
     const lat = P.latency[sig] ?? P.byKind[kind] ?? P.byKind.read;
     let L = lat.median * Math.exp(lat.sigma * normal(this.seed, this.salt ?? 0, identity, n, "lat"));
     if (this.key(identity, n, "spike") < P.spikeP) {
@@ -252,7 +285,7 @@ export class Network {
             const failP = Math.max(P.transientP * 2, 0.04);
             this.server.bulkFail = new Set(ids.filter((id) => this.key(identity, n, `bulk:${id}`) < failP));
           } else this.server.bulkFail = null;
-          const r = this.server.handle(sreq, asOf);
+          const r = answer(asOf);
           this.server.bulkFail = null;
           rec.committed = r.wrote;
           return r;
@@ -273,10 +306,19 @@ export class Network {
         // replica lag
         let asOf = Infinity;
         if (!write && P.replicaLag && this.key(identity, n, "lag") < P.replicaLag.p) {
-          asOf = ta - P.replicaLag.ms;
+          asOf = Math.max(0, ta - P.replicaLag.ms); // never before the page was opened: what was there then is on every replica
           rec.cause = "replica-lag";
         }
         const res = handle(asOf);
+        if (no) rec.cause = "refused";
+        // saved, but the page never hears it: the gateway gives up, or the connection dies on the way back
+        if (P.savedLost && write && res.wrote && this.key(identity, n, "savedlost") < P.savedLost.p) {
+          rec.cause = "saved-lost";
+          const code = P.savedLost.codes[Math.floor(this.key(identity, n, "lostcode") * P.savedLost.codes.length)]!;
+          if (code === "neterr") later({ kind: "neterr", message: "Failed to fetch" });
+          else later(respond(Number(code), { error: STATUS_TEXT[Number(code)] }), code === "504" ? ta + P.gatewayMs / 3 : tDel);
+          return;
+        }
         let body = res.body;
         let html = false;
         if (o && o.mode === "empty" && res.list) {
@@ -297,8 +339,40 @@ export class Network {
     return pending;
   }
 
+  /** The live topic of a read's path. */
+  private topicOf(path: string): string {
+    const segs = path.slice(this.server.B.length + 1).split("/");
+    if (segs[0] === "docs" || segs[0] === "counters") return `${segs[0]}/${segs[1]}`;
+    return segs.length === 1 ? (this.server.colls.get(segs[0]!)?.spec.name ?? "") : "";
+  }
+
+  /** The network of the page goes away or comes back. What is under way gets no answer; it may have been saved. */
+  setOffline(on: boolean): void {
+    this.offline = on;
+    if (on) for (const dead of [...this.open.values()]) dead();
+  }
+
   // ------------------------------------------------------------------------------------------ websockets
+  /** Runs `then` when a message sent now reaches the socket; a connection keeps its order. */
+  toSocket(s: SocketLike, key: string, then: () => void): void {
+    const d = this.ideal ? 0 : Math.max(1, this.P.push.median * Math.exp(this.P.push.sigma * normal(this.seed, this.salt ?? 0, "push", key, s.sid)));
+    const at = Math.max(this.loop.now + d, s.lastDelivery);
+    s.lastDelivery = at;
+    this.loop.at(at, then, "ws");
+  }
+
+  /** Hands a message to the page, with what the harness knows about it. */
+  hand(s: SocketLike, m: Omit<Pushed, "t">, f: Frame): void {
+    this.onWsMessage?.({ ...m, t: this.loop.now });
+    try {
+      s.receive(f.data, f);
+    } finally {
+      this.onWsMessage?.(null);
+    }
+  }
+
   publish(p: Publish): void {
+    if (this.streams?.has(p.topic)) return this.streams.publish(p);
     const seq = this.pubSeq++;
     for (const s of this.sockets) {
       if (s.readyState !== 1 || !s.wants(p.topic)) continue;
@@ -362,12 +436,22 @@ function applyBug(b: unknown, kind: string, field: string): unknown {
   return b;
 }
 
-export interface VWebSocketLike {
+export interface Pushed {
+  topic: string;
+  msg: Record<string, unknown>;
+  t: number;
+  facts?: MessageFacts;
+}
+
+/** A WebSocket or an EventSource of the page. */
+export interface SocketLike {
   readyState: number;
   sid: number;
   lastDelivery: number;
+  /** Where the client wants to go on (`?since=`, Last-Event-ID). */
+  since?: string;
   wants(topic: string): boolean;
-  receive(data: string): void;
+  receive(data: string, f?: Frame): void;
   drop(): void;
 }
 

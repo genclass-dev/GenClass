@@ -1029,7 +1029,7 @@ describe("github app: the worker still bundles for Workers", () => {
     expect(inputs.some((i) => i.endsWith("packages/playwright/src/summarize.ts"))).toBe(true);
     for (const f of ["zip.ts", "yaml.ts", "handlers.ts", "review.ts"]) expect(inputs.some((i) => i.endsWith(`src/github/${f}`)), f).toBe(true);
     // nothing from the reporter that touches a file system or Playwright came with it
-    expect(inputs.filter((i) => i.includes("packages/playwright/")).map((i) => i.split("/").pop()).sort()).toEqual(["schema.ts", "summarize.ts", "types.ts"]);
+    expect(inputs.filter((i) => i.includes("packages/playwright/")).map((i) => i.split("/").pop()).sort()).toEqual(["loads.ts", "schema.ts", "summarize.ts", "types.ts"]);
     const { env } = githubSetup();
     const me = await signedIn(env);
     for (const path of ["/github", "/github/setup", "/account/github"]) {

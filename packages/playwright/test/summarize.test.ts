@@ -118,7 +118,7 @@ describe("summarize: groups, ordering and the other sections", () => {
     expect(md).toContain(" · 3 files read · mode observe\n");
     expect(md).toContain("2 seeds (1, 2) · 1 signature · chaos: latency 0–600 ms, reorder, fail rate 0.05\n");
     expect(md).toContain("Note: in 1 of 2 files for this test nothing was flagged and the model was not ready when the fixture collected (loading), so those runs may not have been checked.\n");
-    expect(md).toContain("- u (1 seed: 1; model not ready in 1 of 1 file (not started))");
+    expect(md).toContain("- u (1 seed: 1; not checked in 1 of 1 file (the model was not ready: `not started`))");
     expect(md).not.toContain("could not flag");
   });
 
@@ -134,9 +134,9 @@ describe("summarize: groups, ordering and the other sections", () => {
     expect(only).not.toContain("not ready");
   });
 
-  it("escapes mode values like any other text from the files", () => {
+  it("a mode that is none is shown as code: it is what a file says", () => {
     const md = summarize([{ name: "a.json", content: file("t", 1, [], { mode: "observe *x* @team" }) }]);
-    expect(md).toContain(` · mode observe \\*x\\* @${Z}team\n`);
+    expect(md).toContain(" · mode `observe *x* @team`\n");
   });
 
   it("escapes markdown in test names and evidence, and keeps backticks inside code spans", () => {
@@ -147,6 +147,8 @@ describe("summarize: groups, ordering and the other sections", () => {
     expect(md).toContain("`` POST /api/`q` ``");
     expect(md).toContain("  > \\# not a heading: \\[link\\](x) \\_y\\_ \\&amp; \\<img src=x>\n");
     expect(escapeMarkdown("1. first")).toBe("1\\. first");
+    // marks that turn the direction of the text around
+    expect(escapeMarkdown("a \u202eb\u2066c")).toBe("a \ufffdb\ufffdc");
     expect(escapeMarkdown("- item")).toBe("\\- item");
     expect(escapeMarkdown("> quote")).toBe("\\> quote");
     expect(escapeMarkdown("a\n\n  b")).toBe("a b");
@@ -233,9 +235,9 @@ describe("summarize: nothing in the comment links an issue or mentions anyone on
     expect(md).toContain(`## Races https:${Z}//evil.example\n`);
     expect(md).toContain(`### cart.spec.ts > regression https:${Z}//github.com/vercel/next.js/issues/1 www${Z}.evil.example\n`);
     expect(md).toContain(`  > (http:${Z}//evil.example/login) and \\[x\\](https:${Z}//evil.example) or www${Z}.evil.example/path\n`);
-    expect(md).toContain(` · mode observe http:${Z}//evil.example\n`);
-    expect(md).toContain(`(witnesses not recorded: see https:${Z}//evil.example/agent)`);
-    // the operation is shown as code, as it was written: GitHub links nothing inside a code span
+    // what a page or a file said, and the operation, are shown as code, as they were written: GitHub links nothing inside a code span
+    expect(md).toContain(" · mode `observe http://evil.example`\n");
+    expect(md).toContain("- 1 file: GenClass's recorder could not run in the page the test ended on: `see https://evil.example/agent`\n");
     expect(md).toContain("`GET https://api.example/items`");
     // nowhere else in the report: a scheme followed by "://", or "www."
     expect(md.replace(/`[^`\n]*`/g, "")).not.toMatch(/:\/\/|www\./i);

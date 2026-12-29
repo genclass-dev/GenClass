@@ -146,9 +146,17 @@ function useRuntimeList<T>(events: (keyof RuntimeEvents)[], read: (rt: Runtime) 
   return useSyncExternalStore(feed.subscribe, feed.get, feed.get);
 }
 
+const seen = new WeakMap<Decision, { tier: Decision["detection"]; as: Decision }>();
+/** The decision itself; another object once it got its tier after it was read (CONTRACT §8), so a memoized row draws it. */
+function withTier(d: Decision): Decision {
+  let c = seen.get(d);
+  if (!c || c.tier !== d.detection) seen.set(d, (c = { tier: d.detection, as: c ? { ...d } : d }));
+  return c.as;
+}
+
 /** Recent model decisions (oldest first, as runtime.decisions(limit)), live. For app-level UIs. */
 export function useGenClassDecisions(limit = 50): Decision[] {
-  return useRuntimeList(["decide", "act"], (rt) => rt.decisions(limit), [limit]);
+  return useRuntimeList(["decide", "act"], (rt) => rt.decisions(limit).map(withTier), [limit]);
 }
 
 /** Recent interventions (non-passive actions that ran, oldest first), live. Each may carry undo(). */
