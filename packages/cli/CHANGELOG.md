@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **`genclass doctor`: is GenClass set up correctly in this project, and how to fix what is not.** It reads the app's files
+  for what keeps a setup from working on the live site: the package missing or behind, GenClass never started, started
+  late, twice or before its options, a script tag with no fixed version, a key that only this computer has, a
+  Content-Security-Policy that blocks it, an old version pinned for the coding agent. `--fix` puts GenClass's own marked
+  lines right, shown first. No account needed; the exit code is 1 when something is broken.
+- **`genclass privacy`: what your setup sends from your visitors' browsers, to whom, what is kept and for how long.** For
+  writing your privacy page: each part that is on, how to turn it off, what stays in the browser and how a visitor is left
+  out. What it cannot read in your code is said as not read, never as off. No account needed, nothing sent.
+
 ## 0.3.32
 
 - **`genclass brief`: what goes wrong for visitors of your live site, the worst first, with the file and line behind each.**

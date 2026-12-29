@@ -51,6 +51,8 @@ export const COMMANDS = [
   ["upgrade", "a bigger plan, in the browser", false],
   ["team", "the people on your plan", false],
   ["status", "where the setup stands", false],
+  ["doctor", "is the setup right, how to fix it", false],
+  ["privacy", "what your setup sends, and to whom", false],
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
