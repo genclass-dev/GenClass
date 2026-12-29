@@ -5,7 +5,7 @@
 // top diagnosis is not `expected` (unless requireDiagnosis is false), it is under the rate limit and the decision
 // arrived within the hold budget. Otherwise the passive action runs and `reason` says why. Precision first.
 
-import type { Aggressiveness, EffectiveGates, GateKind, GateSource, GateTier, Mode, ModelGate, PolicyOptions, Tier, TriggerKind } from "../types.js";
+import type { Aggressiveness, EffectiveGates, GateKind, GateSource, GateTier, Mode, ModelGate, ModeOrOff, PolicyOptions, Tier, TriggerKind } from "../types.js";
 
 export const DEFAULT_THRESHOLDS = { report: 0.6, guard: 0.9, heal: 0.8 } as const;
 /** gain gate: margins in cost units when neither the app nor the model sets them, and the default τ. */
@@ -61,31 +61,36 @@ export function policyConfig(p: PolicyOptions | undefined): PolicyConfig {
   return c;
 }
 
-const TRIGGERS: TriggerKind[] = ["mutation", "request", "delivery", "failure", "stall", "inconsistency", "transition", "error", "ask"];
+const TRIGGERS: TriggerKind[] = ["mutation", "request", "delivery", "failure", "stall", "inconsistency", "transition", "error", "ask", "press"];
 const isProb = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1;
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
 /** A tier's values: probabilities in [0, 1] for the mass gate, any finite margin (cost units) for the gain gate. */
+function perTrigger(raw: unknown, ok: (x: unknown) => x is number): Partial<Record<TriggerKind, number>> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const by: Partial<Record<TriggerKind, number>> = {};
+  for (const k of TRIGGERS) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (ok(v)) by[k] = v;
+  }
+  return Object.keys(by).length ? by : undefined;
+}
+
 function parseTier(raw: unknown, ok: (x: unknown) => x is number): GateTier | undefined {
   if (ok(raw)) return { default: raw };
   if (!raw || typeof raw !== "object") return undefined;
   const r = raw as { default?: unknown; byTrigger?: unknown };
   const out: GateTier = {};
   if (ok(r.default)) out.default = r.default;
-  if (r.byTrigger && typeof r.byTrigger === "object") {
-    const by: Partial<Record<TriggerKind, number>> = {};
-    for (const k of TRIGGERS) {
-      const v = (r.byTrigger as Record<string, unknown>)[k];
-      if (ok(v)) by[k] = v;
-    }
-    if (Object.keys(by).length) out.byTrigger = by;
-  }
+  const by = perTrigger(r.byTrigger, ok);
+  if (by) out.byTrigger = by;
   return out.default !== undefined || out.byTrigger ? out : undefined;
 }
 
 /**
- * The model's gate from meta.json `gate` (`{ kind?, tauGain?, report?, guard: { default, byTrigger? }, heal: {...} }`;
+ * The model's gate from meta.json `gate` (`{ kind?, tauGain?, report?, reportBy?, guard: { default, byTrigger? }, heal: {...},
+ * guardInHeal?: {...}, reportFlip?, reportOwn?: { "trigger/diagnosis": probability }, price?: { guard?, heal?, <trigger>? }, own?: { guard?: { "trigger/action": margin }, heal? } }`;
  * a bare number for a tier means its default). kind "mass" (default): tier values are probabilities in [0, 1];
  * kind "gain": tier values are margins (any finite number) and tauGain > 0. Invalid values and unknown trigger kinds
  * are ignored. Undefined when nothing valid is left.
@@ -119,11 +124,19 @@ export function aggressivenessLevel(a: Aggressiveness | string | undefined | nul
   return 0.5;
 }
 
+/** A gate's report threshold for a trigger kind. */
+function reportOf(g: ModelGate | undefined, trigger: TriggerKind | undefined): number | undefined {
+  return (trigger ? g?.reportBy?.[trigger] : undefined) ?? g?.report;
+}
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function tierAt(m: ModelGate | undefined, k: "guard" | "heal", trigger: TriggerKind | undefined): number | undefined {
+/** The price of acting where nothing may be wrong: that of the kind of moment, else the mode's. */
+const priceOf = (m: ModelGate | undefined, mode: "guard" | "heal", trigger: TriggerKind | undefined): number | undefined => m?.price?.[trigger!] ?? m?.price?.[mode];
+
+function tierAt(m: ModelGate | undefined, k: "guard" | "heal" | "guardInHeal", trigger: TriggerKind | undefined): number | undefined {
   const t = m?.[k];
   return (trigger ? t?.byTrigger?.[trigger] : undefined) ?? t?.default;
 }
@@ -155,30 +168,45 @@ export function profileGate(model: ModelGate | undefined, level: number, trigger
   if (lo.g.tauGain !== undefined || hi.g.tauGain !== undefined) out.tauGain = lerp(lo.g.tauGain ?? DEFAULT_TAU_GAIN, hi.g.tauGain ?? DEFAULT_TAU_GAIN, t);
   const dflt = (near.kind === "gain" ? DEFAULT_GAIN_MARGINS : DEFAULT_THRESHOLDS) as { guard: number; heal: number };
   for (const k of ["guard", "heal"] as const) out[k] = { default: lerp(tierAt(lo.g, k, trigger) ?? dflt[k], tierAt(hi.g, k, trigger) ?? dflt[k], t) };
-  if (lo.g.report !== undefined || hi.g.report !== undefined) out.report = lerp(lo.g.report ?? DEFAULT_THRESHOLDS.report, hi.g.report ?? DEFAULT_THRESHOLDS.report, t);
+  const gl = tierAt(lo.g, "guardInHeal", trigger);
+  const gh = tierAt(hi.g, "guardInHeal", trigger);
+  if (gl !== undefined && gh !== undefined) out.guardInHeal = { default: lerp(gl, gh, t) };
+  const rl = reportOf(lo.g, trigger);
+  const rh = reportOf(hi.g, trigger);
+  if (rl !== undefined || rh !== undefined) out.report = lerp(rl ?? DEFAULT_THRESHOLDS.report, rh ?? DEFAULT_THRESHOLDS.report, t);
+  const price = (m: "guard" | "heal") => lerp(priceOf(lo.g, m, trigger) ?? 0, priceOf(hi.g, m, trigger) ?? 0, t);
+  Object.assign(out, { price: { guard: price("guard"), heal: price("heal") }, own: near.own, reportFlip: near.reportFlip, reportOwn: near.reportOwn });
   return out;
 }
 
 function parseSingleGate(raw: unknown): ModelGate | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const r = raw as { kind?: unknown; tauGain?: unknown; report?: unknown; guard?: unknown; heal?: unknown };
+  const r = raw as { kind?: unknown; tauGain?: unknown; report?: unknown; reportBy?: unknown; guard?: unknown; heal?: unknown; guardInHeal?: unknown; reportFlip?: unknown; reportOwn?: unknown; price?: unknown; own?: unknown };
   const g: ModelGate = {};
   const gain = r.kind === "gain";
   if (gain) g.kind = "gain";
   if (gain && isNum(r.tauGain) && r.tauGain > 0) g.tauGain = r.tauGain;
   if (isProb(r.report)) g.report = r.report;
+  const by = perTrigger(r.reportBy, isProb);
+  if (by) g.reportBy = by;
   const guard = parseTier(r.guard, gain ? isNum : isProb);
   const heal = parseTier(r.heal, gain ? isNum : isProb);
   if (guard) g.guard = guard;
   if (heal) g.heal = heal;
+  const healing = parseTier(r.guardInHeal, gain ? isNum : isProb);
+  if (healing) g.guardInHeal = healing;
+  if (isProb(r.reportFlip)) g.reportFlip = r.reportFlip;
+  if (r.reportOwn && typeof r.reportOwn === "object") g.reportOwn = r.reportOwn as never; // detectionTier() checks its numbers
+  if (gain) for (const k of ["price", "own"] as const) if (r[k]) g[k] = r[k] as never; // gate() checks their numbers
   return Object.keys(g).length ? g : undefined;
 }
 
 /**
  * The thresholds in force for a trigger kind: the app's policy.thresholds override, else the model's meta gate (the
- * trigger's own value, then the tier default), else the defaults (report 0.6, guard 0.9, heal 0.8).
+ * trigger's own value, then the tier default), else the defaults (report 0.6, guard 0.9, heal 0.8). In heal mode the
+ * model's `guardInHeal` applies to the guard tier where it is lower.
  */
-export function effectiveGates(c: PolicyConfig, raw: ModelGate | undefined, trigger?: TriggerKind, level = 0.5): EffectiveGates {
+export function effectiveGates(c: PolicyConfig, raw: ModelGate | undefined, trigger?: TriggerKind, level = 0.5, mode?: ModeOrOff): EffectiveGates {
   // the model's gate for this aggressiveness: its profiles, else its single gate (or the defaults) shifted by the level
   const fromProfiles = profileGate(raw, level, trigger);
   const model = fromProfiles ?? raw;
@@ -199,14 +227,26 @@ export function effectiveGates(c: PolicyConfig, raw: ModelGate | undefined, trig
     if (v !== undefined) return [clampT(v + shift), "model"];
     return [clampT(defaults[k] + shift), "default"];
   };
-  const [guard, gs] = tier("guard");
+  let [guard, gs] = tier("guard");
+  const healing = mode === "heal" && gs === "model" ? tierAt(model, "guardInHeal", trigger) : undefined;
+  if (healing !== undefined) guard = Math.min(guard, clampT(healing + shift));
   const [heal, hs] = tier("heal");
-  const [report, rs]: [number, GateSource] = c.overrides.report !== undefined ? [c.overrides.report, "policy"] : model?.report !== undefined ? [model.report, "model"] : [DEFAULT_THRESHOLDS.report, "default"];
+  const own = reportOf(model, trigger);
+  const [report, rs]: [number, GateSource] = c.overrides.report !== undefined ? [c.overrides.report, "policy"] : own !== undefined ? [own, "model"] : [DEFAULT_THRESHOLDS.report, "default"];
   const out: EffectiveGates = { kind, aggressiveness: level, levelSource: fromProfiles ? "profiles" : "scaled", report, guard, heal, source: { report: rs, guard: gs, heal: hs } };
   const name = LEVEL_NAMES.find((n) => LEVEL_AT[n] === level);
   if (name) out.level = name;
   if (kind === "gain") out.tauGain = model?.tauGain ?? DEFAULT_TAU_GAIN;
   if (trigger) out.trigger = trigger;
+  if (rs === "model") {
+    if (model!.reportFlip! < report) out.reportFlip = model!.reportFlip;
+    if (model!.reportOwn) out.reportOwn = model!.reportOwn;
+  }
+  if (mode === "guard" || mode === "heal") {
+    const price = priceOf(model, mode, trigger);
+    if (price) out.price = price;
+    if (model?.own?.[mode]) out.own = model.own[mode];
+  }
   return out;
 }
 
@@ -215,18 +255,27 @@ export function effectiveGates(c: PolicyConfig, raw: ModelGate | undefined, trig
  * probability reaches the report gate, "possible" when it reaches `possible` (observe's lower gate, the eager
  * profile's report value) but not the report gate, else none. A threshold on the model's output: reporting only.
  */
-export function detectionTier(diagnosis: string, p: number, g: { report: number; possible?: number }): "likely" | "possible" | undefined {
+export function detectionTier(diagnosis: string, p: number, g: Pick<EffectiveGates, "report" | "possible" | "reportOwn" | "possibleOwn" | "trigger">): "likely" | "possible" | undefined {
   if (diagnosis === "expected" || !(p >= 0)) return undefined;
-  if (p >= g.report) return "likely";
-  return g.possible !== undefined && p >= g.possible ? "possible" : undefined;
+  if (p >= reportAt(g, diagnosis)) return "likely";
+  const possible = own(g.possibleOwn, g.trigger, diagnosis) ?? g.possible;
+  return possible !== undefined && p >= possible ? "possible" : undefined;
 }
+
+const own = (by: ModelGate["reportOwn"], trigger: string | undefined, diagnosis: string): number | undefined => {
+  const v = by?.[`${trigger}/${diagnosis}`];
+  return isProb(v) ? v : undefined;
+};
+
+/** The report threshold of a name in this kind of moment: its own (ModelGate.reportOwn), else the moment's. */
+export const reportAt = (g: Pick<EffectiveGates, "report" | "reportOwn" | "trigger">, diagnosis: string): number => own(g.reportOwn, g.trigger, diagnosis) ?? g.report;
 
 /**
  * Observe's "possible" gate: the eager profile's report value from the model's meta gate, when it is below the
  * report gate in force; undefined otherwise (no profiles, no lower eager value).
  */
-export function possibleGate(raw: ModelGate | undefined, report: number): number | undefined {
-  const eager = profileGate(raw, 1)?.report;
+export function possibleGate(raw: ModelGate | undefined, report: number, trigger?: TriggerKind): number | undefined {
+  const eager = reportOf(profileGate(raw, 1, trigger), trigger);
   return eager !== undefined && eager < report ? eager : undefined;
 }
 
@@ -265,10 +314,6 @@ export class RateLimiter {
       return typeof l === "number" ? { perMinute: l, perSubject: Infinity, perSession: Infinity } : l;
     };
   }
-  /** Would one more action exceed the per-minute limit at time t? */
-  full(t: number): boolean {
-    return this.check(t) === "perMinute";
-  }
   /** The limit one more action (on `subject`) would exceed, or null. */
   check(t: number, subject?: string): LimitKind | null {
     const L = this.limits();
@@ -292,10 +337,6 @@ export class RateLimiter {
       if (this.bySubject.size > 512) this.bySubject.delete(this.bySubject.keys().next().value!);
     }
   }
-  count(t: number): number {
-    this.ts = this.ts.filter((x) => x > t - 60_000);
-    return this.ts.length;
-  }
 }
 
 export interface GateInput {
@@ -308,8 +349,10 @@ export interface GateInput {
   mode: Mode;
   paused: boolean;
   now: number;
-  /** The tier thresholds in force for this trigger (default: policy.thresholds with defaults). */
-  thresholds?: { guard: number; heal: number };
+  /** The tier thresholds in force for this trigger (default: policy.thresholds with defaults), and what the model's gate adds to them. */
+  thresholds?: Pick<EffectiveGates, "guard" | "heal"> & Partial<EffectiveGates>;
+  /** The model's probability that nothing is wrong (`expected`): what the gate's price is on. */
+  expected?: number;
   /** The gate kind (default "mass"); "gain" reads `thresholds` as margins in cost units and needs `tauGain`. */
   kind?: GateKind;
   tauGain?: number;
@@ -371,8 +414,16 @@ export function gate(c: PolicyConfig, rate: RateLimiter, g: GateInput): GateOutc
     return no(top ? restriction(c, g.mode, top) ?? "no action is permitted" : "no action is permitted");
   }
   const tier = g.actions.find((a) => a.name === candidate)!.tier as "guard" | "heal";
-  const T = g.thresholds ?? c.thresholds;
-  const th = tier === "guard" ? T.guard : T.heal;
+  const T: NonNullable<GateInput["thresholds"]> = g.thresholds ?? c.thresholds;
+  let th = tier === "guard" ? T.guard : T.heal;
+  // fitted together with the model's margins (an app's own margin is meant as it is written): a single action's margin
+  // where it is above its tier's, and a price that makes acting on a moment that is probably healthy dearer
+  if (kind === "gain" && T.source?.[tier] === "model") {
+    const own = T.own?.[`${T.trigger}/${candidate}`]!;
+    if (own > th) th = own;
+    const price = T.price! * g.expected!;
+    if (price > 0) th += price;
+  }
   const top = g.actions.find((a) => a.name === g.top);
   const topRestriction = top && top.tier !== "passive" ? restriction(c, g.mode, top) : null;
   let at: { threshold: number; thresholdTier: "guard" | "heal"; gain?: number };

@@ -30,15 +30,28 @@
 //   names no customer, has its charge read for that): the check before any Stripe call uses the event itself and our
 //   database. From invoices, charges and disputes, which carry the buyer's details, only ids and amounts are read.
 // - GenClass stores the Stripe customer id, subscription id, status, period end, plan and the Stripe mode (test or
-//   live) those ids belong to. Never card data: payment details are typed into Stripe's own pages. A Managed Payments
+//   live) those ids belong to, and for a plan sold per seat the subscription's quantity (accounts.seats). Never card data: payment details are typed into Stripe's own pages. A Managed Payments
 //   checkout asks the buyer for a name and billing address (for the tax) and Stripe keeps them on the customer; the
 //   worker reads a customer only for its metadata and stores none of that.
 // - A plan is granted only once Stripe has the money: a subscription the account has not been granted yet counts only
 //   when its latest invoice is paid (or asks for nothing), not when Stripe calls it active while a bank debit is still
 //   processing; invoice.paid brings it back when the payment clears.
-// - GenClass offers no trial. Every Checkout GenClass makes collects a payment method up front
-//   (payment_method_collection "always"), and a subscription in Stripe's trialing status (one made by hand in the
-//   Stripe dashboard) that the account has not been granted yet counts only with a saved payment method (cardOnFile).
+// - A trial only on an account's first subscription: a plan's trial_days (Pro: 7) go on a Checkout for a customer that
+//   has never had a subscription (billing.ts checkoutProject), never on a switch or a later one. Every Checkout still
+//   collects a payment method up front (payment_method_collection "always"), and a subscription in Stripe's trialing
+//   status that the account has not been granted yet counts only with a saved payment method (cardOnFile); Stripe
+//   charges the first month when the trial ends unless it is cancelled before. A cancel during the trial ends it at
+//   once: Stripe's portal schedules it for the trial's end, and the webhook then cancels the subscription now
+//   (trialCancelled). A paid subscription set to end later in Stripe itself (the dashboard) still runs to that day.
+// - Cancelling is on GenClass's own pages (the owner, 2026-11-18; src/billing.ts cancel routes), not in Stripe's portal,
+//   whose configuration has cancelling switched off (scripts/stripe-setup.mjs): a warning, then one offer to stay
+//   (RETENTION_COUPON: at most RETENTION_MAX, 15% off for 6 months, once per customer, never on top of another
+//   discount), then a last confirmation. A cancel ends the plan that day (the owner, 2026-11-18: "it should end on
+//   the same day as they cancel it"), a trial and a paid plan alike (cancelNow), and a discount or a promotion code's
+//   free months end with it. A cancel within CANCEL_REFUND_DAYS (3) days of a renewal gives that payment back to the
+//   card in full (the owner, 2026-11-18; refundableOnCancel); any later, nothing is refunded for the days left. A plan set to end later some other way (by
+//   hand in the Stripe dashboard, the portal before it lost cancelling) can be resumed until then. Each write is
+//   followed by the same database write the webhook makes (refreshSubscription).
 // - One subscription per account. Checkout asks Stripe (not the database, which a late webhook leaves behind) whether
 //   the customer already has one: the same plan is refused, the other plan is a switch (a Checkout whose subscription
 //   carries metadata genclass_switch_from naming the one it replaces); an account's older unpaid Checkout pages are
@@ -62,12 +75,18 @@
 //   NOTIFY_WEBHOOK) only once Stripe reports that plan's price paid: the subscription's latest invoice (fetched with it)
 //   is paid and has a positive line on that price (a first invoice, which a switch from another plan is too), seen on
 //   invoice.paid or on the subscription's own events.
+// - A plan sold per seat (billing/plans.json per_seat: Business since version 8) is one subscription item whose quantity
+//   is the seats: the buyer picks it on GenClass's billing page (the plan's min_seats to MAX_SEATS), monthly or yearly
+//   when the plan has a yearly price, Checkout shows it and lets them change it there within the same range, and
+//   afterwards they change it in the Billing Portal (GenClass's configuration allows a quantity update for those
+//   products only, never a switch of price; scripts/stripe-setup.mjs). The webhook writes the quantity Stripe has now
+//   to accounts.seats with the plan, so seats follow the subscription like the plan does; src/team.ts reads them.
 // - Refunds and disputes of GenClass customers' charges are reported to the owner (NOTIFY_WEBHOOK), ids and amounts only.
 
 import type { Env } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
-import { entitled, LIVE_STATUSES, LOOKUP_PREFIX, ownedPrice, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, stripeMode, type Billing, type Plan, type PlanId } from "./plans.js";
+import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
 
 export const STRIPE_API = "https://api.stripe.com";
@@ -102,6 +121,8 @@ type Obj = Record<string, any>;
 
 const STRIPE_ID_RE = /^[a-z]{2,8}_[A-Za-z0-9]{6,255}$/;
 const SESSION_ID_RE = /^cs_[A-Za-z0-9_]{6,255}$/;
+/** A product id: Stripe's (prod_...) or one scripts/stripe-setup.mjs named (genclass_team). */
+const PRODUCT_ID_RE = /^[A-Za-z0-9_]{1,128}$/;
 
 /** Subscriptions that exist and bill, or can bill again: an account may hold one. */
 export const HOLDING_STATUSES = new Set([...LIVE_STATUSES, "unpaid", "paused"]);
@@ -281,9 +302,35 @@ export async function ensureCustomer(env: Env, f: Fetch, db: D1Like, a: BillingA
  * one's first payment cleared: paymentCleared). Only ever called with a customer id from the accounts table, which
  * only ensureCustomer writes.
  */
+/**
+ * Whether one of this account's open Checkout pages for another project already holds a trial (its metadata
+ * genclass_trial_days): one trial per account, so a second project bought meanwhile starts without one.
+ */
+export async function openTrialElsewhere(env: Env, f: Fetch, customer: string, accountId: string, projectId: string): Promise<boolean> {
+  const open = await stripe(env, f, "GET", "/v1/checkout/sessions", { customer, status: "open", limit: 20 });
+  return (Array.isArray(open?.data) ? (open.data as Obj[]) : []).some(
+    (x) => ownSession(x, accountId) && (x.metadata?.genclass_project ?? undefined) !== projectId && Number(x.metadata?.genclass_trial_days ?? 0) > 0,
+  );
+}
+
 export async function customerSubscriptions(env: Env, f: Fetch, customer: string): Promise<Obj[]> {
-  const r = await stripe(env, f, "GET", "/v1/subscriptions", { customer, status: "all", limit: 100, expand: ["data.items.data.price.product", "data.latest_invoice"] });
-  return (Array.isArray(r?.data) ? r.data : []).filter((s: Obj) => idOf(s?.id));
+  // Stripe expands at most 4 levels: a list reaches data.items.data.price, not the price's product (asking for
+  // data.items.data.price.product is a 400, which broke Checkout for every account with a customer until 2026-11-12),
+  // so each product the prices name is fetched once and put back in its place, as a single subscription expands it
+  const r = await stripe(env, f, "GET", "/v1/subscriptions", { customer, status: "all", limit: 100, expand: ["data.items.data.price", "data.latest_invoice"] });
+  const subs: Obj[] = (Array.isArray(r?.data) ? r.data : []).filter((s: Obj) => idOf(s?.id));
+  const prices: Obj[] = subs.flatMap((s) => (Array.isArray(s?.items?.data) ? (s.items.data as Obj[]) : []).map((i) => i?.price).filter((p): p is Obj => !!p && typeof p === "object"));
+  const products = new Map<string, Obj>();
+  for (const id of new Set(prices.map((p) => p.product).filter((x): x is string => typeof x === "string" && PRODUCT_ID_RE.test(x)))) {
+    try {
+      products.set(id, await stripe(env, f, "GET", `/v1/products/${encodeURIComponent(id)}`));
+    } catch (e) {
+      // a product deleted in Stripe: its price stays unexpanded, so it is provably no one's (src/plans.ts planForPrice)
+      if (!(e instanceof StripeError && e.status === 404)) throw e;
+    }
+  }
+  for (const p of prices) if (typeof p.product === "string" && products.has(p.product)) p.product = products.get(p.product);
+  return subs;
 }
 
 /**
@@ -369,17 +416,36 @@ export function managedPayments(env: Env, plan: Plan): boolean {
 export async function checkoutSession(
   env: Env,
   f: Fetch,
-  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string },
+  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; interval?: Interval; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null },
 ): Promise<string> {
-  const lookup = o.plan.stripe_lookup_keys.monthly;
-  if (!lookup) throw new StripeError(`the ${o.plan.name} plan has no monthly price`, 400);
+  // free days only on a first subscription (the caller decides), never on a switch, and only what Stripe allows (1 to 730)
+  const trialDays = !o.switchFrom && Number.isInteger(o.trialDays) && o.trialDays! >= 1 && o.trialDays! <= 730 ? o.trialDays! : 0;
+  // yearly: the plan's own yearly price (country prices are monthly only); monthly: the price for the buyer's country
+  // (src/plans.ts priceFor), else the plan's own
+  const yearly = o.interval === "yearly";
+  const lookup = yearly ? o.plan.stripe_lookup_keys.yearly : priceFor(o.plan, o.country).stripe_lookup_keys.monthly;
+  if (!lookup) throw new StripeError(`the ${o.plan.name} plan has no ${yearly ? "yearly" : "monthly"} price`, 400);
+  // a plan sold per seat: the quantity is the seats asked for (its minimum when none or too few), and the buyer can
+  // still change it on Stripe's page within the same range
+  const perSeat = byQuantity(o.plan);
+  const seats = perSeat ? (seatsToBuy(o.plan, o.seats ?? minSeats(o.plan)) ?? minSeats(o.plan)) : 1;
   if (o.switchFrom !== undefined && !idOf(o.switchFrom)) throw new StripeError("not a subscription id", 400);
   const closed: string[] = [];
   if (!o.fresh) {
     const open = await stripe(env, f, "GET", "/v1/checkout/sessions", { customer: o.customer, status: "open", limit: 20 });
     for (const x of Array.isArray(open?.data) ? (open.data as Obj[]) : []) {
       if (typeof x?.id !== "string" || !SESSION_ID_RE.test(x.id) || !ownSession(x, o.account.id)) continue;
-      const same = x.metadata?.genclass_plan === o.plan.id && (x.metadata?.genclass_switch_from ?? undefined) === o.switchFrom && x.metadata?.genclass_trial !== "1";
+      // another project's open checkout is left open: each project is bought on its own page
+      if ((x.metadata?.genclass_project ?? undefined) !== o.project?.id) continue;
+      const same =
+        x.metadata?.genclass_plan === o.plan.id &&
+        // a page for another price is closed, and so is one made before the session named its price (genclass_price)
+        x.metadata?.genclass_price === lookup &&
+        (x.metadata?.genclass_switch_from ?? undefined) === o.switchFrom &&
+        x.metadata?.genclass_trial !== "1" &&
+        (x.metadata?.genclass_trial_days ?? "0") === String(trialDays) &&
+        (x.metadata?.genclass_seats ?? "1") === String(seats) &&
+        (x.metadata?.genclass_next ?? "") === (o.next ?? "");
       if (same && typeof x.url === "string" && x.url.startsWith("https://")) return x.url;
       await stripe(env, f, "POST", `/v1/checkout/sessions/${encodeURIComponent(x.id)}/expire`, {});
       closed.push(x.id);
@@ -388,6 +454,14 @@ export async function checkoutSession(
   const price = await priceId(env, f, lookup, o.now.getTime(), o.plan);
   const mark: Record<string, string> = { genclass: GENCLASS_MARK, genclass_account: o.account.id };
   if (o.switchFrom) mark.genclass_switch_from = o.switchFrom;
+  // a plan per project: the subscription names its project, and the webhook writes it there (applyProjectSubscription)
+  if (o.project) mark.genclass_project = o.project.id;
+  // a project's checkout (version 4), or the account's started from an app's plan page (backTo), returns to that page
+  const backId = o.project?.id ?? o.backTo;
+  const back = backId ? `${o.origin}/account/billing?project=${encodeURIComponent(backId)}` : `${o.origin}/account/billing`;
+  // started from a page check (billing.ts scanNext): the plan page waits for the payment, then goes back to the report;
+  // a cancel goes straight back to it
+  const next = !backId && o.next ? o.next : null;
   // a double click within the same minute gets the same session; after closing pages, a new key (the old session
   // under the plain key may be one of those just closed); a switch has its own
   const after = closed.length ? `-after-${(await sha256Hex(closed.join(","))).slice(0, 16)}` : "";
@@ -403,17 +477,19 @@ export async function checkoutSession(
         mode: "subscription",
         customer: o.customer,
         client_reference_id: o.account.id,
-        line_items: [{ price, quantity: 1 }],
+        line_items: [perSeat ? { price, quantity: seats, adjustable_quantity: { enabled: true, minimum: minSeats(o.plan), maximum: MAX_SEATS } } : { price, quantity: 1 }],
         // back from a switch, the page waits for the new plan
-        success_url: `${o.origin}/account/billing?done=1${o.switchFrom ? `&to=${o.plan.id}` : ""}`,
-        cancel_url: `${o.origin}/account/billing`,
-        metadata: { ...mark, genclass_plan: o.plan.id },
+        success_url: backId ? `${back}&done=1` : `${o.origin}/account/billing?done=1${o.switchFrom ? `&to=${o.plan.id}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
+        cancel_url: next ? `${o.origin}${next}` : back,
+        metadata: { ...mark, genclass_plan: o.plan.id, genclass_price: lookup, ...(next ? { genclass_next: next } : {}), ...(perSeat ? { genclass_seats: String(seats) } : {}), ...(trialDays ? { genclass_trial_days: String(trialDays) } : {}) },
         // a card (or another payment method) up front
         payment_method_collection: "always",
-        subscription_data: { metadata: mark, billing_mode: { type: "flexible" } },
+        // the "Add promotion code" field: codes made in the Stripe dashboard (Product catalog, Coupons) for GenClass's prices
+        allow_promotion_codes: true,
+        subscription_data: { metadata: mark, billing_mode: { type: "flexible" }, ...(trialDays ? { trial_period_days: trialDays } : {}) },
         managed_payments: managedPayments(env, o.plan) ? { enabled: true } : undefined,
       },
-      `genclass-checkout-${o.account.id}-${o.plan.id}-${Math.floor(o.now.getTime() / 60_000)}${from}${after}`,
+      `genclass-checkout-${o.account.id}${o.project ? `-p-${o.project.id}` : ""}-${o.plan.id}${lookup !== o.plan.stripe_lookup_keys.monthly ? `-k-${lookup}` : ""}${perSeat ? `-x${seats}` : ""}-${Math.floor(o.now.getTime() / 60_000)}${from}${after}${trialDays ? `-t${trialDays}` : ""}`,
     );
   } catch (e) {
     priceCache.delete(lookup); // the cached price may have been replaced since
@@ -425,7 +501,7 @@ export async function checkoutSession(
 
 /**
  * A Billing Portal session on GenClass's own portal configuration (never the account's default): card, invoices,
- * email and tax id, cancel at period end. It offers no plan switch (scripts/stripe-setup.mjs): a Managed Payments
+ * email and tax id, seats. It offers no cancelling (GenClass's own pages do that: cancelNow) and no plan switch (scripts/stripe-setup.mjs): a Managed Payments
  * subscription cannot take another plan's price, so a switch is a new Checkout (src/billing.ts checkout). The portal shows
  * and acts on everything on the customer, so the caller first checks that it all is GenClass's (src/billing.ts portal).
  */
@@ -454,6 +530,83 @@ export async function cancelNow(env: Env, f: Fetch, subscriptionId: string): Pro
     }
     throw e;
   }
+}
+
+// --------------------------------------------------------------------------------------------- cancel, offer, resume
+
+/** The coupon offered once to someone about to cancel, by its id in each Stripe mode (scripts/stripe-setup.mjs makes it). */
+export const RETENTION_COUPON = "genclass_stay_15";
+/** The most an offer to stay may take off and for how long (the owner, 2026-11-18): a coupon beyond it is never offered. */
+export const RETENTION_MAX = { percent: 15, months: 6 };
+/** The subscription metadata key that says the offer was taken (its value: when). One offer per customer. */
+export const RETENTION_MARK = "genclass_retention";
+
+export interface RetentionOffer {
+  percent: number;
+  months: number;
+}
+
+/**
+ * The offer to stay for this subscription, as Stripe's coupon has it now, or null: only for a subscription that bills
+ * or is in its trial and is not set to end, that carries no discount (a promotion code's months free are not topped
+ * up), on a customer none of whose subscriptions (`subs`, any status) took the offer before, and only while the coupon
+ * is GenClass's (metadata genclass=1), valid, a percentage within RETENTION_MAX and for a set number of months.
+ */
+export async function retentionOffer(env: Env, f: Fetch, sub: Obj, subs: Obj[]): Promise<RetentionOffer | null> {
+  if (sub?.status !== "active" && sub?.status !== "trialing") return null;
+  if (subscriptionState(sub).cancelAtPeriodEnd) return null;
+  if ((Array.isArray(sub?.discounts) && sub.discounts.length > 0) || sub?.discount) return null;
+  if (subs.some((s) => typeof s?.metadata?.[RETENTION_MARK] === "string" && s.metadata[RETENTION_MARK] !== "")) return null;
+  let c: Obj;
+  try {
+    c = await stripe(env, f, "GET", `/v1/coupons/${encodeURIComponent(RETENTION_COUPON)}`);
+  } catch (e) {
+    if (e instanceof StripeError && e.status === 404) return null;
+    throw e;
+  }
+  const percent = c?.percent_off;
+  const months = c?.duration_in_months;
+  if (c?.valid !== true || c?.metadata?.genclass !== GENCLASS_MARK || c?.duration !== "repeating") return null;
+  if (typeof percent !== "number" || !(percent > 0) || percent > RETENTION_MAX.percent) return null;
+  if (!Number.isInteger(months) || months < 1 || months > RETENTION_MAX.months) return null;
+  return { percent, months };
+}
+
+/** Put the offer's coupon on the subscription and mark it taken (RETENTION_MARK). The same call twice changes nothing more. */
+export async function applyRetention(env: Env, f: Fetch, subscriptionId: string, now: Date): Promise<void> {
+  await stripe(
+    env,
+    f,
+    "POST",
+    `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    { discounts: [{ coupon: RETENTION_COUPON }], metadata: { [RETENTION_MARK]: now.toISOString() } },
+    `genclass-retention-${subscriptionId}`,
+  );
+}
+
+/**
+ * Undo a cancellation that has not happened yet, however it was set: cancel_at_period_end (the Stripe dashboard, an
+ * older integration) or a cancel_at date (Stripe's portal in flexible billing mode, while it still offered cancelling).
+ */
+export async function resumeSubscription(env: Env, f: Fetch, sub: Obj): Promise<void> {
+  const id = idOf(sub?.id);
+  if (!id) throw new StripeError("not a subscription id", 400);
+  await stripe(env, f, "POST", `/v1/subscriptions/${encodeURIComponent(id)}`, sub?.cancel_at_period_end === true ? { cancel_at_period_end: false } : { cancel_at: "" });
+}
+
+/**
+ * After GenClass itself changed a subscription (a cancel, a resume): the subscription as Stripe has it now, written
+ * as the webhook writes it (the account's row, or its project's), so the page is right before Stripe's event arrives;
+ * that event then writes the same again. The same ownership checks as an event's.
+ */
+export async function refreshSubscription(x: EventContext, subscriptionId: string): Promise<EventResult> {
+  const event = { type: "genclass.refresh", id: subscriptionId };
+  const sub = await fetchSubscription(x, subscriptionId);
+  const account = await accountByCustomer(x.db, idOf(sub?.customer));
+  if (!account || !accountsSubscription(account, sub)) return ignored("the subscription is not the account's", event);
+  if (projectOf(sub)) return applyProjectSubscription(x, account, sub, event);
+  if (!isGenClassSubscription(sub) && idOf(sub?.id) !== account.subscription_id) return ignored("not a GenClass subscription", event, true);
+  return applySubscription(x, account, sub, event);
 }
 
 /**
@@ -565,6 +718,11 @@ export interface SubscriptionState {
   lookupKey: string | null;
   periodEnd: string | null;
   cancelAtPeriodEnd: boolean;
+  /**
+   * For a plan sold per seat, or a quantity above 1 (a subscription bought per seat before its plan became flat: Pro,
+   * plans.json version 7): the quantity of its subscription item (1 to MAX_SEATS; a larger one reads as MAX_SEATS). Else null.
+   */
+  seats: number | null;
 }
 
 const isoOf = (s: unknown): string | null => (typeof s === "number" && Number.isFinite(s) && s > 0 ? new Date(s * 1000).toISOString() : null);
@@ -578,6 +736,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
   const items: Obj[] = Array.isArray(sub?.items?.data) ? sub.items.data : [];
   let priced: Plan | null = null;
   let lookupKey: string | null = null;
+  let quantity: unknown = null;
   for (const it of items) {
     const k = it?.price?.lookup_key;
     // a genclass_ lookup key and the product's genclass_plan metadata (a price the setup script replaced keeps its
@@ -586,6 +745,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
     if (p) {
       priced = p;
       lookupKey = typeof k === "string" ? k : null;
+      quantity = it?.quantity;
       break;
     }
     if (typeof k === "string" && !lookupKey) lookupKey = k;
@@ -603,6 +763,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
     lookupKey,
     periodEnd: isoOf(end),
     cancelAtPeriodEnd: status !== "canceled" && (sub?.cancel_at_period_end === true || typeof sub?.cancel_at === "number"),
+    seats: priced && (byQuantity(priced) || (typeof quantity === "number" && quantity > 1)) ? (cleanSeats(quantity) ?? (typeof quantity === "number" && quantity > MAX_SEATS ? MAX_SEATS : 1)) : null,
   };
 }
 
@@ -737,6 +898,27 @@ export function cardOnFile(sub: Obj): boolean {
   return !!(idOf(sub?.default_payment_method) ?? idOf(sub?.default_source) ?? idOf(c?.invoice_settings?.default_payment_method) ?? idOf(c?.default_source));
 }
 
+/**
+ * A subscription in its free trial that is set to cancel by the end of that trial: Stripe's portal (flexible billing
+ * mode) sets cancel_at to the period end, which in a trial is the trial's end, and an older integration sets
+ * cancel_at_period_end. GenClass ends such a trial at once instead of letting it run out (the owner, 2026-11-15). A
+ * cancel set for a later date (after a paid month, by hand in the Stripe dashboard) is left to Stripe, and so is any
+ * subscription past its trial: a paid plan set to end later in Stripe itself (the dashboard; the portal no longer
+ * offers cancelling) still runs to that day. A cancel on GenClass's own page never comes through here: it ends the
+ * plan that day (billing.ts cancelPlan). Exported for tests.
+ */
+export function trialCancelled(sub: Obj): boolean {
+  if (sub?.status !== "trialing") return false;
+  if (sub?.cancel_at_period_end === true) return true;
+  return typeof sub?.cancel_at === "number" && typeof sub?.trial_end === "number" && sub.cancel_at <= sub.trial_end;
+}
+
+/** The project a per-project subscription is for (its metadata genclass_project, billing/plans.json version 4), or null. */
+export const projectOf = (s: Obj): string | null => {
+  const v = s?.metadata?.genclass_project;
+  return typeof v === "string" && /^[A-Za-z0-9_-]{6,40}$/.test(v) ? v : null;
+};
+
 /** The account already has this subscription, live: its plan was granted from it. */
 const granted = (account: BillingAccount, sub: Obj): boolean => !!account.subscription_id && idOf(sub?.id) === account.subscription_id && LIVE_STATUSES.has(account.subscription_status ?? "");
 
@@ -787,6 +969,16 @@ export async function handleEvent(x: EventContext, event: Obj): Promise<EventRes
   if (!accountsSubscription(account, sub)) return ignored("the subscription is not the account's", event, true);
   // a trial from before GenClass dropped trials whose card failed the $1 check stays out of the account for good
   if (sub?.metadata?.genclass_card_check === "failed") return ignored("its card failed the $1 check", event, true);
+  // cancelled in its free trial: it ends now, not when the trial would have (trialCancelled). Nothing was paid, so
+  // nothing is refunded; the subscription as Stripe has it after the cancel (canceled) is what is written below, and
+  // the customer.subscription.deleted that follows writes the same. A failure answers 500 and Stripe's retry finishes it
+  if (trialCancelled(sub) && isGenClassSubscription(sub)) {
+    await cancelNow(x.env, x.fetch, subId);
+    console.log(`stripe webhook: account ${account.id}: subscription ${subId} was cancelled in its trial; ended it now`);
+    sub = await fetchSubscription(x, subId);
+  }
+  // a plan per project (billing/plans.json version 4): written to the project its metadata names, never to the account
+  if (projectOf(sub)) return applyProjectSubscription(x, account, sub, event);
   // the subscription already recorded for the account stays readable whatever its price now says (it then counts as
   // Free); any other must be provably GenClass's
   if (!isGenClassSubscription(sub) && idOf(sub?.id) !== account.subscription_id) return ignored("not a GenClass subscription", event, true);
@@ -844,9 +1036,32 @@ async function chargeNotice(x: EventContext, event: Obj, obj: Obj): Promise<Even
   return { status: "applied", ours: true, account: account.id };
 }
 
-const money = (cents: number, currency: string): string => `${(cents / 100).toFixed(2)} ${currency.toUpperCase()}`;
+export const money = (cents: number, currency: string): string => `${(cents / 100).toFixed(2)} ${currency.toUpperCase()}`;
 
-type SettleKind = "switch" | "duplicate";
+type SettleKind = "switch" | "duplicate" | "cancel";
+
+/** A cancel within this many days of a renewal gives that renewal's payment back (the owner, 2026-11-18). */
+export const CANCEL_REFUND_DAYS = 3;
+
+/** The period a paid invoice's charge was for: its first charged line's. */
+const paidPeriod = (inv: Obj): { start: number; end: number } | null => {
+  const lines: Obj[] = Array.isArray(inv?.lines?.data) ? inv.lines.data : [];
+  const p = lines.find((l) => Number(l?.amount) > 0 && typeof l?.period?.start === "number" && typeof l?.period?.end === "number")?.period;
+  return p ? { start: p.start, end: p.end } : null;
+};
+
+/**
+ * Whether a cancel at `now` gives back what `inv`, the subscription's latest paid invoice, charged: it charged
+ * something, for a renewal (billing_reason subscription_cycle: the charge at the end of the trial and each month's
+ * after it; never the charge that starts a subscription, so subscribing, cancelling and subscribing again is not a
+ * free plan), and that renewal was at most CANCEL_REFUND_DAYS ago. Exported for tests.
+ */
+export function refundableOnCancel(inv: Obj, now: Date): boolean {
+  if (!(Number(inv?.amount_paid) > 0) || inv?.billing_reason !== "subscription_cycle") return false;
+  const start = paidPeriod(inv)?.start;
+  const at = now.getTime() / 1000;
+  return typeof start === "number" && start <= at && at - start <= CANCEL_REFUND_DAYS * 86_400;
+}
 
 interface OneSubscription {
   /** The subscription the account keeps (fetched like fetchSubscription). */
@@ -871,10 +1086,12 @@ const rank = (s: Obj): number => Math.max(0, PLANS.findIndex((p) => p.id === sub
  * when it is not live or not GenClass's. The caller applies `keep` first and then settles `extra` (settleOthers).
  */
 async function oneSubscription(x: EventContext, account: BillingAccount, sub: Obj): Promise<OneSubscription | null> {
+  if (projectOf(sub)) return null;
   const customer = idOf(sub?.customer);
   if (!customer || customer !== account.stripe_customer_id || !LIVE_STATUSES.has(sub?.status) || !isGenClassSubscription(sub)) return null;
   const all = await customerSubscriptions(x.env, x.fetch, customer);
-  const holding = all.filter((s) => HOLDING_STATUSES.has(s.status) && isGenClassSubscription(s) && (granted(account, s) || (paymentCleared(s) && cardOnFile(s))));
+  // a project's subscription is never a duplicate of the account's: each project is paid for on its own
+  const holding = all.filter((s) => !projectOf(s) && HOLDING_STATUSES.has(s.status) && isGenClassSubscription(s) && (granted(account, s) || (paymentCleared(s) && cardOnFile(s))));
   // the only one that bills (Stripe may have ended the account's recorded one before its event arrived): it is chosen
   if (holding.length < 2) return { keep: sub, extra: [] };
   const newest = (a: Obj, b: Obj): number => (Number(b.created) || 0) - (Number(a.created) || 0) || String(b.id).localeCompare(String(a.id));
@@ -907,22 +1124,23 @@ interface Refunded {
 /**
  * Refund a subscription GenClass is about to cancel, to the payment method that paid it: for a switch, the unused part
  * of its latest paid invoice (its total times the share of the paid period left, counted from the current hour); for
- * a duplicate, that invoice in full. Never a balance credit: a Managed Payments plan's invoices are issued through Link
+ * a duplicate, that invoice in full; for a cancel on GenClass's own page, that invoice in full when it was a renewal
+ * of the last CANCEL_REFUND_DAYS days (refundableOnCancel), else nothing. Never a balance credit: a Managed Payments plan's invoices are issued through Link
  * and the others' by GenClass, so a credit could be stranded or pay the other issuer's invoice. Idempotent: a refund
  * GenClass already made for it (metadata genclass_refund) is found and not made again, and the request carries an
  * idempotency key. A refusal (already refunded by Stripe or Link support, say) is reported, not retried.
  */
-async function refundFor(x: EventContext, account: BillingAccount, sub: Obj, kind: SettleKind): Promise<Refunded> {
+async function refundFor(x: EventContext, account: { id: string }, sub: Obj, kind: SettleKind): Promise<Refunded> {
   const out: Refunded = { subscription: String(sub.id), kind, refund: null, amount: 0, currency: null };
   const list = await stripe(x.env, x.fetch, "GET", "/v1/invoices", { subscription: sub.id, status: "paid", limit: 1 });
   const inv: Obj | undefined = Array.isArray(list?.data) ? list.data[0] : undefined;
   if (!inv || typeof inv.id !== "string") return { ...out, note: "it has no paid invoice" };
   const currency = typeof inv.currency === "string" ? inv.currency : "usd";
   const paid = Number(inv.amount_paid) || 0;
+  if (kind === "cancel" && !refundableOnCancel(inv, x.now)) return { ...out, currency, note: `its last payment is not a renewal of the last ${CANCEL_REFUND_DAYS} days` };
   let amount = paid;
   if (kind === "switch") {
-    const lines: Obj[] = Array.isArray(inv.lines?.data) ? inv.lines.data : [];
-    const period = lines.find((l) => Number(l?.amount) > 0 && typeof l?.period?.start === "number" && typeof l?.period?.end === "number")?.period;
+    const period = paidPeriod(inv);
     const at = Math.floor(x.now.getTime() / 3_600_000) * 3600; // the same amount for every retry within the hour
     amount = period && period.end > period.start ? Math.floor((paid * Math.min(Math.max(period.end - at, 0), period.end - period.start)) / (period.end - period.start)) : 0;
   }
@@ -949,6 +1167,28 @@ async function refundFor(x: EventContext, account: BillingAccount, sub: Obj, kin
     if (e instanceof StripeError && e.status === 400) return { ...out, currency, note: `Stripe refused the refund (${e.message})` };
     throw e;
   }
+}
+
+/**
+ * A cancel on GenClass's own page, before the subscription is cancelled: its last payment back to the card when the
+ * cancel is within CANCEL_REFUND_DAYS days of a renewal (refundFor); `refund` null and a `note` when nothing is due or
+ * Stripe refused. Refund first, as in settleOthers: a second try finds the refund made.
+ */
+export const refundOnCancel = (x: EventContext, account: { id: string }, sub: Obj): Promise<Refunded> => refundFor(x, account, sub, "cancel");
+
+/**
+ * What a cancel now would give back, for the popups: the amount of the subscription's last payment when
+ * refundOnCancel would refund it, else null. A subscription that is not active (a trial, an overdue one) or whose
+ * period began more than CANCEL_REFUND_DAYS days ago is answered without asking Stripe.
+ */
+export async function cancelRefundDue(x: EventContext, sub: Obj): Promise<{ amount: number; currency: string } | null> {
+  if (sub?.status !== "active") return null;
+  const start = sub?.items?.data?.[0]?.current_period_start ?? sub?.current_period_start;
+  if (typeof start === "number" && x.now.getTime() / 1000 - start > CANCEL_REFUND_DAYS * 86_400) return null;
+  const list = await stripe(x.env, x.fetch, "GET", "/v1/invoices", { subscription: sub.id, status: "paid", limit: 1 });
+  const inv: Obj | undefined = Array.isArray(list?.data) ? list.data[0] : undefined;
+  if (!inv || !refundableOnCancel(inv, x.now)) return null;
+  return { amount: Number(inv.amount_paid), currency: typeof inv.currency === "string" ? inv.currency : "usd" };
 }
 
 /**
@@ -1007,10 +1247,61 @@ export async function applySubscription(x: EventContext, account: BillingAccount
   if (s.priced === null) console.log(`stripe webhook: ${String(event?.type)} ${String(event?.id)}: subscription ${subId} no longer has a GenClass price; plan set to free`);
   await x.db
     .prepare(
+      // apps_kept (migration 0021, what a subscription from before version 5 covered) ends with that subscription: when
+      // it ends, or another one replaces it (SET reads the row as it was)
       "UPDATE accounts SET plan = ?, subscription_id = ?, subscription_status = ?, past_due_since = ?, current_period_end = ?, cancel_at_period_end = ?, " +
-        "stripe_mode = ? WHERE id = ? AND stripe_customer_id = ?",
+        "stripe_mode = ?, seats = ?, apps_kept = CASE WHEN ? = 'free' OR subscription_id IS NOT ? THEN NULL ELSE apps_kept END WHERE id = ? AND stripe_customer_id = ?",
     )
-    .bind(s.plan, subId, s.status, pastDueSince, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), account.id, customer)
+    // the seats follow the subscription like the plan: a plan that is not sold per seat (unless the subscription pays
+    // for more than one: bought per seat before version 7), or that ended, has none
+    .bind(s.plan, subId, s.status, pastDueSince, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), s.plan === "free" ? null : s.seats, s.plan, subId, account.id, customer)
+    .run();
+  return { status: "applied", ours: true, account: account.id, plan: s.plan };
+}
+
+interface ProjectBilling {
+  id: string;
+  name: string;
+  subscription_id: string | null;
+  subscription_status: string | null;
+}
+
+/**
+ * A subscription for one project: the same checks as the account's (provably GenClass's, its first payment cleared,
+ * a card on file for a trial), then its plan, status and period on that project's row. The project must be one of
+ * the account's. A second live subscription for a project that already has one is not written and not cancelled:
+ * the owner is told, so nobody is charged twice without a person looking. Exported for tests.
+ */
+export async function applyProjectSubscription(x: EventContext, account: BillingAccount, sub: Obj, event: Obj = {}): Promise<EventResult> {
+  const subId = idOf(sub?.id);
+  const pid = projectOf(sub);
+  if (!subId || !pid) return ignored("the subscription names no project", event, true);
+  const p = await x.db
+    .prepare("SELECT id, name, subscription_id, subscription_status FROM projects WHERE id = ? AND account_id = ?")
+    .bind(pid, account.id)
+    .first<ProjectBilling>();
+  if (!p) return ignored("the project is not the account's", event, true);
+  const mine = p.subscription_id === subId;
+  const projectGranted = mine && LIVE_STATUSES.has(p.subscription_status ?? "");
+  if (!isGenClassSubscription(sub) && !mine) return ignored("not a GenClass subscription", event, true);
+  if (!projectGranted && LIVE_STATUSES.has(sub?.status) && !paymentCleared(sub)) return ignored("its first payment has not cleared yet", event, true);
+  if (!projectGranted && !cardOnFile(sub)) return ignored("its trial has no saved payment method", event, true);
+  if (p.subscription_id && !mine && LIVE_STATUSES.has(p.subscription_status ?? "")) {
+    if (LIVE_STATUSES.has(sub?.status)) {
+      await notifyOwner(x, {
+        event: "project_second_subscription",
+        text: `${modeNote(x.env)}GenClass account ${account.id}: project ${p.id} has subscription ${p.subscription_id} and a second one, ${subId}, started. Nothing was cancelled: refund and cancel one of them in Stripe.`,
+        account_id: account.id,
+        project_id: p.id,
+        subscription_id: subId,
+      });
+    }
+    return ignored("not the project's current subscription", event, true);
+  }
+  const s = subscriptionState(sub, { now: x.now });
+  await x.db
+    .prepare("UPDATE projects SET plan = ?, subscription_id = ?, subscription_status = ?, current_period_end = ?, cancel_at_period_end = ?, stripe_mode = ? WHERE id = ? AND account_id = ?")
+    .bind(s.plan === "free" ? null : s.plan, subId, s.status, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), p.id, account.id)
     .run();
   return { status: "applied", ours: true, account: account.id, plan: s.plan };
 }

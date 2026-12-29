@@ -3,7 +3,7 @@
 // kind, else its tier default, else the defaults (guard 0.9, heal 0.8, report 0.6). The threshold used is in the
 // decision record and the explanation.
 import { describe, expect, it } from "vitest";
-import { effectiveGates, parseGate, policyConfig } from "../src/decide/policy.js";
+import { effectiveGates, parseGate, policyConfig, detectionTier, reportAt } from "../src/decide/policy.js";
 import { createModelHost, type WorkerLike } from "../src/model/host.js";
 import type { FromWorker, ToWorker } from "../src/model/protocol.js";
 import type { Answer, EvaluateRequest, ModelGate, ModelStatus } from "../src/types.js";
@@ -157,6 +157,65 @@ describe("gain gate (meta.json gate.kind = \"gain\")", () => {
     expect(effectiveGates(policyConfig({ thresholds: { guard: 0.5 } }), GAIN, "request")).toMatchObject({ kind: "gain", guard: 0.5, source: { guard: "policy" } });
   });
 
+  it("guardInHeal: heal mode's own margin for the guard tier, only where it is lower and only in heal mode", () => {
+    const c = policyConfig(undefined);
+    const P = { kind: "gain", guard: { default: 9, byTrigger: { request: 1.3 } }, heal: { default: 9 } } as const;
+    const g = parseGate({ profiles: { balanced: { ...P, guardInHeal: { default: 9, byTrigger: { request: 0.6 } } }, eager: { ...P, guardInHeal: { default: 9, byTrigger: { request: 0.2 } } } } })!;
+    expect(effectiveGates(c, g, "request", 0.5, "heal").guard).toBe(0.6);
+    expect(effectiveGates(c, g, "request", 0.75, "heal").guard).toBeCloseTo(0.4, 9);
+    for (const mode of ["guard", "observe", undefined] as const) expect(effectiveGates(c, g, "request", 0.5, mode).guard).toBe(1.3);
+    expect(effectiveGates(c, g, "stall", 0.5, "heal").guard).toBe(9);
+    // the app's own margin wins; a higher value in the model's gate is not used
+    expect(effectiveGates(policyConfig({ thresholds: { guard: 5 } }), g, "request", 0.5, "heal").guard).toBe(5);
+    expect(effectiveGates(c, parseGate({ ...P, guardInHeal: { default: 20, byTrigger: { request: 4 } } }), "request", 0.5, "heal").guard).toBe(1.3);
+  });
+
+  it("price, own margins and the flip threshold: parsed, per mode, and never on top of the app's own margins", () => {
+    const c = policyConfig(undefined);
+    const raw = { ...GAIN, report: 0.9, reportFlip: 0.7, price: { guard: 5, heal: 3 }, own: { heal: { "request/check": 6, "stall/check": 7 } } };
+    const g = parseGate(raw)!;
+    expect(g).toEqual(raw);
+    // a mass gate has neither; a flip threshold is a probability
+    expect(parseGate({ guard: 0.5, price: { heal: 3 }, own: { heal: { a: 1 } }, reportFlip: 2 })).toEqual({ guard: { default: 0.5 } });
+    expect(effectiveGates(c, g, "request", 0.5, "heal")).toMatchObject({ price: 3, own: { "request/check": 6 }, reportFlip: 0.7 });
+    expect(effectiveGates(c, g, "request", 0.5, "guard").price).toBe(5);
+    expect(effectiveGates(c, g, "request", 0.5, "guard").own).toBeUndefined();
+    expect(effectiveGates(c, g, "request", 0.5, "observe").price).toBeUndefined();
+    // a kind of moment may have a price of its own
+    const own = parseGate({ ...raw, price: { ...raw.price, press: 50 } })!;
+    expect([effectiveGates(c, own, "press", 0.5, "guard").price, effectiveGates(c, own, "press", 0.5, "heal").price, effectiveGates(c, own, "request", 0.5, "heal").price]).toEqual([50, 50, 3]);
+    expect(effectiveGates(policyConfig({ thresholds: { report: 0.95 } }), g, "delivery").reportFlip).toBeUndefined();
+    expect(effectiveGates(c, parseGate({ ...raw, reportFlip: 0.95 }), "delivery").reportFlip).toBeUndefined(); // only ever lower
+    // between two levels the price is interpolated like the margins; a level without one has none
+    const P = parseGate({ profiles: { balanced: raw, eager: GAIN } });
+    expect(effectiveGates(c, P, "request", 0.75, "guard").price).toBeCloseTo(2.5, 9);
+    expect(effectiveGates(c, P, "request", 1, "guard").price).toBeUndefined();
+  });
+
+  it("the price: the same gain acts on a problem and not on a moment that is probably healthy", async () => {
+    const sick = (expected: number) => (req: EvaluateRequest) => {
+      const out = probs({ apply: 0.1, discard: 0.8, defer: 0.1 })(req); // gain 2 ln 8 = 4.16 over the margin 1
+      if (out.diagnosis) out.diagnosis = { type: "choice", choice: "stale", confidence: 0.5, probabilities: { stale: 1 - expected, expected } };
+      return out;
+    };
+    const G = { ...GAIN, price: { heal: 10 } };
+    expect((await write(sick(0.05), G)).d).toMatchObject({ executed: true, action: "discard", margin: 1.5 }); // 1 + 10 x 0.05
+    const no = await write(sick(0.4), G);
+    expect(no.d).toMatchObject({ executed: false, ran: "apply", margin: 5 });
+    expect(no.d.reason).toMatch(/gain 4\.16 of discard over apply is not above the guard margin 5$/);
+    expect((await write(sick(0.4), GAIN)).d.executed).toBe(true); // no price: as before
+    expect((await write(sick(0.4), G, { policy: { thresholds: { guard: 1 } } })).d).toMatchObject({ executed: true, margin: 1 }); // the app's margin as it is written
+    for (const heal of [-10, NaN, "x"]) expect((await write(sick(0.4), { ...GAIN, price: { heal } } as never)).d, String(heal)).toMatchObject({ executed: true, margin: 1 }); // no price, and never one that makes acting cheaper
+  });
+
+  it("an action's own margin applies to it alone, and never lowers its tier's", async () => {
+    const p = probs({ apply: 0.1, discard: 0.8, defer: 0.1 });
+    expect((await write(p, { ...GAIN, own: { heal: { "mutation/discard": 5 } } })).d).toMatchObject({ executed: false, margin: 5 });
+    expect((await write(p, { ...GAIN, own: { heal: { "mutation/defer": 5, "request/discard": 5 }, guard: { "mutation/discard": 5 } } })).d).toMatchObject({ executed: true, margin: 1 });
+    expect((await write(p, { ...GAIN, own: { heal: { "mutation/discard": 0.2 } } })).d).toMatchObject({ executed: true, margin: 1 });
+    expect((await write(p, { ...GAIN, own: { heal: { "mutation/discard": 5 } } }, { policy: { thresholds: { guard: 1.5 } } })).d).toMatchObject({ executed: true, margin: 1.5 });
+  });
+
   it("acts when the best permitted action's gain clears its tier margin; records gateKind, gain and margin", async () => {
     // discard 0.5 vs apply 0.25: ĝ = 2 · ln 2 ≈ 1.39 > guard margin 1 → discard runs (the mass gate would need 0.9)
     const r = await write(probs({ apply: 0.25, discard: 0.5, defer: 0.25 }), GAIN);
@@ -264,5 +323,49 @@ describe("aggressiveness (batch 11)", () => {
     expect(d.rt.aggressiveness).toBe(0);
     const l = setup({ aggressiveness: "eager", extraGlobal: { location: { href: "http://app.test/?genclass-aggr=cautious", pathname: "/", search: "?genclass-aggr=cautious" } } });
     expect(l.rt.aggressiveness).toBe(0);
+  });
+});
+
+describe("a report threshold per kind of moment (gate.reportBy)", () => {
+  const by = parseGate({ kind: "gain", report: 0.9, reportBy: { failure: 0.6, delivery: 1, nonsense: 0.1, stall: 7 }, profiles: { balanced: { kind: "gain", report: 0.9, reportBy: { failure: 0.6 } }, eager: { kind: "gain", report: 0.8, reportBy: { failure: 0.3 } } } });
+  const none = policyConfig(undefined);
+
+  it("reads the trigger's own value, then the gate's, and drops what is not a probability or not a trigger", () => {
+    expect(by?.reportBy).toEqual({ failure: 0.6, delivery: 1 });
+    expect(effectiveGates(none, by, "failure").report).toBe(0.6);
+    expect(effectiveGates(none, by, "mutation").report).toBe(0.9);
+    expect(effectiveGates(none, by).report).toBe(0.9);
+  });
+
+  it("interpolates between levels per trigger, and the app's own threshold still wins", () => {
+    expect(effectiveGates(none, by, "failure", 0.75).report).toBeCloseTo(0.45, 9);
+    expect(effectiveGates(none, by, "mutation", 0.75).report).toBeCloseTo(0.85, 9);
+    expect(effectiveGates(policyConfig({ thresholds: { report: 0.7 } }), by, "failure").report).toBe(0.7);
+  });
+});
+
+describe("a report threshold per name (gate.reportOwn)", () => {
+  const profiles = {
+    balanced: { kind: "gain", report: 0.9, reportBy: { request: 1 }, reportOwn: { "request/duplicate": 0.95, "request/failing": 7 } },
+    eager: { kind: "gain", report: 0.8, reportBy: { request: 1 }, reportOwn: { "request/duplicate": 0.85, "request/overload": 0.9 } },
+  };
+  const by = parseGate(profiles.balanced);
+  const at = (g: ReturnType<typeof effectiveGates>, d: string, p: number) => detectionTier(d, p, g);
+
+  it("a name is said from its own value, the others from the trigger's; no probability is none", () => {
+    const g = effectiveGates(policyConfig(undefined), by, "request");
+    expect([at(g, "duplicate", 0.95), at(g, "duplicate", 0.94), at(g, "overload", 0.999), at(g, "failing", 0.999)]).toEqual(["likely", undefined, undefined, undefined]);
+    expect(at(effectiveGates(policyConfig(undefined), by, "failure"), "duplicate", 0.91)).toBe("likely");
+    expect([reportAt(g, "duplicate"), reportAt(g, "overload")]).toEqual([0.95, 1]);
+  });
+
+  it("the app's own threshold wins over it", () => {
+    const g = effectiveGates(policyConfig({ thresholds: { report: 0.7 } }), by, "request");
+    expect([at(g, "duplicate", 0.71), at(g, "overload", 0.71)]).toEqual(["likely", "likely"]);
+  });
+
+  it("possible: from the eager profile's value of the name", () => {
+    const g = { ...effectiveGates(policyConfig(undefined), by, "request"), possibleOwn: profiles.eager.reportOwn };
+    expect([at(g, "duplicate", 0.86), at(g, "duplicate", 0.84), at(g, "overload", 0.92)]).toEqual(["possible", undefined, "possible"]);
   });
 });

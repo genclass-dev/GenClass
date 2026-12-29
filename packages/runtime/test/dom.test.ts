@@ -51,6 +51,19 @@ describe("element descriptions: nested labels and shadow DOM (batch 5)", () => {
     expect(describeElement(document.querySelector("label"))).toBe('label "Stops"');
   });
 
+  it("a click on a big part of the page: its first words, and nobody has the browser put all its text together", () => {
+    page(`<section id="big"><h2>Orders today</h2>${"<p>Ada <b>12</b></p>".repeat(40)}</section><p id="small">Two <b>pieces</b></p>`);
+    const read: string[] = [];
+    for (const id of ["big", "small"]) {
+      const el = document.getElementById(id)!;
+      const text = el.textContent!;
+      Object.defineProperty(el, "innerText", { get: () => (read.push(id), text) });
+    }
+    expect(describeElement(document.getElementById("big"))).toMatch(/"Orders today Ada 12 /);
+    expect(describeElement(document.getElementById("small"))).toMatch(/"Two pieces"/);
+    expect(read).toEqual(["small"]);
+  });
+
   it("elements inside open shadow roots: labels, aria-labelledby and slotted text resolve in their own tree", () => {
     page(`<inbox-app id="app"></inbox-app><x-field id="xf" label="Email"></x-field><fancy-button id="fb">Save draft</fancy-button>`);
     const app = document.getElementById("app")!.attachShadow({ mode: "open" });
@@ -114,6 +127,42 @@ describe("DOM user-action observer", () => {
     expect(all).not.toContain("hunter2");
   });
 
+  it("a password input stays one when its text is shown, whatever its label says", async () => {
+    const actions = async (html: string, use: (pw: HTMLInputElement, type: (v: string) => void) => void) => {
+      page(html);
+      const clock = new FakeClock();
+      rt = createRuntime({ clock, global: window, decider: new ScriptedDecider(), report: "silent", observe: { ...OFF, user: true } }) as RuntimeImpl;
+      const pw = document.getElementById("pw") as HTMLInputElement;
+      const type = (v: string) => {
+        pw.value = v;
+        pw.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      document.getElementById("eye")?.addEventListener(pw.dataset.on ?? "click", () => (pw.type = "text"));
+      use(pw, type);
+      await clock.flush();
+      const all = JSON.stringify(rt.history()) + JSON.stringify([...rt.ops.byId.values()].map((o) => ({ d: o.detail, m: o.meta })));
+      expect(all).toContain('type input');
+      rt.destroy();
+      return all;
+    };
+    const eye = document.createElement("div");
+    const press = (...on: string[]) => {
+      for (const t of on) document.getElementById("eye")!.dispatchEvent(new Event(t, { bubbles: true, composed: true }));
+    };
+    eye.innerHTML = `<label for="pw">Passwort</label><input id="pw" type="password"><button id="eye">Anzeigen</button>`;
+    // shown first, by a mouse or by the keyboard, then typed
+    expect(await actions(eye.innerHTML, (_pw, type) => (press("pointerdown", "click"), type("hunter2")))).not.toContain("hunter2");
+    expect(await actions(eye.innerHTML, (_pw, type) => (press("click"), type("hunter2")))).not.toContain("hunter2");
+    // a kit that shows it as the mouse goes down
+    expect(await actions(eye.innerHTML.replace("<input", '<input data-on="mousedown"'), (_pw, type) => (press("pointerdown", "mousedown", "click"), type("hunter2")))).not.toContain("hunter2");
+    // typed, shown by the app itself, typed on
+    expect(await actions(eye.innerHTML, (pw, type) => (type("hunt"), (pw.type = "text"), type("hunter2")))).not.toContain("hunter2");
+    // two tokens (a passkey can fill it too)
+    expect(await actions(`<input id="pw" autocomplete="current-password webauthn" aria-label="Kennwort">`, (_pw, type) => type("hunter2"))).not.toContain("hunter2");
+    // a field for something else is recorded
+    expect(await actions(`<input id="pw" autocomplete="section-cc-blue street-address" aria-label="Adresse"><button id="eye">OK</button>`, (_pw, type) => (press("pointerdown", "click"), type("Main St 1")))).toContain("Main St 1");
+  });
+
   it("records submit, change and Enter", async () => {
     page(`<form aria-label="Checkout"><select id="s" aria-label="Size"><option>S</option><option>M</option></select><input id="t"><button>Pay</button></form>`);
     const clock = new FakeClock();
@@ -126,6 +175,71 @@ describe("DOM user-action observer", () => {
     document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     const names = rt.history().filter((e) => e.kind === "user").map((e) => e.name);
     expect(names).toEqual(['change select "Size"', 'key input "t"', 'submit form "Checkout"']);
+    await clock.flush();
+  });
+
+  it("a form with a control named id: the submit is recorded and nothing is thrown into the page", async () => {
+    // A form's named controls shadow its own properties: with <input name="id">, form.id is that input and not a
+    // string. An edit form's hidden id field does this (seen on a public React Router app, where the submit listener
+    // threw a TypeError into the page on every save).
+    page(`<form><legend>Edit note</legend><input type="hidden" name="id" value="42"><button>Save</button></form>`);
+    const form = document.querySelector("form")!;
+    const idInput = form.querySelector('[name="id"]')!;
+    // as a browser does it, where this DOM does not
+    if (typeof (form as unknown as { id: unknown }).id === "string") Object.defineProperty(form, "id", { configurable: true, get: () => idInput });
+    expect(typeof (form as unknown as { id: unknown }).id).toBe("object");
+    const errors: unknown[] = [];
+    const onError = (e: Event) => errors.push((e as ErrorEvent).error ?? e);
+    window.addEventListener("error", onError);
+    const clock = new FakeClock();
+    rt = createRuntime({ clock, global: window, decider: new ScriptedDecider(), report: "silent", observe: { ...OFF, user: true } }) as RuntimeImpl;
+    let threw: unknown = null;
+    try {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    } catch (e) {
+      threw = e;
+    }
+    window.removeEventListener("error", onError);
+    expect(threw).toBeNull();
+    expect(errors).toEqual([]);
+    expect(rt.history().filter((e) => e.kind === "user").map((e) => e.name)).toEqual(['submit form "Edit note"']);
+    // a form whose id attribute is set keeps it as its name, with or without such a control
+    form.setAttribute("id", "note-editor");
+    form.querySelector("legend")!.remove();
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(rt.history().filter((e) => e.kind === "user").map((e) => e.name)).toEqual(['submit form "Edit note"', 'submit form "note-editor"']);
+    expect(describeElement(form)).toBe('form "note-editor"');
+    await clock.flush();
+  });
+
+  it("an element the observer cannot describe is not recorded, and its event reaches the app as it was", async () => {
+    page(`<button id="odd">Go</button>`);
+    const b = document.getElementById("odd")!;
+    // only the observer reads a button's rendered text when it names it
+    Object.defineProperty(b, "innerText", {
+      configurable: true,
+      get() {
+        throw new Error("boom");
+      },
+    });
+    const errors: unknown[] = [];
+    const onError = (e: Event) => errors.push((e as ErrorEvent).error ?? e);
+    window.addEventListener("error", onError);
+    const clock = new FakeClock();
+    rt = createRuntime({ clock, global: window, decider: new ScriptedDecider(), report: "silent", observe: { ...OFF, user: true } }) as RuntimeImpl;
+    let handled = 0;
+    b.addEventListener("click", () => handled++);
+    let threw: unknown = null;
+    try {
+      (b as HTMLButtonElement).click();
+    } catch (e) {
+      threw = e;
+    }
+    window.removeEventListener("error", onError);
+    expect(threw).toBeNull();
+    expect(errors).toEqual([]);
+    expect(handled).toBe(1);
+    expect(rt.history().filter((e) => e.kind === "user")).toEqual([]);
     await clock.flush();
   });
 

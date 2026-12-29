@@ -41,9 +41,10 @@ GitHub ──webhook──▶ POST /api/github/webhook      signature, delivery 
                                        ─▶ zip ─▶ race-file validator ─▶ the reporter's summariser
                                        ─▶ (something flagged: the default branch's race files, the same way)
                                        ─▶ fold into the pull request's findings (D1) ─▶ check, comment, inline
-person  ──browser──▶ /github, /github/setup        static
+person  ──browser──▶ /github, /github/setup        static (setup: after installing; "Continue with GitHub")
                     /github/connect ─▶ GitHub ─▶ /github/callback   who is this, what can they reach
-                    /account/github                 link a repository to an app
+                                                    (not signed in: GitHub's answer also signs them in)
+                    /account/github                 what the app is doing on each repository; link one to an app
 ```
 
 | File | Role |
@@ -156,12 +157,12 @@ default, for a failing check. It still keeps a check from being green: something
 - *Not when a clean test turns.* Kind and operation alone would hide the one change that matters most: a pull request
   that brings a known race into a test that passed without it on the default branch (the debounce breaks, and the
   plain checkout test now double-submits like the test that double-clicks on purpose). So a finding is not "already
-  there" when a test flags it here in enough seeds to be reproducible and that test ran on the default branch without
-  it; the review names the test, and the finding counts for the comment and the check as the pull request's own. One
+  there" when a test flags it here in enough seeds to be reproducible and GenClass checked that test on the default
+  branch without seeing it; the review names the test, and the finding counts for the comment and the check as the pull request's own. One
   seed in such a test is not enough (a race that shows by chance wanders between tests), and a test the default
-  branch did not run is not a test that was clean there. A mark that stands without a comparison (below) is dropped
-  the same way when the finding becomes reproducible in a test it was not flagged in when it was compared. A finding
-  that stops being the default branch's (this way, or because the default branch no longer flags it) is "New" at
+  branch did not run, or that could not be checked there, is not a test that was clean there. A mark that stands
+  without a comparison (below) is dropped the same way when the finding becomes reproducible in a test it was not
+  flagged in when it was compared. A finding that stops being the default branch's (this way, or because the default branch no longer flags it) is "New" at
   that commit: nobody was told it was the pull request's.
 - *Which runs.* Only runs a push to the default branch or its schedule started, filed under the branch's name, in
   the repository itself. GitHub's `branch` filter is not trusted for that: a fork's branch can be called `main`, and
@@ -264,6 +265,28 @@ flag the evidence carries (`incomplete`), set where something goes unread; it is
 a note. One thing is listed without setting it: a `.json` file over 64 KB that is not named as the fixture names its
 race files, so that a repository that uploads a reporter's output next to them keeps its green check.
 
+**A test that could not be checked is not a clean one.** The fixture's record in each race file says on how many page
+loads GenClass recorded, and why not everything on another. A test that was checked in full in none of its seeds is left
+out of "Nothing flagged in N tests", counted next to it with the reasons, and keeps the check from being a success.
+Unlike an artifact that could not be read, it does not keep a check with `check.fail_on` in progress: reading the files
+again would say the same, and a suite with such a test would never get a result. A test that opened no page GenClass
+could run on is counted apart and decides nothing: no run will ever check it, and a suite with one test of an API would
+otherwise never be green.
+
+**A finding is gone only where GenClass looked again.** That is where its test was checked in full under a seed the
+finding was seen with, or in every file it has (a run can use other seeds; not while some of the commit's files could
+not be read, nor when a file had to leave findings out). A finding can depend on its seed, so another
+seed that was checked says little about it, and nothing when the finding's own seed could not be. Another finding of the
+same test does not vouch for it either. Where its test ran and GenClass did not look again, the check is neutral and its
+title says "1 earlier finding not checked", also when the test opened no page at all: with nothing said, a test that was
+changed to an API call would close its finding.
+
+**The steps to replay a finding give two commands.** Which one puts GenClass on the page depends on how the suite was
+set up: `npx playwright test` where the tests import the fixture, with the options of the project's own config, and
+`genclass-playwright-run` where only the workflow file was added. The race files of released versions do not say which
+wrote them, and storing it would be one more thing kept about a repository, for a choice its developer makes at a glance.
+Both go into the reply, the fix brief and the issue, with whom each is for.
+
 **Which artifact is read does not depend on which event started the review.** Of two runs of one workflow that
 uploaded the same artifact name, the one that finished last is read. The run whose end started a review only makes
 sure that its workflow is asked first; it does not win over a later run of that workflow. When GitHub's list of a
@@ -318,6 +341,9 @@ nothing more. It refuses for forks, because a comment-started workflow runs with
 | A repository or branch name made to change where the workflow link points (another repository, another host, another file or text) or to put markup into the check | The link's parts are the server's own GitHub web root, the repository's full name and its default branch as GitHub gives them (the pull request GitHub returns, else the event's signed payload) and the app's own file text. Nothing in it comes from a race file, a pull request's title, a head or base branch, or a request. The full name must be `owner/name` in the characters GitHub allows, and the branch a name git allows: no `.` or `..` segment, no empty segment, none of the characters git refuses; otherwise there is no link. Each branch segment, the file's name and the text are percent-encoded down to letters, digits, `-`, `_` and `.`, so a `#`, `?`, `&`, `%`, a bracket or a quote in a branch name stays inside its path segment and cannot start a query, a fragment, a second link or markup. No address over 5,800 characters is built |
 | Input typed into the form on the setup page becoming markup, or an address somewhere else | The page's script, under the page's nonce and the same content security policy, checks the two inputs against the same two patterns, builds the same address with `encodeURIComponent`, and opens it in a new tab without an opener. Messages are set as text. The form has no action and no inline handler, and nothing typed is sent to the server |
 | Login CSRF on Connect | State kept server-side, single use, bound to the session that started it; the cookie holds only the row's id |
+| Login CSRF on "Continue with GitHub" (the same start from a browser that is not signed in, which ends in a session) | The state is single use and kept server-side in a row only that browser's cookie names (HttpOnly, SameSite=Lax), so a code and state from someone else's flow find no row there and nothing is exchanged. Who is signed in is GitHub's answer to the token's own `GET /user`, never anything in the callback's address. A code GitHub sends on its own after an install (no state of ours) is not exchanged: the person gets the setup page and its button |
+| A page making browsers start "Continue with GitHub" over and over to pile up rows | These starts have no account to keep to one row, so they are rate limited per network like every sign-in start that stores one (`AUTH_LIMIT`), and a row lasts 10 minutes |
+| Taking over an account through "Continue with GitHub" | It is GitHub sign-in: the account is the one whose `github_id` GitHub vouched for, or a new one. Nothing is attached by email or login, and an account with a passkey still has to pass the passkey step before it gets a session |
 | A leaked installation token | Asked per repository, kept in memory under an hour, never stored or logged |
 | The token reaching GitHub's storage host | A download's redirect is fetched without any credential |
 | One busy installation starving the rest | 120 reviews an hour per installation, 400 per pull request, a call budget per job; the sweep looks at 20 pull requests a run |
@@ -351,14 +377,15 @@ does not change what the runtime sends from anyone's browser.
 ## Plans
 
 Public repositories are free and that cannot be configured away. Private repositories need the `github_private`
-entitlement (`billing/plans.json`: Enterprise) or a paid GitHub Marketplace plan; `marketplace_purchase` events are
+entitlement (`billing/plans.json`: every plan since version 10, 2026-12-04) or a paid GitHub Marketplace plan; `marketplace_purchase` events are
 stored for that. GitHub's rules shape the order: a free listing first; a paid plan needs a verified publisher and 100
 installations; and an app with a free listing may not sell a paid service only outside the Marketplace, so once the
 listing qualifies, the paid plan has to be offered there too.
 
 The entitlement is looked up on one GenClass account per installation, the account that manages it
-(`github_installations.owner`). For an installation on a person's own GitHub account that is the account they use
-Connect GitHub from: GitHub says who they are, and the installation is on that account. For an organization, nothing
+(`github_installations.owner`). For an installation on a person's own GitHub account that is the account they connect
+GitHub from (Connect GitHub signed in, or Continue with GitHub after installing, which signs them in to the account
+that has their GitHub identity): GitHub says who they are, and the installation is on that account. For an organization, nothing
 the app can ask says who administers it. `GET /user/installations` lists every installation in which the person can
 reach a repository, outside collaborators included, and `GET /user/memberships/orgs/{org}`, which gives the person's
 role, is listed in GitHub's documentation under the organization permission "Members", which the app does not ask
@@ -386,7 +413,7 @@ The app is how people who asked for reports get them. That is the whole of its r
 ### Reports before installation
 
 Someone can see what GenClass finds on their app before installing anything: the page check
-(`npx @genclass/runtime@beta scan <url>`, or genclass.dev's page check) loads a public URL and lists what the measured
+(`npx @genclass/runtime scan <url>`, or genclass.dev's page check) loads a public URL and lists what the measured
 checks found. It needs no repository access. What it gives is the visual checks; races need the app's own tests and
 the fixture.
 

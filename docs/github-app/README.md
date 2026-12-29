@@ -5,13 +5,14 @@ tests run, the runtime watches the page under test: a request that left twice, a
 one, a write that was overwritten. The fixture writes that to small files, your workflow uploads them, and the app
 posts one check and one comment with each finding's test, its seeds and the evidence line.
 
-It reads the race files your workflow uploads, never your source code. It is free, on public and private repositories.
+It reads the race files your workflow uploads, never your source code. It is free on public repositories, and on
+private ones with a free genclass.dev account ([Plans](#plans)).
 
 - Install: <https://genclass.dev/github> (or `https://github.com/apps/genclass-dev/installations/new`)
 - Code: [`telemetry-worker/src/github/`](../../telemetry-worker/src/github/)
 - For whoever runs the app: [SETUP.md](SETUP.md). How it is built and why: [DESIGN.md](DESIGN.md).
 
-> **Status (2026-11-10):** live. The app is GenClass.dev, anyone can install it, and `@genclass/playwright` 0.1.0 is
+> **Status (2026-11-10):** live. The app is GenClass.dev, anyone can install it, and `@genclass/playwright` is
 > on npm. Its first reviews were on this repository's own pull requests
 > ([177](https://github.com/genclass-dev/GenClass/pull/177)). [SETUP.md](SETUP.md) says what has been run against
 > GitHub and what has not yet.
@@ -19,7 +20,17 @@ It reads the race files your workflow uploads, never your source code. It is fre
 ## Setup
 
 1. **Install the app** on the account or organization, for all repositories or the ones you pick. Nothing else is
-   asked: no sign-up, no token.
+   asked: no sign-up, no token. Installing changes nothing: nothing is written when the app is installed, and the
+   GenClass runtime is not added to your app or your repositories: it runs only on the pages your tests open in that
+   workflow's run.
+
+   GitHub then sends you to <https://genclass.dev/github/setup>, which says in five lines what the app does and
+   cannot do, and what is left to do. **Continue with GitHub** there is optional and free: it signs you in to
+   GenClass with your GitHub account (making an account if you have none), and
+   <https://genclass.dev/account/github> then lists each repository the app is on with what the app is doing there:
+   waiting for race files, reviewing (and how many pull requests so far), paused, or not reviewed. A repository that
+   is waiting has a button that opens GitHub's new-file editor with the workflow file filled in, on its default
+   branch. Reviews need no account.
 
    Then give it something to read, one of two ways. **With no change to your tests:** copy
    [`workflows/genclass.yml`](workflows/genclass.yml) to `.github/workflows/genclass.yml` and go to step 4. It runs
@@ -38,8 +49,11 @@ It reads the race files your workflow uploads, never your source code. It is fre
    responses differently ([`packages/playwright`](../../packages/playwright/README.md) has every option).
 
    ```bash
-   npm i -D @genclass/playwright @genclass/runtime@beta
+   npm i -D @genclass/playwright @genclass/runtime
    ```
+
+   If your app already has `@genclass/runtime`, run `npm install @genclass/runtime@latest` and then
+   `npm i -D @genclass/playwright` instead, so the runtime stays in `dependencies`.
 
    ```ts
    // playwright.config.ts
@@ -118,6 +132,19 @@ every race file of the commit was read: files that are not race files give "No r
 a commit whose artifacts could be read only in part is neutral too. A result a commit already has is kept when its
 race files cannot be read again (an expired artifact, a failed download).
 
+A test that could not be checked also keeps the check from being green: GenClass was switched off on its page, could not
+start there, or had a part of it out of its sight. Such a test is counted apart, with how many files and why: "Nothing
+flagged in 38 tests, 1 test not checked", "1 test not checked in full" when only a part of it was, or "No test could be
+checked" when it is all of them. The same goes for an earlier finding whose test ran and could not be checked: "1 earlier
+finding not checked". The check is then neutral, which GitHub counts as passing where the check is required. One seed
+checked in full is enough for a test to count as checked. A test that opens no page GenClass could run on is
+counted apart and does not keep the check from being green. A race file that could not be read does: "1 race file not
+read". A finding whose test was not in the run at all is listed as "Not checked in this run" and does not.
+
+Green says nothing about what GenClass does not see, for example an app inside an iframe, or tests that share one page
+made in a `beforeAll` hook. The [Playwright package's README](../../packages/playwright/README.md#what-could-not-be-checked)
+has the whole list, and what helps where a page could not be checked.
+
 A later review of a busier pull request, with everything a team already knows told apart: a failing endpoint that is
 new here, a double submit that two tests reach and that the default branch has too, and one signature the settings
 leave out.
@@ -149,8 +176,8 @@ Reply `@genclass-dev replay 1` for the steps to reproduce a finding, or `@gencla
   projects (`[chromium] search.spec.ts > ...` and `search.spec.ts > ...`) is two tests of one finding, not two
   findings. The seeds in the row are those of the first test named. Its number is given once and never changes, so
   `@genclass-dev fix 2` means the same finding after the next push.
-- **Rows from before findings were grouped.** Until November 2026 a finding was one signature in one test, so one
-  race could be several rows. On a pull request that was open then, such rows become one at its next review: the
+- **Rows from before findings were grouped.** A finding used to be one signature in one test, so one race could
+  be several rows. On a pull request that was open when that changed, such rows become one at its next review: the
   finding keeps the lowest of their numbers, the comment says which other numbers it was listed under, and those
   still name it in a command.
 - **Where it comes from.** With the fixture's default (`model: "skip"`) the files carry *witnesses*: happens-before
@@ -162,15 +189,16 @@ Reply `@genclass-dev replay 1` for the steps to reproduce a finding, or `@gencla
   fewer seeds may depend on that seed's timing: run more seeds before acting on it.
 - **Status**, from push to push: *New* (seen for the first time at this commit, flagged again after a run in which
   it was not, or the pull request's own from this commit on after it was "already on the default branch"), *Still
-  flagged*, *Not flagged now* (every test it was flagged in ran at this commit without it), *Test not in this run*
-  (one of those tests did not run, so nothing is said about absence).
+  flagged*, *Not flagged now* (every test it was flagged in was checked in full at this commit, under a seed the
+  finding was seen with or under all of its seeds, and it was not there), *Not checked in this run* (one of those tests
+  was not in the run, or GenClass could not check it that way).
 - **Already on the default branch** is the status of a finding that your default branch's race files flag too: the
   same kind and operation, in any test, at the commit the review names ([the baseline](#baseline)). It is listed
   after the pull request's own findings, is not counted as new, gets no inline comment, and does not by itself start
   a comment: a pull request whose only findings are already on the default branch gets the check, which lists them,
   and no comment (`comment: always` writes one). It says that two sets of race files show the same thing, not what
-  the pull request caused. One case is not "already there": a test that ran on the default branch without the
-  finding flags it here in enough seeds to be reproducible. A known race that reaches a test it did not reach before
+  the pull request caused. One case is not "already there": a test that was checked on the default branch
+  without the finding flags it here in enough seeds to be reproducible. A known race that reaches a test it did not reach before
   is listed as the pull request's own, and the review names the test.
 - **"Not flagged now" is not "fixed".** The app never says fixed. A replay that reproduced the finding before your
   change and does not after it is the evidence of a fix, and that happens on your machine or in your CI
@@ -187,7 +215,7 @@ Each on a line of its own, in a comment on the pull request:
 | Command | What it does | Who may use it |
 |---|---|---|
 | `@genclass-dev review` | Reads this commit's race files again and updates the check and the comment. | write access, or the pull request's author |
-| `@genclass-dev replay <n>` | Replies with the steps to reproduce finding n on your machine. | write access, or the author |
+| `@genclass-dev replay <n>` | Replies with the steps to reproduce finding n on your machine, with one command for each kind of setup. | write access, or the author |
 | `@genclass-dev fix <n>` | Replies with a brief a coding agent can work from ([below](#fix)). Never for a pull request from a fork. | write access |
 | `@genclass-dev issue <n>` | Opens an issue for finding n. | write access |
 | `@genclass-dev pause` / `resume` | Stops and starts updates on this pull request. `resume` reads the current commit at once. | write access |
@@ -345,11 +373,26 @@ Reviews from race files need no account. If the app's runtime also runs in your 
 that GenClass app and reviews add a section: that app's findings in the last days on the pages the pull request's
 changed files serve.
 
-1. Sign in at <https://genclass.dev/account/github> and choose **Connect GitHub**. GitHub tells GenClass which
-   installations of the app and which repositories you can reach. Your GitHub token is used for that question and not
-   kept; the answer is kept for 30 minutes.
+1. Sign in at <https://genclass.dev/account/github> and choose **Connect GitHub**, or use **Continue with GitHub**
+   on the page GitHub shows after installing, which signs you in and connects in one step. GitHub tells GenClass
+   which installations of the app and which repositories you can reach. Your GitHub token is used for that question
+   and not kept; the answer is kept for 30 minutes.
 2. Pick the GenClass app for a repository. You need write access to the repository and the app must be in your
    account.
+
+If connecting ends on "GitHub was not connected", the sentence under it says which step failed. GenClass has already
+tried that step a second time where a second try is safe, so start again; if the same sentence comes back, send it
+to us (the server keeps no request logs, so the sentence is how we tell the steps apart).
+
+| The page says | What failed |
+|---|---|
+| GitHub says this link was already used or has expired. | The page was loaded twice or left open more than ten minutes. Start again. |
+| GitHub did not answer when asked to confirm your sign-in. | GitHub's sign-in gave no answer for the code it sent you back with. |
+| GitHub did not say who you are. | GitHub's API refused or did not answer the first question. |
+| GitHub did not say where the app is installed. | The list of the app's installations you can reach. |
+| GitHub did not say which repositories the app is on. | The list of an installation's repositories. |
+| GitHub is limiting requests right now. | A rate limit on GitHub's side. Wait a few minutes. |
+| GitHub answered, but GenClass could not save what it said. | GenClass's own database, not GitHub. |
 
 Taking a link away needs less: the account that owns the linked app can always do it, also after it lost write access
 to the repository. The page lists the repositories linked to one of your apps that GitHub's answer does not list (this
@@ -366,8 +409,8 @@ that it caused them.
 
 ## Fix with a coding agent
 
-`@genclass-dev fix <n>` replies with a brief: what was seen, the command that runs the test under the same seeds, and the
-steps for an agent with [`@genclass/mcp`](../../packages/mcp/README.md): reproduce it (`genclass_explore`,
+`@genclass-dev fix <n>` replies with a brief: what was seen, the command that runs its test again (in two forms, as in a
+replay), and the steps for an agent with [`@genclass/mcp`](../../packages/mcp/README.md): reproduce it (`genclass_explore`,
 `genclass_explain`), fix the cause, prove it by replay (`genclass_replay`: "not reproduced" after "reproduced"), add
 the regression test `genclass_explain` prints, push. The next review says whether the finding is still flagged.
 
@@ -387,7 +430,7 @@ The app itself never writes code: it has no access to repository contents. What 
 - The brief's JSON block holds text recorded from a test run (test titles, operations). It says so, and the workflow's
   prompt tells the agent to treat it as data. Still, review what an agent pushes like any other change.
 - `claude-code-action` refuses comments from bots unless they are listed in `allowed_bots`. The workflow lists
-  `genclass` and checks the comment's author and marker.
+  `genclass-dev` and checks the comment's author and marker.
 
 ## What it may read and write
 
@@ -418,27 +461,33 @@ workflow runs, check runs (its own "Re-run"), and installs and uninstalls.
   the first of them, and whether the default branch's race files flag it too: what is in the comment already. 30
   days after it closes, the row is deleted.
 - Webhook delivery ids, for a week, so that one delivery is handled once.
+- For each day, how many installations were added and how many were removed: two numbers and a date, with no account,
+  installation or repository in them.
 - Never: source code, diffs, file contents, race files or tokens. An artifact is read in memory and dropped, the
   default branch's like a pull request's: of the default branch's race files the app remembers the commit, the
   fingerprints of what they flag and the names of their tests, in memory, for two minutes, and stores the commit and
-  one mark per finding as above. The installation token lives in memory for under an hour; your GitHub token from Connect is used once.
+  one mark per finding as above. The installation token lives in memory for under an hour; your GitHub token from
+  Connect is used once.
 
-Uninstalling the app, or taking a repository out of it, deletes what was kept for it at once.
+Uninstalling the app, or taking a repository out of it, deletes what was kept for it at once. The day's count of
+uninstalls goes up by one, and says nothing about who left.
 [PRIVACY.md](../../PRIVACY.md#the-github-app) is the policy.
 
 ## Plans
 
-- **Free today (2026-11-10), for public and private repositories**, for every account and organization, with no limit
-  on repositories or pull requests other than the [limits](#limits) below.
-- **Public repositories stay free.** A paid plan for private repositories may come later; it will be announced
-  here before it applies, and nothing in the app can make a public repository need one.
-- **A self-hosted collector, or a later paid plan,** can require a plan for private repositories
-  (`GITHUB_APP_PRIVATE_REPOS = "plan"`). A private repository without one is then not read at all: it gets one neutral
-  check that says so, on the first pull request the app sees there, once per repository, and no comment.
-- **Whose plan counts, when plans apply.** The plan that counts for an installation's private repositories is the plan of the GenClass
-  account that manages it. An installation on your own GitHub account is managed by the GenClass account you choose
-  Connect GitHub from. For an organization, the managing account is set when the plan is agreed: write to
-  mehar@daybot.ca. Being able to push to a repository does not make an account the manager of its installation.
+- **Public repositories are free**, for every account and organization, with no limit on repositories or pull
+  requests other than the [limits](#limits) below. Nothing in the app can make a public repository need a plan.
+- **Private repositories are free too, with a GenClass account** (every plan, Free included, since 2026-12-04;
+  <https://genclass.dev/pricing>). From 2026-11-11 until then they came with a paid plan, and from 2026-11-10 to the
+  day the collector with those plans was deployed the app reviewed private repositories for everyone. A private
+  repository whose installation no GenClass account manages is not read at all: it gets one neutral check that says
+  so, on the first pull request the app sees there, once per repository, and no comment.
+- **A self-hosted collector** reviews every repository: it sells no plans (`PLAN_GATES = "open"`, or
+  `GITHUB_APP_PRIVATE_REPOS = "open"`).
+- **Whose plan counts.** The plan that counts for an installation's private repositories is the plan of the GenClass
+  account that manages it. An installation on your own GitHub account is managed by the GenClass account you connect
+  GitHub from (Connect GitHub on the account page, or Continue with GitHub after installing). For an organization, the managing account is set by hand: write to
+  mehar@genclass.dev. Being able to push to a repository does not make an account the manager of its installation.
   <https://genclass.dev/account/github> shows for each installation whether your account, another account or no
   account manages it.
 
@@ -499,7 +548,7 @@ pull request up again at its next event, or at the sweep.
 
 - **"No race files for this commit".** No artifact whose name starts with `genclass` was uploaded by a workflow run on
   that commit. Check the upload step ran (`if: ${{ !cancelled() }}`) and that `test-results/genclass` has files:
-  `npx genclass-playwright-report` prints the same report locally.
+  `npx -p @genclass/playwright genclass-playwright-report` prints the same report locally.
 - **The `genclass` job is red.** With [`workflows/genclass.yml`](workflows/genclass.yml) that means no race file was
   written, so there was nothing to upload: a step before the tests failed (your dependencies, the browsers), or
   Playwright did not get as far as a test. The log of the step "Playwright with GenClass" has the reason; that step is
@@ -534,7 +583,8 @@ pull request up again at its next event, or at the sweep.
   kept its time for its own writes, or the artifact is gone. What was compared before stands; the next review
   compares again.
 - **A row I want gone.** If the finding is intended, list its kind and operation under [`ignore`](#ignore).
-- **A private repository shows "Private repositories need a plan".** See [Plans](#plans).
+- **A private repository shows "Private repositories need a genclass.dev account"** ("need a plan" before
+  2026-12-04). Its installation is not managed by a GenClass account yet: see [Plans](#plans).
 - **Settings do not apply.** The file must be on the default branch; the check lists any mistake in it. Changes are
   picked up within two minutes.
 

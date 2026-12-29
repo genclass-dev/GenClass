@@ -34,13 +34,13 @@ Enterprise offer ([genclass.dev/enterprise](https://genclass.dev/enterprise)).
  └──────────────────────────────┘   the schedule    └──────────────────────────┘
 ```
 
-Status: new in `@genclass/runtime` 0.3.0-beta.1 (on npm's `beta` dist-tag since 2026-10-22) and `@genclass/mcp` 0.1.0 (0.2.1 is on npm). Measured
+Status: new in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22) and `@genclass/mcp` 0.1.0; npm's `latest` of both has it. Measured
 results are in section 7 and in [RESULTS.md](RESULTS.md) section 18.
 
 ## 1. Setup
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.2   # or: npx -y @genclass/mcp@0.2.2 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md)
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.8   # or: npx -y @genclass/mcp@0.2.8 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md)
 ```
 
 Or as a Claude Code plugin from this repository's marketplace (`.claude-plugin/marketplace.json`; the plugin is
@@ -52,7 +52,7 @@ the procedure (section 4.2) and does not need the plugin: `init` writes it into 
 `npx skills add genclass-dev/GenClass` installs the repository-root copy (`skills/genclass/SKILL.md`, kept
 identical to the plugin's by the version sync) through a skill directory. Other clients
 (Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Cline, Goose, Zed, JetBrains, OpenCode): the install blocks in
-[packages/mcp/README.md](../../packages/mcp/README.md#install), or `npx -y @genclass/mcp@0.2.2 config <client>`.
+[packages/mcp/README.md](../../packages/mcp/README.md#install), or `npx -y @genclass/mcp@0.2.8 config <client>`.
 Every launcher is pinned to the release. `packages/mcp/server.json` is the entry for the official MCP Registry
 (published by the release workflow with GitHub OIDC after the npm package); the listings for other directories are
 drafted in [docs/adoption/listings/mcp.md](../adoption/listings/mcp.md).
@@ -77,6 +77,16 @@ production build drops it with the dead branch (the package's `sideEffects` list
 [RESULTS.md](RESULTS.md) section 26). An app that also runs GenClass in production keeps its own `GenClass.init()` or `/auto`: `init` is
 idempotent and returns that runtime here. `genclass_setup` prints this form, because the link alone needs no runtime in
 production, where `GenClass.init()` would run for every visitor and send anonymous diagnostics from public hosts by default.
+
+An app that already has GenClass gets the link written for it: `npx @genclass/runtime init --agent-link`
+(`bin/lib/agent-link.mjs`; `npx -y @genclass/mcp@0.2.8 init` and the `genclass` command's coding agent step run it) puts
+three lines right after the `/auto` import, or after a top-level `const rt = GenClass.init(...)`, with init's marker:
+`import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from "@genclass/runtime/agent"` and
+`if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)` (Next.js and webpack:
+`process.env.NODE_ENV === "development"`; on that `rt` when there is one). It shows the diff and asks first, `remove`
+takes the lines out, and a project whose build has no known development check (Angular, Nuxt, Astro, plain HTML) is
+told the lines instead. A Vite production build of the react-vite starter with them has no agent code and no bridge
+address in any chunk, the same chunks as without them (2026-11-25).
 
 It runs only on pages served from this machine (`localhost`, `127.x`, `[::1]`, `*.localhost`: names the browser itself
 resolves to loopback) and talks only to a loopback URL; elsewhere it returns an inert connection. A page on a `*.test`
@@ -103,7 +113,10 @@ lists. It never writes to the event log and never feeds a situation, a decision 
 - **Witnesses**: two happens-before facts, the same relations the runtime computes for its situations:
   - `overwrote-newer`: a request's response chain wrote a field that, since the request started, a *newer* operation
     (one that started after it, outside its causal chain) or the user had written. In words: older data was put over
-    newer data. Not counted: fan-out siblings (requests one click or tick started together, whose completion order is
+    newer data. Not counted as newer: a request the write's own request led to, and what it wrote (a list read again
+    after a save), the action from before the request was sent, a timer under 20 ms that one of these set, and a data
+    library's flags of what is on its way (`isFetching`, `fetchStatus`, `networkStatus`). A user's action whose change
+    is handed on a turn later is named as the user's. Not counted: fan-out siblings (requests one click or tick started together, whose completion order is
     arbitrary, as in the runtime's delivery triage), writes more than 10 s after the response, and writes by an
     interval tick or a timer of 1 s or more that the response's handler scheduled (a ticker is not the response), and
     a write that only reordered the field's elements or entries (the same multiset of elements, the same keys and
@@ -121,7 +134,8 @@ lists. It never writes to the event log and never feeds a situation, a decision 
 - **Errors** with their stack (read from the page's own `error` / `unhandledrejection` dispatch of that error, never
   an older one with the same message) and the causal chain (newest first: request keys and user actions).
 - **Snapshots** at quiet points (no event for `settleMs`, default 400 ms; nothing in flight or held; no pending app
-  timer of at most 1 s, so a debounced search is not snapshotted before its request): store fields (registered or
+  timer of at most 1 s, so a debounced search is not snapshotted before its request; no report still waiting for what
+  the page does with a response, for at most two seconds, CONTRACT.md section 8): store fields (registered or
   discovered) as the runtime's redacted summary, at most 1,000 of them and 96,000 characters, taken in an order that
   does not depend on when they were written (registered stores, then discovered component state, then other discovered
   stores such as Redux; shallower paths first, so a cache's deep records go last; then by path), with the count left
@@ -200,8 +214,10 @@ after 30 minutes and are not restored after a restart.
 | `genclass_explore` | `start` (two baselines + N seeded loads, optional `focus`, `route`, `slow_ms`, which adds a third baseline with no added delay), `report` (the verdict per scenario, race findings with a replayable seed), `stop` |
 | `genclass_replay` | `arm` the next page load with a finding's order; `result`: reproduced, not reproduced, or inconclusive (and why) |
 | `genclass_analytics` | `local`: per-endpoint counts, median and p95 latency, error rates, failure streaks, per-page runs, errors and overwritten fields, learned relations and flows; `production`: the GenClass dashboard's sessions, detections by diagnosis and page, latest decisions (`GENCLASS_DASHBOARD`) |
+| `genclass_sessions` | `{id?, live?, limit?}`: what real visitors did, read from the dashboard (`GENCLASS_DASHBOARD`; `docs/runtime/LIVE-WATCH.md`): the recorded visits newest first, who is on the site now (`live: true`, where the plan has Live Watch), and with `id` (a visit's id, the start of one, or `latest`) one visit as a story: pages in order, each click with its element and whether anything changed, what did not answer, errors, then the selector of each clicked element |
+| `genclass_heatmap` | `{days?, route?, device?}`: every recorded visit added up, read from the same dashboard: per page the loads, FCP and LCP in milliseconds at p75 with the share of good, slow and poor loads (rated from 5 loads), the largest element and where the time went; for one page the elements clicked most (selector, clicks, clicks that changed nothing, rage clicks) and how far down views got; the findings with what to do, or one line naming the plan when the app's plan leaves the how-to-fix lines out |
 | `genclass_setup` | the pinned install line and the lines to add for this project's framework (read from `package.json`), all behind a development check; changes no file, and tells the agent to show them and wait for a yes |
-| `genclass_scan` | `{url, phone?, hosted?}`: audits any page (no `connectAgent` needed) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it has the command, else `npx -y` of the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`) in the project's folder: headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks |
+| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audits any page (no `connectAgent` needed; never a government website, refused before anything runs by the runtime's rule, copied into `packages/mcp/src/government.ts`) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it has the command, else the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, which `npx -y` fetches and Node then runs) in the project's folder (a site the machine does not run only with a runtime newer than 0.3.4, which has the scan's safeguards: docs/runtime/SCANNING.md section 3); the address is one argument of Node's and never reaches a shell, npx's own included (`packages/mcp/src/runtime-cli.ts`; on Windows npm's `npx-cli.js` is run with Node, and when npm cannot be found the tool says what to install instead): headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks. `maxLoads`, `concurrency` and `delay` become `--max-loads`, `--concurrency` and `--delay` only when given (they need a runtime newer than 0.3.4) |
 | `genclass_clear` | forget runs and/or findings (runs findings still need are kept) |
 
 The server's `instructions` (sent at initialize, under 4,096 characters; the one piece of guidance every MCP client
@@ -210,7 +226,8 @@ the symptom words in the first 500 characters ("sometimes", "randomly", "only in
 value that "flips back", stale or old results, lost edits, double submits, sideways scrolling) and `genclass_findings`
 then `genclass_explain`; after changing code that fetches, submits, autosaves, polls, debounces, paginates or listens
 to a socket, `genclass_explore`; before fixing a finding, `genclass_replay`, and again after the fix; before calling a
-UI change done (also after CSS or layout changes and on sites the agent does not own), `genclass_scan`. They name the
+UI change done (also after CSS or layout changes and on sites the agent does not own), `genclass_scan`; to build around
+what visitors do instead of guessing, `genclass_sessions` and `genclass_heatmap`. They name the
 `genclass` skill so a client that has it loads it. They also carry what waits for the user's yes, the same steps as the
 skill: running or adding what `genclass_setup` prints, `npx playwright install chromium`, `hosted: true`, and a fix or a
 test when the user only asked what broke.
@@ -236,6 +253,8 @@ start), `clear`. Local processes of the same user only (section 6).
 
 ### 4.4 Command and push
 
+- `genclass-mcp` is the command inside `@genclass/mcp`, run as `npx -y @genclass/mcp@0.2.8 <command>`: give npx
+  the package's name, as in that line.
 - `genclass-mcp` runs the server on stdio. `genclass-mcp init [--hook] [--no-skill]` adds it to `.mcp.json`
   (merging), writes the `genclass` skill to `.claude/skills/genclass/SKILL.md` (the package's copy with a
   `genclass:init` marker line after the frontmatter; a rerun replaces a file that carries the marker and leaves one
@@ -277,9 +296,10 @@ the agent does with each (Fig. 6); by default the dashboard cannot know what the
   finding id the kind, the route (normalised like the runtime's: id-like segments become `:id`), when it was found,
   when its evidence was first read, the last replay time and verdict, whether it ever reproduced, how many replays
   reproduced it, when a test was written and when the fix was proven: a replay that no longer reproduces it after one
-  that did. 90 days, like the rest. Rate limited per token (`SESSION_LIMIT`), 16 KB a request. Nothing in it feeds a
-  decision: the runtime never reads the dashboard. Events the dashboard does not know are dropped, so an older
-  dashboard keeps working with a newer server and the other way round.
+  that did. At most 1,000 findings per app (the ones changed longest ago go first), for 90 days like the rest. Rate
+  limited per token (`SESSION_LIMIT`), 16 KB a request. Nothing in it feeds a decision: the runtime never reads the
+  dashboard. Events the dashboard does not know are dropped, so an older dashboard keeps working with a newer server and
+  the other way round.
 - **How it is shown.** Fig. 3 counts, over the findings changed in the period: found (every finding reported),
   reproduced (a replay reproduced it), fix proven (a replay no longer reproduces it after one that did), closed (fix
   proven and a regression test written), open (found and not closed), and round again (replays that still reproduced a

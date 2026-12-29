@@ -50,7 +50,9 @@ export type TriggerKind =
   | "inconsistency"
   | "transition"
   | "error"
-  | "ask";
+  | "ask"
+  /** The same thing pressed once more (1.0.0; only the Reflex model decides about these). */
+  | "press";
 
 export interface ModelStatus {
   state: "off" | "loading" | "ready" | "error" | "skipped" | "unloaded" | "disabled";
@@ -138,8 +140,23 @@ export interface ModelGate {
   /** gain kind: τ, the scale from log-probability ratios to cost units (default 1). */
   tauGain?: number;
   report?: number;
+  /** The report threshold of a trigger kind where it differs from `report`: some moments are never healthy (a failed request), others mostly are. */
+  reportBy?: Partial<Record<TriggerKind, number>>;
   guard?: GateTier;
   heal?: GateTier;
+  /** The report threshold after a flip that was seen (an older answer took the newer one off the page), where it is lower: that is hardly ever healthy. */
+  reportFlip?: number;
+  /**
+   * The report threshold of single names, by "trigger/diagnosis", where it differs from the trigger's: in one kind of
+   * moment one name is worth saying and another is wrong as often as right.
+   */
+  reportOwn?: Record<string, number>;
+  /** The guard tier's values in heal mode, where they are lower: heal accepts more risk for the riskier actions, so also for these. */
+  guardInHeal?: GateTier;
+  /** gain kind, per mode: added to the margin times the probability that nothing is wrong (`expected`). 0 or unset: off. */
+  price?: Partial<Record<"guard" | "heal" | TriggerKind, number>>;
+  /** gain kind, per mode: the margin of a single action ("failure/retry") where it is above its tier's. */
+  own?: Partial<Record<"guard" | "heal", Record<string, number>>>;
 }
 
 export type GateKind = "mass" | "gain";
@@ -185,6 +202,16 @@ export interface EffectiveGates {
   possible?: number;
   guard: number;
   heal: number;
+  /** The report threshold after a flip that was seen (ModelGate.reportFlip). */
+  reportFlip?: number;
+  /** The report thresholds of single names, by "trigger/diagnosis" (ModelGate.reportOwn); `report` holds for the others. */
+  reportOwn?: Record<string, number>;
+  /** The same for the "possible" gate, where it is in force. */
+  possibleOwn?: Record<string, number>;
+  /** gain kind: what the model's margins rise by, in this mode, for a moment that is surely healthy (ModelGate.price). */
+  price?: number;
+  /** gain kind: the model's margins of single actions ("failure/retry") in this mode (ModelGate.own). */
+  own?: Record<string, number>;
   source: { report: GateSource; guard: GateSource; heal: GateSource };
 }
 
@@ -196,9 +223,11 @@ export interface SubjectRef {
   kind: TriggerKind;
   /**
    * request / failure / stall / transition / delivery: the subject op (delivery: the fetch op or the WebSocket /
-   * EventSource message op); error: the ambient op when it was thrown.
+   * EventSource message op); error: the ambient op when it was thrown; press: the user op of the second press.
    */
   op?: number;
+  /** press: the user op of the press before it. */
+  first?: number;
   /** mutation: the held mutation id. */
   mutation?: number;
   /** mutation / inconsistency / transition: the store concerned (first one when several). */
@@ -230,12 +259,41 @@ export interface EvaluateRequest {
   timeoutMs?: number;
 }
 
+/** @internal The arguments of `DecisionProvider.now` and `read` beside the request. */
+export interface LiveTrace {
+  env: unknown;
+  spec: unknown;
+  seen?: unknown;
+}
+
 /** The seam between the runtime and whatever answers its questions: the local model, a test double, the sim. */
 export interface DecisionProvider {
+  /** It can choose what only the senses of the Reflex chunk offer (REFLEX_ACTIONS). */
+  readonly senses?: boolean;
   readonly status: ModelStatus;
   /** Resolves when evaluate() can be called; rejects if the model cannot load. */
   ready(): Promise<void>;
   evaluate(req: EvaluateRequest): Promise<Record<string, Answer>>;
+  /**
+   * The answers to `action` and `diagnosis` right now, for a model fast enough to decide in the caller's task
+   * (src/reflex): such a decision never waits in the queue and has no per-minute budget. `raw` is the subject and the
+   * live, unredacted trace it is read from; it is handed to this method only, never put on the request. null: not
+   * this request, ask `evaluate`.
+   * @internal
+   */
+  now?(req: EvaluateRequest, raw: LiveTrace): Record<string, Answer> | null;
+  /**
+   * What `now` reads from the trace, as plain numbers: kept with a situation that is decided later (`raw.seen`), so it
+   * is judged as it was at its trigger. There before `now` is, while the rest of the model still loads.
+   * @internal
+   */
+  read?(raw: LiveTrace): unknown;
+  /**
+   * Resolves once an app's own question (rt.ask) can be answered, where that needs more than `ready()`: the text model
+   * next to Reflex, which loads on the first question.
+   * @internal
+   */
+  asks?(): Promise<void>;
   onStatus?(fn: (s: ModelStatus) => void): () => void;
   dispose?(): void;
 }
@@ -318,6 +376,8 @@ export interface UserAction {
   sensitive?: boolean;
   /** Clicks: the browser's click count (MouseEvent.detail; 2 for the second click of a double click). */
   clicks?: number;
+  /** Which element it was: the same number for the same element, also when its label has changed in between ("Pay" → "Paying…"). */
+  el?: number;
   data?: Record<string, unknown>;
 }
 
@@ -449,6 +509,13 @@ export interface RuntimeHooks {
 }
 
 export interface ModelOptions {
+  /**
+   * What decides. "reflex" (default): a small network that reads the runtime's own numbers and answers in the same
+   * task; the text model below is then only loaded for what needs words: questions of your own (rt.ask, rt.decide,
+   * standing questions), custom actions, diagnoses a plugin adds. "text": the text model decides everything, as before
+   * 0.4 (also used when `vocabulary` rewords the built-in answers).
+   */
+  engine?: "reflex" | "text";
   baseUrl?: string;
   device?: "auto" | "webgpu" | "wasm";
   worker?: boolean;
@@ -456,10 +523,10 @@ export interface ModelOptions {
   ortWasmPaths?: string;
   cacheName?: string;
   /**
-   * Whether to load the model on this device. Default `{ minDeviceMemoryGB: 4, saveData: "skip" }`: no model on
-   * devices whose `navigator.deviceMemory` is under 4 GB (the value is quantised to powers of two, so that is
-   * exactly "2 GB or less"; browsers that do not report it load) nor on Save-Data connections. The runtime then
-   * observes without a model (status.state "skipped" with `reason` "device-memory" / "save-data" / "loadIf") and
+   * The text model only (Reflex runs everywhere). Whether to load it on this device. Default
+   * `{ minDeviceMemoryGB: 4, saveData: "skip" }`: not on devices whose `navigator.deviceMemory` is under 4 GB (the
+   * value is quantised to powers of two, so that is exactly "2 GB or less"; browsers that do not report it load) nor on
+   * Save-Data connections. Your own questions then get no answer; with engine "text" nothing decides (status.state "skipped" with `reason` "device-memory" / "save-data" / "loadIf") and
    * prints one console line. `() => true` forces the load everywhere. false / "skip" → no download; "lazy" →
    * preload "lazy"; `saveData: "ignore"` loads on Save-Data connections. Unknown values count as allowed.
    */
@@ -475,12 +542,12 @@ export interface ModelOptions {
   threads?: number | "auto";
   /** Per-evaluation timeout in ms (default 10,000). */
   timeoutMs?: number;
-  /** Model evaluations per sliding minute (default 30; Infinity disables). Over it, decisions fail open. */
+  /** The text model only: evaluations per sliding minute (default 30; Infinity disables). Over it, decisions fail open. */
   maxDecisionsPerMinute?: number;
   /**
    * Tear the model down after this long without an evaluation (default false; hidden-tab time counts as idle); the
-   * next salient situation in a visible tab reloads it from cache (OPTIONS-SPEC §4.18; in observe that situation is
-   * decided once the model is back, elsewhere it fails open), as does the tab becoming visible with deferred
+   * next salient situation in a visible tab reloads it from cache (OPTIONS-SPEC §4.18; that situation goes its
+   * way at once and is decided for the report once the model is back), as does the tab becoming visible with deferred
    * situations waiting. Before 0.3.0 nothing reloaded it, so guard and heal stopped acting for good; now they act
    * again after the reload.
    */
@@ -517,17 +584,26 @@ export interface RouteRule {
 }
 
 export interface RequestScope {
-  /** Pass-through: not observed at all (no op, no hold). */
+  /**
+   * Pass-through: not observed at all (no op, no hold). Like `protect`, an entry matches the URL as sent or with its
+   * path as a server routes on it.
+   */
   ignore?: RequestMatcher[];
   /**
    * Observed and reported, but never held, delayed, retried, replayed, hedged, coalesced, served from cache or
    * discarded; neither are the state writes its response callbacks make (the request's causal chain). Recommended for
    * payment, checkout and sign-in endpoints. A string "preset:payments" or "preset:auth" stands for that preset's
-   * matchers (`protectPreset()`, `PROTECT_PRESETS`), for JSON configs.
+   * matchers (`protectPreset()`, `PROTECT_PRESETS`), for JSON configs. An entry matches the URL as sent or with its
+   * path as a server routes on it (percent-decoded, `;` path parameters dropped, dot segments and repeated slashes
+   * resolved), so "/api/checkout" also covers "/api/check%6Fut" and "/api/checkout;jsessionid=1". Case-sensitive.
    */
   protect?: Array<RequestMatcher | `preset:${string}`>;
-  /** Cross-origin requests are always passive; "ignore" also stops observing them. Default "observe". */
-  crossOrigin?: "observe" | "ignore";
+  /**
+   * Requests to another origin. "observe" (default): seen and reported, never acted on. "ignore": not observed either.
+   * `{ own: ["api.example.com"] }`: these hosts are your own API and are treated as the page's own origin; every other
+   * one stays observe-only. Exact host names, over the page's protocol.
+   */
+  crossOrigin?: "observe" | "ignore" | { own: string[] };
   /** Names for endpoints in reports and sinks ([A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars). */
   labels?: Array<{ match: RequestMatcher; label: string }>;
   /** Show labels to the model (default false). */
@@ -574,8 +650,8 @@ export interface ActionRequest {
 }
 
 /**
- * `"check"`: a measured visual check (InitOptions.visual), delivered only to sinks whose `kinds` lists it, so an
- * existing sink without a `kinds` filter sees no new record kind.
+ * `"check"`: a measured visual check (InitOptions.visual), and `"error"`: an error of the app nobody handled, are
+ * delivered only to sinks whose `kinds` lists them, so an existing sink without a `kinds` filter sees no new record kind.
  */
 export type SinkKind = "detection" | "intervention" | "undo" | "breaker" | "summary" | "error" | "expectation" | "check";
 
@@ -615,6 +691,11 @@ export interface SinkRecord {
   expectation?: { kind: ExpectationKind; route: string; signature?: string; field?: string; after?: string; to?: string; seen: number; of: number; sessions: number; waitedMs: number };
   /** kind "check": the measured check, its severity and whether a runtime fix was applied. Never selectors or text. */
   check?: { kind: CheckKind; severity: CheckSeverity; fixed: boolean };
+  /**
+   * kind "error": how it came, its name, where it was thrown ("app.js:12:7") and how often it was seen so far. The
+   * message is in `evidence.message` only.
+   */
+  error?: Pick<ErrorReport, "how" | "name" | "source" | "count" | "handled">;
   /** With `evidence: true`; for "check" records also the element description and its selector (built locally). */
   evidence?: { message?: string; trigger?: TriggerKind; subject?: string; timeline?: string[]; target?: string; selector?: string };
 }
@@ -647,6 +728,7 @@ export interface SessionSummary {
   interventions: Record<string, number>;
   undos: number;
   lateReverts: number;
+  /** Actions that were not taken, by the first word of the reason ("expected": the model said that nothing is wrong). */
   denied: Record<string, number>;
   shadow: Record<string, number>;
   /**
@@ -655,6 +737,7 @@ export interface SessionSummary {
    */
   model: { state: ModelStatus["state"]; p50Ms?: number; p95Ms?: number; decisions: number; dropped: number; hiddenSkipped: number };
   heldMs: { total: number; max: number };
+  /** Errors of the app nobody handled and those it gave to `rt.reportError()` (Report.error), each time it happened. */
   errors: number;
   /**
    * The fetch and XHR requests GenClass saw in this page load, in total and per host (issue 94): how many started,
@@ -834,7 +917,7 @@ export interface InitOptions {
   mode?: Mode;
   /** false: no model (observe-only). */
   model?: ModelOptions | false;
-  /** Bring your own decision provider instead of the local model. */
+  /** Bring your own decision provider instead of the local model. With GenClass.init() it is asked once `rt.ready` resolves. */
   decider?: DecisionProvider | null;
   /**
    * Default "console". "interventions": the console prints only actions, undos, breaker trips and errors. A function
@@ -866,7 +949,7 @@ export interface InitOptions {
    * record on the console) and `@genclass/runtime/sinks/webhook` (batched POSTs to a URL you configure). The zero-code
    * entries also take them by name (`console-json:noevidence` sends no evidence text): `window.GENCLASS_CONFIG = {
    * sinks: ["webhook:/genclass"] }`, `<meta name="genclass" content="sink=console-json">`, `data-sink="console-json"`
-   * on the script tag, or `npx @genclass/runtime@beta init --sink webhook:/genclass`. Forwarding to Sentry, PostHog or
+   * on the script tag, or `npx @genclass/runtime init --sink webhook:/genclass`. Forwarding to Sentry, PostHog or
    * Datadog is not part of the runtime (on every genclass.dev plan, Free included, the GenClass collector forwards to
    * them once turned on: https://genclass.dev/pricing); a page config that names `sentry`, `posthog` or `datadog` gets one console warning
    * that says so and nothing else.
@@ -897,9 +980,13 @@ export interface InitOptions {
    * `possible: true`. Default: "possible" where the subject's effective mode is observe and `policy.thresholds.report`
    * is not set, else "likely". Possible detections reach the "detect" event, "report" listeners and a `report`
    * function only when `detect: "possible"` is set explicitly (by default those get the likely ones, as in 0.2.x).
-   * Where the possible tier is in force in observe, situations raised while the model loads or the tab is hidden are
-   * kept and decided later, reported at the possible tier at most (OPTIONS-SPEC §5.3); "likely" skips them, as 0.2.x
-   * did. Reporting only: no action gate changes.
+   * What happens while the model loads is decided once it is there and reported at the same gates, in every mode
+   * (OPTIONS-SPEC §5.3). Where the possible tier is in force in observe, situations raised while the tab is hidden are
+   * kept and decided later too, reported at the possible tier at most; "likely" skips those, as 0.2.x did. There, too, a
+   * detection about a delivered response is reported (and its "decide" event fired) once the page wrote state from it or
+   * showed it in place of a newer answer, or, if it did neither within about a second of reading it, at the possible
+   * tier with `Decision.wroteNothing`; when that cannot be told (the page is left, say), as decided. Reporting only: no
+   * action gate changes.
    */
   detect?: "likely" | "possible";
   policy?: PolicyOptions;
@@ -963,10 +1050,35 @@ export interface InitOptions {
    * (`genclass.analytics.<token>`) holds the visit id and the visited-before flag. Where analytics need consent
    * (the EU, EEA and UK), leave it off and call `runtime.analytics.start()` once the visitor agrees. Also
    * `data-analytics="on"`, `<meta name="genclass" content="analytics=on">`, `window.GENCLASS_CONFIG.analytics`.
-   * Since 0.3.0-beta.1 (`npm install @genclass/runtime@beta`; 0.2.x, npm's `latest` until 0.3.0, ignores it). When the
+   * `init --analytics` writes it; the `genclass` command's setup does unless it is run with `--no-analytics`.
+   * Since 0.3.0-beta.1 (0.2.x ignores it). When the
    * analytics code does not load, `runtime.analytics.reason` is "error" (the script tag also warns on the console).
    */
   analytics?: boolean;
+  /**
+   * Live Watch and recordings for the app's dashboard (beta; docs/runtime/LIVE-WATCH.md, TELEMETRY.md "Live Watch"):
+   * records what the visitor's screen shows, as structure, not video: a copy of the page (its elements, text, styles,
+   * the text of each linked stylesheet it can read, once per recording, and image addresses), then its changes, the pointer, clicks, scrolling, the window size, page changes, whether the
+   * tab is visible, and flags for rage clicks, errors and GenClass findings. The dashboard plays each recording
+   * (Recordings) and streams the screens of everyone on the site while someone watches (Live Watch, every plan).
+   * Never a script, an inline handler, the page's or a link's query string, a hidden input, a password, card or
+   * one-time-code field; typed text is dots of the same length (at most 24) unless a field or an ancestor has
+   * `data-genclass-unmask`: a field's value, the text in an editor (`contenteditable`, `role="textbox"`, code editors),
+   * and what the app shows again of it on the same page (LIVE-WATCH.md section 1 says what is found). Image and style addresses lose the parameters that look
+   * secret, `<meta>` contents stay in the page but for what a replay needs, tokens and long texts in attributes are dots;
+   * e-mail addresses and runs of 9 or more digits in text (a phone number's bracketed area code included) are dots;
+   * `data-genclass-mask` turns an element's text into dots, `data-genclass-block` keeps only its box, and `{ maskText: true }` masks every text. `{ sample: 0.25 }`
+   * records that share of new visits. Crawlers (a user agent naming a bot, crawler or spider, Lighthouse, PageSpeed)
+   * and browsers driven by automation (`navigator.webdriver`) are not recorded, so they use none of the plan's
+   * recordings; `{ automation: true }` records them too (your own end-to-end tests). **Default: off** (`npx
+   * @genclass/runtime init` writes `watch: true` with an app's first token, since 0.3.2; `--no-watch` leaves it out). Needs telemetry on and the app's `token` (or your own
+   * `telemetry.endpoint`); every telemetry opt-out and Global Privacy Control turn it off too. One `sessionStorage`
+   * entry (`genclass.watch.<token>`) keeps the tab's recording id so the pages of a visit are one recording.
+   * genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec (its collector refuses them).
+   * Anywhere else the app asks first, leave it off and call `runtime.watch.start()` once the visitor agrees. Also `data-watch="on"`, `<meta name="genclass" content="watch=on">`,
+   * `window.GENCLASS_CONFIG.watch`. Since 0.3.0-beta.8.
+   */
+  watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
   /**
    * Automatic state discovery: find the app's state without registering stores. **Default: on in the zero-code
    * entries** (`@genclass/runtime/auto*`, the script tag); off with `GenClass.init()` / `createRuntime()` unless set
@@ -992,7 +1104,7 @@ export interface InitOptions {
    */
   visual?: boolean | "local" | VisualOptions;
   /**
-   * Your app's GenClass token (`gc_` + 22 letters/digits; get one with `npx @genclass/runtime@beta init` or at
+   * Your app's GenClass token (`gc_` + 22 letters/digits; get one with `npx @genclass/runtime init` or at
    * https://genclass.dev/start). Public: it only lets this app's telemetry batches be grouped under your private
    * dashboard link. It does nothing while telemetry is off (opt-outs and Global Privacy Control still win). An invalid
    * value logs one console warning and is ignored. Also `data-token`, `<meta name="genclass" content="token=...">`,
@@ -1021,7 +1133,9 @@ export interface LearnOptions {
    * (reporting only) are kept in localStorage; transition profiles, which feed the model, stay in memory (CONTRACT
    * §4). true / "local": flows and transition profiles in localStorage; "session": both in sessionStorage; false:
    * nothing is stored. Without working storage, or by default in a DOM test environment (jsdom, happy-dom), nothing
-   * is stored either. What is stored: request signatures, routes and field names (id-like segments and keys
+   * is stored either. What was seen of overlapping answers (did a late one take the newer one's place?), which the
+   * default model reads, is kept for the tab by default: under `<key>:late` in sessionStorage, counts per hashed
+   * endpoint only; in localStorage with true / "local". What is stored: request signatures, routes and field names (id-like segments and keys
    * normalised; other path segments and map keys as they are), hashes of user-action labels, counts and delay
    * samples; never element text or values. Capped at `maxBytes`; discarded when `version` or the runtime version
    * changes.
@@ -1176,7 +1290,27 @@ export type CheckKind =
   | "dialog-covered"
   | "request-stalled"
   | "ad-heavy"
-  | "text-warped";
+  | "text-warped"
+  | VisitCheckKind;
+
+/**
+ * The checks of a visit (VISUAL.md, "Checks of a visit"): what the visitor did, what the app sent and what the page
+ * showed do not fit together. On wherever `visual` is not off, report only, not sent by telemetry.
+ */
+export type VisitCheckKind =
+  | "form-refused"
+  | "press-covered"
+  | "enter-removes"
+  | "write-twice"
+  | "retry-new-key"
+  | "undo-ignored"
+  | "focus-lost"
+  | "typing-undone"
+  | "value-changed"
+  | "fields-linked"
+  | "old-choice-sent"
+  | "choice-ignored"
+  | "request-malformed";
 
 /** The checks that may apply a runtime fix (opt-in, reversible, never in observe). */
 export type VisualFixKind = "text-invisible" | "pointer-events-leak" | "scroll-lock-stuck";
@@ -1308,7 +1442,7 @@ export interface StoreInfo {
   readonly kind: "atom" | "guard" | "adapter" | "observed";
   /** How it was discovered: "react", "redux", "devtools" (a Redux DevTools `connect` client such as Zustand); unset when registered by the app. */
   readonly source?: string;
-  /** GenClass can write it (rollback, chain revert); false for observed-only stores. */
+  /** GenClass can write it (rollback, chain revert); false for observed-only stores and for one whose value could not be copied. */
   readonly writable: boolean;
   /** Fields (flattened paths) and the number of recorded writes. */
   readonly fields: number;
@@ -1390,6 +1524,25 @@ export interface AnalyticsStatus {
    * Stop recording, drop the counts not sent yet and remove the visit entry from `localStorage` (the visitor withdrew
    * consent). `start()` turns it on again.
    */
+  stop(): void;
+}
+
+/** runtime.watch: whether this page is recorded for Live Watch and recordings (InitOptions.watch), and why not. */
+export interface WatchStatus {
+  readonly enabled: boolean;
+  /**
+   * Off: "option" (not turned on), "telemetry-off", "no-token", "stopped" (`stop()`), "error" (the code did not load
+   * or 3 sends failed in a row), "plan" (the app's plan records no more this month, or the collector has no Live
+   * Watch), "unavailable" (the collector did not answer), "sampled-out" (`sample`), "too-big" (a page over 25,000
+   * nodes), "limit" (an hour or 8 MB in one recording), "automation" (a crawler or an automated browser),
+   * "unsupported", "no-crypto".
+   */
+  readonly reason?: string;
+  /** The tab's recording id while one runs (the dashboard's Recordings list shows it). */
+  readonly recording: string | null;
+  /** Start recording (after the visitor consented). Returns whether it is on; nothing while telemetry is off. */
+  start(): boolean;
+  /** Stop recording and remove the tab's recording entry (the visitor withdrew consent). `start()` turns it on again. */
   stop(): void;
 }
 
@@ -1505,7 +1658,10 @@ export interface Decision {
   diagnosis: string;
   diagnosisConfidence: number;
   diagnosisProbabilities: Record<string, number>;
-  /** The action the model chose (highest probability). */
+  /**
+   * The action the model chose (highest probability): a built-in name (BUILTIN_ACTIONS; `again` and
+   * `skip` are Reflex's own, 1.0.0) or one of the app's.
+   */
   action: string;
   /** probabilities[action]. */
   confidence: number;
@@ -1544,10 +1700,24 @@ export interface Decision {
   fn?: string;
   /**
    * Set when this decision is a detection: "likely" (top diagnosis not `expected`, probability ≥ the report gate) or
-   * "possible" (≥ the possible gate, below the report gate; InitOptions.detect; also any detection decided late from a
-   * deferred situation, OPTIONS-SPEC §5.3). `explain()`, the console line, the devtools and telemetry read it.
+   * "possible" (≥ the possible gate, below the report gate; InitOptions.detect; also any detection decided late because
+   * the tab was hidden, OPTIONS-SPEC §5.3, and one with `wroteNothing`). Unset while its report waits for what the page
+   * does with the response (CONTRACT §8); the "decide" event fires with it set. `explain()`, the console line, the
+   * devtools and telemetry read it.
    */
   detection?: "likely" | "possible";
+  /**
+   * It happened while the model was still loading: decided afterwards, for the report only (`ran` is the passive
+   * action, `at` the time it happened).
+   */
+  loading?: true;
+  /**
+   * Observe: the page wrote no state from the delivered response this is about, for a second after its body was read
+   * (and after the answer to a request it started from it), nor was it seen to show it in place of a newer one, as a
+   * correct page does with an old answer (or one that writes it into the page's HTML unseen). Such a detection is
+   * "possible" at most. Unset when it wrote something, or when that could not be told.
+   */
+  wroteNothing?: true;
 }
 
 export type Detection = Decision;
@@ -1573,15 +1743,42 @@ export interface ActionRecord {
   dropped?: string[];
 }
 
+/** An error of the app that nobody handled, or one it gave to `rt.reportError()`: a fact, no model is asked and nothing is done about it. */
+export interface ErrorReport {
+  /** `uncaught`: it reached the window. `rejection`: a promise nobody handled. `reported`: `rt.reportError()`. */
+  how: "uncaught" | "rejection" | "reported";
+  name: string;
+  /** What was thrown, without what looks like a secret and through `redact` (as "error.message"), ≤ 200 characters. */
+  message: string;
+  /**
+   * File, line and column ("app.js:12:7"; "page:12:7" for a script in the page itself, whose address may hold a token), or
+   * what `rt.reportError()` was told. Absent when the browser does not say.
+   */
+  source?: string;
+  /** When it was thrown (the runtime's clock). */
+  at: number;
+  /** What it came after: the request (its answer) and the visitor's action, each with how long before. A time, not a cause. */
+  after: { op: number; what: string; ms: number }[];
+  /** GenClass acted on one of those before it. */
+  action?: { id: string; action: string };
+  /** How often this page saw it so far. It goes on counting in the report you were given. */
+  count: number;
+  /** A rejection that got its handler after all, later than it was told: the same report once more, with `count` 0. */
+  handled?: true;
+}
+
 export interface Report {
   /**
    * `expectation`: a learned step did not happen (Report.expectation; reporting only). "check": a measured visual
-   * check or one of its runtime fixes (never a model finding).
+   * check or one of its runtime fixes (never a model finding). "error": an error nobody handled (Report.error; no
+   * decision, no action).
    */
   kind: "detect" | "intervene" | "status" | "undo" | "breaker" | "error" | "expectation" | "check";
   message: string;
   /** kind "check": the finding. */
   check?: CheckFinding;
+  /** kind "error": the error. */
+  error?: ErrorReport;
   decision?: Decision;
   action?: ActionRecord;
   expectation?: Expectation;
@@ -1596,6 +1793,7 @@ export interface Explanation {
   /** The console line for this decision/action (as printed with report: "console"). */
   message: string;
   decision: Decision;
+  /** The situation in words: what the text model is sent. Reflex reads numbers about the same moment instead. */
   situationText: string;
   facts: string[];
   timeline: string[];
@@ -1633,6 +1831,7 @@ export interface ActionDef {
 }
 
 export interface StandingQuestionContext {
+  /** Observe: `detection` is not set yet while a report about a delivered response waits (CONTRACT §8); "decide" has it. */
   decision: Decision;
   situation: SituationDraft;
   runtime: Runtime;
@@ -1695,7 +1894,7 @@ export interface RuntimeEvents {
 }
 
 export interface Runtime {
-  /** Resolves when the model is loaded (immediately when there is no model). Accessing it starts a lazy load. */
+  /** Resolves when the model and the code around it are loaded (immediately when there is no model). Accessing it starts a lazy load. */
   readonly ready: Promise<void>;
   readonly status: ModelStatus;
   readonly mode: Mode;
@@ -1720,6 +1919,7 @@ export interface Runtime {
   action(def: ActionDef): () => void;
   question(def: StandingQuestion): () => void;
 
+  /** What the text model would read now. Until its code is loaded (await `ready`): a note in `state.trigger`, no facts. */
   situation(trigger?: TriggerKind): Situation;
   explain(id: string): Explanation | null;
   history(n?: number): RtEvent[];
@@ -1765,6 +1965,8 @@ export interface Runtime {
   readonly telemetry?: TelemetryStatus;
   /** Interaction analytics for this page (InitOptions.analytics): whether they are recorded, and the consent switch. */
   readonly analytics?: AnalyticsStatus;
+  /** Live Watch and recordings for this page (InitOptions.watch, beta): whether it is recorded, and the consent switch. */
+  readonly watch?: WatchStatus;
   /**
    * The last `n` measured visual check findings (InitOptions.visual), oldest first; at most 200 are kept. An empty
    * list until the checks have run (or when they are off).

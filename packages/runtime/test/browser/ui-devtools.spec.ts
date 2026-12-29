@@ -140,7 +140,7 @@ test.describe("devtools overlay", () => {
       const stale = page.locator("genclass-devtools article.card", { hasText: "search.results" }).first().locator('[data-act="evidence"]');
       await stale.click();
       await shotPanel(page, `evidence-${scheme}`);
-      // further down the same evidence: the model's answers and the exact input it was given
+      // further down the same evidence: the model's answers and the situation in words
       await page.evaluate(() => {
         const sr = document.querySelector("genclass-devtools")!.shadowRoot!;
         const pane = sr.querySelector('[data-pane="interventions"]') as HTMLElement;

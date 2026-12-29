@@ -1,8 +1,7 @@
 # GenClass Runtime: questions and answers
 
-Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3.0-beta.0 (npm
-`beta`) and 0.2.2 (npm `latest`; the dist-tags on 2026-10-22), both with the model
-`@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
+Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 0.3 (npm's
+`latest`), with the model `@genclass/runtime-model@0.2.0`. Each answer comes first and the link after it has the details. Every measured number
 is from
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) (the compatibility
 details from [compat/RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)), which
@@ -13,8 +12,8 @@ say how and on what each was measured; defaults and limits come from the code. T
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
-inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on WebGPU or WASM,
-and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
+inconsistent state and failure storms. A small model runs on the user's device (in a Web Worker on WebGPU or WASM;
+from 1.0.0 a much smaller one in the page itself), and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
 request, a response or a state write. The opt-in `guard` mode may act on a few of them
 ([how often](#can-it-prevent-these-bugs-or-only-report-them)), and `heal` is experimental.
 
@@ -127,6 +126,8 @@ About 108 KB of JavaScript (minified, gzip) on every page for `@genclass/runtime
 0.2.2), 100 KB for the main entry (92 KB) and 129 KB for the script tag (113 KB). The model loads at idle: about
 13 MB downloaded once on WASM, then cached, and +190 to 280 MB of renderer memory while loaded (one pilot app,
 runtime 0.1.0-beta.3). From 0.3.0, devices reporting 2 GB of memory or less, and Save-Data connections, skip it.
+From 1.0.0 the built-in decisions need none of that: they come with the package, about 0.7 MB (0.4 MB compressed) loaded
+after the start, on every device; the 13 MB model loads only for questions of your own.
 
 Details: [RESULTS.md §10](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#first-load)
 and [§17](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#17-browser-cost-on-a-pilot-app-2026-10-09-and-2026-10-10),
@@ -137,7 +138,7 @@ and [§17](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESUL
 Without a model it keeps observing (console, `rt.status`, devtools), but the model's detections and actions stop;
 the measured visual checks and the opt-in flow expectations, which use no model, still run where they are on
 (0.3.0). From 0.3.0 the model is not loaded on devices reporting 2 GB of memory or less, nor on Save-Data
-connections, and one console line says why. `model.loadIf` changes that rule; `model: false` loads no model at all.
+connections, and one console line says why (from 1.0.0 the built-in decisions run on those too). `model.loadIf` changes that rule; `model: false` loads no model at all.
 If no Web Worker can start, the model runs on the main thread unless `model: { inlineFallback: false }` (0.3.0; 0.2.x
 ignores it and always falls back to the main thread); each model pass then blocks it (about 180 to 600 ms at 500 to
 1,170 tokens on one WASM thread, estimated from runs in Node, not in a browser).
@@ -154,7 +155,7 @@ session id, versions, mode, device class, and the app's hostname and id-normalis
 opts in. The collector adds a coarse country and stores no IP address or user agent. With an app token (0.3.0) they
 also carry the token and the names of `protect()`ed functions. Opt out with `GenClass.init({ telemetry: false })`
 (script tag: `data-telemetry="off"`; meta tag: `telemetry=off`; or `window.GENCLASS_CONFIG = { telemetry: false }`),
-`npx @genclass/runtime@beta init --no-telemetry`, `?genclass=no-telemetry` or
+`npx @genclass/runtime init --no-telemetry`, `?genclass=no-telemetry` or
 `localStorage.setItem("genclass.telemetry", "off")`; Global Privacy Control is honoured.
 
 Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md),
@@ -163,10 +164,15 @@ Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packa
 ## What does it cost? Does it need an API key?
 
 The runtime and model are free, open source (Apache-2.0) and need no API key or server. The plans of the optional
-genclass.dev service are defined in `billing/plans.json`, which the collector and the pricing page read, and it
-defines two. Free includes the dashboard, data export, forwarding and your own classifier, which GenClass trains on
-request. Enterprise, agreed by email, adds GenClass's models in its cloud, a year of history and contract terms.
-Nothing is sold on the site. The pricing page shows the plans in force.
+genclass.dev service are defined in `billing/plans.json`, which the collector and the pricing page read. Free has
+everything for one developer and up to 3 apps: every problem with a fix prompt for your coding agent, the `genclass`
+command, asking about your app in plain words, visitor analytics, Live Watch (beta), alerts, export, the GitHub App
+on public and private repositories and 90 days of history. Solo Dev, for one developer, adds more apps, longer
+history, more recordings and more model runs a day. Startup, sold per seat, adds your team, any number of apps, a
+year of history and a custom model trained by GenClass. Enterprise is Startup on agreed terms: a contract,
+invoices and self-hosting. Your data is kept at least 90 days on every plan, so an upgrade shows what was counted
+before it. A collector you host yourself locks nothing. The pricing page shows the plans in force, with their prices
+and limits.
 
 Details: [genclass.dev/pricing](https://genclass.dev/pricing),
 [billing/plans.json](https://github.com/genclass-dev/GenClass/blob/main/billing/plans.json).
@@ -182,11 +188,12 @@ Details: [How GenClass compares](https://github.com/genclass-dev/GenClass#how-ge
 
 ## Can it explain flaky Playwright tests?
 
-It can show what the page did while a test ran. `@genclass/playwright` (0.1.0 on npm) puts the runtime on every
+It can show what the page did while a test ran. `@genclass/playwright` (on npm) puts the runtime on every
 page your tests open, holds the app's API calls for a seeded time so that slow-network orders happen the same way
 every run, and writes what the runtime saw per test; its reporter turns that into one markdown report for the pull
-request. `npx genclass-playwright-run` does this for a suite as it is, with no change to its tests. What it reports
-is a response applied over newer data or a request sent twice, in which seeds, not why a test is flaky.
+request. `npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run` does this for a suite as it is,
+with no change to its tests. What it reports is a response applied over newer data or a request sent twice, in which
+seeds, not why a test is flaky.
 
 Details: [packages/playwright](https://github.com/genclass-dev/GenClass/blob/main/packages/playwright/README.md).
 
@@ -194,7 +201,7 @@ Details: [packages/playwright](https://github.com/genclass-dev/GenClass/blob/mai
 
 `?genclass=off` in the URL installs nothing on that page load; `localStorage.genclass = "off"` does the same until
 you remove it. `enabled: false` installs nothing. `rt.disable()` releases anything held and restores what GenClass
-wrapped. `npx @genclass/runtime@beta remove` takes out the lines `init` added to your code and uninstalls the package
+wrapped. `npx @genclass/runtime remove` takes out the lines `init` added to your code and uninstalls the package
 when nothing else imports it (if you edited a marked line, it changes nothing and lists where). It keeps
 `.genclass.local` and its `.gitignore` line, and a dashboard `init` created stays on genclass.dev.
 `?genclass=no-telemetry` turns off only the diagnostics.
@@ -213,6 +220,6 @@ Details: [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/ru
 ## Where can I ask something else?
 
 In [GitHub Discussions](https://github.com/genclass-dev/GenClass/discussions/categories/q-a) or on
-[Discord](https://discord.gg/kN9kRnFtZm). Report bugs and false detections in
+[Discord](https://discord.gg/KyKbg6HR76). Report bugs and false detections in
 [Issues](https://github.com/genclass-dev/GenClass/issues); the false-detection template asks for the console
 group and `rt.explain(id)`.

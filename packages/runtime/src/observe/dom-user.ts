@@ -15,7 +15,10 @@ import { isSensitiveName, truncate } from "../util.js";
 interface UserSink {
   /** Record synthetic (isTrusted false) events too (test harnesses). Default false. */
   untrusted?: boolean;
-  user<T>(action: UserAction, handler?: () => T): T | undefined;
+  /** The visitor used a key or a button. */
+  acts?(e: Event): void;
+  /** (it may end the event: a second press that was not meant, src/reflex/second.ts) */
+  user(action: UserAction, e: Event, el: Element | null): void;
   /** Kind of the ambient op ("user", "task", "fetch", ...), or null when none. */
   ambientKind?(): string | null;
   /** Kind of the op whose code is running synchronously right now, or null. */
@@ -27,6 +30,19 @@ const TEXT_INPUTS = new Set(["text", "search", "email", "number", "tel", "url", 
 
 function clean(s: string | null | undefined, n = 40): string {
   return truncate((s ?? "").replace(/\s+/g, " ").trim(), n);
+}
+
+/**
+ * An element's own id. A form's named controls shadow its properties (with <input name="id">, form.id is that input),
+ * so the property is trusted only when it is a string; otherwise the attribute is read.
+ */
+function idOf(el: Element): string {
+  const id = (el as { id?: unknown }).id;
+  if (typeof id === "string") return id;
+  const get = (el as { getAttribute?: unknown }).getAttribute;
+  if (typeof get !== "function") return "";
+  const attr = (get as (name: string) => unknown).call(el, "id");
+  return typeof attr === "string" ? attr : "";
 }
 
 function roleOf(el: Element): string {
@@ -113,9 +129,12 @@ function textOfIds(scope: Document | ShadowRoot | null, ids: string): string {
 }
 
 /** A label's own text: without the options, values or captions of the controls nested inside it. */
-function labelText(label: Element | null | undefined): string {
+export function labelText(label: Element | null | undefined): string {
   return label ? clean(flatText(label, true)) : "";
 }
+
+/** An element with more elements inside is no control but a part of the page. */
+const MAX_INSIDE = 64;
 
 /** The visible name text of a non-field element. */
 function ownText(el: Element): string {
@@ -126,7 +145,8 @@ function ownText(el: Element): string {
   } catch {
     hasControls = false;
   }
-  if (deep || hasControls) return clean(flatText(el, true));
+  // (as rendered, but not of a whole page: a click on its text would put all of it together for these few characters)
+  if (deep || hasControls || el.getElementsByTagName?.("*")[MAX_INSIDE]) return clean(flatText(el, true));
   return clean((el as HTMLElement).innerText ?? el.textContent);
 }
 
@@ -144,9 +164,10 @@ export function describeElement(el: Element | null): string {
   if (!name && isField) {
     const labels = (el as HTMLInputElement).labels;
     if (labels && labels.length) name = labelText(labels[0]);
-    if (!name && el.id && scope) {
+    const id = idOf(el);
+    if (!name && id && scope) {
       try {
-        name = labelText(scope.querySelector(`label[for="${CSS && CSS.escape ? CSS.escape(el.id) : el.id}"]`));
+        name = labelText(scope.querySelector(`label[for="${CSS && CSS.escape ? CSS.escape(id) : id}"]`));
       } catch {
         /* ignore */
       }
@@ -164,29 +185,32 @@ export function describeElement(el: Element | null): string {
     const host = shadowRootOf(el)?.host;
     if (host) name = clean(host.getAttribute("aria-label")) || clean(host.getAttribute("label")) || clean(host.getAttribute("title")) || clean(host.getAttribute("placeholder"));
   }
-  if (!name) name = clean(el.id);
+  if (!name) name = clean(idOf(el));
   const role = roleOf(el);
   return name ? `${role} "${name}"` : role;
 }
 
-const SENSITIVE_AUTOCOMPLETE = /^(cc-|one-time-code$|current-password$|new-password$)/i;
+const SENSITIVE_AUTOCOMPLETE = /(^|\s)(cc-|one-time-code|current-password|new-password)/i;
+
+/** Password inputs seen so far: "show password" makes one a text input, and it still holds a password. */
+const passwords = new WeakSet<Element>();
 
 /**
  * Whether a field holds a secret by its semantics: a password input, a card/one-time-code autocomplete hint, or a
  * name/id/label that names a secret (password, card number, cvv, ssn, iban, token, ...). A kanban "card" is not.
+ * `byLabels: false`: without its <label>s, which a browser searches the whole page for.
  */
-export function isSensitiveField(el: Element | null): boolean {
+export function isSensitiveField(el: Element | null, byLabels = true): boolean {
   if (!el || !el.tagName) return false;
-  const tag = el.tagName.toLowerCase();
-  if (tag === "input" && ((el as HTMLInputElement).type || "").toLowerCase() === "password") return true;
-  const ac = (el.getAttribute("autocomplete") ?? "").trim().split(/\s+/).pop() ?? "";
-  if (ac && SENSITIVE_AUTOCOMPLETE.test(ac)) return true;
-  const names = [el.getAttribute("name"), el.id, el.getAttribute("aria-label"), el.getAttribute("placeholder")];
-  const labels = (el as HTMLInputElement).labels;
-  if (labels) for (const l of Array.from(labels)) names.push(labelText(l));
+  if ((el as HTMLInputElement).type === "password") passwords.add(el);
+  if (passwords.has(el)) return true;
+  if (SENSITIVE_AUTOCOMPLETE.test(el.getAttribute("autocomplete") ?? "")) return true;
   const host = shadowRootOf(el)?.host;
-  if (host) names.push(host.getAttribute("label"), host.getAttribute("name"), host.getAttribute("aria-label"));
-  return names.some((n) => !!n && isSensitiveName(n));
+  return [
+    ...["name", "id", "aria-label", "placeholder"].map((k) => el.getAttribute(k)),
+    ...Array.from((byLabels && (el as HTMLInputElement).labels) || [], (l) => labelText(l)),
+    ...["label", "name", "aria-label"].map((k) => host?.getAttribute(k)),
+  ].some((n) => !!n && isSensitiveName(n));
 }
 
 function asElement(t: unknown): Element | null {
@@ -234,7 +258,8 @@ function insideIgnored(node: unknown): boolean {
   for (let i = 0; n && i < 1000; i++) {
     const el = n as unknown as Element;
     if (typeof el.hasAttribute === "function" && el.hasAttribute("data-genclass-ignore")) return true;
-    n = (n.parentNode ?? n.host ?? null) as (Node & { host?: Node }) | null;
+    // (`document.host` is the <img name="host"> of the page)
+    n = (n.parentNode ?? (n.nodeType === FRAGMENT_NODE ? n.host : null) ?? null) as (Node & { host?: Node }) | null;
   }
   return false;
 }
@@ -257,13 +282,27 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
   if (!doc || typeof doc.addEventListener !== "function") return null;
   const root: EventTarget = typeof (g as { addEventListener?: unknown }).addEventListener === "function" ? (g as unknown as EventTarget) : doc;
   const opts = { capture: true, passive: true } as AddEventListenerOptions;
+  // (a second press may end in the listener of these two)
+  const optsOf = (t: string) => (t === "click" || t === "submit" ? { capture: true, passive: false } : opts);
 
+  // the same number for the same element; one put in the place of the last (gone from the page, same name) keeps it
+  const ids = new WeakMap<Element, number>();
+  let count = 0;
+  let last: { el: Element; target: string; id: number } | null = null;
+  const named = (el: Element | null): { target: string; el?: number } => {
+    const target = describeElement(el);
+    if (!el) return { target };
+    let id = ids.get(el);
+    if (id === undefined) ids.set(el, (id = last && last.target === target && !last.el.isConnected ? last.id : ++count));
+    last = { el, target, id };
+    return { target, el: id };
+  };
   const onClick = (e: Event) => {
     const el = interactive(originOf(e));
     const detail = (e as MouseEvent).detail;
     // a disabled control does nothing by design: recorded for the flow expectations (never model-visible)
     const disabled = !!el && (el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true");
-    sink.user({ kind: "click", target: describeElement(el), ...(typeof detail === "number" && detail > 0 ? { clicks: detail } : {}), ...(disabled ? { data: { disabled: true } } : {}) });
+    sink.user({ ...named(el), kind: "click", ...(typeof detail === "number" && detail > 0 ? { clicks: detail } : {}), ...(disabled ? { data: { disabled: true } } : {}) }, e, el);
   };
   const onInput = (e: Event) => {
     const el = originOf(e) as HTMLInputElement | null;
@@ -275,7 +314,7 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
     if (!textLike) return;
     const sensitive = isSensitiveField(el);
     const value = sensitive ? "" : editable ? (el as unknown as HTMLElement).textContent ?? "" : el.value ?? "";
-    sink.user({ kind: "type", target: describeElement(el), value, sensitive });
+    sink.user({ ...named(el), kind: "type", value, sensitive }, e, el);
   };
   const onChange = (e: Event) => {
     const el = originOf(e) as HTMLInputElement | HTMLSelectElement | null;
@@ -286,26 +325,27 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
     if (tag === "select") {
       const s = el as HTMLSelectElement;
       const opt = s.selectedOptions?.[0];
-      sink.user({ kind: "change", target: describeElement(el), value: sensitive ? "" : clean(opt?.textContent ?? s.value), sensitive });
+      sink.user({ ...named(el), kind: "change", value: sensitive ? "" : clean(opt?.textContent ?? s.value), sensitive }, e, el);
     } else if (tag === "input" && (type === "checkbox" || type === "radio")) {
-      sink.user({ kind: "change", target: describeElement(el), value: (el as HTMLInputElement).checked ? "checked" : "unchecked" });
+      sink.user({ ...named(el), kind: "change", value: (el as HTMLInputElement).checked ? "checked" : "unchecked" }, e, el);
     } else if (tag === "input" && (type === "range" || type === "color" || type === "file")) {
-      sink.user({ kind: "change", target: describeElement(el), value: type === "file" ? "file" : sensitive ? "" : clean((el as HTMLInputElement).value), sensitive });
+      sink.user({ ...named(el), kind: "change", value: type === "file" ? "file" : sensitive ? "" : clean((el as HTMLInputElement).value), sensitive }, e, el);
     }
   };
   const onSubmit = (e: Event) => {
     const form = originOf(e) as HTMLFormElement | null;
     let target = "form";
     if (form && form.tagName) {
-      const name = clean(form.getAttribute("aria-label")) || clean(form.getAttribute("name")) || clean(form.id) || clean(form.querySelector("h1,h2,h3,legend")?.textContent);
+      const name = clean(form.getAttribute("aria-label")) || clean(form.getAttribute("name")) || clean(idOf(form)) || clean(form.querySelector("h1,h2,h3,legend")?.textContent);
       target = name ? `form "${name}"` : "form";
     }
-    sink.user({ kind: "submit", target });
+    sink.user({ kind: "submit", target }, e, form);
   };
   const onKey = (e: Event) => {
     const k = (e as KeyboardEvent).key;
     if (k !== "Enter" && k !== "Escape") return;
-    sink.user({ kind: "key", key: k, target: describeElement(interactive(originOf(e))) });
+    const el = interactive(originOf(e));
+    sink.user({ ...named(el), kind: "key", key: k }, e, el);
   };
   const pairs: [string, (e: Event) => void][] = [
     ["click", onClick],
@@ -330,7 +370,22 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
     return k !== null && k !== "user";
   };
   let stopped = false;
-  const guarded = pairs.map(([t, fn]) => [t, (e: Event) => (stopped || ignoredEvent(e) || programmatic(e) ? undefined : fn(e))] as [string, (e: Event) => void]);
+  // Nothing here may reach the page. A capture listener that throws is an uncaught error of the app's own page (its
+  // console, its error tracker), and the errors observer would then record the runtime's own failure as the app's. An
+  // element this code cannot describe is not recorded, and its event goes on to the app's handlers as it was.
+  const guarded = pairs.map(
+    ([t, fn]) =>
+      [
+        t,
+        (e: Event) => {
+          try {
+            if (!(stopped || ignoredEvent(e) || programmatic(e))) fn(e);
+          } catch {
+            /* not recorded */
+          }
+        },
+      ] as [string, (e: Event) => void],
+  );
   // change and submit do not leave a shadow root: listen on each open shadow root a composed event came from
   const LOCAL = new Set(["change", "submit"]);
   // (a synthetic composed one also reaches the window listener: handled there only)
@@ -339,6 +394,7 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
   const shadowRoots: { deref(): EventTarget | undefined }[] = [];
   const WR = (globalThis as { WeakRef?: new <T extends object>(t: T) => { deref(): T | undefined } }).WeakRef;
   const adopt = (e: Event) => {
+    if (!stopped && e.isTrusted && e.type !== "input" && e.type !== "focusin") sink.acts?.(e);
     if (stopped || typeof e.composedPath !== "function") return;
     let path: EventTarget[];
     try {
@@ -346,17 +402,23 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
     } catch {
       return;
     }
-    for (const n of path) {
-      const sr = n as unknown as ShadowRoot;
-      if (!sr || sr.nodeType !== FRAGMENT_NODE || !sr.host || seenRoots.has(sr)) continue;
-      seenRoots.add(sr);
-      for (const [t, fn] of local) sr.addEventListener(t, fn, opts);
-      if (WR) shadowRoots.push(new WR(sr));
+    try {
+      for (const n of path) {
+        const sr = n as unknown as ShadowRoot;
+        if (!sr || sr.nodeType !== FRAGMENT_NODE || !sr.host || seenRoots.has(sr)) continue;
+        seenRoots.add(sr);
+        for (const [t, fn] of local) sr.addEventListener(t, fn, optsOf(t));
+        if (WR) shadowRoots.push(new WR(sr));
+      }
+      // before the app hears of a press that shows a password: isSensitiveField remembers the input
+      if (/^(pointerdown|click)$/.test(e.type)) doc.querySelectorAll("[type=password]").forEach((x) => isSensitiveField(x));
+    } catch {
+      /* a root that cannot be listened on is not observed */
     }
   };
   const ADOPT_ON = ["focusin", "pointerdown", "mousedown", "click", "input", "keydown"];
   for (const t of ADOPT_ON) root.addEventListener(t, adopt, opts);
-  for (const [t, fn] of guarded) root.addEventListener(t, fn, opts);
+  for (const [t, fn] of guarded) root.addEventListener(t, fn, optsOf(t));
   return () => {
     stopped = true;
     for (const t of ADOPT_ON) root.removeEventListener(t, adopt, opts);

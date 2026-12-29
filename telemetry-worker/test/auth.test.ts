@@ -7,6 +7,7 @@ import { handle, type Env, type HandleOptions } from "../src/collector.js";
 import {
   authRetention,
   checkGoogleClaims,
+  googlePicture,
   CLIENT_NAME_RE,
   CLI_TOKEN_RE,
   GITHUB_TOKEN_URL,
@@ -18,6 +19,7 @@ import {
   runtimeHasTokens,
   safeNext,
   secretFromLink,
+  SIGNED_IN_HOME,
   USER_CODE_RE,
 } from "../src/auth.js";
 import { decodeCbor, decodeFirst } from "../src/cbor.js";
@@ -403,6 +405,26 @@ describe("accounts: passkeys (WebAuthn, attestation none), added to an account a
 
 // ------------------------------------------------------------------------------------------------- sessions
 
+describe("accounts: a visitor already signed in sees the account, not Get started", () => {
+  it("/signup, /login and a Google start without ?next open the Apps view, which an account with no app keeps", async () => {
+    const { env, sql } = setup(GOOGLE);
+    const { cookie } = await signedIn(env);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM projects")[0]!.n).toBe(0);
+    expect(SIGNED_IN_HOME).toBe("/account#projects");
+    for (const path of ["/signup", "/login", "/auth/google"]) {
+      const r = await call(env, "GET", path, { cookie, origin: null });
+      expect(r.status, path).toBe(302);
+      expect(r.headers.get("location"), path).toBe(SIGNED_IN_HOME);
+    }
+    // the hash is what keeps it there: the page's script sends only a bare /account on to Get started
+    const html = await (await call(env, "GET", "/account", { cookie })).text();
+    expect(html).toContain('if (cfg.start && !location.hash) { location.replace("/account/get-started"); return; }');
+    expect(html).toContain('<div id="projects" data-v="projects" data-both>');
+    // a ?next still wins, and a sign-in that just finished still lands on /account (tested with each provider)
+    expect((await call(env, "GET", "/login?next=%2Faccount%2Fbilling", { cookie })).headers.get("location")).toBe("/account/billing");
+  });
+});
+
 describe("accounts: sessions, logout and CSRF", () => {
   it("stores only a hash of the session cookie, expires after 30 days, and logout revokes it", async () => {
     const { env, sql } = setup();
@@ -481,7 +503,7 @@ describe("accounts: sessions, logout and CSRF", () => {
     expect(html).not.toMatch(/ style="/);
 
     const { cookie } = await signedIn(env);
-    expect((await call(env, "GET", "/login", { cookie })).headers.get("location")).toBe("/account");
+    expect((await call(env, "GET", "/login", { cookie })).headers.get("location")).toBe(SIGNED_IN_HOME);
     expect((await call(env, "GET", "/signup?next=/login/device?code=BCDF-GHJK", { cookie })).headers.get("location")).toBe("/login/device?code=BCDF-GHJK");
     const made = (await (await call(env, "POST", "/api/account/projects", { body: { name: "</script><img src=x onerror=alert(1)>" }, cookie })).json()) as any;
     for (const path of ["/account", `/account/apps/${made.project.id}`]) {
@@ -529,6 +551,8 @@ describe("accounts: device flow for the CLI (RFC 8628)", () => {
     // the approval page shows the code and the request; signed out it asks to sign in first
     const out = await (await call(env, "GET", `/login/device?code=${code.user_code.toLowerCase()}`, {})).text();
     expect(out).toContain("Sign in to continue");
+    // someone with no account yet is told how they get one, and comes back to this page
+    expect(out).toContain("Create a free account</a> with an email. You come back to this page.");
     expect(out).toContain(code.user_code);
     expect(out).toContain(encodeURIComponent(`/login/device?code=${code.user_code}`));
     expect(out).not.toContain("genclass-runtime 0.3.0"); // signed out, nothing about the request is shown
@@ -537,7 +561,29 @@ describe("accounts: device flow for the CLI (RFC 8628)", () => {
     expect(page).toContain("genclass-runtime 0.3.0");
     // the warning comes before the buttons, and the scope says what a CLI session can and cannot do
     expect(page.indexOf("Approve only a sign-in you started")).toBeLessThan(page.indexOf('id="yes"'));
-    expect(page).toContain("It cannot read your apps' stats");
+    // what the terminal can do is a list, each line something a route does for it (src/cli.ts), and what it never can
+    expect(page).toContain("show your apps' dashboards, visitor analytics and stored events");
+    expect(page).toContain("show your apps' recordings as text: what a visitor did on each page, where visitors click, how fast pages paint, and who is on the site now");
+    expect(page).toContain("your question and the app's numbers go to the model");
+    expect(page).toContain("show and change where an app's alerts are sent, its funnels, and its private dashboard link");
+    expect(page).toContain("make a team invite link");
+    expect(page).toContain("It cannot change how you sign in, pay for anything, remove people, or delete an app or your account.");
+    // short first (the 0.3.7 walk): the list is on the page, folded under one line; the warning stays open
+    expect(page).toContain('<details class="scope-d" id="scope"><summary>What this terminal can do for 90 days</summary>');
+    expect(page.indexOf('id="scopelist"')).toBeGreaterThan(page.indexOf('<details class="scope-d"'));
+    expect(page.indexOf('id="scopelist"')).toBeLessThan(page.indexOf("</details>"));
+    expect(page.indexOf("Approve only a sign-in you started")).toBeGreaterThan(page.indexOf("</details>"));
+    expect(page).not.toContain("<dt>Code expires</dt>");
+    // the page names the command that asked: the runtime CLI's login here, `npx genclass` for the genclass command
+    expect(page).toContain("If you did not run <code>npx @genclass/runtime login</code> yourself just now");
+    const cli = (await (await call(env, "POST", "/api/device/code", { body: { client_name: "genclass 0.2.2" }, origin: null })).json()) as any;
+    const cliPage = await (await call(env, "GET", `/login/device?code=${cli.user_code}`, { cookie })).text();
+    expect(cliPage).toContain("genclass 0.2.2");
+    expect(cliPage).toContain("If you did not run <code>npx genclass</code> yourself just now");
+    expect(cliPage).not.toContain("runtime@beta login");
+    // a name that is neither is never shown
+    const odd = (await (await call(env, "POST", "/api/device/code", { body: { client_name: "genclass 0.2.2 <b>trust me</b>" }, origin: null })).json()) as any;
+    expect(await (await call(env, "GET", `/login/device?code=${odd.user_code}`, { cookie })).text()).toContain("Unknown client");
 
     const ap = await call(env, "POST", "/api/device/approve", { body: { user_code: code.user_code.replace("-", " ").toLowerCase(), approve: true }, cookie });
     expect(ap.status).toBe(200);
@@ -669,9 +715,10 @@ describe("accounts: apps owned by an account", () => {
     expect(own.status).toBe(200);
     const html = await own.text();
     expect(html).toContain("Connect to your project");
-    expect(html).toContain("npx @genclass/runtime@beta login"); // latest on npm is 0.2.x until 0.3.0
-    expect(html).toContain(`GenClass.init({ token: &#34;${project.token}&#34;, mode: &#34;heal&#34; })`);
-    expect(html).toContain(`data-token=&#34;${project.token}&#34;`);
+    expect(html).toContain("npx @genclass/runtime login"); // latest on npm is 0.2.x until 0.3.0
+    // observe, as the prompts start (2026-11-24)
+    expect(html).toContain(`GenClass.init({ token: &#34;${project.token}&#34;, watch: true })`);
+    expect(html).toContain(`data-token=&#34;${project.token}&#34; data-watch=&#34;on&#34;`);
     // RUNTIME_ON_NPM unset: the runtime that reads keys is named first
     expect(html).toContain("Project keys need @genclass/runtime 0.3.0-beta.0, which is not published yet.");
     // as the runtime behaves (src/telemetry/config.ts isLocalHost; its console says so): a key does not make a
@@ -684,6 +731,11 @@ describe("accounts: apps owned by an account", () => {
     expect((await call(env, "GET", `/api/account/projects/${project.id}/stats`, { cookie: b.cookie })).status).toBe(404);
     expect((await call(env, "GET", "/account/apps/nothex", { cookie: a.cookie })).status).toBe(404);
     expect((await call(env, "GET", `/account/apps/${project.id}`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(`/account/apps/${project.id}`)}`);
+    // a link to a moment of a recording keeps it through the sign-in; anything else in the address is dropped
+    const moment = `/account/apps/${project.id}?rec=0123456789abcdef&at=42000`;
+    expect((await call(env, "GET", `${moment}&x=1`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(moment)}`);
+    expect(safeNext(moment)).toBe(moment);
+    expect((await call(env, "GET", `/account/apps/${project.id}?rec=../x&at=1`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(`/account/apps/${project.id}`)}`);
     const aSession = sql.rows("SELECT s.id FROM auth_sessions s JOIN accounts a ON a.id = s.account_id WHERE a.email = 'ada@example.com' AND s.revoked IS NULL")[0]!.id as string;
     expect((await call(env, "DELETE", `/api/account/sessions/${aSession}`, { cookie: b.cookie })).status).toBe(404);
     expect((await me(env, { cookie: a.cookie })).status).toBe(200);
@@ -970,6 +1022,52 @@ describe("accounts: Google sign-in (OIDC code flow, PKCE, confidential client)",
     expect((await call(env, "POST", "/api/auth/pending", { body: {}, cookie: `__Host-gc_pending=${pending}` })).status).toBe(400);
   });
 
+  it("keeps Google's picture (migration 0031): at sign-up, refreshed at every Google sign-in, set by Link and by the email-collision choice", async () => {
+    const PIC = "https://lh3.googleusercontent.com/a/ACg8ocK-ada=s96-c";
+    const NEW = "https://lh3.googleusercontent.com/a/ACg8ocK-ada-new=s96-c";
+    const base = (n: string, sub: string, email: string, picture?: unknown) => ({ iss: "https://accounts.google.com", aud: GOOGLE.GOOGLE_CLIENT_ID, exp: now() + 600, nonce: n, sub, email, email_verified: true, ...(picture === undefined ? {} : { picture }) });
+    const { env, sql } = setup(GOOGLE);
+    const pic = (sub: string) => sql.rows("SELECT google_picture FROM accounts WHERE google_sub = ?", sub)[0]?.google_picture ?? null;
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", PIC) });
+    expect(pic("g-pic")).toBe(PIC);
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", NEW) });
+    expect(pic("g-pic")).toBe(NEW);
+    // a picture Google no longer gives, or one that is not on googleusercontent.com, is not kept
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", "https://evil.example/ada.png") });
+    expect(pic("g-pic")).toBeNull();
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", NEW) });
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com") });
+    expect(pic("g-pic")).toBeNull();
+    // Link
+    const bob = await signedIn(env, "bob@example.com");
+    await google(env, { link: true, cookie: bob.cookie, claims: (n) => base(n, "g-bob", "bob@gmail.com", PIC) });
+    expect(sql.rows("SELECT google_sub, google_picture FROM accounts WHERE id = ?", bob.account.id)[0]).toEqual({ google_sub: "g-bob", google_picture: PIC });
+    // the email-collision page's "Create a separate account"
+    const pending = cookieValue((await google(env, { claims: (n) => base(n, "g-bob2", "bob@example.com", NEW) })).res, "__Host-gc_pending")!;
+    expect((await call(env, "POST", "/api/auth/pending", { body: {}, cookie: `__Host-gc_pending=${pending}` })).status).toBe(200);
+    expect(pic("g-bob2")).toBe(NEW);
+    // a GitHub or password account has none
+    expect(sql.rows("SELECT google_picture FROM accounts WHERE google_sub IS NULL").every((r) => r.google_picture === null)).toBe(true);
+  });
+
+  it("googlePicture: only an https address on googleusercontent.com", () => {
+    expect(googlePicture("https://lh3.googleusercontent.com/a/x=s96-c")).toBe("https://lh3.googleusercontent.com/a/x=s96-c");
+    expect(googlePicture("https://googleusercontent.com/x")).toBe("https://googleusercontent.com/x");
+    for (const v of [
+      "http://lh3.googleusercontent.com/a/x",
+      "https://lh3.googleusercontent.com.evil.example/a/x",
+      "https://evilgoogleusercontent.com/a/x",
+      "https://user:pw@lh3.googleusercontent.com/a/x",
+      "https://lh3.googleusercontent.com:8443/a/x",
+      "javascript:alert(1)",
+      `https://lh3.googleusercontent.com/${"a".repeat(1000)}`,
+      "",
+      null,
+      42,
+      { url: "https://lh3.googleusercontent.com/a/x" },
+    ]) expect(googlePicture(v), String(v)).toBeNull();
+  });
+
   it("Link Google while signed in attaches it to that account; later Google sign-ins open it; a taken Google account is refused", async () => {
     const { env, sql } = setup(GOOGLE);
     const ada = await signedIn(env, "ada@example.com");
@@ -1162,7 +1260,7 @@ describe("accounts: GitHub and Google first, an email and a password always; cre
     expect(page).toContain('<section class="blk" id="security">');
     expect(page).toContain("<b>Passkey at sign-in: off.</b>");
     expect(page).toContain('id="addpk"');
-    expect(page).toContain('Lost all your passkeys? Email <a href="mailto:mehar@daybot.ca?subject=GenClass%20passkeys">mehar@daybot.ca</a>.');
+    expect(page).toContain('Lost all your passkeys? Email <a href="mailto:mehar@genclass.dev?subject=GenClass%20passkeys">mehar@genclass.dev</a>.');
     expect(page.indexOf("<td>Google</td>")).toBeLessThan(page.indexOf('id="addpk"'));
     // a password: not set, with its form ready for the account's email
     expect(page).toContain('<tr><td>Password</td><td><span class="muted">Not set</span></td>');
@@ -1362,9 +1460,12 @@ describe("accounts: CBOR, signatures, links (unit)", () => {
     expect(() => derToRaw(Uint8Array.from([0x31, 0x00]))).toThrow();
   });
 
-  it("next targets stay on our own account pages; dashboard links parse", () => {
-    for (const ok of ["/account", "/account/apps/0123456789abcdef", "/login/device?code=BCDF-GHJK", "/account?welcome=1"]) expect(safeNext(ok)).toBe(ok);
-    for (const bad of ["//evil.example", "/\\evil.example", "https://evil.example", "/start", "/account/../x", "/login/device?code=<x>", null]) expect(safeNext(bad as string)).toBeNull();
+  it("next targets stay on our own account pages and the page check; dashboard links parse", () => {
+    for (const ok of ["/account", "/account/apps/0123456789abcdef", "/login/device?code=BCDF-GHJK", "/account?welcome=1",
+      "/scan", "/scan?url=https%3A%2F%2Fshop.example.com%2Fpricing%3Fa%3D1", "/scan?url=stripe.com/pricing"]) expect(safeNext(ok)).toBe(ok);
+    for (const bad of ["//evil.example", "/\\evil.example", "https://evil.example", "/start", "/account/../x", "/login/device?code=<x>", null,
+      "/scanner", "/scan/../account", "/scan?url=", "/scan?url=<x>", '/scan?url=a"b', "/scan?url=a&next=//evil.example", "/scan?url=a#x", "/scan?other=1",
+      "/scan?url=" + "a".repeat(281)]) expect(safeNext(bad as string)).toBeNull();
     const s = "A".repeat(32);
     expect(secretFromLink(`https://genclass.dev/dashboard/${s}`)).toBe(s);
     expect(secretFromLink(` /dashboard/${s} `)).toBe(s);
@@ -1967,7 +2068,7 @@ describe("accounts: the Connect dialog and the Studio header", () => {
       token ||= project.token;
     }
     const waiting = await (await call(env, "GET", `/account/apps/${ids[0]}`, { cookie })).text();
-    expect(waiting).toContain('<div id="period" class="hidden" data-tour=');
+    expect(waiting).toContain('<div id="period" class="hidden">');
     // Studio makes Connect the primary button while a project is new
     expect(waiting).toMatch(/<button class="btn sm" type="button" data-open="m-connect" id="hconnect"[ >]/);
     expect(waiting).toContain('<span class="bdg warning" id="hstatus"><i></i><span>Waiting</span></span>');
@@ -1977,13 +2078,13 @@ describe("accounts: the Connect dialog and the Studio header", () => {
     expect(waiting).not.toContain(">Elsewhere<");
     await sendBatch(env, token);
     const live = await (await call(env, "GET", `/account/apps/${ids[0]}`, { cookie })).text();
-    expect(live).toContain('<div id="period" data-tour=');
+    expect(live).toContain('<div id="period">');
     expect(live).toMatch(/<button class="btn sm ghost" type="button" data-open="m-connect" id="hconnect"[ >]/);
     expect(live).toContain('<span class="bdg brand" id="hstatus"><i></i><span>Live</span></span>');
   });
 });
 
-describe("accounts: the agent link (POST /api/account/projects/<id>/link) and Studio's New project (/account/new)", () => {
+describe("accounts: the agent link (POST /api/account/projects/<id>/link) and Studio's New app (/account/new)", () => {
   it("makes a private link for an owned app, shown once: it opens the stats the MCP server reads; a new one turns the old one off", async () => {
     const { env, sql } = setup();
     const { cookie } = await signedIn(env);
@@ -2027,7 +2128,7 @@ describe("accounts: the agent link (POST /api/account/projects/<id>/link) and St
     expect((await call(env, "GET", path, { cookie: ada.cookie })).status).toBe(405);
   });
 
-  it("/account/new: Studio's Create a new project form, for a signed-in account; it posts to the projects API and opens Connect", async () => {
+  it("/account/new: Studio's Create a new app form, for a signed-in account; it posts to the projects API and opens Connect", async () => {
     const { env } = setup();
     const signedOut = await call(env, "GET", "/account/new", {});
     expect(signedOut.status).toBe(302);
@@ -2036,19 +2137,34 @@ describe("accounts: the agent link (POST /api/account/projects/<id>/link) and St
     const r = await call(env, "GET", "/account/new", { cookie });
     expect(r.status).toBe(200);
     const html = await r.text();
-    expect(html).toContain("<h1>Create a new project</h1>");
+    expect(html).toContain("<title>New app | GenClass</title>");
+    expect(html).toContain("<h1 data-dev>Create a new app</h1>");
     expect(html).toContain('<form class="pnl newp" id="new-app" novalidate>');
     expect(html).toContain("<option>ada&#39;s Org</option>");
+    expect(html).toContain('<label for="appname">App name</label>');
+    expect(html).toContain('<button class="btn" type="submit" id="newgo"><span>Create app</span></button>');
+    expect(html).toContain('err.textContent = "Give the app a name."');
     expect(html).toContain('gcPost("/api/account/projects", { name: name.value })');
-    expect(html).toContain('"/account/apps/" + encodeURIComponent(j.project.id) + "#connect"');
+    // set up first, the trial last (the owner, 2026-11-24): a new app opens its dashboard with Connect, no plan page
+    expect(html).toContain('location.href = "/account/apps/" + encodeURIComponent(j.project.id) + "#connect";');
+    expect(html).not.toContain("/account/billing?project=");
+    expect(html).not.toContain("Project name");
+    expect(html).not.toContain("Create new project");
     expect(html).toContain('<a class="btn ghost" href="/account">Cancel</a>');
-    // the Projects page offers it, and lists each project as a card
+    // Home (the Apps page) offers it (its button and its grid's tile; the sidebar lists no apps since 2026-11-30), and lists each app as a card
     await call(env, "POST", "/api/account/projects", { body: { name: "Shop" }, cookie });
     const projects = await (await call(env, "GET", "/account", { cookie })).text();
-    expect(projects).toContain('<a class="btn sm" href="/account/new" id="newproj">');
+    expect(projects).toMatch(/<a class="btn sm" href="\/account\/new" id="newproj">.*<span>New app<\/span><\/a>/);
+    expect(projects).toMatch(/<a class="pnew" href="\/account\/new">.*New app<\/a>/);
+    expect(projects).not.toContain('class="sb-add"');
+    expect(projects).not.toContain('<span class="sb-gl">Apps</span>');
     expect(projects).toContain('<li class="pcard" data-name="shop">');
-    expect(projects).toContain("<h1>Projects</h1>");
-    expect(projects).toContain("<h1>Account settings</h1>");
+    expect(projects).toContain("<h1 data-dev>Apps</h1>");
+    expect(projects).toContain('placeholder="Search your apps" aria-label="Search your apps"');
+    expect(projects).toContain('<p class="quiet hidden" id="pnone">No app matches your search.</p>');
+    expect(projects).not.toContain("<h1>Projects</h1>");
+    expect(projects).not.toMatch(/<span>New project<\/span>|Search for a project|No project matches/);
+    expect(projects).toContain("<h1 data-dev>Account settings</h1>");
   });
 
   it("/account/new?name=: the page check's site fills in the project name, through sign-in; markup in it stays text", async () => {
@@ -2192,7 +2308,7 @@ describe("accounts: email and password sign-in", () => {
     expect((await pwLogin(env, "ada@example.com", PW, { next: "//evil.example" })).json.next).toBe("/account");
     expect((await pwLogin(env)).json.next).toBe("/account");
     // a signed-in visitor of /login goes straight on
-    expect((await call(env, "GET", "/login", { cookie: sessionOf(r.res) })).headers.get("location")).toBe("/account");
+    expect((await call(env, "GET", "/login", { cookie: sessionOf(r.res) })).headers.get("location")).toBe(SIGNED_IN_HOME);
   });
 
   it("a wrong password and an unknown email get the same answer after the same work (600,000 iterations, in WebCrypto calls of at most 100,000)", async () => {
@@ -2583,7 +2699,7 @@ describe("accounts: a forgotten password", () => {
     const html = await r.text();
     expect(html).toContain("<h1>Forgot your password?</h1>");
     expect(html).toContain("GenClass cannot email you a reset link yet.");
-    expect(html).toContain('href="mailto:mehar@daybot.ca?subject=GenClass%20password"');
+    expect(html).toContain('href="mailto:mehar@genclass.dev?subject=GenClass%20password"');
     expect(html).toContain("from the address you sign in with");
     expect(html).not.toMatch(/ style="/);
     expect(resetSender(env)).toBeNull();
@@ -2621,7 +2737,7 @@ describe("POST /start signed in: the one click puts the app in the account", () 
     const cookie = sessionOf(up.res);
     const form = await call(env, "POST", "/start", { cookie });
     expect(form.status).toBe(303);
-    expect(form.headers.get("location")).toMatch(/^\/account\/apps\/[^/]+#connect$/);
+    expect(form.headers.get("location")).toMatch(/^\/account\/billing\?project=[^&/]+&new=1$/);
     const owned = sql.rows("SELECT token, account_id, private_link FROM projects");
     expect(owned).toHaveLength(1);
     expect(owned[0]).toMatchObject({ account_id: up.json.account.id, private_link: 0 });
@@ -2629,7 +2745,7 @@ describe("POST /start signed in: the one click puts the app in the account", () 
     const j = await handle(new Request(`${ORIGIN}/start`, { method: "POST", headers }), env, { now: () => clock });
     expect(j.status).toBe(201);
     const body = (await j.json()) as Record<string, string>;
-    expect(body.command).toBe(`npx @genclass/runtime@beta init --token ${body.token} --mode heal`);
+    expect(body.command).toBe(`npx @genclass/runtime init --token ${body.token}`);
     expect(body.copiedUrl).toMatch(/^\/account\/apps\/[^/]+#connect$/);
     // no trustworthy Origin (CSRF check): nothing is made, the signed-in form asks
     const before = sql.rows("SELECT COUNT(*) AS n FROM projects")[0]!.n;

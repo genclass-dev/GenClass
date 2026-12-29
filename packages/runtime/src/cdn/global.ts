@@ -25,6 +25,12 @@ import { visualRegistry } from "../visual/registry.js";
 import type { AnalyticsChunk } from "../analytics/index.js";
 import { analyticsRegistry } from "../analytics/start.js";
 import { analyticsLoader } from "./analytics-loader.js";
+import type { WatchChunk } from "../watch/index.js";
+import { watchRegistry } from "../watch/start.js";
+import { reflexRegistry, type ReflexChunk } from "../reflex/start.js";
+import { textRegistry } from "../model/start.js";
+import { flowsRegistry, situationRegistry } from "../runtime.js";
+import type { SituationChunk } from "../situation/index.js";
 import { devtoolsOptions, fromDataset, isKilled, mergeConfig, readMetaConfig, readWindowConfig, splitConfig, whenBody, type PageConfig } from "./config.js";
 import { applySinks, type SinkResolver } from "./sinks.js";
 import { fanout, type SinkModule } from "./sinks-fanout.js";
@@ -119,9 +125,20 @@ function install(): void {
   const resolveSinks: SinkResolver = (names, warn) => fanout(names, (name) => load(`sinks/${name}.js`) as Promise<SinkModule>, warn);
   // the visual checks chunk comes from the same place as this file (never inlined into the script tag)
   visualRegistry.loader = () => load("visual/index.js") as Promise<VisualChunk>;
+  reflexRegistry.loader = () => load("reflex/index.js") as Promise<ReflexChunk>;
+  situationRegistry.loader = () => load("situation/index.js") as Promise<SituationChunk>;
+  // the text model's code and the flow expectations: only for a page that turned them on
+  textRegistry.loader = () => load("text-model.js") as ReturnType<NonNullable<typeof textRegistry.loader>>;
+  flowsRegistry.loader = () => load("learn/flows.js") as ReturnType<NonNullable<typeof flowsRegistry.loader>>;
   // interaction analytics too (docs/runtime/ANALYTICS.md), only when the app turned them on; with this tag's version,
   // so files of two releases or a missing chunk say so (src/cdn/analytics-loader.ts)
   analyticsRegistry.loader = analyticsLoader(() => load("analytics/index.js") as Promise<AnalyticsChunk>, VERSION, `${base}analytics/index.js`, (m) => console.warn(m));
+  // Live Watch's recorder (docs/runtime/LIVE-WATCH.md), only when the app turned it on
+  watchRegistry.loader = () =>
+    (load("watch/index.js") as Promise<WatchChunk>).catch((e: unknown) => {
+      console.warn(`[GenClass] watch: ${base}watch/index.js (@genclass/runtime ${VERSION}) did not load; nothing is recorded.`);
+      throw e;
+    });
 
   const withCdnModel = (opts: InitOptions): InitOptions => {
     if (opts.decider !== undefined || opts.model === false) return opts;

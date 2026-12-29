@@ -10,7 +10,7 @@ import { configureStore, createSlice, type PayloadAction } from "@reduxjs/toolki
 import { createApi, fetchBaseQuery, type FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import { genclassEnhancer } from "@genclass/runtime/redux";
-import { rt, flag } from "../_shared/genclass";
+import { devtools, flag, rt } from "../_shared/genclass";
 
 type Status = "open" | "pending" | "closed";
 type View = "open" | "pending" | "mine" | "closed";
@@ -148,6 +148,7 @@ const { viewChanged, ticketOpened, draftChanged, noticeShown, failed, dismissed 
 const store = configureStore({
   reducer: { [api.reducerPath]: api.reducer, desk: desk.reducer },
   middleware: (gDM) => gDM().concat(api.middleware),
+  devTools: devtools,
   enhancers: (gDE) => gDE().concat(genclassEnhancer(rt, { name: "helpdesk" })),
 });
 type Root = ReturnType<typeof store.getState>;

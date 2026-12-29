@@ -104,7 +104,7 @@ const pkg = (deps: Record<string, string>, extra: Record<string, unknown> = {}) 
 const VITE_HTML = `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <title>Vite</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`;
 
 describe("init / remove on fixture projects", () => {
-  it("Vite + React (TS, single quotes, no semicolons): one import on top, dev overlay at the end", () => {
+  it("Vite + React (TS, single quotes, no semicolons): one import on top; with --devtools, the dev overlay at the end", () => {
     const dir = project({
       "package.json": pkg({ react: "^19.0.0", vite: "^7.0.0", "@vitejs/plugin-react": "^5" }),
       "tsconfig.json": "{}\n",
@@ -117,13 +117,13 @@ describe("init / remove on fixture projects", () => {
     expect(r.out).toContain("Vite + React");
     expect(r.out).toContain("Dry run");
     expect(r.out).toContain("useGenClassState");
-    const after = roundTrip(dir);
+    const after = roundTrip(dir, "--devtools");
     const main = after["src/main.tsx"];
     expect(main.split("\n")[0]).toBe(`import genclass from '@genclass/runtime/auto' // genclass:init`);
     expect(main.trimEnd().split("\n").pop()).toBe(`if (import.meta.env.DEV) import('@genclass/runtime/devtools').then((d) => d.mountDevtools(genclass)) // genclass:init`);
   });
 
-  it("--mode observe uses /auto/observe; --no-devtools adds a bare import only", () => {
+  it("--mode observe uses /auto/observe; --no-devtools (a no-op since the overlay is opt-in) adds a bare import only", () => {
     const dir = project({ "package.json": pkg({ vue: "^3", vite: "^7" }), "index.html": VITE_HTML.replace("main.tsx", "main.js"), "src/main.js": `import { createApp } from "vue";\nimport App from "./App.vue";\n\ncreateApp(App).mount("#app");\n` });
     const after = roundTrip(dir, "--mode", "observe", "--no-devtools");
     expect(after["src/main.js"]).toBe(`import "@genclass/runtime/auto/observe"; // genclass:init\nimport { createApp } from "vue";\nimport App from "./App.vue";\n\ncreateApp(App).mount("#app");\n`);
@@ -145,7 +145,7 @@ describe("init / remove on fixture projects", () => {
       "src/app/layout.tsx": `export default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang="en">\n      <body>{children}</body>\n    </html>\n  );\n}\n`,
       "src/app/page.tsx": `export default function Page() { return <main>hi</main>; }\n`,
     });
-    const after = roundTrip(dir);
+    const after = roundTrip(dir, "--devtools");
     const f = after["src/instrumentation-client.ts"];
     expect(f).toContain(`import genclass from "@genclass/runtime/auto";`);
     expect(f).toContain(`if (process.env.NODE_ENV === "development") {`);
@@ -172,7 +172,7 @@ describe("init / remove on fixture projects", () => {
       "pages/_app.js": `import "../styles/globals.css";\n\nexport default function App({ Component, pageProps }) {\n  return <Component {...pageProps} />;\n}\n`,
       "pages/index.js": `export default function Home() { return null; }\n`,
     });
-    const a = roundTrip(withApp);
+    const a = roundTrip(withApp, "--devtools");
     expect(a["pages/_app.js"]).toContain(`typeof window !== "undefined"`);
     const noApp = project({ "package.json": pkg({ next: "14.2.0" }), "pages/index.js": `export default function Home() { return null; }\n` });
     const b = roundTrip(noApp);
@@ -181,9 +181,9 @@ describe("init / remove on fixture projects", () => {
 
   it("SvelteKit: creates src/hooks.client.ts, or edits an existing one", () => {
     const dir = project({ "package.json": pkg({ "@sveltejs/kit": "^2" }), "tsconfig.json": "{}\n", "src/routes/+page.svelte": "<h1>hi</h1>\n" });
-    expect(roundTrip(dir)["src/hooks.client.ts"]).toContain("import.meta.env.DEV");
+    expect(roundTrip(dir, "--devtools")["src/hooks.client.ts"]).toContain("import.meta.env.DEV");
     const dir2 = project({ "package.json": pkg({ "@sveltejs/kit": "^2" }), "src/hooks.client.js": `export const handleError = ({ error }) => console.error(error);` });
-    const after = roundTrip(dir2); // no final newline: restored exactly
+    const after = roundTrip(dir2, "--devtools"); // no final newline: restored exactly
     expect(after["src/hooks.client.js"].split("\n")[0]).toBe(`import genclass from "@genclass/runtime/auto"; // genclass:init`);
   });
 
@@ -191,7 +191,7 @@ describe("init / remove on fixture projects", () => {
     const n3 = project({ "package.json": pkg({ nuxt: "^3.13.0" }), "tsconfig.json": "{}\n", "app.vue": "<template><div/></template>\n" });
     expect(roundTrip(n3)["plugins/genclass.client.ts"]).toContain("defineNuxtPlugin");
     const n4 = project({ "package.json": pkg({ nuxt: "^4.0.0" }), "tsconfig.json": "{}\n", "app/app.vue": "<template><div/></template>\n" });
-    expect(roundTrip(n4)["app/plugins/genclass.client.ts"]).toContain("import.meta.dev");
+    expect(roundTrip(n4, "--devtools")["app/plugins/genclass.client.ts"]).toContain("import.meta.dev");
     // the plugins/ directory init created is gone again
     expect(() => statSync(join(n4, "app/plugins"))).toThrow();
   });
@@ -202,18 +202,18 @@ describe("init / remove on fixture projects", () => {
       "src/layouts/Layout.astro": `---\nconst { title } = Astro.props;\n---\n<html>\n\t<head>\n\t\t<title>{title}</title>\n\t</head>\n\t<body><slot /></body>\n</html>\n`,
       "src/pages/index.astro": `---\nimport Layout from "../layouts/Layout.astro";\n---\n<Layout title="x"><h1>hi</h1></Layout>\n`,
     });
-    const after = roundTrip(dir);
+    const after = roundTrip(dir, "--devtools");
     expect(after["src/layouts/Layout.astro"]).toContain(`\t\t<script>import genclass from "@genclass/runtime/auto"; if (import.meta.env.DEV)`);
     const one = project({ "package.json": pkg({ astro: "^5" }), "src/pages/index.astro": `<html><head><title>x</title></head><body>hi</body></html>\n` });
     expect(roundTrip(one)["src/pages/index.astro"]).toContain("// genclass:inline</script></head>");
   });
 
   it("Angular, CRA, Remix root, React Router entry.client, webpack", () => {
-    const ng = roundTrip(project({ "package.json": pkg({ "@angular/core": "^20" }), "src/main.ts": `import { bootstrapApplication } from '@angular/platform-browser';\nimport { App } from './app/app';\n\nbootstrapApplication(App).catch((err) => console.error(err));\n` }));
+    const ng = roundTrip(project({ "package.json": pkg({ "@angular/core": "^20" }), "src/main.ts": `import { bootstrapApplication } from '@angular/platform-browser';\nimport { App } from './app/app';\n\nbootstrapApplication(App).catch((err) => console.error(err));\n` }), "--devtools");
     expect(ng["src/main.ts"]).toContain(`import { isDevMode as genclassDevMode } from '@angular/core'; // genclass:init`);
-    const cra = roundTrip(project({ "package.json": pkg({ "react-scripts": "5.0.1", react: "^18" }), "src/index.js": `import React from 'react';\n` }));
+    const cra = roundTrip(project({ "package.json": pkg({ "react-scripts": "5.0.1", react: "^18" }), "src/index.js": `import React from 'react';\n` }), "--devtools");
     expect(cra["src/index.js"]).toContain(`process.env.NODE_ENV === "development"`);
-    const remix = roundTrip(project({ "package.json": pkg({ "@remix-run/react": "^2", vite: "^5" }), "app/root.tsx": `export default function App() { return null; }\n` }));
+    const remix = roundTrip(project({ "package.json": pkg({ "@remix-run/react": "^2", vite: "^5" }), "app/root.tsx": `export default function App() { return null; }\n` }), "--devtools");
     expect(remix["app/root.tsx"]).toContain(`import.meta.env.DEV && typeof window !== "undefined"`);
     const rr = roundTrip(project({ "package.json": pkg({ "@react-router/dev": "^7" }), "app/entry.client.tsx": `import { HydratedRouter } from "react-router/dom";\n`, "app/root.tsx": "x\n" }));
     expect(rr["app/entry.client.tsx"].split("\n")[0]).toContain("@genclass/runtime/auto");
@@ -228,16 +228,17 @@ describe("init / remove on fixture projects", () => {
       "about.html": `<html><head><title>About</title></head><body></body></html>`,
       "app.js": "fetch('/api');\n",
     });
-    const after = roundTrip(dir, "--mode", "observe", "--cdn", "https://example.test/genclass.global.min.js", "--no-sri");
+    const after = roundTrip(dir, "--mode", "observe", "--cdn", "https://example.test/genclass.global.min.js", "--no-sri", "--devtools");
     expect(after["index.html"]).toContain(`<head>\r\n  <script src="https://example.test/genclass.global.min.js" defer data-mode="observe" data-devtools="local"></script> <!-- genclass:init -->\r\n  <meta charset="utf-8">`);
     expect(after["about.html"]).toContain(`<head><script src="https://example.test/genclass.global.min.js" defer data-mode="observe" data-devtools="local"></script><!-- genclass:inline --><title>`);
   });
 
   it("plain HTML: --sync writes the blocking tag of earlier versions; the tag with SRI keeps defer after crossorigin (issue 94)", () => {
     const sync = roundTrip(project({ "index.html": PAGE }), "--sync", "--no-sri", "--cdn", "https://example.test/g.js");
-    expect(sync["index.html"]).toContain(`  <script src="https://example.test/g.js" data-devtools="local"></script> <!-- genclass:init -->`);
+    expect(sync["index.html"]).toContain(`  <script src="https://example.test/g.js"></script> <!-- genclass:init -->`);
     const r = cli(project({ "index.html": PAGE }), "init", "--dry-run");
-    expect(r.out).toMatch(/crossorigin="anonymous" defer data-devtools="local"><\/script>/);
+    expect(r.out).toMatch(/crossorigin="anonymous" defer data-watch="on"><\/script>/);
+    expect(cli(project({ "index.html": PAGE }), "init", "--dry-run", "--devtools").out).toMatch(/crossorigin="anonymous" defer data-devtools="local" data-watch="on"><\/script>/);
   });
 
   it("remove tolerates attributes added by hand to the tag init wrote (defer, async, nonce, type), on a line or inline (issue 94)", () => {
@@ -266,7 +267,7 @@ describe("init / remove on fixture projects", () => {
   it("a mostly static project gets one note naming the visual checks and the scan command (issue 94)", () => {
     const none = cli(project({ "index.html": PAGE, "app.js": "document.title = 'x';\n" }), "init", "--dry-run");
     expect(none.out).toContain("No fetch, XHR, WebSocket or EventSource call was found in your sources");
-    expect(none.out).toContain("npx @genclass/runtime@beta scan <url>");
+    expect(none.out).toContain("npx @genclass/runtime scan <url>");
     const one = cli(project({ "index.html": PAGE.replace("</head>", `  <script src="app.js"></script>\n</head>`), "app.js": "fetch('/weather');\n" }), "init", "--dry-run");
     expect(one.out).toContain("Your page has one script");
     const busy = cli(project({ "index.html": PAGE.replace("</head>", `  <script src="a.js"></script>\n  <script src="b.js"></script>\n</head>`), "a.js": "fetch('/a');\n", "b.js": "new WebSocket('wss://x');\n" }), "init", "--dry-run");
@@ -409,9 +410,12 @@ describe("modes: observe is the default; --mode guard / heal install those modes
   it("--mode guard / heal write /auto/guard, /auto/heal and data-mode on the script tag", () => {
     for (const mode of ["guard", "heal"]) {
       const after = roundTrip(viteVue(), "--mode", mode);
-      expect(after["src/main.js"].split("\n")[0]).toBe(`import genclass from "@genclass/runtime/auto/${mode}"; // genclass:init`);
+      expect(after["src/main.js"].split("\n")[0]).toBe(`import "@genclass/runtime/auto/${mode}"; // genclass:init`);
       const html = roundTrip(project({ "index.html": PAGE }), "--mode", mode, "--no-sri");
-      expect(html["index.html"]).toContain(` data-mode="${mode}" data-devtools="local"></script> <!-- genclass:init -->`);
+      expect(html["index.html"]).toContain(` data-mode="${mode}"></script> <!-- genclass:init -->`);
+      // the mode goes before an opted-in data-devtools, as init has always written it
+      const dev = roundTrip(project({ "index.html": PAGE }), "--mode", mode, "--no-sri", "--devtools");
+      expect(dev["index.html"]).toContain(` data-mode="${mode}" data-devtools="local"></script> <!-- genclass:init -->`);
     }
     const plain = roundTrip(project({ "index.html": PAGE }), "--no-sri");
     expect(plain["index.html"]).not.toContain("data-mode");
@@ -449,7 +453,7 @@ describe("modes: observe is the default; --mode guard / heal install those modes
     const g = cli(dir, "init", "--yes", "--no-install", "--mode", "guard");
     expect(g.code, g.out).toBe(0);
     expect(g.out).not.toContain("Nothing to do");
-    expect(main().split("\n")[0]).toBe(`import genclass from "@genclass/runtime/auto/guard"; // genclass:init`);
+    expect(main().split("\n")[0]).toBe(`import "@genclass/runtime/auto/guard"; // genclass:init`);
     expect(main().replace("/auto/guard", "/auto")).toBe(plainObserve);
     expect(cli(dir, "init", "--yes", "--no-install", "--mode", "guard").out).toContain("Nothing to do");
     // a dry run shows the switch and writes nothing
@@ -461,7 +465,7 @@ describe("modes: observe is the default; --mode guard / heal install those modes
     expect(snapshot(dir)).toEqual(before);
 
     const site = project({ "index.html": PAGE });
-    expect(cli(site, "init", "--yes", "--no-sri").code).toBe(0);
+    expect(cli(site, "init", "--yes", "--no-sri", "--devtools").code).toBe(0);
     expect(cli(site, "init", "--yes", "--mode", "heal").code).toBe(0);
     expect(readFileSync(join(site, "index.html"), "utf8")).toContain(`data-mode="heal" data-devtools="local"></script> <!-- genclass:init -->`);
     expect(cli(site, "remove", "--yes").code).toBe(0);
@@ -493,11 +497,93 @@ describe("modes: observe is the default; --mode guard / heal install those modes
   });
 });
 
+describe("the devtools overlay is opt-in (owner, 2026-11-16: nothing init sets up is drawn on a page)", () => {
+  const apps: Record<string, Record<string, string>> = {
+    vite: { "package.json": pkg({ react: "^19", vite: "^7" }), "index.html": VITE_HTML, "src/main.tsx": `console.log(1);\n` },
+    next16: { "package.json": pkg({ next: "16.0.0", react: "^19" }), "node_modules/next/package.json": JSON.stringify({ name: "next", version: "16.0.1" }), "app/page.tsx": `export default function P() { return null; }\n` },
+    next15layout: { "package.json": pkg({ next: "15.1.0" }), "app/layout.tsx": `export default function L({ children }) {\n  return (\n    <html>\n      <body>{children}</body>\n    </html>\n  );\n}\n` },
+    next14pages: { "package.json": pkg({ next: "14.2.0" }), "pages/index.js": `export default function Home() { return null; }\n` },
+    sveltekit: { "package.json": pkg({ "@sveltejs/kit": "^2" }), "src/routes/+page.svelte": "<h1>hi</h1>\n" },
+    nuxt: { "package.json": pkg({ nuxt: "^4.0.0" }), "app/app.vue": "<template><div/></template>\n" },
+    astro: { "package.json": pkg({ astro: "^5" }), "src/layouts/Layout.astro": `<html>\n\t<head>\n\t\t<title>x</title>\n\t</head>\n\t<body><slot /></body>\n</html>\n` },
+    angular: { "package.json": pkg({ "@angular/core": "^20" }), "src/main.ts": `bootstrapApplication(App);\n` },
+    cra: { "package.json": pkg({ "react-scripts": "5.0.1", react: "^18" }), "src/index.js": `import React from 'react';\n` },
+    remix: { "package.json": pkg({ "@remix-run/react": "^2", vite: "^5" }), "app/root.tsx": `export default function App() { return null; }\n` },
+    webpack: { "package.json": pkg({ webpack: "^5", "html-webpack-plugin": "^5" }), "src/index.ts": `console.log(1);\n` },
+    html: { "index.html": PAGE },
+  };
+
+  it("init without --devtools writes nothing that loads the overlay, in every kind of project; --no-devtools changes nothing", () => {
+    for (const [name, files] of Object.entries(apps)) {
+      const dir = project(files);
+      const r = cli(dir, "init", "--yes", "--no-install", "--no-sri");
+      expect(r.code, `${name}: ${r.out}`).toBe(0);
+      const after = snapshot(dir);
+      expect(after, name).not.toEqual(snapshot(project(files)));
+      for (const [file, text] of Object.entries(after)) expect(text, `${name}: ${file}`).not.toMatch(/devtools|mountDevtools/);
+      expect(r.out, name).not.toContain("An overlay at the bottom right");
+      // the opt-out of 0.3.0-beta.6 and earlier is still accepted (the genclass command passes it) and writes the same
+      const old = project(files);
+      expect(cli(old, "init", "--yes", "--no-install", "--no-sri", "--no-devtools").code, name).toBe(0);
+      expect(snapshot(old), name).toEqual(after);
+    }
+  });
+
+  it("--devtools adds the dev-only overlay and says where it shows", () => {
+    const dir = project(apps.vite);
+    const r = cli(dir, "init", "--yes", "--no-install", "--devtools");
+    expect(r.code, r.out).toBe(0);
+    expect(readFileSync(join(dir, "src/main.tsx"), "utf8")).toContain(`if (import.meta.env.DEV) import("@genclass/runtime/devtools").then((d) => d.mountDevtools(genclass)); // genclass:init`);
+    expect(r.out).toContain("An overlay at the bottom right of dev pages");
+  });
+
+  it("init again on a setup that still loads the overlay says how to take it out and changes nothing; that advice leaves a setup remove takes out", () => {
+    for (const name of ["vite", "nuxt"]) {
+      const dir = project(apps[name]);
+      const before = snapshot(dir);
+      expect(cli(dir, "init", "--yes", "--no-install", "--devtools").code, name).toBe(0);
+      const withOverlay = snapshot(dir);
+      const file = name === "vite" ? "src/main.tsx" : "app/plugins/genclass.client.js";
+      const r = cli(dir, "init", "--yes", "--no-install");
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toMatch(new RegExp(`Overlay\\s+${file.replace(/[./]/g, "\\$&")} still draws the devtools overlay on dev pages`));
+      expect(r.out).toContain("delete the statement that imports @genclass/runtime/devtools");
+      expect(snapshot(dir)).toEqual(withOverlay);
+      expect(cli(dir, "init", "--yes", "--no-install", "--devtools").out).not.toContain("still draws");
+      // the advice: delete that one statement. What is left is init's own, so remove still gives the files back
+      const f = join(dir, file);
+      writeFileSync(f, readFileSync(f, "utf8").split("\n").filter((l) => !l.includes("@genclass/runtime/devtools")).join("\n"));
+      expect(cli(dir, "init", "--yes", "--no-install").out).not.toContain("still draws");
+      const rm = cli(dir, "remove", "--yes");
+      expect(rm.code, rm.out).toBe(0);
+      expect(snapshot(dir)).toEqual(before);
+    }
+    const site = project({ "index.html": PAGE });
+    expect(cli(site, "init", "--yes", "--no-sri", "--devtools").code).toBe(0);
+    const h = cli(site, "init", "--yes");
+    expect(h.out).toContain("index.html still draws the devtools overlay on dev pages");
+    expect(h.out).toContain(`delete data-devtools="local" from its script tag`);
+    writeFileSync(join(site, "index.html"), readFileSync(join(site, "index.html"), "utf8").replace(` data-devtools="local"`, ""));
+    expect(cli(site, "init", "--yes").out).not.toContain("still draws");
+    expect(cli(site, "remove", "--yes").code).toBe(0);
+    expect(readFileSync(join(site, "index.html"), "utf8")).toBe(PAGE);
+  });
+
+  it("help names --devtools, and the hand-install help shows a tag without data-devtools", () => {
+    const help = cli(project({}), "init", "--help").out;
+    expect(help).toContain("--devtools");
+    expect(help).toContain("It draws nothing on your pages unless you pass --devtools.");
+    const manual = cli(project({ "package.json": pkg({}) }), "init", "--yes", "--no-install");
+    expect(manual.out).toContain("one tag first in <head>");
+    expect(manual.out).not.toContain("data-devtools");
+  });
+});
+
 describe("remove after a formatter rewrapped init's lines", () => {
   it("takes out a Prettier-wrapped devtools statement whole (byte for byte)", () => {
     const dir = viteVue();
     const before = snapshot(dir);
-    expect(cli(dir, "init", "--yes", "--no-install").code).toBe(0);
+    expect(cli(dir, "init", "--yes", "--no-install", "--devtools").code).toBe(0);
     const f = join(dir, "src/main.js");
     const added = readFileSync(f, "utf8");
     const wrapped = added.replace(
@@ -543,7 +629,8 @@ describe("remove never deletes code init did not write", () => {
     const dir = project({ "package.json": pkg({ "@sveltejs/kit": "^2" }), "src/routes/+page.svelte": "x\n" });
     expect(cli(dir, "init", "--yes", "--no-install").code).toBe(0);
     const f = join(dir, "src/hooks.client.js");
-    const edited = readFileSync(f, "utf8").replace(`import genclass from "@genclass/runtime/auto";\n`, `import genclass from "@genclass/runtime/auto";\nexport const handleError = () => {};\n`);
+    const edited = readFileSync(f, "utf8").replace(`import "@genclass/runtime/auto";\n`, `import "@genclass/runtime/auto";\nexport const handleError = () => {};\n`);
+    expect(edited).not.toBe(readFileSync(f, "utf8"));
     writeFileSync(f, edited);
     const snap = snapshot(dir);
     const r = cli(dir, "remove", "--yes");
@@ -617,6 +704,23 @@ describe("remove keeps the package while anything still imports it", () => {
       expect(r.out).not.toContain("Uninstall");
       expect(r.out).toContain(`stays installed: still imported in ${extra}`);
       expect(readFileSync(join(dir, extra), "utf8")).toContain("@genclass/runtime");
+    }
+  });
+
+  it("does not count the app's own build output (a content-hashed or minified bundle) as an import", () => {
+    const bundle = `var e="@genclass/runtime";${"x".repeat(6000)}\n`;
+    for (const out of ["dist/assets/index-BxK3a9Qz.js", "build/static/js/main.4f9a1c2e.js", "dist/app.js"]) {
+      const dir = project({
+        "package.json": pkg({ vue: "^3", vite: "^7", "@genclass/runtime": "^0.1.0" }),
+        "index.html": VITE_HTML.replace("main.tsx", "main.js"),
+        "src/main.js": VITE_MAIN,
+        [out]: out === "dist/app.js" ? bundle : `import{GenClass as t}from"@genclass/runtime";t.init();\n`,
+      });
+      expect(cli(dir, "init", "--yes", "--no-install").code).toBe(0);
+      const r = cli(dir, "remove", "--dry-run");
+      expect(r.code, r.out).toBe(0);
+      expect(r.out, out).toContain("Uninstall");
+      expect(r.out, out).not.toContain("still imported");
     }
   });
 });
@@ -742,14 +846,14 @@ describe("init options: --no-telemetry / --telemetry / --model-url (Troy trial, 
     const after = roundTrip(viteVue(), "--no-telemetry");
     const lines = after["src/main.js"].split("\n");
     expect(lines[0]).toBe(`import "./genclass.config"; // genclass:init`);
-    expect(lines[1]).toBe(`import genclass from "@genclass/runtime/auto"; // genclass:init`);
+    expect(lines[1]).toBe(`import "@genclass/runtime/auto"; // genclass:init`);
     expect(after["src/genclass.config.js"]).toContain(`globalThis.GENCLASS_CONFIG = { telemetry: false };`);
     expect(after["src/genclass.config.js"]).toContain("genclass:init start");
   });
 
   it("Next.js 16: the options import goes into instrumentation-client.ts, the file is TypeScript", () => {
     const after = roundTrip(next16(), "--no-telemetry", "--model-url", "/genclass-model");
-    expect(after["instrumentation-client.ts"]).toMatch(/import "\.\/genclass\.config";\nimport genclass from "@genclass\/runtime\/auto";/);
+    expect(after["instrumentation-client.ts"]).toMatch(/import "\.\/genclass\.config";\nimport "@genclass\/runtime\/auto";/);
     expect(after["genclass.config.ts"]).toContain(
       `(globalThis as { GENCLASS_CONFIG?: object }).GENCLASS_CONFIG = { telemetry: false, model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" } };`,
     );
@@ -772,7 +876,7 @@ describe("init options: --no-telemetry / --telemetry / --model-url (Troy trial, 
     const r = cli(dir, "init", "--yes", "--no-install", "--no-telemetry");
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain("telemetry off");
-    expect(readFileSync(join(dir, "src/main.js"), "utf8").split("\n").slice(0, 2)).toEqual([`import "./genclass.config"; // genclass:init`, `import genclass from "@genclass/runtime/auto"; // genclass:init`]);
+    expect(readFileSync(join(dir, "src/main.js"), "utf8").split("\n").slice(0, 2)).toEqual([`import "./genclass.config"; // genclass:init`, `import "@genclass/runtime/auto"; // genclass:init`]);
     // --telemetry takes the opt-out out (back to the default) and never writes `telemetry: true`, which would be an
     // explicit opt-in that also sends from local hosts
     expect(cli(dir, "init", "--yes", "--no-install", "--telemetry").code).toBe(0);
@@ -798,7 +902,7 @@ describe("init options: --no-telemetry / --telemetry / --model-url (Troy trial, 
 
   it("plain HTML: data-telemetry=\"off\" on the script tag; --telemetry takes it off again", () => {
     const after = roundTrip(project({ "index.html": PAGE }), "--no-telemetry", "--no-sri");
-    expect(after["index.html"]).toContain(` data-devtools="local" data-telemetry="off"></script> <!-- genclass:init -->`);
+    expect(after["index.html"]).toContain(` defer data-telemetry="off"></script> <!-- genclass:init -->`);
     const dir = project({ "index.html": PAGE });
     cli(dir, "init", "--yes", "--no-install", "--no-telemetry", "--no-sri");
     cli(dir, "init", "--yes", "--no-install", "--telemetry");
@@ -811,7 +915,7 @@ describe("init options: --no-telemetry / --telemetry / --model-url (Troy trial, 
       "src/layouts/Layout.astro": `---\n---\n<html>\n\t<head>\n\t\t<title>x</title>\n\t</head>\n\t<body><slot /></body>\n</html>\n`,
     });
     const after = roundTrip(dir, "--no-telemetry");
-    expect(after["src/layouts/Layout.astro"]).toMatch(/\t\t<meta name="genclass" content="telemetry=off" \/> <!-- genclass:init -->\n\t\t<script>import genclass/);
+    expect(after["src/layouts/Layout.astro"]).toMatch(/\t\t<meta name="genclass" content="telemetry=off" \/> <!-- genclass:init -->\n\t\t<script>import "@genclass\/runtime\/auto";/);
   });
 
   it("Next pages router and Nuxt: the options file stays out of routed / auto-loaded folders", () => {
@@ -880,6 +984,243 @@ describe("init options: --no-telemetry / --telemetry / --model-url (Troy trial, 
     }
     // the package README says what --help says: it undoes the opt-out
     expect(mentions.some((m) => m.doc === "packages/runtime/README.md" && /\bundo/i.test(m.text))).toBe(true);
+  });
+});
+
+describe("init options: --analytics / --no-analytics (visitor analytics; TELEMETRY.md \"Interaction analytics\", AGENTS.md rule 8)", () => {
+  const MINE = "gc_Mine0123456789abcdefgh";
+  const astro = () =>
+    project({
+      "package.json": pkg({ astro: "^5" }),
+      "src/layouts/Layout.astro": `---\n---\n<html>\n\t<head>\n\t\t<title>x</title>\n\t</head>\n\t<body><slot /></body>\n</html>\n`,
+    });
+
+  it("Vite: --analytics writes analytics: true next to the token; remove restores the files", () => {
+    const after = roundTrip(viteVue(), "--token", MINE, "--analytics", "--no-watch");
+    expect(after["src/genclass.config.js"]).toContain(`globalThis.GENCLASS_CONFIG = { token: "${MINE}", analytics: true };`);
+    expect(after["src/main.js"].split("\n").slice(0, 2)).toEqual([`import "./genclass.config"; // genclass:init`, `import "@genclass/runtime/auto"; // genclass:init`]);
+  });
+
+  it("the written statement is what /auto reads, and the script tag's and the meta line's forms are the page config's", () => {
+    const dir = viteVue();
+    cli(dir, "init", "--yes", "--no-install", "--token", MINE, "--analytics", "--no-watch");
+    const stmt = readFileSync(join(dir, "src/genclass.config.js"), "utf8").split("\n").find((l) => l.startsWith("globalThis."))!;
+    const win: Record<string, unknown> = {};
+    new Function("globalThis", stmt)(win);
+    expect(mergeConfig({ mode: "observe" }, win.GENCLASS_CONFIG as object)).toEqual({ mode: "observe", token: MINE, analytics: true });
+    const html = roundTrip(project({ "index.html": PAGE }), "--token", MINE, "--analytics", "--no-watch", "--no-sri");
+    expect(html["index.html"]).toContain(` defer data-token="${MINE}" data-analytics="on"></script> <!-- genclass:init -->`);
+    expect(fromDataset({ token: MINE, analytics: "on" })).toMatchObject({ token: MINE, analytics: true });
+    const page = roundTrip(astro(), "--token", MINE, "--analytics", "--no-watch");
+    expect(page["src/layouts/Layout.astro"]).toContain(`<meta name="genclass" content="token=${MINE}, analytics=on" /> <!-- genclass:init -->`);
+    expect(fromPairs(parsePairs(`token=${MINE}, analytics=on`))).toMatchObject({ token: MINE, analytics: true });
+  });
+
+  it("without the flag nothing about analytics is written or said: off stays the default", () => {
+    const after = roundTrip(viteVue(), "--token", MINE, "--no-watch");
+    expect(after["src/genclass.config.js"]).toContain(`GENCLASS_CONFIG = { token: "${MINE}" };`);
+    expect(cli(viteVue(), "init", "--dry-run", "--token", MINE).out).not.toMatch(/Analytics|analytics: true/);
+    // --no-analytics on a new setup is the default: no key, no file of its own
+    const off = roundTrip(viteVue(), "--no-token", "--no-analytics");
+    expect(Object.keys(off).some((f) => /genclass\.config/.test(f))).toBe(false);
+  });
+
+  it("on an existing setup: --analytics adds the key, --no-analytics takes it out, the same flag again changes nothing, remove takes everything out", () => {
+    for (const make of [viteVue, () => project({ "index.html": PAGE }), astro]) {
+      const dir = make();
+      const before = snapshot(dir);
+      expect(cli(dir, "init", "--yes", "--no-install", "--no-sri", "--token", MINE).code).toBe(0);
+      const plain = snapshot(dir);
+      const on = cli(dir, "init", "--yes", "--no-install", "--analytics");
+      expect(on.code, on.out).toBe(0);
+      expect(on.out).toContain("visitor analytics on");
+      expect(Object.values(snapshot(dir)).join("\n")).toMatch(/analytics: true|data-analytics="on"|analytics=on/);
+      expect(cli(dir, "init", "--yes", "--no-install", "--analytics").out).toContain("Nothing to do");
+      const off = cli(dir, "init", "--yes", "--no-install", "--no-analytics");
+      expect(off.code, off.out).toBe(0);
+      expect(off.out).toContain("visitor analytics off");
+      // exactly the setup without the option again
+      expect(snapshot(dir)).toEqual(plain);
+      expect(cli(dir, "init", "--yes", "--no-install", "--no-analytics").out).toContain("Nothing to do");
+      cli(dir, "init", "--yes", "--no-install", "--analytics");
+      expect(cli(dir, "remove", "--yes").code).toBe(0);
+      expect(snapshot(dir)).toEqual(before);
+    }
+  });
+
+  it("a user's own key in the options file survives both switches", () => {
+    const dir = viteVue();
+    cli(dir, "init", "--yes", "--no-install", "--token", MINE, "--no-watch");
+    const f = join(dir, "src/genclass.config.js");
+    writeFileSync(f, readFileSync(f, "utf8").replace(`{ token: "${MINE}" }`, `{ token: "${MINE}", debug: true }`));
+    cli(dir, "init", "--yes", "--no-install", "--analytics");
+    expect(readFileSync(f, "utf8")).toContain(`GENCLASS_CONFIG = { token: "${MINE}", debug: true, analytics: true };`);
+    cli(dir, "init", "--yes", "--no-install", "--no-analytics");
+    expect(readFileSync(f, "utf8")).toContain(`GENCLASS_CONFIG = { token: "${MINE}", debug: true };`);
+  });
+
+  it("no token, no analytics: a setup without one is told so and gets no option; a token that cannot be made leaves it out", () => {
+    // an existing setup made without a token
+    const dir = viteVue();
+    cli(dir, "init", "--yes", "--no-install", "--no-token");
+    const plain = snapshot(dir);
+    const r = cli(dir, "init", "--yes", "--no-install", "--analytics");
+    expect(r.out.replace(/\s+/g, " ")).toMatch(/Analytics not turned on: visitor analytics need this app's token and telemetry on/);
+    expect(snapshot(dir)).toEqual(plain);
+    // a new setup while genclass.dev does not answer (the mock fetch fails): GenClass is added, without the option
+    const fresh = viteVue();
+    const made = cli(fresh, "init", "--yes", "--no-install", "--analytics");
+    expect(made.code, made.out).toBe(0);
+    expect(made.out.replace(/\s+/g, " ")).toContain("Visitor analytics were left off: they need the app's token.");
+    expect(Object.values(snapshot(fresh)).join("\n")).not.toMatch(/analytics\s*:\s*true/);
+    expect(readFileSync(join(fresh, "src/main.js"), "utf8")).toContain(`import "@genclass/runtime/auto"; // genclass:init`);
+  });
+
+  it("flag errors: --analytics with --no-analytics, --no-telemetry or --no-token", () => {
+    for (const [args, why] of [
+      [["--analytics", "--no-analytics"], "contradict"],
+      [["--analytics", "--no-telemetry"], "needs telemetry on"],
+      [["--analytics", "--no-token"], "needs the app's token"],
+    ] as const) {
+      const r = cli(viteVue(), "init", ...args);
+      expect(r.code, args.join(" ")).toBe(2);
+      expect(r.out, args.join(" ")).toContain(why);
+    }
+  });
+
+  it("discloses what is counted and kept, the consent advice, the switch and the link, before anything is written", () => {
+    const dir = viteVue();
+    const before = snapshot(dir);
+    const out = cli(dir, "init", "--dry-run", "--token", MINE, "--analytics").out.replace(/\s+/g, " ");
+    expect(snapshot(dir)).toEqual(before);
+    expect(out).toMatch(/Analytics on \(--analytics, written to src\/genclass\.config\.js\)/);
+    expect(out).toContain("page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class");
+    expect(out).toContain("No cookies; one localStorage entry holds the visit. Never from localhost.");
+    expect(out).toContain("Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), turn them off and call runtime.analytics.start() once the visitor agrees.");
+    expect(out).toContain(`${CMD} init --no-analytics`);
+    expect(out).toContain("packages/runtime/TELEMETRY.md#interaction-analytics");
+    const usage = cli(project({}), "init", "--help").out;
+    expect(usage).toContain("--analytics");
+    expect(usage).toContain("--no-analytics");
+    // the heading the link points at is in TELEMETRY.md
+    expect(readFileSync(resolve(HERE, "..", "..", "TELEMETRY.md"), "utf8")).toMatch(/^### Interaction analytics$/m);
+  });
+});
+
+describe("init turns Live Watch on with an app's first token (the owner, 2026-12-23; TELEMETRY.md \"Live Watch and recordings\", AGENTS.md rule 8)", () => {
+  const MINE = "gc_Mine0123456789abcdefgh";
+  const astro = () =>
+    project({
+      "package.json": pkg({ astro: "^5" }),
+      "src/layouts/Layout.astro": `---\n---\n<html>\n\t<head>\n\t\t<title>x</title>\n\t</head>\n\t<body><slot /></body>\n</html>\n`,
+    });
+  const HOW = /watch: true|data-watch="on"|watch=on/;
+  const flat = (s: string) => s.replace(/\s+/g, " ");
+
+  it("writes it next to the token in each form /auto and the script tag read; remove restores the files", () => {
+    const vite = roundTrip(viteVue(), "--token", MINE);
+    expect(vite["src/genclass.config.js"]).toContain(`globalThis.GENCLASS_CONFIG = { token: "${MINE}", watch: true };`);
+    const both = roundTrip(viteVue(), "--token", MINE, "--analytics");
+    expect(both["src/genclass.config.js"]).toContain(`{ token: "${MINE}", analytics: true, watch: true };`);
+    const html = roundTrip(project({ "index.html": PAGE }), "--token", MINE, "--no-sri");
+    expect(html["index.html"]).toContain(` defer data-token="${MINE}" data-watch="on"></script> <!-- genclass:init -->`);
+    expect(fromDataset({ token: MINE, watch: "on" })).toMatchObject({ token: MINE, watch: true });
+    const page = roundTrip(astro(), "--token", MINE);
+    expect(page["src/layouts/Layout.astro"]).toContain(`<meta name="genclass" content="token=${MINE}, watch=on" /> <!-- genclass:init -->`);
+    expect(fromPairs(parsePairs(`token=${MINE}, watch=on`))).toMatchObject({ token: MINE, watch: true });
+  });
+
+  it("--no-watch leaves it out, and so does a setup without a token or with telemetry off", () => {
+    expect(roundTrip(viteVue(), "--token", MINE, "--no-watch")["src/genclass.config.js"]).toContain(`GENCLASS_CONFIG = { token: "${MINE}" };`);
+    for (const args of [["--no-token"], ["--no-token", "--no-watch"], ["--no-telemetry"]]) {
+      const made = roundTrip(viteVue(), ...args);
+      expect(Object.values(made).join("\n"), args.join(" ")).not.toMatch(HOW);
+      expect(cli(viteVue(), "init", "--dry-run", ...args).out, args.join(" ")).not.toContain("Live Watch: you can");
+    }
+    // genclass.dev does not answer (the mock fetch fails): GenClass is added, without the option, and init says when it comes on
+    const fresh = viteVue();
+    const r = cli(fresh, "init", "--yes", "--no-install");
+    expect(r.code, r.out).toBe(0);
+    expect(flat(r.out)).toContain("Live Watch was left off: it needs the app's token.");
+    expect(Object.values(snapshot(fresh)).join("\n")).not.toMatch(/watch\s*:\s*true/);
+  });
+
+  it("never switches an app on that has its token: not a re-run, a mode switch, the same --token or --analytics", () => {
+    for (const make of [viteVue, () => project({ "index.html": PAGE }), astro]) {
+      const dir = make();
+      expect(cli(dir, "init", "--yes", "--no-install", "--no-sri", "--token", MINE, "--no-watch").code).toBe(0);
+      for (const args of [[], ["--mode", "guard"], ["--token", MINE], ["--analytics"], ["--no-analytics"]]) {
+        expect(cli(dir, "init", "--yes", "--no-install", ...args).code, args.join(" ")).toBe(0);
+        expect(Object.values(snapshot(dir)).join("\n"), args.join(" ")).not.toMatch(HOW);
+      }
+    }
+  });
+
+  it("on an existing setup: --watch adds it, --no-watch takes it out, the same flag again changes nothing", () => {
+    for (const make of [viteVue, () => project({ "index.html": PAGE }), astro]) {
+      const dir = make();
+      const before = snapshot(dir);
+      cli(dir, "init", "--yes", "--no-install", "--no-sri", "--token", MINE, "--no-watch");
+      const plain = snapshot(dir);
+      const on = cli(dir, "init", "--yes", "--no-install", "--watch");
+      expect(on.code, on.out).toBe(0);
+      expect(on.out).toContain("Live Watch on");
+      expect(Object.values(snapshot(dir)).join("\n")).toMatch(HOW);
+      expect(cli(dir, "init", "--yes", "--no-install", "--watch").out).toContain("Nothing to do");
+      const off = cli(dir, "init", "--yes", "--no-install", "--no-watch");
+      expect(off.out).toContain("Live Watch off");
+      expect(snapshot(dir)).toEqual(plain);
+      expect(cli(dir, "init", "--yes", "--no-install", "--no-watch").out).toContain("Nothing to do");
+      cli(dir, "init", "--yes", "--no-install", "--watch");
+      expect(cli(dir, "remove", "--yes").code).toBe(0);
+      expect(snapshot(dir)).toEqual(before);
+    }
+  });
+
+  it("a person's own Live Watch options stay as they are with --watch, and --no-watch takes them out whole", () => {
+    const dir = viteVue();
+    cli(dir, "init", "--yes", "--no-install", "--token", MINE);
+    const f = join(dir, "src/genclass.config.js");
+    writeFileSync(f, readFileSync(f, "utf8").replace("watch: true", "watch: { maskText: true, sample: 0.5 }, debug: true"));
+    expect(cli(dir, "init", "--yes", "--no-install", "--watch").out).toContain("Nothing to do");
+    expect(readFileSync(f, "utf8")).toContain(`{ token: "${MINE}", watch: { maskText: true, sample: 0.5 }, debug: true };`);
+    cli(dir, "init", "--yes", "--no-install", "--no-watch");
+    expect(readFileSync(f, "utf8")).toContain(`GENCLASS_CONFIG = { token: "${MINE}", debug: true };`);
+  });
+
+  it("flag errors, and --watch on a setup without a token says what is missing", () => {
+    for (const [args, why] of [
+      [["--watch", "--no-watch"], "contradict"],
+      [["--watch", "--no-telemetry"], "needs telemetry on"],
+      [["--watch", "--no-token"], "needs the app's token"],
+    ] as const) {
+      const r = cli(viteVue(), "init", ...args);
+      expect(r.code, args.join(" ")).toBe(2);
+      expect(r.out, args.join(" ")).toContain(why);
+    }
+    const dir = viteVue();
+    cli(dir, "init", "--yes", "--no-install", "--no-token");
+    const plain = snapshot(dir);
+    expect(flat(cli(dir, "init", "--yes", "--no-install", "--watch").out)).toMatch(/Live Watch not turned on: it needs this app's token and telemetry on/);
+    expect(snapshot(dir)).toEqual(plain);
+  });
+
+  it("says what is recorded, what never is, where not, what to tell visitors and how to turn it off, before anything is written", () => {
+    const dir = viteVue();
+    const before = snapshot(dir);
+    const out = flat(cli(dir, "init", "--dry-run", "--token", MINE).out);
+    expect(snapshot(dir)).toEqual(before);
+    expect(out).toMatch(/Live Watch on \(written to src\/genclass\.config\.js\)/);
+    expect(out).toContain("It sends the page's layout and text, clicks and scrolling. What people type is dots, and passwords and card fields are never read. Kept 30 days. Never from localhost.");
+    expect(out).toContain("Say in your privacy page that visits are recorded. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not.");
+    expect(out).toContain("call runtime.watch.start() once they agree");
+    expect(out).toContain(`${CMD} init --no-watch`);
+    expect(out).toContain("packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta");
+    const usage = cli(project({}), "init", "--help").out;
+    expect(usage).toContain("--no-watch");
+    expect(usage).toContain("--watch ");
+    // the heading the link points at is in TELEMETRY.md
+    expect(readFileSync(resolve(HERE, "..", "..", "TELEMETRY.md"), "utf8")).toMatch(/^### Live Watch and recordings \(beta\)$/m);
   });
 });
 
@@ -964,23 +1305,27 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     roots.push(dirname(log));
     const r = cliEnv({ GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log }, dir, "init", "--yes", "--no-install");
     expect(r.code, r.out).toBe(0);
-    expect(calls(log)).toEqual([{ url: "https://genclass.dev/api/projects", method: "POST", body: JSON.stringify({ name: "shop-web" }) }]);
+    // the new app, then (once written) the report that GenClass is in it: its token, framework, version, nothing else
+    expect(calls(log)[0]).toEqual({ url: "https://genclass.dev/api/projects", method: "POST", body: JSON.stringify({ name: "shop-web" }) });
+    expect(calls(log).slice(1).map((c) => c.url)).toEqual(["https://genclass.dev/api/v1/installed"]);
+    expect(Object.keys(JSON.parse(calls(log)[1]!.body)).sort()).toEqual(["framework", "runtime", "token"]);
     const files = snapshot(dir);
-    expect(files["src/genclass.config.ts"]).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}" };`);
+    expect(files["src/genclass.config.ts"]).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}", watch: true };`);
     expect(files["src/main.ts"].split("\n")[0]).toBe(`import "./genclass.config"; // genclass:init`);
     expect(files[".genclass.local"]).toContain(`GENCLASS_TOKEN=${TOKEN}\nGENCLASS_DASHBOARD=${LINK}\n`);
     expect(files[".gitignore"]).toBe("node_modules\n.genclass.local\n");
     expect(r.out).toContain(LINK);
     expect(r.out).toContain("keep this link private; it is the only way to open your dashboard".replace(/^k/, "K"));
-    // analytics are free: the notice says so and how to get the link again, never that it needs Pro or a trial
-    expect(r.out).toContain("Free for every app");
+    // the notice says what the dashboard shows, where each plan's is (no plan named: plans.json version 10), and how
+    // to get the link again
+    expect(r.out.replace(/\s+/g, " ")).toContain("What each plan shows: https://genclass.dev/pricing");
     expect(r.out).toContain(`${CMD} dashboard`);
-    expect(r.out).not.toMatch(/needs\s+Pro|free trial|trial for analytics/i);
+    expect(r.out).not.toMatch(/needs\s+Pro\b|trial for analytics|with Pro\b|Free shows/i);
     // again: the token is already there, no network, nothing to do
     const r2 = cliEnv({ GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log }, dir, "init", "--yes", "--no-install");
     expect(r2.code, r2.out).toBe(0);
     expect(r2.out).toContain("Nothing to do");
-    expect(calls(log)).toHaveLength(1);
+    expect(calls(log)).toHaveLength(2); // the first run's two, none more
     expect(snapshot(dir)).toEqual(files);
     // remove takes out what init wrote and keeps the link file (the only copy of the dashboard link)
     const r3 = cli(dir, "remove", "--yes");
@@ -1074,20 +1419,45 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     expect(again.out).toContain("https://genclass.dev/start");
     const g = cliEnv(env, dir, "init", "--yes", "--no-install", "--mode", "guard");
     expect(g.code, g.out).toBe(0);
-    expect(readFileSync(join(dir, "src/main.ts"), "utf8").split("\n")[0]).toBe(`import genclass from "@genclass/runtime/auto/guard"; // genclass:init`);
+    expect(readFileSync(join(dir, "src/main.ts"), "utf8").split("\n")[0]).toBe(`import "@genclass/runtime/auto/guard"; // genclass:init`);
     expect(calls(log)).toHaveLength(0);
     expect(snapshot(dir)["src/genclass.config.ts"]).toBeUndefined();
   });
 
-  it("--token uses that token without any network; --no-token and --no-telemetry write none", () => {
+  it("--token uses that token and makes no app; once written, init tells genclass.dev it is installed (not with --no-network); --no-token and --no-telemetry write none", () => {
     const log = logFile();
     roots.push(dirname(log));
     const env = { GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log };
     const a = viteApp();
     const mine = "gc_Mine0123456789abcdefgh";
-    expect(cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine).code).toBe(0);
+    const ra = cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine, "--mode", "heal");
+    expect(ra.code).toBe(0);
     expect(snapshot(a)["src/genclass.config.ts"]).toContain(`token: "${mine}"`);
     expect(snapshot(a)[".genclass.local"]).toBeUndefined();
+    // one request, after the changes were written: the token, the framework, this version and the mode, nothing else
+    const told = calls(log);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ url: "https://genclass.dev/api/v1/installed", method: "POST" });
+    const body = JSON.parse(told[0]!.body) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(["framework", "mode", "runtime", "token"]);
+    expect(body).toMatchObject({ token: mine, mode: "heal" });
+    expect(body.framework).toMatch(/^Vite/);
+    expect(ra.out).toContain("Your GenClass dashboard now shows this app as installed.");
+    expect(ra.out.replace(/\s+/g, " ")).toContain("Publish the change and open your live site: visits from localhost are not sent");
+    // run again: nothing to write, nothing sent
+    expect(cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine).out).toContain("Nothing to do");
+    expect(calls(log)).toHaveLength(1);
+    // --no-network: nothing is told
+    const n = viteApp();
+    expect(cliEnv(env, n, "init", "--yes", "--no-install", "--token", mine, "--no-network").code).toBe(0);
+    expect(calls(log)).toHaveLength(1);
+    // a report that fails changes nothing about the run
+    const f = viteApp();
+    const rf = cliEnv({ GENCLASS_TEST_FETCH: "fail" }, f, "init", "--yes", "--no-install", "--token", mine);
+    expect(rf.code).toBe(0);
+    expect(rf.out).not.toContain("now shows this app as installed");
+    expect(rf.out.replace(/\s+/g, " ")).toContain("Publish the change and open your live site");
+    writeFileSync(log, "");
     const b = viteApp();
     const rb = cliEnv(env, b, "init", "--yes", "--no-install", "--no-token");
     expect(rb.code).toBe(0);
@@ -1120,7 +1490,7 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
       expect(r.out).toContain("could not create one");
       expect(r.out).toContain("https://genclass.dev/start");
       const files = snapshot(dir);
-      expect(files["src/main.ts"].split("\n")[0]).toBe(`import genclass from "@genclass/runtime/auto"; // genclass:init`);
+      expect(files["src/main.ts"].split("\n")[0]).toBe(`import "@genclass/runtime/auto"; // genclass:init`);
       expect(files["src/genclass.config.ts"]).toBeUndefined();
       expect(files[".genclass.local"]).toBeUndefined();
       expect(files[".gitignore"]).toBe("dist\n");
@@ -1143,7 +1513,7 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
   it("plain HTML gets data-token on the script tag (and remove gives the page back byte for byte)", () => {
     const html = project({ "index.html": `<html>\n<head>\n  <title>x</title>\n</head>\n<body></body>\n</html>\n` });
     expect(cliEnv({ GENCLASS_TEST_FETCH: "ok" }, html, "init", "--yes", "--no-install", "--cdn", "https://example.test/g.js", "--no-sri").code).toBe(0);
-    expect(snapshot(html)["index.html"]).toContain(`<script src="https://example.test/g.js" defer data-devtools="local" data-token="${TOKEN}"></script> <!-- genclass:init -->`);
+    expect(snapshot(html)["index.html"]).toContain(`<script src="https://example.test/g.js" defer data-token="${TOKEN}" data-watch="on"></script> <!-- genclass:init -->`);
     expect(cli(html, "remove", "--yes").code).toBe(0);
     expect(snapshot(html)["index.html"]).toBe(`<html>\n<head>\n  <title>x</title>\n</head>\n<body></body>\n</html>\n`);
   });

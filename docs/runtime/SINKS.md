@@ -2,7 +2,7 @@
 
 How to send GenClass's detections, interventions and other records to your own side: the `console-json` and
 `webhook` adapters, sinks by name in the zero-code setups, a sink of your own, what a record holds and what the webhook
-sends. For `@genclass/runtime` 0.3.0 (`0.3.0-beta.0` on the npm `beta` dist-tag). The option reference is in
+sends. For `@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`). The option reference is in
 [API.md](API.md#see-it-where-you-already-look) and [OPTIONS-SPEC.md](OPTIONS-SPEC.md) (§4.11).
 
 ## Which versions have sinks?
@@ -27,12 +27,12 @@ not turn a sink off, and a sink sends nothing to GenClass.
 With `/auto` or the script tag you write no adapter code yourself:
 
 ```bash
-npx @genclass/runtime@beta init --sink webhook:/genclass   # or console-json; repeat it or comma-separate
+npx @genclass/runtime init --sink webhook:/genclass   # or console-json; repeat it or comma-separate
 ```
 
 ```html
 <meta name="genclass" content="sink=webhook:/genclass+console-json">     <!-- + joins names: commas separate the meta keys -->
-<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.0-beta.0" data-sink="webhook:/genclass,console-json"></script>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-sink="webhook:/genclass,console-json"></script>
 <script>window.GENCLASS_CONFIG = { sinks: ["webhook:https://collector.example/genclass"] };</script>
 ```
 
@@ -111,7 +111,7 @@ you).
 
 Not from the runtime: it has no adapter for them. For an app in a genclass.dev account, on any plan, Free included
 (the `forwarding` entitlement in [`billing/plans.json`](../../billing/plans.json)), the GenClass collector forwards
-each likely detection to them (or to Slack, or a signed webhook) once you turn it on in the dashboard
+each likely detection to them (or to Slack, Discord or a signed webhook) once you turn it on in the dashboard
 ([genclass.dev/pricing](https://genclass.dev/pricing), [DASHBOARD.md](DASHBOARD.md)). Possible detections are not
 forwarded. That path uses the anonymous diagnostics, so it needs telemetry on, a token and the app in a GenClass
 account: nothing is forwarded for apps without an account. A forwarded record holds the problem type, confidence,

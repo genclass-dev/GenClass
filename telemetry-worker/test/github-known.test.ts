@@ -55,7 +55,7 @@ const SHA_C = "c".repeat(40);
 const BASE1 = "d".repeat(40);
 const BASE2 = "e".repeat(40);
 const BASE3 = "f".repeat(40);
-const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
+const LINKS = { docs: "https://example.test/docs", setup: "https://example.test/setup", unchecked: "https://example.test/unchecked", app: "https://genclass.dev/github", origin: "https://genclass.dev" };
 
 const T_SEARCH = "search.spec.ts > search > buggy page: results of the last query";
 const T_CHROMIUM = `[chromium] ${T_SEARCH}`;
@@ -83,6 +83,9 @@ const IN_FLIGHT: Sig = { d: "identical-in-flight", op: "POST /api/cart", t: "wit
 const DUPLICATE: Sig = { d: "duplicate", op: "POST /api/orders" };
 const STALE: Sig = { d: "stale", op: "GET /api/items", t: "delivery" };
 const FAILING: Sig = { d: "failing", op: "GET /api/cart", t: "failure" };
+
+/** What a file says of a page GenClass was switched off on: the test ran and was not checked. */
+const NOT_CHECKED = { mode: "observe", model: { state: "off" }, fixture: { model: "skip", agent: "switched-off", chaosApplied: 1, serviceWorker: false, recorded: 0 } };
 
 type Input = ReturnType<typeof race>;
 const ci = (inputs: Input[]): CiEvidence => ({ state: "ready", incomplete: false, unfinished: false, runs: [], artifacts: [{ name: "genclass-races", runId: 1, files: inputs.length }], inputs, notes: [] });
@@ -167,7 +170,7 @@ describe("github app: one finding per kind and operation (docs/github-app/README
     const replay = renderReplay(state.findings[0]!, { mention: "genclass-dev", headSha: SHA_A, links: LINKS });
     expect(replay).toContain("**Replay, finding 1**: Duplicate submit on `POST /api/cart`, in a1.spec.ts > adds to the cart and 6 other tests, flagged at `aaaaaaa`.");
     expect(replay).toContain("Also flagged in: a2.spec.ts > adds to the cart; a3.spec.ts > adds to the cart; a4.spec.ts > adds to the cart; a5.spec.ts > adds to the cart; and 2 more.");
-    expect(replay).toContain('`npx playwright test a1.spec.ts -g "adds to the cart" --repeat-each 2`');
+    expect(replay).toContain('`npx playwright test a1.spec.ts --grep="adds to the cart" --repeat-each 2`');
     const brief = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(renderFixBrief(state.findings[0]!, { repo: "acme/shop", number: 12, headSha: SHA_A, mention: "genclass-dev", links: LINKS, asker: "ada" }))![1]!);
     expect(brief.finding).toMatchObject({ number: 1, kind: "request:duplicate", operation: "POST /api/cart", test: tests[0], tests: tests.slice(0, MAX_FINDING_TESTS), tests_flagged: 7, on_default_branch: false });
     const issue = renderIssue([state.findings[0]!, state.findings[1]!], { repo: "acme/shop", number: 12, headSha: SHA_A, mention: "genclass-dev", links: LINKS, merged: false });
@@ -198,6 +201,23 @@ describe("github app: one finding per kind and operation (docs/github-app/README
     expect(back.state.next).toBe(2);
   });
 
+  it("a finding of two tests is not flagged now only when GenClass checked both again: one that ran and was not checked says nothing", async () => {
+    const A = "a.spec.ts > one";
+    const B = "b.spec.ts > two";
+    const first = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [DUPLICATE])]);
+    expect(first.state.findings.map((f) => [f.status, f.tests])).toEqual([["new", [A, B]]]);
+    const half = await review([...seeds(A, 2, []), ...seeds(B, 2, [], NOT_CHECKED)], { sha: SHA_B, prev: first.state });
+    expect(half.state.findings.map((f) => f.status)).toEqual(["not-run"]);
+    expect(rows(renderSummary(half.m)!)).toEqual(["| 1 | Not checked in this run | Duplicate submit · `POST /api/orders` | 2 tests: a.spec.ts > one; b.spec.ts > two | flagged at `aaaaaaa` |"]);
+    expect(renderCheck(half.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 1 test, 1 earlier finding not checked, 1 test not checked" });
+    const both = await review([...seeds(A, 2, []), ...seeds(B, 2, [])], { sha: SHA_B, prev: first.state });
+    expect(both.state.findings.map((f) => f.status)).toEqual(["gone"]);
+    expect(renderCheck(both.m)).toMatchObject({ conclusion: "success", title: "Nothing flagged in 2 tests" });
+    // what the settings leave out is said next to what could not be checked
+    const quiet = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [], NOT_CHECKED)], { settings: { ...DEFAULT_SETTINGS, ignore: [{ kind: "request:duplicate", operation: "POST /api/orders" }] } });
+    expect(renderCheck(quiet.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 1 test, besides 1 left out by the settings, 1 test not checked" });
+  });
+
   it("some of a commit's race files unread: the tests in the unread files stay with the finding, and the one that showed most stays first", async () => {
     const A = "a.spec.ts > one";
     const B = "b.spec.ts > two";
@@ -216,11 +236,21 @@ describe("github app: one finding per kind and operation (docs/github-app/README
     // unread files of another commit keep nothing
     const next = await review(shardB, { prev: first.state, partial: true, sha: SHA_B });
     expect(next.state.findings.map((f) => [f.status, f.tests])).toEqual([["still", [B]]]);
-    // nothing of it read now and one of its tests unread: it stays as it was; every test read without it: not flagged now
+    // nothing of it read now and one of its tests unread: it stays as it was
     const none = await review([race("c.spec.ts > three", 1, [])], { prev: first.state, partial: true });
     expect(none.state.findings).toEqual(first.state.findings);
+    // Both read without it. The state names the seeds of its first test only, so while a file is unread the other test
+    // may have shown it in that file: it stays. Every file read: not flagged now.
     const clean = await review([...seeds(A, 2, []), ...seeds(B, 2, [])], { prev: first.state, partial: true });
-    expect(clean.state.findings.map((f) => f.status)).toEqual(["gone"]);
+    expect(clean.state.findings.map((f) => [f.status, f.tests])).toEqual([["new", [A, B]]]);
+    const all = await review([...seeds(A, 2, []), ...seeds(B, 2, [])], { prev: first.state });
+    expect(all.state.findings.map((f) => f.status)).toEqual(["gone"]);
+    // a finding of one test is not flagged now as soon as a seed it was seen with is read without it
+    const one = await review(shardA);
+    expect((await review([race(A, 1, [])], { prev: one.state, partial: true })).state.findings.map((f) => f.status)).toEqual(["gone"]);
+    // and what this commit's files showed before was seen: the seeds of the file that is unread now still count
+    const seed1 = await review([race(A, 1, [DUPLICATE])], { prev: one.state, partial: true });
+    expect(seed1.state.findings.map((f) => [f.status, f.rep, f.seeds, f.of])).toEqual([["new", true, [1, 2], 2]]);
   });
 
   it("rows that list three tests still fit one comment: the longest a review can write is under GitHub's 65,536 characters", async () => {
@@ -586,6 +616,9 @@ describe("github app: what the default branch has too (src/github/review.ts head
     // a test the default branch did not run (a new test) is not a test that was clean there
     const added = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(C, 2, [DUPLICATE])], { base });
     expect(added.state.findings.map((f) => [f.base, f.tests])).toEqual([[true, [A, C]]]);
+    // nor is one that ran there and that GenClass could not check
+    const blind = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [DUPLICATE])], { base: { sha: BASE1, inputs: [...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [], NOT_CHECKED)] } });
+    expect(blind.state.findings.map((f) => [f.base, f.tests])).toEqual([[true, [A, B]]]);
     // beside one that the default branch has: each is told for itself
     const two = await review([...seeds(A, 2, [DUPLICATE, STALE]), ...seeds(B, 2, [DUPLICATE])], { base: { sha: BASE1, inputs: [...seeds(A, 2, [DUPLICATE, STALE]), ...seeds(B, 2, [])] } });
     expect(two.state.findings.map((f) => [f.op, f.base])).toEqual([
@@ -898,10 +931,10 @@ describe("github app: the race files of the default branch (src/github/evidence.
     expect(gh.storage).toHaveLength(1);
     expect(gh.storage[0]!.headers.authorization).toBeUndefined();
     expect(client.calls()).toBe(5);
-    // what a review keeps of it to compare by: per fingerprint the tests that flag it, and the tests that ran
+    // what a review keeps of it to compare by: per fingerprint the tests that flag it, and the tests that were checked
     const index = await baselineIndex(summaryOf(b.ci!.inputs, DEFAULT_SETTINGS));
     expect([...index.flagged].map(([fp, tests]) => [fp, [...tests]])).toEqual([[await fingerprint("delivery:stale", "GET /api/search"), ["search.spec.ts > search > shows the results of the last query"]]]);
-    expect([...index.ran]).toEqual(["search.spec.ts > search > shows the results of the last query"]);
+    expect([...index.checked]).toEqual(["search.spec.ts > search > shows the results of the last query"]);
   });
 
   it("only the branch's own runs count: a pull request's run filed under its name, a fork's, a dispatched one and another branch's are not a baseline", async () => {
@@ -1452,7 +1485,7 @@ describe("github app: a pull request's row from before findings were grouped, th
     // a command that names the second row, before any review by this version: it answers with the finding
     await deliver(s.env, "issue_comment", commentEvent(12, "@genclass-dev replay 2"), { fetch: s.gh.fetch });
     expect(s.gh.posted(12).at(-1)).toContain("**Replay, finding 1**: Witness, overwrote-newer on `GET /api/search`, in search.spec.ts > search > buggy page: results of the last query and 1 other test, flagged at `1111111`.");
-    expect(s.gh.posted(12).at(-1)).toContain('`npx playwright test search.spec.ts -g "buggy page: results of the last query" --repeat-each 5`');
+    expect(s.gh.posted(12).at(-1)).toContain('`npx playwright test search.spec.ts --grep="buggy page: results of the last query" --repeat-each 5`');
     // (a command reads the row; only a review writes it)
     expect(stateOf(s).v).toBe(1);
 

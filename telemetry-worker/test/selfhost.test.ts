@@ -40,17 +40,17 @@ describe("private mode: a self-hosted collector's snippets name its own endpoint
     const s = snippets("gc_TestToken0123456789abc", EP);
     expect(s.map((x) => x[0])).toEqual(["Easy: one script tag", "Easy: with a bundler", "Function-specific"]);
     expect(s[0]![2]).toBe(
-      `<script>window.GENCLASS_CONFIG = { telemetry: { endpoint: "${EP}" } };</script>\n<script src="${CDN_SCRIPT}" data-token="gc_TestToken0123456789abc" data-mode="heal"></script>`,
+      `<script>window.GENCLASS_CONFIG = { telemetry: { endpoint: "${EP}" } };</script>\n<script src="${CDN_SCRIPT}" data-token="gc_TestToken0123456789abc" data-watch="on"></script>`,
     );
-    expect(s[1]![2]).toContain(`<script>window.GENCLASS_CONFIG = { token: "gc_TestToken0123456789abc", telemetry: { endpoint: "${EP}" } };</script>`);
-    expect(s[1]![2]).toContain('import "@genclass/runtime/auto/heal";');
+    expect(s[1]![2]).toContain(`<script>window.GENCLASS_CONFIG = { token: "gc_TestToken0123456789abc", watch: true, telemetry: { endpoint: "${EP}" } };</script>`);
+    expect(s[1]![2]).toContain('import "@genclass/runtime/auto";');
     expect(s[1]![2]).not.toContain('<meta name="genclass"');
-    expect(s[2]![2]).toContain(`GenClass.init({ token: "gc_TestToken0123456789abc", scope: "functions", mode: "heal", telemetry: { endpoint: "${EP}" } });`);
+    expect(s[2]![2]).toContain(`GenClass.init({ token: "gc_TestToken0123456789abc", scope: "functions", watch: true, telemetry: { endpoint: "${EP}" } });`);
     expect(JSON.stringify(s)).not.toContain(`npx ${RUNTIME_PKG} init`);
     // on genclass.dev (no endpoint): the snippets as before, init included
     const d = clientSnippets(startPage("n"))("gc_TestToken0123456789abc", "");
-    expect(d.map((x) => x[0])).toEqual(["Easy: one script tag", "Easy: with a bundler", "Function-specific", "Automatic setup"]);
-    expect(d[0]![2]).toBe(`<script src="${CDN_SCRIPT}" data-token="gc_TestToken0123456789abc" data-mode="heal"></script>`);
+    expect(d.map((x) => x[0])).toEqual(["Easy: one script tag", "Easy: with a bundler", "Function-specific", "Automatic setup", "Fix problems live too"]);
+    expect(d[0]![2]).toBe(`<script src="${CDN_SCRIPT}" data-token="gc_TestToken0123456789abc" data-watch="on"></script>`);
     expect(JSON.stringify(d)).not.toContain("GENCLASS_CONFIG");
     expect(setupOf(null)).toContain('"endpoint":""');
   });
@@ -61,13 +61,17 @@ describe("private mode: a self-hosted collector's snippets name its own endpoint
     // the Connect panel itself (every page also carries the client-side snippet code, which names GENCLASS_CONFIG)
     const panel = (h: string) => /<section class="connect[\s\S]*?<\/section>/.exec(h)![0];
     const own = panel(dashboardPage("n", project, { account, id: "0123456789abcdef", endpoint: EP }));
-    expect(own).toContain(esc(`GenClass.init({ token: "gc_TestToken0123456789abc", mode: "heal", telemetry: { endpoint: "${EP}" } });`));
+    // observe, as the prompts start (2026-11-24): no mode in the hand-written setup
+    expect(own).toContain(esc(`GenClass.init({ token: "gc_TestToken0123456789abc", watch: true, telemetry: { endpoint: "${EP}" } });`));
     expect(own).toContain(esc(`<script>window.GENCLASS_CONFIG = { telemetry: { endpoint: "${EP}" } };</script>`));
     expect(own).toContain("Add the key and this collector's endpoint");
     expect(own).not.toContain(`npx ${RUNTIME_PKG} login`);
     const plain = panel(dashboardPage("n", project, { account, id: "0123456789abcdef" }));
     expect(plain).toContain(`npx ${RUNTIME_PKG} login`);
-    expect(plain).not.toContain("GENCLASS_CONFIG");
+    // no endpoint config (the Shopify tab's lines set only requests.ignore, src/connect-ways.ts shopifyLines)
+    expect(plain).not.toMatch(/GENCLASS_CONFIG\s*=\s*\{/);
+    expect(plain).not.toContain(esc("telemetry: { endpoint"));
+    expect(own).not.toContain('id="tab-shop"');
     // a private link's page embeds the endpoint for its setup snippets
     expect(dashboardPage("n", project, { endpoint: EP })).toContain(`"endpoint":"${EP}"`);
     expect(dashboardPage("n", project)).not.toContain('"endpoint"');
@@ -95,7 +99,8 @@ describe("private mode: a self-hosted collector's snippets name its own endpoint
     for (const v of ["AUTH_ORIGIN", "AUTH_RP_ID", "DASHBOARD_ORIGIN"]) expect(self).toMatch(new RegExp(`^${v} = "`, "m"));
     const names = (t: string, re: RegExp) => [...code(t).matchAll(re)].map((m) => m[1]).sort();
     expect(names(self, /^binding = "(\w+)"/gm)).toEqual(names(prod, /^binding = "(\w+)"/gm).filter((b) => b !== "SITE"));
-    expect(names(self, /^name = "([A-Z_]+)"/gm)).toEqual(names(prod, /^name = "([A-Z_]+)"/gm));
+    // the reports' email binding sends as report@genclass.dev only: a self-hosted collector has none, and sends no email
+    expect(names(self, /^name = "([A-Z_]+)"/gm)).toEqual(names(prod, /^name = "([A-Z_]+)"/gm).filter((b) => b !== "EMAIL"));
     expect(self).toMatch(/^migrations_dir = "migrations"$/m);
     expect(self).toMatch(/^crons = \["17 3 \* \* \*"\]$/m);
   });

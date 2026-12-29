@@ -102,7 +102,8 @@ describe("POST /api/billing/checkout and /api/billing/portal", () => {
     const s = fakeStripe();
     const r = await call(env, "POST", "/api/billing/checkout", { body: { plan: "pro" }, cookie, fetch: s.fetch });
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000001" });
+    // the fixture's Pro has no trial_days: no days free
+    expect(await r.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000001", trial_days: null });
     expect(s.calls.map((x) => `${x.method} ${x.url.pathname}`)).toEqual(["POST /v1/customers", "GET /v1/prices", "POST /v1/checkout/sessions"]);
     const [customer, prices, session] = s.calls;
     expect(prices!.url.searchParams.get("lookup_keys[0]")).toBe("genclass_pro_monthly");
@@ -140,7 +141,7 @@ describe("POST /api/billing/checkout and /api/billing/portal", () => {
     // the unpaid Pro page is closed, and the price comes from Custom's own lookup key
     s.calls.length = 0;
     const second = await call(env, "POST", "/api/billing/checkout", { body: { plan: "custom" }, cookie, fetch: s.fetch });
-    expect(await second.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000002" });
+    expect(await second.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000002", trial_days: null });
     // the stored customer is checked first: it must be the account's own GenClass customer
     expect(s.calls.map((x) => `${x.method} ${x.url.pathname}`)).toEqual([
       "GET /v1/customers/cus_test0001",
@@ -163,7 +164,7 @@ describe("POST /api/billing/checkout and /api/billing/portal", () => {
     // a second click on Custom (or a second tab) gets the same open page, not a second one
     s.calls.length = 0;
     const third = await call(env, "POST", "/api/billing/checkout", { body: { plan: "custom" }, cookie, fetch: s.fetch });
-    expect(await third.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000002" });
+    expect(await third.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000002", trial_days: null });
     expect(s.calls.map((x) => `${x.method} ${x.url.pathname}`)).toEqual(["GET /v1/customers/cus_test0001", "GET /v1/subscriptions", "GET /v1/checkout/sessions"]);
   });
 
@@ -206,6 +207,7 @@ describe("POST /api/billing/checkout and /api/billing/portal", () => {
     expect(s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
       "GET /v1/customers/cus_known0001",
       "GET /v1/subscriptions",
+      "GET /v1/products/genclass_pro",
       "GET /v1/invoices",
       `GET /v1/billing_portal/configurations/${GENCLASS_PORTAL}`,
       "POST /v1/billing_portal/sessions",
@@ -249,7 +251,7 @@ describe("POST /api/billing/checkout and /api/billing/portal", () => {
     // a cancelled-at-period-end plan says how to keep it
     s.subs.get("sub_late000001")!.cancel_at_period_end = true;
     expect(((await (await call(env, "POST", "/api/billing/checkout", { body: { plan: "pro" }, cookie, fetch: s.fetch })).json()) as any).error).toBe(
-      "you are already on the Pro plan; to keep it after this period, resume it in Manage billing",
+      "you are already on the Pro plan; to keep it after this period, resume it on this page",
     );
   });
 
@@ -337,18 +339,19 @@ describe("POST /api/billing/webhook: the plan follows the subscription", () => {
     expect(t.plan()).toEqual({ plan: "pro", subscription_id: "sub_ada0000001", subscription_status: "active", current_period_end: new Date(1_792_000_000_000).toISOString(), cancel_at_period_end: 0 });
     // the subscription (with its prices' products, its customer and its latest invoice), then the customer's
     // subscriptions (one subscription per account)
-    expect(t.s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /v1/subscriptions/sub_ada0000001", "GET /v1/subscriptions"]);
+    expect(t.s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /v1/subscriptions/sub_ada0000001", "GET /v1/subscriptions", "GET /v1/products/genclass_pro"]);
     expect(t.s.calls[0]!.url.searchParams.get("expand[0]")).toBe("items.data.price.product");
     expect(t.s.calls[0]!.url.searchParams.get("expand[1]")).toBe("customer");
     expect(t.s.calls[0]!.url.searchParams.get("expand[2]")).toBe("latest_invoice");
-    expect(t.s.calls[1]!.url.searchParams.get("expand[0]")).toBe("data.items.data.price.product");
+    // a list expands 4 levels at most (Stripe refuses more): the prices, then each product on its own
+    expect(t.s.calls[1]!.url.searchParams.get("expand[0]")).toBe("data.items.data.price");
     expect(t.sql.rows("SELECT stripe_mode FROM accounts")).toEqual([{ stripe_mode: "live" }]);
     expect(t.sql.rows("SELECT id, type FROM billing_events")).toEqual([{ id: ev.id, type: "customer.subscription.created" }]);
     // a redelivery is recognised by its id: no second fetch, no change
     t.s.subs.get("sub_ada0000001")!.status = "canceled";
     const again = await deliver(t.env, ev, t.s.fetch);
     expect(await again.json()).toEqual({ received: true, duplicate: true });
-    expect(t.s.calls).toHaveLength(2);
+    expect(t.s.calls).toHaveLength(3);
     expect(t.plan().plan).toBe("pro");
   });
 
@@ -552,7 +555,7 @@ describe("POST /api/billing/webhook: the plan follows the subscription", () => {
     const ev = stripeEvent("invoice.paid", { ...paid, customer_email: "ada@example.com", customer_name: "Ada Lovelace", customer_address: { line1: "1 Main St" } });
     expect(await (await deliver(t.env, ev, t.s.fetch)).json()).toEqual({ received: true, result: "applied" });
     log.mockRestore();
-    expect(t.s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /v1/subscriptions/sub_ada0000001", "GET /v1/subscriptions"]);
+    expect(t.s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /v1/subscriptions/sub_ada0000001", "GET /v1/subscriptions", "GET /v1/products/genclass_custom"]);
     expect(t.plan().plan).toBe("custom");
     expect(t.sql.rows("SELECT subscription_id FROM custom_requests")).toEqual([{ subscription_id: "sub_ada0000001" }]);
     // nothing of the buyer's from the invoice is stored or sent
@@ -648,7 +651,7 @@ describe("POST /api/billing/webhook: the plan follows the subscription", () => {
     expect(page).toContain('id="portal"');
     const again = await call(t.env, "POST", "/api/billing/checkout", { body: { plan: "pro" }, cookie: t.cookie, fetch: t.s.fetch });
     expect(again.status).toBe(409);
-    expect(((await again.json()) as any).error).toBe("the last payment for your Pro plan did not go through; update your card in Manage billing to pay it, or email mehar@daybot.ca");
+    expect(((await again.json()) as any).error).toBe("the last payment for your Pro plan did not go through; update your card in Manage billing to pay it, or email mehar@genclass.dev");
     expect(t.s.calls.some((c) => c.method === "POST" && c.url.pathname === "/v1/checkout/sessions")).toBe(false);
     // paid after all: Pro again, and the next failure starts a new grace
     sub.status = "active";
@@ -904,7 +907,7 @@ describe("shared Stripe account (shared with another business): GenClass touches
     const portal = await call(t.env, "POST", "/api/billing/portal", { body: {}, cookie: t.cookie, fetch: t.s.fetch });
     expect(portal.status).toBe(409);
     expect(((await portal.json()) as any).error).toBe(
-      "this account's Stripe billing record holds something that is not GenClass's, so GenClass does not open it; email mehar@daybot.ca and we will sort it out",
+      "this account's Stripe billing record holds something that is not GenClass's, so GenClass does not open it; email mehar@genclass.dev and we will sort it out",
     );
     for (const plan of ["pro", "custom"]) expect((await call(t.env, "POST", "/api/billing/checkout", { body: { plan }, cookie: t.cookie, fetch: t.s.fetch })).status).toBe(409);
     expect(opened()).toEqual([]);
@@ -969,7 +972,7 @@ describe("shared Stripe account (shared with another business): GenClass touches
     const del = await call(t.env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie: t.cookie, fetch: t.s.fetch });
     log.mockRestore();
     expect(del.status).toBe(409);
-    expect(((await del.json()) as any).error).toBe("your paid plan could not be cancelled automatically, so the account was not deleted; email mehar@daybot.ca");
+    expect(((await del.json()) as any).error).toBe("your paid plan could not be cancelled automatically, so the account was not deleted; email mehar@genclass.dev");
     expect(t.s.calls.some((c) => c.method !== "GET")).toBe(false);
     expect(t.s.subs.get("sub_other0000001")!.status).toBe("active");
     expect(t.s.customers.get(OTHER)).toEqual(otherCustomer);
@@ -1136,12 +1139,12 @@ describe("Managed Payments for Pro, flexible billing mode, switching between Pro
     expect(page).toContain("Switching between Pro and Custom opens Stripe's checkout for the new plan.");
     expect(page).toContain("its unused days are refunded to the card or account that paid for it");
     expect(page).not.toContain("switch between Pro and Custom, or cancel");
-    expect(page).toContain("<p class=\"intro\">Card, invoices and cancellation.</p>");
+    expect(page).toContain("<p class=\"intro\">Card and invoices. Cancel your plan here.</p>");
     const r = await call(t.env, "POST", "/api/billing/checkout", { body: { plan: "custom" }, cookie: t.cookie, fetch: t.s.fetch });
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_000001", switch: true });
     // the customer and everything on it are checked, the invoices too
-    expect(calls(t.s)).toEqual(["GET /v1/customers/cus_sw00000001", "GET /v1/subscriptions", "GET /v1/invoices", "GET /v1/checkout/sessions", "GET /v1/prices", "POST /v1/checkout/sessions"]);
+    expect(calls(t.s)).toEqual(["GET /v1/customers/cus_sw00000001", "GET /v1/subscriptions", "GET /v1/products/genclass_pro", "GET /v1/invoices", "GET /v1/checkout/sessions", "GET /v1/prices", "POST /v1/checkout/sessions"]);
     const form = sessionForm(t.s);
     expect(form).toMatchObject({
       customer: "cus_sw00000001",
@@ -1178,6 +1181,8 @@ describe("Managed Payments for Pro, flexible billing mode, switching between Pro
     expect(calls(t.s)).toEqual([
       "GET /v1/subscriptions/sub_cus0000001",
       "GET /v1/subscriptions",
+      "GET /v1/products/genclass_pro",
+      "GET /v1/products/genclass_custom",
       "GET /v1/invoices",
       "GET /v1/invoice_payments",
       "GET /v1/refunds",
@@ -1185,9 +1190,9 @@ describe("Managed Payments for Pro, flexible billing mode, switching between Pro
       "DELETE /v1/subscriptions/sub_pro0000001",
     ]);
     expect(t.atCancel).toEqual([{ plan: "custom", subscription_id: "sub_cus0000001" }]);
-    expect(t.s.calls[2]!.url.searchParams.get("subscription")).toBe("sub_pro0000001");
-    expect(t.s.calls[2]!.url.searchParams.get("status")).toBe("paid");
-    const refund = t.s.calls[5]!;
+    expect(t.s.calls[4]!.url.searchParams.get("subscription")).toBe("sub_pro0000001");
+    expect(t.s.calls[4]!.url.searchParams.get("status")).toBe("paid");
+    const refund = t.s.calls[7]!;
     expect(Object.fromEntries(refund.form!)).toEqual({
       payment_intent: paymentIntentFor("in_pro0000001"),
       amount: String(PRO_UNUSED),
@@ -1199,7 +1204,7 @@ describe("Managed Payments for Pro, flexible billing mode, switching between Pro
     });
     expect(refund.headers["idempotency-key"]).toBe(`genclass-refund-switch:sub_pro0000001-in_pro0000001-${PRO_UNUSED}`);
     // no proration, no final invoice: nothing goes to the customer's balance
-    expect(t.s.calls[6]!.url.search).toBe("");
+    expect(t.s.calls[8]!.url.search).toBe("");
     expect(t.s.subs.get("sub_pro0000001")!.status).toBe("canceled");
     expect(t.row()).toEqual({ plan: "custom", subscription_id: "sub_cus0000001", subscription_status: "active" });
     // the Custom purchase is recorded; the owner always hears of the switch, with the refund
@@ -1432,13 +1437,13 @@ describe("Managed Payments for Pro, flexible billing mode, switching between Pro
     t.s.subs.get("sub_pro0000001")!.status = "paused";
     const paused = await call(t.env, "POST", "/api/billing/checkout", { body: { plan: "custom" }, cookie: t.cookie, fetch: t.s.fetch });
     expect(paused.status).toBe(409);
-    expect(((await paused.json()) as any).error).toBe("your Pro plan is paused; email mehar@daybot.ca to change it");
+    expect(((await paused.json()) as any).error).toBe("your Pro plan is paused; email mehar@genclass.dev to change it");
     t.s.subs.get("sub_pro0000001")!.status = "active";
     // the switch paid, its webhook not here yet: Stripe has both
     t.bought("sub_cus0000001", "custom");
     const busy = await call(t.env, "POST", "/api/billing/checkout", { body: { plan: "custom" }, cookie: t.cookie, fetch: t.s.fetch });
     expect(busy.status).toBe(409);
-    expect(((await busy.json()) as any).error).toBe("a plan change is already going through; reload this page in a minute, or email mehar@daybot.ca");
+    expect(((await busy.json()) as any).error).toBe("a plan change is already going through; reload this page in a minute, or email mehar@genclass.dev");
     expect(t.s.calls.some((c) => c.method === "POST" && c.url.pathname === "/v1/checkout/sessions")).toBe(false);
     // an open Checkout page of the account's, one GenClass did not make, and something else on the customer
     t.s.sessions.set("cs_test_own00001", { id: "cs_test_own00001", object: "checkout.session", status: "open", customer: "cus_sw00000001", metadata: { genclass: "1", genclass_account: t.account.id, genclass_plan: "pro" }, url: "https://checkout.stripe.com/c/pay/cs_test_own00001" });
@@ -1486,31 +1491,23 @@ describe("Managed Payments for Pro, flexible billing mode, switching between Pro
 // ------------------------------------------------------------------------------------------------- limits
 
 describe("plans: the Free plan's limits (apps, dashboard ranges)", () => {
-  it("a fourth app on Free is refused with a link to upgrade, created or claimed; Pro may add it", async () => {
-    const { env, sql } = setup(LIVE);
-    const { cookie, account } = await signedIn(env);
+  it("a fourth app on Free is created or claimed, and waits for a plan of its own (plans per project, version 4)", async () => {
+    const { env } = setup(LIVE);
+    const { cookie } = await signedIn(env);
     for (const n of ["a", "b", "c"]) await createApp(env, cookie, n);
     const r = await call(env, "POST", "/api/account/projects", { body: { name: "d" }, cookie });
-    expect(r.status).toBe(409);
-    expect(await r.json()).toEqual({
-      ok: false,
-      error: "the Free plan holds 3 apps; see the plans at https://genclass.dev/account/billing",
-      upgrade_url: "https://genclass.dev/account/billing",
-    });
+    expect(r.status).toBe(201);
     const anon = (await (await call(env, "POST", "/api/projects", { body: { name: "Old" }, origin: null })).json()) as any;
-    expect((await call(env, "POST", "/api/account/projects/claim", { body: { dashboard_url: anon.dashboardUrl }, cookie })).status).toBe(409);
-    setPlan(sql, account.id, "pro");
-    expect((await call(env, "POST", "/api/account/projects", { body: { name: "d" }, cookie })).status).toBe(201);
     expect((await call(env, "POST", "/api/account/projects/claim", { body: { dashboard_url: anon.dashboardUrl }, cookie })).status).toBe(200);
   });
 
-  it("without any Stripe key the Free plan's app limit applies too; GenClass's grant lifts it", async () => {
+  it("without any Stripe key a fourth app is created all the same; GenClass's account-wide grant covers it", async () => {
     const { env, sql } = setup();
     const { cookie, account } = await signedIn(env);
     for (const n of ["a", "b", "c"]) await createApp(env, cookie, n);
-    expect((await call(env, "POST", "/api/account/projects", { body: { name: "d" }, cookie })).status).toBe(409);
+    expect((await call(env, "POST", "/api/account/projects", { body: { name: "d" }, cookie })).status).toBe(201);
     setPlan(sql, account.id, "free", { comp_until: "9999-12-31T00:00:00.000Z" });
-    for (const n of ["d", "e"]) await createApp(env, cookie, n);
+    for (const n of ["e", "f"]) await createApp(env, cookie, n);
   });
 
   it("ranges: Free has no dashboard (its stats answer 402); Pro and Custom reach a year; a longer ask gets the longest shown", async () => {
@@ -1530,7 +1527,10 @@ describe("plans: the Free plan's limits (apps, dashboard ranges)", () => {
     const locked = await call(env, "GET", `/api/account/projects/${app.id}/stats?range=30d`, { cookie });
     expect(locked.status).toBe(402);
     expect(await locked.json()).toMatchObject({ ok: false, locked: true, upgrade_url: "https://genclass.dev/account/billing" });
-    const page = await (await call(env, "GET", `/account/apps/${app.id}`, { cookie })).text();
+    // with a plan on sale, the app's page still opens at once, no plan chosen first (set up first, 2026-11-24)
+    const opened = await call(env, "GET", `/account/apps/${app.id}`, { cookie });
+    expect(opened.status).toBe(200);
+    const page = await opened.text();
     expect(page).toContain("This app's plan has no dashboard.");
     expect(page).not.toContain('data-r="7d"');
     expect(page).not.toContain("/stats");
@@ -1554,10 +1554,12 @@ describe("GET /account/billing", () => {
     const html = await (await call(off.env, "GET", "/account/billing", { cookie: a.cookie })).text();
     expect(html).toContain("<h1>Plan and billing</h1>");
     expect(html).toContain("Paid plans are not on sale yet.");
-    expect(html).toContain("$99 / month");
-    expect(html).toContain("$599 / month");
-    expect(html).toContain("Interaction analytics (coming next)");
-    expect(html).toContain('Need self-hosting, SSO or invoices? Email <a href="mailto:mehar@daybot.ca">mehar@daybot.ca</a>.');
+    // the plans side by side in one table: price and a month, a row per feature, "Coming next" where it is not out yet
+    expect(html).toContain("$99<small> a month</small>");
+    expect(html).toContain("$599<small> a month</small>");
+    expect(html).toContain('<th scope="row">Interaction analytics</th>');
+    expect(html).toContain('<span class="soon">Coming next</span>');
+    expect(html).toContain('Need self-hosting, SSO or invoices? Email <a href="mailto:mehar@genclass.dev">mehar@genclass.dev</a>.');
     // no footer of what is stored: that is in the privacy policy
     expect(html).not.toContain('class="dfoot"');
     expect(html).not.toContain("data-plan=");
@@ -1586,6 +1588,8 @@ describe("GET /account/billing", () => {
     // the sidebars link to it
     expect(await (await call(on.env, "GET", "/account", { cookie: b.cookie })).text()).toContain('<a href="/account/billing">');
     const app = await createApp(on.env, b.cookie);
+    // its plan chosen first (until then the app's page opens its plan page)
+    on.sql.db.prepare("UPDATE projects SET plan_chosen = ? WHERE id = ?").run(now().toISOString(), app.id);
     expect(await (await call(on.env, "GET", `/account/apps/${app.id}`, { cookie: b.cookie })).text()).toContain('<a href="/account/billing">');
   });
 
@@ -1595,9 +1599,18 @@ describe("GET /account/billing", () => {
     expect((await call(env, "GET", "/account/billing?plan=enterprise", {})).headers.get("location")).toBe("/login?next=%2Faccount%2Fbilling");
     const a = await signedIn(env);
     const html = await (await call(env, "GET", "/account/billing?plan=custom", { cookie: a.cookie })).text();
-    expect(html).toContain('<div class="plan pick"><h3>Custom</h3>');
+    expect(html).toContain('<th scope="col" class="pick" data-col="custom">');
     expect(html).toContain('<button class="btn" type="button" data-plan="custom" data-pick><span>Upgrade to Custom</span></button>');
     expect(html).toContain('data-plan="pro"><span>Upgrade to Pro</span>');
+    // ?start=1 with a plan (the genclass command's plan step): the page is told to open that plan's checkout itself.
+    // It survives the sign-in, means nothing without a plan, and a plain visit never starts anything
+    expect(html).not.toContain('"go"');
+    expect((await call(env, "GET", "/account/billing?plan=custom&start=1", {})).headers.get("location")).toBe("/login?next=%2Faccount%2Fbilling%3Fplan%3Dcustom%26start%3D1");
+    const going = await (await call(env, "GET", "/account/billing?plan=custom&start=1", { cookie: a.cookie })).text();
+    expect(going).toContain('"go":true');
+    expect(going).toContain("if (pick && cfg.go) pick.click();");
+    expect(await (await call(env, "GET", "/account/billing?start=1", { cookie: a.cookie })).text()).not.toContain('"go"');
+    expect(await (await call(env, "GET", "/account/billing?plan=enterprise&start=1", { cookie: a.cookie })).text()).not.toContain('"go"');
     // waiting for Stripe after paying: the plan still reads Free, and no button can start a second purchase
     const waiting = await (await call(env, "GET", "/account/billing?done=1&plan=pro", { cookie: a.cookie })).text();
     expect(waiting).toContain('id="donemsg"');
@@ -1606,7 +1619,7 @@ describe("GET /account/billing", () => {
     // already on that plan: nothing to pick (the page script's [data-pick] selector is not a button)
     const onPro = await (await call(env, "GET", "/account/billing?plan=pro", { cookie: a.cookie })).text();
     expect(onPro).not.toContain(" data-pick>");
-    expect(onPro).not.toContain('class="plan pick"');
+    expect(onPro).not.toContain('class="pick"');
   });
 
   it("GET /api/billing gives the browser its plan; a Custom page says who emails and when", async () => {
@@ -1619,6 +1632,8 @@ describe("GET /account/billing", () => {
       cancel_at_period_end: false,
       on_sale: true,
       access: null,
+      // the fixture's plans set no seats: no limit
+      seats: null,
     });
     setPlan(sql, a.account.id, "custom", { subscription_id: "sub_c000000001", subscription_status: "active", current_period_end: "2026-11-13T12:00:00.000Z" });
     const html = await (await call(env, "GET", "/account/billing", { cookie: a.cookie })).text();
@@ -1642,7 +1657,7 @@ describe("deleting an account with a paid plan", () => {
     expect(sql.rows("SELECT COUNT(*) AS n FROM accounts")[0]!.n).toBe(1);
     const del = await call(env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie: a.cookie, fetch: s.fetch });
     expect(del.status).toBe(204);
-    expect(s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /v1/customers/cus_del0000001", "GET /v1/subscriptions", "GET /v1/checkout/sessions", "DELETE /v1/subscriptions/sub_del0000001"]);
+    expect(s.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /v1/customers/cus_del0000001", "GET /v1/subscriptions", "GET /v1/products/genclass_pro", "GET /v1/checkout/sessions", "DELETE /v1/subscriptions/sub_del0000001"]);
     expect(s.subs.get("sub_del0000001")!.status).toBe("canceled");
     expect(sql.rows("SELECT COUNT(*) AS n FROM accounts")[0]!.n).toBe(0);
   });
@@ -1707,7 +1722,7 @@ describe("deleting an account with a paid plan", () => {
     const s = fakeStripe();
     const r = await call(off.env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie: a.cookie, fetch: s.fetch });
     expect(r.status).toBe(503);
-    expect(((await r.json()) as any).error).toMatch(/payments are switched off on this server, so the account was not deleted; email mehar@daybot.ca/);
+    expect(((await r.json()) as any).error).toMatch(/payments are switched off on this server, so the account was not deleted; email mehar@genclass.dev/);
     expect(off.sql.rows("SELECT COUNT(*) AS n FROM accounts")[0]!.n).toBe(1);
     // nothing live recorded (only a customer): deletion goes ahead
     setPlan(off.sql, a.account.id, "free", { subscription_status: "canceled" });
@@ -1758,9 +1773,9 @@ describe("Stripe test and live mode", () => {
     expect(page).not.toContain("data-plan=");
     expect(page).not.toContain("Stripe test mode");
     expect(((await (await call(env, "GET", "/api/billing", { cookie: other.cookie })).json()) as any).on_sale).toBe(false);
-    // the Free plan's app limit applies whatever the key
+    // a fourth app is created whatever the key (it waits for a plan of its own)
     for (const n of ["a", "b", "c"]) await createApp(env, other.cookie, n);
-    expect((await call(env, "POST", "/api/account/projects", { body: { name: "d" }, cookie: other.cookie })).status).toBe(409);
+    expect((await call(env, "POST", "/api/account/projects", { body: { name: "d" }, cookie: other.cookie })).status).toBe(201);
   });
 
   it("the webhook takes the test secret with a test key, and ignores (200) the other mode's events after going live", async () => {

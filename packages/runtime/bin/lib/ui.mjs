@@ -2,6 +2,7 @@
 // No dependencies (Node >= 20).
 
 import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 
 const env = process.env;
 const tty = !!process.stdout.isTTY;
@@ -34,14 +35,65 @@ export const out = (s = "") => process.stdout.write(`${s}\n`);
 export const err = (s = "") => process.stderr.write(`${s}\n`);
 
 export function banner(title) {
+  // "GenClass" under the `genclass` command (packages/cli sets the name before these modules load)
+  const brand = typeof globalThis.__GENCLASS_CLI__?.brand === "string" ? globalThis.__GENCLASS_CLI__.brand : "GenClass Runtime";
   out();
-  out(`  ${c.bold(c.magenta("GenClass Runtime"))} ${c.gray(sym.dot)} ${c.bold(title)}`);
+  out(`  ${c.bold(c.magenta(brand))} ${c.gray(sym.dot)} ${c.bold(title)}`);
   out();
 }
 
-/** "  ✔ Label      value" rows. */
+/**
+ * The terminal's width (else COLUMNS, as a coding agent or a pipe sets it), between 60 and 96 columns; lines are kept
+ * within columns() - 2, so 58 columns is the narrowest window they fit.
+ */
+export const columns = () => Math.max(60, Math.min(96, Number(process.stdout.columns) || Number(env.COLUMNS) || 80));
+
+const COLOURS = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+const visible = (s) => String(s).replace(COLOURS, "").length;
+
+/**
+ * `text` wrapped to `width` visible columns, as lines. Colours stay with their words; a word longer than a line (an
+ * address) is left whole on a line of its own, so it can still be copied.
+ */
+export function wrapTo(text, width) {
+  const lines = [];
+  for (const para of String(text).split("\n")) {
+    let line = "";
+    for (const word of para.split(/ +/).filter((w) => w !== "")) {
+      if (line && visible(line) + 1 + visible(word) > width) {
+        lines.push(line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * Whether lines are wrapped to the terminal: under the genclass command (every screen fits 58 columns), not under
+ * genclass-runtime, whose lines stay whole as they always were.
+ */
+const wraps = () => !!globalThis.__GENCLASS_CLI__;
+
+/** "  ✔ Label      value" rows; under the genclass command a long value wraps under itself, within the terminal. */
 export function row(label, value, mark = c.green(sym.ok)) {
-  out(`  ${mark} ${c.bold(label.padEnd(10))} ${value}`);
+  if (!wraps()) {
+    out(`  ${mark} ${c.bold(label.padEnd(10))} ${value}`);
+    return;
+  }
+  const [first = "", ...rest] = wrapTo(value, columns() - 2 - 15);
+  out(`  ${mark} ${c.bold(label.padEnd(10))} ${first}`);
+  for (const l of rest) out(`${" ".repeat(15)}${l}`);
+}
+
+/** Text under a row (13 columns in); under the genclass command, wrapped within the terminal's width. */
+export function more(text, indent = 13) {
+  if (!wraps()) {
+    out(`${" ".repeat(indent)}${text}`);
+    return;
+  }
+  for (const l of wrapTo(text, columns() - 2 - indent)) out(`${" ".repeat(indent)}${l}`);
 }
 
 // ------------------------------------------------------------------------------------------------ diff
@@ -144,14 +196,68 @@ const typedAhead = [];
 let inputEnded = false;
 
 /**
+ * Whether the terminal's input has ended (end of file at a question). From then on every question resolves "" at
+ * once, which is not an answer: a caller that takes an empty answer as a yes checks this first.
+ */
+export const inputClosed = () => inputEnded;
+
+// The interface of one question closes a turn of the event loop after its answer, so that lines typed ahead in the
+// same chunk are kept. A question asked before that close has happened (two questions with nothing between them that
+// waits) would have its input paused by it, and with nothing else pending the process ends at the prompt. So each
+// question first waits for the one before it to have closed.
+let lastClosed = Promise.resolve();
+
+/**
  * Asks one question and resolves the line typed (trimmed), "" when input ends, or null when stdin is not a
  * terminal. Ctrl-C at a question ends the command (exit code 130); every command asks before it writes.
  */
-export async function ask(question) {
+/**
+ * Lets the person stop a wait with Enter. Returns `{ signal, done }`: `signal` aborts when Enter is pressed (or when
+ * input ends), and `done()` must be called when the wait is over, whichever way; it resolves once the line reader is
+ * closed, so a question asked next reads its own answer. Where stdin is not a terminal the signal never aborts.
+ */
+export function stopOnEnter() {
+  const ctl = new AbortController();
+  if (!interactive() || inputEnded) return { signal: ctl.signal, done: async () => undefined };
+  let rl = null;
+  let over = false;
+  let closed;
+  const before = lastClosed;
+  const mine = new Promise((d) => (closed = d));
+  lastClosed = mine;
+  before.then(() => {
+    if (over) return closed();
+    // no output: whoever waits owns the line (a spinner); the terminal itself echoes the key
+    rl = createInterface({ input: process.stdin });
+    rl.on("line", () => ctl.abort());
+    rl.on("close", () => {
+      if (!over) {
+        inputEnded = true;
+        ctl.abort();
+      }
+      closed();
+    });
+  });
+  return {
+    signal: ctl.signal,
+    done: async () => {
+      over = true;
+      if (rl) rl.close();
+      await before;
+      if (!rl) closed();
+      await mine;
+    },
+  };
+}
+
+export async function ask(question, opts = {}) {
   if (!interactive()) return null;
+  await lastClosed;
+  // `hidden`: what is typed is a secret (a key, a webhook address): it is never written back to the terminal
+  const hidden = !!opts.hidden;
   if (typedAhead.length) {
     const a = typedAhead.shift();
-    process.stdout.write(`${question}${a}\n`);
+    process.stdout.write(`${question}${hidden ? "" : a}\n`);
     return a.trim();
   }
   if (inputEnded) {
@@ -159,14 +265,24 @@ export async function ask(question) {
     return "";
   }
   return new Promise((resolve) => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    let mute = false;
+    const quiet = new Writable({
+      write(chunk, enc, done) {
+        if (!mute) process.stdout.write(chunk, enc);
+        done();
+      },
+    });
+    const rl = createInterface(hidden ? { input: process.stdin, output: quiet, terminal: true } : { input: process.stdin, output: process.stdout });
     let answered = false;
     let closing = false;
+    let closed;
+    lastClosed = new Promise((done) => (closed = done));
     // lines after the answer in the same chunk of input
     rl.on("line", (line) => typedAhead.push(line));
     rl.question(question, (line) => {
       // piped output (a log): keep the answer on the question's line
-      if (!process.stdout.isTTY) process.stdout.write(`${line}\n`);
+      if (hidden) process.stdout.write("\n");
+      else if (!process.stdout.isTTY) process.stdout.write(`${line}\n`);
       answered = true;
       resolve(line.trim());
       setImmediate(() => {
@@ -174,6 +290,7 @@ export async function ask(question) {
         rl.close();
       });
     });
+    mute = hidden; // the question is on the screen; what follows is the secret
     rl.on("SIGINT", () => {
       process.stdout.write("\n");
       err(`  Cancelled.`);
@@ -186,6 +303,7 @@ export async function ask(question) {
         if (!process.stdout.isTTY) process.stdout.write("\n");
         resolve("");
       }
+      closed();
     });
   });
 }

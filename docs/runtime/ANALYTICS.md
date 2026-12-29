@@ -4,9 +4,9 @@ GenClass interaction analytics count page views, engaged time, scroll depth and 
 clicks) per element, for an app's own dashboard on genclass.dev. They are off by default, need telemetry on and the
 app's token (or a custom telemetry endpoint), are turned off by every telemetry opt-out and Global Privacy Control,
 never record element text, and never reach the model or a decision. Status: merged into `main` on 2026-10-18 and
-shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22, npm's `beta` dist-tag); visits, funnels, navigation paths
-and the version check (sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25); the newest release is
-0.3.0-beta.5 (2026-11-02). npm's `latest`, 0.2.3, has no analytics (section 4.1).
+shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22); visits, funnels, navigation paths and the version check
+(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0 (2026-12-05) and later have all
+of it; 0.2.x has no analytics (section 4.1).
 
 Design written 2026-10-17 and **approved by the owner the same day** with every recommendation in
 [section 9](#9-decisions-for-the-owner) (AGENTS.md rule 8: widening what telemetry sends needs that OK). **Built**
@@ -15,6 +15,21 @@ and the dashboard (`telemetry-worker/`), and the admin filter for genclass.dev (
 from this note are in [section 10](#10-implementation-notes). First-load cost:
 [RESULTS.md section 15](RESULTS.md#analytics). Adopting them on genclass.dev itself is section 7: the site pinned
 0.2.2 when this was written, and its pages were unchanged as of 2026-10-25 (sections 10 and 11.3).
+
+**Plans.** On genclass.dev the dashboard shows these analytics on every plan since `billing/plans.json` version 10
+(2026-12-04; on paid plans only from 2026-11-11 until then; the `analytics` entitlement). The collector counts them
+for every app that turns them on, whatever its plan, and leaves them out of the stats it serves to a plan without them
+(`telemetry-worker/src/dashboard.ts` stripAnalytics), so an upgrade shows what was counted before it. Nothing in the
+runtime changes with the plan, and a collector you host yourself shows them to everyone.
+
+**The `genclass` command's setup turns them on (owner, 2026-11-20).** "Turn on analytics in genclass setup by
+default so they can see visitors": from genclass 0.3.14 the setup's runtime step hands the runtime CLI's `init` the
+new `--analytics` flag, which writes `analytics: true` next to the app's token (`data-analytics="on"` on a script
+tag, `analytics=on` in the Astro meta line). The step's sentence and init's lines say what is counted, the consent
+advice of section 5 and the switch before anything is written; `genclass setup --no-analytics` leaves them out and
+`genclass analytics on` / `off` changes it later (`off` on every plan, like every opt-out). The runtime's own default
+stays off (`init` without the flag, the script tag, `GenClass.init()`), and an app set up before that release is not
+changed. Section 5 still holds: an app with visitors in the EU, the EEA or the UK starts analytics after consent.
 
 **Where the genclass.dev paths are now.** Since 2026-10-18 the website and its admin (`site/`) live in the private
 repository `genclass-dev/genclass-site`, which includes this repository as its `lib/` submodule. The paths `site/...`
@@ -116,7 +131,11 @@ without it.
   characters from `crypto.getRandomValues`), `t` the wall time of the visit's last page view or `interactions` event
   (`performance.timeOrigin` plus the runtime's Clock: only compared with the stored value, never sent), `r: 1` once
   the browser has had a visit. A view opens a new visit when `t` is more than 30 minutes away, or when its page load
-  came from another site or a utm link (a new campaign is a new visit). The entry is written with `rt.selfStorage`
+  came from another site or a utm link (a new campaign is a new visit). From 0.3.4, a page load from a
+  payment or sign-in page (`PASS_THROUGH`: a fixed list of hosts, and any whose first label is `auth`, `login`,
+  `checkout` or the like) goes on with the visit, also on a tagged address, and so does one from a site that is both a
+  sign-in and a place people come from (`ALSO_SIGN_IN`: GitHub, Discord, Facebook and the like) while a visit is fresh. A
+  reload, or a page reached with Back or Forward, keeps its referrer and its tags and opens no visit for them. The entry is written with `rt.selfStorage`
   set, so the runtime's storage observer does not record it (rule 1: nothing in the event log changes), and
   `runtime.analytics.stop()` removes it. Storage blocked: a visit lasts the page load, `returning` is not sent.
 - **Sent**, on the `interactions` event that starts a view: `visit`. On the view that opened the visit also `entry:
@@ -125,14 +144,14 @@ without it.
 | field | what it is |
 |---|---|
 | `ref` | `document.referrer`'s host, lower case, `www.` dropped, only when it is another host than the page's (`android-app://` package names count); at most 80 characters; `(other)` when it looks like data (telemetry's `DATA_LIKE`). Absent: direct, or this site |
-| `utm` | `{ source, medium, campaign }` from the page URL's `utm_source`, `utm_medium`, `utm_campaign`, each lower case, only letters, digits, `. _ + -` and spaces, words with 4+ digits, 8+ hex characters or 20+ characters dropped (ids), at most 40 characters, dropped when the rest still looks like data |
+| `utm` | `{ source, medium, campaign }` from the page URL's `utm_source`, `utm_medium`, `utm_campaign`, each lower case, only letters, digits, `. _ + -` and spaces, words with 4+ digits, 8+ hex characters or 20+ characters dropped (ids), at most 40 characters, dropped when the rest still looks like data; from 0.3.4 a value with an `@` is not sent at all |
 | `device` | `desktop`, `mobile` or `tablet`, from the user agent and `navigator.userAgentData.mobile` (iPadOS's desktop-mode string with touch points counts as a tablet) |
 | `browser` | `Chrome`, `Safari`, `Firefox`, `Edge`, `Opera`, `Samsung Internet` or `Other` (bots and headless browsers: `Other`) |
 | `os` | `Windows`, `macOS`, `iOS`, `Android`, `Linux`, `ChromeOS` or `Other` |
 | `returning` | whether the stored entry existed before this visit (absent with storage blocked) |
 
 - **Country** comes from the collector (`request.cf.country`, already stored with every batch), counted once per
-  visit. The runtime sends none.
+  visit and kept on its row (section 3.1). The runtime sends none.
 - **First load:** nothing; all of it is in the lazy chunk (`src/analytics/index.ts`), and the stub is unchanged.
 
 ## 2. How it is built in the runtime
@@ -168,8 +187,10 @@ adds counters for `interactions` events, in the existing `daily` and `hourly` ta
 | `ix_rage`, `ix_dead` | `''`, and route, tab, element key | rage / dead clicks |
 
 Interaction counters get their own per-batch budget (200 counters), so they never push out the diagnostics counters
-(`MAX_COUNTERS`). A batch that repeats one already counted is skipped as today. Retention is the dashboard's: 90 days
-(1 year on Enterprise), hourly rows 48 hours.
+(`MAX_COUNTERS`). An app has at most 1,000 different pages a day per metric, and of pairs 12,000 steps from page to
+page, 8,000 elements clicked and paths, 6,000 first elements, 4,000 scroll marks and 3,000 rage or dead clicks; what is
+past that counts under `(other)` and in the totals (telemetry-worker/README.md "What one key can add"). A batch that repeats one already counted is skipped as today. Retention is the dashboard's: 90 days
+(a year on a paid plan), hourly rows 48 hours.
 
 **Dashboard.** A "How visitors use this app" section on the app dashboard (`src/pages.ts`, every plan, the same range
 picker), filled once the app has sent `interactions` events (before that, the setup below, with the runtime they
@@ -186,7 +207,7 @@ need: section 4.1), using the page's existing table and card styles:
   and 11) and Funnels (Fig. 4: per step the visits, the share of step 1 and of the step before, where most visits are
   lost, and an editor: a name and one route per line). For an app without analytics the Visitors view is one big
   button, "Copy the prompt for your coding agent" (the same button sits in account mode's Connect panel), that copies
-  a prompt to install `@genclass/runtime@beta`, add `analytics: true` with the app's token to whichever config the app
+  a prompt to install `@genclass/runtime`, add `analytics: true` with the app's token to whichever config the app
   uses, respect consent with `runtime.analytics.start()`, run the dev server once and say where the numbers appear.
 
 The footer stays true and gets one clause: "…and, for apps that turn on interaction analytics, page views, time on
@@ -202,15 +223,28 @@ from your pages, no IP addresses and no user agents are stored."
   host `(other)`, a bad utm value is not counted). `ix_sessions` is on the timeline and in `previous`.
 - **The `visits` table** (migration `0010_visits_funnels.sql`): one row per visit, keyed by
   `sha256(token + ":visit:" + id)` (never the id), with `started`, `updated`, `entry`, `exit`, `pages` and `routes`,
-  the routes of about its first 50 page views (`VISIT_ROUTES`; the batch that crosses 50 still goes in whole) as
-  `\t/a\t\t/b\t`. An upsert per visit per batch, in the same `db.batch` as the counters and skipped with them for a
-  repeated batch. At most 5 visits per batch. Deleted 90 days after `started`, on every plan, and with the account.
+  the routes of its first 50 page views (`VISIT_ROUTES`) in order, and after those each page it was not on yet, up to
+  8,000 characters (`VISIT_CHARS`), as `\t/a\t\t/b\t`. Since migration `0047_good_news.sql` also `source` (the
+  `utm_source` value, one with a dot only when it is a site GenClass knows, since it may be an e-mail address; else the
+  referring host, else `(direct)`), `country` and `again` (the browser had a visit before), which describe a visit that
+  reached a page the app's owner named as a win (`projects.wins`, `src/wins.ts`). A browser with no name of its own
+  outside an iPhone is a crawler or a script: its source is `(automated)`, and it is a visit that reaches no win. When the
+  view that opened the visit was a reload or a restored tab, `routes` starts with a line break: that page is where the
+  visit began, and no new purchase. From a runtime up to 0.3.3, a returning browser from GitHub and its like is taken for
+  one that comes back from signing in, and its visit is `(direct)`.
+  An upsert per visit per batch, in the same `db.batch` as the counters and skipped with them for a
+  repeated batch. At most 5 visits per batch, and 40,000 new ones a day per app (a visit counting once per 256 bytes of its
+  page names); one past that is counted without a row (`ix_unkept`). Deleted 90 days after `started`, on every plan, and
+  with the account.
 - **Stats:** `visits` (`sessions`, `pages`, `bounces` (one page view), top 25 `entry` and `exit` pages) over the
-  visits that started in the period; `funnels` with per-step counts.
+  visits that started in the period; `funnels` with per-step counts. `sessions` is every visit; when some have no row,
+  `kept` says how many have one, and the rest, funnels included, is of those.
 - **Funnels.** `projects.funnels` (JSON): up to 5 funnels of 2 to 6 steps, a step a route normalised like the
   runtime's (`/products/123` becomes `/products/:id`) or a prefix ending in `*` (`/docs/*`). Step k counts the visits
-  whose routes match `GLOB '*\t<step 1>\t*\t<step 2>\t* ... *'` for the first k steps: those steps in that order,
-  other pages allowed between them, case-sensitive. Counted at read time from the stored routes, so a funnel defined
+  whose routes hold the first k steps in that order, other pages allowed between them, case-sensitive (`funnelStmt`: each
+  step is looked for with `instr` in what follows the step before; not GLOB, whose patterns D1 refuses over 50 bytes).
+  A step with one of `' & ; $ | ^` counts the page in either spelling, as it is or percent-encoded as the page list
+  shows it (THREAT-MODEL.md T5, forged names). Counted at read time from the stored routes, so a funnel defined
   today counts the past 90 days. Saved with `PUT /api/projects/<secret>/funnels` (the private link) or
   `PUT /api/account/projects/<id>/funnels` (the owner's browser session with the site's Origin), body
   `{ "funnels": [{ "name", "steps" }] }`, the whole list at once, at most 4 KB; the sample dashboard answers 403.
@@ -222,7 +256,8 @@ GenClass.init({ token: "gc_…", analytics: true });
 ```
 
 - **Default: off.** It records nothing unless the app sets `analytics: true` (also `data-analytics="on"` on the
-  script tag, `<meta name="genclass" content="analytics=on">`, `window.GENCLASS_CONFIG.analytics`).
+  script tag, `<meta name="genclass" content="analytics=on">`, `window.GENCLASS_CONFIG.analytics`). `init
+  --analytics` writes it; the `genclass` command's setup passes that flag unless `--no-analytics` (2026-11-20).
 - **Needs telemetry and a token.** Analytics only feed a dashboard, so they are sent only on batches that carry the
   app's token, or to a custom `telemetry.endpoint`. Without either, `analytics: true` warns once and stays off.
 - **After consent.** `rt.analytics.start()` turns it on later, `rt.analytics.stop()` turns it off and drops the
@@ -232,10 +267,9 @@ GenClass.init({ token: "gc_…", analytics: true });
 
 ### 4.1 Which runtime: loud, never silent
 
-Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1**, on npm's `beta` dist-tag (install it with
-`npm install @genclass/runtime@beta`, `npx @genclass/runtime@beta init`, or a script tag pinned to the exact version,
-`@0.3.0-beta.5` on 2026-11-03). npm's `latest` is still `0.2.3` until 0.3.0 is stable, and `0.2.x` and `0.3.0-beta.0`
-have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
+Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1** and are in 0.3.0
+(2026-12-05) and later (install npm's `latest` with `npm install @genclass/runtime` or `npx @genclass/runtime init`, or
+use a script tag pinned to an exact version). `0.2.x` and `0.3.0-beta.0` have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
 `runtime.analytics`, nothing sent; a TypeScript app gets a type error for the unknown option). Those releases cannot
 change, so every path that the newest line controls says it instead:
 
@@ -250,7 +284,7 @@ change, so every path that the newest line controls says it instead:
 - **The CLI.** `init` prints its version and the dist-tag it came from, says when npm has a newer release, and
   upgrades an older `@genclass/runtime` in the project instead of keeping it (packages/runtime/README.md, "Which
   version").
-- **`genclass_setup`** (`@genclass/mcp`) prints `npm install @genclass/runtime@beta` for a project on 0.2.x, on a range
+- **`genclass_setup`** (`@genclass/mcp`) prints `npm install @genclass/runtime` for a project on 0.2.x, on a range
   without a version (`*`, `latest`) or with an older installed copy.
 - **The dashboard.** Under the copy-prompt button, the Visitors view of an app without interaction data says that
   analytics need 0.3.0-beta.1 or later with the install line and names the app's older runtime versions from its own
@@ -275,8 +309,8 @@ change, so every path that the newest line controls says it instead:
   stored), so the app's privacy policy must name GenClass as a recipient; data processing terms are not published yet.
 - **US.** No sale or sharing, and GPC is honoured for everyone. Apps still disclose it in their privacy policy.
 
-The maintainers use `interactions` events only for the app's dashboard and its export: they are not used for model
-training or evaluation.
+The maintainers use `interactions` events only to show the app's owner their own app (the dashboard, the email reports,
+the `genclass` command and the export): they are not used for model training or evaluation.
 
 ## 6. Disclosures to update when it ships
 
@@ -329,8 +363,9 @@ a consent banner (section 7 step 4).
    default-on clickstream from every app using GenClass would change what the library is.
 3. **Element key sources**: data attributes, then ids, then link targets, then stable class names, then a structural
    path. Recommended. The stricter alternative drops ids and class names (more `nth-of-type` paths, less readable).
-4. **Storage**: `interactions` events stored in R2 with the batch (90 days, 1 year on the Enterprise plan, and in
-   the data export, which was a paid feature when this was written and is on every plan since 2026-10-19), but never
+4. **Storage**: `interactions` events stored in R2 with the batch (90 days, a year on a paid plan, and in the data
+   export, which was a paid feature when this was written, on every plan from 2026-10-19, paid plans' only from
+   2026-11-11, and every plan's again since plans.json version 10, 2026-12-04), but never
    used for model training. The alternative strips them from R2 and keeps only the dashboard counters.
 5. **genclass.dev**: which of the two options in section 7 step 3, and how to handle consent for EU, EEA and UK
    visitors (section 7 step 4).
@@ -366,8 +401,9 @@ What the build (2026-10-18) does where this note was not specific, or differs:
 - **Admin.** `site/src/admin.js` marks `genclass.dev` and `www.genclass.dev` as test hosts, so their sessions,
   decisions and detections stay out of the model numbers unless "Include test traffic" is ticked; it never reads
   `interactions` events.
-- **Not done here:** `billing/plans.json` still says "Interaction analytics (coming next)" for Free (every plan has it); it becomes
-  available when a runtime with analytics is on npm. genclass.dev's own pages are unchanged (section 7).
+- **Not done here:** genclass.dev's own pages are unchanged (section 7). (`billing/plans.json` said "Interaction
+  analytics (coming next)" for Free until a runtime with analytics was on npm; version 10 lists visitor analytics on
+  every plan.)
 
 ## 11. Navigation paths (2026-10-25)
 

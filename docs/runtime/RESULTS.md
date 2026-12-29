@@ -20,6 +20,9 @@ reports are in `training/EVAL.md`, `sim/SEPARABILITY.md`, `realapps/README.md`, 
 
 ## Current numbers in one place
 
+**From 1.0.0 the runtime decides with another engine, Reflex: its numbers are in [§31](#31-reflex-the-new-default-decision-engine-100-development-mac-node-22-chromium-153-and-159-2026-12-26).**
+Everything in this table is about the text model.
+
 The headline numbers for the current releases, each checked against the section it names. On npm (dist-tags on
 2026-10-22): `@genclass/runtime` 0.2.2 (`latest`) and 0.3.0-beta.0 (`beta`), with the model
 `@genclass/runtime-model@0.2.0` (training run `r17-v2dT`) at its default profile, `balanced`. Rows further down for
@@ -40,6 +43,7 @@ round 1, `r17-v2a` to `r17-v2c` and model 0.1.0 (`r17-v2b`) are superseded and k
 | First-load JavaScript, minified and gzipped | 0.3.0-beta.0 (the published build, tag `v0.3.0-beta.0`): 108.25 KB for `/auto`, 100.13 KB for the main entry, 128.56 KB for the script tag. 0.2.2: 99.17 / 91.70 KB. With the interaction-analytics stub (branch `feat/interaction-analytics`, train VM, 2026-10-18, since merged into `main` and released in 0.3.0-beta.1; the later builds' sizes are in the limit rows further down): 108.529 / 100.395 KB | §9, §10, §15 |
 | Model files and speed | q8 10.16 MB (WASM), fp16 13.57 MB (WebGPU with `shader-f16`); 8.8M parameters; about 182 / 330 / 599 ms per pass at 500 / 780 / 1,170 tokens on one WASM thread (a least-squares fit over runs of onnxruntime-web 1.30 in Node on the training VM, not in a browser; `training/ortweb/validate.mjs`) | §2 |
 | Browser cost on a pilot app (0.1.0-beta.3, model 0.2.0, 4× CPU throttling) | +190 to 280 MB renderer memory while the model is loaded; 12.7 MB downloaded on a first visit on WASM (the READMEs say about 13 MB); no measurable change to the load event, LCP or long tasks | §17 |
+| Lite install: GenClass loaded after the `load` event, on a share of page loads (0.3.0-beta.6, observe, one Angular starter, headless Chromium, 4× CPU throttling; cost only) | load event 94.0 ms with the late `import()` and 92.7 ms with the late script tag, against 94.2 ms without GenClass and 159.0 ms with the first-line import; after `load` it fetches 108.2 KB (import) or 129.3 KB (tag) and runs with no long task (import) or one of 68 ms (tag); a page load the loader leaves out matches the build without GenClass; it saw all 6 of the app's requests; it discovers no state, so it reports no stale responses | §28 |
 | Telemetry volume, one tab at the model's maximum decision rate for an hour (scripted decider, observe mode, situation text off as by default; release review commit `9d567a0`, not the published build) | 251.9 KB in 165 requests when every decision is routine; 2,068.5 KB in 361 requests when every decision is a detection | §10 |
 | Measured visual checks (deterministic, not the model) | fixture pages: 35 of 35 planted faults found, 0 false reports. Bench: 0 false reports and 0 fixes in 128 page views of the demos, templates and compat apps; recall 1.00 on 20 of 23 planted fault kinds (run 4), 19 of 23 (run 5); public sites: 8 findings in 96 loads in run 4 (5 confirmed real, 0 check errors, 3 unconfirmed), 6 findings in 97 loads in run 5 (after the review; not looked at) | §13, §14 |
 | Flow expectations (opt-in) | false-report rate not measured yet | §5 |
@@ -513,6 +517,17 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | + review of the mode-raise fix: `normalizeRoute`, the `mode` validation and its warning, the sample bucket's `act@<sample>` form, `readWindowConfig`'s mode check (branch `security/advisory-mode-raise`, 0.3.0-beta.5; local, 2026-10-27, `test/first-load-size.mjs` and gzip -9 against main `49c8c03`'s dist: 108.36 / 100.28 / 128.55 KB) | **108.63 KB** (+0.27) | **100.46 KB** (+0.17) | **128.83 KB** (387.4 KB minified, +0.28) |
 | limit in `bundle.test.ts` for 0.3.0-beta.5, owner OK 2026-10-28 (`/auto`: CI's Node 22 gzip measures 108.83 KB where Node 25 measures 108.63 KB, so the limit follows CI plus 0.07 KB; the main entry: CI measures 100.55 KB where Node 25 measures 100.46 KB, limit 100.60 KB) | 108.90 KB | 100.60 KB | none |
 | limit in `bundle.test.ts` for 0.3.0-beta.5 with the measured visual checks' counts in telemetry (VISUAL.md section 10), owner OK 2026-11-02: the `session` event's `visual` and `fix` fields grow both entries by 0.06 KB on Node 22 (`/auto` 108.89 KB, the main entry 100.61 KB); the summary counts live in the checks' own chunk | 109.00 KB | 100.70 KB | none |
+| + security fix: `requests.protect` and `requests.ignore` also match the path a server routes on (`normalizeRequestUrl` and the second-form loop in `compileValued`, `src/util/match.ts`; branch `fix/protect-normalised-path`; local, Node 22.23, 2026-12-05, `test/bundle.test.ts` against main `0ad6fcf1` with Live Watch's stub: 109.09 / 100.80 KB) | **109.17 KB** (+0.08) | **100.92 KB** (+0.12) | not measured |
+| limit in `bundle.test.ts` for that fix, owner OK 2026-11-18 (a 0.1 KB raise; `/auto` stays under main's 109.20 KB) | 109.20 KB | 100.95 KB | none |
+| 0.3.5 as released (main `37a8179b`; local, Node 22.24, 2026-12-25, `test/first-load-size.mjs`) | 109.20 KB | 100.94 KB | not measured |
+| + React state in production builds that drop component names, two copies of GenClass on one page, secrets copied into state, a copy of state that ends (`src/discover/react.ts`, `src/state/fields.ts`; branch `fix/react-unnamed-components`, §33; same measurement) | **109.78 KB** (+0.58) | **101.06 KB** (+0.12) | not measured |
+| limit in `bundle.test.ts` for that fix, **pending the owner's OK in the pull request** | 109.84 KB | 101.17 KB | none |
+| + 1.0.0, the code that writes a situation down (facts, texts, questions) comes with Reflex's file or as `dist/situation/index.js` (local, Node 22, 2026-12-24, before round 2's actions; the same method on the state before it: 109.26 / 101.50 / 138.83 KB) | **94.84 KB** (-14.42) | **87.06 KB** (-14.44) | **124.81 KB** (-14.0) |
+| + round 2 of 1.0.0 (repeats of failed writes, a second press, pushed messages, uncaught errors, moments while the engine loads), and the text model's code and the flow expectations out of the script-tag file (local, 2026-12-25, `test/first-load-size.mjs` and gzip -9; limits unchanged) | **105.97 KB** (+11.13) | **96.57 KB** (+9.51) | **109.14 KB** (-15.67) |
+| the same on 0.3.6: reports that wait for what the page does with a response (`src/runtime.ts` `lookAtAnswer`; branch `design/stale-report-wait`, §34; Node 22.23, 2026-12-26, `test/first-load-size.mjs` against 0.3.6's 109.78 / 101.06 KB) | **110.36 KB** (+0.59) | **101.66 KB** (+0.59) | not measured |
+| limit in `bundle.test.ts` for it, owner OK 2026-12-26 | 110.42 KB | 101.72 KB | none |
+| 1.0.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | 108.74 KB (+0.54 over 1.0.0 before) | 98.87 KB (+0.54) | 111.92 KB (+0.58) |
+| + 1.0.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.19 KB** (+0.45) | **99.34 KB** (+0.47) | **112.41 KB** (+0.49) |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the
@@ -538,7 +553,7 @@ about 4 KB (by difference, not measured on its own) out of every first load. The
 splitting and carries the flow layer inline.
 
 **Telemetry volume** (`packages/runtime/test/telemetry.test.ts`, "an hour at the built-in model's maximum rate"; the
-setup of §8: one page, 1,800 decisions from a scripted decider at p = 0.97, observe mode, situation text off, every
+setup of §8, up to 0.3.3: 1.0.0 sends at most 30 detections a minute with their records and counts all; one page, 1,800 decisions from a scripted decider at p = 0.97, observe mode, situation text off, every
 request body counted). Since `738a05b` detections, near-misses (a top diagnosis other than `expected`), actions and
 vetoes are never sampled or capped; only routine decisions are (`decisionSample: 0.25`, `maxDecisions: 200`
 routine records per page load):
@@ -796,7 +811,8 @@ real in `bench/visual/labels.json` and the demo is left alone. The same zero fal
 **Public sites.** 40 home pages (`bench/visual/sites.json`): documentation, news, government, SaaS, shops, code hosting,
 an encyclopedia, design sites. One load per site and configuration, no clicks, no forms. Dark loads count only where
 the site has a dark design. Each finding was looked at from its element crop in the CI artifact; sites are not named
-here.
+here. From 2026-12-16 the five government sites are excluded (GenClass does not check government websites) and the
+public set is 35; the runs below were measured on the 40 and stay as measured.
 
 | run | sites measured | loads counted | findings | per load | confirmed real | check errors | unconfirmed |
 |---|---|---|---|---|---|---|---|
@@ -1560,3 +1576,602 @@ Also: five adjacent `[redacted]` in a state value against 199 characters took ov
 **Report text.** On the hunts' Notes at 900 ms the sample before named "2m", "8", "3m", "Loading..." and never the differing "Maple note" row; the lists are now in reading order and the headline names the row. On planted pages the headline names the planted line in **48 of 48** sessions with a verdict (that it shows "Last synced 3 days ago", which the baseline does not; that form field "el-id-*-33" is "default one"; that requests sent to "POST /api/save" are "(absent)", "1" in the baseline). The Notes report itself cannot be shown again without its app.
 
 Caveats: one machine, seeds 1 to 6 only, other agents running on it (load 4 to 11). The stored rescoring reads text, not the runs: the limits above apply, and it says nothing about the new baseline. A page check is the hunt's own and narrow: a run it calls right can differ for a real reason (`rename-two`, `new-session`), and "false" means by that check. Real apps with the new baseline: OpenCode only, one build, the review's four scenarios. Not run: n8n, Open WebUI and Langflow with the new load (no installs, no room), the demos (each has its own runtime and shell on the page, so the harness's injected one would make two), the model suite, `realapps/`.
+
+<a id="lite-install"></a>
+
+## 28. Lite install: GenClass loaded after the page (train VM, 2026-11-11, `@genclass/runtime` 0.3.0-beta.6)
+
+**Cost only.** Observe mode took no action and nothing here is a detection rate, so no recall or false-intervention
+rate applies. What a page pays when GenClass is not in its first load but loaded after the `load` event, in an idle
+callback, on a share of page loads (the package README's "Lite install"), against the first-line import and against no
+GenClass. Harness: `bench/late-load/run.mjs`.
+
+**Method.** One app, `templates/angular` (Angular 22.2.6, server rendering and hydration, `HttpClient` on its fetch
+backend, production build with `ng build`, served by its own Express server), with `@genclass/runtime` 0.3.0-beta.6
+from npm. Four builds that differ only in `src/main.ts`: no GenClass; the template's first-line
+`import "@genclass/runtime/auto"`; the README's loader with `import("@genclass/runtime/auto")`; the same loader adding
+the script tag (the jsDelivr URL, answered from the installed package's `dist/`). The loaders carry two
+`performance.mark` calls and a handle on the runtime for the harness. The loader's draw (`Math.random() < 0.05`) is
+forced each way, so each loader build is visited sampled and not sampled: six kinds of visit. Every GenClass arm ran
+observe mode with `model: { preload: "lazy" }`, and the model never loaded (no situation was salient; every other
+host was blocked and none was asked for). Playwright 1.63.0, headless Chromium 153.0.8010.12, a 390×844 viewport,
+4× CPU throttling, a new browser context (cold cache) per visit, one discarded visit per arm, then 9 visits per arm
+in turn; medians, with the range in brackets. The page is opened under a name that is not a development host
+(`bench.example.com`, mapped to the loopback address and treated as a secure origin), so the runtime's
+development-host defaults do not apply. A visit: load, wait 6 s, read the numbers, then type three letters twice
+into the starter's search box (six keystrokes 80 ms apart, six requests answered in 50 to 900 ms each), wait, read
+again. Node 24.22.3 on the train VM (64 cores, so 4× throttling is not a slow phone).
+
+**Builds** (browser JavaScript, gzip -9; KB are 1,024 bytes, as in §10):
+
+| | no GenClass | first-line import | loader with `import()` | loader with the script tag |
+|---|---|---|---|---|
+| first load (the one file the page names) | 80,182 B (78.30 KB) | 190,785 B (186.31 KB, +108.01 KB) | 80,108 B (78.23 KB) | 80,448 B (78.56 KB, +266 B) |
+| every file the build wrote | 80,182 B in 1 file | 353,768 B in 13 files | 353,947 B in 14 files | 80,448 B in 1 file |
+| fetched after `load` on a sampled visit | | | 110,831 B (108.23 KB), 1 file, the app's origin | 132,385 B (129.28 KB; 387,715 B minified), `genclass.global.min.js` |
+
+The `import()` build's first load came out 74 B smaller than the build without GenClass although it holds the
+loader's lines: with a lazy chunk in the build the bundler names things differently, and that moves the gzip size by
+more than the loader adds. Read it as "within 0.3 KB either way".
+
+**Visits** (ms unless said; the two "not sampled" columns are the loader builds on a visit the draw leaves out):
+
+| | no GenClass | first-line import | `import()`, sampled | `import()`, not sampled | script tag, sampled | script tag, not sampled |
+|---|---|---|---|---|---|---|
+| load event | 94.2 [91.2..98.8] | 159.0 [158.1..163.4] | 94.0 [91.5..96.7] | 92.3 [90.7..94.5] | 92.7 [92.0..95.2] | 93.5 [90.4..95.5] |
+| LCP (and FCP) | 40 [40..44] | 40 [40..44] | 40 [40..44] | 40 [40..44] | 40 [40..40] | 40 [40..44] |
+| blocking time before `load` (long tasks' time beyond 50 ms) | 5 [3..8] | 70 [68..72] | 5 [4..7] | 5 [4..5] | 5 [4..6] | 5 [3..5] |
+| long tasks after `load`, before the typing | 0 | 0 | 0 | 0 | 1, of 68 [67..68] | 0 |
+| script time up to 6 s after `load` | 18.2 [16.5..20.5] | 84.5 [82.1..85.8] | 60.1 [59.2..62.1] | 17.9 [16.8..18.7] | 87.0 [86.1..88.3] | 18.5 [17.1..19.3] |
+| the loader starts / GenClass is installed, after navigation | | | 100.8 / 154.7 | | 100.2 / 182.1 | |
+| JavaScript files before / after `load` | 1 / 0 | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 1 | 1 / 0 |
+| script time while typing (six keys, six requests) | 23.3 [21.0..26.0] | 49.1 [45.2..50.9] | 48.5 [47.6..50.8] | 23.8 [22.5..43.2] | 48.7 [44.1..50.0] | 21.7 [20.8..23.6] |
+| slowest input event (Event Timing, 8 ms steps) | 16 | 32 | 32 | 16 [16..24] | 32 | 16 |
+| long tasks while typing | 0 | 0 | 0 | 0 | 0 | 0 |
+| main-thread JS heap after GC | 2.6 MB | 3.3 MB | 3.3 MB | 2.6 MB | 3.3 MB | 2.6 MB |
+| requests in `summary().requests`, of the app's 6 | | 6 (6 answered 2xx) | 6 (6) | | 6 (6) | |
+| detections, likely and possible | | 0 | 0 | | 0 | |
+| diagnostics requests to genclass.dev | 0 | 1 | 1 | 0 | 1 | 0 |
+
+Script and heap figures are Chromium's `Performance.getMetrics` (`ScriptDuration`, `JSHeapUsedSize`); long tasks, LCP
+and input events come from `PerformanceObserver` in the page; `summary().requests` was read after every cost number
+(it needs the measured checks' chunk, loaded by `rt.checkNow()`).
+
+What the tables say:
+
+- **A visit the loader leaves out is the build without GenClass**, in every row.
+- **On a sampled visit nothing moves before `load`** (load event, LCP, blocking time, the one file fetched). The
+  first-line import moves the load event by about 65 ms here and adds 65 ms of blocking time.
+- **The cost comes after `load`**: 41.9 ms more script than without GenClass up to 6 s after `load` with `import()`,
+  in tasks under 50 ms, and 68.8 ms with the script tag, 68 of them in one task (the first-line import: 66.3 ms,
+  before `load`). The script-tag file is larger than the `/auto` chunk (129.28 against 108.23 KB) and is one classic
+  script.
+- **Interactions cost the same as with the first-line import** once GenClass is installed: about 25 ms more script
+  over the six keystrokes and their requests (about 4 ms each at 4× throttling), and the slowest input event at 32 ms
+  against 16 ms.
+- **Started late, the runtime saw every request** the app sent after it (6 of 6, `HttpClient` on fetch), with no
+  console error and no runtime error in any visit. Nothing was detected in any GenClass arm: the starter's stale
+  typeahead writes to an Angular signal, and signals are not discovered with any install (package README,
+  "Automatic state discovery").
+
+Two earlier runs of four of these arms the same day (the script-tag loader written with `dataset`, 9 visits each)
+agree: load event 88.2 / 149.2 / 87.5 ms and 87.3 / 148.2 / 87.2 ms for no GenClass / first-line import / script tag
+sampled, the long task after `load` 63 and 62 ms.
+
+**What a late start cannot see, by design, not measured here.** Requests and errors before it starts. A `fetch`
+reference the app saved before GenClass loaded. The app's state: automatic state discovery hooks React when
+`react-dom` is evaluated and Redux and Zustand stores when they are created (`src/discover/react.ts`, `redux.ts`), so
+a runtime started after them finds none, and without state there is no stale-response detection; what is left comes
+from the network and user input. The visits the draw leaves out.
+
+**Not measured.** The download's time on a real network (the files were answered locally) and the 13 MB model
+download and its memory when a situation does load it (§25). Real phones and slow devices, where the script time is
+longer and the script tag's task with it. React, Vue, Svelte and plain-HTML apps, a larger app (this one ships 78 KB
+of JavaScript and loads in under 100 ms throttled), Firefox and Safari. `guard` and `heal` started late. Whether
+GenClass finds anything on a late start in an app whose state it can see: recall and false reports are not measured
+for this install.
+
+<a id="live-watch"></a>
+
+## 29. Live Watch: the recorder's cost (development Mac, Node 22, 2026-11-29, branch `feat/live-watch`)
+
+| what | measured |
+|---|---|
+| the recorder, `dist/watch/index.js`, minified + gzip (esbuild 0.25) | 5.94 KB (raw 25.0 KB unminified) |
+| the recorder with carried stylesheets (2026-11-30, branch `feat/watch-inline-css`; `esbuild --bundle --minify` of `src/watch/index.ts`, gzip -9) | 6.90 KB; main at 862df570 (beta.8 with the bot filter): 6.49 KB, so +0.41 KB; the first load is unchanged |
+| masking one text of 200,000 characters without a space or an `@` (2026-12-23, branch `fix/watch-phone-mask`, Node 25.6.0, one run): a run of digits; `+123` repeated | 27.5 s and 21.2 s in 0.3.2; 35 ms and 33 ms after (the e-mail pattern read the text again from every character) |
+| the recorder with typed text, addresses and attributes cleaned (2026-12-23, branch `fix/recording-typed-text`, `esbuild --bundle --minify`, gzip -9) | 16.3 KB (36.3 KB minified); before, at 415e51ad: 9.44 KB (21.7 KB), so +6.9 KB in the lazy chunk (of it 2.9 KB for the memory of typed text and the wider cleaning of styles and addresses); the first load is unchanged |
+| the first copy of a page of 2,000 made-up rows (about 18,000 nodes) in headless Chromium, three runs each | nothing typed: 47 to 52 ms of work in 6 slices, worst slice 8.3 to 11.0 ms, 129.0 KB sent; at 415e51ad: 23 to 31 ms in 3 slices, worst 8.1 to 14.6 ms, 138.2 KB. With 5,000 characters typed before: 61 to 63 ms in 7 slices, worst 11.9 to 14.4 ms; with 100,000: 61 to 88 ms in 7 to 10 slices, worst 10.9 to 13.2 ms |
+| one batch of 2,800 added nodes, in the observer (same page, 2 runs with nothing typed, 2 with 100 texts) | 18.6 to 21.7 ms |
+| a key press in an editor that holds 944,000 characters, the recorder's own work in the event handler | 0 to 7 ms |
+| rrweb 2.2.2's recorder, `@rrweb/record` `umd/record.min.js`, gzip -9 | 24.1 KB (77.8 KB minified); rrweb with its player 87.9 KB |
+| first load, `/auto`, minified + gzip (test/bundle.test.ts method) | 108.96 KB without the stub, 109.09 KB with it (+0.14 KB) |
+| first load, main entry `GenClass.init({})` | 100.68 KB without, 100.80 KB with (+0.12 KB) |
+
+Checked end to end on the same Mac (Chrome, `wrangler dev`, a three-page local test shop): a visit was recorded and
+played back, its typed search and an e-mail address in the page's text arrived as dots and a password field empty; three
+headless visitors (desktop 1280x800, phone 390x664, desktop 1440x900, Chrome's own headless mode) streamed to Live Watch
+once someone was watching. Not measured yet: replay fidelity on real apps (pixel comparison on the demos, templates and
+`realapps/`), the copy's slice times on heavy pages, chunk sizes per minute of a real visit, and the collector's cost per
+visit. This is not a detection feature: there is no recall or false-intervention rate to report.
+
+## 30. Cyber Safe replay (live OSV and CISA KEV, 2026-12-07)
+
+Live OSV + CISA KEV (1,814 entries), `telemetry-worker/test/cyber-replay.live.test.ts`. Recall: 16/16 known-vulnerable
+package versions flagged, 4/4 KEV-listed ones marked exploited, 8/8 attacked products flagged. False alarms: 0/13 newest
+releases, 0/4 made-up products. Lead time before CISA confirmation: median 1 day (n = 3). Details: `docs/cyber-safe/README.md`.
+
+
+## 31. Reflex, the new default decision engine (1.0.0; development Mac, Node 22, Chromium 153 and 159, 2026-12-26)
+
+The runs of this section were made while this release was still numbered 0.4.0. 1.0.0 is the same code: apart from the version
+itself every file of the package's `dist/` is the same.
+
+"1.0.0" decides with Reflex 1.1.0, the network in `packages/runtime/src/reflex` (439,552 parameters of 6 bits, 351 numbers as input).
+"0.3.5" decides with the text model (`r17-0.2.0`, 8.8M parameters). Training code: `training/reflex/`.
+
+**What the numbers are of.** Whole visits are played in Chromium with a simulated visitor, server and network, the same visit once
+without GenClass and once with each build. *Damage* is what page and server lack at the end and on the way, errors shown and time
+lost. For single decisions, the same moment was replayed with every action that was possible: *improvement taken* is the share of the
+improvement the best action would have given, and a repair that makes things worse counts against it. *Healthy touched* is the
+false-intervention rate: the share of moments where doing nothing was best and GenClass acted anyway. *Ended worse* counts decisions
+that cost one unit or more. In brackets: 95% range, apps drawn again.
+
+**One exam.** Its rules were written down before this network existed. The apps in it were used for no network and no threshold: 35
+small apps built with real libraries (Lit, SWR, Vue, React, jQuery and others; 24 of them written and sealed for this), and simulated
+apps of kinds held out for it. It was scored once. **One thing was changed because of it:** 5 of the 11 presses that GenClass had
+wrongly kept from a page were a "next month" button, so a second press of the same control is not asked about any more after one
+that only read something. That takes nothing but skips away. The tables are of the code after it; before it, `heal` as installed was −9.6% damage, 21 visits made right and 5 broken.
+
+### Whole visits (910 visits to 35 apps, `balanced`)
+
+| build, mode | end wrong without GenClass, right with it | end right without, wrong with it | damage |
+|---|---|---|---|
+| 0.3.5, `heal`, one line installed | 4 of 511 | 7 of 399 | −0.2% (−1.2 to +0.9) |
+| 1.0.0, `guard`, one line installed | 8 | 3 | −2.3% (−3.8 to −0.8) |
+| 1.0.0, `heal`, one line installed | **21** | 4 | **−9.6%** (−12.5 to −6.6) |
+| 0.3.5, `heal`, stores handed over | 4 | 7 | −0.2% (−1.9 to +1.5) |
+| 1.0.0, `guard`, stores handed over | 10 | 3 | −2.7% (−4.3 to −1.1) |
+| 1.0.0, `heal`, stores handed over | 23 | 3 | −10.9% (−14.1 to −7.6) |
+| 1.0.0, `heal`, `eager`, stores handed over | 24 | 4 | −10.7% (−13.7 to −7.7) |
+
+None of the 57 visits that needed no help got worse. Most visits that end wrong still end wrong: what is left is hard to see from
+outside, or would need a change to the app. The text model's row is kinder than life: its answers came from Node 100 ms after each
+question (a browser took 97 to 127 ms), and it was there from the first moment.
+
+### Decisions (7,607 of them)
+
+| profile, mode | improvement taken: real libraries | simulated | healthy touched: real | simulated | ended worse: real | simulated |
+|---|---|---|---|---|---|---|
+| cautious, guard | 10.3% | 11.9% | 0.05% | 0.06% | 0.12% | 0.06% |
+| cautious, heal | 50.3% | 53.4% | 0.13% | 0.47% | 0.62% | 0.48% |
+| balanced, guard | **32.5%** (20.5 to 43.4) | 19.6% | 0.08% | 0.06% | 0.28% | 0.07% |
+| balanced, heal | **55.4%** (46.4 to 63.3) | 61.8% | 0.47% | 1.13% | 1.03% | 0.79% |
+| eager, guard | 34.7% | 20.3% | 0.13% | 0.72% | 0.31% | 0.11% |
+| eager, heal | 60.9% | 64.4% | 0.64% | 1.63% | 1.18% | 1.12% |
+
+The project's targets are 0.1% (`guard`) and 0.5% (`heal`). `guard` keeps to it at balanced; `heal` does on the apps with real libraries and
+not on the simulated ones. Decisions are not drawn as an ordinary visit has them: there are more rare ones. In the mix of an ordinary
+visit, balanced `heal` takes 42% of the possible improvement on the real libraries, `guard` 11%.
+
+Where it is good and where it is not (balanced, `heal`, share of the improvement taken): second presses 73%, failed requests 65%, late answers
+29% and writes over newer data 26% (both with wide ranges), slow requests 2%, requests before they are sent and broken state nothing.
+
+### Naming the problem (`balanced`, moments from whole visits)
+
+Apps with real libraries: 7,842 moments of 1,384 visits, both models asked about the same ones, each with the thresholds it ships with.
+
+| | text model (0.3.5) | Reflex (1.0.0) |
+|---|---|---|
+| problems named rightly | 45% | **53%** (6 to 12 points more) |
+| right when it names one | 86% | 88% (−0.5 to +3.2 points) |
+| false names in 100 visits | 3.8 | **1.2** |
+
+| of the problems of this kind, named rightly | text model | Reflex |
+|---|---|---|
+| slow (291) | 72% | 97% |
+| failing (1,560) | 73% | 83% |
+| failing for a moment (874) | 45% | 56% |
+| duplicate (1,003) | 18% | 21% |
+| stale (381) | 5% | 6% |
+| inconsistent (191) | 0% | 2% |
+
+The question at a second press (`press`) is new in 1.0.0, and the text model is never asked it. Without those moments the text model names 46% and Reflex 53%, and they are right 86% and 87% of the time. `cautious` names 32% (text model 35%) and is right
+91% of the time (89%), with 0.4 false names in 100 visits (2.1); `eager` 63% (58%) and 83% (80%), with 4.1 (11.9). On the simulated apps Reflex names 57%, is
+right 91% of the time and gives 1.7 false names in 100 visits. Late answers, duplicates found only when the second request leaves, and broken state
+stay hard for both.
+
+### Double orders
+
+A page with an order button, pressed twice by a real mouse, one line installed, in `heal` or `guard`. `observe`, the default, only reports: both orders
+reach the server.
+
+| | presses | second orders that reached the server |
+|---|---|---|
+| 0.3.5, `heal` (its model loaded and ready; 1 of the visits in `guard`) | up to 0.19 s apart, 62 visits (`packages/runtime/test/browser/orders.mjs`) | 61 |
+| 1.0.0, the same modes | the same 62 visits | **0** |
+| 1.0.0, more ways of writing the page (`guard`, and the same in `heal`) | up to 0.18 s apart, 204 visits | 5 |
+| the same pages | 0.24 to 0.28 s apart, 102 visits | 22 |
+
+`orders.mjs` has 6 more visits in which two orders are right (a "+" pressed twice, a second order half a second later, `observe`): both builds let them through.
+
+The 27 of the larger set: a form's button and labels such as "Buy", "Get it" and "Yes please" at 0.24 to 0.28 s, "Place order" at 0.28 s when the server
+answers at once, a handler that waits or reads before it sends when the presses come at 0 to 0.06 s, and "Add to order" from 0.18 s, which people press
+twice on purpose. No visit lost its first order. On recorded visits, each judged by a network that had not seen
+the app, 99% of the accidental second presses on form buttons were kept up to 0.14 s, about 85% up to 0.24 s and about half from there to 0.3 s. A press that comes later than 0.3 s always reaches the page, so it still makes a second order. In the exam, with one line
+installed, `guard` was asked about 346 second presses made by accident and kept 59% of them from the page, and about 176 that were
+meant, of which it kept 6 (3%).
+
+### Framework apps (`compat/`: React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML; 5 seeds; never used for training)
+
+| | without GenClass | text model (0.3.3), `guard` / `heal` | 1.0.0, `guard` / `heal` |
+|---|---|---|---|
+| double submit: two orders on the server | 70 of 70 | 70 / 65 of 70 | **0 / 0** |
+| double submit: server and page both right | 0 | 0 / 5 | **70 / 70 of 70** |
+| double submit named (`observe`) | | 70 of 70 | 70 of 70 |
+| out-of-order response repaired | | 1 (without acting) / 0 of 53 | 0 / 4 of 55 |
+| out-of-order response named (`observe`) | | 5 of 53 | 0 of 55 |
+| correct runs broken or changed | | 0 / 0 of 440 | 0 / 0 of 439 |
+| correct runs with a false finding | | 16 / 17 of 440 | **1 / 0** of 440 |
+
+One of the 440 correct runs went wrong without GenClass too, so 439 are compared. One run in `observe` and
+one in `guard` had a false finding, all of them about slow or failing requests; the round before, on an earlier build, had none.
+
+Late answers stay unrepaired here, and are not named any more either: in these apps each race happens once, and GenClass waits until
+it has seen on that page that it does harm.
+
+### Demos (`demos/`, six pages with a timing bug; never used for training)
+
+| 360 runs | text model (0.3.3), `guard` / `heal` | 1.0.0, `guard` / `heal` |
+|---|---|---|
+| bug happened without GenClass | 44 of 60 | 43 of 60 |
+| GenClass acted, of those | 2 / 2 | 16 / 33 |
+| page right in the end, where it was wrong without | 2 / 2 | 3 / 4 |
+| page wrong in the end, where it was right without | 1 / 1 of 16 | 0 / 2 of 17 |
+| good network, no bug: ended wrong | 0 / 2 of 30 | 1 / 1 of 30 |
+| good network, no bug: a false finding, `observe` / `guard` / `heal` | 2 / 2 / 2 of 30 | 3 / 3 / 2 of 30 |
+
+Few of these bugs are fixed, before and now, and the small numbers include chance: one of the fixed runs in each column is one in which GenClass did nothing, and
+an earlier build of the same day fixed 5 in `heal`, not 4. In 4 of the 10 checkout runs the page created two or three orders without GenClass, and in none with `guard` or
+`heal`; they still count as wrong, because the demo also charges a wrong total. Both runs that
+`heal` ended wrong are the checkout: without GenClass its product list never loads and nobody can order; the retry loads it, and then
+the demo's own bug charges a wrong total. On a good network GenClass acted in 3 of 30 runs (`guard`, and the same in `heal`), all in the search page: it
+dropped answers to older words that came after newer ones, and the page was right. The one that ended wrong there is an answer to a question the app
+asked ("how is the connection": "poor", where "good" was right); `observe` gave the same one.
+
+### Public race-condition pages (EventRaceCommander's and AjaxRacer's test pages, 381 runs)
+
+None of the 13 pages where the order of answers decides is repaired, in `guard` or in `heal`: GenClass did nothing on any page, and nothing
+that was right went wrong. What is new is that it says so: on 5 of the 13 it names the late answer, in 43 (`guard`) and all 45 (`heal`) of the runs of those pages in which the answers came in the wrong order. A wrapper that
+keeps every answer in order passes 11 of the 13; it would also hold up answers on pages where that is wrong, which these pages do not test.
+
+### Correct apps (`packages/runtime/test/browser/harm/`, 416 cases in Chromium)
+
+| | cases | made worse | of these, known and written down |
+|---|---|---|---|
+| the network decides, `heal`, `balanced` | 416 | 11 | 11 |
+| the same, `guard` | 416 | 11 | 11 |
+| the same, `eager` | 416 | 13 | 11 |
+| the same, page loaded with `/auto` | 416 | 11 | 11 |
+| the same, slow computer | 416 | 11 | 11 |
+| the same, with the checks of a visit that only report | 423 | 11 | 11 |
+| every action the engine can take is forced, whatever the network says | 398 | 12 | 11 |
+| `observe` | 416 | 0 |  |
+
+The twelfth page with every action forced is one where one press and a renewal of the login race, and either order can come first: repeated, the build
+before gave the other order in 2 of 9 runs and this one in 0 of 6, so it is chance and not this build.
+
+The known ones are all two renewals of a login at once (see the limits below); the lab has 99 pages on renewals, many written to find what goes wrong. With
+`eager`, on 2 more pages GenClass merged two equal GET requests to an address that hands out something new each time (the next caller in a queue, a
+fresh export): name such an address in `requests.protect`. `observe` changed no page; on 3 it wrote a report line about something that was right.
+
+Double presses, real mouse: 79 of 79 pages as they should be, and 44 of 44 pages where the second press was meant, with no press lost.
+
+### What it costs a visitor (headless Chromium, an empty page with 12 requests, 9 loads each, a fast laptop, files served locally)
+
+| | no GenClass | 0.3.6 (text model) | 1.0.0 (Reflex) |
+|---|---|---|---|
+| downloaded, brotli | 0 | 12,213 KB | 456 KB |
+| ready to decide after, median (range) | | 519 ms (478 to 609) | 27 ms (22 to 30) |
+| one decision, median (longest) | | 81.2 ms (121.7) | 0.20 ms (2.1) |
+| memory of the page's process | 15 MB | 153 MB | 31 MB |
+| work added on the page's own thread, a small page, processor slowed down 4 times | | 42 ms | 58 ms |
+
+The script itself is smaller too: 97 KB instead of 111 (brotli). First load, gzip: 109.2 KB with `/auto` (0.3.6: 109.8), 99.3 KB for the main entry (101.1), 112.4 KB for the script-tag file (about 129). Reflex downloads
+less, is ready sooner and needs less memory, but the page's own thread has a little more to do: the text model works in a worker. The first decisions on a page of a real app took
+3 ms (median; 8 at most), later ones less.
+
+### Uncaught errors, and what goes wrong while Reflex loads (2026-12-25)
+
+Two things that were never said: an uncaught error or unhandled rejection, and a problem before Reflex's files were there
+(guard and heal: none; observe: only what happened after the file that reads situations had arrived). Both are report lines
+now; nothing else changes: no action, no hold, no new telemetry. Measured with the network before 1.1.0, "before" and "now" alike.
+
+**False lines on visits without planted trouble** (336 visits to 168 apps built with real libraries, held-out apps left out,
+in Chromium, network calm, seeds from 98,107,700; "late" holds Reflex's file back for 2.5 s):
+
+| report lines | before | now |
+|---|---:|---:|
+| observe | 59 | 59 |
+| observe, late | 56 | 58 |
+| guard, late | 56 | 58 |
+| heal | 61 | 61 |
+| heal, late | 57 | 59 |
+| error lines, any of these | 0 | 0 (no visit had an uncaught error) |
+
+The two more are the same two lines that observe gives, before and now, when the file is there in time (a write over a
+pending edit, a write from an older request), so a late file adds no false line that a timely one does not. They are in 2 of
+336 visits (0.6%). One line of a timely start stays missing: an answer known to be late only by comparing overlapping requests, which
+Reflex's file does itself.
+
+**The gain, on visits with the usual mix of networks** (336 visits, seeds from 98,112,300: calm, normal, degraded, flaky,
+storm). With the file in time, observe gives 45 lines about the first 2.5 s:
+
+| | before | now |
+|---|---:|---:|
+| of these 45, given when the file is 2.5 s late (observe, guard and heal each) | 0 | 45 |
+| lines about that time that a timely file does not give | 0 | 0 |
+| visits with an uncaught error of which one is told, observe / guard / heal | 0 of 2 / 0 of 3 / 0 of 4 | 2 of 2 / 3 of 3 / 4 of 4 |
+| "Flagged a duplicate error" lines, one per repeat of one error | 38 | 0 (one line, the count goes on) |
+| all lines, observe, late | 1,124 | 1,132 |
+| visits that end with another damage score than before (observe; guard, late; heal, late) | | 0; 0; 0 |
+
+Two apps had an uncaught TypeError in guard or heal only: GenClass's own, with axios over XHR. It is fixed (`test/xhr-actions.test.ts`).
+
+**What went wrong on the way.** The first build called a "+1" pressed twice or three times on purpose before the file was there a duplicate, in 16
+of 16 visits to a small page (and once in the 336 above): that the page had counted the first press is seen only at that
+moment. The numbers on the page are noted at such presses now: 0 of 24. An accidental double press on such a page, 110 ms
+apart, stays a possible one in observe, as it is when the file is there.
+
+**What a second look found, and what was changed for it** (same day; the tables above are of the code after it). The
+first version told a failing request once and was then silent about it for a minute, also when the file was there: ten
+lines of the 336 rough visits were missing (one "duplicate", one "conflict" and eight failures); they are back, and no
+other line changed. It called a rejection that the page looks at after a pause of its own (0.45 s and more) an error,
+one that still waited when the visitor left the page, and, with React 18's development build, an error that a boundary
+takes; it put a token from the page's address into the line, and left passphrases, lists behind "secret", e-mail
+addresses in button texts and the like in it. Each has a test now (`test/errors.test.ts`,
+`test/loading-moments.test.ts`).
+
+**Fifteen small pages, each in three modes** (`test/browser/first-seconds.mjs`, real Chromium): 45 of 45 right now
+(three runs each); five of the pages came with the second look, and the version before it gets 14 of those 15 wrong
+(one run each). The line of an unhandled rejection comes 0.75 to 1 s after it. The first try at the pause predicted
+when the page's timer would fire and was wrong in 2 of 6 visits on a busy laptop; now the timer itself says so.
+
+A press that sends a write while the file loads costs what it cost before on a page of 30,000 elements (about 1 ms, the
+first one about 11; the first version: up to 22 ms each), because a page of more than 8,000 elements is not read.
+
+The 49 tests of correct apps (`test/reflex-correct-apps.test.ts`) give the same 33 lines before and now. The work for it is
+small: noting a moment takes about 0.01 ms, putting one back 0.4 to 2.1 ms on a trace of 1,200 moments (Node, one laptop), in
+slices of 8 ms; the first load grows by 5.5 KB, with `/auto` and with the main entry.
+
+### Limits of these numbers
+
+- Four things were changed after the exam. One (above) only stops GenClass from asking, and both results are told. The others are when a login
+  renewal is shared, that `observe` waits with a report about a response until it sees what the page does with it (§34), and what is told when a
+  page is left (§35). The same 910 visits were run again after each of them: after the first every count was the same, after the others every visit was the same.
+- The 24 sealed apps were written for this test, by the people who wrote GenClass. No customer's page was part of a test.
+- Everything ran in Chromium on one machine.
+- Of 399 visits that would have ended right, 4 ended wrong with `heal` (0.3.5: 7). The goal was at most 1.
+- When several requests are refused at once and each renews the login, `guard` and `heal` send one renewal only where each earlier one on the page
+  used up its token and the login had worked for several requests. The first time on a freshly loaded page, with a login kept in a cookie and wherever the
+  answer shows no new token, a second renewal can still end the session, as without GenClass.
+- Waiting has a price, and eleven pages of the lab show it. At such an address the second renewal waits for the first, 3 s at least. When the first is
+  broken off meanwhile (`XMLHttpRequest.abort()`), or fails after the server used the token up (a dropped connection, a 503), the second is sent late, and a
+  server that takes two renewals at once, but no late one, refuses it: 4 pages end signed out. When the first takes longer than the second waits: 2 pages end
+  signed out, and on 2 a part of the page gives up. Where a server changes the token only now and then, the second one waited for nothing, and an app that
+  gives up after a time of its own can miss the answer: 2 pages. Where a login is good for one call only and the page also sends it to addresses that do not
+  look at it, it seems to last, and is shared: 1 page.
+- Seven of eight names are right. The eighth is a real problem with the wrong name, or no problem at all.
+- Start with reports (`observe`), then `guard`.
+
+## 33. React state in production builds, and what a test run could not check (development Mac, Chromium 153 through Playwright 1.63.0, 2026-12-25, branches `fix/react-unnamed-components` and `fix/playwright-unchecked-runs`)
+
+"Before" is the released runtime 0.3.5, or 0.3.4 where a table says so: the two differ in `src/telemetry`, `src/watch`,
+one line of `src/runtime.ts` and the version, not in how state is found or judged. "After" is the runtime branch, packed
+and installed in every project. React 19.3.1 unless it says otherwise.
+
+**Headline.** Vite 8.4.4 and later, webpack 5.114, Rsbuild, Parcel and Next.js 16.2 and later with Turbopack drop the
+name of some components, and 0.3.5 records no state for a component without one: on 29 small pages with the state in the
+root component it saw none. Now it sees all 29. On the 9 buggy ones the real model reports 20 of the 45 runs that ended
+wrong (10 before); on the 20 correct ones it reports 23 of 160 visits in observe (0 before, because it saw nothing).
+Those are the rates GenClass already had in builds that keep names: 20 of 45 and 25 of 160 with 0.3.4 on Vite 8.4.3. No
+action ran on a correct page and no visit of one ended wrong.
+
+**Which components are seen**, in the default production build of one app with 20 kinds of components that hold state,
+each changed once (an error boundary's state is left out on purpose and not counted):
+
+| build | names dropped | seen before | seen after | late search answers judged, of 2 a load |
+|---|---|---|---|---|
+| Vite 8.4.6 | 8 | 12 | **18** | 0 → 2 |
+| Vite 8.4.3 | 5 | 15 | **18** | 2 → 2 |
+| Vite 7.3.8 | 5 | 15 | **18** | 2 → 2 |
+| webpack 5.114.4 | 8 | 11 | **18** | 0 → 2 |
+| webpack 5.113.0 | 5 | 14 | **18** | 2 → 2 |
+| Rsbuild 2.3.10 | 8 | 11 | **18** | 0 → 2 |
+| esbuild 0.28.2 | 5 | 15 | **18** | 2 → 2 |
+| Parcel 2.16.4 | 8 | 12 | **18** | 0 → 2 |
+| Next.js 16.5.3, Turbopack | 9 | 11 | **18** | 0 → 2 |
+| React Router 8.5.5 framework mode, Vite 8.4.6 | not counted | | | 0 → 2 |
+
+The two never seen are `forwardRef` components without a `displayName`. The last column is a one-component search app
+with a stand-in decider, three loads: whether the question is asked at all, not a catch rate. On three routes of the
+Next.js app 1 of 6 components was seen before and 5 after: the sixth is the second use of one component on a page, and a
+component without a name gets one store.
+
+**The real model on 29 pages** (genclass-runtime-r17 2.0.0-rc4t, q8, WASM with one thread; Vite 8.4.6; 20 correct and 9
+buggy pages; 8 visits each, 5 of them with the answers out of order; the same words, clicks and delays in every row):
+
+| | 0.3.4 | after | 0.3.4 on Vite 8.4.3 (names kept) |
+|---|---|---|---|
+| pages whose state is seen | 0 of 29 | **29 of 29** | 29 of 29 |
+| correct pages, observe: visits with a report (at 0.90 and up) | 0 of 160 (0) | **23 of 160 (4)** | 25 of 160 (6) |
+| correct pages, guard: visits with a report | 0 of 160 | **5 of 160** | 9 of 160 |
+| correct pages, guard: actions; visits that ended wrong | 0; 0 | **0; 0** | 0; 0 |
+| buggy pages, observe: runs that ended wrong and were reported | 10 of 45 | **20 of 45** | 20 of 45 |
+| buggy pages, guard: the same | 10 of 45 | **13 of 45** | 13 of 45 |
+| buggy pages, guard: runs that ended wrong | 45 of 72 | **45 of 72** | 45 of 72 |
+| guard: answers held for a decision, correct pages | 0 | **62, median 97 ms, longest 121 ms** | 62 |
+| guard: second submits joined to the first (runs) | 12 (5) | **6 (4)** | 6 (4) |
+
+- Seeing state makes GenClass right and wrong more often, like everywhere else. The wrong reports are "stale" for an old
+  answer that the page itself ignored, and "duplicate" on one page in guard. All 47 "stale" reports on correct pages
+  were about an answer that then wrote nothing to the page's state, all 18 on buggy pages about one that did. No rule
+  uses that yet. Reports of a "slow" request are not in the table.
+- Guard repaired none of these pages, before or after. It joins fewer second submits than before, as many as in the
+  build that keeps names. These pages were made for this question; the shares are not rates for real apps.
+
+**Does it record what really changed?** Random components (state in objects, lists, `Map`, `Set`, reducers, refs; with a
+name, a minified one, a `displayName` or none; one to five of each on a page) and random actions, 240 pages a row, next
+to an independent copy of the state after every commit:
+
+| | real changes | recorded before | recorded after | recorded before, now lost |
+|---|---|---|---|---|
+| production | 3,602 | 2,053 (57%) | **2,728 (76%)** | 0 |
+| production, lists and objects also changed in place | 3,465 | 1,894 (55%) | **2,497 (72%)** | 0 |
+| production, every component named | 3,569 | 3,138 (88%) | 3,138 (88%) | 0 |
+| development | 3,602 | 2,053 (57%) | 2,053 (57%) | 0 |
+
+Of the 874 changes not recorded in the first row, 822 are what the rules leave out: more than three copies of a
+component, more than one of a component without a name, a `forwardRef` without a name, a change to `undefined`. Of the
+other 52, 46 are in components named like a framework's own (`Link`, `Image`), which GenClass skips where the build
+keeps names. Development builds still record no component without a name, because there it is written that way in the
+source. Random typing in password, card and code fields that a component copies into its state, 1,200 pages: the secret
+could be read in the history on **95 before, 0 after**.
+
+**With UI kits** (21 pages: Ant Design, Chakra, Headless UI, Mantine, MUI, React Aria, React Flow, Recharts, shadcn,
+TanStack Table 8, Motion, React Router; Vite 8.4.6; 0.3.4 before): 194 of 284 kinds of app components have a store
+before, 235 after, none lost; stores of library parts 446 and 467; no page errors. **State that ends the page:** a table
+with TanStack Table 9 and Ant Design's `TreeSelect` crash the tab with 0.3.5; both work now, with 5 and 12 MB of memory
+in use.
+
+**Two copies of GenClass on one page** (an app that starts it from npm, in a `@genclass/playwright` test): on 22 pages
+in React 16, 17, 18 and 19, every page does what it does without GenClass. When the copy that starts first is the new
+one, both copies name every answer that wrote state (24 to 26 of them); one of 0.3.5 names 3 or 4 of them in React 18
+and 19. Neither ever named a wrong one.
+
+**Cost.** GenClass's own time in one React commit, median and p95 in ms, 3 runs of 3 s each, production React:
+
+| page | 0.3.5 | after | after, state in the root component |
+|---|---|---|---|
+| 1,000 linked tree nodes, one opened per click | 501.6 / 504.9 | **34.4 / 38.5** | 34.9 / 39.9 |
+| live table of 10,000 rows, 20 updates a second | 0.30 / 0.42 | 0.32 / 0.45 | 0.34 / 0.44 |
+| form of 200 fields, typing | 0.55 / 0.75 | 0.58 / 0.84 | 0.54 / 0.91 |
+| table of 10,000 people, search and sort | 1.55 / 31.8 | 0.83 / 31.9 | 0.91 / 30.5 |
+| 60 widgets and a list of 10,000 orders | 0.32 / 0.58 | 0.36 / 0.49 | 0.36 / 0.51 |
+
+No long task on any of them after; the tree had one per click before. The first load grows by 0.58 KB (`/auto`) and 0.12
+KB (main entry), in section 8.
+
+**Playwright.** A React app with a bug and its fix on three pages (a search, a detail view, a double order), seeds in
+which the run was flagged, `@genclass/playwright` 0.1.1 with runtime 0.3.4 before, both branches after:
+
+| | before | after | fixed pages, before and after |
+|---|---|---|---|
+| dev server, the app starts GenClass itself: search, detail, order | 0 of 4, 0 of 4, 4 of 4 | **6 of 6, 4 of 6, 6 of 6** | 0 of 12, 0 of 18 |
+| Vite 8.4.6 production build: the same | 0 of 4, 0 of 4, 4 of 4 | **4 of 4, 1 of 4, 4 of 4** | 0 of 12, 0 of 12 |
+| a page whose Content-Security-Policy keeps GenClass's second file out, in a window of its own (package branch, runtime 0.3.5) | 0 of 2 | **38 of 40** | 0 of 40 |
+
+The detail view goes wrong only under some seeds. In 24 more, the page showed an older answer last in 5, and those 5
+were flagged: none missed, none false, and none of 24 on the fixed page. In the first row nothing in the report said
+that search and detail had gone unchecked; with a runtime that cannot check them it now says so. Where every test was
+checked and chaos held a request, the report is the same as 0.1.1's byte for byte (1,968 made-up runs). On 25 kinds of
+pages the tests see the same events, DOM and screenshot as without GenClass.
+
+**Older data over newer data (`overwrote-newer`), correct pages next to buggy ones.** Production builds in Chromium, a
+run per seed with delays up to 600 ms, before and after the rule for what counts as newer (AGENT.md section 2) changed.
+"Before" is this branch without that rule. Truth is what the page showed, read by a script that knows nothing of
+GenClass:
+
+| pages | flagged before | flagged after |
+|---|---|---|
+| a to-do list as in TanStack Query's guide, correct | 6 of 6 | **0 of 6** |
+| nine correct pages: TanStack Query (polling, optimistic update, pages), RTK Query, React Router, React 19 actions, react-hook-form | 12 of 36 | **0 of 36** (0 of 27 without delays) |
+| a shop with seven flows, correct | not run | **0 of 28** |
+| the same shop with four bugs: runs that went wrong on the page | not run | **15 of 15**, and 0 of the 13 that did not |
+
+**Not checked:** Firefox and WebKit, Windows, Bun, the Rspack CLI, the bundler table with React 18, Playwright versions
+other than 1.63, 1.50.1 and 1.40.1, and the GitHub App against github.com (its tests use a stand-in).
+
+## 34. Reports that wait for what the page does with a response (development Mac, Chromium through Playwright, 2026-12-26, branch `design/stale-report-wait` on 0.3.6)
+
+In observe a report about a delivered response now waits until the page wrote state from it, or about a second; one the
+page wrote nothing from becomes a possible one that says so (CONTRACT.md section 8; why, the replayed measurements and
+the pages: [STALE-REPORT-WAIT.md](STALE-REPORT-WAIT.md)). Model genclass-runtime-r17 2.0.0-rc4t, q8, WASM, one thread, in its
+Worker; 34 small React pages in production builds, 8 visits each, 5 of them with answers out of order; 272 visits, none failed,
+no page error, no action ran. "Before" is what the same answers of the model gave without the wait, in the same visits.
+Reports of "slow" are left out.
+
+| pages | visits | with a report, before | with one that stays as it was | with a likely one, before | now |
+|---|---|---|---|---|---|
+| 12 new correct pages | 96 | 44 | **10** | 8 | **0** |
+| 6 correct pages of the 29 | 48 | 21 | **0** | 6 | **0** |
+| 9 new buggy pages, visits that ended wrong | 43 | 32 | **32** | 8 | **8** |
+| 2 buggy pages of the 29, visits that ended wrong | 10 | 8 | **8** | 2 | **2** |
+| buggy, writes each answer with `innerHTML`, visits that ended wrong | 5 | 5 | **0** | 1 | **0** |
+| buggy, answers go through a queue and an interval, visits that ended wrong | 5 | 5 | **5** | 5 | **5** |
+
+On correct pages, visits with a likely report went from 14 to 0 of 144 (10% to 0%); on pages with a bug none of the 40
+wrong visits with a report lost it, and none of the 10 with a likely one, except on the page that writes `innerHTML`,
+which GenClass cannot see: its reports stay as possible ones. **The number of visits with any report did not change**: 100
+of the 128 reports on correct pages are now possible ones that say "The page wrote nothing from this response.". What
+stays wrong is two pages that note a late answer somewhere (a cache by query, a loading count): 21 reports, and 7 about
+writes. The other three pages (a poll, an answer shown 1.5 s later) had no such report before or after. In 112 of the 115
+reports about an answer the page wrote, it had written before the model answered, so the report came at once.
+
+An earlier build of the branch, with the model inline on the main thread (the pages had no worker file then), gave the
+same picture in as many visits: 15 to 1 of 144, and 46 wrong visits reported before and after, 16 with a likely one.
+
+**The model's answer depends on a minifier's letters.** Thirteen of the 53 wrong visits had no report before or after:
+the model put their late answers under 0.70. In the bundle the replay was recorded with, 0.3.6 reported all 43 on the new
+pages. The questions were the same but for the name of one component without a store name of its own (`iw`, `aw`, `sS`),
+which changes with every bundle. Asked again with only that name changed, the same six late answers of two buggy pages
+(Redux, Zustand; the last late answer of three visits each) got a "stale" probability from 0.25-0.45 (`aw`) to 0.77-0.80
+(`Qe`), 0.67-0.73 for `Search`. That is not caused by this change, and it moves every count here from build to build, so
+compare within a row only.
+
+**Cost:** +0.59 KB on both entries' first load (section 14). A state write costs one walk up its chain of causes (at most
+16 steps). Each condition of the rule was broken once, and each break fails a test (`test/answer-wait.test.ts` and the
+tests next to it). Two independent reviews, of the first version and of the corrected one, found 28 and 15 points (some
+twice), all confirmed and all dealt with in the code or named in the documents.
+
+**Not checked:** real apps, the demos, `realapps/` and the simulator; other frameworks; Firefox and WebKit; WebGPU; slow
+bodies in a real browser. The new pages were written by the author of the rule.
+
+## 35. Leaving a page with requests open (GitHub's Linux machines and the development Mac, Chromium 153, Firefox 155 and WebKit 26.6 through Playwright 1.63.0, 2026-12-26)
+
+When a visitor leaves, the browser breaks off the requests that are still open, and the page hears a network error. Reflex decides in
+the same task, so the first builds of 1.0.0 judged that before the page was gone: a page with a long poll said "Flagged a transient
+request failure" each time somebody followed a link or reloaded. The rule is in CONTRACT §8, the code in `src/runtime.ts` (`brokeOff`,
+`whenStaying`).
+
+**When it happens** (measured in the page with the events and the failing requests themselves):
+
+| | the requests fail | what says so before |
+|---|---|---|
+| Chromium | in the task that leaves the page, between `pagehide` and `visibilitychange`; on a reload also just before `pagehide` | `pagehide` |
+| Firefox | 15 to 330 ms after the navigation starts (the slower the machine, the later), long before `pagehide` | `beforeunload`; for a link also `navigate` |
+| WebKit | within 2 ms of the navigation's start, 5 to 170 ms before `pagehide` on these pages (more when the next one is slow) | `beforeunload` for a link and a reload; on the way back it comes 14 ms too late, and for an address that is typed not at all |
+| all, the tab is closed | the page does not hear of it | |
+
+**The test** (`test/browser/leaving.mjs`) leaves a page in 24 ways in each mode, and looks at the console, a sink of the page's own, the
+telemetry and its counts. In 17 of them nothing may be told; in the others something must be: a request that failed before, a server's
+error as the page is left, a failure after a download, after a navigation the visitor called off, and back from the back/forward cache.
+
+| | right before | right now |
+|---|---|---|
+| Chromium, without and with the back/forward cache | 74 of 137 | 137 of 137 |
+| Firefox | 22 of 70 | 70 of 70 |
+| WebKit | 22 of 70 | 70 of 70 |
+
+The numbers now are of two runs in Chromium and four in each of the other two, all runs right; those before are of one run. Playwright's
+Firefox and WebKit did not keep a page in the back/forward cache, so coming back from it is tested in Chromium only.
+
+0.3.6 says nothing in Chromium, since its model answers some 80 ms later, when the page is gone; it was not run in the other two.
+Without a listener for `beforeunload`, Firefox and WebKit got a link right and a reload wrong. The 910 visits of §31 are the same to the last
+request with this change and without it.
+
+**Cost:** +0.45 KB on the first load of `/auto`, +0.47 KB on the main entry (section 14). A network error is told one task later than before,
+in WebKit 1 s, and one in the first second of a navigation after 10 s, if the page is still there.
+
+**Not checked:** Safari itself and iPhones. Where WebKit says nothing before (an address that is typed, the way back), a next page
+that takes longer than 1 s can still give such a line.

@@ -85,7 +85,7 @@ import type { Env } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
 import { appClient, forgetInstallation, GithubError, installationClient, posInt, repoPath, type Fetch, type GithubClient } from "./api.js";
 import { NEEDS_FINDING, NEEDS_WRITE, parseCommand } from "./commands.js";
-import { githubApp, type GithubAppConfig } from "./config.js";
+import { githubApp, isOwnAccount, type GithubAppConfig } from "./config.js";
 import { repoEntitled } from "./entitlement.js";
 import { baselineEvidence, ciEvidence, MAX_BASELINE_CALLS, noEvidence, productionEvidence } from "./evidence.js";
 import {
@@ -248,8 +248,9 @@ const str = (v: unknown, max = 200): string => (typeof v === "string" ? v.slice(
 /** Where the docs live: the app's guide in this repository (what each line means, setup, every setting). */
 export const DOCS_URL = "https://github.com/genclass-dev/GenClass/blob/main/docs/github-app/README.md#what-the-lines-mean";
 export const SETUP_URL = "https://github.com/genclass-dev/GenClass/blob/main/docs/github-app/README.md";
+export const UNCHECKED_URL = "https://github.com/genclass-dev/GenClass/blob/main/packages/playwright/README.md#what-could-not-be-checked";
 
-export const linksOf = (cfg: GithubAppConfig): ReviewLinks => ({ docs: DOCS_URL, setup: SETUP_URL, app: `${cfg.origin}/github`, origin: cfg.origin });
+export const linksOf = (cfg: GithubAppConfig): ReviewLinks => ({ docs: DOCS_URL, setup: SETUP_URL, unchecked: UNCHECKED_URL, app: `${cfg.origin}/github`, origin: cfg.origin });
 
 interface RepoRef {
   id: number;
@@ -309,7 +310,7 @@ export function githubLogin(v: unknown): string | null {
 async function installationFor(ctx: Ctx, id: number, repo: RepoRef | null): Promise<Installation | null> {
   const known = await installationById(ctx.db, id);
   if (known || !repo?.owner) return known;
-  await upsertInstallation(ctx.db, { id, accountId: repo.owner.id, login: repo.owner.login, type: repo.owner.type, selection: "unknown" }, ctx.now());
+  await upsertInstallation(ctx.db, { id, accountId: repo.owner.id, login: repo.owner.login, type: repo.owner.type, selection: "unknown", own: isOwnAccount(ctx.cfg, repo.owner.login) }, ctx.now());
   return installationById(ctx.db, id);
 }
 
@@ -400,7 +401,7 @@ const BASELINE_RESERVE_MS = 6_000;
 
 /**
  * What the default branch's race files gave a review. read: the commit they are of and their index, what they flag
- * in which tests and which tests ran. none: GitHub lists no workflow run of the branch with race files that can be
+ * in which tests and which tests were checked. none: GitHub lists no workflow run of the branch with race files that can be
  * read. unread: nothing was asked, or the asking was cut short or got no answer (no branch name from GitHub, no time
  * left in the job, GitHub did not answer).
  */
@@ -413,7 +414,7 @@ interface Baseline {
   incomplete: boolean;
 }
 
-const NO_INDEX: BaselineIndex = { flagged: new Map(), ran: new Set() };
+const NO_INDEX: BaselineIndex = { flagged: new Map(), checked: new Set() };
 const NOT_READ: Baseline = { state: "unread", sha: null, index: NO_INDEX, files: 0, incomplete: false };
 /** Repositories whose default branch's index is kept at once: an index is at most a review's race files' test names. */
 const MAX_KEPT_BASELINES = 200;
@@ -1060,14 +1061,14 @@ async function onInstallation(ctx: Ctx, p: Obj): Promise<string> {
     case "unsuspend":
     case "new_permissions_accepted":
       if (!accountId || !/^[A-Za-z0-9_-]{1,39}$/.test(login)) return "ignored";
-      await upsertInstallation(ctx.db, { id, accountId, login, type: str(a.type, 20), selection: str(i.repository_selection, 10) }, ctx.now());
+      await upsertInstallation(ctx.db, { id, accountId, login, type: str(a.type, 20), selection: str(i.repository_selection, 10), own: isOwnAccount(ctx.cfg, login) }, ctx.now());
       return String(p.action);
     case "suspend":
       await setSuspended(ctx.db, id, true, ctx.now());
       forgetInstallation(id);
       return "suspended";
     case "deleted":
-      await deleteInstallation(ctx.db, id);
+      await deleteInstallation(ctx.db, id, ctx.now(), ctx.cfg.ownAccounts);
       forgetInstallation(id);
       return "deleted";
     default:

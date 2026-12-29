@@ -30,7 +30,7 @@ describe("the add-on definition", () => {
     expect(off).toContain("Anonymous diagnostics are off");
     expect(off).toContain("telemetry=off");
     expect(off).toContain("never holds, drops or changes a request");
-    expect(off).toContain("npx @genclass/runtime@beta remove");
+    expect(off).toContain("npx @genclass/runtime remove");
     const on = steps(true, "guard");
     expect(on).toContain("Anonymous diagnostics are on for your deployed site (never from localhost)");
     expect(on).toContain("Mode guard");

@@ -65,6 +65,37 @@ describe("fetch observer", () => {
     expect(a.changed).toMatch(/reused the 201 response of the identical request #\d+/);
   });
 
+  it("coalesce: the first request hangs; a repeat that is safe waits only as long as the endpoint usually needs", async () => {
+    for (const [method, headers, usual, sentAt] of [
+      ["GET", {}, 0, 3000],
+      ["GET", {}, 100, 1000],
+      ["POST", { "Idempotency-Key": "k1" }, 0, 3000],
+      ["POST", {}, 0, 8000 + 90],
+    ] as const) {
+      const { rt, clock, server, fetch } = setup({ triage: "always", script: defaultScript({ request: { diagnosis: "duplicate", action: "coalesce" } }) });
+      server.on("GET", "/api/seen", { body: 1, latency: usual });
+      const at: number[] = [];
+      let t0 = 0;
+      let hang = false;
+      server.on(method, "/api/x", ({ n }) => (at.push(clock.now() - t0), { body: { n }, latency: hang ? (at.length === 1 ? 60_000 : 100) : usual }));
+      const go = () => rt.user({ kind: "click", target: 'button "Load"' }, () => void fetch("/api/x", { method, headers, ...(method === "POST" ? { body: "{}" } : {}) }).catch(() => 0));
+      for (let i = 0; usual && i < 6; i++) {
+        go();
+        await clock.advance(20_000);
+      }
+      at.length = 0;
+      hang = true;
+      t0 = clock.now();
+      go();
+      await clock.advance(90);
+      go();
+      await clock.advance(20_000);
+      expect(at.length, `${method} ${usual}`).toBeGreaterThanOrEqual(2);
+      expect(Math.abs(at[1]! - sentAt), `${method} ${usual}: ${at}`).toBeLessThanOrEqual(5);
+      rt.destroy();
+    }
+  });
+
   it("block answers 503 with x-genclass: blocked (heal mode)", async () => {
     const { clock, server, fetch } = setup({ mode: "heal", triage: "always", script: defaultScript({ request: { diagnosis: "overload", action: "block" } }) });
     server.on("GET", "/api/poll", { body: 1, latency: 10 });
@@ -88,19 +119,39 @@ describe("fetch observer", () => {
     expect(d.reason).toMatch(/guard mode does not allow heal-tier actions/);
   });
 
-  it("serve_cached answers from the last good GET response", async () => {
+  it("serve_cached answers from the last good GET response, while the endpoint fails", async () => {
     const { clock, server, fetch, decider } = setup({ mode: "heal", triage: "always" });
-    server.on("GET", "/api/cfg", ({ n }) => ({ body: { v: n }, latency: 20 }));
+    server.on("GET", "/api/cfg", ({ n }) => ({ status: n === 3 ? 503 : 200, body: { v: n }, latency: 20 }));
     const first = fetch("/api/cfg");
     await clock.advance(100);
     expect(await (await first).json()).toEqual({ v: 1 });
     decider.script = defaultScript({ request: { diagnosis: "failing", action: "serve_cached" } });
-    const second = fetch("/api/cfg");
-    await clock.advance(100);
-    const r = await second;
-    expect(r.headers.get("x-genclass")).toBe("cached");
-    expect(await r.json()).toEqual({ v: 1 });
-    expect(server.hits.get("GET /api/cfg")).toBe(1);
+    const get = async () => {
+      const p = fetch("/api/cfg");
+      await clock.advance(100);
+      const r = await p;
+      return [r.headers.get("x-genclass"), r.ok && ((await r.json()) as { v: number }).v];
+    };
+    expect(await get()).toEqual([null, 2]); // an endpoint that answers is asked, however old the copy
+    expect(await get()).toEqual([null, false]);
+    expect(await get()).toEqual(["cached", 2]);
+    expect(server.hits.get("GET /api/cfg")).toBe(3);
+  });
+
+  it("an abort during the pause before a retry reaches the app at once", async () => {
+    const { clock, server, fetch, decider } = setup({ mode: "heal", triage: "always" });
+    server.on("GET", "/api/slow", { status: 503, latency: 100 });
+    decider.script = defaultScript({ failure: { diagnosis: "transient", action: "retry" } });
+    const c = new AbortController();
+    let at = 0;
+    const p = fetch("/api/slow", { signal: c.signal }).catch((e: Error) => ((at = clock.t), e.name));
+    await clock.advance(180);
+    c.abort();
+    const t0 = clock.t;
+    await clock.advance(1000);
+    expect(await p).toBe("AbortError");
+    expect(at - t0).toBeLessThan(5);
+    expect(server.hits.get("GET /api/slow")).toBe(1);
   });
 
   it("delay waits min(250 ms · 2^streak, 8 s) before sending", async () => {
@@ -239,6 +290,134 @@ describe("fetch observer", () => {
     const cached = ids.filter((id) => rt.cache.peek(id));
     expect(cached.length).toBe(MAX_ENTRIES);
     expect(rt.cache.peek(ids[0])).toBeUndefined();
+  });
+
+  it("a request without cookies, or one that bypasses the cache, is not identical to the default one", async () => {
+    const { rt, clock, server, fetch } = setup();
+    server.on("GET", "/api/me", { body: { name: "Ana" }, latency: 5 });
+    for (const init of [undefined, { credentials: "same-origin", cache: "default" }, { credentials: "omit" }, { cache: "reload" }] as const) {
+      const p = fetch("/api/me", init);
+      await clock.advance(20);
+      await p;
+    }
+    const ids = [...rt.ops.byId.values()].filter((o) => o.kind === "fetch").map((o) => o.identity!);
+    expect(ids[1]).toBe(ids[0]);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("two forms whose fields only look alike when joined are not identical", async () => {
+    const { rt, clock, server, fetch } = setup();
+    server.on("POST", "/api/form", { body: {}, latency: 5 });
+    const form = (o: Record<string, string>) => Object.entries(o).reduce((f, [k, v]) => (f.append(k, v), f), new FormData());
+    for (const o of [{ a: "1&b=2" }, { a: "1", b: "2" }, { a: "1", b: "2" }]) {
+      const p = fetch("/api/form", { method: "POST", body: form(o as Record<string, string>) });
+      await clock.advance(20);
+      await p;
+    }
+    const ids = [...rt.ops.byId.values()].filter((o) => o.kind === "fetch").map((o) => o.identity!);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids[2]).toBe(ids[1]);
+  });
+
+  describe("a held request is sent with what the app passed, whatever the app does with it afterwards", () => {
+    type Sent = { body: unknown; headers: Record<string, string>; at: number };
+    /** A network that reads the body and the headers during the call, as a browser does. */
+    const app = (o: { hold: number; mode?: "guard" | "heal" | "observe"; status?: (n: number) => number; script?: ReturnType<typeof defaultScript> }) => {
+      const sent: Sent[] = [];
+      const clock = new FakeClock();
+      const read = (b: unknown): unknown =>
+        b instanceof URLSearchParams ? b.toString() : b instanceof FormData ? [...b].map((e) => e.join("=")).join("&") : b instanceof ArrayBuffer || ArrayBuffer.isView(b) ? [...new Uint8Array(ArrayBuffer.isView(b) ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : b)].join() : b;
+      const net = (u: unknown, init?: RequestInit) => {
+        sent.push({ body: read(init?.body), headers: Object.fromEntries(new Headers(init?.headers ?? (u as Request).headers)), at: clock.now() });
+        const status = o.status?.(sent.length) ?? 200;
+        return new Promise<Response>((ok) => clock.setTimeout(() => ok(new Response("{}", { status, headers: { "content-type": "application/json" } })), 300));
+      };
+      const answer = o.script ?? defaultScript();
+      const slow = {
+        status: { state: "ready" as const, model: "slow" },
+        ready: () => Promise.resolve(),
+        evaluate: (r: Parameters<typeof answer>[0]) => new Promise<never>((ok) => clock.setTimeout(() => ok(answer(r) as never), o.hold)),
+      };
+      const g: Record<string, unknown> = { fetch: net, Response, Request, location: { href: "http://app.test/" } };
+      const rt = createRuntime({ clock, global: g, decider: slow, mode: o.mode ?? "guard", triage: "always", report: "silent", policy: { holdBudgetMs: 400 }, observe: { fetch: true, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false } });
+      return { rt, clock, sent, fetch: g.fetch as typeof fetch };
+    };
+
+    it("one URLSearchParams, FormData, buffer or header object filled again for each row", async () => {
+      const kinds: Record<string, () => { init: RequestInit; set: (i: number) => void; want: (i: number) => unknown; of?: (s: Sent) => unknown }> = {
+        URLSearchParams: () => {
+          const body = new URLSearchParams();
+          return { init: { body }, set: (i) => body.set("id", `${i}`), want: (i) => `id=${i}` };
+        },
+        FormData: () => {
+          const body = new FormData();
+          return { init: { body }, set: (i) => body.set("id", `${i}`), want: (i) => `id=${i}` };
+        },
+        view: () => {
+          const all = new Uint8Array([9, 0, 9]);
+          return { init: { body: all.subarray(1, 2) }, set: (i) => void (all[1] = i), want: (i) => `${i}` };
+        },
+        ArrayBuffer: () => {
+          const body = new ArrayBuffer(1);
+          return { init: { body }, set: (i) => void (new Uint8Array(body)[0] = i), want: (i) => `${i}` };
+        },
+        headers: () => {
+          const headers = new Headers();
+          return { init: { body: "x", headers }, set: (i) => headers.set("x-row", `${i}`), want: (i) => `${i}`, of: (s) => s.headers["x-row"] };
+        },
+        "plain init": () => {
+          const init: RequestInit = { headers: { "x-row": "" } };
+          return { init, set: (i) => ((init.body = `row ${i}`), ((init.headers as Record<string, string>)["x-row"] = `${i}`)), want: (i) => `row ${i} ${i}`, of: (s) => `${s.body} ${s.headers["x-row"]}` };
+        },
+      };
+      for (const mode of ["observe", "guard"] as const)
+        for (const [name, make] of Object.entries(kinds)) {
+          const a = app({ hold: 50, mode });
+          const k = make();
+          k.init.method = "POST";
+          for (const i of [1, 2, 3]) {
+            k.set(i);
+            void a.fetch("/row", k.init);
+          }
+          expect(a.sent.length, `${mode} ${name}`).toBe(mode === "guard" ? 0 : 3); // held, or there would be nothing to test
+          await a.clock.advance(3000);
+          expect(a.sent.map(k.of ?? ((s) => s.body)), `${mode} ${name}`).toEqual([1, 2, 3].map(k.want));
+          a.rt.destroy();
+        }
+    });
+
+    it("a retry sends it once more, not what the object holds by then", async () => {
+      const a = app({ hold: 5, mode: "heal", status: (n) => (n === 1 ? 503 : 200), script: defaultScript({ failure: { diagnosis: "transient", action: "retry" } }) });
+      const body = new URLSearchParams("id=1");
+      const headers = new Headers({ "x-row": "1" });
+      const p = a.fetch("/row", { method: "PUT", body, headers });
+      body.set("id", "2");
+      headers.set("x-row", "2");
+      await a.clock.advance(5000);
+      expect((await p).status).toBe(200);
+      expect(a.sent.map((s) => [s.body, s.headers["x-row"]])).toEqual([["id=1", "1"], ["id=1", "1"]]);
+    });
+
+    it("a Request whose headers change after the call", async () => {
+      const a = app({ hold: 50 });
+      const r = new Request("http://app.test/row", { headers: { "x-row": "1" } });
+      void a.fetch(r);
+      r.headers.set("x-row", "2");
+      expect(a.sent).toHaveLength(0);
+      await a.clock.advance(1000);
+      expect(a.sent.map((s) => s.headers["x-row"])).toEqual(["1"]);
+    });
+
+    it("what cannot be copied cheaply is sent at once, as it is, and never again", async () => {
+      const stream = () => new ReadableStream({ start: (c) => c.close() });
+      for (const body of [stream(), new Uint8Array(5_000_000)]) {
+        const a = app({ hold: 50, mode: "heal", status: () => 503, script: defaultScript({ failure: { diagnosis: "transient", action: "retry" } }) });
+        const p = a.fetch("/upload", { method: "PUT", body, duplex: "half" } as RequestInit);
+        expect(a.sent).toHaveLength(1);
+        await a.clock.advance(5000);
+        expect([(await p).status, a.sent.length]).toEqual([503, 1]);
+      }
+    });
   });
 
   it("destroy() restores the original fetch", () => {

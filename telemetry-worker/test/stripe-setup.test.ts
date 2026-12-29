@@ -46,6 +46,7 @@ function account() {
     // the other business's own API-made configuration (one per storefront, say): not the default, and not GenClass's
     ["bpc_otherstore01", { id: "bpc_otherstore01", object: "billing_portal.configuration", is_default: false, active: true, metadata: { storefront: "winter" }, business_profile: { headline: "the other business winter store" } }],
   ]);
+  const coupons = new Map<string, Obj>();
   const customers = new Map<string, Obj>([["cus_other0000001", { id: "cus_other0000001", email: "ada@example.com", metadata: {} }]]);
   const calls: { method: string; url: URL; body: Obj }[] = [];
   let n = 0;
@@ -120,12 +121,19 @@ function account() {
       if (body.disabled === "false") x.status = "enabled";
       return ok(x);
     }
+    if ((m = /^\/v1\/coupons(?:\/([^/]+))?$/.exec(p))) {
+      if (method === "GET") return coupons.has(m[1]!) ? ok(coupons.get(m[1]!)) : missing("coupon");
+      const x = { id: body.id, object: "coupon", name: body.name, percent_off: Number(body.percent_off), duration: body.duration, duration_in_months: Number(body.duration_in_months), valid: true, metadata: meta(body) };
+      coupons.set(x.id, x);
+      return ok(x);
+    }
     if (method === "GET" && p === "/v1/billing_portal/configurations") {
       const d = q.get("is_default");
       return ok({ data: [...portal.values()].filter((c) => d === null || String(c.is_default) === d), has_more: false });
     }
     if (method === "POST" && p === "/v1/billing_portal/configurations") {
-      const x = { id: `bpc_gc${String(++n).padStart(6, "0")}`, object: "billing_portal.configuration", is_default: false, active: true, metadata: meta(body), form: body };
+      // like Stripe: the first configuration of an account that has none becomes its default
+      const x = { id: `bpc_gc${String(++n).padStart(6, "0")}`, object: "billing_portal.configuration", is_default: ![...portal.values()].some((c) => c.is_default), active: true, metadata: meta(body), form: body };
       portal.set(x.id, x);
       return ok(x);
     }
@@ -138,7 +146,7 @@ function account() {
     }
     return ok({ error: { message: `fake Stripe has no ${method} ${p}` } }, 404);
   };
-  return { products, prices, endpoints, portal, customers, calls, fetch, snapshot };
+  return { products, prices, endpoints, portal, coupons, customers, calls, fetch, snapshot };
 }
 
 async function run(a: ReturnType<typeof account>, o: { key?: string; argv?: string[] } = {}) {
@@ -173,6 +181,46 @@ function onlyGenClass(calls: { method: string; url: URL; body: Obj }[]) {
 }
 
 describe("scripts/stripe-setup.mjs on the shared Stripe account (shared with another business)", () => {
+  it("an account with no portal configuration yet: Stripe makes the first one its default, so a second is made and that one is stored", async () => {
+    const a = account();
+    // GenClass's own Stripe account: nobody else's configurations in it, and no default one yet
+    for (const id of [...a.portal.keys()]) a.portal.delete(id);
+    const r = await run(a);
+    const made = [...a.portal.values()];
+    expect(made.map((c) => c.is_default)).toEqual([true, false]);
+    for (const c of made) expect(c.metadata).toEqual({ genclass: "1" });
+    // the worker gets the one that is not the default (src/stripe.ts portalConfiguration refuses a default one)
+    expect(r.secrets).toContainEqual(["STRIPE_PORTAL_CONFIGURATION_TEST", made[1]!.id]);
+    expect(r.out).toContain(`Stripe made ${made[0]!.id} the account's default configuration (the account had none)`);
+    // a second run finds the non-default one, rewrites it and creates nothing
+    const again = await run(a);
+    expect(a.portal.size).toBe(2);
+    expect(again.secrets).toContainEqual(["STRIPE_PORTAL_CONFIGURATION_TEST", made[1]!.id]);
+    expect(again.calls.filter((c) => c.method === "POST" && c.url.pathname === "/v1/billing_portal/configurations")).toEqual([]);
+  });
+
+  it("seatUpdate: the portal lets a buyer change the quantity of a per-seat plan's own prices, and nothing else, within the plan's seats", () => {
+    const team = { id: "team", per_seat: true };
+    const made = { team: { product: "genclass_team", planned: false, prices: ["price_team000001"] }, individual: { product: "genclass_individual", planned: false, prices: ["price_indiv00001"] } };
+    expect(setup.MAX_SEATS).toBe(200);
+    expect(setup.seatUpdate([{ id: "free" }, team, { id: "individual", per_seat: false }], made)).toEqual({
+      enabled: true,
+      default_allowed_updates: ["quantity"],
+      proration_behavior: "always_invoice",
+      products: [{ product: "genclass_team", prices: ["price_team000001"], adjustable_quantity: { enabled: true, minimum: 1, maximum: 200 } }],
+    });
+    // a plan with a seat minimum (Business, version 8: 5) keeps it in the portal, monthly and yearly prices alike
+    const business = { id: "business", per_seat: true, limits: { min_seats: 5 } };
+    expect(setup.seatUpdate([business], { business: { product: "genclass_business", planned: false, prices: ["price_busi000001", "price_busi000002"] } }).products).toEqual([
+      { product: "genclass_business", prices: ["price_busi000001", "price_busi000002"], adjustable_quantity: { enabled: true, minimum: 5, maximum: 200 } },
+    ]);
+    // no per-seat plan, a product only planned in a dry run, or one with no price yet: the feature stays off
+    expect(setup.seatUpdate([{ id: "individual", per_seat: false }], made)).toEqual({ enabled: false });
+    expect(setup.seatUpdate([team], { team: { product: "genclass_team", planned: true, prices: [] } })).toEqual({ enabled: false });
+    expect(setup.seatUpdate([team], { team: { product: "genclass_team", planned: false, prices: [] } })).toEqual({ enabled: false });
+    expect(setup.seatUpdate([team])).toEqual({ enabled: false });
+  });
+
   it("first run: GenClass Individual and its price, one endpoint, one portal configuration; nothing of the other business's read or changed", async () => {
     const a = account();
     const before = a.snapshot();
@@ -206,6 +254,11 @@ describe("scripts/stripe-setup.mjs on the shared Stripe account (shared with ano
     expect(f["features[subscription_update][enabled]"]).toBe("false");
     expect(Object.keys(f).some((k) => /^features\[subscription_update\]\[(products|default_allowed_updates|proration_behavior)/.test(k))).toBe(false);
     expect(Object.keys(f).some((k) => /is_default/.test(k))).toBe(false);
+    // no cancelling in the portal: GenClass's billing page does it, behind its warning and its offer to stay
+    expect(f["features[subscription_cancel][enabled]"]).toBe("false");
+    expect(Object.keys(f).filter((k) => k.startsWith("features[subscription_cancel]"))).toEqual(["features[subscription_cancel][enabled]"]);
+    // that offer's coupon: 15% off for 6 months, GenClass's own
+    expect([...a.coupons.values()]).toEqual([{ id: "genclass_stay_15", object: "coupon", name: "Thanks for staying: 15% off", percent_off: 15, duration: "repeating", duration_in_months: 6, valid: true, metadata: { genclass: "1" } }]);
     // a buyer may change the email and tax id of their GenClass customer, never an address (GenClass needs none)
     const updates = Object.entries(f).filter(([k]) => /^features\[customer_update\]\[allowed_updates\]\[\d+\]$/.test(k)).map(([, v]) => v);
     expect(updates).toEqual(["email", "tax_id"]);

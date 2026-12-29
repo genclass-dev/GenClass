@@ -21,20 +21,29 @@ const SESSION_RE = /^gcs_[A-Za-z0-9_-]{16,200}$/;
 const USER_CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const TIMEOUT_MS = 15_000;
 
-const VERSION = (() => {
-  try {
-    return JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"), "utf8")).version;
-  } catch {
-    return "0";
-  }
-})();
+// the `genclass` command (packages/cli) bundles this module and names the runtime version it installs (version.mjs)
+const VERSION =
+  typeof globalThis.__GENCLASS_CLI__?.runtimeVersion === "string"
+    ? globalThis.__GENCLASS_CLI__.runtimeVersion
+    : (() => {
+        try {
+          return JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"), "utf8")).version;
+        } catch {
+          return "0";
+        }
+      })();
 const USER_AGENT = `genclass-runtime-cli/${VERSION}`;
 /**
  * What the CLI calls itself when it asks for a sign-in code (`client_name`): genclass.dev shows it on the approval
  * page and keeps it as the CLI session's label on the account page (PRIVACY.md). Only the package and its version:
  * nothing about the machine.
  */
-export const CLIENT_NAME = `genclass-runtime ${VERSION}`;
+export const CLIENT_NAME =
+  // the `genclass` command names itself, so the approval page shows what the person ran (a server that does not know
+  // that name shows "Unknown client", and the sign-in works the same)
+  globalThis.__GENCLASS_CLI__?.name === "genclass" && /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.]{1,20})?$/.test(String(globalThis.__GENCLASS_CLI__.version ?? ""))
+    ? `genclass ${globalThis.__GENCLASS_CLI__.version}`
+    : `genclass-runtime ${VERSION}`;
 /** The longest poll interval the CLI accepts from a slow_down answer (seconds). */
 const MAX_INTERVAL_S = 300;
 
@@ -108,7 +117,15 @@ export function deleteCredentials() {
  * One JSON request to the host. Resolves { ok, status, json } for any HTTP answer (json null when the body is not
  * JSON) or { ok: false, status: 0, reason } for a network error or timeout. Never rejects.
  */
-export async function request(path, { method = "GET", token, body, host = apiHost(), fetchFn = globalThis.fetch, timeoutMs = TIMEOUT_MS, signal } = {}) {
+export async function request(path, opts = {}) {
+  const r = await requestOnce(path, opts);
+  // a connection the server closed while this process was busy (a package install blocks Node, so a kept-alive
+  // socket dies unseen) fails before the request is sent: once more, on a new connection
+  if (r.status === 0 && r.stale && !r.cancelled) return requestOnce(path, opts);
+  return r;
+}
+
+async function requestOnce(path, { method = "GET", token, body, host = apiHost(), fetchFn = globalThis.fetch, timeoutMs = TIMEOUT_MS, signal } = {}) {
   if (typeof fetchFn !== "function") return { ok: false, status: 0, reason: "this Node.js has no fetch" };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -131,7 +148,8 @@ export async function request(path, { method = "GET", token, body, host = apiHos
   } catch (e) {
     if (signal?.aborted) return { ok: false, status: 0, reason: "cancelled", cancelled: true };
     const aborted = e?.name === "AbortError";
-    return { ok: false, status: 0, reason: aborted ? `no answer within ${timeoutMs / 1000} s` : `network error (${e?.cause?.code ?? e?.message ?? e})` };
+    const code = e?.cause?.code ?? e?.message ?? e;
+    return { ok: false, status: 0, reason: aborted ? `no answer within ${timeoutMs / 1000} s` : `network error (${code})`, stale: !aborted && (code === "ECONNRESET" || code === "UND_ERR_SOCKET" || code === "EPIPE") };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -143,6 +161,9 @@ export function failure(r, what) {
   if (r.status === 0) return r.reason;
   if (r.status === 401) return "the CLI session is no longer valid (signed out, revoked or expired)";
   if (r.status === 429) return `too many requests from this network right now (HTTP 429)`;
+  // the account's plan is why (its app limit, or something it leaves out): genclass.dev's own sentence names the plan
+  // and the page with the plans, so it is shown as it is
+  if (typeof r.json?.upgrade_url === "string" && typeof r.json?.error === "string") return `${what ? `${what}: ` : ""}upgrade needed: ${r.json.error}`;
   const msg = typeof r.json?.error === "string" ? `: ${r.json.error}` : "";
   return `${what ? `${what}: ` : ""}the server answered HTTP ${r.status}${msg}`;
 }
@@ -165,6 +186,8 @@ export function cleanProject(p, host = apiHost()) {
     dashboard_url: typeof p.dashboard_url === "string" && sameOrigin(p.dashboard_url, host) ? p.dashboard_url : null,
     created: typeof p.created === "string" ? p.created : null,
     last_event: typeof p.last_event === "string" ? p.last_event : null,
+    // an app of a team this account is a member of: it can be read, its owner changes it
+    ...(p.shared === true ? { shared: true } : {}),
   };
 }
 

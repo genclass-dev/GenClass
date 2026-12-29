@@ -3,6 +3,7 @@
 // collector, a fake Stripe API, and Stripe-signed webhook deliveries.
 import { expect } from "vitest";
 import { handle, type Env, type HandleOptions } from "../src/collector.js";
+import type { ModelCaller } from "../src/model-budget.js";
 import { d1 } from "./d1.js";
 
 export const ORIGIN = "https://genclass.dev";
@@ -34,6 +35,12 @@ export function bucket() {
         objects.delete(k);
       }
     },
+    /** As R2 lists: by name, at most 1,000 at a time, after `startAfter`. */
+    async list(o: { prefix: string; startAfter?: string; limit?: number }) {
+      const all = [...objects.keys()].filter((k) => k.startsWith(o.prefix) && (o.startAfter === undefined || k > o.startAfter)).sort();
+      const some = all.slice(0, Math.min(1000, o.limit ?? 1000));
+      return { objects: some.map((key) => ({ key, size: objects.get(key)!.length })), truncated: some.length < all.length };
+    },
   };
 }
 
@@ -44,6 +51,9 @@ export function setup(over: Partial<Env> = {}) {
   return { env, sql, r2 };
 }
 
+/** Someone whose model calls are counted (src/model-budget.ts), on a database of their own unless one is given. */
+export const asking = (db = d1().api): ModelCaller => ({ db, now: clock, share: "paid" });
+
 export interface CallOpts {
   body?: unknown;
   cookie?: string;
@@ -52,6 +62,10 @@ export interface CallOpts {
   origin?: string | null;
   headers?: Record<string, string>;
   fetch?: Fetch;
+  /** The pause the handler asks for before a second try (default: no wait at all). */
+  wait?: (ms: number) => Promise<void>;
+  /** The visitor's country, as Cloudflare puts it on the request (request.cf.country); left out: none. */
+  country?: string;
 }
 
 export async function call(env: Env, method: string, path: string, o: CallOpts = {}): Promise<Response> {
@@ -62,7 +76,9 @@ export async function call(env: Env, method: string, path: string, o: CallOpts =
   if (o.cookie) headers.cookie = o.cookie;
   if (o.bearer) headers.authorization = `Bearer ${o.bearer}`;
   const body = o.body === undefined ? undefined : typeof o.body === "string" ? o.body : JSON.stringify(o.body);
-  return handle(new Request(`${ORIGIN}${path}`, { method, headers, body }), env, { now: () => clock, fetch: o.fetch });
+  const req = new Request(`${ORIGIN}${path}`, { method, headers, body });
+  if (o.country) Object.defineProperty(req, "cf", { value: { country: o.country } });
+  return handle(req, env, { now: () => clock, fetch: o.fetch, wait: o.wait ?? (async () => undefined) });
 }
 
 /** The password the helper accounts sign up with. */
@@ -75,6 +91,14 @@ export async function signedIn(env: Env, email = "ada@example.com") {
   const v = res.headers.getSetCookie().find((c) => c.startsWith("__Host-gc_session="))!.split(";")[0]!;
   const account = ((await res.json()) as any).account as { id: string; email: string };
   return { cookie: v, account };
+}
+
+/**
+ * The account's mailbox confirmed its address (src/report-confirm.ts), as test/report-confirm.test.ts does through the
+ * link: for tests about what a confirmed account is sent. A typed address gets nothing but the question before it.
+ */
+export function confirmMailbox(sql: ReturnType<typeof setup>["sql"], accountId: string): void {
+  sql.db.prepare("UPDATE accounts SET report_address = lower(email), report_asked = COALESCE(report_asked, created) WHERE id = ?").run(accountId);
 }
 
 export async function cliToken(env: Env, cookie: string): Promise<string> {
@@ -178,6 +202,10 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
   const paymentIntents = new Map<string, Record<string, any>>();
   const piKeys = new Map<string, Response>();
   const portal: Record<string, any>[] = PORTAL_CONFIGS.map((c) => ({ ...c, metadata: { ...c.metadata } }));
+  /** Coupons by id; the offer to stay (src/stripe.ts RETENTION_COUPON) is there as scripts/stripe-setup.mjs makes it. */
+  const coupons = new Map<string, Record<string, any>>([
+    ["genclass_stay_15", { id: "genclass_stay_15", object: "coupon", percent_off: 15, duration: "repeating", duration_in_months: 6, valid: true, metadata: { genclass: "1" } }],
+  ]);
   /** A subscription's latest invoice as an expansion returns it. */
   const latest = (sub: Record<string, any>) =>
     typeof sub.latest_invoice === "string"
@@ -200,6 +228,9 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
     calls.push({ method, url, form, headers });
     const custom = o.answer?.(url, init);
     if (custom) return custom;
+    // Stripe refuses an expand deeper than 4 levels, whatever the endpoint (a list's data. counts as one)
+    const deep = expands(url).find((e) => e.split(".").length > 4);
+    if (deep) return ok({ error: { type: "invalid_request_error", message: `You cannot expand more than 4 levels of a property. Property: ${deep}.` } }, 400);
     const p = url.pathname;
     if (method === "GET" && p === "/v1/prices") {
       // GenClass's two prices, with their products expanded (the worker asks for data.product)
@@ -274,7 +305,19 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
     if (method === "GET" && p === "/v1/subscriptions") {
       const customer = url.searchParams.get("customer");
       const withInvoice = expands(url).includes("data.latest_invoice");
-      return ok({ data: [...subs.values()].filter((s) => s.customer === customer).map((s) => (withInvoice ? { ...s, latest_invoice: latest(s) } : s)) });
+      // as Stripe lists them: a price's product is its id (a list cannot expand it: 4 levels at most, checked above)
+      const listed = (s: any) => ({
+        ...s,
+        items: s.items && Array.isArray(s.items.data) ? { ...s.items, data: s.items.data.map((i: any) => (i?.price?.product?.id ? { ...i, price: { ...i.price, product: i.price.product.id } } : i)) } : s.items,
+      });
+      return ok({ data: [...subs.values()].filter((s) => s.customer === customer).map((s) => (withInvoice ? { ...listed(s), latest_invoice: latest(s) } : listed(s))) });
+    }
+    const prod = /^\/v1\/products\/([^/]+)$/.exec(p);
+    if (method === "GET" && prod) {
+      // the products the stored subscriptions' prices carry
+      const id = decodeURIComponent(prod[1]!);
+      for (const s of subs.values()) for (const i of (s as any).items?.data ?? []) if (i?.price?.product?.id === id) return ok(i.price.product);
+      return ok({ error: { code: "resource_missing", message: `No such product: '${id}'` } }, 404);
     }
     if (method === "GET" && p === "/v1/billing_portal/configurations") {
       const d = url.searchParams.get("is_default");
@@ -313,12 +356,27 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
       }
       return ok(pi);
     }
+    const cpn = /^\/v1\/coupons\/([^/]+)$/.exec(p);
+    if (method === "GET" && cpn) {
+      const c = coupons.get(decodeURIComponent(cpn[1]!));
+      return c ? ok(c) : ok({ error: { code: "resource_missing", message: "No such coupon" } }, 404);
+    }
     const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(p);
     if (sub) {
       const s = subs.get(decodeURIComponent(sub[1]!));
       if (!s) return ok({ error: { message: "No such subscription" } }, 404);
       if (method === "DELETE") s.status = "canceled";
-      if (method === "POST") s.metadata = { ...(s.metadata ?? {}), ...formObject(form!, "metadata") };
+      if (method === "POST") {
+        s.metadata = { ...(s.metadata ?? {}), ...formObject(form!, "metadata") };
+        // a cancel at the period end and its undo, as Stripe shows them; a coupon put on the subscription
+        if (form!.get("cancel_at_period_end") === "true") Object.assign(s, { cancel_at_period_end: true, cancel_at: s.items?.data?.[0]?.current_period_end ?? null });
+        if (form!.get("cancel_at_period_end") === "false" || form!.get("cancel_at") === "") Object.assign(s, { cancel_at_period_end: false, cancel_at: null });
+        const coupon = form!.get("discounts[0][coupon]");
+        if (coupon) {
+          if (!coupons.has(coupon)) return ok({ error: { code: "resource_missing", param: "discounts[0][coupon]", message: `No such coupon: '${coupon}'` } }, 400);
+          s.discounts = [`di_${coupon}`];
+        }
+      }
       if (method === "GET") {
         const out: Record<string, any> = { ...s };
         if (expands(url).includes("customer")) {
@@ -340,14 +398,18 @@ export function fakeStripe(o: { answer?: (url: URL, init: RequestInit) => Respon
   const genclassCustomer = (id: string, accountId: string, email = "ada@example.com") => {
     customers.set(id, { id, object: "customer", email, description: "GenClass account", metadata: { genclass: "1", genclass_account: accountId } });
   };
-  return { fetch, calls, other, customers, subs, sessions, invoices, refunds, charges, paymentIntents, portal, genclassCustomer };
+  return { fetch, calls, other, customers, subs, sessions, invoices, refunds, charges, paymentIntents, portal, coupons, genclassCustomer };
 }
 
-/** The GenClass prices the fake Stripe knows by lookup key: the fixture's (Pro, Custom) and the real plans' (Individual). */
+/** The GenClass prices the fake Stripe knows by lookup key: the fixture's (Pro, Custom), the retired Individual, the real plans' Pro and Business (monthly and yearly), and a private price the tests give it. */
 const KNOWN_PRICES: Record<string, { plan: string; id: string }> = {
   genclass_pro_monthly: { plan: "pro", id: "price_pro000001" },
   genclass_custom_monthly: { plan: "custom", id: "price_custom0001" },
   genclass_individual_monthly: { plan: "individual", id: "price_indiv00001" },
+  genclass_team_monthly: { plan: "team", id: "price_team000001" },
+  genclass_business_monthly: { plan: "business", id: "price_busi000001" },
+  genclass_business_yearly: { plan: "business", id: "price_busi000002" },
+  genclass_team_zz_monthly: { plan: "team", id: "price_teamzz00001" },
 };
 
 /** A price as a subscription fetched with its products expanded shows it: GenClass's carry product metadata genclass_plan. */

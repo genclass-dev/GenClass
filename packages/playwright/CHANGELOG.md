@@ -3,6 +3,70 @@
 Changes to `@genclass/playwright`, the Playwright reporter for
 [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime) race files.
 
+## Unreleased
+
+- **A run that could not check anything no longer reads as clean.** It ended as "Nothing flagged" and "0 signatures in
+  0 tests", with at most a note in a folded list. Now every page a test goes through counts, not only its last one,
+  and the report counts apart, with why, the tests that were *not checked*, the tests that were *not checked in full*
+  (one of their pages was not, or something on a page was out of GenClass's sight), and the tests that opened no page
+  GenClass could run on (they only fill a blank page, turn JavaScript off, fail before their first page): `**Nothing
+  flagged** in 38 tests · 1 test not checked`, or `**No test could be checked**`. The command
+  `genclass-playwright-run` says the same in its own words: `Not checked: 2 of 80 files (1 test, in all its seeds)`,
+  or `... but no test could be checked.` What could not be checked never changes an exit code. The README has a
+  section on it, with what helps: [What could not be checked](./README.md#what-could-not-be-checked).
+- **GenClass records where it could not before.** Its recorder was a second file that the page had to fetch. A
+  Content-Security-Policy with nonces only, a route of the test that answers every request, or a test that ends right
+  after its page loads (40 of 40 runs of `goto(..., { waitUntil: "commit" })` and nothing else) kept it out, and nothing
+  was recorded there. It is now part of the script that starts GenClass, and the page fetches nothing.
+- With `genclass-playwright-run`, a window the app opens on a page of its own (`window.open`, a link with a target) is
+  recorded. GenClass was only on the blank page that such a window shows first.
+- **An app that starts GenClass itself from npm** (`import "@genclass/runtime/auto"`) hid which response wrote React's
+  state from the fixture's runtime, so a stale response over newer React state was not reported there. The fix is in
+  the runtime (0.3.6); with an older one the race file and the report now say that the test was not
+  checked in full, and what to update.
+- **`genclass-playwright-run` stops when the runtime it found is older than 0.3.0-beta.1** (exit code 2, nothing is
+  run, and the message names the version, the directory and what to install), like the fixture. It ran the suite,
+  recorded nothing, and said "0 signatures in 0 tests".
+- **`GENCLASS_CHAOS` with a value that is not on or off keeps chaos on**, the command's default, and says so. It turned
+  chaos off.
+- Chaos that was on and held no request in the whole run is said once, in the report and by the command. A service
+  worker in control of a page is a note of its own: GenClass runs and records on such a page, and only the requests the
+  worker answers escape the chaos.
+- `genclass-playwright-run` hands the text of `--grep` and `--grep-invert` to Playwright whatever it looks like. A
+  title that begins like one of the command's own options (`-can remove an item`) was read as that option.
+- What the command prints of a test's title, an operation or a page's message is on one line, without control
+  characters or marks that turn the text's direction. A mode in a race file that is none is shown in the report as code,
+  cut to 40 characters, a model's state to 300.
+- The race file says on how many page loads GenClass recorded (`fixture.recorded`) and how many of the requests chaos
+  held came from an iframe (`fixture.framed`), and `fixture.agent` has more words for why a page was not recorded in
+  full. The format is still `genclass-races/1`: a reader that does not know the fields ignores them, and files without
+  them are read as before, by the page the test ended on.
+- React whose DevTools hook the app switched off in its production build, and a page whose scripts keep what GenClass
+  recorded from being passed on, are said too: not checked in full.
+- Tests that share one page work with the fixture's `install`: what the page records goes to the test that runs.
+- `buildSummary` returns `notChecked` and `chaosIdle` for the run, and `coverage`, `checkedSeeds`, `none`, `part`,
+  `noPage`, `framed` and `serviceWorker` for each test. A test's `seeds` are those it opened a page with.
+  `renderMarkdown` needs them, so give it a summary from the same version.
+- The report is the same as before, byte for byte, when every test was checked, chaos held at least one request, and
+  no service worker or iframe was involved.
+
+## 0.1.1 (2026-12-23)
+
+- **Every command we print names the package it comes from**: `npx -p @genclass/playwright genclass-playwright-report`
+  and `npx -p @genclass/playwright genclass-playwright-run`, in the shortened report's footer, the README, the
+  commands' own usage and the message for a missing runtime. Write them this way in scripts and workflows copied from
+  an earlier version too. A copy installed in the project answers as before, without the network, and every argument
+  still reaches the command. A global copy is no longer used, nor one in a parent folder outside an npm workspace
+  (the root of a pnpm workspace, seen from one of its packages): npx fetches this package there.
+  `pnpm exec genclass-playwright-run` uses the workspace's copy. In a project that has neither package,
+  `genclass-playwright-run` takes `-p @genclass/runtime` too.
+- The install lines and messages say `@genclass/runtime` where they said `@genclass/runtime@beta`. In a project that
+  still has 0.2.x, run `npm install @genclass/runtime@latest` first: the plain name can leave that 0.2.x in place.
+- The npm description says "the GenClass runtime" and leaves out the implementation details, and `package.json`
+  names the author, GenClass, Inc.
+- The package's `homepage` is https://genclass.dev/github (the GitHub App page, which reads this package's race
+  files), so npm links to GenClass's site instead of a folder on GitHub.
+
 ## 0.1.0 (2026-11-10)
 
 The first version on npm: the fixture, the reporter, and the same without editing a suite (the command

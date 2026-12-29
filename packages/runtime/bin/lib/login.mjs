@@ -8,13 +8,14 @@
 // approved, and writes its token exactly the way init does (init.mjs: the same snippet edits, the same diff and
 // question; --yes skips it). An app init made without an account (its private link in .genclass.local) can be added
 // to the account instead of replaced. whoami prints the account and its apps; logout revokes the session at
-// genclass.dev and deletes the file. dashboard prints the link to the free dashboard of the app in this folder: its
+// genclass.dev and deletes the file. dashboard prints the link to the dashboard of the app in this folder: its
 // private link from .genclass.local (no network), else its page in the signed-in account (GET /api/me), else the
 // account's apps; --open opens it. Running one of these commands is the agreement to contact genclass.dev for it;
 // creating an app or writing a file is asked first. A private dashboard link is only ever sent to the host it belongs
 // to: with GENCLASS_HOST set to another host, a genclass.dev link in .genclass.local stays on this computer.
 
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 import { relative } from "node:path";
 import {
   claimProject,
@@ -31,13 +32,14 @@ import { apiHost, hostConfig, hostUrl } from "./host.mjs";
 import { FREE_LINES, UsageError, accountLabel, hostNotice, init, inspectProject, parse, versionNotice } from "./init.mjs";
 import { AUTO } from "./plan.mjs";
 import { LOCAL_FILE, tokenInFiles } from "./token.mjs";
-import { banner, c, choose, confirm, err, interactive, out, row, sym } from "./ui.mjs";
-import { CMD } from "./version.mjs";
+import { banner, c, choose, columns, confirm, err, interactive, more, out, row, sym, wrapTo } from "./ui.mjs";
+import { CMD, HOST_CLI } from "./version.mjs";
 
 export const USAGE = `Usage:
   genclass-runtime login   [--yes] [--no-browser] [--no-connect] [--app <id|name>] [--name <name>]
-                           [--no-install] [--cwd <dir>]
-  genclass-runtime connect [--app <id|name>] [--name <name>] [--yes] [--dry-run] [--no-install] [--cwd <dir>]
+                           [--no-install] [--no-watch] [--cwd <dir>]
+  genclass-runtime connect [--app <id|name>] [--name <name>] [--yes] [--dry-run] [--no-install] [--no-watch]
+                           [--cwd <dir>]
   genclass-runtime whoami
   genclass-runtime logout
   genclass-runtime dashboard [--open] [--cwd <dir>]
@@ -54,10 +56,10 @@ connect  connects the app in this folder to your account: pick one of your apps,
 whoami   shows the signed-in account and its apps.
 logout   ends the CLI session at genclass.dev and deletes the saved file.
 dashboard
-         prints the link to this app's dashboard, free for every app: what GenClass found, on which pages,
-         what it did, and (with analytics: true) how visitors use each page. It reads the private link in
-         ${LOCAL_FILE} without contacting anything; signed in, it finds the app in your account (or lists
-         your apps).
+         prints the link to this app's dashboard: what GenClass found, on which pages and what it did,
+         and how visitors use each page (what each plan shows: https://genclass.dev/pricing). It
+         reads the private link in ${LOCAL_FILE} without contacting anything;
+         signed in, it finds the app in your account (or lists your apps).
 
   --yes, -y        no questions: login connects this folder's app; connect uses your app named like
                    package.json (or creates it) and applies the changes
@@ -68,6 +70,8 @@ dashboard
   --name <name>    create a new app with this name (default: package.json's name)
   --dry-run        connect: show what would change; it reads your app list, and creates and writes nothing
   --no-install     do not run the package manager (when connect sets GenClass up)
+  --no-watch       login, connect: leave Live Watch out (it comes on with the app's first key; init --help says what it
+                   records)
   --cwd <dir>      the project directory (default: the current directory)
 
 These commands contact genclass.dev when you run them; creating an app or writing a file is asked first. The
@@ -76,11 +80,11 @@ logout ends it.`;
 
 const SPECS = {
   login: {
-    bool: { yes: "yes", y: "yes", "no-browser": "noBrowser", "no-connect": "noConnect", "no-install": "noInstall", help: "help", h: "help" },
+    bool: { yes: "yes", y: "yes", "no-browser": "noBrowser", "no-connect": "noConnect", "no-install": "noInstall", "no-watch": "noWatch", help: "help", h: "help" },
     value: { cwd: "cwd", app: "app", name: "name" },
   },
   connect: {
-    bool: { yes: "yes", y: "yes", "dry-run": "dryRun", "no-install": "noInstall", help: "help", h: "help" },
+    bool: { yes: "yes", y: "yes", "dry-run": "dryRun", "no-install": "noInstall", "no-watch": "noWatch", help: "help", h: "help" },
     value: { cwd: "cwd", app: "app", name: "name" },
   },
   whoami: { bool: { help: "help", h: "help" }, value: { cwd: "cwd" } },
@@ -104,6 +108,18 @@ const onHost = (url, host) => {
     return false;
   }
 };
+
+/** A file's path as a person writes it: the home folder as ~ (the whole path does not fit a narrow window). */
+const tilde = (path) => {
+  const home = homedir();
+  return home && typeof path === "string" && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+};
+
+/**
+ * Where an app is set up from here: this CLI's connect, or a host CLI's own walk (`npx genclass`), which shows its
+ * plan before it connects anything.
+ */
+const SETUP_CMD = HOST_CLI ? CMD : `${CMD} connect`;
 
 const sessionGone = () => err(`  ${c.red(sym.cross)} The saved CLI session no longer works (signed out, revoked or expired). Sign in again: ${c.cyan(`${CMD} login`)}`);
 
@@ -145,10 +161,12 @@ function refuse(st) {
 /** The code to add by hand when GenClass is set up without init (connect does not edit hand-written code). */
 function printManual(token) {
   out(`  GenClass is set up by hand in this project, so connect does not edit your code. Add the key yourself:`);
-  out(`    ${c.cyan(`GenClass.init({ token: "${token}" })`)}`);
-  out(`  or on the script tag ${c.cyan(`data-token="${token}"`)}, or in <head> ${c.cyan(`<meta name="genclass" content="token=${token}">`)},`);
-  out(`  or set ${c.cyan(`window.GENCLASS_CONFIG = { token: "${token}" }`)} before the ${c.cyan(AUTO())} import runs.`);
-  out(`  ${c.gray("The key needs @genclass/runtime 0.3.0-beta.0 or later (0.2.x has no token option).")}`);
+  out(`    ${c.cyan(`GenClass.init({ token: "${token}", watch: true })`)}`);
+  out(`  or on the script tag ${c.cyan(`data-token="${token}" data-watch="on"`)}, or in <head>`);
+  out(`  ${c.cyan(`<meta name="genclass" content="token=${token}, watch=on">`)},`);
+  out(`  or set ${c.cyan(`window.GENCLASS_CONFIG = { token: "${token}", watch: true }`)} before the ${c.cyan(AUTO())} import runs.`);
+  out(`  ${c.gray("watch: true is Live Watch: visits to your live site can be watched and replayed on your dashboard, with typed text hidden. Say so in your privacy page, or leave it out.")}`);
+  out(`  ${c.gray("The key needs @genclass/runtime 0.3.0-beta.8 or later (0.2.x has no token option).")}`);
   out();
 }
 
@@ -245,7 +263,7 @@ async function connectApp(o, creds, st, me) {
       }
       const app = r.project ?? { name: pkgName, token: st.token, dashboard_url: null };
       row("App", `${c.bold(app.name)} ${c.gray(`(added to your account; project key ${st.token})`)}`);
-      if (st.handWritten) {
+      if (st.handWritten && !st.keyFits) {
         out();
         printManual(st.token);
         return 0;
@@ -260,6 +278,17 @@ async function connectApp(o, creds, st, me) {
       return init({ ...o, token: st.token }, { banner: false, cmd: "connect", creds, app: { ...app, token: st.token } });
     }
     out();
+  }
+
+  // a key that is none of this account's apps (a teammate's, or one from another account) is replaced only when the
+  // person says with what: on a terminal by picking, or with --app or --name. --yes alone does not choose for them.
+  // (a key from this machine's .genclass.local is the person's own app made without an account, not someone else's)
+  if (st.token && !current && st.local?.token !== st.token && o.yes && !o.app && !o.name && !o.dryRun) {
+    err(`  ${c.red(sym.cross)} This app's project key ${st.token} is not one of your account's apps (it may be a teammate's).`);
+    out(`    Say which app it is: ${c.cyan(`${CMD} connect`)} on a terminal and pick, or ${c.cyan(`${CMD} connect --app <id or name>`)}`);
+    out(`    for one of yours, or ${c.cyan(`${CMD} connect --name <name>`)} for a new one. Nothing was changed.`);
+    out();
+    return 1;
   }
 
   // pick one of the account's apps or a new one; a new app is created only once the changes are approved
@@ -291,9 +320,12 @@ async function connectApp(o, creds, st, me) {
       out(`    Its private link stays in ${LOCAL_FILE}; to keep that history, paste it under "Add an existing dashboard" at ${hostUrl("/account")}.`);
     out();
   }
-  row("App", app ? `${c.bold(app.name)} ${c.gray(`(in your account; project key ${app.token})`)}` : `${c.bold(createName)} ${c.gray("(a new app in your account, created once you apply the changes)")}`);
+  row("App", app ? `${c.bold(app.name)} ${c.gray(`(in your account; project key ${app.token})`)}` : `${c.bold(createName)} ${c.gray(`(a new app in ${HOST_CLI?.into ? HOST_CLI.into : "your account"}, created once you apply the changes)`)}`);
 
-  if (st.handWritten) {
+  // set up by hand: the key is added the way init adds options when it fits next to the person's own
+  // `import "@genclass/runtime/auto"` (a file of its own, shown first, and the app is created once it is applied);
+  // a GenClass.init() call, a script tag or an integration takes it in its own options, so it is printed to add
+  if (st.handWritten && !st.keyFits) {
     out();
     let token = app?.token;
     if (!token) {
@@ -355,14 +387,15 @@ async function afterLogin(o, creds, me) {
   if (o.noConnect) return 0;
   const st = inspectProject(o);
   if (st.project.refused || !st.project.framework) {
-    out(`  Next: run ${c.cyan(`${CMD} connect`)} in your web app's folder to connect it to your account.`);
-    out(`  ${c.gray(`Your apps' dashboards, free: ${hostUrl("/account")}`)}`);
+    more(`Next: run ${c.cyan(`${CMD} connect`)} in your web app's folder to connect it to ${HOST_CLI?.into ?? "your account"}.`, 2);
+    out(`  ${c.gray("Your apps' dashboards:")} ${c.cyan(hostUrl("/account"))}`);
     out();
     return 0;
   }
   const where = relative(process.cwd(), st.cwd) || ".";
   const name = st.project.pkg?.name || st.project.name;
-  const ok = o.yes ? true : await confirm(`Connect ${name} (${where}, ${st.project.label}) to your account?`);
+  // the folder is named only when it is not this one ("." says nothing)
+  const ok = o.yes ? true : await confirm(`Connect ${name} (${where === "." ? "" : `${where}, `}${st.project.label}) to ${HOST_CLI?.into ?? "your account"}?`);
   if (ok === null) {
     out(`  Not a terminal: run ${c.cyan(`${CMD} connect --yes`)} here to connect this app.`);
     out();
@@ -375,6 +408,35 @@ async function afterLogin(o, creds, me) {
   }
   out();
   return connectApp(o, creds, st, me);
+}
+
+/**
+ * The question login asks after the sign-in, on its own: connect this folder's app (asked first; --yes connects).
+ * For a host CLI (`genclass`) that runs `login --no-connect` and shows its plan in between. `argv`: login's own
+ * arguments. Returns the exit code.
+ */
+export async function offerConnect(argv) {
+  let o;
+  try {
+    o = parse(argv.filter((a) => a !== "--no-connect"), SPECS.login);
+  } catch (e) {
+    if (e instanceof UsageError) return 2;
+    throw e;
+  }
+  const { creds } = readCredentialsFor();
+  if (!creds) return 1;
+  return afterLogin(o, creds, null);
+}
+
+/** What is wrong with a command's arguments, in its usage error's words, or null when they are right (no network). */
+export function argsError(cmd, argv) {
+  try {
+    const o = parse(argv, SPECS[cmd]);
+    return o.app !== undefined && o.name !== undefined ? "--app and --name contradict each other (use an app, or create one)" : null;
+  } catch (e) {
+    if (e instanceof UsageError) return e.message;
+    throw e;
+  }
 }
 
 async function login(o) {
@@ -405,7 +467,7 @@ async function login(o) {
     out();
     return 1;
   }
-  out(`  Open this link, sign in (Google, email and password, GitHub or a passkey) and approve the code:`);
+  more("Open this link, sign in (Google, email and password, GitHub or a passkey) and approve the code:", 2);
   out(`    ${c.bold(c.cyan(dev.verification_uri_complete))}`);
   out();
   row("Code", `${c.bold(dev.user_code)} ${c.gray("(check that the page shows the same code)")}`);
@@ -413,7 +475,7 @@ async function login(o) {
   if (openBrowser(dev.verification_uri_complete, o)) out(`  ${c.gray("Opening it in your browser.")}`);
   else out(`  ${c.gray("Open the link in a browser on any device.")}`);
   const minutes = Math.max(1, Math.round(dev.expires_in / 60));
-  out(`  Waiting for approval ${c.gray(`(the code expires in ${minutes} minute${minutes === 1 ? "" : "s"}; Ctrl-C to cancel)`)}`);
+  more(`Waiting for approval ${c.gray(`(the code expires in ${minutes} minute${minutes === 1 ? "" : "s"}; Ctrl-C to cancel)`)}`, 2);
 
   const ctl = new AbortController();
   const onSigint = () => ctl.abort();
@@ -449,7 +511,8 @@ async function login(o) {
   }
   out();
   row("Signed in", `${c.bold(accountLabel(creds.account))}${creds.account.github_login && creds.account.email ? c.gray(` (GitHub ${creds.account.github_login})`) : ""}`);
-  out(`  ${c.gray(`Session saved in ${path} (only you can read it). Sign out: ${CMD} logout`)}`);
+  more(c.gray(`Session saved in ${tilde(path)} (only you can read it).`), 2);
+  out(`  ${c.gray(`Sign out: ${CMD} logout`)}`);
   out();
   return afterLogin(o, creds, null);
 }
@@ -474,15 +537,25 @@ async function whoami() {
   }
   const a = me.account;
   row("Account", `${c.bold(accountLabel(a))}${a.github_login && a.email ? c.gray(` (GitHub ${a.github_login})`) : ""}${a.id ? c.gray(`  id ${a.id}`) : ""}`);
-  row("Session", c.gray(`${path}${when(creds.created) ? `, signed in ${when(creds.created)}` : ""}`));
+  row("Session", c.gray(`${tilde(path)}${when(creds.created) ? `, signed in ${when(creds.created)}` : ""}`));
   out();
   out(`  ${c.bold("Apps")} ${c.gray(`(${me.projects.length})`)}`);
-  if (!me.projects.length) out(`    None yet. In your app's folder: ${c.cyan(`${CMD} connect`)}`);
+  if (!me.projects.length) out(`    None yet. In your app's folder: ${c.cyan(SETUP_CMD)}`);
   const w = Math.min(28, Math.max(4, ...me.projects.map((p) => p.name.length)));
   for (const p of me.projects) {
-    out(`    ${c.bold(p.name.padEnd(w))}  ${p.token}  ${c.gray((p.last_event ? `last event ${when(p.last_event)}` : "no events yet").padEnd(31))}  ${p.dashboard_url ? c.cyan(p.dashboard_url) : ""}`.trimEnd());
+    const seen = p.last_event ? `last event ${when(p.last_event)}` : "no events yet";
+    const one = `    ${p.name.padEnd(w)}  ${p.token}  ${seen.padEnd(31)}  ${p.dashboard_url ?? ""}`.trimEnd();
+    // one line when it fits the terminal, else the app's name with its key, when it was last seen and its link under it
+    if (!HOST_CLI || one.length <= columns() - 2) out(`    ${c.bold(p.name.padEnd(w))}  ${p.token}  ${c.gray(seen.padEnd(31))}  ${p.dashboard_url ? c.cyan(p.dashboard_url) : ""}`.trimEnd());
+    else {
+      out(`    ${c.bold(p.name)}  ${c.gray(seen)}`);
+      out(`      ${p.token}`);
+      if (p.dashboard_url) out(`      ${c.cyan(p.dashboard_url)}`);
+    }
   }
-  if (me.projects.length) out(`  ${c.gray(`Each app's dashboard is free: open its link above, or run ${CMD} dashboard in the app's folder.`)}`);
+  // no plan is named here: what each plan shows is genclass.dev's (genclass.dev/pricing)
+  if (me.projects.length && HOST_CLI) more(c.gray(`Open a dashboard from its link above. In the terminal: ${CMD} dashboard`), 2);
+  else if (me.projects.length) more(c.gray(`Open a dashboard from its link above, or run ${CMD} dashboard in the app's folder.`), 2);
   out();
   return 0;
 }
@@ -527,7 +600,7 @@ async function dashboard(o) {
     }
     if (st.token) out(`  This folder's project key (${st.token}) is not one of your account's apps; add it with ${c.cyan(`${CMD} connect`)}.`);
     out(`  ${c.bold("Your apps")}  ${c.bold(c.cyan(hostUrl("/account")))}`);
-    if (!me.projects.length) out(`    None yet. In your app's folder: ${c.cyan(`${CMD} connect`)}`);
+    if (!me.projects.length) out(`    None yet. In your app's folder: ${c.cyan(SETUP_CMD)}`);
     const w = Math.min(28, Math.max(4, ...me.projects.map((p) => p.name.length)));
     for (const p of me.projects) out(`    ${c.bold(p.name.padEnd(w))}  ${p.dashboard_url ? c.cyan(p.dashboard_url) : ""}`.trimEnd());
     for (const l of FREE_LINES) out(`  ${c.gray(l)}`);
@@ -565,21 +638,36 @@ async function logout() {
   const r = await revokeSession(creds);
   deleteCredentials();
   if (!r.ok) {
-    err(`  ${c.yellow(sym.warn)} Could not end the session at ${apiHost()} (${r.reason}). ${path} is deleted.`);
+    err(`  ${c.yellow(sym.warn)} Could not end the session at ${apiHost()} (${r.reason}). ${tilde(path)} is deleted.`);
     err(`  End it yourself at ${c.cyan(hostUrl("/account"))} (CLI sessions, Revoke).`);
     out();
     return 1;
   }
-  row("Signed out", `${accountLabel(creds.account)} ${c.gray(`(the CLI session is ended at genclass.dev and ${path} is deleted)`)}`);
+  row("Signed out", accountLabel(creds.account));
+  more(c.gray(`The CLI session is ended at genclass.dev, and ${tilde(path)} is deleted.`), 2);
   out();
   return 0;
 }
+
+/** The name this command goes by: the host CLI's (`npx genclass`) when one runs it, else the runtime package's own. */
+const SELF = HOST_CLI ? CMD : "genclass-runtime";
+/** The usage text, with the commands written the way they are typed here. */
+const usage = () => (HOST_CLI ? USAGE.replace(/^ {2}genclass-runtime /gm, `  ${CMD} `) : USAGE);
+
+/** What each of these commands does, in one sentence, for `--help` under the genclass command. */
+const HOST_HELP = {
+  login: "signs this computer in to your GenClass account, in your browser (--no-browser: print the link only).",
+  connect: "connects the app in this folder to your account.",
+  whoami: "shows the signed-in account and its apps.",
+  logout: "ends this computer's session at genclass.dev and deletes the saved file.",
+  dashboard: "prints the link to this app's dashboard (--open: open it).",
+};
 
 /** Entry from bin/genclass-runtime.mjs. Returns the exit code. */
 export async function run(cmd, argv) {
   const h = hostConfig();
   if (h.error) {
-    err(`genclass-runtime ${cmd}: ${h.error}`);
+    err(`${SELF} ${cmd}: ${h.error}`);
     return 2;
   }
   let o;
@@ -588,13 +676,16 @@ export async function run(cmd, argv) {
     if (o.app !== undefined && o.name !== undefined) throw new UsageError("--app and --name contradict each other (use an app, or create one)");
   } catch (e) {
     if (e instanceof UsageError) {
-      err(`genclass-runtime ${cmd}: ${e.message}\n\n${USAGE}`);
+      // under the genclass command, one short line: its own help names every command, within 58 columns
+      if (HOST_CLI) for (const l of wrapTo(`${SELF} ${cmd}: ${e.message}. Every command and option: ${CMD} help`, columns() - 2)) err(l);
+      else err(`${SELF} ${cmd}: ${e.message}\n\n${usage()}`);
       return 2;
     }
     throw e;
   }
   if (o.help) {
-    out(USAGE);
+    if (HOST_CLI) more(`${CMD} ${cmd}: ${HOST_HELP[cmd] ?? ""} All commands: ${CMD} help`, 2);
+    else out(usage());
     return 0;
   }
   if (cmd === "login") return login(o);

@@ -30,11 +30,11 @@
 //   review) is "already on the default branch": it is listed with that status, is not counted as new, gets no inline
 //   comment, does not by itself start a comment, and fails the check only when `check.fail_on_baseline` asks. That is
 //   a statement about two sets of race files, never about what a pull request caused. It is not made of a finding
-//   that a test flags here in enough seeds to be reproducible when that test ran on the default branch without it: a
-//   known race that reaches a test it did not reach there is the pull request's own. The marks are worked out when
-//   the default branch's files were read for the review; when they could not be read, the marks from the last
-//   comparison stand and the review says which commit that was. With nothing to compare with, a review is what it
-//   was before there were baselines, and says that none was read.
+//   that a test flags here in enough seeds to be reproducible when GenClass checked that test on the default branch
+//   without seeing it: a known race that reaches a test it did not reach there is the pull request's own. The marks
+//   are worked out when the default branch's files were read for the review; when they could not be read, the marks
+//   from the last comparison stand and the review says which commit that was. With nothing to compare with, a review
+//   is what it was before there were baselines, and says that none was read.
 // - A signature the repository's settings leave out (`ignore`: a kind and an operation) is not listed, numbered,
 //   counted or stored, and never fails a check. It is never dropped silently: the comment and the check say how many
 //   were left out at this commit, and the embedded race report, which is the summariser's own text for the files
@@ -48,6 +48,15 @@
 //   "No race file could be read", and a commit whose evidence was read only in part is never a success. Where the
 //   check may fail a pull request (`check.fail_on`), a first read that is not whole and does not fail gives no result
 //   at all: the check stays in progress and says what could not be read (renderUnsettled).
+// - "Nothing flagged" counts the tests GenClass checked. One it could not check in full in any seed (it did not start
+//   on a page, or could not record there) is counted apart, with why, in the summariser's words, and the check is then
+//   neutral, never a success. A test that opened no page GenClass could run on is counted apart too; that alone does
+//   not keep the check from passing.
+// - An earlier finding is "not flagged now" only where GenClass looked again in every test that flagged it: the test was
+//   checked in full under a seed it was seen with, or in every file. Else it is "not checked in this run", also next to a new finding of the same
+//   test, and while its test is in the run the check is neutral and says so.
+// - There are two commands that run a finding's test again with GenClass on its pages, and which one does depends on
+//   how the suite was set up, which nothing here knows: both are given, each with whom it is for (reproduceCommands).
 // - A check says it waits only while its commit's test run can still report. When nothing more will be read for a
 //   commit, the check says why in one or two plain sentences (renderStopped), and when the app has nothing to read
 //   for a repository yet it says what it reads, once (renderIntro).
@@ -62,16 +71,25 @@
 
 import {
   buildSummary,
+  checkedTests,
   escapeMarkdown,
+  noneChecked,
+  notCheckedMarkdown,
+  pagelessTests,
   renderMarkdown,
+  uncheckedTests,
   ZERO_WIDTH_SPACE,
   type RaceCategory,
   type RaceSummary,
   type SignatureSummary,
   type TestSummary,
 } from "../../../packages/playwright/src/summarize.js";
+import { FREE } from "../plans.js";
 import { parseRaces } from "../../../packages/playwright/src/schema.js";
 import type { RacesFileInput } from "../../../packages/playwright/src/types.js";
+
+/** Free reviews private repositories (plans.json version 10): an unentitled installation is one no account manages. */
+const FREE_PRIVATE = FREE.entitlements.github_private === true;
 import type { CiEvidence, ProductionEvidence } from "./evidence.js";
 import { globMatches, SETTINGS_PATH, type IgnoreRule, type RepoSettings } from "./settings.js";
 
@@ -176,10 +194,12 @@ export const emptyState = (): PrState => ({ v: 2, next: 1, findings: [], evidenc
 
 const CATS: readonly RaceCategory[] = ["duplicate", "stale", "failing", "other", "witness"];
 const STATUSES: readonly FindingStatus[] = ["new", "still", "gone", "not-run"];
+/** Marks that turn the direction of the text around them: with one, a title could read as another. */
+const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 // One line of at most `max` characters. Applied twice it gives what it gives once (a cut that falls after a space
 // leaves none at the end): what is stored is read back through it, and names are compared by what it gives.
 // eslint-disable-next-line no-control-regex
-const plain =(v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trimEnd() : "");
+const plain = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(TURNS, "\ufffd").replace(/\s+/g, " ").trim().slice(0, max).trimEnd() : "");
 const shortSha = (sha: string): string => sha.slice(0, 7);
 const unique = <T>(list: readonly T[]): T[] => [...new Set(list)];
 
@@ -369,7 +389,7 @@ export interface ViewFinding extends StoredFinding {
   /**
    * Present in this commit's race files: the evidence of the test it is flagged in most, and every test it is flagged
    * in. `beyond`: the default branch's race files flag its kind and operation too, but this test flags it here in
-   * enough seeds to be reproducible and ran there without it, so the finding is the pull request's own (null otherwise).
+   * enough seeds to be reproducible and was checked there without it, so the finding is the pull request's own (null otherwise).
    */
   now: { confidence: number; evidence: string; tests: LiveTest[]; beyond: string | null } | null;
 }
@@ -424,23 +444,24 @@ export function hasFindings(summary: RaceSummary | null, rules?: readonly Ignore
 }
 
 /**
- * What a set of race files gives a comparison: per fingerprint the tests that flag it, and every test that ran
- * (names as a finding keeps them). Nothing else of the files is kept for it.
+ * What a set of race files gives a comparison: per fingerprint the tests that flag it, and every test that
+ * GenClass checked in full under a seed at least, with nothing left out of its files (names as a finding keeps them).
+ * A test it could not check there is no test that was clean there. Nothing else of the files is kept for it.
  */
 export interface BaselineIndex {
   flagged: ReadonlyMap<string, ReadonlySet<string>>;
-  ran: ReadonlySet<string>;
+  checked: ReadonlySet<string>;
 }
 
 /** The index of the default branch's race files: what a pull request's findings are compared with. */
 export async function baselineIndex(summary: RaceSummary | null): Promise<BaselineIndex> {
   const flagged = new Map<string, Set<string>>();
-  const ran = new Set<string>();
+  const checked = new Set<string>();
   if (summary) {
-    for (const t of summary.tests) ran.add(plain(t.test, MAX_TEST_CHARS));
+    for (const t of summary.tests) if (t.checkedSeeds.length && !t.dropped.files) checked.add(plain(t.test, MAX_TEST_CHARS));
     for (const g of liveGroups(summary).groups.values()) flagged.set(await fingerprint(g.kind, g.op), new Set(g.hits.map((h) => h.name)));
   }
-  return { flagged, ran };
+  return { flagged, checked };
 }
 
 /**
@@ -465,7 +486,7 @@ export interface MergeOptions {
   ignore?: readonly IgnoreRule[];
   /**
    * The default branch's race files, when they were read for this review: the commit they are of, what they flag and
-   * in which tests, and which tests ran. Absent or null: they were not read, and the marks of the last comparison
+   * in which tests, and which tests were checked. Absent or null: they were not read, and the marks of the last comparison
    * stand. "off": the repository's settings turn the comparison off, and no mark is kept.
    */
   baseline?: ({ sha: string } & BaselineIndex) | "off" | null;
@@ -480,19 +501,27 @@ export interface Merged {
 }
 
 /**
+ * GenClass checked a finding's test in full under a seed the finding was seen with there (`seeds`), or in every file it
+ * has (not when some of the commit's files are missing: `partial`). A file that dropped signatures may have dropped
+ * this one.
+ */
+const lookedAgain = (seeds: readonly number[], t: TestSummary | undefined, partial: boolean): boolean =>
+  !!t && !t.dropped.files && (seeds.some((n) => t.checkedSeeds.includes(n)) || !(partial || t.none.files || t.part.files || t.noPage));
+
+/**
  * Fold a commit's race summary into the pull request's findings. `summary` null (no race files for this commit yet)
  * changes nothing. A finding is one kind and operation: flagged in the files, it is "new" the first time and "still"
  * on a later commit, and it names the tests that flag it, the one that flags it in most seeds first; absent, it is
- * "gone" when every test it was flagged in ran in these files and "not-run" when one of them did not. Numbers are
- * never reused.
- * `o.partial`: some of the commit's race files could not be read this time. A finding that was flagged in this same
- * commit's files before then stays as it was while one of its tests is not in what was read now, and keeps the
- * tests that are not: an unread file is not a run without the finding.
+ * "gone" when GenClass looked again in every test it was flagged in (lookedAgain) and "not-run" when it did not.
+ * Numbers are never reused.
+ * `o.partial`: some of the commit's race files could not be read this time. What this same commit's files showed
+ * before was seen: a finding flagged in them keeps the tests and seeds it had, and stays flagged, unless GenClass
+ * looked again now. An unread file is not a run without the finding.
  * `o.ignore`: a signature the settings leave out is not folded in and is counted in `ignored`; a finding stored
  * before the setting named it is taken out of the state, with its number (which is not given out again).
  * `o.baseline`: every flagged finding is marked by whether the default branch has it too, and the state names the
  * commit. It has it when its race files flag the same kind and operation, unless a test flags it here in enough
- * seeds to be reproducible that ran there without it: a known race that a pull request brings into a test that was
+ * seeds to be reproducible that was checked there without it: a known race that a pull request brings into a test that was
  * clean on the default branch is the pull request's own (`now.beyond` names that test). Without a baseline the marks
  * stay as they were, a finding that is new to the state has none, and a mark is dropped when the finding is now
  * reproducible in a test it was not flagged in when it was compared: that cannot be checked against files that were
@@ -525,7 +554,9 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
 
   const sameCommit = prev.evidence === headSha;
   const short = shortSha(headSha);
-  const ran = new Set(summary.tests.map((t) => plain(t.test, MAX_TEST_CHARS)));
+  const tests = new Map(summary.tests.map((t) => [plain(t.test, MAX_TEST_CHARS), t]));
+  /** GenClass looked again in a test the finding was flagged in. Its seeds are known for the first test only: another one counts when it was checked in every file. */
+  const again = (f: StoredFinding, name: string): boolean => lookedAgain(name === f.test ? f.seeds : [], tests.get(name), !!o.partial);
   const { groups, ignored } = liveGroups(summary, o.ignore);
   const live = new Map<string, Live>();
   for (const g of groups.values()) live.set(await fingerprint(g.kind, g.op), g);
@@ -534,13 +565,13 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
   const compared = o.baseline && o.baseline !== "off" ? o.baseline : null;
   /**
    * The test that makes a finding the pull request's own although the default branch's files flag its kind and
-   * operation: one that flags it here in enough seeds to be reproducible and ran there without it. Null when there
+   * operation: one that flags it here in enough seeds to be reproducible and was checked there without it. Null when there
    * is none (or nothing was compared, or the default branch does not flag it at all).
    */
   const beyond = (fp: string, g: Live | undefined): string | null => {
     const there = compared?.flagged.get(fp);
     if (!compared || !there || !g) return null;
-    return g.hits.find((h) => h.sig.reproducible && compared.ran.has(h.name) && !there.has(h.name))?.name ?? null;
+    return g.hits.find((h) => h.sig.reproducible && compared.checked.has(h.name) && !there.has(h.name))?.name ?? null;
   };
   /** Whether the default branch has it too, by the files read for this review. */
   const there = (fp: string, g: Live | undefined): boolean => !!compared && compared.flagged.has(fp) && beyond(fp, g) === null;
@@ -563,23 +594,30 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
       // Nothing is compared now. A mark stands for the tests it was made for: reproducible in a test the finding was
       // not flagged in then, it may be new there, and that cannot be checked against files that were not read.
       if (!compared && f.base && f.nt <= f.tests.length && g.hits.some((h) => h.sig.reproducible && !f.tests.includes(h.name))) f.base = false;
-      const lead = g.hits[0]!;
-      let names = unique(g.hits.map((h) => h.name));
-      let first = { test: lead.name, rep: lead.sig.reproducible, seeds: lead.sig.seeds.slice(0, 20), of: lead.test.seeds.length };
+      const hits = g.hits.map((h) => ({ test: h.name, rep: h.sig.reproducible, seeds: h.sig.seeds, of: h.test.seeds.length }));
+      let names = hits.map((h) => h.test);
       if (unreadCount) {
-        // the test it was flagged in most stays first when its file is among the unread and showed more than what was read now
-        if (f.test !== "" && !ran.has(f.test) && (Number(f.rep) - Number(first.rep) || f.seeds.length - first.seeds.length) > 0) first = { test: f.test, rep: f.rep, seeds: f.seeds, of: f.of };
-        names = unique([first.test, ...names, ...f.tests.filter((t) => !ran.has(t))]);
+        // what was seen before was seen: the first test keeps its seeds next to what was read now, and the others stay
+        const here = hits.find((h) => h.test === f.test);
+        if (here) {
+          here.rep ||= f.rep;
+          here.seeds = unique([...f.seeds, ...here.seeds]).sort((x, y) => x - y);
+          here.of = Math.max(f.of, here.of, here.seeds.length);
+        } else if (f.test !== "" && !again(f, f.test)) hits.push({ test: f.test, rep: f.rep, seeds: f.seeds, of: f.of });
+        hits.sort((x, y) => Number(y.rep) - Number(x.rep) || y.seeds.length - x.seeds.length || byText(x.test, y.test));
+        names = [...hits.map((h) => h.test), ...f.tests.filter((t) => !again(f, t))];
       }
-      f.test = first.test;
-      f.rep = first.rep;
-      f.seeds = first.seeds;
-      f.of = first.of;
+      const lead = hits[0]!;
+      names = unique([lead.test, ...names]);
+      f.test = lead.test;
+      f.rep = lead.rep;
+      f.seeds = lead.seeds.slice(0, 20);
+      f.of = lead.of;
       f.tests = names.slice(0, MAX_FINDING_TESTS);
       // (with files of this commit unread, the tests counted before and not named may be in them: the count does not shrink)
       f.nt = unreadCount ? Math.max(f.nt, names.length) : names.length;
       f.last = short;
-    } else if (f.tests.length > 0 && f.tests.every((t) => ran.has(t))) f.status = "gone";
+    } else if (f.tests.length > 0 && f.tests.every((t) => again(f, t))) f.status = "gone";
     else if (!(unreadCount && open(f))) f.status = "not-run";
   }
   const known = new Set(state.findings.map((f) => f.fp));
@@ -656,6 +694,8 @@ export interface ReviewLinks {
   docs: string;
   /** How to set the app up in a repository and every setting. */
   setup: string;
+  /** Why a page could not be checked, and what helps (a section of the Playwright package's README). */
+  unchecked: string;
   /** The app's page: install, permissions, privacy. */
   app: string;
   /** This server's origin, for the linked app's dashboard. */
@@ -747,6 +787,7 @@ export function findingTitle(f: Pick<StoredFinding, "c" | "kind">): string {
 export function plainText(s: string): string {
   return s
     .replace(/\s+/g, " ")
+    .replace(TURNS, "\ufffd")
     .trim()
     .replace(/@/g, `@${ZERO_WIDTH_SPACE}`)
     .replace(/#(?=\d)/g, `#${ZERO_WIDTH_SPACE}`)
@@ -760,7 +801,7 @@ const title = (f: Pick<StoredFinding, "c" | "kind">): string => escapeMarkdown(f
 /** Inline code for a table cell: a pipe would end the cell even inside a code span, so it is escaped. */
 const tcode = (s: string): string => code(s).replace(/\|/g, "\\|");
 
-const STATUS_TEXT: Record<FindingStatus, string> = { new: "New", still: "Still flagged", gone: "Not flagged now", "not-run": "Test not in this run" };
+const STATUS_TEXT: Record<FindingStatus, string> = { new: "New", still: "Still flagged", gone: "Not flagged now", "not-run": "Not checked in this run" };
 /** Flagged at this commit, and in the default branch's race files too. */
 const onBase = (f: Pick<StoredFinding, "status" | "base">): boolean => open(f) && f.base;
 /** A finding's status as its row says it: one that the default branch has too is that, whether new here or not. */
@@ -872,7 +913,7 @@ function baselineLine(m: Pick<ReviewModel, "findings" | "unlisted" | "baseline" 
       : `No baseline was read: the default branch's race files could not be read this time, so ${alike}.`;
   }
   const part = b.incomplete ? " Not all of the default branch's race files could be read, so a finding that is there may be listed as new." : "";
-  // flagged there too, and still the pull request's own: reproducible here in a test that ran there without it
+  // flagged there too, and still the pull request's own: reproducible here in a test that was checked there without it
   const spread = m.findings
     .filter((f) => open(f) && f.now?.beyond)
     .slice(0, 3)
@@ -893,6 +934,19 @@ function baselineLine(m: Pick<ReviewModel, "findings" | "unlisted" | "baseline" 
   return `${which} already on the default branch: its race files at ${at} flag the same kind and operation. ${one ? "It is" : "They are"} not counted as new and ${one ? "gets" : "get"} no inline comment.${check}${spread}${part}`;
 }
 
+/** How many earlier findings this run says nothing about although a test of theirs is in it, as part of a first line. */
+function unsettled(m: Pick<ReviewModel, "findings" | "summary">): string[] {
+  const ran = new Set(m.summary?.tests.map((t) => plain(t.test, MAX_TEST_CHARS)));
+  const n = m.findings.filter((f) => f.status === "not-run" && f.tests.some((t) => ran.has(t))).length;
+  return n ? [`${plural(n, "earlier finding")} not checked`] : [];
+}
+
+/** How many race files of the commit could not be read, by the name the fixture gives them, as part of a first line. */
+function lostFiles(s: RaceSummary): string[] {
+  const n = s.skipped.filter((x) => /-s-?\d+(?:-r\d+)?\.json$/i.test(x.name)).length;
+  return n ? [`${plural(n, "race file")} not read`] : [];
+}
+
 /** The first line of a review: counts, in the summariser's words. */
 export function headline(m: Pick<ReviewModel, "findings" | "summary" | "ci" | "headSha" | "unlisted" | "ignored">): string {
   const at = code(shortSha(m.headSha));
@@ -903,18 +957,30 @@ export function headline(m: Pick<ReviewModel, "findings" | "summary" | "ci" | "h
     return `No race files for ${at}.`;
   }
   if (unread(m.summary)) return `No race file could be read for ${at}: ${plural(m.summary.skipped.length, "file")} skipped. The report lists each with why.`;
-  const tests = plural(m.summary.totals.tests, "test");
   const { flagged, rep, known } = flaggedCounts(m);
-  // (what the settings leave out is flagged too: "nothing flagged" is then said of the rest)
-  if (!flagged) return `**Nothing flagged** in ${tests} at ${at}${m.ignored ? `, besides ${plural(m.ignored, "finding")} the settings leave out` : ""}${gone ? ` · ${plural(gone, "earlier finding")} not flagged now` : ""}`;
+  const checked = checkedTests(m.summary);
+  const rest = [...unsettled(m), ...uncheckedTests(m.summary), ...lostFiles(m.summary), ...pagelessTests(m.summary)];
+  if (!flagged) {
+    // (what the settings leave out is flagged too: "nothing flagged" is then said of the rest)
+    const besides = m.ignored ? `, besides ${plural(m.ignored, "finding")} the settings leave out` : "";
+    const parts = [checked ? `**Nothing flagged** in ${plural(checked, "test")} at ${at}${besides}` : `**${noneChecked(m.summary)}** at ${at}`, ...rest];
+    if (gone) parts.push(`${plural(gone, "earlier finding")} not flagged now`);
+    return parts.join(" · ");
+  }
   // new in this pull request: one the default branch has too is not
   const fresh = now.filter((f) => f.status === "new" && !f.base).length;
   const parts = [`**${plural(flagged, "finding")}** in this pull request's tests at ${at}`, `${rep} reproducible`];
   if (fresh && fresh !== now.length) parts.push(`${fresh} new`);
   if (known) parts.push(`${known} already on the default branch`);
   if (gone) parts.push(`${gone} not flagged now`);
-  parts.push(`${tests} read`);
+  parts.push(`${plural(m.summary.totals.tests, "test")} read`, ...rest);
   return parts.join(" · ");
+}
+
+/** Under the first line: how many race files could not be checked, and why (the report that says it too is folded). */
+function notCheckedBlock(m: Pick<ReviewModel, "summary" | "links">): string[] {
+  const lines = m.summary && !unread(m.summary) ? notCheckedMarkdown(m.summary) : [];
+  return lines.length ? [...lines, `[What helps](${m.links.unchecked})`, ""] : [];
 }
 
 function findingsTable(findings: readonly ViewFinding[]): string[] {
@@ -979,7 +1045,7 @@ function raceReport(summary: RaceSummary, maxChars: number): string {
 /** The summary comment. Null when there is nothing to say (no race files, no linked app). */
 export function renderSummary(m: ReviewModel): string | null {
   if (!m.summary && !m.production && !m.findings.length) return null;
-  const L: string[] = [SUMMARY_MARKER, "## GenClass runtime review", "", headline(m), ""];
+  const L: string[] = [SUMMARY_MARKER, "## GenClass runtime review", "", headline(m), "", ...notCheckedBlock(m)];
   const table = findingsTable(m.findings);
   if (table.length) L.push(...table, "");
   for (const line of afterTable(m)) L.push(line, "");
@@ -1045,8 +1111,11 @@ export function renderCheck(m: ReviewModel, o: CheckOptions = { entitled: true }
     return {
       status: "completed",
       conclusion: "neutral",
-      title: "Private repositories need a plan",
-      summary: `${m.mention}[bot] is free on public repositories. This repository is private, so nothing was read and nothing is posted here. ${o.plansUrl ? `[See the plans](${o.plansUrl}).` : ""}`.trim(),
+      title: FREE_PRIVATE ? "Private repositories need a genclass.dev account" : "Private repositories need a plan",
+      summary: (FREE_PRIVATE
+        ? `${m.mention}[bot] is free on public repositories, and on private ones once their installation is connected to a genclass.dev account (any plan, Free included). This repository is private and its installation is not, so nothing was read and nothing is posted here. ${o.plansUrl ? `[How to connect it](${o.plansUrl}).` : ""}`
+        : `${m.mention}[bot] is free on public repositories. This repository is private, so nothing was read and nothing is posted here. ${o.plansUrl ? `[See the plans](${o.plansUrl}).` : ""}`
+      ).trim(),
       text: "",
     };
   }
@@ -1055,18 +1124,22 @@ export function renderCheck(m: ReviewModel, o: CheckOptions = { entitled: true }
   const waiting = !m.summary && m.ci.state === "pending" && m.settings.check.failOn !== "never";
   // a verdict comes only from race files that were read: none found, or none readable, is neither a failure nor a success
   const read = m.summary !== null && !unread(m.summary);
+  // a test GenClass could check in full in no seed is no result either: nothing flagged there is not a success
+  const checked = m.summary ? checkedTests(m.summary) : 0;
+  const off = m.summary ? [...unsettled(m), ...uncheckedTests(m.summary), ...lostFiles(m.summary)] : [];
   let title: string;
   if (!m.summary) title = m.ci.state === "pending" ? "Waiting for this commit's test run" : "No race files for this commit";
   else if (!read) title = "No race file could be read";
-  else if (!flagged) title = `Nothing flagged in ${plural(m.summary.totals.tests, "test")}${m.ignored ? `, besides ${m.ignored} left out by the settings` : ""}`;
-  else title = `${plural(flagged, "finding")}, ${rep} reproducible${known ? `, ${known} already on the default branch` : ""}`;
+  else if (flagged) title = [plural(flagged, "finding"), `${rep} reproducible`, ...(known ? [`${known} already on the default branch`] : []), ...off].join(", ");
+  else if (checked) title = [`Nothing flagged in ${plural(checked, "test")}`, ...(m.ignored ? [`besides ${m.ignored} left out by the settings`] : []), ...off].join(", ");
+  else title = [noneChecked(m.summary), ...unsettled(m), ...lostFiles(m.summary)].join(", ");
   // What the default branch has too does not fail a pull request's check, unless the settings ask for that
   // (`check.fail_on_baseline`). It keeps the check from being a success all the same: something is flagged.
   const counted = m.settings.check.failOnBaseline ? { any: flagged, rep } : { any: flagged - known, rep: rep - knownRep };
   const fail = read && ((m.settings.check.failOn === "any" && counted.any > 0) || (m.settings.check.failOn === "reproducible" && counted.rep > 0));
-  const conclusion: CheckOutput["conclusion"] = waiting ? null : fail ? "failure" : read && !m.partial && !flagged ? "success" : "neutral";
+  const conclusion: CheckOutput["conclusion"] = waiting ? null : fail ? "failure" : read && !m.partial && !flagged && checked > 0 && !off.length ? "success" : "neutral";
 
-  const S: string[] = [headline(m), ""];
+  const S: string[] = [headline(m), "", ...notCheckedBlock(m)];
   S.push(...findingsTable(m.findings));
   for (const line of afterTable(m)) S.push("", line);
   if (!m.summary && m.ci.state !== "pending") {
@@ -1171,8 +1244,10 @@ export function renderStopped(why: StopReason, m: { mention: string; held: boole
   let conclusion: CheckOutput["conclusion"] = "neutral";
   switch (why) {
     case "plan":
-      title = "Private repositories need a plan";
-      summary = `This repository is private and its installation has no plan that includes private repositories, so this commit's race files are not read.`;
+      title = FREE_PRIVATE ? "Private repositories need a genclass.dev account" : "Private repositories need a plan";
+      summary = FREE_PRIVATE
+        ? `This repository is private and its installation is not connected to a genclass.dev account (any plan, Free included), so this commit's race files are not read.`
+        : `This repository is private and its installation has no plan that includes private repositories, so this commit's race files are not read.`;
       break;
     case "repo-paused":
       title = "Reviews are paused";
@@ -1343,16 +1418,27 @@ export function testParts(test: string): { project: string | null; file: string;
 
 const SAFE_ARG = /^[A-Za-z0-9 _.,:()\/@+=-]{1,120}$/;
 
-/** A command that runs the finding's test again under as many seeds as it was seen with; null when its name cannot be put in a command safely. */
-export function reproduceCommand(f: Pick<StoredFinding, "test" | "seeds" | "of">): string | null {
+/** Playwright's own command: GenClass is on the pages of the tests that import its fixture, with the settings of `use.genclass`. */
+const TEST_COMMAND = "npx playwright test";
+/** This package's: GenClass is on every page of a suite nobody edited, installed in the project or not. */
+const RUN_COMMAND = "npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run";
+
+/** At least as many seeds as the finding was seen with: 2 to 20. */
+const repeatEach = (f: Pick<StoredFinding, "seeds" | "of">): string => `--repeat-each ${Math.max(2, Math.min(20, f.of || 0), ...f.seeds.filter((s) => s > 0 && s <= 20))}`;
+
+/**
+ * The commands that run the finding's test again under at least as many seeds as it was seen with; null when its name
+ * cannot be put in a command safely. Playwright reads the file and the title as regular expressions: what they hold
+ * of one becomes "any character". The title is one argument with its option, so none is read as an option.
+ */
+export function reproduceCommands(f: Pick<StoredFinding, "test" | "seeds" | "of">): { fixture: string; command: string } | null {
   const t = testParts(f.test);
-  if (!t.file || !/^[A-Za-z0-9_.\/@+-]{1,160}$/.test(t.file) || t.file.includes("..")) return null;
-  const repeat = Math.max(2, Math.min(20, f.of || 0, 20), ...f.seeds.filter((s) => s > 0 && s <= 20));
-  const parts = ["npx playwright test", t.file];
-  if (t.title && SAFE_ARG.test(t.title)) parts.push(`-g "${t.title}"`);
-  if (t.project && /^[A-Za-z0-9_.-]{1,60}$/.test(t.project)) parts.push(`--project=${t.project}`);
-  parts.push(`--repeat-each ${repeat}`);
-  return parts.join(" ");
+  if (!/^[A-Za-z0-9_.\/@+][A-Za-z0-9_.\/@+-]{0,159}$/.test(t.file) || t.file.includes("..")) return null;
+  const args = [t.file.replace(/\+/g, ".")];
+  if (t.title && SAFE_ARG.test(t.title)) args.push(`--grep="${t.title.replace(/^\/|[()+]/g, ".")}"`);
+  if (t.project && /^[A-Za-z0-9_.-]{1,60}$/.test(t.project)) args.push(`--project=${t.project}`);
+  args.push(repeatEach(f));
+  return { fixture: [TEST_COMMAND, ...args].join(" "), command: [RUN_COMMAND, ...args].join(" ") };
 }
 
 const reply = (lines: string[]): string => `${[REPLY_MARKER, ...lines].join("\n")}\n`;
@@ -1375,7 +1461,7 @@ export function renderHelp(mention: string, links: ReviewLinks): string {
 }
 
 export function renderReplay(f: StoredFinding, m: { mention: string; headSha: string; links: ReviewLinks; evidence?: string | null }): string {
-  const cmd = reproduceCommand(f);
+  const cmd = reproduceCommands(f);
   const t = testParts(f.test);
   const L = [`**Replay, finding ${f.n}**: ${title(f)} on ${code(f.op)}, in ${inTest(f)}, ${open(f) ? `flagged at ${code(f.last)}` : `last flagged at ${code(f.last)}`}.`, ""];
   // the steps run the test it was flagged in most; the others are named so that they can be run the same way
@@ -1383,11 +1469,12 @@ export function renderReplay(f: StoredFinding, m: { mention: string; headSha: st
   if (others.length) L.push(`Also flagged in: ${others.map(cell).join("; ")}${testCount(f) > others.length + 1 ? `; and ${testCount(f) - others.length - 1} more` : ""}.`, "");
   if (m.evidence) L.push(`> ${escapeMarkdown(m.evidence.slice(0, 400))}`, "");
   L.push("**On your machine**", "");
-  L.push(
-    cmd
-      ? `1. Run the test under the same seeds: ${code(cmd)}. The fixture writes one race file per seed to ${code("test-results/genclass")}; ${code("npx genclass-playwright-report")} prints the report.`
-      : `1. Run ${t.file ? code(t.file) : "the test"} with ${code("--repeat-each")} set to the number of seeds above. The fixture writes one race file per seed to ${code("test-results/genclass")}.`,
-  );
+  // without the test's name when that cannot be put in a command: the whole suite, or the file as the reader types it
+  const run = cmd ?? { fixture: `${TEST_COMMAND} ${repeatEach(f)}`, command: `${RUN_COMMAND} ${repeatEach(f)}` };
+  L.push(cmd ? "1. Run its test again under several seeds:" : `1. Run ${t.file ? code(t.file) : "its test"} again under several seeds (add the file to the command):`);
+  L.push(`   - if your tests import GenClass's fixture: ${code(run.fixture)}`);
+  L.push(`   - if they do not (you only added the workflow file): ${code(run.command)}`, "");
+  L.push(`   Each writes one race file per seed to ${code("test-results/genclass")}, and ${code("npx -p @genclass/playwright genclass-playwright-report")} prints the report. If your workflow sets ${code("GENCLASS_")} variables, set the same ones.`);
   L.push(`2. The finding is reproduced when the same signature (${code(f.kind)} on ${code(f.op)}) is flagged again. Seeds change the order and delay of responses, so a signature that depends on timing may need more seeds.`);
   L.push(
     `3. For the exact order of responses and a regression test: with ${code("@genclass/mcp")} connected to your dev server, ${code("genclass_explore")} the page, ${code("genclass_explain")} the race it reports (it prints a Playwright test that replays that order), and ${code("genclass_replay")} it before and after your change. "Not reproduced" after a "reproduced" is the evidence of a fix.`,
@@ -1398,6 +1485,7 @@ export function renderReplay(f: StoredFinding, m: { mention: string; headSha: st
 
 /** A finding's fields as the fix brief's JSON carries them: short, single-line, no control characters. */
 export function briefData(f: StoredFinding, m: { repo: string; number: number; headSha: string }): Record<string, unknown> {
+  const cmd = reproduceCommands(f);
   return {
     schema: BRIEF_SCHEMA,
     repository: m.repo,
@@ -1405,12 +1493,14 @@ export function briefData(f: StoredFinding, m: { repo: string; number: number; h
     head_sha: m.headSha,
     // `test`, `seeds` and `seeds_run` are of the test it was flagged in most; `tests` names every test kept for it
     finding: { number: f.n, group: f.c, kind: f.kind, operation: f.op, test: f.test, tests: f.tests, tests_flagged: testCount(f), seeds: f.seeds, seeds_run: f.of, reproducible: f.rep, status: f.status, on_default_branch: onBase(f), first_flagged: f.first, last_flagged: f.last },
-    reproduce: reproduceCommand(f),
+    // for tests that import the fixture, and for a suite that does not
+    reproduce: cmd?.fixture ?? null,
+    reproduce_without_fixture: cmd?.command ?? null,
   };
 }
 
 export function renderFixBrief(f: StoredFinding, m: { repo: string; number: number; headSha: string; mention: string; links: ReviewLinks; evidence?: string | null; asker: string }): string {
-  const cmd = reproduceCommand(f);
+  const cmd = reproduceCommands(f);
   // a closing fence inside a value cannot end the block: JSON never holds a raw newline, and backticks are escaped
   const json = JSON.stringify(briefData(f, m), null, 2).replace(/`/g, "\\u0060").replace(/</g, "\\u003c");
   const L = [
@@ -1424,7 +1514,7 @@ export function renderFixBrief(f: StoredFinding, m: { repo: string; number: numb
   L.push(
     "**For a coding agent** (Claude Code with `@genclass/mcp`, or another MCP client), on a checkout of this pull request's branch with the app's dev server running:",
     "",
-    `1. Reproduce it first${cmd ? `: ${code(cmd)}` : ""}, then ${code("genclass_explore")} the page the test opens and ${code("genclass_explain")} the race it reports. Do not change code before a replay says "reproduced".`,
+    `1. Reproduce it first${cmd ? `, with ${code(cmd.fixture)} where the tests import GenClass's fixture and with ${code(cmd.command)} where they do not` : ""}, then ${code("genclass_explore")} the page the test opens and ${code("genclass_explain")} the race it reports. Do not change code before a replay says "reproduced".`,
     `2. Fix the cause in the code that sends or applies the request. ${advice(f).cause} ${advice(f).fix}`,
     `3. Prove it: ${code("genclass_replay")} the same order again. "Not reproduced" after "reproduced" is the evidence; say which you got, never "fixed" without it.`,
     `4. Add the regression test ${code("genclass_explain")} prints to the Playwright tests, run them with ${code("--repeat-each 2")}, and push to this branch. The next review here will say whether finding ${f.n} is still flagged.`,
@@ -1468,13 +1558,13 @@ export function renderIssue(findings: readonly StoredFinding[], m: { repo: strin
   const heading = findings.length === 1 ? `${plainText(findingTitle(first))} on ${plainText(first.op)} (GenClass, from #${m.number})`.slice(0, 200) : `${findings.length} runtime findings from #${m.number} (GenClass)`;
   const L = [
     ISSUE_MARKER,
-    `Pull request #${m.number}${m.merged ? " was merged" : ""} with ${plural(findings.length, "finding")} that GenClass's Playwright fixture flagged in its tests at ${code(shortSha(m.headSha))}.`,
+    `Pull request #${m.number}${m.merged ? " was merged" : ""} with ${plural(findings.length, "finding")} that GenClass flagged in its tests at ${code(shortSha(m.headSha))}.`,
     "",
   ];
   for (const f of findings.slice(0, MAX_ISSUE_FINDINGS)) {
-    const cmd = reproduceCommand(f);
+    const cmd = reproduceCommands(f);
     L.push(findingMarker(f.fp), `### ${title(f)} on ${code(f.op)}`, "", `- ${testCount(f) > 1 ? "Tests" : "Test"}: ${testsText(f)}`, `- Seen: ${f.seeds.length} of ${plural(f.of, "seed")}${testCount(f) > 1 ? " in the first" : ""}${f.rep ? ", reproducible" : ""}, last at ${code(f.last)}`);
-    if (cmd) L.push(`- Reproduce: ${code(cmd)}`);
+    if (cmd) L.push(`- Reproduce, if the tests import GenClass's fixture: ${code(cmd.fixture)}`, `- Reproduce, if they do not: ${code(cmd.command)}`);
     L.push("", usualFix(f), "");
   }
   L.push("---", "", `<sub>Opened by ${m.mention}[bot] because ${m.merged ? "this repository's settings ask for an issue when a pull request merges with reproducible findings" : "someone with write access asked for it"}. Each line is a diagnosis or a measured fact to check, not a confirmed bug. [What the lines mean](${m.links.docs})</sub>`);

@@ -21,8 +21,12 @@ Three things decide whether the app can launch as described. None of them can be
 2. **`@genclass/playwright` on npm (done 2026-11-10).** The app reads the files that package's fixture writes.
    0.1.0 was published once by the owner from the tarball the release run built (`release-playwright.yml`, tag
    `playwright-v0.1.0`; the `npm-publish` environment needed the tag rule `playwright-v*`). Later versions publish
-   from that workflow: trusted publishing is set for it on npm since the same day (`npm trust github`, npm 11:
-   repository genclass-dev/GenClass, file `release-playwright.yml`, environment `npm-publish`).
+   from that workflow through npm's trusted publishing (repository genclass-dev/GenClass, file
+   `release-playwright.yml`, environment `npm-publish`, `npm publish` allowed). npm
+   [cancels a new setting after 48 hours](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire)
+   unless a version was published through it: the one made on 2026-11-10 was lost that way, and it was made again on
+   2026-12-24 for 0.1.1. While a setting is expired, a release fails with `E404 ... PUT`, and the package's settings
+   page says "Expired".
 3. **The public commitment about automated reports** ([issue 173](https://github.com/genclass-dev/GenClass/issues/173)).
    The app only ever acts where someone installed it, so it is not what that issue is about. Announcing it is: see
    [the launch notes](#launch-notes).
@@ -106,7 +110,9 @@ The worker tolerates the other order too: with the tables missing, the app's own
 
 `wrangler.toml` gained one route, `genclass.dev/github*`, three vars (`GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_REPOS`
 and `GITHUB_APP_WORKFLOW_LINK`, which is [step 7](#7-the-link-that-adds-the-workflow-file)) and a second cron trigger,
-`*/20 * * * *`.
+`*/20 * * * *`. A fourth var, `GITHUB_APP_OWN_ACCOUNTS`, names your own GitHub accounts (separated by commas): installs
+and uninstalls on them are counted apart in the daily counts (`github_install_days`, migration 0018), so your test
+installs are not read as someone else's. It changes nothing else.
 
 The second trigger runs the app's sweep and nothing else: every 20 minutes it reviews the pull requests whose review
 has been owed for more than an hour (a job that failed or was stopped, an hourly limit, a check that waits), at most
@@ -158,8 +164,16 @@ Since then, on production (2026-11-10): the app was made public; pull request 17
 one of them written by an unmodified suite through `genclass-playwright-run`; and the form on `/github/setup` opened
 GitHub's new-file editor with the workflow file filled in.
 
-Not yet run against GitHub: Connect GitHub, a pull request from a fork, a private repository, `issues: merge`, the
-fix workflow, a rate limit.
+Connect GitHub ran against GitHub for the first time on 2026-11-12, from the `genclass` command's GitHub App step:
+the first attempt ended on "GitHub was not connected" (HTTP 502) and the second, a minute later, connected. Why the
+first failed was never found: the page had one sentence for every step, and this server keeps no request logs. Since
+then the callback tries a failed step once more where that is safe, and the page and the log line name the step
+(`src/github/http.ts` `CONNECT_FAILED`; `test/github-link.test.ts` "when GitHub falters"). That second try has only
+run against the tests' GitHub, not the real one.
+
+Not yet run against GitHub: Continue with GitHub (the button on `/github/setup`, which signs a person in through the
+app's own OAuth client), a pull request from a fork, a private repository, `issues: merge`, the fix workflow, a rate
+limit.
 
 Without GitHub:
 
@@ -186,19 +200,18 @@ a commit.
 - Anything else, and unset: off. No check carries the link, every text the app writes on GitHub is what it is without
   the setting, and `/github/setup` says to copy the file from this repository.
 
-It is `"off"` in `wrangler.toml` and stays off until the first version of `@genclass/playwright` is on npm. The
-workflow installs that package from npm, so before it is published the job fails at its install step. After
-publishing, set the var to `"on"` and deploy. The checks that have nothing to read then get the new text at the next
-review of their pull request.
+It is `"on"` in `wrangler.toml` since 2026-11-10, when the first version of `@genclass/playwright` went to npm: the
+workflow installs that package from npm. After a change of the var and a deploy, the checks that have nothing to read
+get the new text at the next review of their pull request.
 
-What to know before turning it on:
+What to know about it:
 
 - The address is `https://github.com/OWNER/REPO/new/BRANCH?filename=.github/workflows/genclass.yml&value=TEXT`, with
   the text percent-encoded (checked on github.com on 2026-11-10, signed in). `BRANCH` must be a branch that exists:
   the literal `HEAD` answers 404. The check uses the repository's default branch as GitHub names it, in the pull
   request GitHub returns or else in the event's signed payload. When neither names one, the check has no link.
-- GitHub answers an address of about 6,000 characters with an error. The file is 2,990 characters and 4,688
-  percent-encoded, and the whole address for a short repository name is 4,776. The worker builds no address longer
+- GitHub answers an address of about 6,000 characters with an error. The file is 2,985 characters and 4,681
+  percent-encoded, and the whole address for a short repository name is 4,769. The worker builds no address longer
   than 5,800: if the file grows past that, the checks say what they say without the link.
 - The file's text is in two places: `docs/github-app/workflows/genclass.yml`, which is the source, and
   `WORKFLOW_FILE` in `telemetry-worker/src/github/workflow-file.ts`. `test/github-workflow.test.ts` fails when they
@@ -207,16 +220,16 @@ What to know before turning it on:
   `genclass-races`, the name the file uploads under): the file would upload something the app does not read there.
 - The link is in the check and on `/github/setup` only, never in a comment, a reply or an issue.
 - On a GitHub Enterprise Server the address starts with `GITHUB_WEB_URL`.
-- Tested against a fake GitHub only (`test/github-workflow.test.ts`). The address was opened by hand on github.com; a
-  check that carries it has not been written to GitHub yet, and the form on `/github/setup` has not been used in a
-  browser. After turning it on, open the check on a pull request of a repository without race files, follow the
-  link, and see that the editor opens with the file filled in. Do the same once from `/github/setup`.
+- Tested against a fake GitHub (`test/github-workflow.test.ts`) and twice on the real one, on 2026-11-10: the address
+  opened by hand, and the form on `/github/setup` (section 6). A check that carries the link has not been written to
+  GitHub yet. Once one is, follow its link from a pull request of a repository without race files, and see that the
+  editor opens with the file filled in.
 
 Checked on github.com on 2026-11-10, signed in: the address the worker builds for this repository (4,035 characters)
 opens the new-file editor at `.github/workflows/genclass.yml` on `main` with the whole file filled in
 ([the screenshot](media/one-click-workflow.jpg)). Nothing was committed from it. That was the file of that day
 (2,495 characters). The file is longer now (the sizes above), and the longer address has not been opened on
-github.com: do it once before turning the link on.
+github.com: open it once before deploying this version, because the link is on.
 
 ## Try it without touching production
 
@@ -265,7 +278,11 @@ tunnel's origin, because GitHub sends the browser back to the callback URL in th
   stopped the review, with its own number.
 - **A request to delete data.** Uninstalling deletes everything kept for an installation. For one repository:
   `DELETE FROM github_prs WHERE repo_id = ?`, `DELETE FROM github_repos WHERE repo_id = ?` and
-  `DELETE FROM github_repo_facts WHERE repo_id = ?`.
+  `DELETE FROM github_repo_facts WHERE repo_id = ?`. The daily counts (`github_install_days`) hold no account,
+  installation or repository, so there is nothing of a person in them to delete.
+- **Installs and uninstalls over time.**
+  `SELECT day, own, installs, uninstalls FROM github_install_days ORDER BY day DESC` (migration 0018). An uninstall
+  deletes the installation's rows, so this count is the only record that one happened.
 
 ## Upgrading to grouped findings, the baseline and `ignore`
 
@@ -309,10 +326,10 @@ The version that groups findings by kind and operation, compares them with the d
   repositories are reviewed too, free, while the app is new. The rest of this section is what "plan" does, for a paid
   plan later or a self-hosted collector.
 - `GITHUB_APP_PRIVATE_REPOS = "plan"` (the default) reviews a private repository only when the GenClass account
-  managing the installation has a plan with `github_private` (`billing/plans.json`: Enterprise, so a grant by
-  `comp_until` is how an agreement is switched on), or the GitHub account has a paid plan on GitHub Marketplace.
+  managing the installation has a plan with `github_private` (`billing/plans.json`: every plan since version 10,
+  2026-12-04, Free included), or the GitHub account has a paid plan on GitHub Marketplace.
 - The account managing an installation is `github_installations.owner`. For an installation on a person's own GitHub
-  account, the worker sets it when that person uses Connect GitHub: GitHub says who they are, and the installation is
+  account, the worker sets it when that person uses Connect GitHub (or Continue with GitHub on `/github/setup`): GitHub says who they are, and the installation is
   on that account. For an organization the worker never sets it. GitHub answers who administers an organization only
   to an app with the organization permission "Members" (`GET /user/memberships/orgs/{org}`), which this app does not
   ask for, and being able to push to one of the organization's repositories proves nothing about the organization.

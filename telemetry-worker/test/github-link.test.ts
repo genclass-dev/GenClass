@@ -2,9 +2,12 @@
 // installing, "Connect GitHub" (GitHub says who is asking and what they can reach) and the account's settings.
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Like, D1Stmt } from "../src/dashboard.js";
-import { advance, call, cliToken, createApp, now, resetClock, setPlan, signedIn } from "./account-helpers.js";
+import { RETRY_WAIT_MS, RETRY_WITHIN_MS } from "../src/github/http.js";
+import { workflowLink, workflowLinkData } from "../src/github/workflow-file.js";
+import { handle } from "../src/collector.js";
+import { advance, call, cliToken, createApp, now, refusingLimiter, resetClock, setPlan, signedIn } from "./account-helpers.js";
 import { APP_ID, CLIENT_ID, deliver, fakeGithub, githubSetup, INSTALLATION, installationCreated, OWNER, pullRequest, REPO, result, SHA1, SHA2, signature, WEBHOOK_SECRET } from "./github-helpers.js";
 
 beforeEach(() => {
@@ -82,12 +85,24 @@ describe("github app: its pages", () => {
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
     const html = await r.text();
     expect(html).toContain('<meta name="robots" content="index, follow">');
+    // a search result and a link preview say what the page is, under its own address
+    const desc = /<meta name="description" content="([^"]+)">/.exec(html)?.[1] ?? "";
+    expect(desc).toContain("genclass-dev[bot] GitHub App comments on pull requests");
+    expect(desc.length).toBeLessThanOrEqual(160);
+    expect(html).toContain('<link rel="canonical" href="https://genclass.dev/github">');
+    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: Catch Timing Bugs in Pull Requests">');
+    expect(html).toContain('<meta property="og:image" content="https://genclass.dev/og-dark.jpg?v=3">');
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+    // the worker's other pages stay out of search: no description, no canonical
+    const login = await (await call(env, "GET", "/login", { origin: null })).text();
+    expect(login).not.toContain('rel="canonical"');
     expect(html).toContain('href="/github/install"');
     expect(html).toContain("genclass-dev[bot] is GenClass's GitHub App.");
     expect(html).toContain("It reads the race files your workflow uploads, never your source code.");
     expect(html).toContain("Not asked for:</b> repository contents");
     expect(html).toContain("<b>Public repositories:</b> free");
-    expect(html).toContain("with the Enterprise plan, by agreement");
+    // plans.json version 10: every plan includes private repositories, Free too (a paid plan under version 9: test/github-link-v9.test.ts)
+    expect(html).toContain('<b>Private repositories:</b> with any genclass.dev account, Free included (<a href="/account/github">connect it</a>). Without one, a private repository is not read at all.');
     expect(html).toContain("name: genclass-races");
     // nothing else on this worker became indexable
     expect((await call(env, "GET", "/login", { origin: null })).headers.get("x-robots-tag")).toBe("noindex, nofollow");
@@ -95,6 +110,25 @@ describe("github app: its pages", () => {
     expect(install.status).toBe(302);
     expect(install.headers.get("location")).toBe("https://github.com/apps/genclass-dev/installations/new");
     expect((await call(env, "POST", "/github", { body: {} })).status).toBe(405);
+  });
+
+  it("/github is listed at one address: the same page through another host says noindex", async () => {
+    const { env } = githubSetup();
+    for (const host of ["genclass-telemetry.example.workers.dev", "www.genclass.dev"]) {
+      const r = await handle(new Request(`https://${host}/github`), env, { now });
+      expect(r.status, host).toBe(200);
+      expect(r.headers.get("x-robots-tag"), host).toBe("noindex, nofollow");
+      const html = await r.text();
+      expect(html, host).toContain('<meta name="robots" content="noindex, nofollow">');
+      expect(html, host).not.toContain('rel="canonical"');
+      expect(html, host).toContain("genclass-dev[bot] is GenClass's GitHub App.");
+    }
+    // a server that runs under another address (AUTH_ORIGIN) lists its own page there
+    const own = githubSetup({ AUTH_ORIGIN: "https://races.example.com" });
+    const mine = await handle(new Request("https://races.example.com/github"), own.env, { now });
+    expect(mine.headers.get("x-robots-tag")).toBe("index, follow");
+    expect(await mine.text()).toContain('<link rel="canonical" href="https://races.example.com/github">');
+    expect((await handle(new Request("https://genclass.dev/github"), own.env, { now })).headers.get("x-robots-tag")).toBe("noindex, nofollow");
   });
 
   it("an app under another name is shown under that name, and an open server says private repositories are included", async () => {
@@ -115,9 +149,41 @@ describe("github app: its pages", () => {
     const strip = (h: string) => h.replace(/nonce="[^"]+"/g, "");
     expect(strip(await claimed.text())).toBe(strip(plain));
     expect(plain).toContain("genclass-dev[bot] is installed");
-    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime@beta");
+    expect(plain).toContain("npm i -D @genclass/playwright @genclass/runtime");
     expect(plain).not.toContain(String(INSTALLATION));
     expect(sql.rows("SELECT * FROM github_installations")).toEqual([]);
+  });
+
+  it("/github/setup is short: one button to continue with GitHub, five lines on what the app does and cannot do, the one step left", async () => {
+    const { env, sql } = githubSetup();
+    const html = await (await call(env, "GET", `/github/setup?installation_id=${INSTALLATION}&setup_action=install`, { origin: null })).text();
+    // the one button: GitHub says who this is, which signs them in and shows their repositories
+    expect(html).toContain('<a class="btn green xl" href="/github/connect">Continue with GitHub</a>');
+    expect(html).toContain("This signs you in to GenClass with your GitHub account, free, and makes an account if you have none.");
+    expect(html).toContain("Your GitHub token is used for that question and not kept.");
+    expect(html).toContain('<a href="/login?next=%2Faccount%2Fgithub">sign in to it</a>');
+    expect(html).toContain("Reviews need no account.");
+    // what installing did, and did not do
+    expect(html).toContain("<b>What installing changed:</b> nothing. Nothing is written when the app is installed, and the GenClass runtime is not added to your app or your repositories");
+    expect(html).toContain("<b>What it reads:</b> the race files your workflow uploads, never your source code.");
+    expect(html).toContain("<b>What it costs:</b> public repositories are free, for every account and organization. Private repositories are free too, once the installation is connected to a genclass.dev account.");
+    expect(html).toContain("Uninstalling the app deletes what was kept for it at once.");
+    expect(html.match(/<ul class="facts">/g)!.length).toBeGreaterThanOrEqual(1);
+    // the button and the five lines come before the step, and everything else is folded away
+    const at = (t: string) => html.indexOf(t);
+    expect(at("Continue with GitHub")).toBeLessThan(at("In short"));
+    expect(at("In short")).toBeLessThan(at("The one step left, with no change to your tests"));
+    expect(at("The one step left, with no change to your tests")).toBeLessThan(at('<details class="gh-more mt-l" data-dev>'));
+    expect(at('<details class="gh-more mt-l" data-dev>')).toBeLessThan(at("Or in your own e2e job"));
+    // opening the page asks nobody anything and keeps nothing
+    expect(sql.rows("SELECT * FROM challenges")).toEqual([]);
+    // a server that reviews every repository says so; one that cannot ask GitHub who someone is has no button
+    const open = await (await call(githubSetup({ GITHUB_APP_PRIVATE_REPOS: "open" }).env, "GET", "/github/setup", { origin: null })).text();
+    expect(open).toContain("This server reviews private repositories too.");
+    const bare = await (await call(githubSetup({ GITHUB_APP_CLIENT_ID: undefined }).env, "GET", "/github/setup", { origin: null })).text();
+    expect(bare).not.toContain("/github/connect");
+    expect(bare).not.toContain("Continue with GitHub");
+    expect(bare).toContain("Reviews need no account.");
   });
 
   it("the account page links to GitHub only on a server that runs the app", async () => {
@@ -131,11 +197,20 @@ describe("github app: its pages", () => {
 });
 
 describe("github app: Connect GitHub", () => {
-  it("signed out it goes to sign-in; signed in it sends the browser to GitHub with a state kept on the server", async () => {
+  it("signed in it sends the browser to GitHub with a state kept on the server for the session; signed out, with one kept for the browser alone", async () => {
     const { env, sql } = githubSetup();
+    // signed out ("Continue with GitHub" after installing): the same page at GitHub, and a row that names no account
     const out = await call(env, "GET", "/github/connect", { origin: null });
     expect(out.status).toBe(302);
-    expect(out.headers.get("location")).toBe("/login?next=%2Faccount%2Fgithub");
+    const there = new URL(out.headers.get("location")!);
+    expect(`${there.origin}${there.pathname}`).toBe("https://github.com/login/oauth/authorize");
+    expect(there.searchParams.get("client_id")).toBe(CLIENT_ID);
+    expect(there.searchParams.get("redirect_uri")).toBe("https://genclass.dev/github/callback");
+    expect(there.searchParams.has("scope")).toBe(false);
+    expect(out.headers.getSetCookie().find((c) => c.startsWith("gc_oauth_ghapp="))).toMatch(/^gc_oauth_ghapp=[A-Za-z0-9]{22}; Path=\/github; Max-Age=600; HttpOnly; SameSite=Lax; Secure$/);
+    expect(sql.rows("SELECT challenge, account_id, data FROM challenges WHERE kind = 'oauth:ghapp'")).toEqual([{ challenge: there.searchParams.get("state"), account_id: null, data: '{"signin":true}' }]);
+    expect(sql.rows("SELECT * FROM accounts")).toEqual([]);
+    sql.db.prepare("DELETE FROM challenges").run();
     const me = await signedIn(env);
     const r = await call(env, "GET", "/github/connect", { cookie: me.cookie, origin: null });
     expect(r.status).toBe(302);
@@ -265,10 +340,313 @@ describe("github app: Connect GitHub", () => {
     const fourth = await call(s.env, "GET", "/github/connect", { cookie: me.cookie, origin: null });
     const st4 = new URL(fourth.headers.get("location")!).searchParams.get("state")!;
     const refused = await back(`code=bad-code&state=${encodeURIComponent(st4)}`, `${me.cookie}; ${cookieOf(fourth, "gc_oauth_ghapp")!}`);
-    expect(refused.status).toBe(502);
+    // GitHub's own word for it (bad_verification_code): the person is told the link was used or has expired
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("this link was already used or has expired");
     expect(s.sql.rows("SELECT * FROM challenges WHERE kind = 'ghapp:grant'")).toEqual([]);
   });
 
+});
+
+/**
+ * "Continue with GitHub" in a browser that is not signed in (or that holds `cookie`): the start, then GitHub's answer
+ * through the callback. `query`: what the start's address carries; `headers`: sent with both requests.
+ */
+async function continueWithGithub(env: Parameters<typeof call>[0], gh: ReturnType<typeof fakeGithub>, o: { cookie?: string; code?: string; query?: string; headers?: Record<string, string> } = {}) {
+  const start = await call(env, "GET", `/github/connect${o.query ? `?${o.query}` : ""}`, { origin: null, headers: o.headers });
+  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+  const oauth = cookieOf(start, "gc_oauth_ghapp")!;
+  const back = await call(env, "GET", `/github/callback?code=${o.code ?? "good-code"}&state=${encodeURIComponent(state)}`, { cookie: o.cookie ? `${o.cookie}; ${oauth}` : oauth, origin: null, fetch: gh.fetch, headers: o.headers });
+  return { start, state, oauth, back, session: cookieOf(back, "__Host-gc_session") };
+}
+
+describe("github app: Continue with GitHub, from a browser that is not signed in (src/github/http.ts header)", () => {
+  it("one round trip: GitHub says who this is, a free account is made and signed in, and GitHub's answer is kept for it", async () => {
+    const { env, sql } = githubSetup();
+    const gh = fakeGithub();
+    person(gh);
+    const { back, session } = await continueWithGithub(env, gh);
+    expect(back.status).toBe(302);
+    expect(back.headers.get("location")).toBe("/account/github?connected=1");
+    expect(session).toMatch(/^__Host-gc_session=.{20,}/);
+    expect(cookieOf(back, "gc_oauth_ghapp")).toBe("gc_oauth_ghapp=");
+    // the code was exchanged once; then the same questions Connect GitHub asks
+    expect(gh.calls.map((c) => c.path)).toEqual(["/login/oauth/access_token", "/user", "/user/installations", `/user/installations/${INSTALLATION}/repositories`]);
+    const accounts = sql.rows("SELECT id, email, github_id, github_login FROM accounts");
+    expect(accounts).toEqual([{ id: expect.any(String), email: null, github_id: "77", github_login: "ada" }]);
+    const grant = sql.rows("SELECT account_id, data, expires FROM challenges WHERE kind = 'ghapp:grant'");
+    expect(grant).toHaveLength(1);
+    expect(grant[0]!.account_id).toBe(accounts[0]!.id);
+    expect(grant[0]!.expires).toBe(new Date(now().getTime() + 30 * 60_000).toISOString());
+    expect(JSON.parse(String(grant[0]!.data)).github).toEqual({ id: 77, login: "ada" });
+    // nothing in the database holds the token, and the start's row is used up
+    const dump = JSON.stringify([sql.rows("SELECT * FROM challenges"), sql.rows("SELECT * FROM github_installations"), sql.rows("SELECT * FROM accounts"), sql.rows("SELECT * FROM auth_sessions")]);
+    expect(dump).not.toContain("ghu_usertoken");
+    expect(sql.rows("SELECT * FROM challenges WHERE kind = 'oauth:ghapp'")).toEqual([]);
+    // an organization's installation is recorded and still has no manager
+    expect(sql.rows("SELECT id, account_login, owner FROM github_installations")).toEqual([{ id: INSTALLATION, account_login: "acme", owner: null }]);
+
+    // where they land: signed in, connected, what the app does in short, and each repository with what the app is doing there
+    const page = await call(env, "GET", "/account/github?connected=1", { cookie: session!, origin: null });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("GitHub is connected. Each repository the app is on is listed below, with what the app is doing there.");
+    expect(html).toContain("Connected as <b>ada</b>.");
+    expect(html).toContain("What genclass-dev[bot] does, in short");
+    expect(html).toContain("<b>What installing changed:</b> nothing.");
+    expect(html).toContain("<b>Waiting for race files</b>");
+    // on the free plan, with nothing asked for
+    const api = (await (await call(env, "GET", "/api/account/github", { cookie: session!, origin: null })).json()) as any;
+    expect(api.plan).toBe("Free");
+    expect(api.who).toBe("@ada");
+    expect(api.repos.map((x: any) => [x.name, x.evidence, x.prs, x.last])).toEqual([
+      ["acme/docs", false, 0, null],
+      ["acme/shop", false, 0, null],
+    ]);
+    // the five lines are for the visit right after connecting
+    expect(await (await call(env, "GET", "/account/github", { cookie: session!, origin: null })).text()).not.toContain("does, in short");
+  });
+
+  it("the account it makes keeps where the person came from (src/source.ts): the start's ?src= and ?from=, nothing for an account that exists or under Sec-GPC: 1", async () => {
+    const { env, sql } = githubSetup();
+    const CAME = "src=Launch-HN&from=news.ycombinator.com";
+    const source = () => sql.rows("SELECT github_login, source, source_host FROM accounts ORDER BY created, rowid");
+    // the start keeps them in its own single-use row, and none of it goes to GitHub
+    const start = await call(env, "GET", `/github/connect?${CAME}`, { origin: null });
+    expect(start.headers.get("location")).not.toMatch(/launch-hn|ycombinator/);
+    expect(sql.rows("SELECT data FROM challenges WHERE kind = 'oauth:ghapp'")).toEqual([{ data: '{"signin":true,"src":"launch-hn","from":"news.ycombinator.com"}' }]);
+    const gh = fakeGithub();
+    person(gh);
+    const made = await continueWithGithub(env, gh, { query: CAME });
+    expect(made.back.headers.get("location")).toBe("/account/github?connected=1");
+    expect(source()).toEqual([{ github_login: "ada", source: "launch-hn", source_host: "news.ycombinator.com" }]);
+    // the same person again from another link: signed in to that account, which keeps what it had
+    const again = await continueWithGithub(env, gh, { query: "src=second&from=second.example" });
+    expect(again.back.headers.get("location")).toBe("/account/github?connected=1");
+    expect(source()).toEqual([{ github_login: "ada", source: "launch-hn", source_host: "news.ycombinator.com" }]);
+    // another person: invalid values are dropped, each on its own; then one with Global Privacy Control; then one with nothing
+    for (const [id, login, o] of [
+      [78, "bob", { query: `src=${encodeURIComponent("bad tag")}&from=lobste.rs` }],
+      [79, "cy", { query: CAME, headers: { "sec-gpc": "1" } }],
+      [80, "di", {}],
+    ] as [number, string, { query?: string; headers?: Record<string, string> }][]) {
+      const other = fakeGithub();
+      person(other);
+      other.user.id = id;
+      other.user.login = login;
+      expect((await continueWithGithub(env, other, o)).back.status, login).toBe(302);
+    }
+    expect(source().slice(1)).toEqual([
+      { github_login: "bob", source: null, source_host: "lobste.rs" },
+      { github_login: "cy", source: null, source_host: null },
+      { github_login: "di", source: null, source_host: null },
+    ]);
+    // a start with nothing, or under Global Privacy Control, stores the row it always stored
+    await call(env, "GET", "/github/connect", { origin: null });
+    await call(env, "GET", `/github/connect?${CAME}`, { origin: null, headers: { "sec-gpc": "1" } });
+    expect(sql.rows("SELECT data FROM challenges WHERE kind = 'oauth:ghapp'").slice(-2)).toEqual([{ data: '{"signin":true}' }, { data: '{"signin":true}' }]);
+    // a session's Connect GitHub keeps none: its account exists
+    const me = await signedIn(env, "eve@example.com");
+    await call(env, "GET", `/github/connect?${CAME}`, { cookie: me.cookie, origin: null });
+    expect(String(sql.rows("SELECT data FROM challenges WHERE kind = 'oauth:ghapp' AND account_id = ?", me.account.id)[0]!.data)).not.toMatch(/launch-hn|ycombinator/);
+  });
+
+  it("an installation on the person's own GitHub account is theirs to manage from that click", async () => {
+    const { env, sql } = githubSetup();
+    const { back, session } = await continueWithGithub(env, ownAccount());
+    expect(back.headers.get("location")).toBe("/account/github?connected=1");
+    const account = sql.rows("SELECT id FROM accounts")[0]!.id;
+    expect(managerOf(sql)).toBe(account);
+    expect(await (await call(env, "GET", "/account/github", { cookie: session!, origin: null })).text()).toContain("<b>ada</b> (personal account, selected repositories), managed by this account");
+  });
+
+  it("someone whose account has that GitHub identity is signed in to it: no second account", async () => {
+    const { env, sql } = githubSetup();
+    const me = await signedIn(env, "ada@example.com");
+    sql.db.prepare("UPDATE accounts SET github_id = '77', github_login = 'old-name' WHERE id = ?").run(me.account.id);
+    const gh = fakeGithub();
+    person(gh);
+    const { back, session } = await continueWithGithub(env, gh);
+    expect(back.status).toBe(302);
+    expect(back.headers.get("location")).toBe("/account/github?connected=1");
+    expect(sql.rows("SELECT id, github_login FROM accounts")).toEqual([{ id: me.account.id, github_login: "ada" }]);
+    expect(sql.rows("SELECT account_id FROM challenges WHERE kind = 'ghapp:grant'")).toEqual([{ account_id: me.account.id }]);
+    // a new session of that account
+    expect(session).not.toBe(me.cookie);
+    expect(((await (await call(env, "GET", "/api/account/github", { cookie: session!, origin: null })).json()) as any).who).toBe("ada@example.com");
+  });
+
+  it("an account with a passkey still needs it: the passkey step and no session, with the answer kept for the account", async () => {
+    const { env, sql } = githubSetup();
+    const me = await signedIn(env, "ada@example.com");
+    sql.db.prepare("UPDATE accounts SET github_id = '77' WHERE id = ?").run(me.account.id);
+    sql.db.prepare("INSERT INTO credentials (id, account_id, public_key, alg, sign_count, created) VALUES ('cred-1', ?, 'pk', -7, 0, ?)").run(me.account.id, now().toISOString());
+    const gh = fakeGithub();
+    person(gh);
+    const sessions = sql.rows("SELECT COUNT(*) AS n FROM auth_sessions")[0]!.n;
+    const { back, session } = await continueWithGithub(env, gh);
+    expect(back.status).toBe(302);
+    expect(back.headers.get("location")).toBe("/login/passkey");
+    expect(session).toBeNull();
+    expect(sql.rows("SELECT COUNT(*) AS n FROM auth_sessions")[0]!.n).toBe(sessions);
+    expect(cookieOf(back, "__Host-gc_mfa")).toMatch(/^__Host-gc_mfa=[A-Za-z0-9]{22}$/);
+    expect(cookieOf(back, "gc_oauth_ghapp")).toBe("gc_oauth_ghapp=");
+    // after the passkey the person goes where the flow was going
+    const step = sql.rows("SELECT account_id, data FROM challenges WHERE kind = 'mfa'");
+    expect(step).toHaveLength(1);
+    expect(step[0]!.account_id).toBe(me.account.id);
+    expect(JSON.parse(String(step[0]!.data))).toEqual({ next: "/account/github?connected=1", via: "github" });
+    expect(sql.rows("SELECT account_id FROM challenges WHERE kind = 'ghapp:grant'")).toEqual([{ account_id: me.account.id }]);
+  });
+
+  it("the callback does nothing with a state this browser was not given, without its cookie, twice, or when GitHub refuses", async () => {
+    const s = githubSetup();
+    const gh = fakeGithub();
+    person(gh);
+    const back = (q: string, cookie?: string) => call(s.env, "GET", `/github/callback?${q}`, { cookie, origin: null, fetch: gh.fetch });
+    const begin = async () => {
+      const start = await call(s.env, "GET", "/github/connect", { origin: null });
+      return { state: encodeURIComponent(new URL(start.headers.get("location")!).searchParams.get("state")!), oauth: cookieOf(start, "gc_oauth_ghapp")! };
+    };
+    const first = await begin();
+    // another browser: the state without the cookie that names its row
+    expect((await back(`code=good-code&state=${first.state}`)).status).toBe(400);
+    // a wrong state uses the row up, so the right one no longer works either; "Try again" starts over
+    const wrong = await back("code=good-code&state=wrong", first.oauth);
+    expect(wrong.status).toBe(400);
+    expect(await wrong.text()).toContain('href="/github/connect"');
+    expect((await back(`code=good-code&state=${first.state}`, first.oauth)).status).toBe(400);
+    // the person pressed Cancel at GitHub
+    const second = await begin();
+    expect((await back(`error=access_denied&state=${second.state}`, second.oauth)).status).toBe(400);
+    expect(gh.calls).toEqual([]);
+    // a code GitHub does not accept
+    const third = await begin();
+    expect((await back(`code=bad-code&state=${third.state}`, third.oauth)).status).toBe(400);
+    // a person GitHub does not name properly gets no account
+    const fourth = await begin();
+    gh.user.login = "dependabot[bot]";
+    expect((await back(`code=good-code&state=${fourth.state}`, fourth.oauth)).status).toBe(502);
+    expect(s.sql.rows("SELECT * FROM accounts")).toEqual([]);
+    expect(s.sql.rows("SELECT * FROM auth_sessions")).toEqual([]);
+    expect(s.sql.rows("SELECT * FROM challenges WHERE kind IN ('ghapp:grant', 'oauth:ghapp', 'mfa')")).toEqual([]);
+  });
+
+  it("a browser that signed in while GitHub was asked keeps the answer for the account it is signed in to", async () => {
+    const { env, sql } = githubSetup();
+    const gh = fakeGithub();
+    person(gh);
+    const start = await call(env, "GET", "/github/connect", { origin: null });
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const oauth = cookieOf(start, "gc_oauth_ghapp")!;
+    const me = await signedIn(env, "grace@example.com");
+    const back = await call(env, "GET", `/github/callback?code=good-code&state=${encodeURIComponent(state)}`, { cookie: `${me.cookie}; ${oauth}`, origin: null, fetch: gh.fetch });
+    expect(back.status).toBe(302);
+    expect(back.headers.get("location")).toBe("/account/github?connected=1");
+    expect(cookieOf(back, "__Host-gc_session")).toBeNull();
+    expect(sql.rows("SELECT id, github_id FROM accounts")).toEqual([{ id: me.account.id, github_id: null }]);
+    expect(sql.rows("SELECT account_id FROM challenges WHERE kind = 'ghapp:grant'")).toEqual([{ account_id: me.account.id }]);
+  });
+
+  it("these starts are rate limited like every sign-in start that stores a row (AUTH_LIMIT); a signed-in start is one row per account", async () => {
+    const base = githubSetup();
+    const me = await signedIn(base.env);
+    const env = { ...base.env, AUTH_LIMIT: refusingLimiter };
+    const out = await call(env, "GET", "/github/connect", { origin: null });
+    expect(out.status).toBe(429);
+    expect(out.headers.get("retry-after")).toBe("60");
+    expect(out.headers.getSetCookie()).toEqual([]);
+    expect(base.sql.rows("SELECT * FROM challenges WHERE kind = 'oauth:ghapp'")).toEqual([]);
+    for (let i = 0; i < 3; i++) expect((await call(env, "GET", "/github/connect", { cookie: me.cookie, origin: null })).status).toBe(302);
+    expect(base.sql.rows("SELECT account_id FROM challenges WHERE kind = 'oauth:ghapp'")).toEqual([{ account_id: me.account.id }]);
+  });
+});
+
+describe("github app: what the account page says the app is doing on each repository (src/github/pages.ts header)", () => {
+  /** person(), with each repository's default branch as GitHub lists it: one more they can push to, and one whose branch is no branch name. */
+  function withBranches(gh: ReturnType<typeof fakeGithub>) {
+    person(gh);
+    const can = { admin: false, push: true, pull: true };
+    gh.user.repositories.set(INSTALLATION, [
+      { id: REPO.id, full_name: REPO.full_name, private: false, default_branch: "main", permissions: can },
+      { id: 7003, full_name: "acme/docs", private: true, default_branch: "trunk", permissions: { admin: false, push: false, pull: true } },
+      { id: 7004, full_name: "acme/api", private: false, default_branch: "release/2.x", permissions: can },
+      { id: 7005, full_name: "acme/odd", private: false, default_branch: "no branch", permissions: can },
+    ]);
+  }
+  const WEB = "https://github.com";
+  const dataOf = (html: string) => /<script type="application\/json" id="gh-wf-data">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? null;
+
+  it("waiting: a button that opens GitHub's new-file editor on the default branch; reviewing: how many pull requests; the same in the API", async () => {
+    const s = githubSetup({ GITHUB_APP_WORKFLOW_LINK: "on" });
+    const gh = fakeGithub();
+    withBranches(gh);
+    const { env, sql, me } = await connected("ada@example.com", s, gh);
+    // the app read race files for acme/api and wrote on two of its pull requests (a third has a row and nothing written)
+    const iso = now().toISOString();
+    sql.db.prepare("INSERT INTO github_repo_facts (repo_id, installation_id, evidence, updated) VALUES (7004, ?, ?, ?)").run(INSTALLATION, iso, iso);
+    for (const [number, reviews] of [[1, 3], [2, 1], [3, 0]]) sql.db.prepare("INSERT INTO github_prs (repo_id, number, installation_id, reviews, updated) VALUES (7004, ?, ?, ?, ?)").run(number!, INSTALLATION, reviews!, iso);
+    const view = async () => ((await (await call(env, "GET", "/api/account/github", { cookie: me.cookie, origin: null })).json()) as any).repos.map((x: any) => [x.name, x.branch, x.evidence, x.prs, x.last]);
+    expect(await view()).toEqual([
+      ["acme/api", "release/2.x", true, 2, iso],
+      ["acme/docs", "trunk", false, 0, null],
+      ["acme/odd", null, false, 0, null],
+      ["acme/shop", "main", false, 0, null],
+    ]);
+    const html = await (await call(env, "GET", "/account/github", { cookie: me.cookie, origin: null })).text();
+    expect(html).toContain("<th>What the app is doing</th>");
+    expect(html).toContain(`<b>Reviewing</b><br>2 pull requests so far, the latest on ${iso.slice(0, 10)}`);
+    // waiting, and theirs to commit to, on a branch GitHub named: the button
+    expect(html).toContain('data-wf-repo="acme/shop" data-wf-branch="main" aria-label="Add the workflow file to acme/shop"');
+    // no button where the app already reads race files, where they cannot push (a private repository without a plan
+    // is not reviewed at all), or where GitHub's default branch is not a name the link takes
+    for (const name of ["acme/api", "acme/docs", "acme/odd"]) expect(html, name).not.toContain(`data-wf-repo="${name}"`);
+    expect(html).toContain("<b>Not reviewed</b>");
+    expect(html.match(/<b>Waiting for race files<\/b>/g)).toHaveLength(2);
+    // the file's text is on the page once, as data; the button's script builds the address from it
+    const raw = dataOf(html)!;
+    expect(raw).not.toMatch(/[<>&]/);
+    expect(JSON.parse(raw)).toEqual(workflowLinkData(WEB));
+    const scripts = [...html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    const own = scripts.find((t) => t.includes("function gcWorkflowLink"))!;
+    const mine = own.slice(own.indexOf("function gcWorkflowLink"));
+    expect(mine).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function/);
+    const opened: unknown[][] = [];
+    const err = { textContent: "before" };
+    const button = (repo: string, branch: string) => {
+      let click: (() => void) | undefined;
+      return { getAttribute: (n: string) => (n === "data-wf-repo" ? repo : n === "data-wf-branch" ? branch : null), addEventListener: (t: string, fn: () => void) => (t === "click" ? (click = fn) : undefined), press: () => click!() };
+    };
+    const buttons = [button("acme/shop", "main"), button("mallory/evil?x=1", "main"), button("acme/shop", "../x")];
+    const doc = { getElementById: (id: string) => (id === "gh-wf-data" ? { textContent: raw } : id === "gherr" ? err : null), querySelectorAll: (q: string) => (q === "button[data-wf-repo]" ? buttons : []) };
+    new Function("document", "window", mine)(doc, { open: (...a: unknown[]) => (opened.push(a), null) });
+    buttons[0]!.press();
+    expect(opened).toEqual([[workflowLink(WEB, "acme/shop", "main"), "_blank", "noopener,noreferrer"]]);
+    expect(err.textContent).toBe("");
+    // what is no repository or no branch opens nothing and says so as text
+    buttons[1]!.press();
+    buttons[2]!.press();
+    expect(opened).toHaveLength(1);
+    expect(err.textContent).toBe("No address could be built for that repository. Copy the file from the guide instead.");
+
+    // paused says so, and has no button either
+    expect((await call(env, "POST", `/api/account/github/repos/${REPO.id}`, { cookie: me.cookie, body: { paused: true } })).status).toBe(200);
+    const paused = await (await call(env, "GET", "/account/github", { cookie: me.cookie, origin: null })).text();
+    expect(paused).toContain("<b>Paused</b>");
+    expect(paused).not.toContain('data-wf-repo="');
+    expect(dataOf(paused)).toBeNull();
+  });
+
+  it("a server without the workflow link says what the app is doing and has no button, no data block and no builder", async () => {
+    const gh = fakeGithub();
+    withBranches(gh);
+    const { env, me } = await connected("ada@example.com", githubSetup(), gh);
+    const html = await (await call(env, "GET", "/account/github", { cookie: me.cookie, origin: null })).text();
+    expect(html.match(/<b>Waiting for race files<\/b>/g)).toHaveLength(3);
+    expect(html).not.toContain("data-wf-repo");
+    expect(html).not.toContain("gh-wf-data");
+    expect(html).not.toContain("gcWorkflowLink");
+  });
 });
 
 describe("github app: who manages an installation (src/github/http.ts header, src/github/entitlement.ts)", () => {
@@ -313,24 +691,9 @@ describe("github app: who manages an installation (src/github/http.ts header, sr
     expect(await (await call(s.env, "GET", "/account/github", { cookie: first.me.cookie, origin: null })).text()).toContain("managed by another GenClass account");
   });
 
-  it("connecting never takes an installation from an account whose plan includes private repositories for one whose plan does not", async () => {
-    const s = githubSetup();
-    const paying = await connected("ada@example.com", s, ownAccount());
-    withPrivatePlan(s.sql, paying.me.account.id);
-    const free = await connected("ada.second@example.com", s, ownAccount());
-    expect(managerOf(s.sql)).toBe(paying.me.account.id);
-    // with such a plan of its own it takes over, as between two accounts without one
-    withPrivatePlan(s.sql, free.me.account.id);
-    await connect(s.env, free.me, ownAccount());
-    expect(managerOf(s.sql)).toBe(free.me.account.id);
-    // an account the operator set for it by hand is kept the same way
-    const company = await signedIn(s.env, "billing@example.com");
-    withPrivatePlan(s.sql, company.account.id);
-    s.sql.db.prepare("UPDATE github_installations SET owner = ? WHERE id = ?").run(company.account.id, INSTALLATION);
-    await connected("ada.third@example.com", s, ownAccount());
-    expect(managerOf(s.sql)).toBe(company.account.id);
-  });
-
+  // (connecting never takes an installation from an account whose plan includes private repositories for one whose plan
+  // does not: since plans.json version 10 every plan includes them, so that runs on version 9's plans, in
+  // test/github-link-v9.test.ts)
   it("an organization's private repositories are not read under the plan of an account that can push to one of its repositories, and that account cannot keep them from the plan of the one set for the organization", async () => {
     const s = githubSetup();
     const gh = fakeGithub();
@@ -454,13 +817,17 @@ describe("github app: linking a repository to a GenClass app", () => {
     // the repository they cannot push to has no control, and its private status shows
     expect(html).not.toContain('data-repo="7003"');
     expect(html).toContain("you need write access on GitHub to change it");
-    expect(html).toContain("not reviewed: private repositories need a plan");
+    // every plan includes private repositories since plans.json version 10, Free too: what is missing is managing the
+    // installation (an account whose plan leaves them out, Free's under version 9: test/github-link-v9.test.ts)
+    expect(html).toContain("not reviewed: your plan counts for the installations this account manages, and it does not manage this one");
+    expect(html).not.toContain("private repositories need a plan");
     expect(html).not.toContain("other/secret");
     const api = (await (await call(env, "GET", "/api/account/github", { cookie: me.cookie, origin: null })).json()) as any;
     expect(api.repos.map((x: any) => [x.name, x.push, x.project])).toEqual([
       ["acme/docs", false, null],
       ["acme/shop", true, null],
     ]);
+    expect(api.privatePlan).toBe(true);
     // an organization's installation: nobody manages it because someone can push to its repositories
     expect(api.installations).toEqual([{ id: INSTALLATION, login: "acme", type: "Organization", selection: "selected", suspended: false, managed: false, managedElsewhere: false }]);
     expect(html).toContain("<b>acme</b> (organization, selected repositories), managed by no GenClass account");
@@ -641,8 +1008,11 @@ describe("github app: linking a repository to a GenClass app", () => {
     expect(big.api.repos.find((x: any) => x.id === 100_297)).toMatchObject({ project: null, paused: true });
     expect(big.api.repos.filter((x: any) => x.project || x.paused)).toHaveLength(2);
     expect(big.api.repos.filter((x: any) => x.needsPlan)).toHaveLength(44);
-    // 298 more repositories and one more installation cost a handful of statements, not one or two each
-    expect(big.statements - small.statements).toBeLessThanOrEqual(6);
+    // what the app is doing on each of them came with the rest
+    expect(big.api.repos.every((x: any) => x.evidence === false && x.prs === 0 && x.last === null)).toBe(true);
+    // 298 more repositories and one more installation cost a handful of statements, not one or two each (what is
+    // kept for them, and what the app has done on them: one statement each per 90 repositories)
+    expect(big.statements - small.statements).toBeLessThanOrEqual(9);
     expect(big.statements).toBeLessThanOrEqual(20);
   });
 });
@@ -659,12 +1029,223 @@ describe("github app: the worker still bundles for Workers", () => {
     expect(inputs.some((i) => i.endsWith("packages/playwright/src/summarize.ts"))).toBe(true);
     for (const f of ["zip.ts", "yaml.ts", "handlers.ts", "review.ts"]) expect(inputs.some((i) => i.endsWith(`src/github/${f}`)), f).toBe(true);
     // nothing from the reporter that touches a file system or Playwright came with it
-    expect(inputs.filter((i) => i.includes("packages/playwright/")).map((i) => i.split("/").pop()).sort()).toEqual(["schema.ts", "summarize.ts", "types.ts"]);
+    expect(inputs.filter((i) => i.includes("packages/playwright/")).map((i) => i.split("/").pop()).sort()).toEqual(["loads.ts", "schema.ts", "summarize.ts", "types.ts"]);
     const { env } = githubSetup();
     const me = await signedIn(env);
     for (const path of ["/github", "/github/setup", "/account/github"]) {
       const html = await (await call(env, "GET", path, { cookie: me.cookie, origin: null })).text();
       for (const m of html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)) expect(m[1], path).not.toContain("__name(");
+    }
+  });
+});
+
+describe("github app: Connect GitHub when GitHub falters (http.ts connectCallback: one more try, and the step is named)", () => {
+  const EXCHANGE = "/login/oauth/access_token";
+  type GithubFetch = ReturnType<typeof fakeGithub>["fetch"];
+  const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+  const pathOf = (input: string) => new URL(input).pathname;
+  const grants = (sql: ReturnType<typeof githubSetup>["sql"]) => sql.rows("SELECT * FROM challenges WHERE kind = 'ghapp:grant'").length;
+  /** The callback's own log lines (they name a step and a kind of failure, never a token or a code). */
+  const watch = () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    return { last: () => log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("github connect:")).at(-1), all: () => log.mock.calls.map((c) => String(c[0])).join("\n"), done: () => log.mockRestore() };
+  };
+  /** Connect GitHub for a signed-in session with GitHub played by `fetch`: the callback's answer and the pauses it asked for. */
+  async function comeBack(env: Parameters<typeof call>[0], me: { cookie: string }, fetch: GithubFetch, code = "good-code") {
+    const start = await call(env, "GET", "/github/connect", { cookie: me.cookie, origin: null });
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const waits: number[] = [];
+    const back = await call(env, "GET", `/github/callback?code=${code}&state=${encodeURIComponent(state)}`, {
+      cookie: `${me.cookie}; ${cookieOf(start, "gc_oauth_ghapp")!}`,
+      origin: null,
+      fetch,
+      wait: async (ms) => void waits.push(ms),
+    });
+    return { back, waits };
+  }
+
+  it("the code is handed in once more when the request itself gets no answer, and never after GitHub answered about the code", async () => {
+    const log = watch();
+    try {
+      const s = githubSetup();
+      const gh = fakeGithub();
+      person(gh);
+      const me = await signedIn(s.env);
+      // the network fails once: the second try connects, with no pause (nothing was answered yet)
+      let n = 0;
+      const flaky: GithubFetch = async (input, init) => {
+        if (pathOf(input) === EXCHANGE && ++n === 1) throw new TypeError("network");
+        return gh.fetch(input, init);
+      };
+      const first = await comeBack(s.env, me, flaky);
+      expect(first.back.status).toBe(302);
+      expect(first.back.headers.get("location")).toBe("/account/github?connected=1");
+      expect(n).toBe(2);
+      expect(first.waits).toEqual([]);
+      expect(grants(s.sql)).toBe(1);
+      // GitHub's own 503, once
+      n = 0;
+      const down: GithubFetch = async (input, init) => (pathOf(input) === EXCHANGE && ++n === 1 ? new Response("unavailable", { status: 503 }) : gh.fetch(input, init));
+      expect((await comeBack(s.env, me, down)).back.status).toBe(302);
+      expect(n).toBe(2);
+      // no answer twice: twice is all, and the page and the log name the step
+      n = 0;
+      const dead: GithubFetch = async (input, init) => {
+        if (pathOf(input) !== EXCHANGE) return gh.fetch(input, init);
+        n++;
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      };
+      const third = await comeBack(s.env, me, dead);
+      expect(third.back.status).toBe(502);
+      const html = await third.back.text();
+      expect(html).toContain("GitHub was not connected");
+      expect(html).toContain("GitHub did not answer when asked to confirm your sign-in. Start again in a minute.");
+      expect(n).toBe(2);
+      expect(log.last()).toBe("github connect: failed: code: timeout (asked twice)");
+      // the first try got no answer but GitHub had taken the code: the second try's "already used" is not the person's doing
+      n = 0;
+      const taken: GithubFetch = async (input, init) => {
+        if (pathOf(input) !== EXCHANGE) return gh.fetch(input, init);
+        if (++n === 1) throw new TypeError("network");
+        return json(200, { error: "bad_verification_code" });
+      };
+      const fourth = await comeBack(s.env, me, taken);
+      expect(fourth.back.status).toBe(502);
+      const said = await fourth.back.text();
+      expect(said).toContain("GitHub did not answer when asked to confirm your sign-in.");
+      expect(said).not.toContain("already used");
+      // GitHub answered about the code (one it does not accept): asked once, and told as before
+      const before = gh.calls.length;
+      const fifth = await comeBack(s.env, me, gh.fetch, "bad-code");
+      expect(fifth.back.status).toBe(400);
+      expect(await fifth.back.text()).toContain("this link was already used or has expired");
+      expect(gh.calls.slice(before).filter((c) => c.path === EXCHANGE)).toHaveLength(1);
+      // nothing in a log line but the step and the kind
+      expect(log.all()).not.toMatch(/good-code|bad-code|ghu_/);
+    } finally {
+      log.done();
+    }
+  });
+
+  it("GitHub's answers about the person are asked for once more, after a pause, when it refuses a token it just issued or does not answer", async () => {
+    const log = watch();
+    try {
+      const s = githubSetup();
+      const me = await signedIn(s.env);
+      // 401 to the first question, once: the second pass connects, and the code was handed in once only
+      let refused = 0;
+      const gh = fakeGithub({ answer: (c) => (c.path === "/user" && ++refused === 1 ? json(401, { message: "Bad credentials" }) : undefined) });
+      person(gh);
+      const first = await comeBack(s.env, me, gh.fetch);
+      expect(first.back.status).toBe(302);
+      expect(first.waits).toEqual([RETRY_WAIT_MS]);
+      expect(gh.calls.filter((c) => c.path === "/user")).toHaveLength(2);
+      expect(gh.calls.filter((c) => c.path === EXCHANGE)).toHaveLength(1);
+      expect(grants(s.sql)).toBe(1);
+      // refused both times: one pause, two passes, and the step is named
+      const gh2 = fakeGithub({ answer: (c) => (c.path === "/user/installations" ? json(401, { message: "Bad credentials" }) : undefined) });
+      person(gh2);
+      const second = await comeBack(s.env, me, gh2.fetch);
+      expect(second.back.status).toBe(502);
+      expect(await second.back.text()).toContain("GitHub did not say where the app is installed. Start again in a minute.");
+      expect(second.waits).toEqual([RETRY_WAIT_MS]);
+      expect(gh2.calls.filter((c) => c.path === "/user/installations")).toHaveLength(2);
+      expect(log.last()).toBe("github connect: failed: installations: unauthorized 401 (asked twice)");
+      // GitHub's 503 on an installation's repositories: the client's own second request each pass, then the page
+      const gh3 = fakeGithub({ answer: (c) => (c.path === `/user/installations/${INSTALLATION}/repositories` ? json(503, { message: "Service unavailable" }) : undefined) });
+      person(gh3);
+      const third = await comeBack(s.env, me, gh3.fetch);
+      expect(third.back.status).toBe(502);
+      expect(await third.back.text()).toContain("GitHub did not say which repositories the app is on. Start again in a minute.");
+      expect(third.waits).toEqual([RETRY_WAIT_MS]);
+      expect(gh3.calls.filter((c) => c.path.endsWith("/repositories"))).toHaveLength(4);
+      expect(log.last()).toBe("github connect: failed: repositories: server 503 (asked twice)");
+    } finally {
+      log.done();
+    }
+  });
+
+  it("a refusal, a rate limit or an answer that names nobody is asked for once, and nothing is asked again once the callback has taken too long", async () => {
+    const log = watch();
+    try {
+      const s = githubSetup();
+      const me = await signedIn(s.env);
+      const once = async (gh: ReturnType<typeof fakeGithub>, path: string) => {
+        person(gh);
+        const r = await comeBack(s.env, me, gh.fetch);
+        expect(r.waits, path).toEqual([]);
+        expect(gh.calls.filter((c) => c.path === path), path).toHaveLength(1);
+        return { status: r.back.status, html: await r.back.text() };
+      };
+      const forbidden = await once(fakeGithub({ answer: (c) => (c.path === "/user" ? json(403, { message: "Resource not accessible by integration" }) : undefined) }), "/user");
+      expect(forbidden.status).toBe(502);
+      expect(forbidden.html).toContain("GitHub did not say who you are. Start again in a minute.");
+      expect(log.last()).toBe("github connect: failed: who: forbidden 403");
+      const limited = await once(fakeGithub({ answer: (c) => (c.path === "/user/installations" ? json(429, { message: "API rate limit exceeded" }, { "retry-after": "60" }) : undefined) }), "/user/installations");
+      expect(limited.status).toBe(502);
+      expect(limited.html).toContain("GitHub is limiting requests right now. Start again in a few minutes.");
+      expect(log.last()).toBe("github connect: failed: installations: rate_limited 429");
+      const nobody = fakeGithub();
+      nobody.user.login = "dependabot[bot]";
+      const unnamed = await once(nobody, "/user");
+      expect(unnamed.status).toBe(502);
+      expect(unnamed.html).toContain("GitHub did not say who you are.");
+      // a 401 that would be asked again, but the callback has already taken longer than RETRY_WITHIN_MS
+      const slow = await once(
+        fakeGithub({
+          answer: (c) => {
+            if (c.path !== "/user") return undefined;
+            advance(RETRY_WITHIN_MS + 1);
+            return json(401, { message: "Bad credentials" });
+          },
+        }),
+        "/user",
+      );
+      expect(slow.status).toBe(502);
+      expect(log.last()).toBe("github connect: failed: who: unauthorized 401");
+      expect(grants(s.sql)).toBe(0);
+    } finally {
+      log.done();
+    }
+  });
+
+  it("this server's own write failing is tried once more, and is not called GitHub's failure", async () => {
+    const log = watch();
+    try {
+      const s = githubSetup();
+      const gh = fakeGithub();
+      person(gh);
+      const me = await signedIn(s.env);
+      // the same database, with the installation's row refusing to be written `fails` times, sent alone (run) or in a
+      // batch (the stand-in's batch runs each statement with all(): store.ts writes the row with the day's count)
+      let fails = 0;
+      const refused = (text: string) => text.startsWith("INSERT INTO github_installations") && fails-- > 0;
+      const lost = () => Promise.reject(new Error("D1_ERROR: Network connection lost."));
+      const wrap = (text: string, st: D1Stmt): D1Stmt => ({
+        bind: (...v: unknown[]) => wrap(text, st.bind(...v)),
+        first: <T>() => st.first<T>(),
+        all: <T>() => (refused(text) ? lost() : st.all<T>()),
+        run: () => (refused(text) ? lost() : st.run()),
+      });
+      const db: D1Like = { prepare: (text) => wrap(text, s.sql.api.prepare(text)), batch: (stmts) => s.sql.api.batch(stmts) };
+      const env = { ...s.env, DB: db };
+      fails = 1;
+      const first = await comeBack(env, me, gh.fetch);
+      expect(first.back.status).toBe(302);
+      expect(first.waits).toEqual([RETRY_WAIT_MS]);
+      expect(grants(s.sql)).toBe(1);
+      // the failed try wrote no count: the installation is counted once
+      expect(s.sql.rows("SELECT SUM(installs) AS n FROM github_install_days")).toEqual([{ n: 1 }]);
+      fails = 99;
+      const second = await comeBack(env, me, gh.fetch);
+      expect(second.back.status).toBe(500);
+      const html = await second.back.text();
+      expect(html).toContain("GitHub answered, but GenClass could not save what it said. Start again in a minute.");
+      expect(html).not.toContain("GitHub did not");
+      expect(second.waits).toEqual([RETRY_WAIT_MS]);
+      expect(log.last()).toBe("github connect: failed: save: error (asked twice)");
+    } finally {
+      log.done();
     }
   });
 });

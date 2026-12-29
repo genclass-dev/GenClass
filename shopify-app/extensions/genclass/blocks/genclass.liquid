@@ -1,0 +1,43 @@
+{%- comment -%}
+  GenClass for Shopify: the app embed. It puts the GenClass runtime in the store's <head> with what the store chose in
+  the GenClass app. All of it comes from the app metafield the app writes on install and on every settings change
+  (telemetry-worker/src/shopify/store.ts runtimeConfig), so the merchant never pastes a key and a new runtime needs
+  no new extension. Nothing runs in the theme editor's preview, and nothing without the metafield.
+  Recordings and visitor analytics start off; assets/genclass.js turns them on once the shopper allows analytics.
+{%- endcomment -%}
+{%- assign gc = app.metafields.genclass.config.value -%}
+{%- unless request.design_mode -%}
+  {%- if gc and gc.token != blank and gc.src != blank -%}
+    {%- if gc.endpoint != blank -%}
+      <script>window.GENCLASS_CONFIG=Object.assign(window.GENCLASS_CONFIG||{},{telemetry:{endpoint:{{ gc.endpoint | json }}}});</script>
+    {%- endif -%}
+    <script
+      src="{{ gc.src | escape }}"
+      integrity="{{ gc.sri | escape }}"
+      crossorigin="anonymous"
+      defer
+      data-token="{{ gc.token | escape }}"
+      data-mode="{{ gc.mode | default: 'observe' | escape }}"
+      data-visual="{{ gc.visual | default: 'off' | escape }}"
+      data-ort="{{ gc.ort | escape }}"
+      data-model="{{ gc.model | escape }}"
+      data-watch="off"
+      data-analytics="off"
+    ></script>
+    <script
+      src="{{ 'genclass.js' | asset_url }}"
+      defer
+      data-watch="{{ gc.watch | default: 'off' | escape }}"
+      data-analytics="{{ gc.analytics | default: 'off' | escape }}"
+      data-mask="{{ gc.mask | default: 'off' | escape }}"
+    ></script>
+  {%- endif -%}
+{%- endunless -%}
+
+{% schema %}
+{
+  "name": "GenClass",
+  "target": "head",
+  "settings": []
+}
+{% endschema %}

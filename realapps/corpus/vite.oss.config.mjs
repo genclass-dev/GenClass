@@ -4,11 +4,11 @@
 import { dirname, resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { runtimeAlias } from "../runtime-alias.mjs";
 
 const SRC = process.env.RW_SRC;
 const OUT = process.env.RW_OUT;
 const RT = process.env.RW_RT;
-const SHARED = process.env.RW_SHARED;
 const KIND = process.env.RW_KIND;
 
 /** Import a package installed in the app's own node_modules (this config file lives elsewhere). */
@@ -69,10 +69,7 @@ export default {
     alias: [
       { find: /^src\//, replacement: resolve(SRC, "src") + "/" },
       ...(KIND === "vite-vue2" ? [{ find: /^@\//, replacement: resolve(SRC, "src") + "/" }] : []),
-      { find: "@genclass/runtime/redux", replacement: resolve(RT, "adapters/redux.ts") },
-      { find: /^@genclass\/runtime$/, replacement: resolve(RT, "index.ts") },
-      { find: "@realapps/genclass", replacement: SHARED },
-      { find: /^onnxruntime-web(\/.*)?$/, replacement: resolve(SHARED, "../onnx-stub.ts") },
+      ...Object.entries(runtimeAlias(RT)).map(([name, replacement]) => ({ find: new RegExp(`^${name}$`), replacement })),
     ],
   },
   worker: { format: "es", ...(KIND === "vite-svelte3" ? { plugins: [tsForJs] } : {}), rollupOptions: { output: { inlineDynamicImports: true } } },
