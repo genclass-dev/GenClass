@@ -14,8 +14,8 @@
 // A later press is asked about in one case only: nothing seems to happen, and the visitor presses again (docs/runtime/
 // REFLEX-NEXT.md). That is less than 2.5 s after the first, while something it made the app send still has no answer (a
 // write, or what the app reads after one) and none has failed, with nothing skipped since, and while nothing the visitor can
-// see has changed since the first (press.ts): who sees the next post to approve, or "Listening…", presses for that. Not on
-// what is on or off, counts, steps or undoes. Any other later press is heard, whatever the first one does: somebody who
+// see has changed since the first (press.ts): who sees the next post to approve, or "Listening…", presses for that. And only on
+// a button that sends a form or says that it is done once: not on what is on or off, counts, steps, undoes, or says anything else. Any other later press is heard, whatever the first one does: somebody who
 // presses "Pay" again when it has failed has a reason to. (Two equal writes of such presses are reported,
 // src/observe/cache.ts, never held or merged.) A key that is held down is one press, however long.
 //
@@ -469,7 +469,7 @@ export class Second implements Sense {
     if (gap < 0 || (!repeat && (h.skips?.n ?? 0) >= SKIPS)) return;
     const flick = n.c.matches(FLICKS);
     const slow = !repeat && n.at - (h.skips?.at ?? h.at) >= (flick ? FLICK_MS : TWICE_MS);
-    if (slow && (flick || h.skips || gap >= SLOW_MS || n.state !== h.state || n.text !== h.text || n.label !== h.label || goesOn(n))) return;
+    if (slow && (flick || h.skips || gap >= SLOW_MS || n.state !== h.state || n.text !== h.text || n.label !== h.label || !settles(n))) return;
     const same = this.where(h, n);
     if (!same) return;
     const sent = (h.sent = this.sentBy(h));
@@ -503,7 +503,7 @@ export class Second implements Sense {
       event: n.ev,
       subject: `second press of ${n.target}`,
       sentence: `The press of ${h.target} ${Math.round(gap)} ms before ${what}.`,
-      numbers: this.numbers(h, n, { gap, same, sent, writes, main, repeat, key: !!key, words, busy }),
+      numbers: this.numbers(h, n, { gap, slow, same, sent, writes, main, repeat, key: !!key, words, busy }),
     };
     const effect = same === "element" ? `Did not pass on the second press of ${n.target} ${Math.round(gap)} ms after the first` : `Did not pass on a press of ${n.target} ${Math.round(gap)} ms after the press of ${h.target}, whose place it had taken`;
     this.host.trigger?.(
@@ -544,7 +544,7 @@ export class Second implements Sense {
   private numbers(
     h: Hit,
     n: Hit,
-    x: { gap: number; same: SecondPress["same"]; sent: OpRec[]; writes: OpRec[]; main: OpRec | undefined; repeat: boolean; key: boolean; words: boolean; busy: boolean },
+    x: { gap: number; slow: boolean; same: SecondPress["same"]; sent: OpRec[]; writes: OpRec[]; main: OpRec | undefined; repeat: boolean; key: boolean; words: boolean; busy: boolean },
   ): SecondPress["numbers"] {
     const { gap, sent, writes, main } = x;
     const { c, label } = n;
@@ -558,6 +558,8 @@ export class Second implements Sense {
     return {
       // the press
       gap: lg(gap),
+      // (only then there at all: what is known of quick presses stays as it is)
+      slow: x.slow || undefined,
       clicks: n.key ? undefined : (n.ev as MouseEvent).detail,
       key: n.key,
       enter: x.key,
@@ -616,8 +618,12 @@ export class Second implements Sense {
   }
 }
 
-/** What it says is one more, one less, a digit, a step or a step back: pressed again and again, at any pace. */
-const goesOn = ({ label, text }: Hit): boolean => /^\s*([-+＋➕−–➖]|\p{Nd}{1,2}\s*$)/u.test(label) || /^[-+＋➕−–➖]/.test(text) || STEP.test(label) || UNDO.test(label);
+/**
+ * It sends a form, or says that it is done once: an order, a message, not one more, a digit, a step or a step back. On
+ * anything else ("Scan", "Re-run", "I'll bring it") slow presses are meant about as often as not, and nothing tells them apart.
+ */
+const settles = ({ c, label, text }: Hit): boolean =>
+  (sendsForm(c) || (ONCE.test(label) && !COUNT.test(label))) && !(/^\s*([-+＋➕−–➖]|\p{Nd}{1,2}\s*$)/u.test(label) || /^[-+＋➕−–➖]/.test(text) || STEP.test(label) || UNDO.test(label));
 
 /** The button a form is sent with, where Enter sends it: the browser's own choice, else its first one. */
 function submits(form: HTMLFormElement, e: Event): Element {

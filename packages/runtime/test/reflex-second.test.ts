@@ -616,7 +616,7 @@ describe("whatever the page shows since: less than 0.3 s later it is asked about
     ["the button says that it is busy", `<button class="b">Save</button>`, () => ($(".b").textContent = "Saving…")],
     ["the next post stands beside it", `<p>A cat on the sofa</p><button class="b">Approve</button>`, () => ($("p").textContent = "Who wants my bicycle")],
     ["the next row stands there", `<ul>${rows}</ul>`, () => $("li").remove()],
-    ["all of it is drawn anew", `<button class="b">Add</button>`, () => ($("main").innerHTML = `<button class="b">Add</button>`)],
+    ["all of it is drawn anew", `<button class="b">Save</button>`, () => ($("main").innerHTML = `<button class="b">Save</button>`)],
   ];
   it.each(LATER)("%s", async (_name, html, after) => {
     for (const [gap, heard, asked] of [[140, 1, [null]], [299, 1, [null]], /nothing|anew/.test(_name) ? [300, 1, [null]] : [300, 2, []], [1500, 2, []]] as const) {
@@ -730,6 +730,28 @@ describe("pressed again because nothing seems to happen: 0.3 to 2.5 s later, whi
   });
   it.each(["+", "+1", "−", "7", "Next", "Undo", "Weiter"])("not on a button that counts, goes on or takes back: %s", async (label) => {
     expect(await again(900, { html: `<main><button id="b">${label}</button><p>text</p></main>` })).toEqual(HEARD);
+  });
+  it.each(["Scan", "Re-run", "I'll bring it", "Done", "Add", "Add order", "Accept"])("not on a button that says neither that it is done once nor what it sends: %s", async (label) => {
+    expect(await again(900, { html: `<main><button id="b">${label}</button><p>text</p></main>` })).toEqual(HEARD);
+    // (a double click is asked about on any of them)
+    expect(await again(140, { html: `<main><button id="b">${label}</button><p>text</p></main>` })).toEqual(ASKED);
+  });
+  it.each([
+    ["Place order", `<button id="b">Place order</button>`, ASKED],
+    ["the button that sends a form, whatever it says", `<form><input><button id="b">Go</button></form>`, ASKED],
+    ["but not one that sends one more each time", `<form><input><button id="b">+1</button></form>`, HEARD],
+  ])("%s", async (_name, html, was) => {
+    on("main", "submit", (e) => e.preventDefault());
+    expect(await again(900, { html: `<main>${html}<p>text</p></main>` })).toEqual(was);
+  });
+  it("the model is told that it came late, and nothing of the kind of a quick one", async () => {
+    for (const [gap, slow] of [[140, undefined], [900, 1]] as const) {
+      const { s, n } = button();
+      s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
+      await presses(s, "#b", [100, gap], n);
+      expect([gap, s.d.asked[0].x["k.slow"]]).toEqual([gap, slow]);
+      s.rt.destroy();
+    }
   });
   it("not on what is on or off", async () => {
     for (const html of [`<input type="checkbox" id="b">`, `<button id="b" role="switch" aria-checked="false">Wifi</button>`]) expect(await again(900, { html: `<main>${html}<p>text</p></main>` })).toEqual(HEARD);
