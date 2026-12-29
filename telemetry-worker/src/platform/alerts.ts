@@ -50,8 +50,8 @@
 //   stack frame's ("function (file)", the file a path or a source file's name; anything else may be made from the
 //   message and is left out), the release and environment names and counts; a job's or an uptime check's name and
 //   monitors.ts's sentence (an uptime check's address without its query); a regression's measurement, route, the two
-//   releases, the two p75s and the samples. The link opens the app's dashboard at ALERT_VIEWS's view (the rail's
-//   #pf-issues, #monitors and #perf), at the issue or the monitor itself where the view has an address for one
+//   releases, the two p75s and the samples. The link opens the app's dashboard at ALERT_VIEWS's view
+//   (#pf-issues, #monitors and #perf), at the issue or the monitor itself where the view has an address for one
 //   (src/platform/ui.ts: #pf-issues/<id>, #monitors/<slug>). Never a key, an e-mail address, a stack, an error's
 //   message or anything about a person using the app.
 //

@@ -58,7 +58,7 @@ const TOKEN = "gc_TestToken0123456789ab";
 const ACCOUNT = { name: "Shop", token: TOKEN, account: true, id: "0123456789abcdef" };
 const APP = `${ORIGIN}/account/apps/0123456789abcdef`;
 const BASE = "/api/account/projects/0123456789abcdef/platform/";
-/** The rail's ids and their views, as src/pages.ts DASH_JS has them. */
+/** The views' addresses and names, as src/pages.ts DASH_JS has them. */
 const VIEWS: Record<string, string> = { inbox: "inbox", "pf-issues": "issues", traces: "traces", perf: "perf", logs: "logs", metrics: "metrics", monitors: "monitors", releases: "releases", sourcemaps: "sourcemaps", sentry: "sentry" };
 
 interface Answer {
@@ -218,11 +218,14 @@ describe("platform views: what the page carries (src/platform/ui.ts)", () => {
     expect(S.issues.length).toBeGreaterThan(0);
   });
 
-  it("the dashboard page: the rail opens each view, Project Settings' menu has Source maps and Sentry", () => {
+  it("the dashboard page has each view, and no menu names one until the owner approves their design (docs/platform/STATUS.md)", () => {
     const page = dashboardPage("NONCE", { name: "Shop", token: TOKEN, created: "2026-12-01T00:00:00.000Z", lastEvent: null });
     for (const id of Object.keys(VIEWS)) expect(page).toContain(`id="${id}" data-v="${VIEWS[id]}"`);
-    expect(page).toContain('<a href="#sourcemaps"');
-    expect(page).toContain('<a href="#sentry"');
+    const doc = new Window().document as unknown as Document;
+    doc.body.innerHTML = page.replace(/<script[\s\S]*?<\/script>/g, "");
+    const menu = [...doc.querySelectorAll(".snav a, .sb-pm a")].map((a) => a.getAttribute("href"));
+    expect(menu).toContain("#found");
+    for (const id of Object.keys(VIEWS)) expect(menu, id).not.toContain(`#${id}`);
     expect(page).toContain(plain.PLATFORM_JS.slice(0, 200));
     // a dashboard that is not the sample carries no sample answers
     expect(page).not.toContain('id="pf-sample"');
@@ -468,7 +471,9 @@ describe("platform views: every state of an answer", () => {
     expect(p.text("traces")).toContain("Could not load this (HTTP 503).");
     p.click([...p.el("traces").querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
     await until(() => p.text("traces").includes("No traces in this period."), "the second try");
-    expect(p.el("traces").querySelector('a[data-pf="sentry"]')!.textContent).toBe("How to send");
+    // an empty list names GenClass's own packages and sends nobody to another maker's SDK
+    expect(p.text("traces")).toContain("@genclass/node on a Node.js server");
+    expect(p.text("traces")).not.toMatch(/sentry|opentelemetry/i);
 
     await p.open("logs", (t) => t.includes("answer"));
     expect(p.text("logs")).toContain("Could not read the answer.");
@@ -862,8 +867,8 @@ describe("platform views: end to end on the dashboard, through the worker", () =
     expect(p.text("inbox")).toContain("Not caught");
     expect(p.text("inbox")).not.toContain("Sample data");
 
-    // Issues from the rail, then the issue
-    p.click(p.doc.querySelector('.snav a[href="#pf-issues"]'));
+    // Issues by its address (no menu names it), then the issue
+    (p.win as any).location.hash = "#pf-issues";
     await until(() => p.text("pf-issues").includes("Open issues"), "issues");
     expect(p.text("vtitle")).toBe("Issues");
     expect(p.el("inbox").classList.contains("vh")).toBe(true);
@@ -888,7 +893,7 @@ describe("platform views: end to end on the dashboard, through the worker", () =
     await until(() => p.text("logs").includes("order 48213 failed"), "the trace's logs");
 
     // an uptime check: refused for a host the app never reported from, added for its own
-    p.click(p.doc.querySelector('.snav a[href="#monitors"]'));
+    (p.win as any).location.hash = "#monitors";
     await until(() => p.text("monitors").includes("nightly-export"), "monitors");
     const form = p.el("monitors").querySelector("form.pf-form")!;
     (form.querySelector("input") as unknown as HTMLInputElement).value = "https://shop.example.com/health";
@@ -898,8 +903,8 @@ describe("platform views: end to end on the dashboard, through the worker", () =
     form.dispatchEvent(new (p.win as any).Event("submit", { cancelable: true }));
     await until(() => p.text("monitors").includes("https://shop.example.com/health"), "the new check");
 
-    // Project Settings > Sentry: the DSN and the copy to the app's own Sentry
-    p.click(p.doc.querySelector('.sb-pm a[href="#sentry"]'));
+    // the Sentry view: the DSN and the copy to the app's own Sentry
+    (p.win as any).location.hash = "#sentry";
     await until(() => p.el("pf-up").querySelector("form"), "the Sentry form");
     await sleep(20);
     expect(p.asked.filter((u) => u === `GET ${base}upstream`)).toHaveLength(1);

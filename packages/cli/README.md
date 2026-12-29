@@ -253,9 +253,9 @@ delete leave that file at the next read, and `npx genclass logout` deletes it.
 
 ## Errors, traces, logs and monitors
 
-What your app reports with a Sentry SDK (its DSN set to the app's GenClass DSN) or an OpenTelemetry exporter, as the
-dashboard shows it. With nothing reported yet, `issues`, `traces` and `logs` print the DSN and the exporter's
-settings to use.
+What your app reports with GenClass's own packages, as the dashboard shows it: the runtime in a web page
+(`monitor: true`), `@genclass/node` on a Node.js server, or GenClass's Python package. With nothing reported yet,
+`issues`, `traces` and `logs` print the project key and the packages that send them.
 
 ```bash
 npx genclass issues            # errors grouped into issues, the most affected first (--all, --resolved, --ignored)
@@ -328,8 +328,8 @@ Run it in the app's folder. It finds the Sentry SDKs there (`@sentry/*` packages
 and `sentry_sdk.init` calls and where each reads its DSN, the `.env` files that set it; a key is never printed
 whole), then prints three steps:
 
-1. **Keep Sentry.** Save your Sentry DSN in the dashboard's Sentry view, under Copy to your Sentry (the browser only;
-   on a team's app, its owner). GenClass then sends Sentry one copy of each envelope it accepts, unchanged, in one
+1. **Keep Sentry.** Save your Sentry DSN in the dashboard's Sentry view, under Copy to your Sentry (the command prints its
+   address; the browser only; on a team's app, its owner). GenClass then sends Sentry one copy of each envelope it accepts, unchanged, in one
    try with no retry: when Sentry does not answer or refuses it, that envelope is missing there. Sentry sees
    GenClass's server address, not your users': an IP address or country it reads from the request is not theirs.
 2. **Point the SDK at GenClass.** The DSN line for each variable. At a terminal, once you say step 1 is done, it

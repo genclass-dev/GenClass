@@ -11,26 +11,36 @@ Nothing here is merged, deployed or published, and none of its migrations (0052 
 
 ## In short (2026-12-29)
 
-**What GenClass does today, on `main`:** it runs in web pages. An app without a web page can only send its errors,
-through its own Sentry SDK.
+**What GenClass does today, on `main`:** it runs in web pages. Errors of an app without a web page can only reach it
+through that app's own Sentry SDK.
 
-**What this branch adds, and works in tests:**
+**The owner's rules for this build (2026-12-29):**
 
-| app | how it sends to GenClass | checked how |
+- It should work with every kind of app, and the product should become clearer, not more complicated, so that everyone
+  can join.
+- Setup uses GenClass's own code only: "NO we will not use sentry or any third party as part of our onboarding".
+
+**How an app joins, by those rules:**
+
+| app | GenClass's own code for it | state |
 |---|---|---|
-| Node.js server | GenClass's own package, `@genclass/node` | its tests, and a real run into the collector on one machine |
-| Python server or script | GenClass's own package, in `sdks/python/` | its tests, and a real run into the collector on one machine |
-| web page | the runtime, with `monitor: true` (off by default) | its tests; a real browser run on 2026-12-06, not repeated since `main` was merged in |
-| anything with a Sentry SDK | that SDK, pointed at GenClass | Sentry's Node and browser SDKs run for real on 2026-12-06; other languages only by the shape of what they send |
-| anything with an OpenTelemetry exporter | that exporter, over HTTP | OpenTelemetry's Node SDK run for real on 2026-12-06; a hand-written log line on 2026-12-29 |
+| web page | the runtime; `monitor: true` adds errors, page speed and traces | works in tests; a real browser run on 2026-12-06, not repeated since `main` was merged in |
+| Node.js server | `@genclass/node` | works in tests, and in a real run into the collector on one machine; not published |
+| Python server or script | the package in `sdks/python/` | works in tests, and in a real run into the collector on one machine; not published, needs a name |
+| React Native, iOS, Android | needs GenClass's own SDK | not built |
+| desktop app | needs GenClass's own SDK (one with a web page inside, such as Electron, has not been tried either) | not built |
+| server in Go, Java, .NET or another language | needs GenClass's own SDK | not built |
 
-The dashboard, the `genclass` command and `@genclass/mcp` read all of it: issues, traces, logs, metrics, scheduled
+The dashboard, the `genclass` command and `@genclass/mcp` read what those send: issues, traces, logs, metrics, scheduled
 jobs, uptime checks, releases, page speed and source maps, with alerts by Slack, webhook and e-mail.
 
-**What was never built:** GenClass has no SDK of its own for React Native, iOS, Android, Go, Java or .NET, and nothing
-made for desktop apps. Such an app can only go through a Sentry SDK or an OpenTelemetry exporter, and no such app has
-been tried. GenClass's live fixing works in web pages only: for every other app this branch reports, it fixes nothing.
-Do not say that GenClass "works on mobile, desktop and servers" because of this branch.
+**Not said in public yet:** that GenClass works on mobile, on desktop or with every server. Its live fixing works in web
+pages only; for a server this branch reports, it fixes nothing.
+
+**Our own SDKs need nobody else's code at run time** (checked 2026-12-29). `@genclass/node` has no `dependencies`, no peer or
+optional ones, and imports only Node's own modules (`node:http` and the like). The Python package has `dependencies = []`
+and imports only the standard library; its optional `genclass.django` file imports Django, inside an app that already
+runs on Django.
 
 **Python's name:** `genclass` on PyPI is an unrelated package by someone else (0.0.7, a class generator). The Python
 package needs another name before it can be published.
@@ -45,16 +55,60 @@ Last updated 2026-12-29. What is left, in order:
 3. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0052 to 0060; deploy the
    collector (set `CLI_PLATFORM_FROM` in `telemetry-worker/src/cli.ts` to that deploy's time first: it still says
    2026-12-06); release `@genclass/runtime` (the monitor), `@genclass/node` (first release, needs its npm trusted
-   publishing set up like `@genclass/mcp`'s), the Python package (under a name that is free on PyPI), the `genclass`
-   CLI and `@genclass/mcp` (its platform tools answer "not found" until the collector is deployed); bring
+   publishing set up like `@genclass/mcp`'s), the Python package (under a name that is free on PyPI), and only then the
+   `genclass` CLI and `@genclass/mcp` (they name those packages; the MCP server's platform tools answer "not found" until
+   the collector is deployed); bring
    genclass-site's branch up to date with its own `main` (not done here), correct its two `pip install genclass` lines
-   (`docs/monitoring`), bump its `lib/` to the merge and build; deploy the site last, because its pages describe all of
+   (`docs/monitoring`) and take the Sentry and OpenTelemetry steps out of its setup pages (the list below), bump its `lib/` to the merge and build; deploy the site last, because its pages describe all of
    the above.
 4. Not started, each needs a decision first: see the end of this file.
 
+## The dashboard's menu waits for a design
+
+The left menu and the product menus are `main`'s, unchanged. This branch's ten views (Inbox, Issues, Traces,
+Performance, Logs, Metrics, Jobs and uptime, Releases, Source maps, Sentry) are built and tested, but no menu names them.
+They wait for a simpler design, one list of problems for every kind of app, which the owner approves first. Do not add
+menu items or screens before that.
+
+Until then each view opens by its address on an app's dashboard: `#inbox`, `#pf-issues`, `#traces`, `#perf`, `#logs`,
+`#metrics`, `#monitors`, `#releases`, `#sourcemaps`, `#sentry`. Alert e-mails and links between the views use the same
+addresses. `telemetry-worker/src/platform/ui.ts` has the views, `telemetry-worker/src/pages.ts` the menu (`rail`, `menus`)
+and the addresses (`VIEW`).
+
+## Setup never names another maker's SDK
+
+`genclass setup`, `init` and `connect`, and genclass.dev's Get started pages, never ask for Sentry or OpenTelemetry. One line
+on a new app's dashboard does (the first row of the table).
+
+**Changed on this branch (2026-12-29):** the lines an empty list shows told people to point a Sentry SDK or an
+OpenTelemetry exporter at GenClass. They now name the runtime, `@genclass/node` and the Python package:
+`telemetry-worker/src/platform/ui.ts`, `packages/cli/src/platform.mjs`, `packages/mcp/src/platform.ts`,
+`packages/mcp/src/tools.ts`, and the READMEs of `packages/cli` and `packages/mcp`. So the command and the MCP server must be
+released after those packages exist.
+
+**Found and not changed, for the owner or the redesign:**
+
+| where | what it says | from |
+|---|---|---|
+| `telemetry-worker/src/pages.ts` (`sentryLine`, on a new app's Connect card) | "No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN" | `main`: **live today, and it is onboarding** |
+| `telemetry-worker/src/pages.ts` (Project Settings, API keys, "Sentry DSN") | the DSN to give the app's Sentry SDK | `main`, live; reworded here, because more is kept |
+| `README.md` ("Error trackers and APM") | give the app's Sentry SDK the project's DSN | `main`, live; reworded here |
+| `telemetry-worker/README.md` ("Errors from apps with no web page (Sentry SDKs)") | how to do it, for developers | `main` |
+| genclass-site `main`: `site/src/pages/docs/error-tracking.html`, `compare/sentry.html`, `enterprise/security.html` | a server, desktop app or script sends its errors through its Sentry SDK | live today |
+| `packages/cli/src/migrate.mjs`, with its lines in `cli.mjs`, `home.mjs` and `packages/cli/README.md` | `genclass migrate sentry`, for an app that has Sentry already | this branch |
+| `telemetry-worker/src/platform/ui.ts` (the Sentry view, in no menu) | the DSN, the OpenTelemetry settings, the copy to the app's own Sentry | this branch |
+| `packages/node/README.md` ("Already using OpenTelemetry?", "Already using Sentry?"), `sdks/python/README.md` ("Without this SDK") | how to point those at GenClass instead | this branch |
+| `packages/cli/src/suggest/checks.mjs` (`genclass suggest`, an app with no error reporting) | "add the GenClass runtime, or add Sentry" | `main`, live |
+| `docs/platform/PROTOCOL.md` section 6 | the formats the collector reads, for developers | this branch |
+| genclass-site, this build's branch: `site/src/pages/docs/monitoring.html` (its introduction, "From Sentry or OpenTelemetry" and two answers), `compare/sentry.html` (its steps), `about.html`, `integrations.html`, `compare/logrocket.html`, `posthog.html`, `replay-io.html`, `datadog-rum.html`, `microsoft-clarity.html`, `site/public/llms.txt` | point a Sentry SDK or an OpenTelemetry exporter at GenClass, or that such apps are covered | this build's site half |
+
+The code that reads what a Sentry SDK or an OpenTelemetry exporter sends is untouched. Whether it stays, for people who
+already use those, is decision 11 below.
+
 ## Merging main in (2026-12-29)
 
-- 250 commits of `main`, 27 files in conflict. Where both sides changed the same thing, `main`'s behaviour was kept.
+- 250 commits of `main`, 27 files in conflict. Where both sides changed the same thing, `main`'s behaviour was kept, the
+  dashboard's menu included.
 - The nine migrations are now 0052 to 0060. They were 0032 to 0040, and `main` had since used 0032 to 0034 (0035 to 0040
   stay unused) and gone on to 0051. None was ever applied, so nothing else changes. Check `main`'s last number again
   right before merging.
@@ -130,7 +184,7 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 | Ingest routes, the stores together, the minute and daily crons, deletion with the app (settings and alerts included), a move clears the old owner's DSN | `ingest.ts`, `stores.ts`, `lifecycle.ts`, `collector.ts`, `move.ts` | `test/platform-ingest.test.ts`, `test/move.test.ts` |
 | The account's reads of the platform: overview (what is happening, breaking, what caused it, what was resolved, what needs attention), issues, traces, page speed, logs, metrics, monitors, releases, source maps, the Sentry copy; through the browser, the private link (read only), the CLI (`CLI_PLATFORM_FROM`) and CI writes (deploy marks, source maps) | `src/platform/api.ts`, `docs/platform/API.md` | `test/platform-api.test.ts` |
 | Alerts: a new, returning or spiking error (fatal and error levels), a job failed, missed or timed out and its recovery, an uptime check down and up, a page-speed or request-time regression after a release; to Slack and webhooks, and problems by e-mail once a day per app and rule | `src/platform/alerts.ts`, 0059, `forward.ts`, `report.ts` | `test/platform-alerts.test.ts` |
-| Dashboard views: Inbox, Issues (stack with source context, breadcrumbs, fix prompt), Traces (waterfall, checks), Performance, Logs, Metrics, Jobs and uptime, Releases, Source maps, Sentry; recorded masked when GenClass records its own pages | `src/platform/ui.ts`, `pages.ts` | `test/platform-ui.test.ts` (happy-dom), `test/pages.test.ts` |
+| Dashboard views: Inbox, Issues (stack with source context, breadcrumbs, fix prompt), Traces (waterfall, checks), Performance, Logs, Metrics, Jobs and uptime, Releases, Source maps, Sentry; in no menu until their design is approved; recorded masked when GenClass records its own pages | `src/platform/ui.ts`, `pages.ts` | `test/platform-ui.test.ts` (happy-dom), `test/pages.test.ts` |
 | `genclass` CLI: `issues`, `issue`, `resolve`/`ignore`/`reopen`, `traces`, `trace`, `speed`, `logs`, `monitors`, `releases`, `sourcemaps`, `migrate sentry` (and `remove` undoes it) | `packages/cli/src/platform.mjs`, `migrate.mjs` | `packages/cli/test/platform.test.ts`, `remove.test.ts` (against the collector in process) |
 | `@genclass/mcp`: `genclass_issues`, `genclass_issue`, `genclass_trace`, `genclass_performance`, read only through the private link | `packages/mcp/src/platform.ts` | `packages/mcp/test/platform.test.ts` |
 | Local collector: the worker's code on `node:sqlite` for end-to-end runs | `telemetry-worker/scripts/local-collector.mjs` | used by every `bench/sentry` script |
@@ -168,9 +222,10 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 
 ## Not built yet (comparisons leave these out rather than say "no")
 
-- SDKs of GenClass's own for React Native, iOS, Android, Go, Java and .NET. Those apps can send through their Sentry
-  SDK or an OpenTelemetry exporter today, and the collector maps both, but only the Sentry Node and browser SDKs and
-  the OpenTelemetry Node SDK have been run end to end.
+- SDKs of GenClass's own for React Native, iOS, Android, desktop apps, Go, Java and .NET. Each needs one before such an
+  app can join (the owner's rule of 2026-12-29: setup uses only GenClass's own code). The collector also reads what a
+  Sentry SDK or an OpenTelemetry exporter sends; that is no way to join, and only the Sentry Node and browser SDKs and the
+  OpenTelemetry Node SDK have been run end to end.
 - Profiling (no profile is read: Sentry's profile items are counted as skipped).
 - Session Replay of Sentry's kind (GenClass has its own Live Watch and recordings, `docs/runtime/LIVE-WATCH.md`).
 - OTLP over gRPC (HTTP only, JSON and protobuf).
@@ -217,7 +272,15 @@ The main ones, in plain words:
    confirmed gets none; Slack and webhooks still work.
 9. **One error in two places.** Since runtime 1.0.0 a page's own errors are in the dashboard's problem list. With the
    monitor on, the same error is also an issue. Keep both, or show it once.
-10. **What may be said in public?** Not "mobile" or "desktop": there is no SDK for either (see "In short").
+10. **Which SDK is built next?** Every kind of app without one waits for it: React Native, iOS, Android, desktop, Go, Java,
+    .NET. None is started.
+11. **Does the Sentry and OpenTelemetry intake stay, for people who already use those?** It is no part of setup. If it
+    stays: `migrate sentry`, the Sentry view, the copy to the app's own Sentry and the reading of both formats keep working
+    for whoever looks for them. If it goes, all of that comes out, and what is live today for an app's Sentry errors
+    needs an answer for the apps that use it.
+12. **The lines that are live today.** The Connect card of a new app, `genclass suggest` and pages of the site still
+    name the app's Sentry SDK (the table under "Setup never names another maker's SDK"). They go against the setup rule
+    now, before any of this is merged.
 
 The details, and the smaller ones:
 
@@ -251,9 +314,8 @@ The details, and the smaller ones:
   first run after deploy alerts every regression of the last 30 days (up to 2 releases per app): seed or skip it.
 - `forgetLogs` and `forgetMetrics` delete an app's rows in one statement each: fine for today's sizes; an app with
   millions of rows needs them in rounds like the daily sweep.
-- The dashboard's platform views add about 23 KB gzipped inline to every dashboard page; they can be split and loaded
+- The dashboard's platform views add about 23 KB gzipped inline to every dashboard page, in the menu or not; they can be split and loaded
   later like Live Watch's chunks.
-- Inbox is the second view of the rail; Project overview stays first so existing users land where they did.
 - Sweeps: 25 runs a day delete up to 12.5 million log lines and 5 million traces and metric points. About 62 apps
   writing `LOG_QUOTA` every day, or 69 at `TRACE_BUDGET` all day, would outrun that. Following ingest instead means a
   time budget in place of the fixed `SWEEP_ROUNDS`.

@@ -20,8 +20,8 @@
 //   gzipped and sent as it is.
 // - Every line fits the window (tui.mjs width(), 58 columns at the narrowest).
 // - No dead end: an older sign-in is approved once more on the spot (session.mjs asking), a plan that leaves a part
-//   out says which plan has it, and an empty list says how the data gets here today: a Sentry SDK with the app's DSN,
-//   or an OpenTelemetry exporter.
+//   out says which plan has it, and an empty list says which of GenClass's own packages sends that data, never another
+//   maker's SDK (the owner's rule, 2026-12-29: `migrate sentry` is for an app that has Sentry already).
 // - Never throws into the terminal: every call resolves, and a failed one says why.
 
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
@@ -288,15 +288,15 @@ function ownerOnly(target, o, what) {
   return 1;
 }
 
-/** How errors, traces or logs get to GenClass today: a Sentry SDK with the app's DSN, or an OpenTelemetry exporter. */
-function arrive(host, token, what) {
+/** How errors, traces or log lines get to GenClass: its own packages, with the app's project key. */
+function arrive(token, what) {
   title(`How ${what} get here`);
-  block("A Sentry SDK, with this DSN:", "    ", "    ", c.gray);
-  out(`    ${c.cyan(dsnOf(host, token))}`);
-  // the endpoint under /api, as the dashboard gives it: genclass.dev sends only /api/* to the collector (PROTOCOL.md 6)
-  block(`Or an OpenTelemetry exporter (OTLP over HTTP) with its endpoint set to ${host}/api/v1/otlp and the header:`, "    ", "    ", c.gray);
-  out(`    ${c.cyan(`authorization: Bearer ${token}`)}`);
-  out(`    ${c.gray("Moving from Sentry")}  ${c.cyan("npx genclass migrate sentry")}`);
+  block("GenClass's own package sends them, with this project key:", "    ", "    ", c.gray);
+  out(`    ${c.cyan(token)}`);
+  // the browser's monitor sends no log lines (packages/runtime/src/monitor/)
+  if (what !== "log lines") out(`    ${c.gray("Web page")}        the runtime, with monitor: true`);
+  out(`    ${c.gray("Node.js server")}  @genclass/node`);
+  out(`    ${c.gray("Python")}          GenClass's Python package`);
 }
 
 // --------------------------------------------------------------------------------------------- issues
@@ -375,7 +375,7 @@ export async function issues(o = {}, deps = {}) {
     block(status === "open" ? "No open issue." : status === "all" ? "No issue yet." : `No ${status} issue.`, "  ", "  ", c.gray);
     // nothing open: whether anything ever came, to say how it does when nothing has
     const any = status === "open" ? await platformCall(creds, target.id, "issues", { status: "all", limit: 1 }, deps) : { ok: true, json: { issues: [] } };
-    if (status === "all" || (any.ok && !arr(any.json.issues).length)) arrive(creds.host, target.token, "errors");
+    if (status === "all" || (any.ok && !arr(any.json.issues).length)) arrive(target.token, "errors");
     else if (any.ok) hintLine("Resolved and ignored ones", "npx genclass issues --all");
     out();
     return 0;
@@ -850,7 +850,7 @@ export async function traces(o = {}, deps = {}) {
   if (!list.length) {
     out();
     block(o.slow || o.errors ? "None kept (a trace is kept 14 days)." : "No trace yet.", "  ", "  ", c.gray);
-    if (!o.slow && !o.errors) arrive(creds.host, target.token, "traces");
+    if (!o.slow && !o.errors) arrive(target.token, "traces");
     out();
     return 0;
   }
@@ -1050,8 +1050,7 @@ export async function speed(o = {}, deps = {}) {
   if (!routes.length && !slowServer.length && !slowBrowser.length && !regressions.length) {
     out();
     block(`Nothing measured in the ${PERIOD(days)}.`, "  ", "  ", c.gray);
-    block("Page speed comes from a Sentry browser SDK with browser tracing on, pointed at GenClass; route timings from the spans of a Sentry or OpenTelemetry SDK. A page is listed once it has 20 measurements of one kind.", "  ", "  ", c.gray);
-    hintLine("Moving from Sentry", "npx genclass migrate sentry");
+    block("Page speed comes from the runtime in the page, with monitor: true; server route timings from @genclass/node or GenClass's Python package. A page is listed once it has 20 measurements of one kind.", "  ", "  ", c.gray);
     out();
     return 0;
   }
@@ -1148,7 +1147,7 @@ export async function logs(o = {}, deps = {}) {
     out();
     // `next` here: older lines were not looked at, so "none matches" would claim more than was read
     block(search || level ? (next ? "No line matches among the newest lines read. Older lines are searched in the browser." : "No line matches.") : "No log line in the last 7 days.", "  ", "  ", c.gray);
-    if (!search && !level) arrive(creds.host, target.token, "log lines");
+    if (!search && !level) arrive(target.token, "log lines");
     else if (next) linkLine("In the browser", target.dashboard_url ? `${target.dashboard_url}#logs` : `${creds.host}/account`);
     out();
     return 0;
@@ -1222,7 +1221,7 @@ export async function monitors(o = {}, deps = {}) {
   title("Monitors", [jobs ? many(jobs, "job") : null, list.length - jobs ? many(list.length - jobs, "uptime check") : null].filter(Boolean).join(" · "));
   if (!list.length) {
     out();
-    block("No monitor yet. A scheduled job shows here once it checks in (a Sentry SDK's cron check-ins, with the app's DSN). An uptime check requests a page of your site every few minutes:", "  ", "  ", c.gray);
+    block("No monitor yet. A scheduled job shows here once it checks in, through @genclass/node or GenClass's Python package. An uptime check requests a page of your site every few minutes:", "  ", "  ", c.gray);
     out(`    ${c.cyan("npx genclass monitors add <address>")}`);
     out();
     return 0;
@@ -1321,7 +1320,7 @@ export async function releases(o = {}, deps = {}) {
   title("Releases", PERIOD(days));
   if (!list.length) {
     out();
-    block(`No release in the ${PERIOD(days)}. Sessions per release come from a Sentry SDK that names its release; errors and traces also name one from OpenTelemetry's service.version.`, "  ", "  ", c.gray);
+    block(`No release in the ${PERIOD(days)}. A release shows here once the app names its release to GenClass's package: the runtime with monitor: true, @genclass/node or the Python package.`, "  ", "  ", c.gray);
     out();
     return 0;
   }

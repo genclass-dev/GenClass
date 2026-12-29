@@ -176,7 +176,7 @@ describe("genclass issues, issue, resolve, ignore and reopen against the collect
     expect(flat(none.text)).toContain("No resolved issue.");
   });
 
-  it("an app with no issue says how errors get here: a Sentry SDK's DSN or an OpenTelemetry exporter", async () => {
+  it("an app with no issue says which of GenClass's own packages sends errors, and names no other maker's SDK", async () => {
     const w = await world();
     const empty = await createApp(w.env, w.me.cookie, "Blog");
     const r = await said(() => platform.issues({ ...w.o, app: "Blog" }, w.deps));
@@ -184,13 +184,11 @@ describe("genclass issues, issue, resolve, ignore and reopen against the collect
     expect(tooWide(r.text)).toEqual([]);
     const text = flat(r.text);
     expect(text).toContain("No open issue.");
-    expect(text).toContain(`https://${empty.token}@genclass.dev/1`);
-    expect(text).toContain(`authorization: Bearer ${empty.token}`);
-    // the exporter's endpoint under /api, as the dashboard gives it: genclass.dev sends only /api/* to the collector
-    expect(text).toContain("with its endpoint set to https://genclass.dev/api/v1/otlp and the header:");
-    expect(text).not.toContain("genclass.dev/v1/traces");
-    expect(text).toContain("npx genclass migrate sentry");
-    expect(text).not.toMatch(/@genclass\/node|pip install genclass/);
+    expect(text).toContain(`with this project key: ${empty.token}`);
+    expect(text).toContain("the runtime, with monitor: true");
+    expect(text).toContain("@genclass/node");
+    // PyPI's genclass is somebody else's package: never an install line for it
+    expect(text).not.toMatch(/sentry|opentelemetry|otlp|pip install genclass/i);
   });
 
   it("one issue: the stack (library frames folded), what came before it, its trace's measured checks, and the prompt's commands", async () => {
@@ -375,7 +373,8 @@ describe("genclass traces, trace, speed, logs, monitors and releases against the
     expect(r.code).toBe(0);
     expect(tooWide(r.text)).toEqual([]);
     expect(flat(r.text)).toContain("Nothing measured in the last 7 days.");
-    expect(flat(r.text)).toContain("a Sentry browser SDK with browser tracing on");
+    expect(flat(r.text)).toContain("Page speed comes from the runtime in the page, with monitor: true");
+    expect(r.text).not.toMatch(/sentry|opentelemetry/i);
   });
 
   it("logs: the lines newest first with their level; words search them, --level keeps that level and above", async () => {

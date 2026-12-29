@@ -174,7 +174,7 @@ export const TOOLS: ToolDef[] = [
     name: "genclass_issues",
     title: "Production errors",
     description:
-      "The app's errors in production, grouped into issues and ranked: for each its id, type and message, where it is raised (function and file), whether the app caught it, events in 24 hours and 7 days, sessions affected, first and last seen, the release, and whether it is new or came back after a resolve; with the counts of open, new and returning issues. Errors arrive from a Sentry SDK whose DSN names the app's project key, or an OpenTelemetry exporter pointed at GenClass. status: open (default), resolved, ignored or all; sort: impact (default), recent, new or events. Use it when the user reports an error, a crash or something broken in production, and to pick what to fix first; then genclass_issue {id}. Needs GENCLASS_DASHBOARD, the dashboard's private link.",
+      "The app's errors in production, grouped into issues and ranked: for each its id, type and message, where it is raised (function and file), whether the app caught it, events in 24 hours and 7 days, sessions affected, first and last seen, the release, and whether it is new or came back after a resolve; with the counts of open, new and returning issues. Errors arrive from the runtime in a web page (monitor: true), @genclass/node on a Node.js server, or GenClass's Python package. status: open (default), resolved, ignored or all; sort: impact (default), recent, new or events. Use it when the user reports an error, a crash or something broken in production, and to pick what to fix first; then genclass_issue {id}. Needs GENCLASS_DASHBOARD, the dashboard's private link.",
     inputSchema: {
       type: "object",
       properties: {

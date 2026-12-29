@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **Errors, traces, logs and monitors in the terminal.** What an app reports with a Sentry SDK (its DSN set to the
-  app's GenClass DSN) or an OpenTelemetry exporter, as the dashboard shows it:
+- **Errors, traces, logs and monitors in the terminal.** What an app reports with GenClass's own packages (the
+  runtime with `monitor: true`, `@genclass/node`, the Python package), as the dashboard shows it:
   - `genclass issues` lists the errors grouped into issues, the most affected first (`--all`, `--resolved`,
     `--ignored`). `genclass issue 1` (a number from that list, an id, or its start) shows one: its stack with the
     library frames folded, the source lines once source maps are uploaded, what happened before it and its trace.

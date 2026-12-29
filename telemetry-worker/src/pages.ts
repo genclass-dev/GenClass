@@ -3515,19 +3515,12 @@ ${
     : ""
 }
 </div>`;
-  // the rail (Studio's project navigation), the product menus of the views with sub-pages, the command menu's extras
+  // the rail (Studio's project navigation), the product menus of the views with sub-pages, the command menu's extras.
+  // The platform's views (src/platform/ui.ts) are in none of them until the owner has approved how one list of problems
+  // for every kind of app looks (docs/platform/STATUS.md): their addresses open them (#inbox, #pf-issues, #traces,
+  // #perf, #logs, #metrics, #monitors, #releases, #sourcemaps, #sentry)
   const rail: RailItem[][] = [
     [{ href: "#top", label: "Project overview", icon: "home", count: "c-trend" }],
-    [
-      { href: "#inbox", label: "Inbox", icon: "box" },
-      { href: "#pf-issues", label: "Issues", icon: "code" },
-      { href: "#traces", label: "Traces", icon: "link" },
-      { href: "#perf", label: "Performance", icon: "compass" },
-      { href: "#logs", label: "Logs", icon: "terminal" },
-      { href: "#metrics", label: "Metrics", icon: "chart" },
-      { href: "#monitors", label: "Jobs and uptime", icon: "monitor" },
-      { href: "#releases", label: "Releases", icon: "rocket" },
-    ],
     [
       { href: "#live", label: "Live Watch", icon: "eye", tag: "Beta", count: "c-live", tour: "30|Live Watch|See every visitor's screen as it happens. It is in beta.", tourView: "live" },
       { href: "#recordings", label: "Recordings", icon: "video", tour: "40|Recordings|Replay any visit page by page, with typed text hidden.", tourView: "recordings" },
@@ -3547,9 +3540,6 @@ ${
       { href: "#mcp", label: "MCP", icon: "bot" },
       { href: "#loop", label: "Closed loop", icon: "loop" },
       ...(opts.extra ? [{ href: "#forwarding", label: "Integrations", icon: "blocks" } as RailItem, { href: "#export", label: "Export", icon: "download", phoneOnly: true } as RailItem] : []),
-      // Project Settings' Monitoring pages, in the rail where its product menu is hidden (below 901px)
-      { href: "#sourcemaps", label: "Source maps", icon: "file", phoneOnly: true },
-      { href: "#sentry", label: "Sentry", icon: "plug", phoneOnly: true },
     ],
   ];
   const menus: ProductMenu[] = [
@@ -3582,10 +3572,9 @@ ${
     },
     {
       title: "Project Settings",
-      view: "settings forwarding export sourcemaps sentry",
+      view: "settings forwarding export",
       groups: [
         { label: "Configuration", items: [{ href: "#settings", label: "General" }, { href: "#keys", label: "API keys" }] },
-        { label: "Monitoring", items: [{ href: "#sourcemaps", label: "Source maps" }, { href: "#sentry", label: "Sentry" }] },
         ...(opts.extra ? [{ label: "Data", items: [{ href: "#forwarding", label: "Integrations" }, { href: "#export", label: "Export" }] }] : []),
         ...(owner ? [{ label: "Danger zone", items: [...(acct ? [{ href: "#moveproj", label: "Move project" }] : []), { href: "#delproj", label: "Delete project" }] }] : []),
       ],

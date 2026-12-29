@@ -1,6 +1,8 @@
 // The dashboard's platform views (owner request, 2026-12-05; docs/platform/STATUS.md): what an app's errors, traces,
 // page speed, logs, metrics, jobs, uptime checks, releases and source maps look like, read from the platform's API
-// (src/platform/api.ts). Added to the app's dashboard by src/pages.ts dashboardPage, next to src/heat-ui.ts.
+// (src/platform/api.ts). Added to the app's dashboard by src/pages.ts dashboardPage, next to src/heat-ui.ts. No menu
+// names these views yet: they open by their address (#inbox, #pf-issues, ...) until the owner has approved how one
+// list of problems for every kind of app looks (docs/platform/STATUS.md).
 //
 //   Inbox              what is happening (the numbers), what is breaking (ranked), what caused it (where it is raised
 //                      and the first measured check on its trace), what was resolved (by a person, or closed by the
@@ -15,9 +17,9 @@
 //   Logs, Metrics      search, level and period, newest first, more on demand; every metric with a chart
 //   Jobs and uptime    each monitor's state, schedule in words and last runs; an uptime check of the app's own site
 //   Releases           crash-free and errored shares, adoption, deploy marks, and how CI marks a deploy
-//   Source maps,       Project Settings: the uploaded maps and how CI uploads them; the DSN a Sentry SDK and the
-//   Sentry             endpoint an OpenTelemetry exporter send to, and the copy of each envelope GenClass accepts to the
-//                      app's own Sentry
+//   Source maps        the uploaded maps and how CI uploads them
+//   Sentry             for an app that has Sentry already: the DSN its SDK and the endpoint an OpenTelemetry exporter
+//                      send to, and the copy of each envelope GenClass accepts to the app's own Sentry
 //
 // Invariants:
 // - Every number is an answer of the API: this client adds nothing up and judges nothing. A rating is the store's
@@ -205,7 +207,7 @@ function copyBox(id: string, text: string, label: string, block: boolean): strin
 
 /**
  * The views' markup, appended to the dashboard (src/pages.ts): Inbox, Issues, Traces, Performance, Logs, Metrics,
- * Jobs and uptime, Releases, and Project Settings' Source maps and Sentry. On the sample dashboard (the sample
+ * Jobs and uptime, Releases, Source maps and Sentry. On the sample dashboard (the sample
  * project's key) the sample answers come with it as JSON.
  */
 export function platformSections(o: PlatformOptions): string {
@@ -690,11 +692,9 @@ function platformClient(): void {
   function bad(a: any): any {
     return a && a.status === 200 ? { status: 200, bad: true, body: null } : a;
   }
+  /** Where a kind of record comes from, for an empty list: GenClass's own packages only (the owner's rule, 2026-12-29). */
   function howTo(text: string): any {
-    var p = el("p", "pf-note");
-    put(p, d.createTextNode(text + " "));
-    put(p, link("How to send", "sentry"));
-    return p;
+    return el("p", "pf-note", text);
   }
 
   // ------------------------------------------------------------------ views: load, dim, draw
@@ -983,7 +983,7 @@ function platformClient(): void {
       var sec = put(f, block(title, aside));
       if (!b.issues.length) {
         put(sec, quiet(st.status === "open" ? "No open issues." : st.status === "all" ? "No issues yet." : "No " + st.status + " issues."));
-        if (st.status === "open" || st.status === "all") put(sec, howTo("Errors come from the app's Sentry SDK or an OpenTelemetry exporter."));
+        if (st.status === "open" || st.status === "all") put(sec, howTo("Errors come from the runtime in a web page (monitor: true), @genclass/node on a Node.js server, or GenClass's Python package."));
         return draw(v, s, f);
       }
       var t = table([["Issue"], ["Last 14 days"], ["Events", "num"], ["Sessions", "num"], ["First seen"], ["Last seen"], ["Release"]]);
@@ -1378,7 +1378,7 @@ function platformClient(): void {
       var sec = put(f, block("Traces", list.length < LIST_LIMIT ? many(list.length, "trace") : "The newest " + n(list.length)));
       if (!list.length) {
         put(sec, quiet("No traces in this period."));
-        put(sec, howTo("Traces come from the app's Sentry SDK with tracing on, or an OpenTelemetry exporter."));
+        put(sec, howTo("Traces come from the runtime in a web page (monitor: true), @genclass/node on a Node.js server, or GenClass's Python package."));
         return draw(v, s, f);
       }
       var t = table([["Trace"], ["Services"], ["Duration", "num"], ["Spans", "num"], ["Errors", "num"], ["Started"]]);
@@ -1853,7 +1853,7 @@ function platformClient(): void {
       v.none = null;
       if (!b.lines.length && !b.next) {
         put(sec, quiet(st.search || st.level || st.trace ? "No log lines match." : "No log lines in this period."));
-        if (!st.search && !st.level && !st.trace) put(sec, howTo("Logs come from the app's Sentry SDK (its logs) or an OpenTelemetry exporter."));
+        if (!st.search && !st.level && !st.trace) put(sec, howTo("Logs come from @genclass/node on a Node.js server, or GenClass's Python package."));
         return draw(v, s, f);
       }
       var t = table([["Time"], ["Level"], ["Message"], ["Service"], ["Trace"]]);
@@ -1933,7 +1933,7 @@ function platformClient(): void {
       var sec = put(f, block("Metrics", "Last 7 days"));
       if (!list.length) {
         put(sec, quiet("No metrics in the last 7 days."));
-        put(sec, howTo("Metrics come from the app's Sentry SDK (its metrics) or an OpenTelemetry exporter."));
+        put(sec, howTo("Metrics come from @genclass/node on a Node.js server, or GenClass's Python package."));
         return draw(v, s, f);
       }
       var t = table([["Name"], ["Type"], ["Unit"], ["Tags"], ["Series", "num"], ["Last value", "num"], ["Last point"]]);
@@ -2081,7 +2081,7 @@ function platformClient(): void {
       var jobs = b.monitors.filter(function (m: any) { return m.kind === "cron"; });
       var checks = b.monitors.filter(function (m: any) { return m.kind === "uptime"; });
       var js = put(f, block("Scheduled jobs", jobs.length ? String(jobs.length) : ""));
-      if (!jobs.length) put(js, howTo("No scheduled job has checked in yet. Jobs appear when the app's Sentry SDK sends cron check-ins."));
+      if (!jobs.length) put(js, howTo("No scheduled job has checked in yet. Jobs appear when they check in, through @genclass/node on a Node.js server, or GenClass's Python package."));
       else monitorRows(v, js, jobs, false, a);
       var us = put(f, block("Uptime checks", n(checks.length) + " of 10"));
       if (!checks.length) put(us, quiet("No uptime checks yet."));
@@ -2108,7 +2108,7 @@ function platformClient(): void {
       var sec = put(f, block("Releases", "Sessions in the last " + st.days + " days"));
       if (!b.releases.length) {
         put(sec, quiet("No release in this period."));
-        put(sec, howTo("A release appears when the app's SDK names one with its sessions or errors."));
+        put(sec, howTo("A release appears when the app names its release to GenClass's package."));
         return draw(v, s, f);
       }
       var few = "Fewer than 20 sessions";
@@ -2266,7 +2266,7 @@ function platformClient(): void {
   }
 
   // ------------------------------------------------------------------ the views' router
-  // the rail and the product menus open a view by its element's id (the dashboard's router, DASH_JS); a view of one
+  // the page's address opens a view by its element's id (the dashboard's router, DASH_JS); a view of one
   // thing has an address of its own under it (#pf-issues/<id>, #traces/<id>, #monitors/<slug>, #metrics/<name>,
   // #logs/<trace id>), which the dashboard's router does not know: this one opens the view, then the thing
   var VIEW_OF: any = { inbox: "inbox", "pf-issues": "issues", traces: "traces", perf: "perf", logs: "logs", metrics: "metrics", monitors: "monitors", releases: "releases", sourcemaps: "sourcemaps", sentry: "sentry" };

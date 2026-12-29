@@ -805,10 +805,10 @@ describe("the rules' pure parts", () => {
     expect(alertLink(o, "app1", { view: ALERT_VIEWS.job, subject: "nightly-export" })).toBe(`${o}/account/apps/app1#monitors/nightly-export`);
     expect(alertLink(o, "app1", { view: ALERT_VIEWS.uptime, subject: "shop-example-com-health-1a2b3c4d" })).toBe(`${o}/account/apps/app1#monitors/shop-example-com-health-1a2b3c4d`);
     expect(alertLink(o, "app1", { view: ALERT_VIEWS.perf, subject: "web@3" })).toBe(`${o}/account/apps/app1#perf`);
-    // every view is one of the dashboard rail's (src/pages.ts), and the two with a thing under them are the ones the
-    // platform client's router opens one thing of (src/platform/ui.ts)
-    const pages = readFileSync(new URL("../src/pages.ts", import.meta.url), "utf8");
-    for (const v of new Set(Object.values(ALERT_VIEWS))) expect(pages, v).toContain(`{ href: "#${v}", label:`);
+    // every view is one the dashboard's router opens by its address (src/pages.ts VIEW; no menu names them yet), and the
+    // two with a thing under them are the ones the platform client's router opens one thing of (src/platform/ui.ts)
+    const router = /var VIEW = \{[\s\S]*?\};/.exec(readFileSync(new URL("../src/pages.ts", import.meta.url), "utf8"))![0];
+    for (const v of new Set(Object.values(ALERT_VIEWS))) expect(router, v).toMatch(new RegExp(`[ {"]${v}"?: "`));
     const ui = readFileSync(new URL("../src/platform/ui.ts", import.meta.url), "utf8");
     expect(ui).toMatch(/var SUB: any = \{[^}]*"pf-issues": 1[^}]*\bmonitors: 1/);
   });
