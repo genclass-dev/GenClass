@@ -463,4 +463,32 @@ describe("ModelBackend load (CONTRACT §10)", () => {
       else delete g.crossOriginIsolated;
     }
   });
+
+  it("one WASM thread in a crossOriginIsolated worker also takes ORT's glue from a self-hosted ortWasmPaths (bench/perf)", async () => {
+    const g = globalThis as { crossOriginIsolated?: boolean };
+    const had = Object.getOwnPropertyDescriptor(g, "crossOriginIsolated");
+    Object.defineProperty(g, "crossOriginIsolated", { value: true, configurable: true });
+    try {
+      const d = modelDir();
+      const ort = fakeOrt();
+      ort.env.wasm.wasmPaths = { mjs: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort-wasm-simd-threaded.mjs" }; // what dist/cdn/ort-*.js set
+      const { b, statuses } = backend(d, null, NO_GPU, ort);
+      await b.load({ baseUrl: "https://cdn.test/model/", ortWasmPaths: "https://app.test/genclass-model/ort/", maxThreads: 1, warmup: false });
+      expect(statuses.at(-1)).toMatchObject({ state: "ready", ortBuild: "wasm", threads: 1 });
+      expect(ort.env.wasm.numThreads).toBe(1);
+      expect(ort.env.wasm.wasmPaths).toEqual({ mjs: `https://app.test/genclass-model/ort/${ORT_GLUE_FILES.wasm}` });
+    } finally {
+      if (had) Object.defineProperty(g, "crossOriginIsolated", had);
+      else delete g.crossOriginIsolated;
+    }
+  });
+
+  it("one WASM thread on a page that is not crossOriginIsolated leaves ORT's paths alone", async () => {
+    const d = modelDir();
+    const ort = fakeOrt();
+    const { b, statuses } = backend(d, null, NO_GPU, ort);
+    await b.load({ baseUrl: "https://cdn.test/model/", ortWasmPaths: "https://app.test/genclass-model/ort/", warmup: false });
+    expect(statuses.at(-1)).toMatchObject({ state: "ready", threads: 1 });
+    expect(ort.env.wasm.wasmPaths).toBeUndefined();
+  });
 });

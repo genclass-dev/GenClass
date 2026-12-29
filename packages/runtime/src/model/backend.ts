@@ -237,8 +237,12 @@ export class ModelBackend {
       base.threads = this.configureOrt(ort, opts);
       const wasmBase = normalizeBaseUrl(opts.ortWasmPaths || ortCdnBase(ortVersion || ORT_FALLBACK_VERSION), globalLocation());
       // WASM threads: ORT starts its pthread workers from its JS glue, by URL; take it from the wasm's directory (an
-      // app's bundler may have rewritten ORT's own import.meta.url, and a self-hosted ortWasmPaths must win).
-      if (base.threads > 1) (ort.env.wasm as { wasmPaths?: unknown }).wasmPaths = { mjs: new URL(ORT_GLUE_FILES[build], wasmBase).href };
+      // app's bundler may have rewritten ORT's own import.meta.url, and a self-hosted ortWasmPaths must win). Also with
+      // one thread in a crossOriginIsolated worker: dist/cdn/ort-*.js preset the glue URL there (to jsDelivr unless the
+      // CDN worker passed ortWasmPaths, src/cdn/ort-env.ts) and ORT imports it even for one thread, so a self-hosted
+      // model with `threads: 1` failed to load when jsDelivr was unreachable.
+      const coiWorker = this.env.inWorker && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
+      if (base.threads > 1 || coiWorker) (ort.env.wasm as { wasmPaths?: unknown }).wasmPaths = { mjs: new URL(ORT_GLUE_FILES[build], wasmBase).href };
       this.wasmError = null;
       const wasmP = this.prefetchWasm(ort, fenv, wasmBase, ortVersion, build);
 

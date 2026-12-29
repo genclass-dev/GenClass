@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The text model with `ortWasmPaths` on your own server and one thread, on a cross-origin isolated page, takes ONNX
+  Runtime's loader file from there too. It asked jsDelivr for it, and failed where jsDelivr is blocked.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
