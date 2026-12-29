@@ -196,13 +196,11 @@ export const GenClass = {
    */
   init(options: InitOptions = {}): Runtime {
     if (current) {
-      if (options?.telemetry === false) endTelemetry(current);
-      if (warnedIgnored !== current) {
-        try {
-          warnIgnored(current, options);
-        } catch {
-          /* a warning never breaks the app */
-        }
+      try {
+        if (options.telemetry === false) endTelemetry(current as RuntimeImpl);
+        if (warnedIgnored !== current) warnIgnored(current, options);
+      } catch {
+        /* neither breaks the app */
       }
       return current;
     }
@@ -234,22 +232,14 @@ setProtectResolver(() => (current instanceof RuntimeImpl ? current : null));
  * GenClass.init({ telemetry: false }) on a running runtime (the zero-code entries start it before app code runs):
  * nothing more is sent, what was waiting is dropped, and what needs telemetry (analytics, Live Watch) stops with it.
  */
-function endTelemetry(rt: Runtime): void {
+function endTelemetry(rt: RuntimeImpl): void {
   const t = rt.telemetry;
   if (!t?.enabled) return;
-  (rt as RuntimeImpl).telemetry = telemetryOff("option");
-  for (const end of [() => (t as TelemetryClient).stop(true), () => rt.analytics?.stop(), () => rt.watch?.stop()]) {
-    try {
-      end();
-    } catch {
-      /* the next one still stops */
-    }
-  }
-  try {
-    (globalThis as { console?: Console }).console?.info?.("[GenClass] Diagnostics are off.");
-  } catch {
-    /* ignore */
-  }
+  rt.telemetry = telemetryOff("option");
+  (t as TelemetryClient).stop(true);
+  rt.watch?.stop();
+  rt.analytics?.stop();
+  console.info("[GenClass] Diagnostics are off.");
 }
 
 /**
