@@ -445,7 +445,9 @@ observing with no download and no worker.
 - **Opt out:** `npx @genclass/runtime init --no-telemetry` writes the opt-out into what `init` added to your project. By
   hand, with the one line (`/auto`): `<meta name="genclass" content="telemetry=off">` in `<head>`, or
   `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right
-  before `/auto` (above the import in the same file it comes too late). Script tag: `data-telemetry="off"`.
+  before `/auto` (above the import in the same file it comes too late). If your build puts `node_modules` in a chunk of
+  its own (a "vendor" chunk), that file comes too late as well, also the one `init` writes: use the `<meta>` tag or the
+  inline script. Script tag: `data-telemetry="off"`.
   `GenClass.init({ telemetry: false })` works only where that call starts GenClass: after `/auto` or the script tag it
   does nothing, and the console does not say so. One browser: `localStorage.setItem("genclass.telemetry", "off")`. One
   page load: `?genclass=no-telemetry`. Browsers sending Global Privacy Control are never collected. `runtime.telemetry`

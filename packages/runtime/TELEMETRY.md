@@ -734,11 +734,15 @@ Any one of these turns telemetry off for the page:
 
 | how | who |
 |---|---|
-| With `/auto`: `<meta name="genclass" content="telemetry=off">`, or `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right before `/auto` (above the import in the same file it comes too late). Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started GenClass | the app developer |
+| With `/auto`: `<meta name="genclass" content="telemetry=off">`, or `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right before `/auto` (above the import in the same file it comes too late; so does the file when your build puts `node_modules` in a chunk of its own, see below). Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started GenClass | the app developer |
 | `npx @genclass/runtime init --no-telemetry`. It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
 | `?genclass=no-telemetry` in the page URL (`?genclass=off` turns GenClass off entirely) | anyone, for one page load |
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |
 | **Global Privacy Control**: `navigator.globalPrivacyControl === true` | the user's browser setting |
+
+**When your build puts `node_modules` in a chunk of its own** (Vite's `manualChunks`, a "vendor" chunk), that chunk runs
+before your own files, so `/auto` starts before it can read `genclass.config` and the opt-out in that file is lost. Use
+the `<meta>` tag, or an inline script in `<head>`: both are read in every build.
 
 **Global Privacy Control (GPC).** California law (CCPA as amended by the CPRA, and its regulations) requires
 businesses to treat a GPC signal as a valid request to opt out of the sale or sharing of personal information, and
