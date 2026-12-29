@@ -72,6 +72,25 @@ describe("the first day of the platform for an app whose Sentry SDK already repo
     expect(issues.map((i) => String(i.first_seen).slice(0, 10))).toEqual(["2026-12-09", "2026-12-09", "2026-12-09"]);
   });
 
+  it("a known message whose text is cleaned further now is still the same error", async () => {
+    const w = await world();
+    const known = [
+      { level: "error", timestamp: LIVE.getTime() / 1000, message: "connect ECONNREFUSED 10.0.0.12:5432" },
+      { level: "error", timestamp: LIVE.getTime() / 1000, message: "plugin 1.2.3.4 is too old" },
+      { level: "error", timestamp: LIVE.getTime() / 1000, message: "no route to fe80::1c2a:7bff:fe3d:91ab" },
+      { level: "error", timestamp: LIVE.getTime() / 1000, exception: { values: [{ type: "Error", value: "connect ECONNREFUSED 10.0.0.12:5432" }] } },
+    ];
+    await w.before(known);
+    expect(w.sql.rows("SELECT 1 FROM errors WHERE token = ?", w.app.token)).toHaveLength(4);
+    for (const e of known) await w.send(e);
+    expect(w.rules()).toEqual([]);
+    expect(w.mails).toEqual([]);
+    const issues = w.sql.rows("SELECT message, culprit, events FROM issues WHERE token = ?", w.app.token);
+    expect(issues.map((i) => i.events)).toEqual([2, 2, 2, 2]);
+    expect(JSON.stringify(issues)).not.toMatch(/10\.0|1\.2\.3|fe80/);
+    expect(JSON.stringify(w.sql.rows("SELECT * FROM issue_events WHERE token = ?", w.app.token))).not.toMatch(/10\.0|1\.2\.3|fe80/);
+  });
+
   it("an error that is new that day is announced once, also when it is the first one to arrive", async () => {
     const w = await world();
     await w.before([failure("TypeError", "cart")]);
@@ -80,7 +99,7 @@ describe("the first day of the platform for an app whose Sentry SDK already repo
     expect(w.rules()).toEqual(["issue.new"]);
     expect(w.posts).toEqual([SLACK]);
     expect(w.mails).toHaveLength(1);
-    expect(w.mails[0]!.subject).toContain("RangeError");
+    expect(w.mails[0]!.text).toContain("RangeError");
   });
 
   it("an app's very first error is still announced: there was nothing to carry over", async () => {

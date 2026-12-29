@@ -73,7 +73,7 @@
 
 import type { D1Like, D1Stmt } from "../dashboard.js";
 import { cut, ERROR_MESSAGE_MAX, ERROR_PLACE_MAX, ERROR_TYPE_MAX } from "../sentry.js";
-import { cleanName, FRAMES_MAX, LEVELS, LIMITS, MESSAGE_MAX, SOURCES, type Level, type PBatch, type PCrumb, type PError, type PFrame, type Source } from "./model.js";
+import { cleanName, cleanText, FRAMES_MAX, LEVELS, LIMITS, MESSAGE_MAX, SOURCES, type Level, type PBatch, type PCrumb, type PError, type PFrame, type Source } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
@@ -967,7 +967,9 @@ export async function backfillFromErrors(db: D1Like, token: string, now: Date): 
   const carried = new Map<string, Carried>();
   for (const row of rowsOf(read[0])) {
     const type = text(row.type, 60);
-    const place = text(row.place, 120);
+    // the text as a new event's is cleaned (model.ts): it can be the key, and it is kept
+    const place = cleanText(row.place, 120) ?? null;
+    row.message = cleanText(row.message, MESSAGE_MAX) ?? null;
     const first = text(row.first_seen, 30);
     const last = text(row.last_seen, 30);
     if (!type || !place || !first || !last) continue;
