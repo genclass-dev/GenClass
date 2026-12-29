@@ -370,6 +370,8 @@ describe("GenClass for Shopify (src/shopify): the framed dashboard and the runti
 
   it("lets this store's admin frame its own dashboard, and nothing else changes", async () => {
     const { w, sh, secret } = await storeWithSecret();
+    // with data: a dashboard that still waits for its first visit opens no tour anywhere
+    await sendBatch(w.env, (w.sql.db.prepare("SELECT token FROM projects").get() as { token: string }).token, detection());
     const framed = await call(w.env, "GET", `/dashboard/${secret}?embed=shopify`, { origin: null });
     expect(framed.status).toBe(200);
     expect(framed.headers.get("x-frame-options")).toBeNull();

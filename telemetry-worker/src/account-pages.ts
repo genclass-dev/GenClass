@@ -10,7 +10,7 @@
 // Copy buttons use gcCopy (pages.ts): the Clipboard API, else the text is selected for the person to copy.
 
 import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
-import { connectWays, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import { connectWays, setupRail, WAYS_CSS, WAYS_GLASS_CSS, WAYS_JS } from "./connect-ways.js";
 import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
 import { DISCORD_URL } from "./help.js";
 import { VIBE_FOOT } from "./vibe-ui.js";
@@ -1314,47 +1314,12 @@ export interface GetStartedView {
  * Get started's own look, in Liquid Glass (src/glass.ts; the owner, 2026-12-22: "so inconsistent with the whole
  * GenClass theme ... make it easier to see"): the home page's painting, and on it three panes: the steps, the one thing
  * to do now, and the rest of the setup. Before that it was a terminal drawn inside two boxes. Vibe Coder leaves the
- * third pane out. The same day he found it too big and the check ugly: the sizes are the dashboard's own, a connected
+ * third pane out (the steps and the card are shared with a waiting app's dashboard: WAYS_GLASS_CSS). The same day he found it too big and the check ugly: the sizes are the dashboard's own, a connected
  * app is one row, and the check is drawn (--tick), its character in the markup hidden.
  */
 export const GS_CSS = `
-.gs{max-width:800px;padding-top:44px;color:var(--gl-ink);--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.4 8.5l3 3 6.2-7'/%3E%3C/svg%3E");--cross:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2'/%3E%3C/svg%3E")}
-/* the check: a thin drawn line, never the font's own (a heavy one on most machines) */
-.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g){font-size:0;place-content:center}
-.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g)::before{content:"";width:16px;height:16px;background:currentColor;-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat}
-.gs .ob-row.blocked .ob-g::before{-webkit-mask-image:var(--cross);mask-image:var(--cross)}
 .gs h1{font-size:clamp(28px,3.2vw,38px);line-height:1.08;color:var(--gl-ink);text-shadow:0 2px 30px var(--gl-lo-s,transparent)}
 .gs-top p{color:var(--gl-ink);font-size:16px;line-height:1.45;margin-top:8px;max-width:44ch}
-/* the three steps: one long pane, the step you are on lifted out of it */
-.wz-rail{display:flex;list-style:none;margin:22px 0 12px;padding:5px;gap:4px}
-.wz-rail li{flex:1;display:flex;align-items:center;gap:9px;min-width:0;min-height:36px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;font-weight:500;color:var(--gl-ink2)}
-.wz-rail li>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wz-rail li.now{color:var(--gl-ink);font-weight:600;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line),0 8px 20px -12px rgba(0,0,0,.5)}
-.wz-rail li.done{color:var(--gl-ink)}
-.wz-n{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font:600 12px/1 var(--sans)}
-.wz-rail li.now .wz-n{background:var(--gl-btn);color:var(--gl-btn-t);box-shadow:none}
-.wz-rail li.done .wz-n{color:var(--gl-ok);background:none;box-shadow:none}
-/* the card for the step you are on (src/connect-ways.ts has the same card on a dashboard, without glass) */
-.gs .wz{border:0;padding:26px 28px 28px;background:linear-gradient(140deg,var(--gl-t2),transparent 44%),var(--gl-t);text-align:left}
-.gs .wz+.wz{margin-top:14px}
-.gs .wz h2{font-size:clamp(20px,2.2vw,24px);line-height:1.2;letter-spacing:-.022em;font-weight:600;color:var(--gl-ink)}
-.gs .wz-sub,.gs .wz-panel>p{color:var(--gl-ink2);font-size:15px;line-height:1.5;margin-inline:0;max-width:58ch}
-.gs .wz-sub{margin-top:6px}
-.gs .wz-ways{gap:10px;margin-top:20px}
-.gs .wz-way{padding:13px 16px;border:0;border-radius:14px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font-size:14px;transition:background-color .15s}
-.gs .wz-way b{color:var(--gl-ink);font-size:15px}
-.gs .wz-way span{color:var(--gl-ink2);font-size:13.5px}
-.gs .wz-way:hover{background:var(--gl-t2)}
-.gs .wz-way[aria-selected="true"]{background:var(--gl-t2);box-shadow:inset 0 0 0 1.5px var(--gl-ink)}
-.gs .wz-panel{margin-top:18px}
-.gs .wz-code,.gs .wz-line{border:0;border-radius:12px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line)}
-.gs .wz-code{padding:14px 16px}
-.gs .wz-line{align-items:center;padding:5px 5px 5px 2px}
-.gs .wz-line code{color:var(--gl-ink);font-size:14px}
-.gs .wz-copy{min-height:36px;padding:0 16px;border:0;border-radius:9px;background:var(--gl-btn);color:var(--gl-btn-t);font-weight:600;font-size:14px}
-.gs :is(.wz-fine,.hint,.shp-fine,.shp,.shp-h>span){color:var(--gl-ink2)}
-.gs :is(.shp-code,.shp-mock){border:0;border-radius:12px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);overflow:hidden}
-.gs .shp-n{border-radius:50%}.gs .shp-btn{border-radius:999px}
 .wz-field{display:flex;gap:8px;margin-top:20px;max-width:540px}
 .gs .wz-field input{flex:1;min-width:0;min-height:46px;padding:0 18px;border:0;border-radius:999px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line);font:500 16px var(--sans)}
 .wz-field input::placeholder{color:var(--gl-ink2);opacity:.85}
@@ -1364,7 +1329,7 @@ export const GS_CSS = `
 .wz-err{margin-top:10px;color:var(--warn);font-size:14px;font-weight:500}
 .wz-err:empty{display:none}
 .wz-skip{margin-top:14px;font-size:14px}
-.wz-skip a,.gs-help a,.gs-mail a{color:var(--gl-ink);text-underline-offset:4px}
+.wz-skip a,.gs-mail a{color:var(--gl-ink);text-underline-offset:4px}
 /* connected: one short row, the check, the words, the button */
 .wz-done{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 16px;align-items:center}
 .gs .wz-done h2{display:contents}
@@ -1374,10 +1339,6 @@ export const GS_CSS = `
 .gs .wz-done .wz-sub{grid-column:2;margin:0;align-self:start}
 .gs .wz-done .gl-btn{grid-column:3;grid-row:1/3}
 .gs .wz-done{padding-block:22px}
-.gs .wz-wait{display:flex;gap:14px;align-items:flex-start;padding:16px 22px}
-.gs .wz-wait h2{font-size:16px;letter-spacing:-.012em}
-.gs .wz-wait :is(p,li){color:var(--gl-ink2);font-size:14px}
-.gs .wz-spin{margin:0;width:20px;height:20px;border-width:2px;border-color:var(--gl-ok);border-right-color:transparent}
 /* the rest of the setup: one pane, a row a thing, with the command that does them all on top */
 .gs-more{margin-top:12px;padding:0}
 .gs-more>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;padding:18px 60px 18px 28px;font-size:17px;font-weight:600;letter-spacing:-.025em;color:var(--gl-ink);border-radius:inherit}
@@ -1445,13 +1406,10 @@ export const GS_CSS = `
 :root[data-mode="vibe"] .gs .wz-done .wz-sub{grid-column:1}
 :root[data-mode="vibe"] .gs .wz-done .gl-btn{grid-area:auto;margin-top:18px}
 :root[data-mode="vibe"] :is(.wz-skip,.gs-help,.gs-mail){justify-content:center;text-align:center}
-.gs-help{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:20px;font-size:14px}
 .gs-mail{margin-top:20px;font-size:14px;overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){.ob-live.on i,.ob-row.running .ob-g::after{animation:none}}
 @media (max-width:767px){
-  .gs{padding-top:26px}.wz-rail{margin:18px 0 10px}.gs .wz-rail{border-radius:18px}
-  .wz-rail li{flex-direction:column;justify-content:flex-start;gap:5px;padding:8px 4px;border-radius:13px;font-size:13px;line-height:1.2;text-align:center}.wz-rail li>span:last-child{white-space:normal}
-  .gs .wz{padding:20px 18px 22px}.wz-field{flex-direction:column}.gs .wz-go,.ob-go{width:100%}
+  .wz-field{flex-direction:column}.gs .wz-go,.ob-go{width:100%}
   .wz-done{grid-template-columns:auto minmax(0,1fr);gap:2px 12px}.gs .wz-done .gl-btn{grid-column:1/-1;grid-row:auto;margin-top:16px}
   .gs-more>summary{padding:16px 50px 16px 18px}.gs-more>summary::after{right:22px;top:22px}
   .ob{padding:0 18px 12px}.ob-cmd{padding:14px}.ob-line{flex-wrap:wrap}.ob-line code{flex:1 0 80%}.ob-copy{width:100%}
@@ -1491,11 +1449,6 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
     `<li class="ob-row ${s.state}" data-key="${s.key}"><span class="ob-g" aria-hidden="true">${OB_MARK[s.state] ?? "○"}</span><span class="ob-t">${esc(s.title)}</span><span class="ob-d">${esc(s.detail)}</span>${
       s.link ? `<a class="ob-a" href="${esc(s.link.href)}">${esc(s.link.label)}</a>` : "<span></span>"
     }</li>`;
-  const STEPS = ["Name your app", "Add GenClass", "See your first visit"];
-  const rail = `<ol class="wz-rail gl pill" aria-label="Setup">${STEPS.map((t, i) => {
-    const k = i + 1 < step || step === 3 ? "done" : i + 1 === step ? "now" : "todo";
-    return `<li class="${k}"${k === "now" ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${k === "done" ? "✔" : i + 1}</span><span>${t}</span></li>`;
-  }).join("")}</ol>`;
   let card: string;
   if (!f) {
     card = `<section class="wz gl" aria-labelledby="wz-h"><form id="wz-name" novalidate>
@@ -1514,7 +1467,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
       appId: f.id,
       install: v.install ?? null,
       glass: true,
-      after: `\n<p class="wz-skip"><a href="/account/apps/${esc(f.id)}">Skip for now and open the dashboard</a></p>`,
+      after: `\n<p class="wz-skip"><a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a></p>`,
     });
   } else {
     card = `<section class="wz wz-done gl" aria-labelledby="wz-h">
@@ -1543,7 +1496,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
   const body = `${GLASS_BACK}
 <div class="sb-page gs" id="mc" tabindex="-1">
 <div class="gs-top"><h1>${step === 3 ? "You're set up" : "Get started"}</h1><p>${step === 3 ? `GenClass is watching ${esc(f?.name ?? "your app")}.` : "Three steps, and GenClass is watching your app."}</p></div>
-${rail}
+${setupRail(step)}
 ${card}
 ${more}
 ${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a>${step === 2 ? "" : `<a href="${DISCORD_URL}" target="_blank" rel="noopener">Ask on Discord</a>`}<a href="/account">All apps</a></p>
@@ -1558,7 +1511,7 @@ ${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `
     ...orgRail("projects"),
     here: "start",
     railLabel: "Organization",
-    css: DASH_CSS + ORG_CSS + WAYS_CSS + GLASS_CSS + GS_CSS,
+    css: DASH_CSS + ORG_CSS + WAYS_CSS + GLASS_CSS + WAYS_GLASS_CSS + GS_CSS,
     glass: true,
     body: body + appNamesJson(v.projects),
     script: CLIENT_JS + (f ? ONBOARD_JS : SITE_CHECKED_JS) + WAYS_JS + WIZARD_JS + GLASS_JS,
