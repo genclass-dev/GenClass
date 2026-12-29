@@ -11,14 +11,14 @@
 // - A store that throws fails alone: ingest.ts runs the others and counts the failure.
 
 import type { Store, StoreContext } from "./ingest.js";
-import { recordErrors, type IssueChange } from "./issues.js";
+import { aggregate, sha256Hex } from "../dashboard.js";
+import { fingerprintOf, recordErrors, type IssueChange } from "./issues.js";
 import { recordLogs } from "./logs.js";
 import { recordMetrics } from "./metrics.js";
 import type { PBatch } from "./model.js";
 import { recordCheckIns, type MonitorChange } from "./monitors.js";
 import { recordTimings, recordVitals } from "./perf.js";
 import { recordRelease, recordSessions } from "./releases.js";
-import { resolveNative } from "./sourcemaps.js";
 import { recordSpans } from "./traces.js";
 
 /** Something a store saw that may be worth an alert. */
@@ -37,8 +37,28 @@ export const issuesStore: Store = {
   name: "issues",
   wants: (b) => b.errors.length > 0,
   async write(ctx: StoreContext, b: PBatch): Promise<StoreResult> {
-    const changes = await recordErrors(ctx.db, ctx.token, await resolveNative(ctx.db, ctx.bucket, ctx.token, b, ctx.now), ctx.now);
+    const changes = await recordErrors(ctx.db, ctx.token, b, ctx.now);
     return { changes: changes.map((change) => ({ kind: "issue", token: ctx.token, release: b.release, environment: b.environment, change })) };
+  },
+};
+
+/**
+ * The same errors where the app's owner looks first: the overview's status, Problems, the alerts and the emailed report
+ * (dashboard.ts aggregate, migration 0026). Without it an app with no web page reads "Healthy" while it crashes. Not
+ * for a page's own (the runtime reports those itself) nor a Sentry SDK's (collector.ts sentryIngest counts them).
+ */
+export const problemsStore: Store = {
+  name: "problems",
+  wants: (b) => b.errors.length > 0 && b.source !== "browser" && b.source !== "sentry",
+  async write(ctx, b): Promise<StoreResult> {
+    const events = b.errors.map((e, seq) => {
+      const { title, culprit } = fingerprintOf(e);
+      return { t: "error", seq, type: title, place: culprit, message: e.message, level: e.level, handled: e.handled, stack: e.frames, platform: b.platform, sdk: b.sdk, release: b.release, environment: b.environment };
+    });
+    // the same body sent again, after an answer that was lost, is counted once
+    const sid = await sha256Hex(JSON.stringify([b.source, b.errors]));
+    await aggregate(ctx.db, ctx.token, { sid, runtime: b.source, model: null, events, errors: true }, ctx.now);
+    return {};
   },
 };
 
@@ -108,4 +128,4 @@ export const releasesStore: Store = {
 };
 
 /** Every store, in the order they are started (they run together). */
-export const PLATFORM_STORES: Store[] = [issuesStore, tracesStore, perfStore, logsStore, metricsStore, monitorsStore, releasesStore];
+export const PLATFORM_STORES: Store[] = [issuesStore, problemsStore, tracesStore, perfStore, logsStore, metricsStore, monitorsStore, releasesStore];

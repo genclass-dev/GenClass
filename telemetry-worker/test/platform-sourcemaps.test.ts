@@ -6,7 +6,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Like } from "../src/dashboard.js";
 import { fingerprintOf } from "../src/platform/issues.js";
-import { cleanFrames, type PBatch } from "../src/platform/model.js";
+import { cleanFrames, type PBatch, readIngest } from "../src/platform/model.js";
 import {
   APP_BYTES_MAX,
   buildSourceMapIndex,
@@ -1087,6 +1087,13 @@ describe("platform source maps: a program's map (npx genclass symbols)", () => {
     expect((await resolveNative(sql.api, bucket, TOKEN, b, T0)).errors[0]).toEqual(b.errors[0]);
     await putSourceMap(sql.api, bucket, TOKEN, { map: bytes(native()) }, T0);
     expect((await resolveNative(sql.api, bucket, TOKEN, b, T0)).errors[0]!.message).toBe("no clinic");
+  });
+  it("keeps a screen's name as it is, and a page's route as a path", () => {
+    const body = (sdk: string) => ({ schema: "genclass-ingest/1", source: "other", sdk, errors: [{ type: "E", route: "Insurance card", crumbs: [{ ago: 5, kind: "nav", label: "Bookings" }] }] });
+    const app = readIngest(body("genclass-apple/0.1.0"), T0.getTime())!.errors[0]!;
+    expect([app.route, app.crumbs![0]!.label]).toEqual(["Insurance card", "Bookings"]);
+    const page = readIngest(body("my-sdk/1.0.0"), T0.getTime())!.errors[0]!;
+    expect([page.route, page.crumbs![0]!.label]).toEqual(["/Insurance card", "/Bookings"]);
   });
   it("reads nothing for any other SDK", async () => {
     const { bucket } = fakeBucket();

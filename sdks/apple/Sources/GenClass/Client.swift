@@ -38,7 +38,8 @@ final class Client: @unchecked Sendable {
 
   let options: GenClass.Options
   let release: String
-  let environment: String
+  /// Set before anything is sent; on q after the start.
+  private(set) var environment: String
   let service: String
   let run: UnsafeMutablePointer<gcc_run>
   let dir: URL
@@ -66,6 +67,7 @@ final class Client: @unchecked Sendable {
       print("GenClass: no project key, so nothing is recorded. Pass it as GenClass.start(key: \"gc_...\").")
       return
     }
+    let from = DispatchTime.now().uptimeNanoseconds
     // Xcode's canvas starts the app for every keystroke
     if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return }
     lock.lock()
@@ -76,7 +78,7 @@ final class Client: @unchecked Sendable {
     current = c
     lock.unlock()
     // outside the lock: what this installs asks for `shared` itself
-    c.begin()
+    c.begin(from: from)
   }
 
   static func stop() {
@@ -94,7 +96,7 @@ final class Client: @unchecked Sendable {
     let version = (info["CFBundleShortVersionString"] as? String) ?? "0"
     let build = info["CFBundleVersion"] as? String
     release = options.release ?? "\(name)@\(version)" + (build.map { "+\($0)" } ?? "")
-    environment = options.environment ?? Client.builtFor
+    environment = options.environment ?? Client.buildName
     service = options.service ?? (info["CFBundleDisplayName"] as? String) ?? name
     #if os(tvOS)
       let place = FileManager.SearchPathDirectory.cachesDirectory
@@ -122,7 +124,7 @@ final class Client: @unchecked Sendable {
     transport = Transport(key: key, endpoint: options.endpoint, dir: dir.appendingPathComponent("queue", isDirectory: true), debug: options.debug)
   }
 
-  private func begin() {
+  private func begin(from: UInt64) {
     if Thread.isMainThread { gcc_main_set() }
     gcc_images_start()
     if options.crashes {
@@ -135,16 +137,22 @@ final class Client: @unchecked Sendable {
     // looking for a crash just after the last start is only names and sizes of files; reading it is done on q
     if let last = lastRuns().first, let r = EndedRun(dir: last), let c = r.crash, c.ts >= r.run.started, c.ts - r.run.started < 10_000 { early = true }
     q.async { [self] in
+      // asking for the receipt takes milliseconds, so it is not done while the app opens
+      if options.environment == nil, environment == "production", Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" {
+        environment = "testflight"
+        gcc_run_set_environment(run, environment)
+      }
+      // making a session to look at takes 10 ms: what the app asks for in its first moments is not timed
+      if options.requests { Requests.install() }
       collectEnded()
       sessions.append(["sid": sid, "status": "ok", "ts": nowMs()])
       flush { sent.signal() }
     }
     atexit { Client.shared?.run.pointee.ended = 1 }
     Lifecycle.install()
-    if options.requests { Requests.install() }
     if options.hangSeconds > 0, Thread.isMainThread { hangs = Hangs(seconds: options.hangSeconds, file: runDir.appendingPathComponent("hang")) }
     if early { _ = sent.wait(timeout: .now() + 2) }
-    say("started, \(release), \(environment)")
+    say("started in \((DispatchTime.now().uptimeNanoseconds - from) / 1000) us, \(release), \(environment)")
   }
 
   private func end() {
@@ -328,6 +336,8 @@ final class Client: @unchecked Sendable {
     var e: [String: Any] = [
       "type": "RequestFailed", "message": "\(what) answered \(status)", "level": "error", "handled": true, "ts": ts,
       "fingerprint": ["RequestFailed", what, url.host ?? ""],
+      // the place it failed is the request itself
+      "frames": [["fn": what, "app": true] as [String: Any]],
     ]
     // the server's own error is in this trace, when it runs GenClass too: the two are shown as one story
     if let server {
@@ -425,16 +435,18 @@ final class Client: @unchecked Sendable {
 
   // ---- what this is
 
-  private static var builtFor: String {
+  private static var buildName: String {
     #if DEBUG
       return "development"
     #else
-      return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" ? "testflight" : "production"
+      return "production"
     #endif
   }
   static let os: String = {
-    let v = ProcessInfo.processInfo.operatingSystemVersion
-    return "\(platform) \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+    // straight from the kernel: ProcessInfo takes a millisecond the first time
+    var s = [CChar](repeating: 0, count: 32), n = 31
+    guard sysctlbyname("kern.osproductversion", &s, &n, nil, 0) == 0 else { return platform }
+    return "\(platform) \(String(cString: s))"
   }()
   static var platform: String {
     #if os(iOS)

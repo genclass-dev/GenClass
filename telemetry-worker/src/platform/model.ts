@@ -432,12 +432,12 @@ export function cleanFrames(v: unknown): PFrame[] {
   return out;
 }
 
-function cleanCrumbs(v: unknown): PCrumb[] {
+function cleanCrumbs(v: unknown, screens = false): PCrumb[] {
   const out: PCrumb[] = [];
   for (const c0 of arr(v).slice(-CRUMBS_MAX)) {
     const c = obj(c0);
     const kind = oneOf(c.kind, CRUMB_KINDS) ?? "other";
-    const raw = kind === "nav" ? cleanRoute(c.label) : kind === "request" ? requestLabel(c.label) : kind === "click" || kind === "input" ? cleanTarget(c.label) : cleanName(c.label, 60);
+    const raw = kind === "nav" && !screens ? cleanRoute(c.label) : kind === "request" ? requestLabel(c.label) : kind === "click" || kind === "input" ? cleanTarget(c.label) : cleanName(c.label, 60);
     if (!raw) continue;
     const status = int(c.status, 0, 999);
     const ms = int(c.ms, 0, 3_600_000);
@@ -455,19 +455,25 @@ function requestLabel(v: unknown): string | undefined {
   return route ? cut(`${m ? m[1]!.toUpperCase() : "GET"} ${route}`, NAME_MAX) : undefined;
 }
 
-/** One error as it is kept; null without a type and a message. */
-export function cleanError(raw: unknown, now: number): PError | null {
+/**
+ * GenClass's own kits for apps with no web page (sdks/). Their places are screens with a name, and their stacks are
+ * places in a program, whose functions and lines are in the build's uploaded map (sourcemaps.ts resolveNative).
+ */
+export const isAppSdk = (sdk: string | null | undefined): boolean => /^genclass-apple\//.test(sdk ?? "");
+
+/** One error as it is kept; null without a type and a message. `screens`: its places are an app's screens, not paths. */
+export function cleanError(raw: unknown, now: number, screens = false): PError | null {
   const e = obj(raw);
   const message = cleanText(e.message, MESSAGE_MAX) ?? null;
   const type = cleanName(e.type, 60) ?? (message ? "Error" : undefined);
   if (!type) return null;
   const frames = cleanFrames(e.frames);
-  const route = cleanRoute(e.route);
+  const route = screens ? cleanName(e.route, 60) : cleanRoute(e.route);
   const traceId = hexId(e.traceId, 32);
   const spanId = hexId(e.spanId, 16);
   const rec = typeof e.rec === "string" && /^[0-9a-f]{16}$/.test(e.rec) ? e.rec : undefined;
   const recAt = rec ? int(e.recAt, 0, 4 * 3_600_000) : undefined;
-  const crumbs = cleanCrumbs(e.crumbs);
+  const crumbs = cleanCrumbs(e.crumbs, screens);
   const ids: Record<string, string> = {};
   let n = 0;
   for (const [k, v] of Object.entries(obj(e.debugIds))) {
@@ -748,6 +754,7 @@ const KINDS = [
  * limit is counted in `dropped`. An adapter calls this with what it mapped from its dialect.
  */
 export function addRecords(batch: PBatch, raw: { [K in keyof typeof LIMITS]?: unknown }, now: number): PBatch {
+  const screens = isAppSdk(batch.sdk);
   for (const [kind, clean] of KINDS) {
     const list = batch[kind] as unknown[];
     for (const r of arr(raw[kind])) {
@@ -757,7 +764,7 @@ export function addRecords(batch: PBatch, raw: { [K in keyof typeof LIMITS]?: un
       }
       let kept: unknown = null;
       try {
-        kept = clean(r, now);
+        kept = clean(r, now, screens);
       } catch {
         kept = null;
       }

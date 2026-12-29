@@ -19,7 +19,8 @@ final class Transport: @unchecked Sendable {
   private var waiting: [@Sendable () -> Void] = []
   private var notBefore = Date.distantPast
   private var seq = 0
-  private let session: URLSession = {
+  // made when the first file is sent, on q: making one takes milliseconds the app's start should not pay for
+  private lazy var session: URLSession = {
     let c = URLSessionConfiguration.ephemeral
     c.timeoutIntervalForRequest = 15
     c.httpCookieStorage = nil
@@ -33,11 +34,13 @@ final class Transport: @unchecked Sendable {
     self.dir = dir
     self.debug = debug
     url = endpoint.appendingPathComponent("v1/ingest")
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    var d = dir
-    var v = URLResourceValues()
-    v.isExcludedFromBackup = true
-    try? d.setResourceValues(v)
+    q.async {
+      var d = dir
+      try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+      var v = URLResourceValues()
+      v.isExcludedFromBackup = true
+      try? d.setResourceValues(v)
+    }
   }
 
   static func own(_ u: URL) -> Bool { u.path.hasSuffix("/v1/ingest") }

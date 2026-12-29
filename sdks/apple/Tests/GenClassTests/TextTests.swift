@@ -8,6 +8,8 @@ final class TextTests: XCTestCase {
     XCTAssertEqual(Symbols.short("Harbor.Card.save(photo: Swift.String, Swift.Int) throws -> ()"), "Card.save(photo:_:)")
     XCTAssertEqual(Symbols.short("closure #1 (Swift.Int) -> () in Harbor.Card.save(photo: Swift.String) -> ()"), "closure #1 in Card.save(photo:)")
     XCTAssertEqual(Symbols.short("Harbor.run() -> ()"), "run()")
+    XCTAssertEqual(Symbols.short("merged generic specialization <Swift.Array<Swift.Int>, (A) -> B> of Harbor.pick(_: A) -> B"), "pick(_:)")
+    XCTAssertEqual(Symbols.short("partial apply forwarder for closure #1 () -> () in Harbor.Card.body.getter : some"), "closure #1 in Card.body.getter")
     XCTAssertEqual(Symbols.short("Harbor.each(_: (Swift.Int, Swift.Int) -> (), done: Swift.Bool) -> ()"), "each(_:done:)")
     XCTAssertEqual(Symbols.readable("-[UIApplication _run]"), "-[UIApplication _run]")
   }

@@ -153,8 +153,31 @@ final class Symbols {
     return short(String(cString: p))
   }
 
+  /// Without what the compiler says about how it made a function: `merged`, `partial apply for`, `specialization <...> of`.
+  private static func plain(_ s: String) -> String {
+    var s = Substring(s)
+    while true {
+      if let p = ["merged ", "partial apply forwarder for ", "partial apply for ", "specialized ", "outlined ", "protocol witness for "].first(where: s.hasPrefix) {
+        s = s.dropFirst(p.count)
+        continue
+      }
+      guard ["generic ", "function signature ", "generic partial ", "generic not re-abstracted "].contains(where: { s.hasPrefix($0 + "specialization ") }), let open = s.firstIndex(of: "<") else { return String(s) }
+      var depth = 0, last: Character = " "
+      guard
+        let close = s[open...].firstIndex(where: { c in
+          defer { last = c }
+          if c == "<" { depth += 1 }
+          if c == ">" && last != "-" { depth -= 1 }
+          return depth == 0
+        }), s[s.index(after: close)...].hasPrefix(" of ")
+      else { return String(s) }
+      s = s[s.index(close, offsetBy: 5)...]
+    }
+  }
+
   /// `closure #1 (Swift.Int) -> () in Harbor.Card.save(photo: Swift.String) -> ()` as `closure #1 in Card.save(photo:)`.
-  static func short(_ s: String) -> String {
+  static func short(_ whole: String) -> String {
+    let s = plain(whole)
     if let r = s.range(of: " in ", options: .backwards), s.contains("closure #") || s.hasPrefix("implicit closure") {
       let head = s[..<r.lowerBound].components(separatedBy: " in ").map { part -> String in
         String(part.prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces)

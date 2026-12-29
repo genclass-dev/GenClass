@@ -79,7 +79,7 @@
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
 import { cut, filePath, inflate } from "../sentry.js";
-import { cleanName, FRAMES_MAX, type PBatch, type PError, type PFrame } from "./model.js";
+import { cleanName, FRAMES_MAX, isAppSdk, type PBatch, type PError, type PFrame } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
@@ -1089,10 +1089,8 @@ export async function symbolicate(
   }
 }
 
-/** SDKs whose stacks are places in a program: a function's name, file and line are only in the build's uploaded map. */
-const NATIVE_SDK = /^genclass-apple\//;
 /** What an SDK sends as the message when the program holds no reason for the stop (sdks/apple CrashReport.swift). */
-const NO_REASON = "A check in the app's own code failed";
+export const NO_REASON = "A check in the app's own code failed";
 
 /**
  * A program's errors with their functions, files and lines, before they are grouped and stored: a stack of bare
@@ -1100,7 +1098,7 @@ const NO_REASON = "A check in the app's own code failed";
  * Reads at most one statement per error, and nothing for a batch of any other SDK. Never throws.
  */
 export async function resolveNative(db: D1Like, bucket: BucketLike, token: string, batch: PBatch, now: Date): Promise<PBatch> {
-  if (!batch.sdk || !NATIVE_SDK.test(batch.sdk) || !batch.errors.some((e) => e.debugIds)) return batch;
+  if (!isAppSdk(batch.sdk) || !batch.errors.some((e) => e.debugIds)) return batch;
   const errors: PError[] = [];
   for (const e of batch.errors) {
     const { frames, mapped } = e.debugIds ? await symbolicate(db, bucket, token, e.frames, { debugIds: e.debugIds, release: batch.release }, now) : { frames: [], mapped: 0 };

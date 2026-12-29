@@ -55,7 +55,7 @@ import { listMetrics, queryMetric } from "./metrics.js";
 import { deleteMonitor, getMonitor, listMonitors, upsertUptime, type MonitorView } from "./monitors.js";
 import { DAYS_MAX, pageSpeed, regressions, slowRoutes, type PerfRegression } from "./perf.js";
 import { listReleases, markDeploy } from "./releases.js";
-import { deleteSourceMap, listSourceMaps, MAP_MAX_BYTES, putSourceMap, symbolicate } from "./sourcemaps.js";
+import { deleteSourceMap, listSourceMaps, MAP_MAX_BYTES, NO_REASON, putSourceMap, symbolicate } from "./sourcemaps.js";
 import { getTrace, LIST_MAX as TRACES_LIST_MAX, listTraces, traceUsage, type TraceFinding } from "./traces.js";
 import { backfillDue, collectorHosts, markBackfilled, readUpstream, removeUpstream, saveUpstream } from "./upstream.js";
 
@@ -231,8 +231,10 @@ async function issueOne(w: Way, id: string): Promise<Response> {
       const s = issue.samples[0];
       // the newest sample's stack, mapped to the original source with the app's uploaded maps (and the lines around)
       const mapped = s ? await symbolicate(w.db, w.env.BUCKET, w.p.token, s.frames, { ...(s.debugIds ? { debugIds: s.debugIds } : {}), release: s.release }, w.now) : { frames: [], mapped: 0 };
+      // a program's reason for the stop is in its map too: a crash that came before its build's map was sent gets it here
+      const why = mapped.frames[mapped.frames.length - 1]?.orig?.why;
       return json(200, {
-        issue,
+        issue: why && issue.message === NO_REASON ? { ...issue, message: why } : issue,
         frames: mapped.frames,
         mapped: mapped.mapped,
         traceId: s?.traceId ?? null,

@@ -22,7 +22,9 @@ o.release = ProcessInfo.processInfo.environment["RELEASE"] ?? "sample@1.0+1"
 o.environment = "production"
 o.sampleRate = 1
 o.debug = true
+let before = DispatchTime.now().uptimeNanoseconds
 GenClass.start(key: a[1], options: o)
+if a[3] == "time" { print("start took \((DispatchTime.now().uptimeNanoseconds - before) / 1000) us") }
 GenClass.screen("Insurance card")
 Thread.sleep(forTimeInterval: 0.3)
 

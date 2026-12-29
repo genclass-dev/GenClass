@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`genclass symbols`: crashes of an iPhone, iPad, Mac or Apple TV app show the function, file and line.** It reads
+  the newest Xcode archive, or the build you name, with Xcode's own tools and sends its line numbers, never your
+  source. In a release build it also finds why the app stopped ("Index out of range"), which is nowhere in the app
+  itself. From CI with `GENCLASS_SECRET_KEY`, as `sourcemaps upload`.
 - **Errors, traces, logs and monitors in the terminal.** What an app reports with a Sentry SDK (its DSN set to the
   app's GenClass DSN) or an OpenTelemetry exporter, as the dashboard shows it:
   - `genclass issues` lists the errors grouped into issues, the most affected first (`--all`, `--resolved`,

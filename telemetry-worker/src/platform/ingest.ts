@@ -20,6 +20,7 @@ import { canonicalToken, sha256Hex, type D1Like } from "../dashboard.js";
 import { readCapped } from "../http.js";
 import { inflate } from "../sentry.js";
 import { batchSize, LIMITS, readIngest, type PBatch } from "./model.js";
+import { resolveNative } from "./sourcemaps.js";
 import { decodeOtlp, otlpEncoding, otlpRejected, otlpResponse, otlpStatus, otlpToBatches } from "./otlp.js";
 import type { PlatformChange, StoreResult } from "./stores.js";
 
@@ -222,6 +223,25 @@ export async function otlpRoute(request: Request, url: URL, kind: "traces" | "lo
   });
 }
 
+/** How old an app's last event may be before a new one moves it, so that a busy server does not write a row per request. */
+const HEARD_EVERY_MS = 60_000;
+
+/**
+ * The app has reported: its setup is done and its dashboard shows its own data, whether it is a page, a phone app or a
+ * server (dashboard.ts sets the same two for a page's events). Failing costs nothing but the time shown.
+ */
+async function heard(ctx: StoreContext): Promise<void> {
+  const at = ctx.now.toISOString();
+  try {
+    await ctx.db
+      .prepare("UPDATE projects SET last_event = ?1, first_event = COALESCE(first_event, ?1) WHERE token = ?2 AND (last_event IS NULL OR last_event < ?3)")
+      .bind(at, ctx.token, new Date(ctx.now.getTime() - HEARD_EVERY_MS).toISOString())
+      .run();
+  } catch {
+    // the next request moves it
+  }
+}
+
 /** Limit, store, answer: the part every ingest route shares. */
 export async function finish(
   request: Request,
@@ -235,7 +255,10 @@ export async function finish(
   if (await limited(opts.limiter, `ing:${(await sha256Hex(`${token}:${ip}`)).slice(0, 32)}`)) return respond(429, tally(batches), null);
   if (!batches.some((b) => batchSize(b) > 0)) return respond(202, tally(batches), null);
   const ctx: StoreContext = { db: env.DB!, bucket: env.BUCKET, token, now: opts.now, env };
-  const r = await store(ctx, batches, opts.stores);
+  // a program's stack gets its names and lines first: every store groups by them
+  const named = await Promise.all(batches.map((b) => resolveNative(ctx.db, ctx.bucket, ctx.token, b, ctx.now)));
+  const r = await store(ctx, named, opts.stores);
+  if (r.ran > r.failed) await heard(ctx);
   if (r.changes.length && opts.onChanges) {
     const task = opts.onChanges(ctx, r.changes).catch(() => undefined);
     if (opts.waitUntil) opts.waitUntil(task);

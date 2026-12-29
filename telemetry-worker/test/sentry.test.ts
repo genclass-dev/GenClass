@@ -277,7 +277,8 @@ describe("errors through a Sentry SDK: POST /api/<number>/envelope/ (src/sentry.
     expect(await res.json()).toEqual({ id: EVENT_ID });
     expect(w.errors()).toEqual([]);
     expect(w.counters()).toEqual({});
-    expect((await w.project()).last_event).toBeNull();
+    // its sessions are kept for Releases (src/platform): the app has reported, though no error did
+    expect((await w.project()).last_event).toBe("2026-11-29T12:00:00.000Z");
     expect(w.everything()).not.toContain("SECRET");
     // the same items around a real error: the error is the one thing read
     const mixed = envelope(sdkHeader, [

@@ -119,6 +119,28 @@ describe("POST /v1/ingest: genclass-ingest/1 (PROTOCOL.md 2)", () => {
     expect(pre.headers.get("access-control-allow-headers")).toContain("authorization");
   });
 
+  it("an app with no web page is connected by its first request, and its errors reach the overview and Problems", async () => {
+    const w = await world();
+    const project = () => w.sql.rows("SELECT first_event, last_event FROM projects WHERE token = ?", w.p.token)[0]!;
+    expect(project().first_event).toBeNull();
+    const hello = { schema: INGEST_SCHEMA, source: "other", sdk: "genclass-apple/0.1.0", platform: "ios", release: "Harbor@2.4.0+118", sessions: [{ sid: "a".repeat(32), status: "ok", ts: T }] };
+    expect((await w.post("/v1/ingest", JSON.stringify(hello), bearer(w.p.token))).status).toBe(202);
+    expect(project()).toEqual({ first_event: NOW.toISOString(), last_event: NOW.toISOString() });
+    expect(w.sql.rows("SELECT * FROM errors WHERE token = ?", w.p.token)).toEqual([]);
+    const crash = JSON.stringify({ ...hello, sessions: [], errors: [{ type: "Fatal error", message: "Index out of range", level: "fatal", handled: false, ts: T, frames: [{ fn: "Clinic.save(_:)", file: "Sources/Clinic.swift", line: 21, app: true }] }] });
+    // sent twice, as a phone does when the answer is lost: one error
+    for (let i = 0; i < 2; i++) expect((await w.post("/v1/ingest", crash, bearer(w.p.token))).status).toBe(202);
+    expect(w.sql.rows("SELECT type, place, message, handled, platform FROM errors WHERE token = ?", w.p.token)).toEqual([{ type: "Fatal error", place: "Clinic.save(_:) (Sources/Clinic.swift)", message: "Index out of range", handled: 0, platform: "ios" }]);
+    expect(Number(w.sql.rows("SELECT SUM(count) AS n FROM daily WHERE token = ? AND metric = 'errors'", w.p.token)[0]!.n)).toBe(1);
+  });
+
+  it("a page's own errors are not counted a second time there", async () => {
+    const w = await world();
+    const page = { schema: INGEST_SCHEMA, source: "browser", errors: [{ type: "TypeError", message: "x is undefined", ts: T }] };
+    expect((await w.post("/v1/ingest", JSON.stringify(page), bearer(w.p.token))).status).toBe(202);
+    expect(w.sql.rows("SELECT * FROM errors WHERE token = ?", w.p.token)).toEqual([]);
+  });
+
   it("answers 429 with Retry-After past the per app and address limit, and stores nothing then", async () => {
     let calls = 0;
     const w = await world({ LIMIT: { limit: async () => ({ success: ++calls > 1 ? false : true }) } });

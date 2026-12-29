@@ -22,8 +22,9 @@ targets:
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
     settings:
       base:
-        GENCLASS_KEY: ""
-        GENCLASS_ENDPOINT: ""
+        # serve.mjs in this folder: a collector on this Mac
+        GENCLASS_KEY: gc_HarborExampleKey000000
+        GENCLASS_ENDPOINT: "http://127.0.0.1:8798/api"
         SWIFT_VERSION: "5.0"
         DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
         CODE_SIGNING_ALLOWED: "NO"

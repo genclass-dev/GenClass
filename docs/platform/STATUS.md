@@ -20,6 +20,7 @@ through its own Sentry SDK.
 |---|---|---|
 | Node.js server | GenClass's own package, `@genclass/node` | its tests, and a real run into the collector on one machine |
 | Python server or script | GenClass's own package, in `sdks/python/` | its tests, and a real run into the collector on one machine |
+| iPhone, iPad and Mac app | GenClass's own kit, in `sdks/apple/`, not released | its tests (a real program crashing on a Mac), and an example app in the iPhone simulator, both into the collector on one machine; no physical device, no App Store build |
 | web page | the runtime, with `monitor: true` (off by default) | its tests; a real browser run on 2026-12-06, not repeated since `main` was merged in |
 | anything with a Sentry SDK | that SDK, pointed at GenClass | Sentry's Node and browser SDKs run for real on 2026-12-06; other languages only by the shape of what they send |
 | anything with an OpenTelemetry exporter | that exporter, over HTTP | OpenTelemetry's Node SDK run for real on 2026-12-06; a hand-written log line on 2026-12-29 |
@@ -27,9 +28,9 @@ through its own Sentry SDK.
 The dashboard, the `genclass` command and `@genclass/mcp` read all of it: issues, traces, logs, metrics, scheduled
 jobs, uptime checks, releases, page speed and source maps, with alerts by Slack, webhook and e-mail.
 
-**What was never built:** GenClass has no SDK of its own for React Native, iOS, Android, Go, Java or .NET, and nothing
-made for desktop apps. Such an app can only go through a Sentry SDK or an OpenTelemetry exporter, and no such app has
-been tried. GenClass's live fixing works in web pages only: for every other app this branch reports, it fixes nothing.
+**What was never built:** GenClass has no SDK of its own for React Native, Android, Flutter, Go, Java or .NET, and
+nothing made for Windows or Linux desktop apps. They get GenClass's own SDKs in time; setup never asks anyone to
+install another company's (owner, 2026-12-29). GenClass's live fixing works in web pages only: for every other app this branch reports, it fixes nothing.
 Do not say that GenClass "works on mobile, desktop and servers" because of this branch.
 
 **Python's name:** `genclass` on PyPI is an unrelated package by someone else (0.0.7, a class generator). The Python
@@ -168,9 +169,11 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 
 ## Not built yet (comparisons leave these out rather than say "no")
 
-- SDKs of GenClass's own for React Native, iOS, Android, Go, Java and .NET. Those apps can send through their Sentry
-  SDK or an OpenTelemetry exporter today, and the collector maps both, but only the Sentry Node and browser SDKs and
-  the OpenTelemetry Node SDK have been run end to end.
+- SDKs of GenClass's own for React Native, Android, Flutter, Go, Java and .NET. The collector also maps what a Sentry
+  SDK or an OpenTelemetry exporter sends; only the Sentry Node and browser SDKs and the OpenTelemetry Node SDK have
+  been run end to end, and setup never points anyone at them.
+- For Apple apps: a run on a physical device, tvOS and visionOS builds, an App Store archive, the package's own
+  repository (Swift packages install from a repository's root), and `npx genclass` adding the kit by itself.
 - Profiling (no profile is read: Sentry's profile items are counted as skipped).
 - Session Replay of Sentry's kind (GenClass has its own Live Watch and recordings, `docs/runtime/LIVE-WATCH.md`).
 - OTLP over gRPC (HTTP only, JSON and protobuf).
