@@ -203,7 +203,8 @@ Transfer per path (what the worker downloads; brotli q9 here, jsDelivr serves th
   `genclass` command writes both (`packages/cli/src/vite.mjs`). Vite 5 and 6 have the same default and were not run.
 - webpack 5 supports the same worker pattern natively (not tested here).
 - Self-hosting everything: `genclass-runtime fetch-model public/genclass-model`, copy
-  `node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm` to `public/ort/`, then
+  `ort-wasm-simd-threaded.asyncify.wasm` and `.mjs` (WebGPU) and `ort-wasm-simd-threaded.wasm` and `.mjs` (browsers
+  without it) from `node_modules/onnxruntime-web/dist/` to `public/ort/`, then
   `model: { baseUrl: "/genclass-model/", ortWasmPaths: "/ort/" }`.
 
 ## Tests

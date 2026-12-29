@@ -14,6 +14,7 @@ import {
   useGenClassState,
   useGenClassStatus,
 } from "../src/adapters/react.js";
+import { GenClass } from "../src/index.js";
 import type { Runtime } from "../src/types.js";
 import { MockRuntime, makeAction, makeDecision } from "./browser/ui/mock-runtime.js";
 import { defaultScript, ManualDecider, setup } from "./helpers.js";
@@ -358,10 +359,50 @@ describe("useGenClassState when the runtime goes away or arrives after mount (CO
     act(() => api.set!(["more"]));
     expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["more"]);
 
-    const rt2 = new MockRuntime(); // destroy() then init() again: the new runtime's atom continues from it
-    act(() => root!.render(withRt(rt2, createElement(List))));
-    expect(text("#v")).toBe("more");
-    expect(getGenClassAtom<string[]>(rt2, "q")?.get()).toEqual(["more"]);
+  });
+
+  it("GenClass.destroy() then init() again: the new runtime's atom continues from what the component shows", () => {
+    const init = () => GenClass.init({ model: false, telemetry: false, visual: false, devtools: false }) as Runtime;
+    try {
+      const rt = init();
+      const { List, api } = make("q", []);
+      render(createElement(List));
+      act(() => api.set!(["more"]));
+      GenClass.destroy();
+      act(() => root!.render(createElement(List)));
+      expect(text("#v")).toBe("more");
+      const rt2 = init();
+      expect(rt2).not.toBe(rt);
+      act(() => root!.render(createElement(List)));
+      expect(text("#v")).toBe("more");
+      expect(getGenClassAtom<string[]>(rt2, "q")?.get()).toEqual(["more"]);
+    } finally {
+      GenClass.destroy();
+    }
+  });
+
+  it("one provided runtime per account: a switch never shows one account's value in the other, also when the first is destroyed", () => {
+    for (const make2 of [() => new MockRuntime() as Runtime, () => setup({ mode: undefined }).rt as Runtime]) {
+      const [a, b, c] = [make2(), make2(), make2()];
+      const { List, api } = make("notes", []);
+      const page = (r: Runtime | null) => withRt(r, createElement(List));
+      render(page(a));
+      act(() => api.set!(["A's note"]));
+      act(() => root!.render(page(b)));
+      expect(text("#v")).toBe("");
+      act(() => api.set!(["B's note"]));
+      act(() => root!.render(page(a)));
+      expect(text("#v")).toBe("A's note");
+      act(() => root!.render(page(null))); // signed out: the page keeps what it shows
+      act(() => root!.render(page(b)));
+      expect(text("#v")).toBe("B's note");
+      b.destroy(); // signed out for good, then the next account's
+      act(() => root!.render(page(c)));
+      expect(text("#v")).toBe("");
+      expect(getGenClassAtom<string[]>(c, "notes")?.get()).toEqual([]);
+      act(() => root?.unmount());
+      root = null;
+    }
   });
 
   it("after GenClass.destroy(), a name change reaches that name's value, never writing into the old name's", () => {

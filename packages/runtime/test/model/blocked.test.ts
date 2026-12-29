@@ -210,6 +210,22 @@ describe("ModelHost status.blocked names only a block of GenClass's own download
       h.dispose();
     });
   });
+
+  it("a second load() watches again, and is not blamed on what was blocked during the first", () => {
+    withPage((fire, listeners) => {
+      const w = new FakeWorker();
+      const h = createModelHost({ preload: "eager", workerFactory: () => w, device: "wasm" });
+      w.emit({ type: "hello" });
+      fire({ blockedURI: "https://cdn.example/worker.js", effectiveDirective: "worker-src" });
+      w.emit({ type: "status", status: { state: "error", error: "no backend could be started" } });
+      expect(h.status.blocked).toMatchObject({ origin: "https://cdn.example", csp: true });
+      h.load().catch(() => undefined);
+      expect(listeners.size).toBe(1);
+      w.emit({ type: "status", status: { state: "error", error: "no backend could be started" } });
+      expect(h.status.blocked).toBeUndefined();
+      h.dispose();
+    });
+  });
 });
 
 describe("runtime warning", () => {

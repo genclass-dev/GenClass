@@ -2,13 +2,16 @@
 
 ## Unreleased
 
-- React: `useGenClassState` keeps its value when GenClass is destroyed or starts later.
+- React: `useGenClassState` keeps its value after `GenClass.destroy()`, and when `init()` runs later or again. A page that
+  stays mounted while accounts change should give the component a `key` per account, as with `useState`. Runtimes from
+  `<GenClassProvider>` never share a value.
 - Text model: with `ortWasmPaths` on your own server and one thread, on a cross-origin isolated page, ONNX Runtime's
-  loader file comes from there too. It was asked of jsDelivr, and the model failed where jsDelivr is blocked.
-- Text model: ONNX Runtime's wasm is checked by size and sha256, so a wrong file is never cached.
+  loader file comes from there too. It was asked of jsDelivr, and the model failed where jsDelivr is blocked. Keep the
+  `.mjs` file next to the `.wasm` one.
+- Text model: ONNX Runtime's wasm is checked by size and sha256 before it is cached, so a wrong file is never kept.
 - Text model: `model.unloadAfterIdleMs` no longer counts the time a load takes, so a slow download can finish.
 - Text model: a failed load is no longer blamed on an unrelated blocked request of the page.
-- Visual checks: a hidden tab no longer queues checks. One runs when it is visible again.
+- Visual checks: changes in a hidden tab no longer queue one check each. One runs when it is visible again.
 
 ## 1.0.0 (2026-12-27)
 
