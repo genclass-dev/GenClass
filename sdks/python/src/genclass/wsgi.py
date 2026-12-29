@@ -14,7 +14,8 @@
 #   (unless the app set a wrapper of its own), so a server that reads the environ again finds what it put there.
 # - The only change to a response is one added header, `Server-Timing: traceparent;desc="..."`, when server_timing is
 #   on and the app did not set a traceparent metric itself.
-# - With no active client the app is called directly, with nothing added.
+# - With no active client the app is called directly, with nothing added; so it is by a second middleware on the same
+#   request (an app wrapped twice, or mounted under a wrapped one).
 # - The span and the request are set in the context while the app runs and while its body is read, and reset after.
 # - Flask's route template is read from the request Werkzeug keeps in the environ, without importing Flask.
 # - Flask catches a view's exception and answers 500 itself, so the exception never reaches this middleware. When the
@@ -28,7 +29,7 @@ from typing import Any, Callable, Iterable, Iterator, List, Optional, Tuple
 
 from . import _state
 from ._checks import duplicate_key
-from ._server import Request, begin, finish, note_caught, respond, server_timing
+from ._server import Request, begin, finish, inside, note_caught, respond, server_timing
 
 __all__ = ["Middleware"]
 
@@ -124,10 +125,12 @@ def _flask_route(environ: Any) -> Optional[str]:
     return (prefix.rstrip("/") + value) if isinstance(prefix, str) and prefix else value
 
 
-def _begin(client: Any, environ: Any) -> Request:
+def _begin(client: Any, environ: Any) -> Optional[Request]:
     get = environ.get
     method = str(get("REQUEST_METHOD") or "GET")
     path = str(get("SCRIPT_NAME") or "") + str(get("PATH_INFO") or "")
+    if inside(client, method, path or "/"):
+        return None
     key = None
     if client.checks is not None:
         key = duplicate_key(
@@ -256,13 +259,13 @@ class Middleware:
             return self.app(environ, start_response)
         the_req = req
 
-        def start(status: Any, headers: Any, *rest: Any) -> Any:
+        def start(status: Any, headers: Any, *rest: Any, **named: Any) -> Any:
             try:
                 respond(the_req, status)
                 headers = _headers_with_timing(the_req, headers)
             except Exception:
                 pass
-            return start_response(status, headers, *rest)
+            return start_response(status, headers, *rest, **named)
 
         shim, server_wrapper = _stand_in(environ)
         tokens = _enter(req)

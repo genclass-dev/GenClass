@@ -96,7 +96,8 @@ What the app calls:
 ```python
 genclass.capture_exception(exc=None, handled=True, level="error", route=None, fingerprint=None)
 genclass.log("warning", "queue is long", depth=812)            # one log line, up to 16 attributes
-logging.getLogger().addHandler(genclass.logging_handler())     # WARNING and above; exc_info also makes an error
+logging.getLogger().addHandler(genclass.logging_handler())     # WARNING and above; exc_info also makes an error.
+                                                               # After the app's own logging setup (see Log lines)
 
 with genclass.span("charge card", op="payment", cache="miss"):  # also `async with`, and @genclass.span("...")
     ...
@@ -122,7 +123,21 @@ dropped, and these are cut as the collector cuts them: a route keeps its templat
 `:id` for a part that names one thing; a host keeps only its name (no address, credentials or port); a method is
 letters only. A `schedule` is a crontab text or a pair such as `(15, "minute")`.
 
+### Log lines
+
+Add `logging_handler()` after the app has set its own logging up (`logging.basicConfig`, `dictConfig`, Django's
+`LOGGING`): `basicConfig` does nothing once the root logger has a handler, and a `dictConfig` that sets the root
+logger up takes off the ones it finds. In an app that sets nothing up, Python prints records at WARNING and above on
+stderr only while there is no handler at all; ours hands them on, so they are still printed, with or without a project
+key.
+
 ### Database spans
+
+A span carries the statement without its values: quoted text, dollar-quoted text, numbers and comments go before
+anything is cut. Nothing is kept after a text whose end is not certain (a backslash before a quote ends it in some
+databases and not in others), and a statement that is not text or bytes (`psycopg.sql.Composed`) is named `query`.
+With `"mysql"` or `"mariadb"` as the system, text in double quotes goes too. A connection whose methods are async is
+returned as it is and makes no spans.
 
 `instrument_dbapi(conn, system)` returns a stand-in for the connection: every call goes to the real connection, its
 cursors make a span for each `execute`, and `isinstance` sees the real class. A driver function written in C that
@@ -164,6 +179,9 @@ length, `Idempotency-Key`, `X-Forwarded-For`, `Cookie` and `Authorization` in me
 - A trace is sent whole or not at all. It is sent when the caller's `traceparent` says sampled, or when the trace id
   falls under `traces_sample_rate` (the same id gives the same answer in every service with the same rate). It is also
   sent when one of its spans failed, when an error was captured in it, or when its server span took 1 s or more.
+- A request's time ends when its response has been sent; what Starlette's `BackgroundTasks` do after that is not part
+  of it. At most 300 spans of a trace wait for its root, and work that goes on after the root ended (a task the
+  request started) adds at most 300 more. A second middleware on the same request, in a mounted app, adds nothing.
 - Spans for outgoing requests and database calls are made only inside a trace: inside a request, or inside
   `genclass.span`.
 - `instrument_http()` adds `traceparent` only for the hosts `propagate_to` allows, and never when the app set one
@@ -190,8 +208,8 @@ what it means. `checks=False` turns them off.
   `Cookie` and `Authorization` headers, compared in memory and never sent. A request with a streamed body, or with a
   `Content-Length` that is not a number, is not compared. Reported when the second request finishes, at most once a
   minute per method and route, with fingerprint `["check", "duplicate-request", "<method> <route>"]`.
-- `RequestStalled`: a request that has not started its response 30 s after it arrived. Reported once per request,
-  with fingerprint `["check", "request-stalled", "<method> <route>"]`. A watchdog in the sender thread looks every
+- `RequestStalled`: a request that has not started its response 30 s after it arrived. Reported at most once a minute
+  per method and route (long polling waits on purpose), with fingerprint `["check", "request-stalled", "<method> <route>"]`. A watchdog in the sender thread looks every
   second while requests are in flight.
 
 ## Sending
@@ -206,7 +224,9 @@ what it means. `checks=False` turns them off.
   for a 503), then dropped. Another 4xx: the batch is dropped. Three failures in a row stop the sender for 5 minutes
   (doubling up to an hour); records are dropped meanwhile. Redirects are not followed, so the key goes only to the
   configured endpoint.
-- After a fork the child starts with an empty queue and its own sender thread.
+- After a fork the child starts with an empty queue and its own sender thread. A `multiprocessing` child sends what it
+  holds as it ends, waiting 2 s at most; a child that ends itself with `os._exit` must call `genclass.flush()` first.
+- uWSGI runs threads the app starts, and so the sender, only with `enable-threads = true` (or `threads`).
 - A signal handler may log (also through `logging_handler`), count, end a span, flush or close. The SDK's locks are
   re-entrant, so the handler never waits on its own thread. When the signal lands while that thread is in the middle
   of a change inside the SDK, the handler's call is held and applied as soon as the change ends. Neither `flush` nor

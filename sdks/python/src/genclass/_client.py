@@ -9,6 +9,9 @@
 #   line are read (genclass._frames). Never local variables, never source lines, never request data.
 # - install() chains sys.excepthook and threading.excepthook (and the running asyncio loop's handler), registers one
 #   atexit flush (EXIT_FLUSH_SECONDS); close() undoes all of it and sends what is held, with a bounded wait.
+# - A forked child starts afresh: new locks, an empty queue and a sender thread of its own at its first record. Python
+#   says when it forks; for a host that forks in C without telling it (uWSGI), `active`, which every call reads first,
+#   compares the process id. A multiprocessing child, which ends without atexit, sends what it holds as it ends.
 # - Every lock the SDK takes on the app's threads is re-entrant, so a signal handler that logs, counts, ends a span,
 #   flushes or closes never waits on its own thread (genclass._transport and genclass._trace say how a call that
 #   re-enters a change in progress is held until it ends).
@@ -30,8 +33,8 @@ from ._frames import Paths, from_stack, from_traceback
 from ._hooks import EXIT_FLUSH_SECONDS, Hooks
 from ._hosts import HostRule, host_matcher
 from ._scrub import scrub, scrub_name
-from ._server import Request
-from ._trace import Span, Tracer, current_span
+from ._server import ROUTE_AFTER_SECONDS, Request
+from ._trace import Span, Tracer, current_span, reset_scopes_after_fork
 from ._transport import Transport, in_sender_thread
 from ._util import Clock, Ids, clean_route, finite, level_name, metric_name, metric_unit, one_line, pairs, text
 from ._util import debug as debug_line
@@ -55,14 +58,25 @@ _INTERVAL_UNITS = ("minute", "hour", "day", "week", "month")
 _REPORTED = "_genclass_reported"
 
 _clients: "weakref.WeakSet[Client]" = weakref.WeakSet()
+# Held while a forked child starts afresh, so two of its threads do not do it at once.
+_fork_lock = threading.RLock()
 
 
 def _after_fork_in_child() -> None:
+    global _fork_lock
+    _fork_lock = threading.RLock()
     for client in list(_clients):
         try:
             client._reset_after_fork()
         except Exception:
             pass
+
+
+def _flush_as_child_ends(client: "Client") -> None:
+    """In a multiprocessing child, before its work starts: what it records is sent before it ends (os._exit skips atexit)."""
+    util = sys.modules.get("multiprocessing.util")
+    if util is not None:
+        util.Finalize(None, client.flush_at_exit, exitpriority=0)
 
 
 if hasattr(os, "register_at_fork"):
@@ -214,6 +228,8 @@ class Client:
         self.http_on = False
         self._closed = False
         self._installed = False
+        self._pid = os.getpid()
+        self._follows_children = False
         # re-entrant: a signal handler that logs an exception or closes the client may run while this thread holds it.
         # What it guards stays consistent after every step: the exit wait and the kinds seen are single assignments,
         # and a close that re-enters close only repeats undoing that is idempotent.
@@ -243,8 +259,7 @@ class Client:
             url = self._ingest_url(endpoint)
             if not url:
                 reason = "the endpoint is not an http or https address"
-        #: True while the client reports. False: inert.
-        self.active = reason is None
+        self._active = reason is None
         #: Why the client is inert, or None.
         self.inert_reason = reason
         self.endpoint = url
@@ -262,12 +277,41 @@ class Client:
             debug_line(self.debug, "inert: " + reason)
         _clients.add(self)
 
+    @property
+    def active(self) -> bool:
+        """True while the client reports. False: inert."""
+        if self._pid != os.getpid():
+            with _fork_lock:
+                if self._pid != os.getpid():
+                    self._reset_after_fork()
+        return self._active
+
     def _reset_after_fork(self) -> None:
-        """In a forked child: fresh locks, and no request of the parent counted as in flight."""
+        """In a forked child: fresh locks, nothing held, and no request of the parent counted as in flight."""
         self._lock = threading.RLock()
+        reset_scopes_after_fork()
+        self.transport._reset_after_fork()
         self.tracer.reset_after_fork()
         if self.checks is not None:
             self.checks = Checks(self)
+        self._exit_until = None
+        self._pid = os.getpid()
+        self._follow_children()
+
+    def _follow_children(self) -> None:
+        """Has multiprocessing, once the app uses it, call _flush_as_child_ends in each child; each inherits that."""
+        util = sys.modules.get("multiprocessing.util")
+        if util is None or self._follows_children or not self._installed:
+            return
+        try:
+            util.register_after_fork(self, _flush_as_child_ends)
+            self._follows_children = True
+            process = sys.modules.get("multiprocessing.process")
+            if process is not None and process.parent_process() is not None:
+                # init was called inside the child's work: too late for the call above in this one
+                _flush_as_child_ends(self)
+        except Exception:
+            pass
 
     @staticmethod
     def _ingest_url(endpoint: Any) -> str:
@@ -301,6 +345,7 @@ class Client:
                 self.hooks.install()
                 self.hooks.install_asyncio()
                 atexit.register(self._at_exit)
+                self._follow_children()
         except Exception:
             pass
         return self
@@ -322,12 +367,12 @@ class Client:
 
     def close(self, timeout: float = 2.0) -> None:
         """Sends what is held (waiting at most `timeout` seconds), undoes the hooks and patches; later calls do nothing."""
+        was_active = self.active
         with self._lock:
             if self._closed:
                 return
             self._closed = True
-        was_active = self.active
-        self.active = False
+        self._active = False
         try:
             self.hooks.uninstall()
         except Exception:
@@ -404,7 +449,11 @@ class Client:
                 exc = sys.exc_info()[1]
             if not isinstance(exc, BaseException):
                 return False
-            return self._capture(exc, handled, level, route, fingerprint, _state.REQUEST.get(), current_span(), _tb)
+            req = _state.REQUEST.get()
+            if isinstance(req, Request) and req.ended_at is not None and self.clock.monotonic() - req.ended_at > ROUTE_AFTER_SECONDS:
+                # a task the request started and that goes on for long: its errors are not that request's
+                req = None
+            return self._capture(exc, handled, level, route, fingerprint, req, current_span(), _tb)
         except Exception:
             return False
 
@@ -428,7 +477,9 @@ class Client:
         span: Optional[Span],
         tb: Any,
     ) -> bool:
-        if getattr(exc, _REPORTED, False):
+        reported = getattr(exc, _REPORTED, None)
+        if isinstance(reported, float) and not (isinstance(req, Request) and req.arrival > reported):
+            # reported already, further down; an object raised again by a request that came since is a new error
             if span is not None:
                 self.tracer.force(span.trace)
             return False
@@ -440,7 +491,7 @@ class Client:
             frames = from_stack(self.paths, sys._getframe(1))
         record = self._error(type_name(exc), error_message(exc), level, handled, frames, route, fingerprint, req, span)
         try:
-            setattr(exc, _REPORTED, True)
+            setattr(exc, _REPORTED, float(self.clock.monotonic()))
         except Exception:
             pass
         return self.transport.add("errors", record, urgent=True)

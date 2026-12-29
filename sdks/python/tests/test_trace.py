@@ -14,7 +14,8 @@ from typing import Any, Dict, List
 from collector_stub import FakeClock, Stub, make_client
 
 import genclass
-from genclass._trace import in_sample, parse_traceparent
+from genclass import wsgi
+from genclass._trace import HELD_MAX, in_sample, parse_traceparent
 
 TRACE = "0af7651916cd43dd8448eb211c80319c"
 PARENT = "b7ad6b7169203331"
@@ -313,6 +314,48 @@ class SamplingTest(unittest.TestCase):
         spans = self.stub.records("spans")
         self.assertEqual([s["name"] for s in spans], ["GET /slow"])
         self.assertEqual(spans[0]["ms"], 1500.0)
+
+    def test_a_full_trace_keeps_its_root(self) -> None:
+        for n in (HELD_MAX - 1, HELD_MAX, HELD_MAX + 200):
+            del self.stub.requests[:]
+            client = make_client(self.stub, traces_sample_rate=1.0)
+            root = client.tracer.start("GET /orders", "server", "http")
+            for _ in range(n):
+                client.tracer.start("SELECT ?", "client", "db", parent=root).end()
+            root.end()
+            self.assertTrue(client.flush(5))
+            spans = self.stub.records("spans")
+            self.assertEqual([s["name"] for s in spans if s["kind"] == "server"], ["GET /orders"], n)
+            self.assertEqual(len(spans), min(n, HELD_MAX) + 1)
+
+    def test_a_task_that_outlives_its_request_does_not_send_for_ever(self) -> None:
+        clock = FakeClock()
+        client = make_client(self.stub, traces_sample_rate=0, clock=clock)
+        steps: List[Any] = []
+
+        def app(environ: Dict[str, Any], start_response: Any) -> List[bytes]:
+            steps.append(contextvars.copy_context())  # what asyncio.create_task takes: the request's context
+            start_response("200 OK", [])
+            return [b""]
+
+        wsgi.Middleware(app)({"REQUEST_METHOD": "GET", "PATH_INFO": "/health"}, lambda *a: None)
+
+        def consume(fail: bool) -> None:
+            for _ in range(600):
+                with genclass.span("job"):
+                    pass
+            if fail:
+                genclass.capture_exception(RuntimeError("job failed"))
+
+        steps[0].run(genclass.capture_exception, KeyError("sku"))
+        clock.advance(3600)
+        for i in range(4):
+            steps[0].run(consume, i == 0)
+        self.assertTrue(client.flush(5))
+        self.assertLessEqual(len(self.stub.records("spans")), HELD_MAX + 1)
+        soon, late = self.stub.records("errors")
+        self.assertEqual(soon["route"], "/health", "an error right after the request, in work it started")
+        self.assertNotIn("route", late, "an hour later it is not the request's error")
 
     def test_the_callers_sampled_flag_is_followed(self) -> None:
         from genclass import wsgi

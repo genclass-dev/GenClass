@@ -3,7 +3,9 @@
 #
 # Invariants:
 # - Scopes other than "http" (lifespan, websocket) go to the app untouched, and so does everything with no active
-#   client.
+#   client, and what a second middleware on the same request sees (a mounted app with a middleware of its own).
+# - A request's time ends when its response has been sent in full. What the app does after that before it returns
+#   (Starlette runs BackgroundTasks there) is not part of it, but an exception it raises is still reported.
 # - The app gets the server's scope and receive, and a send that passes every message on in order. The only change is
 #   one header added to `http.response.start` (`Server-Timing: traceparent;desc="..."`) when server_timing is on and
 #   the app did not set a traceparent metric itself; the message is copied, never changed in place.
@@ -18,7 +20,7 @@ from typing import Any, Callable, Dict, Optional
 
 from . import _state
 from ._checks import duplicate_key
-from ._server import Request, begin, finish, respond, server_timing
+from ._server import Request, answered, begin, finish, inside, respond, server_timing
 
 __all__ = ["Middleware"]
 
@@ -75,13 +77,17 @@ def _asgi_route(scope: Any, root_path: str) -> Optional[str]:
     return path
 
 
-def _begin(client: Any, scope: Any) -> Request:
+def _begin(client: Any, scope: Any) -> Optional[Request]:
     headers = _headers(scope)
     method = str(scope.get("method") or "GET")
     path = scope.get("path")
     path = path if isinstance(path, str) and path else "/"
     root_path = scope.get("root_path") or ""
     root_path = root_path if isinstance(root_path, str) else ""
+    # the path with what the app is mounted under, which some frameworks leave in it and others take off
+    whole = path if path.startswith(root_path) else root_path.rstrip("/") + path
+    if inside(client, method, whole):
+        return None
     key = None
     if client.checks is not None:
         query = scope.get("query_string") or b""
@@ -98,19 +104,20 @@ def _begin(client: Any, scope: Any) -> Request:
             headers.get(b"cookie"),
             headers.get(b"authorization"),
         )
-    return begin(client, method, path, headers.get(b"traceparent"), lambda: _asgi_route(scope, root_path), key)
+    req = begin(client, method, path, headers.get(b"traceparent"), lambda: _asgi_route(scope, root_path), key)
+    req.whole_path = whole
+    return req
 
 
 def _with_timing(req: Request, message: Any) -> Any:
     if not req.client.server_timing:
         return message
+    # the copy is what is sent from here on: the app's headers may be an iterator that can be read once
     headers = list(message.get("headers") or [])
-    for pair in headers:
-        if bytes(pair[0]).lower() == b"server-timing" and b"traceparent" in bytes(pair[1]).lower():
-            return message
-    headers.append((b"server-timing", server_timing(req).encode("latin-1")))
     copy = dict(message)
     copy["headers"] = headers
+    if not any(bytes(pair[0]).lower() == b"server-timing" and b"traceparent" in bytes(pair[1]).lower() for pair in headers):
+        headers.append((b"server-timing", server_timing(req).encode("latin-1")))
     return copy
 
 
@@ -152,7 +159,14 @@ class Middleware:
                     out = _with_timing(the_req, message)
             except Exception:
                 out = message
-            return await send(out)
+            result = await send(out)
+            try:
+                kind = message.get("type") if isinstance(message, dict) else None
+                if (kind == "http.response.body" and not message.get("more_body")) or kind == "http.response.pathsend":
+                    answered(the_req)
+            except Exception:
+                pass
+            return result
 
         try:
             span_token = _state.SPAN.set(req.span)

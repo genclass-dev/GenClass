@@ -345,6 +345,30 @@ class StalledTest(unittest.TestCase):
         release.set()
         self.assertEqual(len(self.stalled()), 1)
 
+    def test_at_most_once_a_minute_per_route(self) -> None:
+        clock = FakeClock()
+        reported: List[Any] = []
+        client = types.SimpleNamespace(clock=clock, transport=types.SimpleNamespace(watch=lambda delta: None), capture_check=lambda *a: reported.append(a[2][2]))
+        checks = Checks(client)
+
+        def polls(path: str, n: int) -> None:
+            for _ in range(n):
+                req = types.SimpleNamespace(
+                    arrival=clock.monotonic(), dup_key=None, done=False, tracked=False, dup_gap=None, responded=False, stall_reported=False, method="GET", route=lambda: path
+                )
+                checks.arrive(req)
+
+        polls("/events", 200)
+        polls("/report", 1)
+        clock.advance(31)
+        checks.scan()
+        checks.scan()
+        self.assertEqual(sorted(reported), ["GET /events", "GET /report"], "long polls do not fill the queue of errors")
+        polls("/events", 200)
+        clock.advance(61)
+        checks.scan()
+        self.assertEqual(sorted(reported), ["GET /events", "GET /events", "GET /report"])
+
     def test_a_request_that_has_started_its_response_is_not_stalled(self) -> None:
         client = make_client(self.stub, clock=self.clock, sender_thread=False)
         release = self.hold(True)
