@@ -7,12 +7,14 @@
 
 package dev.genclass;
 
+import android.os.Process;
+import android.system.ErrnoException;
+import android.system.Os;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -20,7 +22,7 @@ import org.json.JSONObject;
 
 final class Run {
   private static final int MAGIC = 0x47434131, SIZE = 8192, CRUMBS = 30, CRUMB = 200, FIRST = 1024;
-  private static final int SID = 64, RELEASE = 128, ENVIRONMENT = 256, OS = 320, SCREEN = 448;
+  private static final int SID = 64, RELEASE = 128, ENVIRONMENT = 256, OS = 320, SCREEN = 448, BUILD = 704;
 
   private static final class Crumb {
     long ts;
@@ -31,38 +33,35 @@ final class Run {
 
   private static final String[] KINDS = {"nav", "click", "input", "request", "log", "error", "other"};
 
-  String sid = Timing.hex(16), release = "", environment = "", os = "", screen = "";
+  String sid = Timing.hex(16), release = "", environment = "", os = "", screen = "", build = "";
   int pid;
   long started, beat, memory;
   boolean active, ended, crashed, errored, debugged;
   private final Crumb[] crumbs = new Crumb[CRUMBS];
   private int next;
   private ByteBuffer to;
-  private RandomAccessFile file;
-  private FileLock lock;
 
   // ---- writing
 
-  synchronized void open(File at) throws IOException {
-    file = new RandomAccessFile(at, "rw");
-    lock = file.getChannel().tryLock();
-    file.setLength(SIZE);
-    to = file.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, SIZE);
-    save();
-    for (int i = 0; i < CRUMBS; i++) save(i);
-    to.putInt(0, MAGIC);
+  void open(File at) throws IOException {
+    ByteBuffer b;
+    try (RandomAccessFile f = new RandomAccessFile(at, "rw")) {
+      // written, not only made longer: a page without room of its own on the disk ends the app, and not with an
+      // exception, when it is first written to and the phone is full
+      f.write(new byte[SIZE]);
+      b = f.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, SIZE);
+    }
+    // the file is made before the lock is taken: the app's main thread may be waiting for it
+    synchronized (this) {
+      to = b;
+      save();
+      for (int i = 0; i < CRUMBS; i++) save(i);
+      to.putInt(0, MAGIC);
+    }
   }
 
   synchronized void close() {
     to = null;
-    try {
-      if (lock != null) lock.release();
-      if (file != null) file.close();
-    } catch (IOException e) {
-      // the process keeps nothing of it either way
-    }
-    lock = null;
-    file = null;
   }
 
   /** After changing any field but the steps. */
@@ -78,6 +77,7 @@ final class Run {
     string(ENVIRONMENT, 64, environment);
     string(OS, 128, os);
     string(SCREEN, 256, screen);
+    string(BUILD, 80, build);
   }
 
   synchronized void beat(long now) {
@@ -136,33 +136,27 @@ final class Run {
     return out;
   }
 
-  /** A run that is over, from its file; null when that run still lives, or the file is not one. */
+  /** A run from its file; null when the file is not one. */
   static Run read(File at) {
-    try (RandomAccessFile f = new RandomAccessFile(at, "rw")) {
-      if (f.length() != SIZE) return null;
-      FileLock l = f.getChannel().tryLock();
-      if (l == null) return null;
-      try {
-        byte[] all = new byte[SIZE];
-        f.readFully(all);
-        return read(ByteBuffer.wrap(all));
-      } finally {
-        l.release();
-      }
+    try {
+      byte[] all = Transport.read(at);
+      return all.length == SIZE ? read(ByteBuffer.wrap(all)) : null;
     } catch (Exception e) {
       return null;
     }
   }
 
-  /** The run's process is alive: its file is locked, by this process or another. */
-  static boolean alive(File at) {
-    try (RandomAccessFile f = new RandomAccessFile(at, "rw")) {
-      FileLock l = f.getChannel().tryLock();
-      if (l == null) return true;
-      l.release();
+  /**
+   * Another process of this app has this number. Asked of the system and not with a lock on a file: Android 12 does not
+   * let an app rest in the background while it holds one.
+   */
+  static boolean alive(int pid) {
+    if (pid <= 0 || pid == Process.myPid()) return false;
+    try {
+      Os.kill(pid, 0);
+      return true;
+    } catch (ErrnoException e) {
       return false;
-    } catch (Exception e) {
-      return e instanceof java.nio.channels.OverlappingFileLockException;
     }
   }
 
@@ -184,6 +178,7 @@ final class Run {
     r.environment = string(b, ENVIRONMENT, 64);
     r.os = string(b, OS, 128);
     r.screen = string(b, SCREEN, 256);
+    r.build = string(b, BUILD, 80);
     java.util.ArrayList<Crumb> all = new java.util.ArrayList<>();
     for (int i = 0; i < CRUMBS; i++) {
       int at = FIRST + i * CRUMB, kind = b.get(at + 8);

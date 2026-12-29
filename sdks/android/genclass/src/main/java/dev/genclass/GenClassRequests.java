@@ -24,7 +24,11 @@ public final class GenClassRequests implements Interceptor {
       answer = chain.proceed(request);
       return answer;
     } catch (IOException e) {
-      cancelled = chain.call().isCanceled();
+      try {
+        cancelled = chain.call().isCanceled();
+      } catch (Throwable old) {
+        // OkHttp before 3.9 cannot say
+      }
       throw e;
     } finally {
       Client c = Client.shared;

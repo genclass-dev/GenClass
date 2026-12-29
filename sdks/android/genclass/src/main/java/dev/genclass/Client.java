@@ -21,10 +21,14 @@ import android.os.Process;
 import android.os.StrictMode;
 import android.util.Log;
 import java.io.File;
+import java.io.IOException;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
@@ -56,13 +60,15 @@ final class Client {
   private final Lifecycle lifecycle;
   private final Freezes freezes;
   private volatile String service;
+  /** Folders of runs this very process began: `stop` and `start` can be called many times. */
+  private static final Set<String> OURS = Collections.synchronizedSet(new HashSet<>());
 
   private static JSONObject clean(JSONObject values) throws JSONException {
     JSONObject o = new JSONObject();
     for (java.util.Iterator<String> i = values.keys(); i.hasNext(); ) {
       String k = i.next();
       Object v = values.get(k);
-      o.put(Scrub.text(k, 60), v instanceof String ? Scrub.text((String) v, 200) : v);
+      o.put(Scrub.text(k, 60), Scrub.value(k, v));
     }
     return o;
   }
@@ -109,7 +115,9 @@ final class Client {
 
   private final Waiting waiting = new Waiting();
   private final Map<String, Long> failed = new HashMap<>();
+  private final Object timer = new Object();
   private ScheduledFuture<?> next;
+  private boolean visited;
   private long leftAt;
 
   // ---- starting and stopping
@@ -121,6 +129,8 @@ final class Client {
     }
     if (shared != null || context == null) return;
     long from = System.nanoTime(), work = Debug.threadCpuTimeNanos();
+    // an app's own tests on a computer
+    if ("robolectric".equals(Build.FINGERPRINT)) return;
     Context c = context.getApplicationContext();
     // a provider runs before the application has said who it is
     Application app = (Application) (c instanceof Application ? c : context instanceof Application ? context : null);
@@ -156,6 +166,8 @@ final class Client {
     run.environment = options.environment != null ? options.environment : debuggable ? "development" : "production";
     run.os = "android " + Build.VERSION.RELEASE + ", " + Build.MANUFACTURER + " " + Build.MODEL;
     runDir = new File(dir, "runs/" + run.started + "-" + run.pid);
+    OURS.add(runDir.getName());
+    Frames.own = Frames.own(app.getPackageName());
     transport = new Transport(options.endpoint, key, new File(dir, "queue"));
     // not a HandlerThread: the app would wait for that one to be up, which takes long on a busy phone
     q = new ScheduledThreadPoolExecutor(1, work -> {
@@ -189,12 +201,17 @@ final class Client {
       try {
         early.delete();
         name();
-        if (!runDir.isDirectory() && !runDir.mkdirs()) say("no folder of its own: a run Android ends will not be explained");
-        else run.open(new File(runDir, "run"));
-        waiting.session("ok", run.started);
-        if (hurry) flush();
+        try {
+          if (!runDir.isDirectory() && !runDir.mkdirs()) throw new IOException("no folder for this run");
+          run.open(new File(runDir, "run"));
+        } catch (Exception e) {
+          lost("this run's file", e);
+        }
+        if (hurry) transport.send(true);
         sent.countDown();
         Frames.findBuild(app.getApplicationInfo().sourceDir);
+        run.build = Frames.build == null ? "" : Frames.build;
+        run.save();
         collectEnded(false);
         flush();
       } catch (Throwable t) {
@@ -243,7 +260,8 @@ final class Client {
     } catch (Exception e) {
       lost("name", e);
     }
-    run.release = options.release != null ? options.release : name + "@" + version;
+    // the same product can be an app for the iPhone too, with the same name and version
+    run.release = options.release != null ? options.release : name + " Android@" + version;
     run.save();
     service = options.service != null ? options.service : name;
   }
@@ -265,14 +283,15 @@ final class Client {
 
   // ---- a crash
 
-  private boolean crashing;
-  private final CountDownLatch written = new CountDownLatch(1);
+  /** Not null from the first uncaught exception on: a crash that comes with it waits here until that one is written. */
+  private CountDownLatch crashing;
   /** Let go of when the app crashes, so that a crash for want of memory can still be written down. */
   private volatile byte[] spare = new byte[128 * 1024];
 
   private void uncaught(Thread thread, Throwable e) {
+    boolean first = false;
     try {
-      if (shared == this) crash(thread, e);
+      if (shared == this) first = crash(thread, e);
     } catch (Throwable t) {
       lost("crash", t);
     } finally {
@@ -282,18 +301,28 @@ final class Client {
         System.exit(10);
       }
     }
+    if (first) survived();
   }
 
-  private void crash(Thread thread, Throwable e) throws Exception {
-    boolean second;
-    synchronized (written) {
-      second = crashing;
-      crashing = true;
+  /** The app's own handler let it live: the next crash is a crash again. */
+  private synchronized void survived() {
+    crashing = null;
+    spare = new byte[128 * 1024];
+    run.crashed = run.ended = false;
+    run.save();
+  }
+
+  /** Whether this is the one that was written down, or tried to be. */
+  private boolean crash(Thread thread, Throwable e) throws InterruptedException {
+    CountDownLatch other, written = new CountDownLatch(1);
+    synchronized (this) {
+      other = crashing;
+      if (other == null) crashing = written;
     }
-    if (second) {
+    if (other != null) {
       // it has nothing to add, but what comes after us ends the process: not before the first one is written
-      written.await(2, TimeUnit.SECONDS);
-      return;
+      other.await(2, TimeUnit.SECONDS);
+      return false;
     }
     spare = null;
     StrictMode.ThreadPolicy was = StrictMode.allowThreadDiskWrites();
@@ -304,19 +333,23 @@ final class Client {
       long ts = System.currentTimeMillis();
       JSONObject x = describe(e).put("level", "fatal").put("handled", false).put("ts", ts).put("first", true);
       place(x);
-      JSONObject b = waiting.take();
-      if (b == null) b = head(run.release, run.environment);
-      JSONArray errors = b.optJSONArray("errors"), sessions = b.optJSONArray("sessions");
-      b.put("errors", (errors == null ? new JSONArray() : errors).put(x));
-      b.put("sessions", (sessions == null ? new JSONArray() : sessions).put(new JSONObject().put("sid", run.sid).put("status", "crashed").put("ts", ts)));
-      transport.keep(b);
+      // by itself, before anything else: what else waits may be too much for the memory there is, or for one report
+      transport.keep(
+          head(run.release, run.environment).put("errors", new JSONArray().put(x))
+              .put("sessions", new JSONArray().put(new JSONObject().put("sid", run.sid).put("status", "crashed").put("ts", ts))),
+          true);
       run.crashed = run.ended = true;
       run.save();
       if (ts - run.started < 10_000) early.createNewFile();
+      JSONObject b = waiting.take();
+      if (b != null) transport.keep(b);
+    } catch (Throwable t) {
+      lost("crash", t);
     } finally {
       written.countDown();
       StrictMode.setThreadPolicy(was);
     }
+    return true;
   }
 
   // ---- runs that are over
@@ -328,22 +361,22 @@ final class Client {
     boolean later = false;
     int n = 0;
     for (File d : all) {
-      File f = new File(d, "run");
-      // another process of the app may be making its folder this very moment
-      if (d.equals(runDir) || (!f.exists() && System.currentTimeMillis() - d.lastModified() < 10_000) || Run.alive(f)) continue;
-      Run r = n++ < 10 ? Run.read(f) : null;
-      if (r != null && !r.crashed) {
-        Exits.End how = Exits.of(this, r, new File(d, "freeze"));
-        // Android writes down why a program ended a moment after it did
-        if (how.wait && !again) {
+      // `<when it began>-<its process>`, and the process that is reading it, if one is
+      String[] is = d.getName().split("\\.");
+      if (OURS.contains(is[0])) continue;
+      try {
+        if (Run.alive(Integer.parseInt(is[0].substring(is[0].indexOf('-') + 1))) || (is.length > 1 && Run.alive(Integer.parseInt(is[1])))) continue;
+        File mine = new File(d.getParentFile(), is[0] + "." + Process.myPid());
+        if (!d.equals(mine) && !d.renameTo(mine)) continue;
+        d = mine;
+        Run r = n++ < 10 ? Run.read(new File(d, "run")) : null;
+        if (r != null && !r.crashed && ended(r, d, again)) {
           later = true;
           continue;
         }
-        JSONObject b = head(r.release, r.environment);
-        if (how.error != null) b.put("errors", new JSONArray().put(how.error));
-        if (how.status != null) b.put("sessions", new JSONArray().put(new JSONObject().put("sid", r.sid).put("status", how.status).put("ts", how.ts)));
-        if (how.error != null || how.status != null) transport.keep(b);
-        if (how.error != null) say("the last run ended with: " + how.error.optString("type") + ", " + how.error.optString("message"));
+      } catch (Throwable t) {
+        // one that cannot be read must not stand before the others for ever
+        lost("a run that is over", t);
       }
       delete(d);
     }
@@ -359,7 +392,39 @@ final class Client {
     }
   }
 
+  /** Reports how a run ended. True when Android has yet to say, which it does a moment later. */
+  private boolean ended(Run r, File d, boolean again) throws Exception {
+    Exits.End how = Exits.of(this, r, new File(d, "freeze"));
+    if (how.wait && !again) return true;
+    JSONObject b = head(r.release, r.environment);
+    if (how.error != null) b.put("errors", new JSONArray().put(how.error));
+    if (how.status != null) b.put("sessions", new JSONArray().put(new JSONObject().put("sid", r.sid).put("status", how.status).put("ts", how.ts)));
+    if (how.error != null || how.status != null) transport.keep(b, how.error != null);
+    if (how.error != null) say("the last run ended with: " + how.error.optString("type") + ", " + how.error.optString("message"));
+    return false;
+  }
+
   // ---- what is recorded
+
+  private final Map<String, long[]> told = new HashMap<>();
+
+  /** The same error for the eleventh time this minute, or more than can wait: looked at no further. */
+  private boolean enough(Throwable e) {
+    synchronized (waiting) {
+      if (waiting.errors.length() >= ERRORS_MAX) return true;
+    }
+    StackTraceElement[] s = e.getStackTrace();
+    String kind = e.getClass().getName() + (s.length > 0 ? s[0] : "");
+    long minute = System.nanoTime() / 60_000_000_000L;
+    synchronized (told) {
+      long[] n = told.get(kind);
+      if (n == null || n[0] != minute) {
+        if (told.size() > 200) told.clear();
+        told.put(kind, n = new long[] {minute, 0});
+      }
+      return ++n[1] > 10;
+    }
+  }
 
   JSONObject head(String release, String environment) throws JSONException {
     return new JSONObject()
@@ -407,12 +472,13 @@ final class Client {
     if (e instanceof NullPointerException && (message.isEmpty() || NOTHING.matcher(message).matches())) message = "A value was null where the code needs one";
     if (e instanceof StackOverflowError) message = "A function kept calling itself until the memory for calls ran out";
     JSONObject o = new JSONObject().put("type", type.isEmpty() ? "Error" : Scrub.text(type, 100));
-    if (!message.isEmpty()) o.put("message", Scrub.text(message));
+    if (!message.isEmpty()) o.put("message", Scrub.message(message));
     Frames.put(o, e.getStackTrace());
     return o;
   }
 
   void report(Throwable error, GenClass.Level level) throws JSONException {
+    if (enough(error)) return;
     JSONObject e = describe(error).put("level", level.word).put("handled", true).put("ts", System.currentTimeMillis());
     place(e);
     add(e);
@@ -435,6 +501,9 @@ final class Client {
   }
 
   void log(String message, GenClass.Level level, Map<String, ?> values) throws JSONException {
+    synchronized (waiting) {
+      if (waiting.logs.length() >= MANY) return;
+    }
     JSONObject o = new JSONObject().put("ts", System.currentTimeMillis()).put("level", level.word).put("body", Scrub.cut(message, 2000));
     if (values != null && !values.isEmpty()) {
       JSONObject a = new JSONObject();
@@ -496,7 +565,7 @@ final class Client {
     JSONObject server = m != null && m.find() ? new JSONObject().put("traceId", m.group(1)).put("spanId", m.group(2)) : null;
     Timing t = new Timing(null, what) ;
     if (sampled(t)) {
-      JSONObject a = new JSONObject().put("method", method).put("route", route).put("host", host == null ? "" : host);
+      JSONObject a = new JSONObject().put("method", method).put("route", route).put("host", Scrub.host(host));
       if (status > 0) a.put("status", status);
       span(t, status > 0 && status < 500, "client", "http", a, server, System.currentTimeMillis() - ms, ms);
     }
@@ -511,7 +580,7 @@ final class Client {
     }
     JSONObject e = new JSONObject()
         .put("type", "RequestFailed").put("message", what + " answered " + status).put("level", "error").put("handled", true).put("ts", now)
-        .put("fingerprint", new JSONArray().put("RequestFailed").put(what).put(host == null ? "" : host))
+        .put("fingerprint", new JSONArray().put("RequestFailed").put(what).put(Scrub.host(host)))
         // the place it failed is the request itself
         .put("frames", new JSONArray().put(new JSONObject().put("fn", what).put("app", true)));
     // the server's own error is in this trace, when it runs GenClass too: the two are shown as one story
@@ -533,6 +602,9 @@ final class Client {
     if (freezes != null) freezes.set(true);
     q.execute(() -> {
       try {
+        // a start for a push message or a job in the background is no visit
+        if (!visited) waiting.session("ok", run.started);
+        visited = true;
         // back after half an hour is a new session
         if (leftAt > 0 && System.currentTimeMillis() - leftAt > 30 * 60_000) {
           synchronized (waiting) {
@@ -578,16 +650,19 @@ final class Client {
 
   // ---- sending (on q)
 
-  private synchronized void flushWithin(long ms) {
-    if (next != null && !next.isDone()) {
-      if (next.getDelay(TimeUnit.MILLISECONDS) <= ms) return;
-      next.cancel(false);
+  private void flushWithin(long ms) {
+    // held for a moment only: the app's threads come here
+    synchronized (timer) {
+      if (next != null && !next.isDone()) {
+        if (next.getDelay(TimeUnit.MILLISECONDS) <= ms) return;
+        next.cancel(false);
+      }
+      next = q.schedule(this::flush, ms, TimeUnit.MILLISECONDS);
     }
-    next = q.schedule(this::flush, ms, TimeUnit.MILLISECONDS);
   }
 
   private void flush() {
-    synchronized (this) {
+    synchronized (timer) {
       if (next != null) next.cancel(false);
       next = null;
     }
@@ -595,6 +670,11 @@ final class Client {
       name();
       JSONObject b = waiting.take();
       if (b != null) transport.keep(b);
+    } catch (Throwable t) {
+      // no room for one more: what is there already still goes, and makes some
+      lost("keep", t);
+    }
+    try {
       long again = transport.send();
       // while nobody uses the app, what could not be sent waits in its file: trying costs the phone's battery
       if (again > 0 && run.active) flushWithin(Math.max(1000, again));

@@ -137,6 +137,10 @@ final class Client: @unchecked Sendable {
     // looking for a crash just after the last start is only names and sizes of files; reading it is done on q
     if let last = lastRuns().first, let r = EndedRun(dir: last), let c = r.crash, c.ts >= r.run.started, c.ts - r.run.started < 10_000 { early = true }
     q.async { [self] in
+      // nothing of ours goes into the person's backup
+      var top = dir.deletingLastPathComponent().deletingLastPathComponent(), v = URLResourceValues()
+      v.isExcludedFromBackup = true
+      try? top.setResourceValues(v)
       // asking for the receipt takes milliseconds, so it is not done while the app opens
       if options.environment == nil, environment == "production", Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" {
         environment = "testflight"
@@ -217,7 +221,7 @@ final class Client: @unchecked Sendable {
     let swift = !(type(of: error) is NSError.Type)
     let type = swift ? String(describing: Swift.type(of: error)) : ns.domain
     let message = error is LocalizedError || !swift ? "\(ns.localizedDescription)\(swift ? "" : " (\(ns.code))")" : String(describing: error)
-    var e: [String: Any] = ["type": Scrub.text(type, max: 60), "message": Scrub.text(message), "level": level.rawValue, "handled": true]
+    var e: [String: Any] = ["type": Scrub.text(type, max: 60), "message": Scrub.message(message), "level": level.rawValue, "handled": true]
     let at = frames.map(Address.init)
     add(e: &e) { e in
       var (f, ids) = Symbols().frames(at, exact: false)
@@ -322,12 +326,12 @@ final class Client: @unchecked Sendable {
 
   /// A request the app made with URLSession, when it is over.
   func request(_ method: String, _ url: URL, status: Int, error: (any Error)?, ms: Double, server: (trace: String, span: String)?) {
-    let route = Scrub.route(url.path)
+    let route = Scrub.route(URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? url.path)
     let what = "\(method) \(route)"
     crumb(GCC_REQUEST, what, status: status, ms: ms)
     var s = begin(what)
     s.start = Date().timeIntervalSince1970 * 1000 - ms
-    var attrs: [String: Any] = ["method": method, "route": route, "host": url.host ?? ""]
+    var attrs: [String: Any] = ["method": method, "route": route, "host": Scrub.host(url.host)]
     if status > 0 { attrs["status"] = status }
     let link = server.map { ["traceId": $0.trace, "spanId": $0.span] }
     end(s, ok: error == nil && status < 500, kind: "client", op: "http", attrs: attrs, link: link, ms: ms)
@@ -335,7 +339,7 @@ final class Client: @unchecked Sendable {
     let ts = nowMs()
     var e: [String: Any] = [
       "type": "RequestFailed", "message": "\(what) answered \(status)", "level": "error", "handled": true, "ts": ts,
-      "fingerprint": ["RequestFailed", what, url.host ?? ""],
+      "fingerprint": ["RequestFailed", what, Scrub.host(url.host)],
       // the place it failed is the request itself
       "frames": [["fn": what, "app": true] as [String: Any]],
     ]

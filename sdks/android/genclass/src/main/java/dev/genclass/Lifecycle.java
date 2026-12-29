@@ -9,12 +9,18 @@ import android.content.ComponentCallbacks;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 final class Lifecycle implements Application.ActivityLifecycleCallbacks, ComponentCallbacks {
   private final Client client;
-  private int shown;
+  /** Activities on screen whose start was seen: GenClass may have started later than the first of them. */
+  private final Set<Activity> shown = Collections.newSetFromMap(new WeakHashMap<>());
   private boolean opening;
 
   Lifecycle(Client client) {
@@ -28,6 +34,12 @@ final class Lifecycle implements Application.ActivityLifecycleCallbacks, Compone
     ActivityManager.RunningAppProcessInfo me = new ActivityManager.RunningAppProcessInfo();
     ActivityManager.getMyMemoryState(me);
     opening = me.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+    // started from code while a screen is already there, after a question about consent for one: no activity will say so
+    if (opening) {
+      new Handler(Looper.getMainLooper()).post(() -> {
+        if (shown.isEmpty() && client == Client.shared) client.active();
+      });
+    }
   }
 
   void uninstall() {
@@ -37,7 +49,9 @@ final class Lifecycle implements Application.ActivityLifecycleCallbacks, Compone
 
   @Override
   public void onActivityStarted(Activity a) {
-    if (shown++ == 0) client.active();
+    boolean first = shown.isEmpty();
+    shown.add(a);
+    if (first) client.active();
   }
 
   @Override
@@ -57,7 +71,7 @@ final class Lifecycle implements Application.ActivityLifecycleCallbacks, Compone
   @Override
   public void onActivityStopped(Activity a) {
     // turning the phone makes the activity again: the app did not go anywhere
-    if (shown > 0 && --shown == 0 && !a.isChangingConfigurations()) client.background();
+    if (shown.remove(a) && shown.isEmpty() && !a.isChangingConfigurations()) client.background();
   }
 
   /** {@code BookingActivity} is {@code Booking}. Activities keep their names in a release build: the manifest has them. */

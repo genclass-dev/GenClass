@@ -91,9 +91,11 @@ final class Freezes implements Runnable {
           seen = new JSONObject().put("type", "Screen froze").put("level", "error").put("handled", true).put("ts", System.currentTimeMillis());
           client.place(seen);
           Frames.put(seen, stack);
-          try (FileOutputStream f = new FileOutputStream(file)) {
+          File part = new File(file.getPath() + ".part");
+          try (FileOutputStream f = new FileOutputStream(part)) {
             f.write(seen.toString().getBytes(StandardCharsets.UTF_8));
           }
+          part.renameTo(file);
         }
       } catch (InterruptedException e) {
         return;

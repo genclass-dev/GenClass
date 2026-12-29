@@ -1,11 +1,12 @@
 // Files waiting to be sent, and sending them, one at a time, on the client's own thread.
 //
 // 2xx and any refusal but 408 and 429 end a file: a body the collector does not take will not be taken later. 429, 5xx
-// and no answer leave it for the next time, and nothing is tried again before the time the collector named. A file older
-// than 7 days, or past the newest 40, goes unsent.
+// and no answer leave it for the next time, later each time, and not before the time the collector named. A file older
+// than 7 days goes unsent, and so do the oldest past 40, those that say how a run ended last of all.
 
 package dev.genclass;
 
+import android.os.Process;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -18,15 +19,19 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 import org.json.JSONObject;
 
 final class Transport {
   private static final int FILES_MAX = 40, BYTES_MAX = 1_000_000;
   private static final long AGE_MAX = 7 * 86_400_000L;
+  private static final String END = "-end.gz";
   private static final AtomicInteger seq = new AtomicInteger();
 
   private final String url, key;
@@ -44,6 +49,11 @@ final class Transport {
 
   /** Writes a body to its file: called before anything is sent, so what is in it is not lost with the process. */
   void keep(JSONObject body) throws IOException {
+    keep(body, false);
+  }
+
+  /** `end`: how a run ended is in it. It is sent before anything else, and kept when others have to go. */
+  void keep(JSONObject body, boolean end) throws IOException {
     ByteArrayOutputStream b = new ByteArrayOutputStream(8192);
     try (OutputStream z = new GZIPOutputStream(b)) {
       z.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -55,10 +65,13 @@ final class Transport {
     try (FileOutputStream f = new FileOutputStream(part)) {
       b.writeTo(f);
     }
-    if (!part.renameTo(new File(dir, name + ".gz"))) throw new IOException("a report could not be named");
+    if (!part.renameTo(new File(dir, name + (end ? END : ".gz")))) throw new IOException("a report could not be named");
   }
 
-  /** What is waiting, the oldest first, without what is too old or too many. */
+  /**
+   * What is waiting, without what is too old or too many: how runs ended first, then the oldest. A file another process
+   * of the app is sending has that process's number at its end.
+   */
   private List<File> files() {
     File[] all = dir.listFiles();
     if (all == null) return new ArrayList<>();
@@ -72,13 +85,29 @@ final class Transport {
       } catch (RuntimeException e) {
         ts = 0;
       }
+      Matcher m = TAKEN.matcher(f.getName());
+      boolean taken = m.find();
+      if (taken && now - ts <= AGE_MAX) {
+        if (Run.alive(Integer.parseInt(m.group(1)))) continue;
+        // whoever took it is gone, and may not have sent it
+        File free = new File(dir, f.getName().substring(0, m.start()));
+        if (f.renameTo(free)) f = free;
+      }
       boolean whole = f.getName().endsWith(".gz");
-      if (now - ts > (whole ? AGE_MAX : 60_000)) f.delete();
+      if (now - ts > (whole || taken ? AGE_MAX : 60_000)) f.delete();
       else if (whole) keep.add(f);
     }
-    while (keep.size() > FILES_MAX) keep.remove(0).delete();
+    Collections.sort(keep, (a, b) -> {
+      int last = Boolean.compare(b.getName().endsWith(END), a.getName().endsWith(END));
+      return last != 0 ? last : a.getName().compareTo(b.getName());
+    });
+    int ends = 0;
+    for (File f : keep) if (f.getName().endsWith(END)) ends++;
+    while (keep.size() > FILES_MAX) keep.remove(ends < keep.size() ? ends : 0).delete();
     return keep;
   }
+
+  private static final Pattern TAKEN = Pattern.compile("\\.(\\d{1,9})$");
 
   private static long now() {
     return System.nanoTime() / 1_000_000;
@@ -89,10 +118,21 @@ final class Transport {
     if (unreachable) notBefore = now();
   }
 
-  /** Sends every file there is. Returns how long to wait before the next try, 0 when nothing is left. */
   long send() {
-    if (now() < notBefore) return files().isEmpty() ? 0 : notBefore - now();
-    for (File f : files()) {
+    return send(false);
+  }
+
+  /**
+   * Sends every file there is, or only those that say how a run `ended`. Returns how long to wait before the next try, 0
+   * when nothing is left.
+   */
+  long send(boolean ended) {
+    List<File> all = files();
+    if (now() < notBefore) return all.isEmpty() ? 0 : notBefore - now();
+    for (File free : all) {
+      if (ended && !free.getName().endsWith(END)) break;
+      File f = new File(free.getPath() + "." + Process.myPid());
+      if (!free.renameTo(f)) continue;
       int status = 0;
       // half a minute, then twice as long each time, up to an hour
       long wait = 30L << Math.min(failures, 7);
@@ -117,9 +157,15 @@ final class Transport {
           }
           status = c.getResponseCode();
           String after = c.getHeaderField("retry-after");
-          if (after != null && after.matches("\\d{1,6}")) wait = Long.parseLong(after);
-        } finally {
+          if (after != null && after.matches("\\d{1,6}")) wait = Math.max(wait, Long.parseLong(after));
+          // read to its end and closed: the connection is used again for the next file, and nothing is left open
+          try (InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream()) {
+            if (in != null) read(in, 65_536);
+          }
+        } catch (IOException e) {
           c.disconnect();
+          if (status == 0) throw e;
+        } finally {
           android.net.TrafficStats.clearThreadStatsTag();
         }
         Client.say("sent " + body.length + " bytes, answered " + status);
@@ -130,9 +176,11 @@ final class Transport {
         f.delete();
         failures = 0;
       } else {
+        f.renameTo(free);
         failures++;
         unreachable = status == 0;
-        wait = Math.min(Math.max(wait, 5), 3600) * 1000;
+        // not every phone at the same moment
+        wait = Math.min(Math.max(wait, 5), 3600) * 1000 + Timing.chance.nextInt(5000);
         notBefore = now() + wait;
         return wait;
       }

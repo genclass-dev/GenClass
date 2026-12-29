@@ -59,8 +59,11 @@ let times = await GenClass.measure("Find a time") { await clinic.times() }
 - It holds, changes and repairs nothing in your app. It only watches. No header is added to your requests.
 - It never sees crashes the system causes without a signal, such as an app ended for using too much memory. It reports
   one as likely when the system had warned the app and the same version was on screen.
-- It does not record the screen, what people type, request or response bodies, or anything that names a person.
-  E-mail addresses, tokens, long numbers and home folders are removed from messages on the device.
+- It does not record the screen, what people type, or request and response bodies. Of a request it keeps the method, the
+  host and the path, with the parts that look like an id left out.
+- In messages it leaves out, on the device, everything in quotes, e-mail and web addresses, tokens, long numbers and
+  home folders, because an error often repeats what somebody typed. Beyond that, your own messages, log values and
+  screen names are sent as you wrote them: keep names out of them.
 
 ## What it costs
 

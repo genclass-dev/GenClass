@@ -104,7 +104,7 @@ struct EndedRun {
   func ending(release now: String, os nowOs: String, boot: UInt64) -> (status: String?, error: [String: Any]?) {
     let symbols = Symbols()
     func error(_ type: String, _ message: String, _ c: CrashReport?, ts: UInt64, exact: Bool) -> [String: Any] {
-      var e: [String: Any] = ["type": Scrub.text(type, max: 60), "message": Scrub.text(message), "level": "fatal", "handled": false, "ts": ts, "first": true]
+      var e: [String: Any] = ["type": Scrub.text(type, max: 60), "message": Scrub.message(message), "level": "fatal", "handled": false, "ts": ts, "first": true]
       if let c {
         let (f, ids) = symbols.frames(c.frames, lr: c.lr, exact: exact)
         e["frames"] = f

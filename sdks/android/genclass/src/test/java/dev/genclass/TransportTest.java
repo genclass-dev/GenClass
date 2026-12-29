@@ -98,11 +98,11 @@ public class TransportTest {
     for (int i = 0; i < 3; i++) t.keep(body(i));
     answer = 429;
     after = "60";
-    assertEquals(60_000, t.send());
+    near(60_000, t.send());
     assertEquals("one try, not one for each file", 1, got.size());
     t.opened();
     long left = t.send();
-    assertTrue("" + left, left > 55_000 && left <= 60_000);
+    assertTrue("" + left, left > 55_000 && left <= 65_000);
     assertEquals(1, got.size());
     assertEquals(3, waiting());
   }
@@ -118,11 +118,41 @@ public class TransportTest {
       waits[i] = t.send();
       t.opened();
     }
-    assertEquals(30_000, waits[0]);
-    assertEquals(60_000, waits[1]);
-    assertEquals(960_000, waits[5]);
-    assertEquals(3_600_000, waits[9]);
+    near(30_000, waits[0]);
+    near(60_000, waits[1]);
+    near(960_000, waits[5]);
+    near(3_600_000, waits[9]);
     assertEquals(1, waiting());
+  }
+
+  /** Up to five seconds later, so that not every phone comes at the same moment. */
+  private static void near(long want, long is) {
+    assertTrue(want + " or a little more, not " + is, is >= want && is < want + 5000);
+  }
+
+  @Test
+  public void sendsHowARunEndedFirstAndKeepsItWhenOthersHaveToGo() throws Exception {
+    Transport t = new Transport(at, "gc_key", dir);
+    t.keep(body(100), true);
+    for (int i = 0; i < 60; i++) t.keep(body(i));
+    t.keep(body(101), true);
+    assertEquals(0, t.send(true));
+    assertEquals("[{\"n\":100}, {\"n\":101}]", got.toString());
+    assertEquals(0, t.send());
+    assertEquals(40, got.size());
+    assertEquals("{\"n\":22}", got.get(2));
+  }
+
+  @Test
+  public void sendsAgainWhatAProcessThatIsGoneHadTaken() throws Exception {
+    Transport t = new Transport(at, "gc_key", dir);
+    t.keep(body(1));
+    File f = dir.listFiles()[0];
+    // no process has the number 0
+    assertTrue(f.renameTo(new File(f.getPath() + ".0")));
+    assertEquals(0, t.send());
+    assertEquals(1, got.size());
+    assertEquals(0, waiting());
   }
 
   @Test

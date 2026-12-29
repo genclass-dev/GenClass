@@ -1,49 +1,62 @@
-// Text cut down before it is written anywhere, so less leaves the device. The collector applies its own, longer list of
-// patterns again (telemetry-worker/src/sentry.ts). A best effort: no pattern finds everything. The same as
-// sdks/apple/Sources/GenClass/Scrub.swift.
+// Text cut down before it is written anywhere, so less leaves the device. The collector applies its own list of patterns
+// again (telemetry-worker/src/sentry.ts). A best effort: no pattern finds everything. The same rules as in
+// sdks/apple/Sources/GenClass/Scrub.swift: both kits are tested with sdks/scrub.json.
 
 package dev.genclass;
 
 import java.net.URLDecoder;
+import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class Scrub {
   private Scrub() {}
 
-  /**
-   * What the system's own exceptions were given, which is often what a person typed: everything in quotes, but for the
-   * method or field Android names, and what the messages below repeat without quotes.
-   */
-  private static final Object[][] SAID = {
-    // numbers and dates that are none; all of it, because what was typed may have quotes of its own
-    {re("(\\b(?:for input string|unparseable date|invalid (?:int|long|float|double|URL host|URL port)): ).*"), "$1[text]"},
-    {re("\\bText '.*' could not be parsed"), "Text [text] could not be parsed"},
-    // org.json, with the whole text it was reading
-    {re("(\\bat character \\d+ of ).*"), "$1[text]"},
-    {re("\\bValue .* of type (\\S+) cannot be converted to "), "Value [text] of type $1 cannot be converted to "},
-    {re("(\\bJSON input: ).*"), "$1[text]"},
-    // UUID, URL, URI and OkHttp's addresses, enums
-    {re("(\\binvalid UUID string: ).*"), "$1[text]"},
-    {re("(\\b(?:no|unknown) protocol: ).*"), "$1[text]"},
-    {re("(\\bat index \\d+: ).*"), "$1[text]"},
-    {re("(\\bno scheme was found for ).*"), "$1[text]"},
-    {re("(\\bNo enum constant [\\w.$]{1,300}\\.).*"), "$1[text]"},
-    // SQLite, with the statement and what is in it
-    {re("(\\bwhile (?:compiling|executing): ).*"), "$1[statement]"},
-    {re("(\\bdat=)\\S+"), "$1[address]"},
-    {re("(?<!method )(?<!field )(?:\"[^\"]*\"|\u201c[^\u201d]*\u201d|`[^`]*`|(?<![\\p{L}\\p{N}])'[^']*'(?![\\p{L}\\p{N}]))"), "[text]"},
-    // a quote that is never closed: the rest of it
-    {re("(?<!method )(?<!field )(?:[\"\u201c]|(?<=: )').*"), "[text]"},
-  };
-
   private static final Object[][] STEPS = {
     {re("\\beyJ[A-Z0-9_-]{8,2000}\\.eyJ[A-Z0-9_-]{8,2000}(?:\\.[A-Z0-9_-]{0,2000})?"), "[token]"},
     {re("((?:password|passwd|pwd|secret|token|api[_-]?key|(?:private|access|signing|encryption)[_-]?key|authorization|signature|credentials?|cookie|session[_-]?id)[a-z0-9_-]{0,24}[\"'`]?\\s{0,3}[=:]\\s{0,3}[\"'`]?)(?:(?:bearer|basic)\\s{1,3})?[^\\s'\"`<>&,;]{1,2000}"), "$1[hidden]"},
     {re("[a-z][a-z0-9+.-]{0,30}://[^\\s'\"`<>]{0,2000}"), "[address]"},
+    {re("\\?[^\\s'\"`<>?=]{1,100}=[^\\s'\"`<>]*"), "?[query]"},
     {re("[^\\s'\"`<>()@,;:=&?/\\\\%]{1,64}(?:@|%40)[^\\s'\"`<>()@,;:=&?/\\\\%]{1,255}\\.[a-z]{2,24}"), "[email]"},
-    {re("/(?:data/(?:user(?:_de)?/\\d{1,4}|data)|storage/emulated/\\d{1,4}|sdcard|Users|home)/[^\\s'\"`<>:]{1,300}"), "~"},
-    {re("\\b\\d{9,}\\b"), "[number]"},
+    // a file: its ending says enough. Its name may have spaces, so it runs to its ending, or to the colon after it
+    {re("/(?:data/(?:user(?:_de)?/\\d{1,4}|data)|storage/(?:emulated/\\d{1,4}|[0-9A-F]{4}-[0-9A-F]{4})|sdcard|(?:private/)?var/mobile|Users|home)/(?:[^'\"`<>:(]{0,300}?(\\.[a-z0-9]{1,5})(?![\\w./])|[^'\"`<>:(]{1,300}(?=: )|[^\\s'\"`<>:]{1,300})"), "~$1"},
+    // nine digits or more, also in groups: phones, cards, insurance numbers; not a date with its time
+    {re("(?<![\\w.:])(?!\\d{4}-\\d\\d-\\d\\d(?!\\d))\\+?\\(?\\d(?:[ ().-]{0,2}\\d){8,18}(?!\\w)|\\b\\d{9,}\\b"), "[number]"},
+    // what the system's own errors repeat without quotes, which is often what a person typed
+    // numbers and dates that are none; all of it, because what was typed may have quotes of its own
+    {re("(\\b(?:for input string|unparseable date|invalid (?:int|long|float|double|URL host|URL port)): ).*"), "$1[text]"},
+    {re("\\bText '.*' could not be parsed"), "Text [text] could not be parsed"},
+    // JSON, with the whole text it was reading
+    {re("(\\bat character \\d+ of ).*"), "$1[text]"},
+    {re("\\bValue .* of type (\\S+) cannot be converted to "), "Value [text] of type $1 cannot be converted to "},
+    {re("(\\bJSON input: ).*"), "$1[text]"},
+    {re("(\\bbut was ).*( at path )"), "$1[text]$2"},
+    // identifiers, addresses, headers, patterns, keys and enums
+    {re("(\\binvalid UUID string: ).*"), "$1[text]"},
+    {re("(\\b(?:no|unknown) protocol: ).*"), "$1[text]"},
+    {re("(\\b(?:at|near) index \\d+:? ).*"), "$1[text]"},
+    {re("(\\bno scheme was found for ).*"), "$1[text]"},
+    {re("(\\bUnexpected char \\S+ at \\d+ in .{1,100}?value: ).*"), "$1[text]"},
+    {re("(\\bDuplicate key:? ).*"), "$1[text]"},
+    {re("\\bKey .* (is missing in the map|was already used)"), "Key [text] $1"},
+    {re("(\\bNo enum constant [\\w.$]{1,300}\\.).*"), "$1[text]"},
+    // SQL, with what is in it
+    {re("(\\bwhile (?:compiling|executing): ).*"), "$1[statement]"},
+    // Android's intents: where they point to, and a component as the class it is
+    {re("(\\bdat=).*?(?= (?:act|cat|typ|flg|pkg|cmp|clip|bnds|sel)=| \\(has | ?\\}|$)"), "$1[address]"},
+    {re("((?:\\{|cmp=|\\bu\\d{1,3} )[\\w.]{1,200})/(\\.[\\w.$]{1,200})"), "$1$2"},
+    {re("((?:\\{|cmp=|\\bu\\d{1,3} ))([\\w.]{1,200})/(\\2[\\w.$]{1,200})"), "$1$3"},
   };
+
+  /**
+   * Everything in quotes, in any language's, is taken for what a person typed. The first group is what stays: the
+   * method or field Android names, and a class, a library or a coding key by its name in the code. A quote that is
+   * never closed takes the rest with it.
+   */
+  private static final Pattern QUOTED = re("(method '[^' ]+ [\\w$.<>]+\\([^']*\\)'|field '[^' ]+ [\\w$]+(?:\\.[\\w$]+)+'|(?:class|library|of type|\\) to|identifier|CodingKeys\\(stringValue:) (?:\"[\\w.$:<>-]+\"|'[\\w.$:<>-]+'))|\"[^\"]*\"|[\\u201e\\u201a][^\\u201c\\u201d\\u2018\\u2019]*[\\u201c\\u201d\\u2018\\u2019]|\\u201c[^\\u201d]*\\u201d|\\u201d[^\\u201d]*\\u201d|\\u00ab[^\\u00bb]*\\u00bb|\\u00bb[^\\u00ab]*\\u00ab|\\u300c[^\\u300d]*\\u300d|\\u300e[^\\u300f]*\\u300f|`[^`]*`|(?<![\\p{L}\\p{N}])\\u2018[^\\u2019]*(?:(?<=\\p{L})\\u2019(?=\\p{L})[^\\u2019]*)*\\u2019(?!\\p{L})|(?<![\\p{L}\\p{N}])'[^']*(?:(?<=[\\p{L}\\p{N}])'(?=[\\p{L}\\p{N}])[^']*)*'(?![\\p{L}\\p{N}])|[\"\\u201c\\u201e].*|(?<=: )'.*");
+  private static final Pattern SECRET = re("(?:password|passwd|pwd|secret|token|api[_-]?key|(?:private|access|signing|encryption)[_-]?key|authorization|signature|credentials?|cookie|session[_-]?id)");
+  /** An address in numbers, a name without a dot, or one of the endings networks at home and at work use. */
+  private static final Pattern LOCAL = re("^[\\d.]+$|:|^[^.]+$|\\.(?:local|lan|home|internal|localdomain|home\\.arpa)\\.?$");
   private static final Pattern VERSION = Pattern.compile("v\\d{1,3}(\\.\\d{1,3})?");
   private static final Pattern HEX = Pattern.compile("[0-9a-fA-F-]+");
 
@@ -51,16 +64,47 @@ final class Scrub {
     return Pattern.compile(p, Pattern.CASE_INSENSITIVE);
   }
 
+  /** What the app itself says: its log lines, screens and names. */
   static String text(String s, int max) {
-    if (s == null) return "";
-    String t = (s.length() > 2000 ? s.substring(0, 2000) : s).replace('\n', ' ').replace('\r', ' ');
-    for (Object[] step : STEPS) t = ((Pattern) step[0]).matcher(t).replaceAll((String) step[1]);
-    for (Object[] step : SAID) t = ((Pattern) step[0]).matcher(t).replaceAll((String) step[1]);
-    return cut(t.trim(), max);
+    return cut(steps(s, max).trim(), max);
   }
 
   static String text(String s) {
     return text(s, 300);
+  }
+
+  /** What an error says, without anything in quotes. */
+  static String message(String s) {
+    Matcher m = QUOTED.matcher(steps(s, 300));
+    StringBuffer out = new StringBuffer();
+    while (m.find()) m.appendReplacement(out, m.group(1) == null ? "[text]" : Matcher.quoteReplacement(m.group()));
+    return cut(m.appendTail(out).toString().trim(), 300);
+  }
+
+  private static String steps(String s, int max) {
+    if (s == null) return "";
+    String t = s;
+    int most = Math.max(400, Math.min(max * 3, 2000));
+    if (s.length() > most) {
+      // not half a word: half an address would not be known for one
+      int end = s.lastIndexOf(' ', most);
+      t = s.substring(0, end > 0 ? end : most);
+    }
+    t = t.replace('\n', ' ').replace('\r', ' ');
+    for (Object[] step : STEPS) t = ((Pattern) step[0]).matcher(t).replaceAll((String) step[1]);
+    return t;
+  }
+
+  /** A value the app gives with a log line or a number. */
+  static Object value(String name, Object v) {
+    if (SECRET.matcher(name).find()) return "[hidden]";
+    return v instanceof String ? text((String) v, 200) : v;
+  }
+
+  /** The computer a request went to; one on somebody's own network is often named after them. */
+  static String host(String h) {
+    if (h == null || h.isEmpty()) return "";
+    return LOCAL.matcher(h).find() ? "[local]" : cut(h.toLowerCase(Locale.ROOT), 100);
   }
 
   /** At most `max` characters, never half of a pair. */
@@ -83,16 +127,21 @@ final class Scrub {
       } catch (Exception e) {
         // as it was
       }
-      out.append('/').append(isId(s) ? ":id" : cut(p, 60));
+      // a part that had to be escaped was put in, and is no name of the app's own
+      out.append('/').append(!s.equals(p) || isId(s) ? ":id" : cut(p, 60));
     }
     return out.length() == 0 ? "/" : out.toString();
   }
 
   /** A number, a UUID, a long mix of letters and digits, or an address: a part of a path that names one thing. */
   static boolean isId(String s) {
-    if (s.indexOf('@') >= 0 || s.length() > 60) return true;
+    if (s.length() > 60) return true;
     int digits = 0;
-    for (int i = 0; i < s.length(); i++) if (s.charAt(i) >= '0' && s.charAt(i) <= '9') digits++;
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c > 127 || "@+, ".indexOf(c) >= 0) return true;
+      if (c >= '0' && c <= '9') digits++;
+    }
     if (digits == 0) return s.length() >= 28 && s.indexOf('-') < 0 && s.indexOf('_') < 0;
     if (VERSION.matcher(s).matches()) return false;
     if (digits == s.length()) return true;

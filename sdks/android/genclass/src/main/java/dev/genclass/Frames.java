@@ -24,6 +24,8 @@ final class Frames {
   static final boolean RENAMED = !Frames.class.getName().equals(new String(new char[] {'d', 'e', 'v'}) + ".genclass.Frames");
   /** The build's id when frames do not name it themselves; found by {@link #findBuild}. */
   static volatile String build;
+  /** How the app's own classes begin. Many apps are an `org.` themselves. */
+  static volatile String own;
 
   private static final String[] SYSTEM = {"android.", "java.", "javax.", "com.android.", "dalvik.", "libcore.", "sun.", "jdk.", "j$."};
   private static final String[] LIBRARIES = {
@@ -37,7 +39,14 @@ final class Frames {
 
   /** Not the app's own code, as far as a name says. */
   static boolean library(String cls) {
+    if (own != null && cls.startsWith(own)) return false;
     return system(cls) || starts(cls, LIBRARIES) || (cls.startsWith("dev.genclass.") && cls.length() > 13 && Character.isUpperCase(cls.charAt(13)));
+  }
+
+  /** {@code org.wikipedia.beta} is an app of {@code org.wikipedia.}; any other is its whole name. */
+  static String own(String app) {
+    int first = app.indexOf('.'), second = app.indexOf('.', first + 1);
+    return (app.startsWith("org.") && second > 0 ? app.substring(0, second) : app) + ".";
   }
 
   private static boolean starts(String s, String[] with) {
@@ -47,17 +56,22 @@ final class Frames {
 
   /** Puts `frames` and `debugIds` on an error. `stack` as Java has it: the frame that raised first. */
   static void put(JSONObject error, StackTraceElement[] stack) throws JSONException {
+    put(error, stack, build);
+  }
+
+  /** `build` is the one the stack is of: a run that is over may have been of another version than this one. */
+  static void put(JSONObject error, StackTraceElement[] stack, String build) throws JSONException {
     JSONArray frames = new JSONArray();
     JSONObject ids = new JSONObject();
     for (int i = Math.min(stack.length, MAX) - 1; i >= 0; i--) {
-      JSONObject f = frame(stack[i], ids);
+      JSONObject f = frame(stack[i], ids, build);
       if (f != null) frames.put(f);
     }
     if (frames.length() > 0) error.put("frames", frames);
     if (ids.length() > 0) error.put("debugIds", ids);
   }
 
-  private static JSONObject frame(StackTraceElement e, JSONObject ids) throws JSONException {
+  private static JSONObject frame(StackTraceElement e, JSONObject ids, String build) throws JSONException {
     String cls = e.getClassName(), file = e.getFileName();
     JSONObject f = new JSONObject().put("fn", cls + "." + e.getMethodName());
     if (e.getLineNumber() > 0) f.put("line", e.getLineNumber());

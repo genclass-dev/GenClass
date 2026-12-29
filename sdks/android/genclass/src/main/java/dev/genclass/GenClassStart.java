@@ -6,10 +6,12 @@ package dev.genclass;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 
 /** Named in the kit's manifest; an app never uses it. */
 public final class GenClassStart extends ContentProvider {
@@ -20,7 +22,10 @@ public final class GenClassStart extends ContentProvider {
       if (c == null) return false;
       Bundle m = c.getPackageManager().getApplicationInfo(c.getPackageName(), PackageManager.GET_META_DATA).metaData;
       String key = m == null ? null : m.getString("dev.genclass.key");
-      if (key == null) return false;
+      if (key == null) {
+        if ((c.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) Log.i("GenClass", "no dev.genclass.key in <application> of the manifest: nothing is recorded unless the app calls GenClass.start");
+        return false;
+      }
       GenClass.Options o = new GenClass.Options();
       o.endpoint = m.getString("dev.genclass.endpoint", o.endpoint);
       o.environment = m.getString("dev.genclass.environment");

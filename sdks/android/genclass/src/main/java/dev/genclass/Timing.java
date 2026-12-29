@@ -2,10 +2,16 @@
 
 package dev.genclass;
 
-import java.util.concurrent.ThreadLocalRandom;
+import android.os.Process;
+import java.util.Random;
 
 /** A running measurement: close it when the work is done, and call {@link #failed()} first when it did not work. */
 public final class Timing implements AutoCloseable {
+  /**
+   * Made in this process. Java's shared ones are made once, before Android copies the process every app starts as: from
+   * Android 7.1 to 13 they give each start of an app the same numbers.
+   */
+  static final Random chance = new Random(System.nanoTime() ^ ((long) Process.myPid() << 40) ^ System.currentTimeMillis() * 0x9E3779B97F4A7C15L);
   private static final ThreadLocal<Timing> current = new ThreadLocal<>();
 
   /** The one this thread is inside of. One that a coroutine ended on another thread is still here, and over. */
@@ -45,7 +51,7 @@ public final class Timing implements AutoCloseable {
 
   /** Chosen for the Speed view, by the app's share. */
   boolean chosen(double share) {
-    return sampled = ThreadLocalRandom.current().nextDouble() < share;
+    return sampled = chance.nextDouble() < share;
   }
 
   /** The work did not end well. */
@@ -69,8 +75,7 @@ public final class Timing implements AutoCloseable {
 
   static String hex(int bytes) {
     StringBuilder s = new StringBuilder(bytes * 2);
-    ThreadLocalRandom r = ThreadLocalRandom.current();
-    for (int i = 0; i < bytes * 2; i++) s.append(Character.forDigit(r.nextInt(16), 16));
+    for (int i = 0; i < bytes * 2; i++) s.append(Character.forDigit(chance.nextInt(16), 16));
     return s.toString();
   }
 }

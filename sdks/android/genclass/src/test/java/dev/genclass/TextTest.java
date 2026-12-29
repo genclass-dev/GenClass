@@ -23,49 +23,41 @@ public class TextTest {
     assertEquals("password=[hidden] refused", Scrub.text("password=hunter2 refused"));
     assertEquals("Authorization: [hidden]", Scrub.text("Authorization: Bearer abc.def"));
     assertEquals("card [number]", Scrub.text("card 4242424242424242"));
-    assertEquals("open ~: no such file", Scrub.text("open /data/user/0/dev.harbor/files/ada.db: no such file"));
+    assertEquals("open ~.db: no such file", Scrub.text("open /data/user/0/dev.harbor/files/ada.db: no such file"));
     assertEquals("two lines", Scrub.text("two\nlines"));
     assertEquals(300, Scrub.text(new String(new char[900]).replace('\0', 'a')).length());
     assertEquals("a", Scrub.cut("a\uD83D\uDE00", 2));
     assertEquals("", Scrub.text(null));
   }
 
+  /** The same table the Apple kit is tested with. */
   @Test
-  public void leavesOutWhatThePersonTyped() {
-    String[][] said = {
-      {"For input string: \"Mara \"M\" Lind\"", "For input string: [text]"},
-      {"Invalid int: \"Mara\"", "Invalid int: [text]"},
-      {"Unterminated object at character 27 of {\"patient\": \"Mara\" oops}", "Unterminated object at character 27 of [text]"},
-      {"Value <p>Mara</p> of type java.lang.String cannot be converted to JSONObject", "Value [text] of type java.lang.String cannot be converted to JSONObject"},
-      {"Value Mara at patient of type java.lang.String cannot be converted to int", "Value [text] of type java.lang.String cannot be converted to int"},
-      {"Unexpected JSON token at offset 3: Expected quotation mark\nJSON input: Mara", "Unexpected JSON token at offset 3: Expected quotation mark JSON input: [text]"},
-      {"no protocol: Mara Lind", "no protocol: [text]"},
-      {"Illegal character in path at index 4: Mara Lind", "Illegal character in path at index 4: [text]"},
-      {"Expected URL scheme 'http' or 'https' but no scheme was found for Mara L...", "Expected URL scheme [text] or [text] but no scheme was found for [text]"},
-      {"Text 'Mara's' could not be parsed at index 0", "Text [text] could not be parsed at index 0"},
-      {"Invalid UUID string: Mara", "Invalid UUID string: [text]"},
-      {"No enum constant dev.harbor.Kind.Mara Lind", "No enum constant dev.harbor.Kind.[text]"},
-      {"near \"Mara\": syntax error (code 1): , while compiling: SELECT * FROM p WHERE name = Mara", "near [text]: syntax error (code 1): , while compiling: [statement]"},
-      {"No Activity found to handle Intent { act=android.intent.action.VIEW dat=Mara }", "No Activity found to handle Intent { act=android.intent.action.VIEW dat=[address] }"},
-      {"could not save \u201cMara\u201d, 'Mara' or \"Mara", "could not save [text], [text] or [text]"},
-    };
-    for (String[] s : said) assertEquals(s[1], Scrub.text(s[0]));
-    // the app's own code in quotes, and a word with an apostrophe, stay
-    for (String s : new String[] {
-      "Attempt to invoke virtual method 'int java.lang.String.length()' on a null object reference",
-      "Attempt to read from field 'java.lang.String dev.harbor.Booking.name' on a null object reference",
-      "the clinic can't open and won't close", "Index 4 out of bounds for length 3",
-    }) assertEquals(s, Scrub.text(s));
+  public void cleansTextTheWayTheAppleKitDoes() throws Exception {
+    File table = new File("../../scrub.json");
+    JSONObject all = new JSONObject(new String(Transport.read(table), StandardCharsets.UTF_8));
+    for (String kind : new String[] {"message", "text", "route", "host"}) {
+      JSONArray cases = all.getJSONArray(kind);
+      for (int i = 0; i < cases.length(); i++) {
+        String in = cases.getJSONArray(i).getString(0);
+        String out = kind.equals("message") ? Scrub.message(in) : kind.equals("text") ? Scrub.text(in) : kind.equals("route") ? Scrub.route(in) : Scrub.host(in);
+        assertEquals(kind + ": " + in, cases.getJSONArray(i).getString(1), out);
+      }
+    }
+    assertEquals("[hidden]", Scrub.value("user_password", 1234));
+    assertEquals(12, Scrub.value("rows", 12));
   }
 
   @Test
-  public void namesAPathByItsShape() {
-    assertEquals("/v2/clinics/:id/bookings", Scrub.route("/v2/clinics/8812/bookings?day=mon"));
-    assertEquals("/p/:id", Scrub.route("/p/0b1f7a52-6d1e-4c7a-9b51-2f0c9d3f7a11"));
-    assertEquals("/users/:id/photo", Scrub.route("/users/ada%40clinic.org/photo"));
-    assertEquals("/insurance-card", Scrub.route("/insurance-card"));
-    assertEquals("/", Scrub.route(null));
-    assertEquals("/", Scrub.route("//"));
+  public void takesNoTimeForAnyText() {
+    String[] parts = {"'", "\"", "a'", "/Users/a b", "1 ", "Value ", "at index 1: ", "x.y", "\u201c", "Key ", "{a.b/", "a.b.", " but was "};
+    long from = System.nanoTime();
+    for (String p : parts) {
+      StringBuilder s = new StringBuilder();
+      while (s.length() < 2000) s.append(p);
+      Scrub.message(s.toString());
+    }
+    long ms = (System.nanoTime() - from) / 1_000_000;
+    assertTrue(ms + " ms", ms < 1000);
   }
 
   @Test

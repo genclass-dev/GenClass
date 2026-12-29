@@ -44,7 +44,7 @@ final class Exits {
   }
 
   private static JSONObject error(Run r, String type, String message, long ts) throws JSONException {
-    JSONObject e = new JSONObject().put("type", type).put("message", Scrub.text(message)).put("level", "fatal").put("handled", false).put("ts", ts).put("first", true);
+    JSONObject e = new JSONObject().put("type", type).put("message", Scrub.message(message)).put("level", "fatal").put("handled", false).put("ts", ts).put("first", true);
     if (!r.screen.isEmpty()) e.put("route", r.screen);
     return e.put("crumbs", r.crumbs(ts));
   }
@@ -53,10 +53,13 @@ final class Exits {
 
   private static JSONObject frozen(Run r, File freeze, long ts) throws Exception {
     JSONObject e = error(r, "App freeze", CLOSED, ts);
-    if (freeze.exists()) {
+    try {
+      if (!freeze.exists()) return e;
       JSONObject was = new JSONObject(new String(Transport.read(freeze), StandardCharsets.UTF_8));
       if (was.has("frames")) e.put("frames", was.get("frames"));
       if (was.has("debugIds")) e.put("debugIds", was.get("debugIds"));
+    } catch (Exception x) {
+      // half written: the freeze is told without it
     }
     return e;
   }
@@ -81,7 +84,7 @@ final class Exits {
           try (InputStream in = x.getTraceInputStream()) {
             Main t = in == null ? null : main(new String(Transport.read(in, 4_000_000), StandardCharsets.UTF_8));
             // what the main thread was doing when Android gave up on it says more than what it did two seconds in
-            if (t != null && !t.stack.isEmpty()) Frames.put(end.error, t.stack.toArray(new StackTraceElement[0]));
+            if (t != null && !t.stack.isEmpty()) Frames.put(end.error, t.stack.toArray(new StackTraceElement[0]), r.build.isEmpty() ? null : r.build);
             if (t != null && t.waits) end.error.put("message", CLOSED + ": it was waiting for something another thread held");
           }
           break;

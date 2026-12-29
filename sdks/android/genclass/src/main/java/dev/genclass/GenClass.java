@@ -10,6 +10,7 @@
 package dev.genclass;
 
 import android.content.Context;
+import android.util.Log;
 import java.util.Map;
 import java.util.concurrent.Callable;
 
@@ -190,8 +191,20 @@ public final class GenClass {
 
   /** Crashes the app, to see a crash arrive. Does nothing in a release build, or before GenClass has started. */
   public static void testCrash() {
+    testCrash(false);
+  }
+
+  /** The same, also in a release build when {@code inRelease} is true: to see that its names were sent. */
+  public static void testCrash(boolean inRelease) {
     Client c = Client.shared;
-    if (c == null || !c.debuggable) return;
+    if (c == null) {
+      Log.w("GenClass", "no test crash: GenClass has not started");
+      return;
+    }
+    if (!c.debuggable && !inRelease) {
+      Log.w("GenClass", "no test crash in a release build: call testCrash(true) if you mean it");
+      return;
+    }
     throw new IllegalStateException("A test crash from GenClass.testCrash()");
   }
 }

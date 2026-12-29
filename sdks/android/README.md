@@ -68,8 +68,11 @@ val times = GenClass.begin("Find a time").use { clinic.times() }
 
 - It holds, changes and repairs nothing in your app. It only watches. No header is added to your requests, and a crash
   handler that was there before is still called.
-- It does not record the screen, what people type, request or response bodies, or anything that names a person.
-  E-mail addresses, tokens, long numbers and the app's own folders are removed from messages on the device.
+- It does not record the screen, what people type, or request and response bodies. Of a request it keeps the method, the
+  host and the path, with the parts that look like an id left out.
+- In messages it leaves out, on the device, everything in quotes, e-mail and web addresses, tokens, long numbers and
+  the app's own folders, because an error often repeats what somebody typed. Beyond that, your own messages, log
+  values and screen names are sent as you wrote them: keep names out of them.
 - It gives no names to an app's own C and C++ code: a crash there shows what Android could read.
 - It cannot tell a slow app from a slow phone. A freeze that shows none of your code was most likely the phone's.
 - On Android 6 to 10 a freeze that Android closed, and memory that ran out, are told from what the app last wrote down.
