@@ -6,6 +6,7 @@ import { createProject, resetTokenCache, type D1Like } from "../src/dashboard.js
 import { emptyBatch, INGEST_SCHEMA, readIngest, type PBatch } from "../src/platform/model.js";
 import { clearStrangers, MAX_VALUES } from "../src/platform/ingest.js";
 import { platformRetention } from "../src/platform/lifecycle.js";
+import { recordMetrics } from "../src/platform/metrics.js";
 import { addUsage, AGAIN_MS, CHECKINS_UNTIL, clearUsageCache, DAY_BYTES, DAY_WRITES, ERRORS_UNTIL, forgetUsage, NO_ACCOUNT, SIZE_STOP, SIZE_WARN, sizeNotice, sweepUsage, takeRoom, usedToday } from "../src/platform/usage.js";
 import { d1 as empty } from "./d1.js";
 
@@ -148,12 +149,43 @@ describe("takeRoom: one app's budget of the day", () => {
   it("small records count by the rows they write, whatever their bytes; another app has its own budget", async () => {
     const sql = d1();
     const b = emptyBatch("node", {});
-    b.metrics = Array.from({ length: 500 }, () => all().metrics[0]!);
+    b.sessions = Array.from({ length: 500 }, () => all().sessions[0]!);
     await takeRoom(sql.api, TOK, [b], NOW);
-    expect(row(sql)!.writes).toBe(2_000);
+    expect(row(sql)!.writes).toBe(1_500);
     sql.db.prepare("UPDATE platform_usage SET writes = ?").run(DAY_WRITES);
     expect((await takeRoom(sql.api, TOK, [b], NOW)).room).toBe("errors");
     expect((await takeRoom(sql.api, OTHER, [b], NOW)).room).toBe("all");
+  });
+
+  it("metric points count by the rows they are added up into, not one by one", async () => {
+    const points = (make: (i: number) => object): PBatch => readIngest({ schema: INGEST_SCHEMA, source: "node", metrics: Array.from({ length: 500 }, (_, i) => make(i)) }, T)!;
+    const rows = (sql: Sql) => ["metric_series", "metric_points", "metric_buckets"].map((t) => (sql.rows(`SELECT COUNT(*) AS n FROM ${t}`)[0] as { n: number }).n).reduce((a, b) => a + b);
+    const charge = async (b: PBatch, sql = d1()) => {
+      const had = rows(sql);
+      sql.db.exec("DELETE FROM platform_usage");
+      const taken = await takeRoom(sql.api, TOK, [b], NOW);
+      const before = row(sql)!;
+      const r = await recordMetrics(sql.api, TOK, b, NOW);
+      await taken.giveBack({ metrics: r.dropped });
+      return { before, after: row(sql)!, rows: rows(sql) - had, dropped: r.dropped };
+    };
+    // a server that times every request sends many points of one series: some 30 rows, not 500 of them
+    const timings = await charge(points((i) => ({ name: "http.ms", type: "distribution", value: 1 + (i % 40), ts: T })));
+    expect(timings.rows).toBeGreaterThan(20);
+    expect(timings.before.writes).toBeGreaterThanOrEqual(timings.rows);
+    expect(timings.before.writes).toBeLessThan(2 * timings.rows);
+    expect(timings.before.bytes).toBeLessThan(10_000);
+    expect(timings.after).toEqual(timings.before);
+    // a series each: every point is rows of its own
+    const sql = d1();
+    const queue = (from: number) => points((i) => ({ name: "queue", type: "gauge", value: i, tags: { q: `q${from + i}` }, ts: T }));
+    const many = await charge(queue(0), sql);
+    expect(many.before.writes).toBeGreaterThanOrEqual(many.rows);
+    expect(many.before.writes).toBeLessThan(2 * many.rows);
+    // what the list of series has no place for is given back, but for the little that refusing it costs
+    const over = await charge(queue(500), sql);
+    expect(over).toMatchObject({ dropped: 500, rows: 0, before: { writes: many.before.writes } });
+    expect(over.after).toEqual({ writes: 51, bytes: 0 });
   });
 
   it("apps with no account share one budget, anyone can make those; an app with a plan of its own has its own", async () => {

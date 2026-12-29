@@ -3,11 +3,11 @@
 // so the limiter per address (ingest.ts) does not bound what one app can make D1 hold or write; this does.
 //
 // The day's budget (takeRoom, before the stores): each request adds the rows and bytes its cleaned records are
-// estimated to write; what the trace and log stores then refuse is given back, but for what a refused span still costs. Past DAY_WRITES or DAY_BYTES an app's
-// spans, logs, metrics, page speed and sessions of that UTC day are dropped and counted as dropped. Its errors go on
-// until ERRORS_UNTIL times that, and its check-ins until CHECKINS_UNTIL times: a dropped check-in would be told to its
-// owner as a job that did not run, and the check-ins kept per app are few (monitors.ts). Past that, nothing more is
-// kept that day. Apps with neither an account nor a plan share one such budget (NO_ACCOUNT): anyone can make those
+// estimated to write; what the trace, log and metric stores then refuse is given back, but for the little a refused
+// record still costs. Past DAY_WRITES or DAY_BYTES an app's spans, logs, metrics, page speed and sessions of that UTC
+// day are dropped and counted as dropped. Its errors go on until ERRORS_UNTIL times that, and its check-ins until
+// CHECKINS_UNTIL times: a dropped check-in would be told to its owner as a job that did not run, and the check-ins
+// kept per app are few (monitors.ts). Past that, nothing more is kept that day. Apps with neither an account nor a plan share one such budget (NO_ACCOUNT): anyone can make those
 // without signing up, so a budget each bounds nothing.
 //
 // The database's size: D1 answers every statement with the size of the database after it. At SIZE_STOP the platform
@@ -28,7 +28,8 @@
 
 import type { Env } from "../collector.js";
 import type { D1Like, D1Stmt } from "../dashboard.js";
-import type { PBatch } from "./model.js";
+import { metricBucketOf, tagsText } from "./metrics.js";
+import type { PBatch, PMetric } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
@@ -54,12 +55,17 @@ export const USAGE_DAYS = 3;
 
 type Kind = "errors" | "spans" | "logs" | "metrics" | "checkins" | "sessions" | "vitals";
 /** Rows one record of a kind writes, index rows included (measured on D1's own rows_written, small batches). */
-const WRITES: Record<Kind, number> = { errors: 7, spans: 3, logs: 2, metrics: 4, checkins: 4, sessions: 3, vitals: 5 };
-/** What a refused span still writes: its part in the request timings (perf.ts), which count every request. */
-const REFUSED_WRITES: Partial<Record<Kind, number>> = { spans: 0.5 };
+const WRITES: Record<Exclude<Kind, "metrics">, number> = { errors: 7, spans: 3, logs: 2, checkins: 4, sessions: 3, vitals: 5 };
+/**
+ * What a refused record still costs, in rows written: a span its part in the request timings (perf.ts), which count
+ * every request; a metric point the look for its series (a flood of made-up series must reach the budget too).
+ */
+const REFUSED_WRITES: Partial<Record<Kind, number>> = { spans: 0.5, metrics: 0.1 };
 /** What a stored span or log line takes besides its text; the other kinds mostly add to rows that are there. */
 const ROW_BYTES: Partial<Record<Kind, number>> = { spans: 120, logs: 120 };
-const KINDS = Object.keys(WRITES) as Kind[];
+/** What a metric's row takes besides its name and tags. */
+const METRIC_ROW_BYTES = 60;
+const KINDS: readonly Kind[] = ["errors", "spans", "logs", "metrics", "checkins", "sessions", "vitals"];
 
 // --------------------------------------------------------------------------------------------- the counters
 
@@ -132,6 +138,43 @@ interface Cost {
 
 const utf8 = new TextEncoder();
 
+/**
+ * What a batch's metric points write. metrics.ts adds them up first: a row for each series in the day's list, one
+ * (and its index row) for each series and hour, one for each of a timing's sizes. A server that times every request
+ * sends hundreds of points that become some 30 rows; counting each point would use up its app's day in hours.
+ */
+function metricCost(list: readonly PMetric[]): { writes: number; bytes: number } {
+  const series = new Map<string, number>();
+  const rows = new Set<string>();
+  let writes = 1; // the app's metric_usage row
+  let bytes = 0;
+  const HOUR = 3_600_000;
+  for (const m of list) {
+    const sid = `${m.name}\u0000${tagsText(m.tags) ?? ""}`;
+    let size = series.get(sid);
+    if (size === undefined) {
+      size = utf8.encode(sid).length + METRIC_ROW_BYTES;
+      series.set(sid, size);
+      writes++;
+      bytes += size;
+    }
+    const hour = `${sid}\u0000${Math.floor(m.ts / HOUR)}`;
+    if (!rows.has(hour)) {
+      rows.add(hour);
+      writes += 2;
+      bytes += size;
+    }
+    if (m.type !== "distribution") continue;
+    const bucket = `${hour}\u0000${metricBucketOf(m.value)}`;
+    if (!rows.has(bucket)) {
+      rows.add(bucket);
+      writes++;
+      bytes += size;
+    }
+  }
+  return { writes, bytes };
+}
+
 /** What each kind of these batches is estimated to cost, from the records as model.ts cleaned them. */
 function costs(batches: PBatch[]): Record<Kind, Cost> {
   const out = {} as Record<Kind, Cost>;
@@ -141,6 +184,12 @@ function costs(batches: PBatch[]): Record<Kind, Cost> {
       const n = b[k].length;
       if (!n) continue;
       c.records += n;
+      if (k === "metrics") {
+        const m = metricCost(b.metrics);
+        c.writes += m.writes;
+        c.bytes += m.bytes;
+        continue;
+      }
       c.writes += n * WRITES[k];
       c.bytes += utf8.encode(JSON.stringify(b[k])).length + n * (ROW_BYTES[k] ?? 0);
     }
@@ -180,7 +229,7 @@ export interface Taken {
   room: Room;
   batches: PBatch[];
   dropped: Record<string, number>;
-  /** Take the spans and log lines the stores did not keep off the day's count again. Never throws. */
+  /** Take the spans, log lines and metric points the stores did not keep off the day's count again. Never throws. */
   giveBack: (refused: Record<string, number>) => Promise<void>;
 }
 
@@ -233,11 +282,11 @@ export async function takeRoom(db: D1Like, token: string, batches: PBatch[], now
   if (room !== "all" || !row) return answer(room);
   return answer(room, async (refused) => {
     const back = { writes: 0, bytes: 0 };
-    for (const k of ["spans", "logs"] as const) {
+    for (const k of ["spans", "logs", "metrics"] as const) {
       const c = cost[k];
       if (!c.records) continue;
       const n = Math.min(whole(refused[k]), c.records);
-      back.writes += Math.floor(n * (WRITES[k] - (REFUSED_WRITES[k] ?? 0)));
+      back.writes += Math.max(0, Math.floor(n * (c.writes / c.records - (REFUSED_WRITES[k] ?? 0))));
       back.bytes += Math.floor((c.bytes * n) / c.records);
     }
     if (!back.writes) return;
