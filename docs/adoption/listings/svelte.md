@@ -37,7 +37,7 @@ Longer description, if the form has one:
 
 ## The GenClass README
 
-One line for the Install section of the root README (under the `npx @genclass/runtime init` line), once the
+One line for the Install section of the root README (under the `npx @genclass/runtime init --no-token` line), once the
 add-on is on npm:
 
 ```bash

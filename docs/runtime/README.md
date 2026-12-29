@@ -31,6 +31,7 @@ false-intervention rate next to each recall figure.
 
 | document | the question it answers | status | on genclass.dev |
 |---|---|---|---|
+| [OVERVIEW.md](OVERVIEW.md) | Everything in one page: install, what it finds, modes, measured results, privacy, the repository's folders | current (1.0.0) | |
 | [Package README](../../packages/runtime/README.md) | What does it do, and how do I install and use it? | current (0.3.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
 | [FAQ](../../FAQ.md) | Short answers to the common questions, with links to the details | current | |
 | [INSTALL.md](INSTALL.md) | Every `init` and `remove` flag, the app token, the tested project setups | reference (0.3.0) | |
@@ -58,8 +59,8 @@ false-intervention rate next to each recall figure.
 | [CONTRACT.md](CONTRACT.md) | The rules for people changing the runtime and its training pipeline | binding, for contributors | |
 | [CHANGELOG](../../packages/runtime/CHANGELOG.md) | What changed in each release | current | |
 
-The repository's [README](../../README.md) gives the overview, and [AGENTS.md](../../AGENTS.md) the repository map
-and the rules for coding agents working on GenClass itself.
+The repository's [README](../../README.md) is the short version of [OVERVIEW.md](OVERVIEW.md), and [AGENTS.md](../../AGENTS.md) has the
+repository map and the rules for coding agents working on GenClass itself.
 
 ## Glossary
 

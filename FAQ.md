@@ -88,7 +88,7 @@ state; false-detection limit 5% on real apps and 6% on simulated, met on held-ou
 end on 0.3.0; how many false detections the possible tier adds, and what share of possible detections is false, are
 not measured.
 
-Details: [Measured results](https://github.com/genclass-dev/GenClass#measured-results),
+Details: [Measured results](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/OVERVIEW.md#measured-results),
 [current numbers in one place](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#current-numbers-in-one-place) (RESULTS.md §1, §11).
 
 ## Can it prevent these bugs, or only report them?
@@ -184,7 +184,7 @@ nothing they could collect. Tests usually run on fast, ordered networks, where t
 GenClass looks for them inside the page while people use it, and its reports can go to your own logging.
 Use it next to both.
 
-Details: [How GenClass compares](https://github.com/genclass-dev/GenClass#how-genclass-compares).
+Details: [How GenClass compares](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/OVERVIEW.md#how-genclass-compares).
 
 ## Can it explain flaky Playwright tests?
 
