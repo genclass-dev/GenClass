@@ -157,7 +157,8 @@ final class CrashTests: XCTestCase {
   func testNothingAPersonTypedArrives() throws {
     let c = try Collector()
     try Self.run(Self.key, c, "typed")
-    XCTAssertEqual(c.all("errors").first?["message"] as? String, "Could not book [text] for [text]")
+    // the number is the error's own code
+    XCTAssertEqual(c.all("errors").first?["message"] as? String, "Could not book [text] for [text] (4)")
     let l = try XCTUnwrap(c.all("logs").first), all = String(describing: c.bodies)
     XCTAssertEqual(l["body"] as? String, "called [number]")
     XCTAssertEqual((l["attrs"] as? [String: Any])?["password"] as? String, "[hidden]")
@@ -186,7 +187,7 @@ final class CrashTests: XCTestCase {
     let r = try Self.run(Self.key, c, "video", c.origin + "/film.m3u8")
     XCTAssertEqual(r.status, 0, r.out)
     XCTAssertFalse(r.signalled, r.out)
-    print("film:", r.out.split(separator: "\n").last ?? "")
+    XCTAssertTrue(r.out.contains("task 3"), "a real download began and ended: \(r.out)")
   }
 
   func testWaitsLongerEachTime() {
