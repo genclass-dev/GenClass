@@ -1224,33 +1224,32 @@ describe("init turns Live Watch on with an app's first token (the owner, 2026-12
   });
 });
 
-describe("init finds a Content-Security-Policy and prints the self-host steps", () => {
+describe("init finds a Content-Security-Policy and prints what to add to it", () => {
   const CSP_CONFIG = `const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";\nexport default { async headers() { return [{ source: "/(.*)", headers: [{ key: "Content-Security-Policy", value: csp }] }]; } };\n`;
   const next = (files: Record<string, string>) =>
     project({ "package.json": pkg({ next: "16.0.0", react: "^19" }), "node_modules/next/package.json": JSON.stringify({ name: "next", version: "16.0.1" }), "app/page.tsx": "export default function P() { return null; }\n", ...files });
 
-  it("next.config headers(): names the file, the blocked origin and both fixes", () => {
+  it("next.config headers(): names the file and the one address to add", () => {
     const r = cli(next({ "next.config.ts": CSP_CONFIG }), "init", "--dry-run");
-    expect(r.out).toContain("Content-Security-Policy found (next.config.ts)");
-    expect(r.out).toContain("which your policy does not allow (connect-src)");
-    expect(r.out).toContain(`${CMD} fetch-model public/genclass-model`);
-    expect(r.out).toContain(`${CMD} init --model-url /genclass-model/`);
-    expect(r.out).toContain("or add https://cdn.jsdelivr.net to connect-src");
-    expect(r.out).not.toContain("wasm-unsafe-eval'.");
+    expect(r.out).toContain("This app has a Content-Security-Policy (next.config.ts)");
+    expect(r.out).toContain("connect-src https://genclass.dev");
+    // the default engine is in the app's own bundle: no other host, no WebAssembly, no worker
+    expect(r.out).not.toMatch(/jsdelivr|wasm-unsafe-eval|worker-src|fetch-model/);
   });
 
-  it("a meta tag, helmet, or a headers file count too; a policy without wasm-unsafe-eval gets that note", () => {
+  it("a meta tag, helmet, or a headers file count too; a script tag needs its own address too", () => {
     const meta = cli(project({ "index.html": PAGE.replace("<title>", `<meta http-equiv="Content-Security-Policy" content="default-src 'self'">\n  <title>`) }), "init", "--dry-run");
-    expect(meta.out).toContain("Content-Security-Policy found (index.html)");
-    expect(meta.out).toContain("script-src needs 'wasm-unsafe-eval'");
+    expect(meta.out).toContain("This app has a Content-Security-Policy (index.html)");
+    expect(meta.out).toContain("script-src https://cdn.jsdelivr.net");
+    expect(meta.out).toContain("connect-src https://genclass.dev");
     const headers = cli(next({ "vercel.json": `{"headers":[{"source":"/(.*)","headers":[{"key":"Content-Security-Policy","value":"default-src 'self'"}]}]}` }), "init", "--dry-run");
-    expect(headers.out).toContain("Content-Security-Policy found (vercel.json)");
+    expect(headers.out).toContain("This app has a Content-Security-Policy (vercel.json)");
   });
 
-  it("a test that mentions CSP is not a policy; no policy, no message; --model-url says same-origin is enough", () => {
-    expect(cli(next({ "test/csp.test.ts": `it("sets Content-Security-Policy", () => {});\n` }), "init", "--dry-run").out).not.toContain("Content-Security-Policy found");
+  it("a test that mentions CSP is not a policy; no policy, no message; --model-url (the text model) needs its worker", () => {
+    expect(cli(next({ "test/csp.test.ts": `it("sets Content-Security-Policy", () => {});\n` }), "init", "--dry-run").out).not.toContain("This app has a Content-Security-Policy");
     expect(cli(next({}), "init", "--dry-run").out).not.toContain("Content-Security-Policy");
-    expect(cli(next({ "next.config.ts": CSP_CONFIG }), "init", "--dry-run", "--model-url", "/genclass-model/").out).toContain("(same origin): connect-src 'self' is enough");
+    expect(cli(next({ "next.config.ts": CSP_CONFIG }), "init", "--dry-run", "--model-url", "/genclass-model/").out).toContain("worker-src 'self' blob:");
   });
 
   it("--model-url into a public folder that fetch-model filled with the WASM ORT only also pins device wasm", () => {

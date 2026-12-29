@@ -376,7 +376,7 @@ describe("genclass at a terminal: the paywall's question, the plan page's wait, 
     expect(await sameApp({ ...state, projects: [{ id: "p2", name: "blog", token: TOKEN }] } as never, { yes: true })).toBeNull();
     // at a terminal it asks; no makes a new app
     type("n");
-    expect(await printed(async () => expect(await sameApp(state as never, {})).toBeNull())).toContain("Use your existing shop?");
+    expect(await printed(async () => expect(await sameApp(state as never, {})).toBeNull())).toContain("Your account already has an app named shop. Is this it?");
     // --yes: that app's key is written, and nothing is sent
     const again = await sameApp(state as never, { yes: true, noInstall: true });
     expect(again).toBeTypeOf("function");

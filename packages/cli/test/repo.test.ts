@@ -125,12 +125,12 @@ describe("genclass in the project: adding it (src/repo.mjs keepCommand)", () => 
     expect(readFileSync(join(dir, "package.json"), "utf8")).toBe('{\n\t"name": "shop",\n\t"scripts": {\n\t\t"dev": "vite",\n\t\t"genclass": "genclass"\n\t},\n\t"devDependencies": {\n\t\t"genclass": "^0.3.1"\n\t}\n}');
   });
 
-  it("no package.json: one plain line, nothing written; GENCLASS_NO_INSTALL=1: nothing at all", async () => {
+  it("no package.json: nothing said, nothing written (status names it); GENCLASS_NO_INSTALL=1: nothing at all", async () => {
     const dir = tempDir();
     write(dir, { "index.html": "<!doctype html><title>Shop</title>" });
     const m = manager();
     const said = flat(await printed(async () => expect(await keepCommand(dir, m)).toBe("skipped")));
-    expect(said.trim()).toBe("No package.json here, so the genclass command is not kept in the project.");
+    expect(said.trim()).toBe("");
     expect(existsSync(join(dir, "package.json"))).toBe(false);
     const app = tempDir();
     viteApp(app);
