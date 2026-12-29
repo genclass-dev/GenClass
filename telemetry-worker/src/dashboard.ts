@@ -235,6 +235,12 @@ export async function canonicalToken(db: D1Like, token: string, nowMs: number): 
   return found;
 }
 
+/** Whether canonicalToken knows this key as an app's without asking the database. */
+export function cachedToken(token: string, nowMs: number): boolean {
+  const c = tokenCache.get(token);
+  return !!c && c.exp > nowMs && c.token !== null;
+}
+
 /** Is this a token of a known project (its own key or one of its extra keys)? */
 export async function knownToken(db: D1Like, token: string, nowMs: number): Promise<boolean> {
   return (await canonicalToken(db, token, nowMs)) !== null;

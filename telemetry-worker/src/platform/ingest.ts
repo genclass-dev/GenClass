@@ -11,17 +11,22 @@
 //   before a store sees it: this file never hands a store anything else.
 // - Nothing about the request is kept: no address, no user agent, no header. The client address is only a limiter's
 //   key, hashed with the app's key.
+// - The limiter is asked before a body is read (reading, inflating and parsing are what a flood costs), then the app's
+//   budget of the day before the stores (usage.ts). Records over the budget are answered as dropped, not refused: an SDK
+//   that is told 429 drops everything it holds, its errors and check-ins too.
 // - A store that fails does not fail the others. The answer is 503 only when every store that had records failed, so
 //   an SDK backs off; otherwise 202 with what was accepted.
 // - Same input and the same `now`: the same batches reach the stores.
 
 import type { BucketLike, Env, RateLimiterLike } from "../collector.js";
-import { canonicalToken, sha256Hex, type D1Like } from "../dashboard.js";
-import { readCapped } from "../http.js";
+import { cachedToken, canonicalToken, sha256Hex, type D1Like } from "../dashboard.js";
+import { readCapped, tooManyValues } from "../http.js";
 import { inflate } from "../sentry.js";
 import { batchSize, LIMITS, readIngest, type PBatch } from "./model.js";
+import { NODES_MAX } from "./protobuf.js";
 import { decodeOtlp, otlpEncoding, otlpRejected, otlpResponse, otlpStatus, otlpToBatches } from "./otlp.js";
 import type { PlatformChange, StoreResult } from "./stores.js";
+import { takeRoom } from "./usage.js";
 
 /** /v1/ingest and /api/v1/ingest. */
 export const INGEST_PATH = /^(?:\/api)?\/v1\/ingest$/;
@@ -54,6 +59,8 @@ export interface StoreContext {
 /** One store: writes what it keeps of a batch. Throwing counts as that store failing; the others still run. */
 export interface Store {
   name: string;
+  /** The records it keeps: when it fails, those of its batch are answered as dropped. */
+  kind?: keyof typeof LIMITS;
   /** Whether the batch holds anything for this store (a store with nothing to do is not called). */
   wants(batch: PBatch): boolean;
   write(ctx: StoreContext, batch: PBatch): Promise<StoreResult>;
@@ -91,6 +98,48 @@ async function limited(limiter: RateLimiterLike | undefined, key: string): Promi
   }
 }
 
+const TOO_MANY = "too many requests; slow down";
+
+/** The limiter's key for an app (or for none) and an address: neither is kept. */
+const askKey = async (prefix: string, key: string, request: Request): Promise<string> =>
+  `${prefix}:${(await sha256Hex(`${key}:${request.headers.get("cf-connecting-ip") ?? "unknown"}`)).slice(0, 32)}`;
+
+/** Values a JSON body may hold (http.ts tooManyValues): a full batch of every kind has under 60,000. */
+export const MAX_VALUES = 200_000;
+
+/** Addresses whose keys were no app's too often: a key this isolate does not know waits a minute, without a lookup. */
+const strangers = new Map<string, number>();
+const STRANGERS_MAX = 5_000;
+const STRANGER_MS = 60_000;
+
+/** For the tests: forget the addresses. */
+export function clearStrangers(): void {
+  strangers.clear();
+}
+
+/**
+ * Before a body is read: may this address send for the key it names, and is the key an app's? A key in the header or
+ * the query is counted with the address; no key (the browser's is in the body), or one that is no app's, by the
+ * address alone. "slow" past the limit, "down" when the lookup failed, null for a key that is no app's or none named.
+ */
+async function admit(request: Request, db: D1Like, named: string | null, opts: IngestOptions): Promise<{ token: string | null; stop: "slow" | "down" | null }> {
+  const nowMs = opts.now.getTime();
+  const stranger = await askKey("ingip", "", request);
+  if (named) {
+    // an app's own key goes on being taken from an address that also makes keys up (an office, a host's shared address)
+    if ((strangers.get(stranger) ?? 0) > nowMs && !cachedToken(named, nowMs)) return { token: null, stop: "slow" };
+    if (await limited(opts.limiter, await askKey("ing", named, request))) return { token: null, stop: "slow" };
+    const token = await appOf(db, named, nowMs);
+    if (token) return token === "down" ? { token: null, stop: "down" } : { token, stop: null };
+  }
+  if (!(await limited(opts.limiter, stranger))) return { token: null, stop: null };
+  if (named) {
+    if (strangers.size >= STRANGERS_MAX) strangers.clear();
+    strangers.set(stranger, nowMs + STRANGER_MS);
+  }
+  return { token: null, stop: "slow" };
+}
+
 /** What the stores did with a request's batches. */
 export interface Stored {
   /** Stores that had something to do, and how many of those failed. */
@@ -104,18 +153,42 @@ export interface Stored {
 /** Every store that wants a batch, together (allSettled: one that fails does not stop the others). */
 export async function store(ctx: StoreContext, batches: PBatch[], stores: Store[]): Promise<Stored> {
   const jobs: Promise<StoreResult>[] = [];
-  for (const b of batches) for (const s of stores) if (s.wants(b)) jobs.push(s.write(ctx, b));
+  const of: { s: Store; b: PBatch }[] = [];
+  for (const b of batches)
+    for (const s of stores)
+      if (s.wants(b)) {
+        jobs.push(s.write(ctx, b));
+        of.push({ s, b });
+      }
   const done = await Promise.allSettled(jobs);
   const out: Stored = { ran: done.length, failed: 0, dropped: {}, changes: [] };
-  for (const d of done) {
+  for (const [i, d] of done.entries()) {
     if (d.status === "rejected") {
       out.failed++;
+      // what a store that failed was given was not kept: the answer says so
+      const { s, b } = of[i]!;
+      if (s.kind && b[s.kind].length) out.dropped[s.kind] = (out.dropped[s.kind] ?? 0) + b[s.kind].length;
       continue;
     }
     for (const [k, n] of Object.entries(d.value?.dropped ?? {})) if (n > 0) out.dropped[k] = (out.dropped[k] ?? 0) + n;
     if (d.value?.changes?.length) out.changes.push(...d.value.changes);
   }
   return out;
+}
+
+/**
+ * Past the ceiling of requests with errors a minute for this app and address, the errors of a request are dropped and
+ * counted as dropped; the rest of it is kept. An error is the dearest record there is (its issue, count and sample),
+ * and without this one address could use up an app's day of them (usage.ts) in minutes. A Sentry SDK's envelopes have
+ * the same check where they arrive (collector.ts).
+ */
+async function holdErrors(request: Request, env: Env, token: string, batches: PBatch[]): Promise<void> {
+  const some = batches.filter((b) => b.errors.length > 0);
+  if (!some.length || !(await limited(env.ERROR_LIMIT, await askKey("perr", token, request)))) return;
+  for (const b of some) {
+    b.dropped.errors = (b.dropped.errors ?? 0) + b.errors.length;
+    b.errors = [];
+  }
 }
 
 /** Records accepted by kind (what the cleaners kept, less what the stores' limits left out) and every record dropped. */
@@ -155,8 +228,10 @@ export async function ingestRoute(request: Request, url: URL, env: Env, opts: In
   if (!db) return answer(503, { ok: false, error: "storage unavailable" }, { "retry-after": "60" });
   const nowMs = opts.now.getTime();
   const named = requestKey(request, url);
-  let token = await appOf(db, named, nowMs);
-  if (token === "down") return answer(503, { ok: false, error: "storage unavailable" }, { "retry-after": "60" });
+  const door = await admit(request, db, named, opts);
+  if (door.stop === "slow") return answer(429, { ok: false, error: TOO_MANY }, { "retry-after": "60" });
+  if (door.stop === "down") return answer(503, { ok: false, error: "storage unavailable" }, { "retry-after": "60" });
+  let token: string | null | "down" = door.token;
   if (named && !token) return answer(403, { ok: false, error: "not a GenClass project key (gc_...)" });
 
   const raw = await readCapped(request, MAX_BODY);
@@ -165,6 +240,7 @@ export async function ingestRoute(request: Request, url: URL, env: Env, opts: In
   if (body === "too large") return answer(413, { ok: false, error: `body over ${MAX_DECODED} bytes once decoded` });
   if (body === "unsupported") return answer(415, { ok: false, error: "content-encoding must be gzip, deflate or br" });
   if (body === "invalid") return answer(400, { ok: false, error: "the body is not what its content-encoding says" });
+  if (tooManyValues(body, MAX_VALUES)) return answer(413, { ok: false, error: `body over ${MAX_VALUES} values` });
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(body));
@@ -179,11 +255,12 @@ export async function ingestRoute(request: Request, url: URL, env: Env, opts: In
   }
   const batch = readIngest(parsed, nowMs);
   if (!batch) return answer(400, { ok: false, error: "not a genclass-ingest/1 body" });
+  await holdErrors(request, env, token, [batch]);
   return finish(request, env, token, [batch], opts, (status, t) => {
     if (status === 202) return answer(202, { ok: true, ...t });
-    if (status === 429) return answer(429, { ok: false, error: "too many requests; slow down" }, { "retry-after": "60" });
+    if (status === 429) return answer(429, { ok: false, error: TOO_MANY }, { "retry-after": "60" });
     return answer(503, { ok: false, error: "storage unavailable" }, { "retry-after": "30" });
-  });
+  }, { bytes: body.length, asked: named !== null });
 }
 
 /** POST /v1/traces, /v1/logs, /v1/metrics: OTLP/HTTP, protobuf or JSON. */
@@ -199,8 +276,9 @@ export async function otlpRoute(request: Request, url: URL, kind: "traces" | "lo
   if (!otlpEncoding(ct)) return plain(415, "content-type must be application/x-protobuf or application/json");
   const db = env.DB;
   if (!db) return plain(503, "storage unavailable", { "retry-after": "60" });
-  const token = await appOf(db, requestKey(request, url), opts.now.getTime());
-  if (token === "down") return plain(503, "storage unavailable", { "retry-after": "60" });
+  const { token, stop } = await admit(request, db, requestKey(request, url), opts);
+  if (stop === "slow") return plain(429, TOO_MANY, { "retry-after": "60" });
+  if (stop === "down") return plain(503, "storage unavailable", { "retry-after": "60" });
   if (!token) return plain(403, "send the app's GenClass project key as authorization: Bearer gc_...");
   const raw = await readCapped(request, MAX_BODY);
   if (raw === null) return plain(413, `body over ${MAX_BODY} bytes`);
@@ -208,21 +286,26 @@ export async function otlpRoute(request: Request, url: URL, kind: "traces" | "lo
   if (body === "too large") return plain(413, `body over ${MAX_DECODED} bytes once decoded`);
   if (body === "unsupported") return plain(415, "content-encoding must be gzip, deflate or br");
   if (body === "invalid") return plain(400, "the body is not what its content-encoding says");
+  if (otlpEncoding(ct) === "json" && tooManyValues(body, NODES_MAX)) return plain(413, `body over ${NODES_MAX} values`);
   const payload = decodeOtlp(kind, body, ct);
   if (payload === null) return plain(400, `not an OTLP ${kind} export`);
   const batches = otlpToBatches(kind, payload, opts.now.getTime());
+  await holdErrors(request, env, token, batches);
   return finish(request, env, token, batches, opts, (status, _t, stored) => {
-    if (status === 429) return plain(429, "too many requests; slow down", { "retry-after": "60" });
+    if (status === 429) return plain(429, TOO_MANY, { "retry-after": "60" });
     if (status === 503) return plain(503, "storage unavailable", { "retry-after": "30" });
     // partial success counts this signal's own records only (spans, log records or data points), as the spec defines it
     const own = kind === "traces" ? "spans" : kind;
     const rejected = otlpRejected(kind, batches) + (stored?.dropped[own] ?? 0);
     const r = otlpResponse(kind, ct, rejected);
     return new Response(r.body as BodyInit, { status: 200, headers: { ...INGEST_CORS, "content-type": r.contentType } });
-  });
+  }, { bytes: body.length, asked: true });
 }
 
-/** Limit, store, answer: the part every ingest route shares. */
+/**
+ * Limit, store, answer: the part every ingest route shares. `sent`: the decoded body's length, and whether the limiter
+ * was asked for this app and address already (admit).
+ */
 export async function finish(
   request: Request,
   env: Env,
@@ -230,12 +313,14 @@ export async function finish(
   batches: PBatch[],
   opts: IngestOptions,
   respond: (status: 202 | 429 | 503, t: { accepted: Record<string, number>; dropped: Record<string, number> }, stored: Stored | null) => Response,
+  sent: { bytes: number; asked?: boolean },
 ): Promise<Response> {
-  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-  if (await limited(opts.limiter, `ing:${(await sha256Hex(`${token}:${ip}`)).slice(0, 32)}`)) return respond(429, tally(batches), null);
+  if (!sent.asked && (await limited(opts.limiter, await askKey("ing", token, request)))) return respond(429, tally(batches), null);
   if (!batches.some((b) => batchSize(b) > 0)) return respond(202, tally(batches), null);
   const ctx: StoreContext = { db: env.DB!, bucket: env.BUCKET, token, now: opts.now, env };
-  const r = await store(ctx, batches, opts.stores);
+  const room = await takeRoom(ctx.db, token, batches, sent.bytes, opts.now);
+  const r = room.batches.length ? await store(ctx, room.batches, opts.stores) : { ran: 0, failed: 0, dropped: {}, changes: [] };
+  for (const [k, n] of Object.entries(room.dropped)) r.dropped[k] = (r.dropped[k] ?? 0) + n;
   if (r.changes.length && opts.onChanges) {
     const task = opts.onChanges(ctx, r.changes).catch(() => undefined);
     if (opts.waitUntil) opts.waitUntil(task);

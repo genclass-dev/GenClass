@@ -712,7 +712,7 @@ In this order:
 1. PRIVACY.md "Accounts on genclass.dev" says so; the site's `/privacy` should say the same before its links carry
    the two values.
 2. `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote` (migration 0041; it only adds two nullable
-   columns). 0035 to 0040 are unused (the platform's migrations are 0052 to 0060), and 0023 is left for
+   columns). 0035 to 0040 are unused (the platform's migrations are 0052 to 0061), and 0023 is left for
    `feat/partner-api`.
 3. `npx --yes wrangler@4 deploy` (the collector), then the site.
 
@@ -1983,6 +1983,7 @@ dashboard's views of it all: `ui.ts`. Alerts: `alerts.ts`.
 | `0058_platform_settings.sql` | `platform_settings`: the app's Sentry DSN, sealed with `INTEGRATIONS_KEY`, and the one-time copy of `errors` | `upstream.ts` |
 | `0059_platform_alerts.sql` | `platform_alerts`: each alert's quiet period | `alerts.ts` |
 | `0060_session_state.sql` | `session_state`: a Sentry session id's digest, 3 days | `releases.ts` |
+| `0061_platform_usage.sql` | `platform_usage`: what each app wrote today (a day and four numbers), 3 days | `usage.ts` |
 
 **Crons** (`wrangler.toml` `crons`, `src/index.ts`):
 
@@ -2312,6 +2313,11 @@ npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "
   DELETE FROM event_batches WHERE token = '$T';
   DELETE FROM projects WHERE token = '$T';"
 ```
+
+What the platform keeps for the app (migrations 0052 to 0061: issues, traces, logs, metrics, monitors, releases, page
+speed, settings) goes with the next daily run, which deletes it for every key that is no project's any more
+(`src/platform/lifecycle.ts` forgetOrphans); its uptime checks stop then too, so when they must stop at once, delete the
+app from its page instead, or run `DELETE FROM monitors WHERE token = '$T'` with the rest.
 
 The dashboard link then returns 404 and later batches with that token are stored in R2 only (the in-memory token cache
 may keep aggregating for up to 5 minutes). Raw R2 objects under `events/` expire after 90 days; an app whose plan

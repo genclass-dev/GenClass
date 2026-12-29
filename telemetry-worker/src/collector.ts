@@ -125,6 +125,8 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   LIMIT?: RateLimiterLike;
   /** Workers Rate Limiting binding for batches per session id (the `sid` in the body). */
   SESSION_LIMIT?: RateLimiterLike;
+  /** Requests with errors a minute, per app and address, on the platform's intake (src/platform/ingest.ts holdErrors). */
+  ERROR_LIMIT?: RateLimiterLike;
   /** Service binding to the site worker (`genclass-site`), for genclass.dev paths this worker does not serve. */
   SITE?: { fetch(request: Request): Promise<Response> };
   /** Origin used in dashboard links (default https://genclass.dev). */
@@ -597,7 +599,7 @@ async function sentryIngest(request: Request, url: URL, store: boolean, env: Env
         return reply(429, { ok: false, error: "too many events; slow down" }, { "retry-after": "60", ...limits, ...(header ? { "x-sentry-rate-limits": header } : {}) });
       }
       return reply(200, { id }, limits);
-    });
+    }, { bytes: body.length });
     // an error event was counted above: a limiter's refusal here is the platform's, and the SDK keeps sending errors
     if (answered.status === 429 && read.events.length) return reply(200, { id }, limits);
     return answered;

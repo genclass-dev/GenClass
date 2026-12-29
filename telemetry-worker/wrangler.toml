@@ -161,6 +161,13 @@ name = "SESSION_LIMIT"
 namespace_id = "4803"
 simple = { limit = 30, period = 60 }
 
+# The platform's intake (src/platform/ingest.ts): requests that carry errors, 120 per 60 s per app and client IP (a hash
+# of both is the key); past it a request's errors are dropped and counted as dropped, the rest of it is kept.
+[[ratelimits]]
+name = "ERROR_LIMIT"
+namespace_id = "4804"
+simple = { limit = 120, period = 60 }
+
 # Sign-up, sign-in (passwords too) and the CLI's device flow: 20 per 60 s per client IP and route (the key is a hash of
 # the route and the IP; the IP is never stored). Wrong passwords also slow down per account (src/password.ts).
 [[ratelimits]]

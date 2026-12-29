@@ -8,7 +8,8 @@
 //   counted by kind, so the answer says what was kept.
 // - What happened that someone may want to know about (a new issue, a regression, a failed or missed job) comes back
 //   as `changes`, for the alert engine (alerts.ts); a store never sends anything itself.
-// - A store that throws fails alone: ingest.ts runs the others and counts the failure.
+// - A store that throws fails alone: ingest.ts runs the others, counts the failure and answers the records of the store's
+//   `kind` as dropped.
 
 import type { Store, StoreContext } from "./ingest.js";
 import { recordErrors, type IssueChange } from "./issues.js";
@@ -34,9 +35,12 @@ export interface StoreResult {
 /** Grouped errors: issues, with counts, samples and the regression rule (issues.ts, migration 0052). */
 export const issuesStore: Store = {
   name: "issues",
+  kind: "errors",
   wants: (b) => b.errors.length > 0,
   async write(ctx: StoreContext, b: PBatch): Promise<StoreResult> {
-    const changes = await recordErrors(ctx.db, ctx.token, b, ctx.now);
+    // once more when the database refused it: recordErrors is one batch, so one that failed left nothing behind
+    const write = (): Promise<IssueChange[]> => recordErrors(ctx.db, ctx.token, b, ctx.now);
+    const changes = await write().catch(write);
     return { changes: changes.map((change) => ({ kind: "issue", token: ctx.token, release: b.release, environment: b.environment, change })) };
   },
 };
@@ -44,6 +48,7 @@ export const issuesStore: Store = {
 /** Traces: spans by trace, with the keep rule and the hourly budget (traces.ts, migration 0053). */
 export const tracesStore: Store = {
   name: "traces",
+  kind: "spans",
   wants: (b) => b.spans.length > 0,
   async write(ctx, b): Promise<StoreResult> {
     const r = await recordSpans(ctx.db, ctx.token, b, ctx.now);
@@ -54,6 +59,7 @@ export const tracesStore: Store = {
 /** Page speed and request timings: histograms with causes (perf.ts, migration 0057). */
 export const perfStore: Store = {
   name: "perf",
+  kind: "vitals",
   wants: (b) => b.vitals.length > 0 || b.spans.length > 0,
   async write(ctx, b): Promise<StoreResult> {
     const [v, t] = await Promise.all([
@@ -68,6 +74,7 @@ export const perfStore: Store = {
 /** Log lines, with the daily quota (logs.ts, migration 0054). */
 export const logsStore: Store = {
   name: "logs",
+  kind: "logs",
   wants: (b) => b.logs.length > 0,
   async write(ctx, b): Promise<StoreResult> {
     const r = await recordLogs(ctx.db, ctx.token, b, ctx.now);
@@ -78,6 +85,7 @@ export const logsStore: Store = {
 /** Metrics, with the series cap (metrics.ts, migration 0054). */
 export const metricsStore: Store = {
   name: "metrics",
+  kind: "metrics",
   wants: (b) => b.metrics.length > 0,
   async write(ctx, b): Promise<StoreResult> {
     const r = await recordMetrics(ctx.db, ctx.token, b, ctx.now);
@@ -88,6 +96,7 @@ export const metricsStore: Store = {
 /** Job check-ins (monitors.ts, migration 0055); uptime checks run from the minute cron, not from ingest. */
 export const monitorsStore: Store = {
   name: "monitors",
+  kind: "checkins",
   wants: (b) => b.checkins.length > 0,
   async write(ctx, b): Promise<StoreResult> {
     const changes = await recordCheckIns(ctx.db, ctx.token, b, ctx.now);
@@ -98,6 +107,7 @@ export const monitorsStore: Store = {
 /** Releases and how their sessions ended (releases.ts, migration 0055). */
 export const releasesStore: Store = {
   name: "releases",
+  kind: "sessions",
   wants: (b) => b.sessions.length > 0 || b.release !== null,
   async write(ctx, b): Promise<StoreResult> {
     if (b.sessions.length) await recordSessions(ctx.db, ctx.token, b, ctx.now);

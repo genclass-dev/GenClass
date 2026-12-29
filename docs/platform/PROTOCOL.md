@@ -124,10 +124,10 @@ CLS and INP spans arrive this way.
 
 | status | body | meaning |
 |---|---|---|
-| 202 | `{ "ok": true, "accepted": { "errors": 1, ... }, "dropped": { ... } }` | stored |
+| 202 | `{ "ok": true, "accepted": { "errors": 1, ... }, "dropped": { ... } }` | stored; `dropped` counts what a limit left out (an app's budget of the day among them) or a store that failed, and is never sent again |
 | 400 | `{ "ok": false, "error": "..." }` | not JSON, or not this schema |
 | 403 | | the key is no app's |
-| 413 | | the body is over the limit |
+| 413 | | the body is over the limit, in bytes or in values |
 | 429 | `retry-after: <seconds>` | slow down; an SDK drops what it holds and waits |
 | 503 | `retry-after: <seconds>` | try again later |
 

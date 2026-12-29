@@ -28,6 +28,7 @@ import { forgetReleases, sweepReleases } from "./releases.js";
 import { forgetSourceMaps, sweepSourceMaps } from "./sourcemaps.js";
 import { forgetTraces, sweepTraces } from "./traces.js";
 import { forgetPlatformSettings } from "./upstream.js";
+import { forgetUsage, sweepUsage } from "./usage.js";
 
 /** The minute trigger (wrangler.toml `crons`): due jobs and uptime checks. */
 export const MONITOR_CRON = "* * * * *";
@@ -81,6 +82,24 @@ export async function platformSweeps(db: D1Like, bucket: BucketLike | undefined,
   ]);
 }
 
+/** Apps whose left-over rows one daily run deletes. */
+const ORPHANS_MAX = 50;
+
+/**
+ * Apps the platform still keeps something for that no longer exist: their deletion failed half way, or another isolate
+ * went on taking their key from its cache for its last minutes. Uptime checks above all: one would run for ever. Read
+ * from the small tables only (one row per check, setting, map, and app and day).
+ */
+async function forgetOrphans(db: D1Like, bucket: BucketLike | undefined): Promise<void> {
+  const r = await db
+    .prepare(
+      `SELECT t.token FROM (SELECT token FROM monitors UNION SELECT token FROM platform_settings UNION SELECT token FROM sourcemaps UNION SELECT token FROM platform_usage WHERE token LIKE 'gc\\_%' ESCAPE '\\') t
+        WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.token = t.token) LIMIT ${ORPHANS_MAX}`,
+    )
+    .all<{ token: string }>();
+  await forgetPlatform(db, bucket, (r.results ?? []).map((x) => x.token));
+}
+
 /** The daily retention of every platform store, platformSweeps' included. Never throws. */
 export async function platformRetention(db: D1Like, bucket: BucketLike | undefined, now: Date, max: SweepMax = {}): Promise<void> {
   await Promise.all([
@@ -89,6 +108,8 @@ export async function platformRetention(db: D1Like, bucket: BucketLike | undefin
     quiet(sweepPerf(db, now, KEEP_DAYS.perf)),
     quiet(sweepReleases(db, now, KEEP_DAYS.releases)),
     quiet(sweepMonitorRows(db, now, KEEP_DAYS.monitorRuns)),
+    quiet(sweepUsage(db, now)),
+    quiet(forgetOrphans(db, bucket)),
   ]);
 }
 
@@ -104,6 +125,7 @@ export async function forgetPlatform(db: D1Like, bucket: BucketLike | undefined,
       quiet(forgetReleases(db, token)),
       quiet(forgetMonitors(db, token)),
       quiet(forgetPlatformSettings(db, token)),
+      quiet(forgetUsage(db, token)),
       quiet(forgetAlerts(db, token)),
       bucket ? quiet(forgetSourceMaps(db, bucket, token)) : Promise.resolve(),
     ]);

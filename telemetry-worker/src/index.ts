@@ -17,6 +17,7 @@ import { storySweep } from "./watch-heat.js";
 import { shareSweep } from "./share-store.js";
 import { MONITOR_CRON, platformMinute, platformRetention, platformSweeps } from "./platform/lifecycle.js";
 import { dailyAlerts, monitorAlerts } from "./platform/alerts.js";
+import { sizeNotice } from "./platform/usage.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
 export { WatchRoom } from "./watch.js";
 
@@ -88,6 +89,8 @@ export default {
       // the platform's sweeps with a cap per call across every app, every hour as well as daily, so that what they
       // delete keeps up with what apps may write (src/platform/lifecycle.ts)
       ctx.waitUntil(platformSweeps(db, env.BUCKET, now).catch(() => undefined));
+      // and a word to us once a day while the database is filling up (src/platform/usage.ts)
+      ctx.waitUntil(sizeNotice(env, now));
       return;
     }
     const now = new Date();
