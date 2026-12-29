@@ -4,7 +4,7 @@
 
 import { hashAll, Rng } from "../../../sim/src/rng.js";
 import { ACTION_PARA } from "../../../sim/src/run/transform.js";
-import { againHow, BURST, doubleClick, eagerness, gapsAgain, looks, PACE } from "../../../sim/src/app/again.js";
+import { againHow, BURST, doubleClick, eagerness, gapsAgain, HASTE, looks, PACE } from "../../../sim/src/app/again.js";
 import { DEFAULT_DIAGNOSES as RT_DEFAULT_DIAGNOSES } from "@rt/questions";
 import type { AppManifest } from "../shared/manifest.js";
 import { endpointsOf } from "../shared/routes.js";
@@ -295,7 +295,7 @@ export function buildSession(app: AppManifest, rng: Rng, p: Persona, t0: number,
       const d = doubleClick(r, p.typeMs > 140);
       push({ ...base, t: t + d, accidental: true, repeatOf: first.i, ...(value !== undefined ? { value } : {}) });
       dur = d + 20;
-    } else if (a.impatientP && r.bool(Math.min(0.6, a.impatientP * p.impatient))) {
+    } else if (a.impatientP && r.bool(Math.min(HASTE > 1 ? 0.9 : 0.6, a.impatientP * p.impatient * HASTE))) {
       const d = r.float(500, 2500);
       push({ ...base, t: t + d, accidental: true, repeatOf: first.i, when: "inflight", ...(value !== undefined ? { value } : {}) });
       dur = d + 20;

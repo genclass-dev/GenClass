@@ -46,7 +46,10 @@ export const eagerness = (rng: Rng): number => rng.weighted([[0.4, 3], [1, 4], [
 
 /** VISITOR_PACE=3: who presses again and again on purpose takes three times as long between the presses, so that a slow press
  * is no sign of impatience by itself. 1, the usual pace, leaves every session as it was. */
-export const PACE = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VISITOR_PACE) || 1;
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+export const PACE = Number(env.VISITOR_PACE) || 1;
+/** VISITOR_HASTE=3: three times as many second presses, those that are meant and (realapps) the impatient ones alike: for rows about them. */
+export const HASTE = Number(env.VISITOR_HASTE) || 1;
 
 /** No finger presses the same thing twice on purpose in less. */
 const FAST_MS = 130;
@@ -70,7 +73,7 @@ const HELD = 0.04;
 
 /** The times of the presses that follow one, each after the press before it. Empty: this time there are none. */
 export function gapsAgain(rng: Rng, how: AgainHow, eager = 1): number[] {
-  if (!rng.bool(Math.min(0.9, P[how] * (how === "retry" ? 1 : eager)))) return [];
+  if (!rng.bool(Math.min(0.9, P[how] * (how === "retry" ? 1 : eager * HASTE)))) return [];
   if (how === "retry") return [time(rng, 900, 6000, (r) => r.lognormal(2000, 0.5))];
   if (how === "back") return [time(rng, 250, 2000, (r) => r.lognormal(850, 0.45))];
   if (how === "more") return [PACE * time(rng, FAST_MS, 900, (r) => r.lognormal(420, 0.4))];
