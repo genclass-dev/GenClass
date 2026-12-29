@@ -178,6 +178,13 @@ describe("genclass: the home (src/home.mjs)", () => {
     // a sentence, or anything that ends in a question mark, is a question about the app
     expect(read("what is going wrong on my site")).toEqual({ question: "what is going wrong on my site" });
     expect(read("why?")).toEqual({ question: "why?" });
+    // a command that takes one word at most, in front of a sentence: the sentence is a question
+    for (const q of ["speed of my site", "issue with checkout", "releases since last friday"]) expect(read(q)).toEqual({ question: q });
+    expect(read("issue 3")).toEqual({ command: ["issue", "3"] });
+    expect(read("speed --range 7d")).toEqual({ command: ["speed", "--range", "7d"] });
+    expect(read("resolve 3 --release web@2")).toEqual({ command: ["resolve", "3", "--release", "web@2"] });
+    expect(read("logs payment failed now")).toEqual({ command: ["logs", "payment", "failed", "now"] });
+    expect(read("npx genclass issue 3 4")).toEqual({ command: ["issue", "3", "4"] });
     expect(read("problms")).toEqual({ unknown: "problms" });
     // a command typed whole, as a screen printed it, is that command and not a question
     expect(read("npx genclass fix 2")).toEqual({ command: ["fix", "2"] });

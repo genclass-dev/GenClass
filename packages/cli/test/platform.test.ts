@@ -69,7 +69,7 @@ const nodeBody = (release = "api@1.4.2") => ({
         { fn: "totalOf", file: "/srv/app/src/orders.ts", line: 42, col: 7, app: true },
       ],
       crumbs: [
-        { ago: 3000, kind: "click", label: "button Pay" },
+        { ago: 3000, kind: "click", label: "button#pay" },
         { ago: 1200, kind: "request", label: "GET /api/orders", status: 500, ms: 900 },
       ],
     },
@@ -210,7 +210,7 @@ describe("genclass issues, issue, resolve, ignore and reopen against the collect
     expect(text).not.toContain("source maps are uploaded");
     expect(text).not.toContain("router.js");
     expect(text).toContain("Before it oldest first");
-    expect(text).toMatch(/3\.00 s before click button Pay/);
+    expect(text).toMatch(/3\.00 s before click button#pay/);
     expect(text).toContain("request GET /api/orders · 500 · 900 ms");
     expect(text).toContain("The trace it was in");
     expect(text).toContain(`npx genclass trace ${TRACE}`);
