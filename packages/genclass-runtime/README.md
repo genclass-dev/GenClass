@@ -53,7 +53,7 @@ diagnostics also feed your app's private dashboard. Live Watch is separate: `ini
 first (`--no-watch` leaves it out). It records visits, page text included, for that app's dashboard only, never to train
 a model. They are off on `localhost` and other local hosts from `0.2.2`; earlier
 versions (`0.1.0-beta.3` to `0.2.1`) send from them too, and `0.1.0-beta.3` to `0.2.0` include the redacted situation
-text by default. Opt out with `GenClass.init({ telemetry: false })`, `?genclass=no-telemetry`,
+text by default. Opt out with `telemetry: false` in the options GenClass starts with, `?genclass=no-telemetry`,
 `localStorage.setItem("genclass.telemetry", "off")` or `init --no-telemetry` (which also skips the token); browsers
 sending Global Privacy Control are never collected. Details:
 [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
